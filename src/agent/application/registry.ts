@@ -212,7 +212,8 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             if (!sessions.includes(child)) return;
             const index = jobs.findIndex(job => job.id === child.id);
             if (index >= 0) jobs.splice(index, 1);
-            child.phase = ok === undefined ? "unknown" : child.phase === "cancelling" ? "cancelled" : ok ? "completed" : "failed";
+            // An answer is there only if it could not be stopped. Then the work is done, whatever was asked meanwhile.
+            child.phase = ok === undefined ? "unknown" : ok ? "completed" : child.phase === "cancelling" ? "cancelled" : "failed";
             child.result = result.slice(-32768);
             child.answered = ok === true;
             // Told before anything is saved, so no server knows an end that the user's inbox does not.

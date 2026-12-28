@@ -1,4 +1,6 @@
-import { badge, button, details, empty, field, h, input, select, setButton, textarea, toggle } from "../ui";
+import { createIntents } from "../app/change";
+import { arrange, keepPut } from "../app/dom";
+import { badge, button, details, empty, field, h, input, lateDrawing, select, setButton, textarea, toggle } from "../ui";
 import { describe, fieldsOf, isAdded, queryHelp, withValue, type Found, type Issue, type IssueRecord, type Linked, type Mapping, type MergeRequest,
     type State, type Watch } from "./model";
 import type { Host, View } from "./panel";
@@ -8,8 +10,7 @@ type Copy = "keep" | "new";
 const requestStates = {open:"열림",merged:"병합됨",closed:"닫힘"};
 const shortName = (ref: string) => ref.replace(/^refs\/heads\//,"이 컴퓨터의 ").replace(/^refs\/tags\//,"태그 ");
 const openly = (m: Mapping) => (m.solutions.length ? m.solutions : [m]).some(s => (s.environment ?? m.environment) === "local");
-/** After these the server gave no result yet, or was not asked at all. */
-const undecided: ReadonlySet<string | undefined> = new Set(["unconfirmed","offline","aborted"]);
+const usualSeconds = 300, inRange = (seconds: number) => seconds >= 30 && seconds <= 86400;
 const minutes = (seconds: number) => String(Math.round(seconds / 6) / 10);
 const clock = (at: number) => new Date(at).toLocaleTimeString("ko-KR");
 /** Addresses come from issues, which strangers can write. */
@@ -32,19 +33,22 @@ export function issuesView(host: Host): View {
     const trackers = () => state!.connections.filter(c => c.tracks);
     const dirty = () => draft !== undefined && JSON.stringify(draft) !== saved;
 
+    /** Tells the button of one draft from that of the next, also before it has an id. */
+    let drafts = 0;
     function choose(watch?: Watch) {
+        drafts++;
         const first = trackers()[0];
         found = undefined;
         if (!first) { draft = undefined; return; }
         const {status:_status,...rest} = watch
-            ?? {connection:first.id,query:queryHelp(first.kind).initial,everySeconds:300,enabled:false,autoStart:false,status:undefined};
+            ?? {connection:first.id,query:queryHelp(first.kind).initial,everySeconds:usualSeconds,enabled:false,autoStart:false,status:undefined};
         draft = {...rest};
         saved = JSON.stringify(draft);
     }
     async function search() {
         if (!draft) return;
         const {connection,query} = draft, mine = ++turn;
-        const answer = await host.act(() => host.request<Found>("integrationIssues",{connection,query}),{place:problem,again:search});
+        const answer = await host.act(() => host.request<Found>("integrationIssues",{connection,query}),{place:problem,again:search,about:() => turn});
         // A later search, or another condition, owns the list now.
         if (!answer || mine !== turn || !host.alive()) return;
         found = answer;
@@ -58,33 +62,39 @@ export function issuesView(host: Host): View {
             + (openly(state!.mapping) ? " 이 컴퓨터에서 실행하는 이슈는 CCC가 격리하지 않습니다. 이슈를 쓴 사람의 내용으로 CLI가 내 파일과 로그인을 사용할 수 있습니다." : "");
         return host.confirm({title:"자동 시작",text,action:"자동 시작 사용"});
     }
-    async function save(d: Draft) {
+    /** `d` is what was there when the user pressed. They may go on with `own` meanwhile, or turn to another condition. */
+    async function save(d: Draft, own: Draft) {
         if (d.enabled && d.autoStart && !await agreed(d)) return;
         const next = await host.carryOut("이슈 조건","조건을 저장했습니다.",send => send<Watch>("integrationWatchSave",d));
-        draft = {...d,id:next.id};
-        saved = JSON.stringify(draft);
+        const isShown = draft === own;
+        if (isShown) {
+            own.id = next.id;
+            saved = JSON.stringify({...d,id:next.id});
+        }
         await host.reload();
-        drawForm();
+        if (isShown && draft === own && !dirty()) drawLater();
     }
     async function removeWatch(id: string) {
         const text = "이 조건으로 더 이상 이슈를 찾지 않습니다. 시작한 세션은 유지합니다.";
         if (!await host.confirm({title:"조건 삭제",text,action:"삭제",danger:true})) return;
         await host.carryOut("이슈 조건","조건을 지웠습니다.",send => send("integrationWatchRemove",{id}));
-        draft = undefined;
+        if (draft?.id === id) draft = undefined;
         await host.reload();
     }
     function watchStatus({error,nextAt,at,count,complete}: NonNullable<Watch["status"]>) {
         if (!error) return h("p",{class:"ui-quiet"},clock(at) + " 확인 · 이슈 " + count + "개" + (complete ? "" : " 이상"));
         return h("p",{},badge("감시 오류","bad")," " + error + (nextAt ? " " + clock(nextAt) + "에 다시 확인합니다." : ""));
     }
-    function drawForm() {
+    const {now:drawForm,late:drawLater} = lateDrawing(form,makeForm);
+    function makeForm() {
         if (!state || !draft)
             return form.replaceChildren(empty("연결된 이슈 서비스가 없습니다.",{action:{label:"연결 추가",run:() => host.show("connections")}}));
         const d = draft, {connections,watches} = state;
         const kindOf = (id: string) => connections.find(c => c.id === id)?.kind ?? "jira-cloud", help = queryHelp(kindOf(d.connection));
         const nameOf = (w: Watch) => (connections.find(c => c.id === w.connection)?.name ?? "") + " · " + w.query.slice(0,60);
         const conditions = [...watches.map(w => ({value:w.id,label:nameOf(w)})),{value:"",label:"새 조건"}];
-        const condition = select(withValue(conditions,d.id ?? ""),{value:d.id ?? "",onchange(id) {
+        const condition = select(withValue(conditions,d.id ?? ""),{value:d.id ?? "",async onchange(id) {
+            if (dirty() && !await host.confirm({title:"저장하지 않은 변경",text:"고친 조건을 저장하지 않았습니다. 변경을 버리고 다른 조건을 볼까요?",action:"버리기",danger:true})) return drawForm();
             turn++;
             problem.replaceChildren();
             choose(state!.watches.find(w => w.id === id));
@@ -102,7 +112,7 @@ export function issuesView(host: Host): View {
         number.step = "0.5";
         const every = field("확인 간격 (분)",number);
         function checkAndSave() {
-            if (d.everySeconds >= 30 && d.everySeconds <= 86400) return host.act(() => save({...d}),{place:problem});
+            if (inRange(d.everySeconds)) return host.act(() => save({...d},d),{place:problem,about:() => draft});
             every.error("0.5분에서 1440분 사이로 입력하세요.");
             number.focus();
         }
@@ -110,14 +120,23 @@ export function issuesView(host: Host): View {
         form.replaceChildren(h("div",{class:"ig-card"},
             h("div",{class:"ig-grid"},field("조건",condition).root,field("연결",connection).root),
             field(help.label,query).root,
-            h("div",{class:"ig-row"},toggle("새 이슈 감시",{checked:d.enabled,onchange(on) { d.enabled = on; if (!on) d.autoStart = false; drawForm(); }}),
+            h("div",{class:"ig-row"},toggle("새 이슈 감시",{checked:d.enabled,onchange(on) { 
+                d.enabled = on;
+                if (!on) {
+                    d.autoStart = false;
+                    // Its field goes, so nobody could correct it.
+                    if (!inRange(d.everySeconds)) d.everySeconds = watches.find(w => w.id === d.id)?.everySeconds ?? usualSeconds;
+                }
+                drawForm();
+            }}),
                 d.enabled && toggle("찾은 이슈 자동 시작",{checked:d.autoStart,onchange(on) { d.autoStart = on; }})),
             d.enabled && h("div",{class:"ig-row"},every.root),
-            h("div",{class:"ig-row"},button(d.id ? "조건 저장" : "새 조건 저장",checkAndSave,{kind:"main"}),button("조회",search),
-                d.id && h("div",{class:"ig-apart"},button("조건 삭제",() => host.act(() => removeWatch(d.id!),{place:problem}),{kind:"quiet"}))),
+            h("div",{class:"ig-row"},button(d.id ? "조건 저장" : "새 조건 저장",checkAndSave,{kind:"main",data:{key:"save-watch:" + drafts}}),button("조회",search,{data:{key:"search"}}),
+                d.id && h("div",{class:"ig-apart"},button("조건 삭제",() => host.act(() => removeWatch(d.id!),{place:problem,about:() => draft}),{kind:"quiet",data:{key:"remove-watch"}}))),
             problem,status && watchStatus(status)));
     }
-    function drawTop() {
+    const {now:drawTop,late:drawTopLater} = lateDrawing(top,makeTop);
+    function makeTop() {
         const count = (is: (r: IssueRecord) => boolean) => state!.records.filter(is).length;
         const running = count(r => r.state === "starting" || r.main === "running"), waiting = count(r => r.state === "waiting");
         let limit = state!.limit;
@@ -132,7 +151,7 @@ export function issuesView(host: Host): View {
             number.focus();
         }
         top.replaceChildren(h("div",{class:"ig-row"},h("b",{},"개발 중 " + running + " / " + state!.limit),waiting > 0 && badge("대기 " + waiting,"wait")),
-            h("div",{class:"ig-row ig-limit"},most.root,button("적용",apply)),topProblem);
+            h("div",{class:"ig-row ig-limit"},most.root,button("적용",apply,{data:{key:"apply-limit"}})),topProblem);
     }
     async function start(connection: string, key: string, copy?: Copy) {
         const {value:record,told} = await host.change<IssueRecord>({about:key + " 이슈",done:r => r.state === "started" ? "세션을 시작했습니다." : r.text,
@@ -174,7 +193,7 @@ export function issuesView(host: Host): View {
                 pressed.set(id,standing(id));
                 lock();
                 try { await host.act(run,{place:problemOf(id)}); }
-                finally { busy.delete(id); drawList(); }
+                finally { busy.delete(id); redo(id); drawList(); }
             },{kind:quiet ? "quiet" : "plain"}));
         }
         // The line may be drawn anew while it runs, and none of its other actions fits then.
@@ -206,8 +225,10 @@ export function issuesView(host: Host): View {
     async function decideBase(id: string, r: IssueRecord, name: string) {
         const mapping = JSON.parse(JSON.stringify(state!.mapping)) as Mapping;
         const repositories = mapping.solutions.find(s => s.id === r.plan?.solution)?.repositories ?? [];
-        const rules = repositories.flatMap(x => x.mode === "fork" ? x.bases : []).filter(b => b.branch === r.bases!.base);
-        if (!rules.length) return host.wrong(problemOf(id),"매핑이 바뀌었습니다. 매핑 설정에서 확인하세요.");
+        const {base,repository} = r.bases!, has = repositories.filter(x => x.mode === "fork" && (repository === undefined || x.repository === repository) && x.bases.some(b => b.branch === base));
+        const rules = has.flatMap(x => x.bases).filter(b => b.branch === base);
+        // An older record does not say which one it was, and the others may be right as they are.
+        if (has.length !== 1) return host.wrong(problemOf(id),"매핑이 바뀌었습니다. 매핑 설정에서 확인하세요.");
         for (const rule of rules) rule.branch = name;
         await host.carryOut("솔루션 매핑","매핑의 기준 브랜치를 " + shortName(name) + "(으)로 바꿨습니다. 기다리던 이슈를 다시 확인합니다.",
             send => send("integrationMappingSave",{mapping,revision:state!.revision}));
@@ -228,22 +249,15 @@ export function issuesView(host: Host): View {
         const box = h("div",{class:"ig-card"},h("p",{},h("b",{},l.repository ?? "저장소")),l.note && h("p",{},l.note),...(l.requests ?? []).map(show));
         if (!l.requests || l.requests.some(m => m.state === "open")) return box;
         // One ID for one intent: sent again after a lost answer, it finds the first result. Another target is another intent.
-        const ids = new Map<string,string>(), place = h("div",{class:"ig-problem"});
+        const asking = createIntents(), place = h("div",{class:"ig-problem"});
         let title = (r.key + " " + (issue?.title ?? r.title ?? "")).trim().slice(0,255), target = l.target ?? "", body = "";
         const titleField = field("제목",input({value:title,max:255,oninput(v) { title = v; titleField.error(); }}));
         const targetField = field("대상 브랜치",input({value:target,max:200,code:true,oninput(v) { target = v; targetField.error(); }}));
         async function create(to: string) {
-            const requestId = ids.get(to) ?? crypto.randomUUID();
-            ids.set(to,requestId);
             const {checkout,connection,repository,source} = l;
-            try {
-                box.append(show(await host.carryOut(r.key + " 병합 요청","만들었습니다.",send => send<MergeRequest>("integrationMergeCreate",
-                    {id:r.id,checkout,connection,repository,source,target:to,title,body,requestId}))));
-                fresh.remove();
-            } catch (error) {
-                if (!undecided.has((error as {code?: string}).code)) ids.delete(to);
-                throw error;
-            }
+            box.append(show(await host.carryOut(r.key + " 병합 요청","만들었습니다.",send => asking(to).run("",requestId => send<MergeRequest>("integrationMergeCreate",
+                {id:r.id,checkout,connection,repository,source,target:to,title,body,requestId})))));
+            fresh.remove();
         }
         async function look() {
             const answer = await host.act(() => linksOf(r),{place,again:look});
@@ -259,7 +273,7 @@ export function issuesView(host: Host): View {
         }
         const label = l.kind === "gitlab" ? "MR 만들기" : l.kind === "github" ? "PR 만들기" : "병합 요청 만들기";
         const fresh = details("새로 만들기 (" + l.source + ")",[h("p",{class:"ui-quiet"},"작업 브랜치를 먼저 push하세요."),titleField.root,targetField.root,
-            field("설명",textarea({rows:3,max:60000,oninput(v) { body = v; }})).root,place,h("div",{class:"ig-row"},button(label,make))]);
+            field("설명",textarea({rows:3,max:20000,oninput(v) { body = v; }})).root,place,h("div",{class:"ig-row"},button(label,make))]);
         box.append(fresh);
         return box;
     }
@@ -270,15 +284,27 @@ export function issuesView(host: Host): View {
         const folder = (path?.split(/[\\/]/).pop() ?? "연결이 해제된 폴더") + (shared ? " (연결된 폴더)" : "");
         return h("small",{class:"ig-wide ui-quiet",tip:path ?? ""},folder + (c.branch ? " · " + c.branch : "") + (c.base ? " → " + c.base : ""));
     }
+    /** Its buttons were changed where they are. */
+    function redo(id: string) { const known = lines.get(id); if (known) known.key = ""; }
+    /** The line of an issue stays the same element. What did not change in it is not touched: the user may be writing a merge request there. */
+    const lines = new Map<string,{element: HTMLElement; key: string}>();
     function line(id: string, connection: string, key: string, r: IssueRecord | undefined, issue?: Issue) {
+        const known = lines.get(id), box = r && merges.get(r.id), places = host.projects().find(p => p.id === r?.plan?.project)?.checkouts;
+        const now = JSON.stringify([connection,key,r,issue,busy.has(id),!!box,places,fieldsOf(state!.mapping,connection)]);
+        if (known?.key === now && [...known.element.children].includes(problemOf(id)) && (!box || box.parentNode === known.element)) return known.element;
+        const element = known?.element ?? h("div",{class:"ig-item"});
+        arrange(element,parts(id,connection,key,r,issue));
+        lines.set(id,{element,key:now});
+        return element;
+    }
+    function parts(id: string, connection: string, key: string, r: IssueRecord | undefined, issue?: Issue) {
         const status = r && describe(r), decision = issue?.decision, url = issue?.url || r?.url, title = issue?.title ?? r?.title;
         const expected = decision && (decision.state === "waiting" ? "시작하면 대기합니다. " : "") + (decision.explanation.at(-1) ?? "");
         const note = r ? r.text : expected;
-        return h("div",{class:"ig-item"},
-            h("div",{class:"ig-title"},url ? link(key,url) : h("b",{},key),title && h("span",{}," " + title),
+        return [h("div",{class:"ig-title"},url ? link(key,url) : h("b",{},key),title && h("span",{}," " + title),
                 issue && h("small",{class:"ui-quiet"},issue.status),status && badge(status.text,status.tone)),
             actions(id,connection,key,r,issue),note && h("p",{class:"ig-wide ui-quiet"},note),
-            ...(r?.checkouts ?? []).map(c => place(r!,c)),problemOf(id),r && merges.get(r.id));
+            ...(r?.checkouts ?? []).map(c => place(r!,c)),problemOf(id),r && merges.get(r.id)].filter(e => e instanceof HTMLElement);
     }
     function drawList() {
         if (!state) return;
@@ -289,12 +315,18 @@ export function issuesView(host: Host): View {
             if (r) shown.add(r.id);
             return line(r?.id ?? connection + " " + issue.key,connection,issue.key,r,issue);
         }
-        list.replaceChildren(...found ? [h("h3",{},"이슈 " + found.issues.length + (found.complete ? "" : "개 이상")),
+        const first = found ? [h("h3",{},"이슈 " + found.issues.length + (found.complete ? "" : "개 이상")),
             ...found.issues.map(i => own(i,searched!.connection)),
-            !found.issues.length && h("p",{class:"ui-quiet"},"조건에 맞는 이슈가 없습니다.")].filter(e => e !== false) : []);
+            !found.issues.length && h("p",{class:"ui-quiet"},"조건에 맞는 이슈가 없습니다.")].filter(e => e !== false) : [];
         const rest = state.records.filter(r => !shown.has(r.id) && r.state !== "dismissed" && r.state !== "left").sort((a,b) => b.at - a.at).slice(0,100);
         const title = found ? "시작했거나 대기 중인 다른 이슈" : "시작했거나 대기 중인 이슈";
-        others.replaceChildren(...rest.length ? [h("h3",{},title),...rest.map(r => line(r.id,r.connection,r.key,r))] : []);
+        const second = rest.length ? [h("h3",{},title),...rest.map(r => line(r.id,r.connection,r.key,r))] : [];
+        // A line can go from one list to the other, and must not be taken out on the way.
+        for (const [parent,wanted] of [[list,first],[others,second]] as const) for (const [i,e] of wanted.entries()) if (e.isConnected && e.parentNode !== parent) keepPut(parent,e,parent.children[i] ?? null);
+        arrange(list,first);
+        arrange(others,second);
+        const drawn = new Set<Element>([...first,...second]);
+        for (const [id,{element}] of lines) if (!drawn.has(element)) lines.delete(id);
     }
     return {
         element:h("section",{},top,form,list,others),dirty,
@@ -306,8 +338,8 @@ export function issuesView(host: Host): View {
             const fresh = !before || !draft || gone;
             if (fresh) choose(next.watches[0]);
             // Do not take a half-typed query or number away.
-            if (fresh || !dirty() && !form.contains(document.activeElement)) drawForm();
-            if (!before || !top.contains(document.activeElement) || before.limit !== next.limit) drawTop();
+            if (fresh) drawForm(); else if (!dirty()) drawLater();
+            if (!before || before.limit !== next.limit) drawTop(); else drawTopLater();
             drawList();
             if (fresh && draft && next.connections.find(c => c.id === draft!.connection)?.token) void search();
         },

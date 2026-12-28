@@ -23,6 +23,7 @@ function contracts(c: Claude, d: Codex) {
 
     const ports: McpConfigRegenerationPorts<Claude, Codex> = {
     resolveClaudeProfile: () => c,
+    withClaudeProfile: <T>(binding: Claude, operation: () => T): T => { void binding; return operation(); },
     readClaudeProfileDocument: binding => { const typed: Claude = binding; void typed; return undefined; },
     readHostMcpDocument: () => undefined,
     createManagedMcpServers: () => ({ chromeDevtools: { command: 'browser' }, deviceLab: { command: 'device' } }),

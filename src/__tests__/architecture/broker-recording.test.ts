@@ -112,6 +112,33 @@ describe("broker recording artifact recovery", () => {
         expect(device.recording).toBeNull();
     });
 
+    it("copies again until the recording has its end, and only then removes it from the device", async () => {
+        const { ports, device, effects } = stoppedFixture();
+        let copies = 0;
+        const pull = ports.pullAndroidRecording;
+        ports.pullAndroidRecording = (...args) => { copies++; return pull(...args); };
+        ports.artifactWhole = path => {
+            expect(path).toBe(activeRecording.localPath);
+            return copies >= 4;
+        };
+        ports.pause = async () => { effects.push("pause"); };
+        expect(await createBrokerRecordingApplication(ports).stop(owner, request("device_record_video_stop"))).toMatchObject({ kind: "stopped" });
+        expect(effects).toEqual(["signal", "stop", "exit", "pending", "pull", "pause", "pull", "pause", "pull", "pause", "pull", "copied", "remove", "clear"]);
+        expect(device.recording).toBeNull();
+    });
+
+    it("leaves a recording that never gets its end on the device", async () => {
+        const { ports, device, effects } = stoppedFixture();
+        ports.artifactWhole = () => false;
+        ports.pause = async () => undefined;
+        ports.removeAndroidRecording = unexpected;
+        const app = createBrokerRecordingApplication(ports);
+        expect(await app.stop(owner, request("device_record_video_stop"))).toMatchObject({ kind: "stopped", recording: { remotePath: activeRecording.remotePath } });
+        expect(effects.filter(effect => effect === "pull").length).toBeGreaterThan(1);
+        // The next recording can start.
+        expect(device.recording).toBeNull();
+    });
+
     it.each([false, true])("preserves pending status and refuses a new start when copied=%s", async copied => {
         const { ports, device } = fixture();
         const pending = { ...activeRecording, active: false, artifactCopyPending: true, stoppedAt: ports.timestamp(), ...(copied ? { artifactCopied: true } : {}) };

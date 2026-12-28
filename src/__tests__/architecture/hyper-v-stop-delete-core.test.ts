@@ -131,7 +131,7 @@ function savedReplayFixture(command: "device_start" | "device_stop" = "device_st
 }
 
 describe("Hyper-V start and stop journals with the real classifier", () => {
-    it.each([["device_start", "Saved", "stopped"], ["device_start", "Off", "stopped"], ["device_stop", "Running", "running"]] as const)(
+    it.each([["device_start", "Saved", "stopped"], ["device_start", "Off", "stopped"], ["device_stop", "Running", "running"], ["device_stop", "Saved", "stopped"], ["device_stop", "PausedCritical", "stopped"]] as const)(
         "after an interrupted %s records that the machine is %s and repeats nothing", async (command, state, status) => {
             const f = savedReplayFixture(command);
             f.setState(state);
@@ -160,10 +160,11 @@ describe("Hyper-V start and stop journals with the real classifier", () => {
         expect(f.ports.clearJournal).not.toHaveBeenCalled();
     });
 
-    it("retains Saved for a stop journal without treating it as canonical Off or issuing start", async () => {
+    it("waits for a machine that is still stopping, but not when it is to be turned off by force", async () => {
         const f = savedReplayFixture("device_stop");
+        f.setState("Stopping");
         expect(await f.application.reconcile("owner", "windows-vm", f.device.id, 100000)).toMatchObject({
-            ok: false, reason: "conflict", journalDisposition: "retain", error: "hyper-v-operation-still-transitioning", detail: "Saved",
+            ok: false, reason: "conflict", journalDisposition: "retain", error: "hyper-v-operation-still-transitioning", detail: "Stopping",
         });
         expect(f.classifications[0]).toMatchObject({ kind: "pending", action: "wait", reason: "transitioning-or-unknown" });
         expect(f.replayPower).not.toHaveBeenCalled();
@@ -172,6 +173,11 @@ describe("Hyper-V start and stop journals with the real classifier", () => {
         expect(f.journal()).toBe(f.savedJournal);
         expect(f.ports.publish).not.toHaveBeenCalled();
         expect(f.ports.clearJournal).not.toHaveBeenCalled();
+        expect(await f.application.invoke("owner", { ...f.request, force: false }, 100000)).toMatchObject({ kind: "refused", error: "hyper-v-operation-still-transitioning" });
+        expect(f.ports.executeStop).not.toHaveBeenCalled();
+        expect(await f.application.invoke("owner", { ...f.request, force: true }, 100000)).toMatchObject({ kind: "stopped" });
+        expect(f.ports.executeStop).toHaveBeenCalledOnce();
+        expect(f.journal()).toBeNull();
     });
 
     it.each(["vm-id", "vm-name", "notes", "disk-identity", "disk-path"] as const)("withholds Saved replay authority after the real %s fence rejects", async fence => {

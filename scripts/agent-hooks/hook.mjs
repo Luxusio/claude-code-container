@@ -1,7 +1,7 @@
 // What Claude Code and Codex run at their events, so that CCC knows what the session does: node hook.mjs <what>
 // One file without other modules, because it also runs in containers. It never disturbs the CLI: whatever fails, it says nothing and ends well.
 // Neither message contents nor the key are arguments or shell input.
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { closeSync, fstatSync, openSync, readFileSync, readSync } from "node:fs";
 import { Agent, request } from "node:http";
@@ -44,10 +44,19 @@ function needed(from, name) {
 }
 /** Ends once the CLI has it. */
 const say = answer => new Promise((done,fail) => { process.stdout.write(JSON.stringify(answer) + "\n",error => { if (error) fail(error); else done(); }); });
+const caller = process.ppid;
+let looked = Date.now();
 /** Nobody waits for the answer any more. */
-function isLeft() {
-    if (!isWindows) return process.ppid === 1;
-    try { process.kill(process.ppid,0); return false; } catch (error) { return error.code === "ESRCH"; }
+async function isLeft() {
+    if (!isWindows) return process.ppid === 1 || process.ppid !== caller;
+    try { process.kill(caller,0); } catch (error) { if (error.code === "ESRCH") return true; }
+    // Another process can have the number by now. It began after this one. Asking for that takes a program, so only once a minute.
+    if (Date.now() - looked < 60_000) return false;
+    looked = Date.now();
+    const later = `if ((Get-Process -Id ${caller}).StartTime -gt (Get-Process -Id ${process.pid}).StartTime) { 'later' }`;
+    return new Promise(done => {
+        execFile("powershell",["-NoProfile","-NonInteractive","-Command",later],{timeout:20_000,windowsHide:true},(error,out) => { done(!error && out.trim() === "later"); });
+    });
 }
 /** The shell in which the CLI itself would have run the command of the user. Git Bash sets MSYSTEM for its programs. */
 const shell = !isWindows ? ["/bin/sh","-c"] : process.env.MSYSTEM ? ["bash","-c"] : ["powershell","-NoProfile","-Command"];
@@ -142,7 +151,7 @@ const all = {
         }
         while (answer?.wait) {
             await pause(1000);
-            if (isLeft()) return;
+            if (await isLeft()) return;
             try { answer = await ask("/stopping",{waiting:answer.wait},5); } catch (error) { isLater(error); }
         }
         if (!answer?.reason) return;
@@ -172,7 +181,7 @@ const all = {
         for (let i = 0; i < 10 && !data.use; i++) { await pause(100); find(); }
         let decision;
         while (!decision) {
-            if (isLeft()) return;
+            if (await isLeft()) return;
             find();
             let answer;
             try { answer = await ask("/asking",data,30); }

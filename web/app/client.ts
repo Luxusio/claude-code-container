@@ -16,10 +16,13 @@ export async function openTabs() {
 }
 /** Terminals know a tab by this ID. It survives a reload, so the tab may go on typing. A duplicated tab gets another one. */
 export async function tabClient() {
-    const name = "ccc-client", saved = sessionStorage.getItem(name);
+    const name = "ccc-client";
+    let saved: string | null = null;
+    // The browser may refuse to keep anything. Then a reload is a new tab.
+    try { saved = sessionStorage.getItem(name); } catch { /* no storage */ }
     if (saved && /^[a-f0-9-]{36}$/.test(saved) && await take(saved)) return saved;
     const id = crypto.randomUUID();
-    sessionStorage.setItem(name,id);
+    try { sessionStorage.setItem(name,id); } catch { /* no storage */ }
     void take(id);
     return id;
 }

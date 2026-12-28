@@ -273,17 +273,13 @@ describe("broken repair semantic admission and native compensation", () => {
             .toThrow("Explicit confirmation is required to replace broken worktree content.");
     });
 
-    it("preserves status-only acceptance when a completed native add also carries a process error", () => {
+    it("does not trust an add that carries a process error, whatever its status", () => {
         const f = brokenCheckout();
         injection.processStatus = 0;
-        expect(fixBrokenWorktree(f.source, f.workspace, "nested", f.branch, true))
-            .toEqual({ name: "nested", branch: f.branch, action: "worktree-new" });
+        expect(fixBrokenWorktree(f.source, f.workspace, "nested", f.branch, true)).toBeNull();
         injection.processStatus = undefined;
-        expect(isValidWorktree(f.destination, f.nestedSource)).toBe(true);
+        expect(injection.compensatedReceipt).toBe(injection.addedReceipt);
         expect(readFileSync(join(f.destination, "operator.txt"), "utf8")).toBe("preserve broken content\n");
-        expect(readFileSync(join(f.destination, "owned.txt"), "utf8")).toBe("original source content\n");
-        expect(git(f.nestedSource, "status", "--porcelain")).toBe("");
-        expect(injection.compensatedReceipt).toBeUndefined();
     });
 
     it.each(["semantic", "native"] as const)("restores the exact broken checkout after a side-effecting %s refusal", kind => {
@@ -295,7 +291,7 @@ describe("broken repair semantic admission and native compensation", () => {
         expect(injection.addedReceipt).toBeDefined();
         expect(injection.addedReceipt).not.toBeNull();
         expect(injection.compensatedReceipt).toBe(injection.addedReceipt);
-        expect(injection.diagnostic).toBe(kind === "semantic" ? "  classified broken refusal  \n" : "  fatal: broken native detail  \n");
+        expect(injection.diagnostic).toBe(kind === "semantic" ? "  classified broken refusal  \n" : "fatal: broken native detail");
         expect(lstatSync(f.destination).ino).toBe(f.originalInode);
         expect(readFileSync(join(f.destination, "operator.txt"), "utf8")).toBe("preserve broken content\n");
         expect(existsSync(join(f.destination, ".git"))).toBe(false);

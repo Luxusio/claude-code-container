@@ -51,6 +51,23 @@ export const parts = {
         await page("p");
         assert.equal(await box.isVisible(),true);
     },
+    async "a preparation that has ended is not asked for again with its old id"(t) {
+        await begin(t,read([]));
+        const field = t.page.locator(".thread-main").getByLabel("세션에 할 말"), prepares = async () => (await t.calls("environmentPrepare")).map(c => c.params.requestId);
+        await t.on("threadSay",{failure:{code:"environment-not-ready",text:"준비되지 않았습니다."}});
+        await t.on("environmentReady",{answer:{ready:false,reason:"stopped"}});
+        await t.on("environmentPrepare",{failure:{code:"unconfirmed",kind:"unsure"}});
+        const send = async () => { await field.fill("해 줘"); await field.press("Enter"); await t.settle(); };
+        await send();
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "environmentPrepare"));
+        const [first] = await prepares();
+        await t.on("environmentOperation",{answer:{operation:{id:first,action:"prepare",state:"failed",phase:"setup",code:"prepare-failed"}}});
+        await t.page.getByRole("button",{name:"다시 확인"}).click();
+        await t.settle();
+        const all = await prepares();
+        assert.equal(all.length,2);
+        assert.notEqual(all[1],first);
+    },
     async "an answer that is being written stays when another conversation asks something"(t) {
         const ask = question => ({state:"waiting",runs:true,session:"s" + question,asks:[{id:"q" + question,tool:"AskUserQuestion",about:{},choices:[{question,options:[{label:"예"}]}]}]});
         const {news} = await begin(t,read([thread("a",ask("하나?"))])), field = t.page.locator(".thread-main").getByLabel("하나? 직접 쓰기");

@@ -8,7 +8,7 @@ export function createWorkspaceContentRepairAdmission(ports: WorkspaceContentRep
         branch: string,
     ): Promise<void> {
         try {
-            const fixed = ports.repairConfirmed(cwd, wsPath, name, branch, true);
+            const fixed = await ports.repairConfirmed(cwd, wsPath, name, branch, true);
             ports.report({ kind: "outcome", name, fixed: Boolean(fixed), afterSetAside: false });
             return;
         } catch (error) {
@@ -24,7 +24,7 @@ export function createWorkspaceContentRepairAdmission(ports: WorkspaceContentRep
             const preserved = ports.setAsideConflicts(error.worktreeRoot, error.conflicts);
             ports.report({ kind: "set-aside", name, preserved });
             try {
-                const fixed = ports.repairConfirmed(cwd, wsPath, name, branch, true);
+                const fixed = await ports.repairConfirmed(cwd, wsPath, name, branch, true);
                 ports.report({ kind: "outcome", name, fixed: Boolean(fixed), afterSetAside: true });
             } catch (retryError) {
                 ports.report({ kind: "retry-failure", name, cause: retryError, preserved });

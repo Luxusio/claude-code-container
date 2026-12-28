@@ -2247,7 +2247,7 @@ describe("device-lab Hyper-V broker", () => {
                 const ready = command.args?.at(-1)?.includes("ccc-hyper-v-linux-ready");
                 const target = command.args?.at(-2) || "";
                 expect(command.args).not.toContain("StrictHostKeyChecking=accept-new");
-                const encodedCommand = /printf %s ([A-Za-z0-9+/=]+) \| base64 -d \| bash/.exec(command.args?.at(-1) || "")?.[1];
+                const encodedCommand = /bash -c "\$\(printf %s ([A-Za-z0-9+/=]+) \| base64 -d\)" <\/dev\/null/.exec(command.args?.at(-1) || "")?.[1];
                 const guestCommand = encodedCommand ? Buffer.from(encodedCommand, "base64").toString("utf8") : "";
                 const download = guestCommand.includes("head -c") && guestCommand.includes("base64 -w0");
                 if (guestCommand.includes("CCC_HYPER_V_GUI_READY")) {
@@ -3018,9 +3018,9 @@ describe("device-lab Hyper-V broker", () => {
             expect(await guiType.json()).toMatchObject({ result: { tool: "device_type", provider: "hyper-v-ssh-x11", applied: true } });
             const guiTypeCalls = commandRunner.mock.calls.slice(beforeGuiType).map(([command]) => command);
             const guiTypeSsh = guiTypeCalls.find((command) => command.provider === "hyper-v-ssh" &&
-                command.args?.at(-1)?.includes("base64 -d | bash"));
+                command.args?.at(-1)?.includes("base64 -d)\" </dev/null"));
             expect(guiTypeSsh).toBeTruthy();
-            const guiTypeEnvelope = /printf %s ([A-Za-z0-9+/=]+) \| base64 -d \| bash/.exec(guiTypeSsh?.args?.at(-1) || "");
+            const guiTypeEnvelope = /bash -c "\$\(printf %s ([A-Za-z0-9+/=]+) \| base64 -d\)" <\/dev\/null/.exec(guiTypeSsh?.args?.at(-1) || "");
             const guiTypeScript = Buffer.from(guiTypeEnvelope?.[1] || "", "base64").toString("utf8");
             expect(guiTypeScript).toContain("xdotool type --clearmodifiers --delay 10 --file -");
             expect(guiTypeScript).not.toContain("touch /tmp/ccc-gui-input");
@@ -3041,8 +3041,8 @@ describe("device-lab Hyper-V broker", () => {
             expect(consoleInputs.at(-1)).toMatchObject({ action: "cursor", x: 320, y: 240 });
             expect(consoleInputs.some((input) => (input as { action?: string }).action === "scroll")).toBe(false);
             const guiScrollSsh = commandRunner.mock.calls.slice(beforeGuiScroll).map(([command]) => command)
-                .find((command) => command.provider === "hyper-v-ssh" && command.args?.at(-1)?.includes("base64 -d | bash"));
-            const guiScrollEnvelope = /printf %s ([A-Za-z0-9+/=]+) \| base64 -d \| bash/.exec(guiScrollSsh?.args?.at(-1) || "");
+                .find((command) => command.provider === "hyper-v-ssh" && command.args?.at(-1)?.includes("base64 -d)\" </dev/null"));
+            const guiScrollEnvelope = /bash -c "\$\(printf %s ([A-Za-z0-9+/=]+) \| base64 -d\)" <\/dev\/null/.exec(guiScrollSsh?.args?.at(-1) || "");
             expect(Buffer.from(guiScrollEnvelope?.[1] || "", "base64").toString("utf8")).toContain("xdotool click --repeat 3 --delay 40 4");
             sshFailure = true;
             const failedType = await tool("device_type", { text: "guest input" });
@@ -3056,7 +3056,7 @@ describe("device-lab Hyper-V broker", () => {
             expect(rebooted.status, JSON.stringify(await rebooted.clone().json())).toBe(200);
             expect(await rebooted.json()).toEqual(expect.objectContaining({ result: expect.objectContaining({ device: expect.objectContaining({ status: "running", bootReady: true }), boot: expect.objectContaining({ provider: "hyper-v-ssh", ready: true }) }) }));
             expect(guiProvisionCalls).toBe(1);
-            expect(rebootForces.at(-1)).toBe(false);
+            expect(rebootForces).toEqual([]);
             expect(bootstrapNetworkCleanups).toBe(2);
             const bootstrapCalls = commandRunner.mock.calls.map(([command]) => ({
                 operation: hyperVWindowsOperationRequest(command)?.operation,
@@ -3260,9 +3260,9 @@ describe("device-lab Hyper-V broker", () => {
             expect(existsSync(snapshotJournalPath)).toBe(true);
             writeFileSync(snapshotJournalPath, JSON.stringify(stagedCreateJournal));
             const unknownIdRepair = await invoke({ backend: "linux-vm", command: "device_status", deviceId });
-            expect(unknownIdRepair.status).toBe(409);
-            expect(await unknownIdRepair.json()).toEqual(expect.objectContaining({ error: "hyper-v-snapshot-create-outcome-indeterminate" }));
-            expect(existsSync(snapshotJournalPath)).toBe(true);
+            expect(unknownIdRepair.status).toBe(200);
+            expect(existsSync(snapshotJournalPath)).toBe(false);
+            expect(readSnapshotDevice()).toMatchObject({ snapshots: [{ id: createdSnapshotId, name: "baseline" }] });
             writeFileSync(snapshotJournalPath, JSON.stringify({ ...stagedCreateJournal, snapshotId: createdSnapshotId }));
             expect((await invoke({ backend: "linux-vm", command: "device_status", deviceId })).status).toBe(200);
             expect(existsSync(snapshotJournalPath)).toBe(false);

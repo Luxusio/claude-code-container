@@ -1527,7 +1527,7 @@ describe("device-lab host broker lifecycle commands", () => {
             });
             try {
                 const response = await f.invoke("device_snapshot_restore", { snapshotId: f.snapshotId, confirmDestructive: true }), body = await response.json();
-                expect(response.status, JSON.stringify(body)).toBe(late ? 504 : 200);
+                expect(response.status, JSON.stringify(body)).toBe(late ? 502 : 200);
                 expect(f.calls.filter(call => call.operation === "hyper-v-ssh").map(call => call.timeoutMs)).toEqual([999]);
                 for (const call of f.calls) {
                     expect(Number.isInteger(call.timeoutMs)).toBe(true);
@@ -1535,9 +1535,10 @@ describe("device-lab host broker lifecycle commands", () => {
                     expect(call.timeoutMs).toBeLessThanOrEqual(Math.floor(240000 - call.elapsed));
                 }
                 if (late) {
-                    expect(body).toMatchObject({ ok: false, error: "hyper-v-operation-deadline-exceeded" });
-                    expect(JSON.parse(readFileSync(f.snapshotJournal, "utf8"))).toMatchObject({ tool: "device_snapshot_restore", snapshotId: f.snapshotId });
-                    expect(readFileSync(f.stateFile)).toEqual(f.originalState);
+                    expect(body).toMatchObject({ ok: false, error: "hyper-v-linux-guest-provider-failed", remedy: expect.stringContaining("Start the device again") });
+                    // The restore happened, so the device is not blocked by it.
+                    expect(existsSync(f.snapshotJournal)).toBe(false);
+                    expect(JSON.parse(readFileSync(f.stateFile, "utf8")).devices[0]).toMatchObject({ activeSnapshotId: f.snapshotId, status: "running", bootReady: false });
                 } else {
                     expect(body).toMatchObject({ ok: true, result: { device: { activeSnapshotId: f.snapshotId, status: "running", bootReady: true } } });
                     expect(existsSync(f.snapshotJournal)).toBe(false);
@@ -3588,9 +3589,7 @@ describe("device-lab host broker lifecycle commands", () => {
             expect(commandRunner.mock.calls.filter(([command]) => providerScript(command).includes("New-NetNat -Name $NatName"))).toHaveLength(0);
             expect(commandRunner.mock.calls.filter(([command]) => isHyperVNetworkCleanupScript(providerScript(command)))).toHaveLength(0);
             const snapshotRepairCalls = commandRunner.mock.calls.filter(([command]) => nativeLibraryRequest(command)?.operation === "Repair-VMSnapshotState");
-            // The indeterminate protocol-failure fixture above clears its synthetic journal
-            // before the independent drift case, so it contributes no repair call here.
-            expect(snapshotRepairCalls).toHaveLength(10);
+            expect(snapshotRepairCalls).toHaveLength(11);
             for (const [command] of snapshotRepairCalls) {
                 expect(nativeLibraryRequest(command)).toMatchObject({ expectedCheckpointPolicy: "ProductionOnly" });
             }

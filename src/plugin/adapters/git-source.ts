@@ -3,18 +3,18 @@ import { mkdtemp, readdir, rm, stat } from "node:fs/promises";
 import { devNull, tmpdir } from "node:os";
 import { join } from "node:path";
 import { ask, missing, type Args } from "../../git/adapters/process.js";
-import { checkFiles, PluginError, isPrivatePath, limits, withoutPrivate, type SourceFile } from "../domain/index.js";
+import { createWorkspaceBranchValidation } from "../../workspace/application/workspace-branch-validation.js";
+import { checkFiles, isRepositoryAddress, PluginError, isPrivatePath, limits, withoutPrivate, type SourceFile } from "../domain/index.js";
 
 /** The signal of a request ends earlier. */
 const maximum = 30 * 60000;
+const checkName = createWorkspaceBranchValidation({utf8ByteLength:text => Buffer.byteLength(text)});
+/** A branch, tag or commit by the rules of Git. With a `+` first it would be an instruction of its own. */
+const isRef = (ref: string) => { try { return checkName(ref) === ref && !ref.startsWith("+"); } catch { return false; } };
 /** Kept in the state and shown, so an address with a password or token is refused. */
 export function checkRepository(url: string, ref?: string) {
-    const scp = /^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:[^\s\\]+$/.test(url);
-    let parsed;
-    try { parsed = new URL(url); } catch { /* may be user@host:path */ }
-    const ok = scp || (parsed && ["https:","http:","ssh:"].includes(parsed.protocol) && parsed.hostname && !parsed.hostname.startsWith("-") && !parsed.password && (parsed.protocol === "ssh:" || !parsed.username));
-    if (!ok || url.length > 1000 || /[\u0000-\u0020\u007f]/.test(url)) throw new PluginError("repository-invalid","https, http 또는 ssh 저장소 주소를 입력하세요. 비밀번호나 토큰은 주소에 넣지 않습니다.");
-    if (ref !== undefined && (!/^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/.test(ref) || ref.includes("..") || ref.endsWith(".lock"))) throw new PluginError("repository-invalid","브랜치나 태그 이름을 확인하세요.");
+    if (!isRepositoryAddress(url)) throw new PluginError("repository-invalid","https, http 또는 ssh 저장소 주소를 입력하세요. 비밀번호나 토큰은 주소에 넣지 않습니다.");
+    if (ref !== undefined && !isRef(ref)) throw new PluginError("repository-invalid","브랜치나 태그 이름을 확인하세요.");
 }
 
 // The user's own Git settings stay in use, because they hold the login for company servers. Nothing else may run or change.

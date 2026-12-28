@@ -86,7 +86,7 @@ export function codexConfigFileAclScript(containerUid: string): string {
     if (!/^\d+$/.test(containerUid) || Number(containerUid) >= 0xffffffff) {
         throw new Error("Unable to prepare Codex credentials: invalid container user identity");
     }
-    return `python3 - ${containerUid} <<'CCC_CODEX_FILE_ACL'\n${CODEX_CONFIG_FILE_ACL}\nCCC_CODEX_FILE_ACL`;
+    return `/usr/bin/python3 -I - ${containerUid} <<'CCC_CODEX_FILE_ACL'\n${CODEX_CONFIG_FILE_ACL}\nCCC_CODEX_FILE_ACL`;
 }
 
 // The caller validates the profile's host-owned bind source before invoking

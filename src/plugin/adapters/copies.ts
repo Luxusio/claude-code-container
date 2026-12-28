@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, lstatSync } from "node:fs";
-import { mkdir, open, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { z } from "zod";
+import { readBelow, readTree as readFiles, UnsafeFile } from "@ccc/safe-files";
 import { featureDirectory } from "../../server/adapters/json-store.js";
 import { checkFiles, checkPath, PluginError, isPrivateFolder, isPrivatePath, limits, listing, formerFile, missingManifest, pluginFile, withoutPrivate, type SourceFile } from "../domain/index.js";
 import type { Copies } from "../ports/index.js";
@@ -16,24 +17,24 @@ export function revisionOf(files: readonly SourceFile[]) {
 /** Reads every regular file. A link could point anywhere and change later, so it is refused. */
 async function readTree(root: string, skip: (path: string, directory: boolean) => boolean): Promise<SourceFile[]> {
     const files: SourceFile[] = [];
-    let total = 0;
-    async function walk(directory: string) {
-        for (const entry of await readdir(directory,{withFileTypes:true})) {
-            const full = join(directory,entry.name), path = relative(root,full).split(sep).join("/");
-            if (skip(path,entry.isDirectory())) continue;
-            if (entry.isDirectory()) { await walk(full); continue; }
-            if (!entry.isFile()) throw new PluginError("package-unsafe","링크나 특수 파일은 사용할 수 없습니다: " + path);
-            const file = await open(full,"r");
-            try {
-                const {size} = await file.stat();
-                total += size;
-                if (files.length >= limits.files || total > limits.bytes) checkFiles([{path,size:Infinity}]);
-                const bytes = await file.readFile();
-                files.push({path:path.normalize("NFC"),bytes});
-            } finally { await file.close(); }
-        }
+    let left = limits.bytes, now = "";
+    const unsafe = () => new PluginError("package-unsafe","링크나 특수 파일은 사용할 수 없습니다: " + now);
+    try {
+        await readFiles(root,"",({path,kind}) => {
+            now = path;
+            if (skip(path,kind === "folder")) return undefined;
+            if (kind === "other") throw unsafe();
+            if (kind === "file" && files.length >= limits.files) checkFiles([{path,size:Infinity}]);
+            return left;
+        },(path,bytes) => {
+            left -= bytes.length;
+            files.push({path:path.normalize("NFC"),bytes});
+        });
+    } catch (error) {
+        if (!(error instanceof UnsafeFile)) throw error;
+        if (error.trouble === "large") checkFiles([{path:now,size:Infinity}]);
+        throw unsafe();
     }
-    await walk(root);
     return files;
 }
 
@@ -75,6 +76,25 @@ export async function readFolder(path: string): Promise<Content & {path: string}
     return {path:root,files,omitted:[...named,...omitted].sort()};
 }
 
+/** A server may name any of the files as its program, so each one can be executed. */
+const copied = 0o500;
+/** Writes the files of a plugin below a new folder. Every copy that something runs from is made here. */
+export async function writeCopy(directory: string, files: readonly SourceFile[]) {
+    for (const {path,bytes} of files) {
+        const file = join(directory,...path.split("/"));
+        await mkdir(dirname(file),{recursive:true,mode:0o700});
+        await writeFile(file,bytes,{mode:copied,flag:"wx"});
+    }
+}
+/** Copies of an earlier CCC lack the right to execute. */
+async function allowExecution(directory: string, files: readonly SourceFile[]) {
+    if (process.platform === "win32") return;
+    for (const {path} of files) {
+        const file = join(directory,...path.split("/"));
+        if (!((await lstat(file)).mode & 0o100)) await chmod(file,copied);
+    }
+}
+
 const root = () => join(featureDirectory("plugins"),"copies");
 const folder = (plugin: string, revision = "") => join(root(),plugin,revision);
 
@@ -95,12 +115,7 @@ export const copies: Copies & {directory: typeof folder; verify(plugin: string, 
         try { await copies.verify(plugin,revision); return revision; } catch { /* absent or damaged: write it again */ }
         const temporary = join(root(),".new-" + randomUUID());
         try {
-            for (const {path,bytes} of files) {
-                const file = join(temporary,...path.split("/"));
-                await mkdir(dirname(file),{recursive:true,mode:0o700});
-                // A server may name one of them as its program.
-                await writeFile(file,bytes,{mode:0o500,flag:"wx"});
-            }
+            await writeCopy(temporary,files);
             await mkdir(folder(plugin),{recursive:true,mode:0o700});
             await rm(target,{recursive:true,force:true});
             await rename(temporary,target);
@@ -116,6 +131,7 @@ export const copies: Copies & {directory: typeof folder; verify(plugin: string, 
         }
         if (!files || revisionOf(files) !== revision)
             throw new PluginError("integrity","저장된 사본이 설치할 때와 다릅니다. 실행하지 않았습니다. 플러그인이 자기 코드 폴더에 파일을 썼을 수도 있습니다. 다른 버전으로 되돌리거나 다시 불러오세요.");
+        await allowExecution(folder(plugin,revision),files);
         return files;
     },
     async hashes(plugin,revision) { return (await copies.verify(plugin,revision)).map(({path,bytes}) => ({path,sha256:sha256(bytes)})); },
@@ -157,5 +173,5 @@ export function decodePackage(text: string): Content {
 
 export async function readCopy(plugin: string, revision: string, path: string) {
     checkPath(path);
-    return readFile(join(folder(plugin,revision),...path.split("/")),"utf8");
+    return readBelow(folder(plugin,revision),path,limits.bytes).toString("utf8");
 }

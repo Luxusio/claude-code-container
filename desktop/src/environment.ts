@@ -3,8 +3,9 @@ import { homedir, userInfo } from "node:os";
 import { delimiter, join } from "node:path";
 
 export type Environment = Record<string,string>;
-/** What belongs to this app or to the shell that was asked, and not to the user's terminals. */
-const foreign = /^(_|PWD|OLDPWD|SHLVL|__CFBundleIdentifier|XPC_\w+|ELECTRON_\w+|CHROME_\w+)$/;
+/** What belongs to this app or to the shell that was asked, and not to the user's terminals. Electron and Chromium set only these.
+ *  Others with such a name are the user's, for example CHROME_EXECUTABLE for Flutter and ELECTRON_MIRROR. */
+const foreign = /^(_|PWD|OLDPWD|SHLVL|__CFBundleIdentifier|XPC_\w+|ELECTRON_RUN_AS_NODE|ELECTRON_NO_ATTACH_CONSOLE|CHROME_DESKTOP|CHROME_CRASHPAD_PIPE_NAME|CHROME_RESTART)$/;
 const kept = (source: NodeJS.ProcessEnv) => Object.fromEntries(Object.entries(source)
     .filter((entry): entry is [string,string] => entry[1] !== undefined && !foreign.test(entry[0])));
 

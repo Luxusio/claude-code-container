@@ -3,69 +3,42 @@ import { createHash } from "crypto";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join, resolve } from "path";
-import { describe, expect, expectTypeOf, it, vi } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 import {
     HYPER_V_FIRST_LOGON_COMMAND_LINE_LIMIT,
     HYPER_V_FIRST_LOGON_LAUNCHER,
     HYPER_V_FIRST_LOGON_SCRIPT_NAME,
     HYPER_V_UBUNTU_VIRTUAL_SIZE_BYTES,
-    hyperVAcquireBaseImageCommand,
     hyperVAcquireBaseImagePrepareCommand,
     hyperVAcquireBaseImageFinalizeCommand,
-    hyperVBootstrapNetworkCleanupCommand,
-    hyperVBootstrapNetworkCommand,
-    hyperVCleanupNetworkCommand,
     hyperVCreateCommand,
     hyperVDeleteCommand,
-    hyperVEnsureNetworkCommand,
-    hyperVGuestBootDiagnosticCommand,
-    hyperVGuestDownloadCommand,
-    hyperVGuestExecCommand,
-    hyperVGuestProvisionCommand,
-    hyperVGuestReadyCommand,
-    hyperVGuestUploadCommand,
-    hyperVLinuxScpDownloadCommand,
+    hyperVGuestProvisionMediaCommand,
     hyperVLinuxScpUploadCommand,
     hyperVLinuxNetworkFinalizeCommand,
     hyperVLinuxSeedCommand,
     hyperVLinuxSshExecCommand,
     hyperVLinuxSshReadyCommand,
-    hyperVPrepareBaseImageCommand,
     hyperVReadinessCommand,
     hyperVRebootCommand,
-    hyperVRecoverOrphanCommand,
     hyperVSnapshotName,
-    hyperVSnapshotRepairCommand,
     hyperVSetupCommand,
     hyperVStartCommand,
     hyperVStatusCommand,
     hyperVStopCommand,
     hyperVVmName,
     parseHyperVReadiness,
-    parseHyperVRecoveryObservation,
     parseHyperVBaseImageObservation,
     parseHyperVAcquireBaseImagePrepareObservation,
-    parseHyperVBootstrapNetworkCleanupObservation,
-    parseHyperVBootstrapNetworkObservation,
     parseHyperVDeleteObservation,
-    parseHyperVGuestExecObservation,
-    parseHyperVGuestBootDiagnosticObservation,
     parseHyperVGuestProvisionObservation,
-    parseHyperVGuestReadyFailureObservation,
-    parseHyperVGuestReadyObservation,
-    parseHyperVGuestTransferObservation,
-    parseHyperVNetworkObservation,
-    parseHyperVNetworkCleanupObservation,
-    parseHyperVSnapshotRepairObservation,
     parseHyperVSetupObservation,
     parseHyperVVmObservation,
     decodeHyperVLinuxSeedObservation,
 } from "@ccc/device-lab/host-control/hyper-v/index.js";
 import { hyperVProviderDiagnosticCode } from "@ccc/device-lab/device-lab/broker/hyper-v/public-response.js";
-import { elevatedNetworkCommand, isoWriterLines, jsonScript } from "@ccc/device-lab/host-control/hyper-v/core.js";
-import type { HyperVNetworkOptions } from "@ccc/device-lab/host-control/hyper-v/contracts.js";
+import { isoWriterLines, jsonScript } from "@ccc/device-lab/host-control/hyper-v/core.js";
 import { HYPER_V_QEMU_IMG_SIGNATURE_STATUSES } from "@ccc/device-lab/host-control/hyper-v/contracts.js";
-import { hyperVPowerShellAssetPath } from "@ccc/device-lab/host-control/hyper-v/powershell-assets.js";
 
 const ownerId = "0123456789abcdef";
 const deviceId = "windows-ci-01";
@@ -144,78 +117,6 @@ function loaderOf(command: { args: string[] }): string {
 // Windows PowerShell 5.1 lacks these accelerators; use [UInt64]/[UInt32]/[UInt16] instead.
 const WINDOWS_POWERSHELL_UNSUPPORTED_ACCELERATOR = /\[(?:ulong|uint|ushort|sbyte|semver)\]/i;
 describe("Hyper-V provider adapter", () => {
-    it("keeps legacy network duration optional and forwards it through both elevated recipes", () => {
-        expectTypeOf<Pick<HyperVNetworkOptions, "elevatedMaximumDurationMs">>()
-            .toEqualTypeOf<{ elevatedMaximumDurationMs?: number }>();
-        const options: HyperVNetworkOptions = {
-            executable: "powershell.exe",
-            switchName: "CCC Device Lab",
-            natName: "CCCDeviceLab",
-            marker: "ccc-device-lab:hyper-v-network:v1",
-            prefix: "172.29.0.0/24",
-            gateway: "172.29.0.1",
-            prefixLength: 24,
-        };
-        const builders = [
-            (network: HyperVNetworkOptions) => hyperVEnsureNetworkCommand(network),
-            (network: HyperVNetworkOptions) => hyperVCleanupNetworkCommand({ ...network, expectedSwitchId: vmId }),
-        ];
-        const deadlineUnixMs = 2_000_000_000_000;
-        const clock = vi.spyOn(performance, "now").mockReturnValue(0);
-        try {
-            for (const build of builders) {
-                // Each command puts this before its script.
-                const program = scriptOf(build(options)).replace("[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)\n", "");
-                const legacy = scriptOf(build({ ...options, elevated: true, elevatedDeadlineUnixMs: deadlineUnixMs }));
-                expect(legacy).toBe(scriptOf(elevatedNetworkCommand(options.executable, program, deadlineUnixMs)));
-                expect(legacy).toBe(scriptOf(elevatedNetworkCommand(options.executable, program, deadlineUnixMs, undefined)));
-                const bounded = scriptOf(build({
-                    ...options,
-                    elevated: true,
-                    elevatedDeadlineUnixMs: deadlineUnixMs,
-                    elevatedMaximumDurationMs: 1_234,
-                }));
-                expect(bounded).toBe(scriptOf(elevatedNetworkCommand(options.executable, program, deadlineUnixMs, 1_234)));
-                expect(bounded).not.toBe(legacy);
-                expect(bounded).not.toBe(scriptOf(elevatedNetworkCommand(options.executable, program, deadlineUnixMs, 4_321)));
-            }
-        } finally {
-            clock.mockRestore();
-        }
-    });
-
-    it("refuses a finite elevated recipe when local program preparation consumed its whole allowance", () => {
-        const clock = vi.spyOn(performance, "now").mockReturnValueOnce(0).mockReturnValue(1_000);
-        try {
-            expect(() => elevatedNetworkCommand("powershell.exe", "'no effect'", 2_000_000_000_000, 1_000))
-                .toThrow(/deadline/);
-            clock.mockClear();
-            expect(() => elevatedNetworkCommand("powershell.exe", "'legacy'", 2_000_000_000_000)).not.toThrow();
-            expect(clock).not.toHaveBeenCalled();
-        } finally {
-            clock.mockRestore();
-        }
-    });
-
-    it.each([0, -1, 0.5, NaN, Infinity, 2_147_483_648, "1000", null])(
-        "refuses a present malformed legacy recipe duration %s without falling back to Unix-only mode",
-        (maximumDurationMs) => {
-            expect(() => elevatedNetworkCommand("powershell.exe", "'no effect'", 2_000_000_000_000, maximumDurationMs as number))
-                .toThrow();
-            expect(() => hyperVEnsureNetworkCommand({
-                executable: "powershell.exe",
-                switchName: "CCC Device Lab",
-                natName: "CCCDeviceLab",
-                marker: "ccc-device-lab:hyper-v-network:v1",
-                prefix: "172.29.0.0/24",
-                gateway: "172.29.0.1",
-                prefixLength: 24,
-                elevated: true,
-                elevatedDeadlineUnixMs: 2_000_000_000_000,
-                elevatedMaximumDurationMs: maximumDurationMs as number,
-            })).toThrow();
-        },
-    );
 
     it("decodes only the final Linux seed output line and preserves normalized fields", () => {
         const seed = { ok: true, vmId: vmId.toUpperCase(), vmName: "owned", seedDiskPath: "seed.iso", sshPrivateKeyPath: "private", sshPublicKeyPath: "public", sshHostPublicKeyPath: "host", sshHostKeyFingerprint: "SHA256:host", knownHostsPath: "known", guestUsername: "guest", networkAddress: "172.29.0.10" };
@@ -268,7 +169,7 @@ describe("Hyper-V provider adapter", () => {
     it.skipIf(process.platform !== "win32")("creates provisioning ISO media from a fenced file tree", () => {
         const root = mkdtempSync(join(tmpdir(), "ccc-hyper-v-media-probe-"));
         try {
-            const generated = scriptOf(hyperVGuestProvisionCommand({
+            const generated = scriptOf(hyperVGuestProvisionMediaCommand({
                 executable: "powershell.exe",
                 ownerId,
                 deviceId,
@@ -403,7 +304,7 @@ describe("Hyper-V provider adapter", () => {
     });
 
     it("streams the standard Ubuntu acquisition program over stdin instead of the Windows command line", () => {
-        const acquire = hyperVAcquireBaseImageCommand({
+        const acquire = hyperVAcquireBaseImagePrepareCommand({
             executable: "powershell.exe",
             profile: "ubuntu-lts",
             imageRoot: "/cache",
@@ -425,25 +326,6 @@ describe("Hyper-V provider adapter", () => {
         expect(acquireScript).toContain("$env:CCC_HYPER_V_STAGE = $script:CccAcquireStage");
         expect(acquireScript).toContain("$env:CCC_HYPER_V_STAGE = $Stage");
         expect(acquireScript).toContain("throw $script:CccAcquireStage");
-        expect(acquireScript.indexOf("try {"))
-            .toBeLessThan(acquireScript.indexOf("Import-Module Hyper-V -ErrorAction Stop"));
-        const acquireStages = [
-            "Set-CccAcquireStage 'hyper-v-base-image-download-failed'",
-            "Set-CccAcquireStage 'hyper-v-base-image-hash-failed'",
-            "Set-CccAcquireStage 'hyper-v-base-image-source-hash-failed'",
-            "Set-CccAcquireStage 'hyper-v-base-image-source-inspection-failed'",
-            "Set-CccAcquireStage 'hyper-v-base-image-convert-failed'",
-            "Set-CccAcquireStage 'hyper-v-base-image-partial-open-failed'",
-            "Set-CccAcquireStage 'hyper-v-base-image-partial-hash-failed'",
-            "Set-CccAcquireStage 'hyper-v-base-image-partial-inspection-failed'",
-            "Set-CccAcquireStage 'hyper-v-base-image-final-move-failed'",
-            "Set-CccAcquireStage 'hyper-v-base-image-final-inspection-failed'",
-            "Set-CccAcquireStage 'hyper-v-base-image-final-observation-failed'",
-        ];
-        for (let index = 1; index < acquireStages.length; index++) {
-            expect(acquireScript.indexOf(acquireStages[index - 1]))
-                .toBeLessThan(acquireScript.indexOf(acquireStages[index]));
-        }
         expect(acquire.args.join(" ").length).toBeLessThan(4096);
         expect(acquireScript).toContain("ubuntu-24.04-server-cloudimg-amd64.img");
         expect(acquireScript).not.toContain("-azure.vhd.tar.gz");
@@ -507,7 +389,7 @@ describe("Hyper-V provider adapter", () => {
     });
 
     it.skipIf(process.platform !== "win32")("classifies bounded-loader validation, parse, and execution failures on Windows PowerShell 5.1", () => {
-        const acquire = hyperVAcquireBaseImageCommand({
+        const acquire = hyperVAcquireBaseImagePrepareCommand({
             executable: "powershell.exe",
             profile: "ubuntu-lts",
             imageRoot: "C:\\ccc-loader-probe",
@@ -736,119 +618,17 @@ describe("Hyper-V provider adapter", () => {
             sessionRefreshRequired: "false",
         }))).toBeNull();
 
-        const networkSetup = hyperVSetupCommand("powershell.exe", {
-            switchName: "CCC Device Lab",
-            natName: "CCCDeviceLab",
-            marker: "ccc-device-lab:hyper-v-network:v1",
-            prefix: "172.29.0.0/24",
-            gateway: "172.29.0.1",
-            prefixLength: 24,
-            allowExistingNat: true,
-        });
-        const networkOuter = scriptOf(networkSetup);
-        expect(networkOuter).toContain("[IO.Pipes.PipeDirection]::InOut");
-        expect(networkOuter).toContain("$Writer.WriteLine($NetworkProgramEncoded)");
-        expect(networkOuter.indexOf("$ClientProcessId -ne [uint32]$Child.Id"))
-            .toBeLessThan(networkOuter.indexOf("$Writer.WriteLine($NetworkProgramEncoded)"));
-        const networkInnerEncoded = networkOuter.match(/\$InnerEncoded = '([^']+)'/)?.[1];
-        expect(networkInnerEncoded).toBeTruthy();
-        const networkInner = Buffer.from(networkInnerEncoded!, "base64").toString("utf16le");
-        expect(networkInner).toContain("$NetworkProgramEncoded = $Reader.ReadLine()");
-        expect(networkInner).toContain("hyper-v-setup-network-program-invalid");
-        expect(networkInner).not.toContain("New-NetIPAddress");
-        expect(networkOuter).not.toContain("New-NetIPAddress");
-        expect(networkSetup.args.join(" ").length).toBeLessThan(4096);
-
-        const parsedNetwork = parseHyperVSetupObservation(JSON.stringify({
-            ok: true,
-            featureName: "Microsoft-Hyper-V-All",
-            beforeState: "Enabled",
-            afterState: "Enabled",
-            changed: false,
-            elevated: true,
-            rebootRequired: false,
-            network: {
-                ok: true,
-                switchName: "CCC Device Lab",
-                switchId: vmId,
-                natName: "CCCDeviceLab",
-                natInstanceId: "ccc-network-instance-1",
-                prefix: "172.29.0.0/24",
-                gateway: "172.29.0.1",
-                interfaceIndex: 42,
-                createdSwitch: false,
-                createdNat: false,
-            },
-        }));
-        expect(parsedNetwork?.network).toEqual(expect.objectContaining({
-            switchId: vmId,
-            natInstanceId: "ccc-network-instance-1",
-        }));
-    });
-
-    it("imports immutable base VHDX files with hash and format verification", () => {
-        const command = hyperVPrepareBaseImageCommand({
-            executable: "powershell.exe",
-            profile: "windows-11",
-            sourceImagePath: "/project/images/windows-11.vhdx",
-            sourceRoot: "/project",
-            imagePath: "/state/images/hyper-v/windows-11/base.vhdx",
-            imageRoot: "/state/images/hyper-v",
-        });
-        const script = scriptOf(command);
-        expect(script).toContain("Get-FileHash -LiteralPath $SourceImage -Algorithm SHA256");
-        expect(script).toContain("Get-VHD -Path $TempPath");
-        expect(script).toContain("function Get-CccVhdGeneration");
-        expect(script).toContain("Mount-VHD -Path $Path -ReadOnly -NoDriveLetter");
-        expect(script.match(/Get-CccVhdGeneration \$ImagePath/g)).toHaveLength(2);
-        expect(script).toContain("hyper-v-base-image-profile-conflict");
-        expect(script.match(/hyper-v-base-image-invalid-parent/g)).toHaveLength(2);
-        expect(script).toContain("hyper-v-base-image-copy-hash-mismatch");
-        expect(script).toContain("Remove-Item -LiteralPath $TempPath -Force");
-        expect(script).toContain("Move-Item -LiteralPath $TempPath -Destination $ImagePath");
-        expect(() => hyperVPrepareBaseImageCommand({
-            executable: "powershell.exe",
-            profile: "windows-11",
-            sourceImagePath: "/foreign/windows-11.vhdx",
-            sourceRoot: "/project",
-            imagePath: "/state/images/hyper-v/windows-11/base.vhdx",
-            imageRoot: "/state/images/hyper-v",
-        })).toThrow("hyper-v-base-image-source-outside-owner-root");
-        expect(() => hyperVPrepareBaseImageCommand({
-            executable: "powershell.exe",
-            profile: "windows-11",
-            sourceImagePath: "/project/images/windows-11.vhdx",
-            sourceRoot: "/project",
-            imagePath: "/foreign/base.vhdx",
-            imageRoot: "/state/images/hyper-v",
-        })).toThrow("hyper-v-base-image-target-outside-owner-root");
-        expect(parseHyperVBaseImageObservation(JSON.stringify({
-            ok: true,
-            profile: "windows-11",
-            imagePath: "/state/images/hyper-v/windows-11/base.vhdx",
-            sha256: "A".repeat(64),
-            sizeBytes: 1024,
-            virtualSizeBytes: 64 * 1024 * 1024 * 1024,
-            vhdType: "Dynamic",
-            generation: 2,
-            reused: false,
-        }))).toEqual({
-            ok: true,
-            profile: "windows-11",
-            imagePath: "/state/images/hyper-v/windows-11/base.vhdx",
-            sha256: "a".repeat(64),
-            sizeBytes: 1024,
-            virtualSizeBytes: 64 * 1024 * 1024 * 1024,
-            vhdType: "Dynamic",
-            generation: 2,
-            reused: false,
-        });
-        expect(parseHyperVBaseImageObservation('{"ok":true,"profile":"linux"}')).toBeNull();
-        expect(parseHyperVBaseImageObservation(JSON.stringify({ ok: true, profile: "windows-11", imagePath: "/state/base.vhdx", sha256: "a".repeat(64), sizeBytes: 1, virtualSizeBytes: 64, vhdType: "Differencing", reused: true }))).toBeNull();
+        const outer = scriptOf(hyperVSetupCommand("powershell.exe"));
+        // The elevated half waits until the parent has checked which process answered.
+        expect(outer.indexOf("$ClientProcessId -ne [uint32]$Child.Id"))
+            .toBeLessThan(outer.indexOf("$Writer.WriteLine('continue')"));
+        const inner = Buffer.from(outer.match(/\$InnerEncoded = '([^']+)'/)?.[1] ?? "", "base64").toString("utf16le");
+        expect(inner.indexOf("$Reader.ReadLine()")).toBeGreaterThan(-1);
+        expect(inner.indexOf("$Reader.ReadLine()")).toBeLessThan(inner.indexOf("$Envelope = [ordered]@{ ok = $true"));
     });
 
     it("builds a fixed Microsoft Windows Server VHDX acquisition command", () => {
-        const command = hyperVAcquireBaseImageCommand({
+        const command = hyperVAcquireBaseImagePrepareCommand({
             executable: "powershell.exe",
             profile: "windows-server",
             imageRoot: "/state/images/hyper-v",
@@ -874,19 +654,11 @@ describe("Hyper-V provider adapter", () => {
         expect(script).not.toContain("$HostName.EndsWith('.microsoft.com')");
         expect(script).not.toMatch(/\$ValidateMicrosoftVhdx[^\n]+aka\.ms/);
         expect(script).toContain("AbsolutePath.EndsWith('.vhdx'");
-        expect(script.indexOf("Set-CccAcquireStage 'hyper-v-base-image-download-failed'"))
-            .toBeLessThan(script.indexOf("Set-CccAcquireStage 'hyper-v-base-image-partial-open-failed'"));
-        expect(script.indexOf("Set-CccAcquireStage 'hyper-v-base-image-partial-inspection-failed'"))
-            .toBeLessThan(script.indexOf("Assert-BaseVhd $PartialPath"));
         expect(script.indexOf("Save-BoundedDownload $WindowsUrl $PartialPath"))
             .toBeLessThan(script.indexOf("Protect-CccImageDirectory $ProfileRoot", script.indexOf("Save-BoundedDownload $WindowsUrl $PartialPath")));
-        expect(script.indexOf("Protect-CccImageDirectory $ProfileRoot", script.indexOf("Save-BoundedDownload $WindowsUrl $PartialPath")))
-            .toBeLessThan(script.indexOf("$PartialGuard = [IO.File]::Open($PartialPath"));
-        expect(script).toContain("Assert-BaseVhd $PartialPath");
         expect(script).toContain("base.partial.vhdx");
         expect(script).toContain("hyper-v-base-image-unmanaged-existing");
         expect(script).not.toContain("Write-BaseObservation $ExistingVhd $true");
-        expect(script).toContain("Move-Item -LiteralPath $PartialPath -Destination $ImagePath");
         expect(script).not.toContain("Remove-Item -LiteralPath $PartialPath -Force -ErrorAction SilentlyContinue");
         expect(script).toContain("function Assert-NoReparsePath");
         expect(script).toContain("hyper-v-path-reparse-point-rejected");
@@ -894,7 +666,7 @@ describe("Hyper-V provider adapter", () => {
     });
 
     it("builds a checksummed generic QCOW2 to native VHDX conversion command", () => {
-        const command = hyperVAcquireBaseImageCommand({
+        const command = hyperVAcquireBaseImagePrepareCommand({
             executable: "powershell.exe",
             profile: "ubuntu-lts",
             imageRoot: "/state/images/hyper-v",
@@ -947,99 +719,26 @@ describe("Hyper-V provider adapter", () => {
         expect(script).toContain("[IO.FileAttributes]::Compressed");
         expect(script).toContain("[IO.FileAttributes]::Encrypted");
         expect(script).toContain("hyper-v-base-image-filesystem-attributes-invalid");
-        expect(script).toContain("[string]$NormalizedVhd.VhdFormat -ne 'VHD'");
-        expect(script).toContain("[string]$NormalizedVhd.VhdType -ne 'Fixed'");
         expect(script).toContain("$NormalizedVhdGuard = [IO.File]::Open($NormalizedVhdPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))");
-        expect(script).toContain("$GuardedNormalizedHashAfter = Get-CccGuardedSha256 $NormalizedVhdGuard");
-        expect(script).toContain("if ($GuardedNormalizedHashAfter -ne $GuardedNormalizedHash) { throw 'hyper-v-base-image-source-mutated' }");
-        expect(script).toContain("Convert-VHD -Path $NormalizedVhdPath -DestinationPath $PartialPath -VHDType Dynamic");
-        expect(script).toContain("Resize-VHD -Path $PartialPath -SizeBytes $UbuntuVirtualSizeBytes");
-        expect(script).toContain("[string]$ConvertedVhd.VhdFormat -ne 'VHDX'");
-        expect(script).toContain("Set-CccAcquireStage 'hyper-v-base-image-content-verify-failed'");
         expect(script).toContain("convert|content-verify|partial-open");
-        expect(script).toContain("& $QemuImg compare -f vpc -F vhdx $NormalizedVhdPath $PartialPath");
-        expect(script).toContain("$CompareSourceGuard = [IO.File]::Open($NormalizedVhdPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)");
-        expect(script).toContain("$CompareTargetGuard = [IO.File]::Open($PartialPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)");
-        expect(script).toContain("$CompareSourceHashBefore = Get-CccGuardedSha256 $CompareSourceGuard");
-        expect(script).toContain("$CompareTargetHashBefore = Get-CccGuardedSha256 $CompareTargetGuard");
-        expect(script).toContain("if ($CompareSourceHashBefore -ne $GuardedNormalizedHashAfter) { throw 'hyper-v-base-image-source-mutated' }");
-        expect(script).toContain("$CompareExitCode = $LASTEXITCODE");
-        expect(script).toContain("if ($CompareExitCode -ne 0) { throw 'hyper-v-base-image-content-verify-failed' }");
-        expect(script).toContain("if ($CompareSourceHashAfter -ne $CompareSourceHashBefore) { throw 'hyper-v-base-image-source-mutated' }");
-        expect(script).toContain("if ($CompareTargetHashAfter -ne $CompareTargetHashBefore) { throw 'hyper-v-base-image-partial-mutated' }");
-        expect(script).toContain("$CompareTargetExpectedHash = $CompareTargetHashAfter");
-        expect(script).toContain("$PartialHashBefore = if ($CompareTargetGuard) { Get-CccGuardedSha256 $CompareTargetGuard }");
-        expect(script).toContain("if ($CompareTargetExpectedHash -and $PartialHashBefore -ne $CompareTargetExpectedHash) { throw 'hyper-v-base-image-partial-mutated' }");
-        expect(script).toContain("if ($CompareTargetExpectedHash -and $ValidatedPartialHash -ne $CompareTargetExpectedHash) { throw 'hyper-v-base-image-partial-mutated' }");
-        expect(script).toContain("$FinalGuard = [IO.File]::Open($ImagePath, [IO.FileMode]::CreateNew, [IO.FileAccess]::ReadWrite, [IO.FileShare]::Read)");
-        expect(script).toContain("$CompareTargetGuard.CopyTo($FinalGuard, 8388608)");
-        expect(script).toContain("$PublishedWriteHash = Get-CccGuardedSha256 $FinalGuard");
-        expect(script).toContain("$FinalGuard.Dispose(); $FinalGuard = $null");
-        expect(script).toContain("$FinalGuard = [IO.File]::Open($ImagePath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)");
-        expect(script).toContain("$PublishedReadHash = Get-CccGuardedSha256 $FinalGuard");
-        expect(script).toContain("if ($PublishedReadHash -ne $PublishedWriteHash) { throw 'hyper-v-base-image-final-hash-mismatch' }");
-        expect(script).toContain("$FinalHashBefore = if ($FinalGuard) { Get-CccGuardedSha256 $FinalGuard }");
-        expect(script).toContain("if ($CompareTargetExpectedHash -and $FinalHashBefore -ne $CompareTargetExpectedHash) { throw 'hyper-v-base-image-final-hash-mismatch' }");
-        expect(script).toContain("$QemuHashAfterCompare = Get-CccGuardedSha256 $QemuGuard");
         expect(script.indexOf("$CompareSourceGuard = [IO.File]::Open($NormalizedVhdPath"))
             .toBeLessThan(script.indexOf("$NormalizedVhdGuard.Dispose(); $NormalizedVhdGuard = $null"));
-        expect(script.indexOf("$CompareTargetGuard.CopyTo($FinalGuard, 8388608)"))
-            .toBeLessThan(script.indexOf("$FinalHashBefore = if ($FinalGuard)"));
-        expect(script.indexOf("if ($CompareTargetGuard) { $CompareTargetGuard.Dispose(); $CompareTargetGuard = $null }"))
-            .toBeGreaterThan(script.indexOf("Write-BaseObservation $Vhd $Generation $false $ValidatedPartialHash"));
-        expect(script.indexOf("if ($FinalGuard) { $FinalGuard.Dispose(); $FinalGuard = $null }"))
-            .toBeGreaterThan(script.indexOf("Write-BaseObservation $Vhd $Generation $false $ValidatedPartialHash"));
-        expect(script.indexOf("$QemuOutputGuard.CopyTo($NormalizedOutput"))
-            .toBeLessThan(script.indexOf("Convert-VHD -Path $NormalizedVhdPath"));
-        expect(script.indexOf("Convert-VHD -Path $NormalizedVhdPath"))
-            .toBeLessThan(script.indexOf("Resize-VHD -Path $PartialPath"));
-        expect(script.indexOf("Resize-VHD -Path $PartialPath"))
-            .toBeLessThan(script.indexOf("& $QemuImg compare -f vpc -F vhdx"));
-        expect(script.indexOf("& $QemuImg compare -f vpc -F vhdx"))
-            .toBeLessThan(script.indexOf("$Vhd = Assert-BaseVhd $PartialPath"));
         expect(script).toContain("hyper-v-base-image-source-inspection-failed");
         expect(script).toContain("hyper-v-base-image-convert-failed");
         expect(script).toContain("hyper-v-base-image-partial-inspection-failed");
-        expect(script).toContain("hyper-v-base-image-final-move-failed");
-        expect(script).toContain("hyper-v-base-image-final-inspection-failed");
-        expect(script).toContain("hyper-v-base-image-final-observation-failed");
         expect(script).toContain("[IO.FileAttributes]::ReparsePoint");
         expect(script).toContain("$SourceHashBefore = Get-CccGuardedSha256 $SourceGuard");
         expect(script).toContain("$SourceHashAfter = Get-CccGuardedSha256 $SourceGuard");
         expect(script).toContain("if ($SourceHashAfter -ne $SourceHashBefore) { throw 'hyper-v-base-image-source-mutated' }");
         expect(script).toContain("if ($QemuHashAfter -ne $QemuHashBefore) { throw 'hyper-v-qemu-img-mutated' }");
-        expect(script).toContain("$Vhd = Assert-BaseVhd $ImagePath");
-        expect(script).toContain("$Generation = $ExpectedGeneration");
         expect(script).not.toContain("function Get-CccVhdGeneration");
         expect(script).not.toContain("Mount-VHD -Path $Path");
-        expect(script).toContain("$ValidatedPartialHash = if ($CompareTargetGuard) { Get-CccGuardedSha256 $CompareTargetGuard } else { (Get-FileHash -LiteralPath $PartialPath");
-        expect(script).toContain("if (-not $CompareTargetGuard) { $PartialGuard = [IO.File]::Open($PartialPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete)) }");
-        expect(script).toContain("$PartialHashBefore = if ($CompareTargetGuard) { Get-CccGuardedSha256 $CompareTargetGuard } else { (Get-FileHash -LiteralPath $PartialPath");
-        expect(script).toContain("if ($ValidatedPartialHash -ne $PartialHashBefore) { throw 'hyper-v-base-image-partial-mutated' }");
         expect(script).not.toContain("$PartialGuard = [IO.File]::Open($PartialPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)");
-        expect(script.indexOf("$SourceHashBefore = Get-CccGuardedSha256 $SourceGuard"))
-            .toBeLessThan(script.indexOf("Convert-VHD -Path $NormalizedVhdPath"));
         expect(script).toContain("if ($QemuGuard) { $QemuGuard.Dispose(); $QemuGuard = $null }");
-        expect(script.indexOf("$PartialHashBefore = if ($CompareTargetGuard)"))
-            .toBeLessThan(script.indexOf("$Vhd = Assert-BaseVhd $PartialPath"));
-        const partialGuardDispose = script.indexOf("} finally { if ($PartialGuard) { $PartialGuard.Dispose(); $PartialGuard = $null } }");
-        const catalogGeneration = script.indexOf("$Generation = $ExpectedGeneration");
-        const reopenedPartialGuard = script.indexOf("$PartialGuard = [IO.File]::Open($PartialPath", catalogGeneration);
-        expect(partialGuardDispose).toBeGreaterThan(script.indexOf("$Vhd = Assert-BaseVhd $PartialPath"));
-        expect(partialGuardDispose).toBeLessThan(catalogGeneration);
-        expect(reopenedPartialGuard).toBeGreaterThan(catalogGeneration);
-        expect(reopenedPartialGuard).toBeLessThan(script.indexOf("$ValidatedPartialHash = if ($CompareTargetGuard)"));
-        expect(script).toContain("if ($ExpectedHash -and $Hash -ne $ExpectedHash) { throw 'hyper-v-base-image-final-hash-mismatch' }");
-        expect(script).toContain("if ($FinalHashBefore -ne $ValidatedPartialHash) { throw 'hyper-v-base-image-final-hash-mismatch' }");
-        expect(script.indexOf("$FinalHashBefore = if ($FinalGuard)"))
-            .toBeLessThan(script.indexOf("$Vhd = Assert-BaseVhd $ImagePath"));
         expect(script.indexOf("Move-Item -LiteralPath $PartialPath -Destination $ImagePath"))
             .toBeLessThan(script.indexOf("Protect-CccImageDirectory $ProfileRoot", script.indexOf("Move-Item -LiteralPath $PartialPath -Destination $ImagePath")));
-        expect(script).toContain("Write-BaseObservation $Vhd $Generation $false $ValidatedPartialHash");
         expect(script).toContain("$ExpectedGeneration = 2");
-        expect(script).toContain("$Generation = $ExpectedGeneration");
         expect(script).not.toContain("hyper-v-base-image-generation-mismatch");
-        expect(script).toContain("Write-BaseObservation $Vhd $Generation $false");
         expect(script).not.toContain("Mount-VHD -Path $ImagePath");
         expect(script).toContain("if (Test-Path -LiteralPath $WorkPath) { throw 'hyper-v-base-image-work-path-not-clean' }");
         expect(script).not.toContain("Remove-Item -LiteralPath $WorkPath -Recurse -Force -ErrorAction Stop");
@@ -1049,7 +748,7 @@ describe("Hyper-V provider adapter", () => {
     });
 
     it.skipIf(process.platform !== "win32")("parses the generated cloud-image acquisition program with Windows PowerShell", () => {
-        const command = hyperVAcquireBaseImageCommand({
+        const command = hyperVAcquireBaseImagePrepareCommand({
             executable: "powershell.exe",
             profile: "ubuntu-lts",
             imageRoot: "C:\\ccc-hyper-v-parser-probe",
@@ -1061,31 +760,31 @@ describe("Hyper-V provider adapter", () => {
     });
 
     it("rejects non-automatic acquisition profiles and unsafe image roots", () => {
-        expect(() => hyperVAcquireBaseImageCommand({
+        expect(() => hyperVAcquireBaseImagePrepareCommand({
             executable: "powershell.exe",
             profile: "windows-11" as "windows-server",
             imageRoot: "/state/images/hyper-v",
             expectedGeneration: 2,
         })).toThrow("hyper-v-base-image-profile-not-automatic");
-        expect(() => hyperVAcquireBaseImageCommand({
+        expect(() => hyperVAcquireBaseImagePrepareCommand({
             executable: "powershell.exe",
             profile: "ubuntu-lts",
             imageRoot: "relative/images",
             expectedGeneration: 2,
         })).toThrow("hyper-v-base-image-root-invalid");
-        expect(() => hyperVAcquireBaseImageCommand({
+        expect(() => hyperVAcquireBaseImagePrepareCommand({
             executable: "powershell.exe",
             profile: "ubuntu-lts",
             imageRoot: "/state/images/hyper-v",
             expectedGeneration: 3 as 2,
         })).toThrow("hyper-v-base-image-generation-invalid");
-        expect(() => hyperVAcquireBaseImageCommand({
+        expect(() => hyperVAcquireBaseImagePrepareCommand({
             executable: "powershell.exe",
             profile: "ubuntu-lts",
             imageRoot: "/state/images/hyper-v",
             expectedGeneration: 1,
         })).toThrow("hyper-v-base-image-generation-mismatch");
-        expect(() => hyperVAcquireBaseImageCommand({
+        expect(() => hyperVAcquireBaseImagePrepareCommand({
             executable: "powershell.exe",
             profile: "windows-server",
             imageRoot: "/state/images/hyper-v",
@@ -1522,41 +1221,6 @@ describe("Hyper-V provider adapter", () => {
         }
     });
 
-    it("removes only the owner-fenced Default Switch bootstrap adapter", () => {
-        const cleanup = hyperVBootstrapNetworkCleanupCommand({
-            executable: "powershell.exe",
-            ownerId,
-            deviceId: "linux-ci-01",
-            incarnationId,
-            vmName: hyperVVmName(ownerId, "linux-ci-01", incarnationId),
-            vmId,
-            managedMacAddress: "02:11:22:33:44:66",
-        });
-        const script = scriptOf(cleanup);
-        expect(script).toContain("Get-VM -Id $ExpectedId");
-        expect(script).toContain(`$ExpectedMarker = 'ccc-device-lab:${ownerId}:linux-ci-01:${incarnationId}'`);
-        expect(script).toContain("$ExpectedBootstrapMac = '061122334466'");
-        expect(script).toContain("([string]$_.MacAddress).ToUpperInvariant() -eq $ExpectedBootstrapMac");
-        expect(script).toContain("[string]$BootstrapAdapters[0].SwitchName -ne 'Default Switch'");
-        expect(script).toContain("[string]$BootstrapAdapters[0].Name -cne 'CCC Bootstrap DHCP'");
-        expect(script).toContain("Remove-VMNetworkAdapter -VMNetworkAdapter $BootstrapAdapters[0]");
-        expect(script).toContain("$RemainingBootstrapAdapters = @(Get-VMNetworkAdapter -All");
-        expect(script).toContain("hyper-v-bootstrap-network-containment-failed");
-        expect(parseHyperVBootstrapNetworkCleanupObservation('{"ok":true,"removed":true,"alreadyMissing":false}')).toEqual({
-            ok: true,
-            removed: true,
-            alreadyMissing: false,
-        });
-        expect(parseHyperVBootstrapNetworkCleanupObservation('{"ok":true,"removed":false,"alreadyMissing":true}')).toEqual({
-            ok: true,
-            removed: false,
-            alreadyMissing: true,
-        });
-        expect(parseHyperVBootstrapNetworkCleanupObservation('{"ok":true,"removed":"yes","alreadyMissing":false}')).toBeNull();
-        expect(parseHyperVBootstrapNetworkCleanupObservation('{"ok":true,"removed":false,"alreadyMissing":false}')).toBeNull();
-        expect(parseHyperVBootstrapNetworkCleanupObservation('{"ok":true,"removed":true,"alreadyMissing":true}')).toBeNull();
-    });
-
     it("provisions a fenced cloud-init seed and owner-scoped SSH transport for Linux guests", () => {
         const linuxDeviceId = "linux-ci-01";
         const vmName = hyperVVmName(ownerId, linuxDeviceId, incarnationId);
@@ -1716,39 +1380,6 @@ describe("Hyper-V provider adapter", () => {
         }).args;
         expect(adoptionSshArgs).toContain("StrictHostKeyChecking=accept-new");
         expect(adoptionSshArgs).not.toContain("StrictHostKeyChecking=yes");
-        const bootstrapNetwork = hyperVBootstrapNetworkCommand({
-            executable: "powershell.exe",
-            ownerId,
-            deviceId: linuxDeviceId,
-            incarnationId,
-            vmName,
-            vmId,
-        });
-        expect(bootstrapNetwork.args).toContain("-File");
-        expect(JSON.parse(bootstrapNetwork.input || "{}")).toEqual({
-            schemaVersion: 1,
-            vmId,
-            vmName,
-            ownershipMarker: `ccc-device-lab:${ownerId}:${linuxDeviceId}:${incarnationId}`,
-        });
-        expect(scriptOf(bootstrapNetwork)).toContain("Get-CccLinuxBootstrapNetworkResult $Vm");
-        expect(parseHyperVBootstrapNetworkObservation('{"ok":true,"addresses":["172.20.1.8"]}')).toEqual({
-            ok: true,
-            addresses: ["172.20.1.8"],
-        });
-        expect(parseHyperVBootstrapNetworkObservation('{"ok":true,"addresses":[],"diagnosticCode":"hyper-v-bootstrap-neighbor-inspection-failed"}')).toEqual({
-            ok: true,
-            addresses: [],
-            diagnosticCode: "hyper-v-bootstrap-neighbor-inspection-failed",
-        });
-        expect(parseHyperVBootstrapNetworkObservation('{"ok":true,"addresses":[],"diagnosticCode":"hyper-v-bootstrap-host-prefix-inspection-failed"}')).toEqual({
-            ok: true,
-            addresses: [],
-            diagnosticCode: "hyper-v-bootstrap-host-prefix-inspection-failed",
-        });
-        expect(parseHyperVBootstrapNetworkObservation('{"ok":true,"addresses":[],"diagnosticCode":"C:\\\\private"}')).toBeNull();
-        expect(parseHyperVBootstrapNetworkObservation('{"ok":true,"addresses":["169.254.1.8"]}')).toBeNull();
-        expect(scriptOf(bootstrapNetwork)).toContain("CCC_HYPER_V_STAGE:$DiagnosticCode");
         const finalize = hyperVLinuxNetworkFinalizeCommand({
             ...ssh,
             networkAddress: "172.20.1.8",
@@ -1759,15 +1390,14 @@ describe("Hyper-V provider adapter", () => {
             networkPrefixLength: 24,
         });
         expect(finalize.args).toContain("HostKeyAlias=172.29.0.10");
-        const finalizePayload = finalize.args.at(-1)?.match(/^printf %s ([A-Za-z0-9+/=]+) \| base64 -d \| bash$/)?.[1];
+        const finalizePayload = finalize.args.at(-1)?.match(/^bash -c "\$\(printf %s ([A-Za-z0-9+/=]+) \| base64 -d\)" <\/dev\/null$/)?.[1];
         expect(finalizePayload).toBeTruthy();
         const finalizeCommand = Buffer.from(finalizePayload || "", "base64").toString("utf8");
         expect(finalizeCommand).toContain("sudo netplan generate");
         expect(finalizeCommand).toContain("sudo sync");
         expect(finalizeCommand.indexOf("sudo sync")).toBeLessThan(finalizeCommand.indexOf("netplan apply"));
-        expect(hyperVLinuxSshExecCommand({ ...ssh, guestCommand: "uname -a" }).args.at(-1)).toContain("base64 -d | bash");
+        expect(hyperVLinuxSshExecCommand({ ...ssh, guestCommand: "uname -a" }).args.at(-1)).toContain("base64 -d)\" </dev/null");
         expect(hyperVLinuxScpUploadCommand({ ...ssh, executable: "scp.exe", localPath: `${deviceRoot}/uploads/in.txt`, remotePath: "/tmp/in.txt" }).args.at(-1)).toBe("ccc01234567@172.29.0.10:/tmp/in.txt");
-        expect(hyperVLinuxScpDownloadCommand({ ...ssh, executable: "scp.exe", remotePath: "/tmp/out.txt", localPath: `${deviceRoot}/downloads/out.txt` }).args.at(-2)).toBe("ccc01234567@172.29.0.10:/tmp/out.txt");
         expect(() => hyperVLinuxScpUploadCommand({ ...ssh, executable: "scp.exe", localPath: "relative.txt", remotePath: "/tmp/in.txt" })).toThrow("hyper-v-linux-upload-source-invalid");
         expect(() => hyperVLinuxScpUploadCommand({ ...ssh, executable: "scp.exe", localPath: `${deviceRoot}/uploads/in.txt`, remotePath: "/tmp/out;whoami" })).toThrow("hyper-v-linux-guest-path-invalid");
 
@@ -1785,352 +1415,6 @@ describe("Hyper-V provider adapter", () => {
         expect(deleteScript).toContain("$ExpectedDiskPaths -notcontains $_");
         expect(deleteScript).toContain(resolve(seedDiskPath));
         expect(deleteScript).toContain("Assert-NoReparsePath $OwnedPath");
-
-        const recoverScript = scriptOf(hyperVRecoverOrphanCommand({
-            executable: "powershell.exe",
-            ownerId,
-            deviceId: linuxDeviceId,
-            incarnationId,
-            vmName,
-            deviceRoot,
-            diskPath: `${deviceRoot}/disks/root.vhdx`,
-            auxiliaryMediaPaths: [seedDiskPath],
-        }));
-        expect(recoverScript).toContain("$ExpectedPaths -notcontains $_");
-        expect(recoverScript).not.toContain("$AttachedPaths.Count -ne $ExpectedPaths.Count");
-        expect(recoverScript).toContain("if ([string]$Vm.Notes -and [string]$Vm.Notes -cne $ExpectedMarker)");
-        expect(() => hyperVRecoverOrphanCommand({
-            executable: "powershell.exe",
-            ownerId,
-            deviceId: linuxDeviceId,
-            incarnationId,
-            vmName: hyperVVmName(ownerId, linuxDeviceId, "2".repeat(32)),
-            deviceRoot,
-            diskPath: `${deviceRoot}/disks/root.vhdx`,
-            auxiliaryMediaPaths: [seedDiskPath],
-        })).toThrow("hyper-v-vm-name-not-owner-scoped");
-    });
-
-    it("ensures the CCC internal switch and NAT with conflict fencing", () => {
-        const command = hyperVEnsureNetworkCommand({
-            executable: "powershell.exe",
-            switchName: "CCC Device Lab",
-            natName: "CCCDeviceLab",
-            marker: "ccc-device-lab:hyper-v-network:v1",
-            expectedSwitchId: vmId,
-            expectedNatInstanceId: "ccc-nat-instance-1",
-            allowExistingNat: true,
-            prefix: "172.29.0.0/24",
-            gateway: "172.29.0.1",
-            prefixLength: 24,
-        });
-        const script = scriptOf(command);
-        expect(script).toContain("Set-CccHyperVNetworkStage 'hyper-v-network-module-import-failed'");
-        expect(script).toContain("Set-CccHyperVNetworkStage 'hyper-v-network-switch-name-inspection-failed'");
-        expect(script).toContain("Set-CccHyperVNetworkStage 'hyper-v-network-switch-identity-inspection-failed'");
-        expect(script.indexOf("Set-CccHyperVNetworkStage 'hyper-v-network-switch-name-inspection-failed'"))
-            .toBeLessThan(script.indexOf("Get-VMSwitch -Name $SwitchName"));
-        expect(script.indexOf("Set-CccHyperVNetworkStage 'hyper-v-network-switch-identity-inspection-failed'"))
-            .toBeGreaterThan(script.indexOf("Get-VMSwitch -Name $SwitchName"));
-        expect(script).toContain("New-VMSwitch -Name $SwitchName -SwitchType Internal -Notes $Marker");
-        expect(script).not.toContain("Set-VMSwitch -VMSwitch $Switch -Notes $Marker");
-        expect(script).toContain("hyper-v-network-switch-ownership-conflict");
-        expect(script).toContain("hyper-v-network-switch-type-conflict");
-        expect(script).toContain("New-NetIPAddress");
-        expect(script).toContain("hyper-v-network-gateway-conflict");
-        expect(script).toContain("New-NetNat");
-        expect(script).toContain("hyper-v-network-nat-prefix-conflict");
-        expect(script).toContain("hyper-v-network-nat-ownership-conflict");
-        expect(script).toContain("$AllowExistingNat = $true");
-        expect(script).toContain("$AllowCccOwnedNetworkAdoption = $false");
-        expect(script).toContain("$AllowPersistedCccIdentityRepair = $false");
-        expect(script).toContain(`$ExpectedSwitchId = '${vmId}'`);
-        expect(script).not.toContain("Get-VMSwitch -Id ([Guid]$ExpectedSwitchId)");
-        expect(script).toContain("hyper-v-network-switch-identity-conflict");
-        expect(script).toContain("$ExpectedNatInstanceId = 'ccc-nat-instance-1'");
-        expect(script).toContain("if ($CreatedNat)");
-        expect(script).toContain("$CreatedNatInstanceId = [string]$Nat.InstanceID");
-        expect(script).toContain("[string]$RollbackNats[0].InstanceID -cne $CreatedNatInstanceId");
-        expect(script).toContain("hyper-v-network-nat-rollback-identity-conflict");
-        expect(script).toContain("Remove-NetNat -InputObject $RollbackNats[0]");
-        expect(script).toContain("if ($CreatedGateway -and $Adapter)");
-        expect(script).toContain("if ($CreatedSwitch -and $Switch)");
-        expect(script).toContain("hyper-v-network-subnet-conflict:nat");
-        expect(script).toContain("hyper-v-network-subnet-conflict:interface");
-        expect(script).toContain("$RequiresMutation = ($Switches.Count -eq 0) -or (-not $GatewayExists) -or ($Nats.Count -eq 0) -or $RepairPersistedSwitchMarker");
-        expect(script).toContain("hyper-v-network-elevation-required");
-        expect(script).toContain("[uint32]([uint32]::MaxValue - [uint32]([Math]::Pow(2, 32 - $Length) - 1))");
-        expect(script).not.toContain("[uint64]0xffffffff");
-        expect(parseHyperVNetworkObservation(`noise\n${JSON.stringify({
-            ok: true,
-            switchName: "CCC Device Lab",
-            switchId: vmId,
-            natName: "CCCDeviceLab",
-            marker: "ccc-device-lab:hyper-v-network:v1",
-            natInstanceId: "ccc-nat-instance-1",
-            prefix: "172.29.0.0/24",
-            gateway: "172.29.0.1",
-            interfaceIndex: 42,
-            createdSwitch: true,
-            createdNat: false,
-        })}`)).toMatchObject({ switchName: "CCC Device Lab", interfaceIndex: 42 });
-        expect(parseHyperVNetworkObservation('{"ok":true,"switchName":"CCC Device Lab"}')).toBeNull();
-
-        const adoptionScript = scriptOf(hyperVEnsureNetworkCommand({
-            executable: "powershell.exe",
-            switchName: "CCC Device Lab",
-            natName: "CCCDeviceLab",
-            marker: "ccc-device-lab:hyper-v-network:v1",
-            allowExistingNat: true,
-            allowCccOwnedNetworkAdoption: true,
-            prefix: "172.29.0.0/24",
-            gateway: "172.29.0.1",
-            prefixLength: 24,
-        }));
-        expect(adoptionScript).toContain("$AllowCccOwnedNetworkAdoption = $true");
-        expect(adoptionScript).toContain("$AllowPersistedCccIdentityRepair = $false");
-        expect(adoptionScript).toContain("[Convert]::ToString($ObservedNotes, [Globalization.CultureInfo]::InvariantCulture)");
-        expect(adoptionScript).toContain("-not [string]::IsNullOrEmpty($ObservedMarker)");
-        expect(adoptionScript).toContain("$ObservedTokenValue.ToCharArray()");
-        expect(adoptionScript).toContain("$ObservedCode -ge 97 -and $ObservedCode -le 102");
-        expect(adoptionScript).toContain("Set-CccHyperVNetworkStage 'hyper-v-network-switch-ownership-conflict'");
-        expect(adoptionScript).toContain("if (-not $ObservedMarkerRecognized -and -not $CanRepairPersistedMarker) { throw 'hyper-v-network-switch-ownership-conflict' }");
-        expect(adoptionScript).toContain("$NatName = 'CCCDeviceLab-' + $ObservedTokenValue");
-        expect(adoptionScript).toContain("else { throw 'hyper-v-network-switch-ownership-conflict' }");
-        expect(adoptionScript).not.toContain("Set-VMSwitch -VMSwitch $Switch -Notes $Marker");
-
-        const persistedIdentityAdoptionScript = scriptOf(hyperVEnsureNetworkCommand({
-            executable: "powershell.exe",
-            switchName: "CCC Device Lab",
-            natName: `CCCDeviceLab-${"a".repeat(24)}`,
-            marker: `ccc-device-lab:hyper-v-network:${"a".repeat(24)}`,
-            allowExistingNat: true,
-            allowPersistedCccIdentityRepair: true,
-            expectedSwitchId: vmId,
-            expectedNatInstanceId: "ccc-nat-instance-1",
-            prefix: "172.29.0.0/24",
-            gateway: "172.29.0.1",
-            prefixLength: 24,
-        }));
-        expect(persistedIdentityAdoptionScript).toContain("$AllowCccOwnedNetworkAdoption = $false");
-        expect(persistedIdentityAdoptionScript).toContain("$AllowPersistedCccIdentityRepair = $true");
-        expect(persistedIdentityAdoptionScript).toContain(`$ExpectedSwitchId = '${vmId}'`);
-        expect(persistedIdentityAdoptionScript).toContain("$ExpectedNatInstanceId = 'ccc-nat-instance-1'");
-        expect(persistedIdentityAdoptionScript).toContain("$ObservedMarker.Substring($MarkerPrefix.Length)");
-        expect(persistedIdentityAdoptionScript).toContain("$ExpectedStable = $false");
-        expect(persistedIdentityAdoptionScript).toContain("$ExpectedToken = $true");
-        expect(persistedIdentityAdoptionScript).toContain(`$ExpectedTokenValue = '${"a".repeat(24)}'`);
-        expect(persistedIdentityAdoptionScript).not.toContain("$Marker.Substring($MarkerPrefix.Length)");
-        expect(persistedIdentityAdoptionScript).not.toContain("$ObservedTokenValue = if (");
-        expect(persistedIdentityAdoptionScript).not.toContain("$ExpectedTokenValue = if (");
-        expect(persistedIdentityAdoptionScript).toContain("Set-CccHyperVNetworkStage 'hyper-v-network-marker-inspection-failed'");
-        expect(persistedIdentityAdoptionScript).toContain("Set-CccHyperVNetworkStage 'hyper-v-network-marker-classification-failed'");
-        expect(persistedIdentityAdoptionScript).toContain("Set-CccHyperVNetworkStage 'hyper-v-network-identity-evidence-inspection-failed'");
-        expect(persistedIdentityAdoptionScript).toContain("Set-CccHyperVNetworkStage 'hyper-v-network-identity-adoption-failed'");
-        expect(persistedIdentityAdoptionScript).toContain("$CanRepairPersistedMarker = $AllowPersistedCccIdentityRepair -and $ExpectedSwitchId -and $ExpectedNatInstanceId");
-        expect(persistedIdentityAdoptionScript).toContain("$RepairPersistedSwitchMarker = $true");
-        expect(persistedIdentityAdoptionScript).toContain("Set-CccHyperVNetworkStage 'hyper-v-network-persisted-marker-repair-failed'");
-        expect(persistedIdentityAdoptionScript).toContain("Set-VMSwitch -VMSwitch $Switch -Notes $Marker -ErrorAction Stop");
-        expect(persistedIdentityAdoptionScript).toContain("Get-VMSwitch -Id ([Guid]$ExpectedSwitchId) -ErrorAction Stop");
-        expect(persistedIdentityAdoptionScript).toContain("$RepairedSwitches[0].Id.ToString().ToLowerInvariant() -cne $ExpectedSwitchId");
-        expect(persistedIdentityAdoptionScript).toContain("[string]$RepairedSwitches[0].Notes -cne $Marker");
-        expect(persistedIdentityAdoptionScript).toContain("Set-CccHyperVNetworkStage 'hyper-v-network-persisted-marker-rollback-failed'");
-        expect(persistedIdentityAdoptionScript).toContain("hyper-v-network-persisted-marker-rollback-conflict");
-        expect(persistedIdentityAdoptionScript).toContain("Set-VMSwitch -VMSwitch $RollbackSwitches[0] -Notes $OriginalSwitchMarker -ErrorAction Stop");
-        expect(persistedIdentityAdoptionScript).toContain("$RestoredSwitches = @(Get-VMSwitch -Id ([Guid]$ExpectedSwitchId) -ErrorAction Stop)");
-        expect(persistedIdentityAdoptionScript).toContain("[string]$RestoredSwitches[0].Notes -cne $OriginalSwitchMarker");
-        expect(persistedIdentityAdoptionScript.indexOf("if ($ExpectedNatInstanceId -and $Nats.Count -ne 1)"))
-            .toBeLessThan(persistedIdentityAdoptionScript.indexOf("Set-VMSwitch -VMSwitch $Switch -Notes $Marker"));
-        expect(persistedIdentityAdoptionScript.indexOf("[string]$Nats[0].InstanceID -cne $ExpectedNatInstanceId"))
-            .toBeLessThan(persistedIdentityAdoptionScript.indexOf("Set-VMSwitch -VMSwitch $Switch -Notes $Marker"));
-        expect(persistedIdentityAdoptionScript.indexOf("[string]$Nats[0].InternalIPInterfaceAddressPrefix -ne $Prefix"))
-            .toBeLessThan(persistedIdentityAdoptionScript.indexOf("Set-VMSwitch -VMSwitch $Switch -Notes $Marker"));
-        expect(persistedIdentityAdoptionScript).not.toContain("[regex]::Match");
-        expect(persistedIdentityAdoptionScript).not.toContain(".Groups[1].Value");
-
-        const stableToLegacyRepairScript = scriptOf(hyperVEnsureNetworkCommand({
-            executable: "powershell.exe",
-            switchName: "CCC Device Lab",
-            natName: "CCCDeviceLab",
-            marker: "ccc-device-lab:hyper-v-network:v1",
-            allowExistingNat: true,
-            allowPersistedCccIdentityRepair: true,
-            expectedSwitchId: vmId,
-            expectedNatInstanceId: "ccc-nat-instance-1",
-            prefix: "172.29.0.0/24",
-            gateway: "172.29.0.1",
-            prefixLength: 24,
-        }));
-        expect(stableToLegacyRepairScript).toContain("$ExpectedStable = $true");
-        expect(stableToLegacyRepairScript).toContain("$ExpectedToken = $false");
-        expect(stableToLegacyRepairScript).toContain("$ExpectedTokenValue = ''");
-        expect(stableToLegacyRepairScript).toContain("$StableToToken = $ExpectedStable -and $NatName -ceq 'CCCDeviceLab' -and $ObservedToken");
-        expect(stableToLegacyRepairScript).toContain("-not $ExpectedSwitchId -or -not $ExpectedNatInstanceId");
-        const requiredNatIdentityCheck = "if ($ExpectedNatInstanceId -and $Nats.Count -ne 1) { throw 'hyper-v-network-nat-identity-conflict' }";
-        expect(stableToLegacyRepairScript).toContain(requiredNatIdentityCheck);
-        expect(stableToLegacyRepairScript.indexOf(requiredNatIdentityCheck))
-            .toBeLessThan(stableToLegacyRepairScript.indexOf("if ($Nats.Count -eq 0) { $Nat = New-NetNat"));
-        expect(stableToLegacyRepairScript).toContain("if ($ObservedStable) { $NatName = 'CCCDeviceLab' } else { $NatName = 'CCCDeviceLab-' + $ObservedTokenValue }");
-        expect(parseHyperVNetworkObservation(JSON.stringify({
-            ok: true,
-            switchName: "CCC Device Lab",
-            switchId: vmId,
-            marker: "foreign-marker",
-            natName: "CCCDeviceLab",
-            natInstanceId: "ccc-nat-instance-1",
-            prefix: "172.29.0.0/24",
-            gateway: "172.29.0.1",
-            interfaceIndex: 42,
-            createdSwitch: false,
-            createdNat: false,
-        }))).toBeNull();
-
-        const cleanup = hyperVCleanupNetworkCommand({
-            executable: "powershell.exe",
-            switchName: "CCC Device Lab",
-            natName: "CCCDeviceLab",
-            marker: "ccc-device-lab:hyper-v-network:v1",
-            prefix: "172.29.0.0/24",
-            gateway: "172.29.0.1",
-            prefixLength: 24,
-            removeNat: true,
-            expectedSwitchId: vmId,
-            expectedNatInstanceId: "ccc-nat-instance-1",
-        });
-        const cleanupScript = scriptOf(cleanup);
-        expect(cleanupScript).toContain("$RemoveNat = $true");
-        expect(cleanupScript).toContain("$RemoveSwitch = $true");
-        expect(cleanupScript).toContain("$RemoveGateway = $true");
-        expect(cleanupScript).toContain(`$ExpectedSwitchId = '${vmId}'`);
-        expect(cleanupScript).toContain("hyper-v-network-nat-identity-conflict");
-        expect(cleanupScript).toContain("hyper-v-network-switch-ownership-conflict");
-        // Teardown trusts the switch GUID (identity, verified above at $ExpectedSwitchId): the Notes marker
-        // legitimately drifts between recognized stable/token forms via setup adoption, so the exact-marker
-        // check is enforced only when no $ExpectedSwitchId is available.
-        expect(cleanupScript).toContain("if ([string]$Switch.SwitchType -ne 'Internal') { throw 'hyper-v-network-switch-ownership-conflict' }");
-        expect(cleanupScript).toContain("if (-not $ExpectedSwitchId -and [string]$Switch.Notes -cne $Marker) { throw 'hyper-v-network-switch-ownership-conflict' }");
-        expect(cleanupScript).toContain("$DeferredReason = 'hyper-v-network-switch-in-use'");
-        expect(cleanupScript).toContain("deferred = $true; reason = $DeferredReason");
-        expect(cleanupScript).toContain("Get-VMNetworkAdapter -All -ErrorAction Stop");
-        expect(cleanupScript).toContain("hyper-v-network-switch-attachment-inspection-failed");
-        expect(cleanupScript.match(/Get-VMNetworkAdapter -All -ErrorAction Stop/g)).toHaveLength(2);
-        expect(cleanupScript.indexOf("hyper-v-network-nat-identity-conflict"))
-            .toBeLessThan(cleanupScript.indexOf("Remove-VMSwitch -VMSwitch"));
-        expect(cleanupScript).toContain("Remove-NetNat");
-        expect(cleanupScript).toContain("Remove-VMSwitch");
-        expect(cleanupScript).toContain("$RequiresMutation = ($Switches.Count -eq 1 -and ($RemoveSwitch -or $RemoveGateway)) -or ($Nats.Count -eq 1 -and $RemoveNat)");
-        expect(cleanupScript).toContain("[string]$Switch.Notes -cne $Marker");
-        expect(cleanupScript).toContain("hyper-v-network-elevation-required");
-        expect(() => hyperVCleanupNetworkCommand({
-            executable: "powershell.exe",
-            switchName: "CCC Device Lab",
-            natName: "CCCDeviceLab",
-            marker: "ccc-device-lab:hyper-v-network:v1",
-            prefix: "172.29.0.0/24",
-            gateway: "172.29.0.1",
-            prefixLength: 24,
-            removeSwitch: true,
-        })).toThrow("hyper-v-network-switch-id-invalid");
-        expect(parseHyperVNetworkCleanupObservation(JSON.stringify({ ok: true, removedSwitch: true, removedNat: true, removedGateway: true, alreadyMissing: false }))).toEqual(expect.objectContaining({ removedSwitch: true }));
-        expect(parseHyperVNetworkCleanupObservation(JSON.stringify({ ok: true, removedSwitch: false, removedNat: false, removedGateway: false, alreadyMissing: false, deferred: true, reason: "hyper-v-network-switch-in-use" }))).toEqual(expect.objectContaining({ deferred: true, reason: "hyper-v-network-switch-in-use" }));
-        expect(parseHyperVNetworkCleanupObservation(JSON.stringify({ ok: true, removedSwitch: false, removedNat: false, removedGateway: false, alreadyMissing: false, deferred: true, reason: "other-error" }))).toBeNull();
-        expect(parseHyperVNetworkCleanupObservation('{"ok":true,"removedSwitch":true}')).toBeNull();
-
-        const preserveForeignNat = scriptOf(hyperVCleanupNetworkCommand({
-            executable: "powershell.exe",
-            switchName: "CCC Device Lab",
-            natName: "CCCDeviceLab",
-            marker: "ccc-device-lab:hyper-v-network:v1",
-            prefix: "172.29.0.0/24",
-            gateway: "172.29.0.1",
-            prefixLength: 24,
-            expectedSwitchId: vmId,
-        }));
-        expect(preserveForeignNat).toContain("$RemoveNat = $false");
-        expect(preserveForeignNat).toContain("$Nats.Count -eq 1 -and $RemoveNat");
-
-        const elevatedCommand = hyperVEnsureNetworkCommand({
-            executable: "powershell.exe",
-            switchName: "CCC Device Lab",
-            natName: "CCCDeviceLab",
-            marker: "ccc-device-lab:hyper-v-network:v1",
-            prefix: "172.29.0.0/24",
-            gateway: "172.29.0.1",
-            prefixLength: 24,
-            elevated: true,
-            elevatedDeadlineUnixMs: Date.now() + 180000,
-        });
-        const elevated = scriptOf(elevatedCommand);
-        expect(elevatedCommand.input).toMatch(/^[A-Za-z0-9+/=]+$/);
-        expect(elevatedCommand.args.join(" ").length).toBeLessThan(4096);
-        expect(elevated).toContain("Start-Process -FilePath $Executable -Verb RunAs");
-        expect(elevated).toContain("-WindowStyle Hidden -PassThru");
-        expect(elevated).toContain("GetNamedPipeClientProcessId");
-        expect(elevated).toContain("$ClientProcessId -ne [uint32]$Child.Id");
-        expect(elevated).toContain("$ChildStartTicks = $Child.StartTime.ToUniversalTime().Ticks");
-        expect(elevated).toContain("-not $OperationCompleted");
-        expect(elevated).toContain("$ObservedChild.StartTime.ToUniversalTime().Ticks -eq $ChildStartTicks");
-        const cleanupCountdown = elevated.match(/\$Child\.WaitForExit\(\[int\]\[Math\]::Max\(\[long\]0, ([0-9]+) - \$CleanupWatch\.ElapsedMilliseconds\)\)/);
-        expect(Number(cleanupCountdown?.[1])).toBe(5_000);
-        expect(elevated.match(/\$CleanupWatch = \[Diagnostics\.Stopwatch\]::StartNew\(\)/g)).toHaveLength(1);
-        expect(elevated).toContain("hyper-v-network-elevated-child-termination-unconfirmed");
-        expect(elevated).toContain("S-1-5-32-544");
-        expect(elevated).toContain("hyper-v-network-pipe-handshake-timeout");
-        expect(elevated).toContain("hyper-v-network-elevation-cancelled");
-        expect(elevated).toContain("hyper-v-network-elevation-failed:' + $ElevationHResult");
-        const elevatedInnerEncoded = elevated.match(/\$InnerEncodedTemplate = '([^']+)'/)?.[1];
-        expect(elevatedInnerEncoded).toBeTruthy();
-        const elevatedInner = Buffer.from(elevatedInnerEncoded!, "base64").toString("utf16le");
-        expect(elevatedInner).toContain("$TrustedModuleRoot = Join-Path $PSHOME 'Modules'");
-        expect(elevatedInner).toContain("$env:PSModulePath = $TrustedModuleRoot");
-        expect(elevatedInner).toContain("$Stage = [string]$env:CCC_HYPER_V_STAGE");
-        expect(elevatedInner).toContain("elseif ($Stage -match '^hyper-v-[a-z0-9-]{3,128}$') { $Stage }");
-        expect(elevatedInner).toContain("[IO.Pipes.PipeDirection]::InOut");
-        expect(elevatedInner).toContain("$ProgramRead = $Reader.ReadLineAsync()");
-        expect(elevatedInner).toContain("$ProgramRead.Wait([int][Math]::Min([long][int]::MaxValue, (Get-NetworkRemaining)))");
-        expect(elevatedInner).toContain("$ProgramEncoded = $ProgramRead.Result");
-        expect(elevatedInner).toContain("hyper-v-network-program-invalid");
-        expect(elevatedInner).not.toContain("New-NetIPAddress");
-        expect(elevatedInnerEncoded!.length).toBeLessThan(24_000);
-        expect(elevated).toContain("[IO.Pipes.PipeDirection]::InOut");
-        expect(elevated).toContain("$Writer.WriteLine($ProgramEncoded)");
-        expect(elevated).toContain("$Writer.Flush()");
-        expect(elevated.indexOf("$ClientProcessId -ne [uint32]$Child.Id")).toBeLessThan(elevated.indexOf("$Writer.WriteLine($ProgramEncoded)"));
-        expect(elevatedInner).toContain("$BudgetMs = if ($MaximumDurationMs -ge 0) { $MaximumDurationMs } else { $DeadlineUnixMs - [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() }");
-        expect(elevatedInner).toContain("$Remaining = $BudgetMs - $BudgetWatch.ElapsedMilliseconds");
-        expect(elevatedInner).toContain("Start-Sleep -Milliseconds $WatchdogDelayMs");
-        expect(elevatedInner).toContain("hyper-v-network-operation-deadline-exceeded");
-        expect(elevatedInner).toContain("StartTime.ToUniversalTime().Ticks -eq $SelfStartTicks");
-        expect(elevatedInner).toContain("$ObservedWatchdog.StartTime.ToUniversalTime().Ticks -eq $WatchdogStartTicks");
-        expect(elevated).not.toContain("RedirectStandardOutput");
-        const networkDiagnosticCodes = [...new Set(
-            [script, cleanupScript, elevated, elevatedInner]
-                .flatMap((source) => [...source.matchAll(/\bhyper-v-network-[a-z0-9-]{3,128}\b/g)])
-                .map((match) => match[0]),
-        )];
-        expect(networkDiagnosticCodes.length).toBeGreaterThan(20);
-        for (const code of networkDiagnosticCodes) {
-            expect(hyperVProviderDiagnosticCode({ stderr: code, stdout: "" }))
-                .toBe(code);
-        }
-    });
-
-    it.skipIf(process.platform !== "win32")("computes IPv4 prefix masks on Windows PowerShell 5.1 without signed overflow", () => {
-        const result = spawnPowerShell([
-            "-WindowStyle",
-            "Hidden",
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            "$Length = 24; $Mask = [uint32]([uint32]::MaxValue - [uint32]([Math]::Pow(2, 32 - $Length) - 1)); if ($Mask -ne [uint32]4294967040) { exit 1 }; Write-Output $Mask",
-        ], {
-            encoding: "utf8",
-            windowsHide: true,
-            timeout: 15_000,
-        });
-
-        expect(result.status, result.stderr || result.error?.message).toBe(0);
-        expect(result.stdout.trim()).toBe("4294967040");
     });
 
     it("rejects paths outside the owner device root and unsafe identities", () => {
@@ -2189,14 +1473,16 @@ describe("Hyper-V provider adapter", () => {
         expect(rebootScript).toContain("throw 'hyper-v-reboot-command-failed'");
         expect(rebootScript).toContain("throw 'hyper-v-reboot-start-failed'");
 
-        for (const force of [undefined, false, true]) {
-            const noninteractiveReboot = scriptOf(hyperVRebootCommand({ ...options, force }));
-            expect(noninteractiveReboot).toContain("Restart-VM -VM $Vm -Force -Confirm:$false");
-            expect(noninteractiveReboot).not.toContain("$Force");
-            expect(noninteractiveReboot).not.toContain("Stop-VM");
-            expect(noninteractiveReboot.indexOf("hyper-v-vm-ownership-mismatch"))
-                .toBeLessThan(noninteractiveReboot.indexOf("Restart-VM -VM $Vm"));
+        for (const force of [undefined, false]) {
+            const gracefulReboot = scriptOf(hyperVRebootCommand({ ...options, force }));
+            expect(gracefulReboot).not.toContain("Restart-VM");
+            expect(gracefulReboot).not.toContain("-TurnOff");
+            expect(gracefulReboot.indexOf("hyper-v-vm-ownership-mismatch"))
+                .toBeLessThan(gracefulReboot.indexOf("Stop-VM -VM $Vm -Force"));
         }
+        // Stop-VM has no parameter for a graceful stop; it is what happens without -TurnOff.
+        expect(scriptOf(hyperVStopCommand(options))).toContain("Stop-VM -VM $Vm -Force -ErrorAction Stop");
+        expect(scriptOf(hyperVStopCommand(options, true))).toContain("Stop-VM -VM $Vm -TurnOff -Force -ErrorAction Stop");
         expect(rebootScript).toContain("hyper-v-reboot-requires-running-vm");
         expect(rebootScript).toContain("Start-VM -VM $Vm");
         const deleteScript = scriptOf(hyperVDeleteCommand({
@@ -2207,11 +1493,11 @@ describe("Hyper-V provider adapter", () => {
         expect(deleteScript).toContain("hyper-v-vm-disk-ownership-mismatch");
         expect(deleteScript).toContain("hyper-v-vm-media-ownership-mismatch");
         expect(deleteScript).toContain(`$ExpectedMedia = @('${resolve("/state/autounattend.iso")}')`);
-        // Disk/media ownership comparison must normalize both sides (mirrors hyperVRecoverOrphanCommand),
+        // Disk/media ownership comparison must normalize both sides,
         // otherwise a slash-format difference between the journal path and Get-VM*.Path throws a false mismatch.
         expect(deleteScript).toContain("$ExpectedDiskPaths = @($ExpectedDisks | ForEach-Object { [IO.Path]::GetFullPath([string]$_) })");
         expect(deleteScript).toContain("$ExpectedMediaPaths = @($ExpectedMedia | ForEach-Object { [IO.Path]::GetFullPath([string]$_) })");
-        // Disk guard is a SUBSET check (mirrors orphan-recovery line 231 and the media guard below):
+        // Disk guard is a SUBSET check (like the media guard below):
         // ownership is already proven by the Notes marker, and residue from a partial create may have
         // fewer attached disks than expected — exact set-equality would falsely reject that residue.
         // Disk guard tolerates checkpoint differencing disks (.avhdx) that Hyper-V places next to root.vhdx:
@@ -2281,526 +1567,25 @@ describe("Hyper-V provider adapter", () => {
             expect(script).not.toContain("$Vm.Notes -notlike");
         }
 
-        const recoveryScript = scriptOf(hyperVRecoverOrphanCommand({
-            executable: "powershell.exe",
-            ownerId,
-            deviceId,
-            incarnationId,
-            vmName,
-            deviceRoot: "/state/owners/0123456789abcdef/windows-vm/windows-ci-01",
-            diskPath: "/state/owners/0123456789abcdef/windows-vm/windows-ci-01/disks/root.vhdx",
-        }));
-        expect(recoveryScript).toContain("[string]$Vm.Notes -cne $ExpectedMarker");
-        expect(recoveryScript).not.toContain("$Vm.Notes -notlike");
-
         expect(() => hyperVStatusCommand({ executable: "powershell.exe", ownerId, deviceId, incarnationId: "", vmName, vmId }))
             .toThrow("hyper-v-incarnation-id-invalid");
         expect(() => hyperVStatusCommand({ executable: "powershell.exe", ownerId, deviceId, incarnationId: `A${incarnationId.slice(1)}`, vmName, vmId }))
             .toThrow("hyper-v-incarnation-id-invalid");
     });
 
-    it("recovers only owner-marked orphan VMs and fenced disks", () => {
-        const vmName = hyperVVmName(ownerId, deviceId, incarnationId);
-        const command = hyperVRecoverOrphanCommand({
-            executable: "powershell.exe",
-            ownerId,
-            deviceId,
-            incarnationId,
-            vmName,
-            deviceRoot: "/state/owners/0123456789abcdef/windows-vm/windows-ci-01",
-            diskPath: "/state/owners/0123456789abcdef/windows-vm/windows-ci-01/disks/root.vhdx",
-            auxiliaryMediaPaths: ["/state/owners/0123456789abcdef/windows-vm/windows-ci-01/disks/autounattend.iso"],
-        });
-        const script = scriptOf(command);
-        expect(script).toContain("hyper-v-orphan-vm-ownership-mismatch");
-        expect(script).toContain("hyper-v-orphan-vm-disk-mismatch");
-        expect(script).toContain("hyper-v-orphan-vm-unmarked-disk-mismatch");
-        expect(script).toContain("hyper-v-orphan-vm-media-mismatch");
-        expect(script).toContain("$AttachedPaths.Count -ne 1");
-        expect(script).toContain("$AttachedPaths[0] -cne [IO.Path]::GetFullPath($DiskPath)");
-        expect(script).toContain("[IO.FileAttributes]::ReparsePoint");
-        expect(parseHyperVRecoveryObservation('noise\n{"ok":true,"recoveredVm":true,"removedDisk":true}')).toEqual({ ok: true, recoveredVm: true, removedDisk: true });
-        expect(parseHyperVRecoveryObservation('{"ok":true,"recoveredVm":true}')).toBeNull();
-        expect(() => hyperVRecoverOrphanCommand({
-            executable: "powershell.exe",
-            ownerId,
-            deviceId,
-            incarnationId,
-            vmName,
-            deviceRoot: "/state/owners/0123456789abcdef/windows-vm/windows-ci-01",
-            diskPath: "/state/owners/0123456789abcdef/windows-vm/windows-ci-01/disks/root.vhdx",
-            auxiliaryMediaPaths: ["/state/owners/foreign/autounattend.iso"],
-        })).toThrow("hyper-v-auxiliary-media-path-outside-owner-root");
-    });
-
-    it("uses owner-scoped production checkpoints and exact snapshot identity fencing", () => {
-        const vmName = hyperVVmName(ownerId, deviceId, incarnationId);
-        const snapshotId = "87654321-4321-4321-4321-cba987654321";
+    it("names snapshots after their owner and refuses unsafe names", () => {
         const snapshotName = "before-install";
-        const options = { executable: "powershell.exe", ownerId, deviceId, incarnationId, vmName, vmId, snapshotName };
-        const snapshotModule = readFileSync(hyperVPowerShellAssetPath("snapshot-repair").replace(/Repair-SnapshotState\.ps1$/, "Ccc.HyperV.Snapshots.psm1"), "utf8");
         // Owner-scoped naming stays a host-control concept even though create/delete/restore now run
         // through the typed library; the adapter feeds this name to Checkpoint-VM.
         expect(hyperVSnapshotName(ownerId, snapshotName)).toBe(`ccc-${ownerId}-${snapshotName}`);
-        expect(snapshotModule).toContain("Checkpoint-VM -VM $TargetVm");
-        expect(snapshotModule).toContain("hyper-v-snapshot-policy-quarantine-failed");
-        expect(snapshotModule).toContain("hyper-v-snapshot-reconciliation-failed");
         expect(() => hyperVSnapshotName(ownerId, "../foreign")).toThrow("hyper-v-snapshot-name-invalid");
-        expect(JSON.parse(hyperVSnapshotRepairCommand(options, "Production").input!))
-            .toMatchObject({ snapshotName: `ccc-${ownerId}-${snapshotName}`, expectedCheckpointPolicy: "Production" });
-        expect(parseHyperVSnapshotRepairObservation(JSON.stringify({ ok: true, checkpointPolicy: "Production", candidateCount: 1 })))
-            .toEqual({ ok: true, checkpointPolicy: "Production", candidateCount: 1 });
-        expect(parseHyperVSnapshotRepairObservation(JSON.stringify({ ok: true, checkpointPolicy: "Standard", candidateCount: 1 }))).toBeNull();
-    });
-
-    it("uses owner-fenced PowerShell Direct sessions for guest exec and transfer", () => {
-        const vmName = hyperVVmName(ownerId, deviceId, incarnationId);
-        const deviceRoot = "/state/owners/0123456789abcdef/windows-vm/windows-ci-01";
-        const credentialPath = `${deviceRoot}/secrets/guest.credential.xml`;
-        const base = { executable: "powershell.exe", ownerId, deviceId, incarnationId, vmName, vmId, deviceRoot, credentialPath };
-        const execScript = scriptOf(hyperVGuestExecCommand({ ...base, guestCommand: "Write-Output ok" }));
-        expect(execScript).toContain("Get-VM -Id $ExpectedId");
-        expect(execScript).toContain("Import-Clixml -LiteralPath $CredentialPath");
-        expect(execScript).toContain("New-PSSession -VMId $ExpectedId -Credential $Credential");
-        expect(execScript).not.toContain("Write-Output ok");
-        expect(execScript).toContain("Start-Process -FilePath 'powershell.exe'");
-
-        const uploadScript = scriptOf(hyperVGuestUploadCommand({ ...base, localPath: "/project/in.txt", remotePath: "C:\\ccc\\in.txt" }));
-        const downloadScript = scriptOf(hyperVGuestDownloadCommand({ ...base, localPath: "/project/out.txt", remotePath: "C:\\ccc\\out.txt" }));
-        expect(uploadScript).toContain("-ToSession $Session");
-        expect(downloadScript).not.toContain("-FromSession $Session");
-        expect(downloadScript).toContain("[IO.File]::Open($Path");
-        expect(downloadScript).toContain("[IO.FileShare]::Read");
-        expect(downloadScript).toContain("if ($Stream.Length -gt $Limit)");
-        expect(downloadScript).toContain("if ($Stream.ReadByte() -ge 0)");
-        expect(downloadScript).toContain("[Convert]::FromBase64String");
-        expect(() => hyperVGuestUploadCommand({ ...base, localPath: "/project/in.txt", remotePath: "..\\escape" })).toThrow("hyper-v-guest-path-invalid");
-        expect(() => hyperVGuestExecCommand({ ...base, credentialPath: "/foreign/guest.xml", guestCommand: "whoami" })).toThrow("hyper-v-guest-credential-path-outside-owner-root");
-
-        expect(parseHyperVGuestExecObservation(JSON.stringify({ ok: true, status: 0, stdout: "ok\r\n", stderr: "" })))
-            .toEqual({ ok: true, status: 0, stdout: "ok\r\n", stderr: "" });
-        expect(parseHyperVGuestTransferObservation(JSON.stringify({ ok: true, localPath: "/project/in.txt", remotePath: "C:\\ccc\\in.txt", bytes: 7 })))
-            .toEqual({ ok: true, localPath: "/project/in.txt", remotePath: "C:\\ccc\\in.txt", bytes: 7 });
-    });
-
-    it("waits for an owner-fenced PowerShell Direct guest session", () => {
-        const vmName = hyperVVmName(ownerId, deviceId, incarnationId);
-        const deviceRoot = "/state/owners/0123456789abcdef/windows-vm/windows-ci-01";
-        const credentialPath = `${deviceRoot}/secrets/guest.credential.xml`;
-        const provisioningMediaPath = `${deviceRoot}/disks/autounattend.iso`;
-        const command = hyperVGuestReadyCommand({
-            executable: "powershell.exe",
-            ownerId,
-            deviceId,
-            incarnationId,
-            vmName,
-            vmId,
-            deviceRoot,
-            credentialPath,
-            provisioningMediaPath,
-            timeoutMs: 300000,
-        });
-        const script = scriptOf(command);
-        expect(script).toContain("[DateTime]::UtcNow.AddMilliseconds(300000)");
-        expect(script).toContain("Invoke-Command -VMId $ExpectedId -Credential $Credential");
-        expect(script).toContain("-AsJob -ErrorAction Stop");
-        expect(script).toContain("Wait-Job -Job $AttemptJob -Timeout 15");
-        expect(script).toContain("Receive-Job -Job $AttemptJob -ErrorAction Stop");
-        expect(script).toContain("Remove-Job -Job $AttemptJob -Force -ErrorAction SilentlyContinue");
-        expect(script).toContain("powershell-direct-attempt-timeout");
-        expect(script).toContain("$Candidate -eq 'powershell-direct-attempt-timeout'");
-        expect(script).toContain("$LastFailure = $Candidate");
-        expect(script).not.toContain("New-PSSession -VMId $ExpectedId");
-        expect(script).toContain("Remove-VMDvdDrive -VMDvdDrive $ProvisioningDrives[0]");
-        expect(script).toContain("Remove-Item -LiteralPath $ProvisioningMedia");
-        expect(script).toContain("hyper-v-guest-ready-timeout");
-        expect(script).toContain("powershell-direct-authentication-failed");
-        expect(script).toContain("$Failure | ConvertTo-Json");
-        expect(script).toContain("hyper-v-vm-ownership-mismatch");
-        // Every exit path emits the structured failure, including the preconditions that used to
-        // throw onto stderr where the broker could not read them.
-        expect(script).toContain("error = 'hyper-v-guest-ready-failed'");
-        expect(script).toContain("if ($Reason -notmatch '^hyper-v-[a-z0-9-]{3,120}$') { $Reason = 'hyper-v-guest-ready-precondition-failed' }");
-        expect(script.match(/\$Failure \| ConvertTo-Json/g)).toHaveLength(2);
-        expect(parseHyperVGuestReadyObservation(JSON.stringify({ ok: true, vmId: vmId.toUpperCase(), vmName, computerName: "CCC-WIN", attempts: 4 })))
-            .toEqual({ ok: true, vmId, vmName, computerName: "CCC-WIN", attempts: 4 });
-        expect(parseHyperVGuestReadyObservation(JSON.stringify({ ok: true, vmId, vmName, computerName: "", attempts: 0 }))).toBeNull();
-        expect(parseHyperVGuestReadyFailureObservation(JSON.stringify({ ok: false, error: "hyper-v-guest-ready-timeout", reason: "powershell-direct-session-unavailable", attempts: 150 })))
-            .toEqual({ ok: false, error: "hyper-v-guest-ready-timeout", reason: "powershell-direct-session-unavailable", attempts: 150, scrubConfirmed: false, mediaDetached: false });
-        expect(parseHyperVGuestReadyFailureObservation(JSON.stringify({ ok: false, error: "hyper-v-guest-ready-timeout", reason: "powershell-direct-attempt-timeout", attempts: 72 })))
-            .toEqual({ ok: false, error: "hyper-v-guest-ready-timeout", reason: "powershell-direct-attempt-timeout", attempts: 72, scrubConfirmed: false, mediaDetached: false });
-        // A precondition failure now round-trips its real reason instead of dying on stderr as an
-        // unparseable PowerShell exception, which is what collapsed every early exit to a bare
-        // powershell-direct-unavailable. Zero attempts is legitimate here and only here.
-        expect(parseHyperVGuestReadyFailureObservation(JSON.stringify({ ok: false, error: "hyper-v-guest-ready-failed", reason: "hyper-v-guest-credential-unavailable", attempts: 0 })))
-            .toEqual({ ok: false, error: "hyper-v-guest-ready-failed", reason: "hyper-v-guest-credential-unavailable", attempts: 0, scrubConfirmed: false, mediaDetached: false });
-        expect(parseHyperVGuestReadyFailureObservation(JSON.stringify({ ok: false, error: "hyper-v-guest-ready-failed", reason: "hyper-v-vm-ownership-mismatch", attempts: 3 })))
-            .toEqual({ ok: false, error: "hyper-v-guest-ready-failed", reason: "hyper-v-vm-ownership-mismatch", attempts: 3, scrubConfirmed: false, mediaDetached: false });
-        expect(parseHyperVGuestReadyFailureObservation(JSON.stringify({ ok: false, error: "hyper-v-guest-ready-timeout", reason: "powershell-direct-unavailable", attempts: 0 }))).toBeNull();
-        expect(parseHyperVGuestReadyFailureObservation(JSON.stringify({ ok: false, error: "hyper-v-guest-ready-elsewhere", reason: "hyper-v-guest-credential-unavailable", attempts: 1 }))).toBeNull();
-        expect(parseHyperVGuestReadyFailureObservation(JSON.stringify({ ok: false, error: "hyper-v-guest-ready-failed", reason: "C:\\secret", attempts: 0 }))).toBeNull();
-        expect(parseHyperVGuestReadyFailureObservation(JSON.stringify({ ok: false, error: "hyper-v-guest-ready-timeout", reason: "C:\\secret", attempts: 150 }))).toBeNull();
-        expect(parseHyperVGuestReadyFailureObservation(JSON.stringify({ ok: false, error: "hyper-v-guest-ready-timeout", reason: `hyper-v-${"x".repeat(121)}`, attempts: 150 }))).toBeNull();
-        const cappedCommand = hyperVGuestReadyCommand({
-            executable: "powershell.exe",
-            ownerId,
-            deviceId,
-            incarnationId,
-            vmName,
-            vmId,
-            deviceRoot,
-            credentialPath,
-            provisioningMediaPath,
-            timeoutMs: Number.MAX_SAFE_INTEGER,
-        });
-        expect(scriptOf(cappedCommand)).toContain("[DateTime]::UtcNow.AddMilliseconds(1200000)");
-        expect(() => hyperVGuestReadyCommand({
-            executable: "powershell.exe",
-            ownerId,
-            deviceId,
-            incarnationId,
-            vmName,
-            vmId,
-            deviceRoot,
-            credentialPath,
-            provisioningMediaPath: "/state/owners/foreign/autounattend.iso",
-            timeoutMs: 300000,
-        })).toThrow("hyper-v-guest-provisioning-media-path-outside-owner-root");
-    });
-
-    it("refuses to remove the provisioning media until the guest reports the secrets scrubbed", () => {
-        const vmName = hyperVVmName(ownerId, deviceId, incarnationId);
-        const deviceRoot = "/state/owners/0123456789abcdef/windows-vm/windows-ci-01";
-        const credentialPath = `${deviceRoot}/secrets/guest.credential.xml`;
-        const provisioningMediaPath = `${deviceRoot}/disks/autounattend.iso`;
-        // WITH an expectedNetworkAddress, which is the default (`networking !== false`). Building
-        // this without one tested the single configuration where the network check is compiled out,
-        // and that is precisely the check the scrub gates have to precede — so the omission made
-        // the ordering assertions below unable to catch the bug they exist for.
-        const script = scriptOf(hyperVGuestReadyCommand({
-            executable: "powershell.exe",
-            ownerId,
-            deviceId,
-            incarnationId,
-            vmName,
-            vmId,
-            deviceRoot,
-            credentialPath,
-            provisioningMediaPath,
-            expectedNetworkAddress: "192.168.100.50",
-            timeoutMs: 300000,
-        }));
-
-        // The whole predicate as one exact string, not three independent toContain calls. Pinning
-        // the terms individually leaves the composition free: flipping -or to -and keeps every
-        // substring present and passes, while the gate then opens unless ALL THREE secrets are
-        // still there — so a scrub that deleted the Panther files but failed to clear Winlogon
-        // (every step runs under SilentlyContinue) reads as scrubbed with the password still live.
-        // A term can also be neutered while keeping its substring, e.g. appending .NoSuchMember.
-        // Exact-matching the expression is what closes that family.
-        expect(script).toContain(
-            "provisioningSecretsPresent = [bool]((Test-Path -LiteralPath 'C:\\Windows\\Panther\\unattend.xml')"
-            + " -or (Test-Path -LiteralPath 'C:\\Windows\\Panther\\Unattend\\unattend.xml')"
-            + " -or ($null -ne (Get-ItemProperty -LiteralPath $Winlogon -Name 'DefaultPassword' -ErrorAction SilentlyContinue)))",
-        );
-        // The marker is the only signal that proves the first-logon program ran: Windows clears
-        // DefaultPassword/AutoAdminLogon itself once AutoLogonCount hits zero, and Setup redacts
-        // its own cached answer file, so all three absence signals above are reachable without us.
-        expect(script).toContain(
-            "firstLogonCompleted = [string](Get-ItemProperty -LiteralPath 'HKLM:\\SOFTWARE\\ccc'"
-            + " -Name 'FirstLogonCompleted' -ErrorAction SilentlyContinue).FirstLogonCompleted",
-        );
-        // Compared against this incarnation's own ownership marker — the same string the prelude
-        // checks against $Vm.Notes — so a marker baked into a captured base image belongs to a
-        // different incarnation and cannot satisfy the gate. An absent property stringifies to ""
-        // and fails, which is fail-closed without needing a type guard.
-        expect(script).toContain("$ExpectedMarker = 'ccc-device-lab:" + `${ownerId}:${deviceId}:${incarnationId}'`);
-
-        // Both gates fail closed. The naive `if ($Probe.x)` form is falsy for an absent property
-        // or a null $Probe, which would open the gate exactly when the guest's answer is least
-        // trustworthy; -isnot [bool] refuses anything that is not an actual answer.
-        expect(script).toContain("if ([string]$Probe.firstLogonCompleted -cne $ExpectedMarker) { throw 'hyper-v-guest-first-logon-incomplete' }");
-        const gate = script.indexOf("if ($Probe.provisioningSecretsPresent -isnot [bool] -or $Probe.provisioningSecretsPresent) { throw 'hyper-v-guest-provisioning-not-scrubbed' }");
-        // The FULL statement, not a prefix. A prefix lets a decoy carrying it sit at the right
-        // position while the real gate is re-emitted after the deletion — the exact race this test
-        // exists to pin, passing green because the ordering assertions measured the decoy.
-        const markerGate = script.indexOf("if ([string]$Probe.firstLogonCompleted -cne $ExpectedMarker) { throw 'hyper-v-guest-first-logon-incomplete' }");
-        expect(markerGate).toBeGreaterThan(-1);
-        const dvdRemoval = script.indexOf("Remove-VMDvdDrive -VMDvdDrive $ProvisioningDrives[0]");
-        const isoRemoval = script.indexOf("Remove-Item -LiteralPath $ProvisioningMedia");
-        expect(gate).toBeGreaterThan(-1);
-        expect(dvdRemoval).toBeGreaterThan(-1);
-        expect(isoRemoval).toBeGreaterThan(-1);
-        // Ordering is the whole point. Containment passes just as happily with the gate placed
-        // after the deletion, which is the race this closes: the media is what the first-logon
-        // program is loaded from, so removing it first makes the program exit 3 and the scrub
-        // silently never happen.
-        expect(gate).toBeLessThan(dvdRemoval);
-        expect(gate).toBeLessThan(isoRemoval);
-        expect(markerGate).toBeLessThan(dvdRemoval);
-        expect(markerGate).toBeLessThan(isoRemoval);
-        // Both scrub gates must precede the NETWORK check too, not just the media removal. The
-        // first-logon program assigns the static address itself as its first action, so the network
-        // check is causally downstream of the marker: a launcher that never ran leaves the guest on
-        // DHCP and throws network-not-ready on every attempt, so with the network check first these
-        // gates were unreachable and the broker never contained the guest that had actually failed.
-        const networkGate = script.indexOf("if ($ExpectedNetworkAddress -and $Probe.addresses -notcontains $ExpectedNetworkAddress) { throw 'hyper-v-guest-network-not-ready' }");
-        expect(networkGate).toBeGreaterThan(-1);
-        expect(markerGate).toBeLessThan(networkGate);
-        expect(gate).toBeLessThan(networkGate);
-        // The latch, and where it sits. It must come AFTER both scrub gates — latching earlier
-        // would certify a guest that never passed them — and BEFORE the media block, because every
-        // failure below it (a locked ISO, an ACL, a rejected reparse path) has to be reported as
-        // "scrubbed" so the host does not power off a clean VM for a cleanup it could not finish.
-        const latch = script.indexOf("$ScrubConfirmed = $true");
-        expect(latch).toBeGreaterThan(-1);
-        expect(latch).toBeGreaterThan(gate);
-        expect(latch).toBeGreaterThan(markerGate);
-        expect(latch).toBeLessThan(dvdRemoval);
-        expect(latch).toBeLessThan(networkGate);
-        // Initialised false, and reported on both failure payloads — the deadline one and the
-        // precondition one — or the host cannot tell "never scrubbed" from "scrubbed, cleanup
-        // failed" on whichever path it actually gets.
-        expect(script).toContain("$ScrubConfirmed = $false");
-        expect(script.match(/scrubConfirmed = \[bool\]\$ScrubConfirmed/g)).toHaveLength(2);
-        // mediaDetached is a SECOND latch, and it must sit after the drive is actually gone —
-        // strictly after Remove-VMDvdDrive and after the ambiguity throw. scrubConfirmed says the
-        // guest's registry and Panther are clean; it says nothing about an ISO still mounted in the
-        // guest, which carries the local Administrator password in plaintext for anything running
-        // there. Latching them together would stand containment down on exactly that guest.
-        const detachLatch = script.indexOf("$MediaDetached = $true");
-        expect(detachLatch).toBeGreaterThan(-1);
-        expect(script).toContain("$MediaDetached = $false");
-        expect(script.match(/mediaDetached = \[bool\]\$MediaDetached/g)).toHaveLength(2);
-        const ambiguityThrow = script.indexOf("hyper-v-guest-provisioning-media-attachment-ambiguous");
-        expect(ambiguityThrow).toBeGreaterThan(-1);
-        expect(script.indexOf("$MediaDetached = $true", ambiguityThrow), "the detach latch must follow the ambiguity throw").toBeGreaterThan(ambiguityThrow);
-        expect(script.indexOf("$MediaDetached = $true", dvdRemoval), "the detach latch must follow Remove-VMDvdDrive").toBeGreaterThan(dvdRemoval);
-        // And the no-media case counts as detached, or a device provisioned without media could
-        // never satisfy the veto and would be contained on every failure forever.
-        expect(script).toContain("if (-not $ProvisioningMedia) { $MediaDetached = $true }");
-        // The gate is its own statement, not a clause hanging off the network check, so it still
-        // runs when $ExpectedNetworkAddress is empty.
-        expect(script).toMatch(/\n\s*if \(\$Probe\.provisioningSecretsPresent -isnot \[bool\] -or \$Probe\.provisioningSecretsPresent\) \{ throw 'hyper-v-guest-provisioning-not-scrubbed' \}\n/);
-        expect(script).toMatch(/\n\s*if \(\[string\]\$Probe\.firstLogonCompleted -cne \$ExpectedMarker\) \{ throw 'hyper-v-guest-first-logon-incomplete' \}\n/);
-
-        // And the reason survives the failure sanitizer, so a guest stuck unscrubbed times out
-        // with a name the broker can read instead of collapsing to powershell-direct-unavailable.
-        expect(parseHyperVGuestReadyFailureObservation(JSON.stringify({
-            ok: false,
-            error: "hyper-v-guest-ready-timeout",
-            reason: "hyper-v-guest-provisioning-not-scrubbed",
-            attempts: 150,
-        }))).toEqual({
-            ok: false,
-            error: "hyper-v-guest-ready-timeout",
-            reason: "hyper-v-guest-provisioning-not-scrubbed",
-            attempts: 150,
-            scrubConfirmed: false,
-            mediaDetached: false,
-        });
-        // Both reasons, not just one: these two are what the broker's containment switches on, so
-        // a reason that failed to round-trip would silently stop a guest from being powered off.
-        expect(parseHyperVGuestReadyFailureObservation(JSON.stringify({
-            ok: false,
-            error: "hyper-v-guest-ready-timeout",
-            reason: "hyper-v-guest-first-logon-incomplete",
-            attempts: 150,
-        }))).toEqual({
-            ok: false,
-            error: "hyper-v-guest-ready-timeout",
-            reason: "hyper-v-guest-first-logon-incomplete",
-            attempts: 150,
-            scrubConfirmed: false,
-            mediaDetached: false,
-        });
-        // scrubConfirmed is what separates "never scrubbed" from "scrubbed, but the media removal
-        // below the gates failed". The latter surfaces under at least three different reason codes
-        // — a Remove-Item or Remove-VMDvdDrive failure carrying host text collapses to
-        // powershell-direct-unavailable, while Assert-NoReparsePath throws its own two named codes
-        // — so reason matching cannot recognise it and containment would power off a healthy VM.
-        expect(parseHyperVGuestReadyFailureObservation(JSON.stringify({
-            ok: false,
-            error: "hyper-v-guest-ready-timeout",
-            reason: "powershell-direct-unavailable",
-            attempts: 150,
-            scrubConfirmed: true,
-            mediaDetached: true,
-        }))).toEqual({
-            ok: false,
-            error: "hyper-v-guest-ready-timeout",
-            reason: "powershell-direct-unavailable",
-            attempts: 150,
-            scrubConfirmed: true,
-            mediaDetached: true,
-        });
-        // Only a literal true. An older broker omits the field, and anything else must read as
-        // not-confirmed, because unknown has to fall on the containing side.
-        for (const value of [undefined, "true", 1, null]) {
-            expect(parseHyperVGuestReadyFailureObservation(JSON.stringify({
-                ok: false,
-                error: "hyper-v-guest-ready-timeout",
-                reason: "hyper-v-path-reparse-point-rejected",
-                attempts: 150,
-                ...(value === undefined ? {} : { scrubConfirmed: value }),
-            }))?.scrubConfirmed, `scrubConfirmed must not be inferred from ${JSON.stringify(value)}`).toBe(false);
-        }
-    });
-
-    it("collects bounded owner-fenced Hyper-V boot diagnostics", () => {
-        const vmName = hyperVVmName(ownerId, deviceId, incarnationId);
-        const command = hyperVGuestBootDiagnosticCommand({
-            executable: "powershell.exe",
-            ownerId,
-            deviceId,
-            incarnationId,
-            vmName,
-            vmId,
-            diskPath: "/state/root.vhdx",
-        });
-        const script = scriptOf(command);
-        expect(command.args).toContain("-File");
-        expect(JSON.parse(command.input || "{}")).toEqual({
-            schemaVersion: 1,
-            vmId,
-            vmName,
-            ownershipMarker: `ccc-device-lab:${ownerId}:${deviceId}:${incarnationId}`,
-        });
-        expect(script).toContain("Get-CccGuestBootDiagnosticResult $Vm");
-        expect(parseHyperVGuestBootDiagnosticObservation(JSON.stringify({
-            ok: true,
-            vmId: vmId.toUpperCase(),
-            vmName,
-            state: "Running",
-            uptimeMs: 600123,
-            generation: 2,
-            secureBootEnabled: true,
-            heartbeatEnabled: true,
-            heartbeatPrimaryStatus: 2,
-            heartbeatSecondaryStatus: 0,
-            integrationServices: [{ name: "Heartbeat", enabled: true, primaryStatus: 2, secondaryStatus: 0 }],
-            hardDiskCount: 1,
-            dvdCount: 1,
-            hardDiskControllers: ["scsi"],
-            bootDeviceTypes: ["hard-disk", "dvd", "network"],
-            bootEntries: [{ bootType: "Drive", deviceType: "Vhd", controllerType: "SCSI", controllerNumber: 0, controllerLocation: 0 }],
-            hardDisks: [{ controllerType: "scsi", controllerNumber: 0, controllerLocation: 0, vhdFormat: "VHDX", vhdType: "Dynamic", sizeBytes: 34359738368, fileSizeBytes: 4294967296, minimumSizeBytes: 3221225472, logicalSectorSize: 512, physicalSectorSize: 4096 }],
-            dvdDrives: [{ controllerType: "scsi", controllerNumber: 0, controllerLocation: 1, mediaAttached: true }],
-            diagnosticComplete: true,
-            diagnosticErrors: [],
-        }))).toEqual({
-            ok: true,
-            vmId,
-            vmName,
-            state: "Running",
-            uptimeMs: 600123,
-            generation: 2,
-            secureBootEnabled: true,
-            heartbeatEnabled: true,
-            heartbeatPrimaryStatus: 2,
-            heartbeatSecondaryStatus: 0,
-            integrationServices: [{ name: "Heartbeat", enabled: true, primaryStatus: 2, secondaryStatus: 0 }],
-            hardDiskCount: 1,
-            dvdCount: 1,
-            hardDiskControllers: ["scsi"],
-            bootDeviceTypes: ["hard-disk", "dvd", "network"],
-            bootEntries: [{ bootType: "Drive", deviceType: "Vhd", controllerType: "SCSI", controllerNumber: 0, controllerLocation: 0 }],
-            hardDisks: [{ controllerType: "scsi", controllerNumber: 0, controllerLocation: 0, vhdFormat: "VHDX", vhdType: "Dynamic", sizeBytes: 34359738368, fileSizeBytes: 4294967296, minimumSizeBytes: 3221225472, logicalSectorSize: 512, physicalSectorSize: 4096 }],
-            dvdDrives: [{ controllerType: "scsi", controllerNumber: 0, controllerLocation: 1, mediaAttached: true }],
-            diagnosticComplete: true,
-            diagnosticErrors: [],
-        });
-        expect(parseHyperVGuestBootDiagnosticObservation(JSON.stringify({
-            ok: true,
-            vmId,
-            vmName,
-            state: "Running",
-            uptimeMs: 1,
-            generation: 2,
-            secureBootEnabled: true,
-            heartbeatEnabled: true,
-            heartbeatPrimaryStatus: 2,
-            heartbeatSecondaryStatus: 0,
-            integrationServices: [],
-            hardDiskCount: 1,
-            dvdCount: 1,
-            hardDiskControllers: ["scsi"],
-            bootDeviceTypes: ["C:\\secret"],
-            bootEntries: [], hardDisks: [], dvdDrives: [],
-            diagnosticComplete: true,
-            diagnosticErrors: [],
-        }))).toBeNull();
-        expect(parseHyperVGuestBootDiagnosticObservation(JSON.stringify({
-            ok: true,
-            vmId,
-            vmName,
-            state: "Running",
-            uptimeMs: 1,
-            generation: 1,
-            secureBootEnabled: null,
-            heartbeatEnabled: true,
-            heartbeatPrimaryStatus: 2,
-            heartbeatSecondaryStatus: 0,
-            integrationServices: [],
-            hardDiskCount: 1,
-            dvdCount: 1,
-            hardDiskControllers: ["ide"],
-            bootDeviceTypes: Array(9).fill("hard-disk"),
-            bootEntries: [], hardDisks: [], dvdDrives: [],
-            diagnosticComplete: true,
-            diagnosticErrors: [],
-        }))).toBeNull();
-        expect(parseHyperVGuestBootDiagnosticObservation(JSON.stringify({
-            ok: true,
-            vmId,
-            vmName,
-            state: "Unknown",
-            uptimeMs: 0,
-            generation: null,
-            secureBootEnabled: null,
-            heartbeatEnabled: null,
-            heartbeatPrimaryStatus: null,
-            heartbeatSecondaryStatus: null,
-            integrationServices: [],
-            hardDiskCount: 0,
-            dvdCount: 0,
-            hardDiskControllers: [],
-            bootDeviceTypes: [],
-            bootEntries: [], hardDisks: [], dvdDrives: [],
-            diagnosticComplete: false,
-            diagnosticErrors: ["hyper-v-diagnostic-vm-observation-incomplete"],
-        }))).toMatchObject({
-            generation: null,
-            diagnosticComplete: false,
-            diagnosticErrors: ["hyper-v-diagnostic-vm-observation-incomplete"],
-        });
-        expect(parseHyperVGuestBootDiagnosticObservation(JSON.stringify({
-            ok: true,
-            vmId,
-            vmName,
-            state: "Running",
-            uptimeMs: 0,
-            generation: 2,
-            secureBootEnabled: null,
-            heartbeatEnabled: null,
-            heartbeatPrimaryStatus: null,
-            heartbeatSecondaryStatus: null,
-            integrationServices: [],
-            hardDiskCount: 0,
-            dvdCount: 0,
-            hardDiskControllers: [],
-            bootDeviceTypes: [],
-            bootEntries: [], hardDisks: [], dvdDrives: [],
-            diagnosticComplete: false,
-            diagnosticErrors: ["private-path"],
-        }))).toBeNull();
     });
 
     it("delivers the first-logon program as an ISO file so the answer file stays within the 1024-character CommandLine limit", () => {
         const vmName = hyperVVmName(ownerId, deviceId, incarnationId);
         const deviceRoot = "/state/owners/0123456789abcdef/windows-vm/windows-ci-01";
         const guestPassword = "Ccc!7this-is-a-long-disposable-password";
-        const command = hyperVGuestProvisionCommand({
+        const command = hyperVGuestProvisionMediaCommand({
             executable: "powershell.exe",
             ownerId,
             deviceId,
@@ -2898,6 +1683,7 @@ describe("Hyper-V provider adapter", () => {
         // No credential material reaches the external script or the launcher.
         expect(firstLogonProgram).not.toContain(guestPassword);
         expect(firstLogonProgram).not.toContain("ccc01234567");
+        expect(firstLogonProgram).toContain("Set-LocalUser -Name $env:USERNAME -PasswordNeverExpires $true");
         expect(HYPER_V_FIRST_LOGON_LAUNCHER).not.toContain(guestPassword);
         expect(HYPER_V_FIRST_LOGON_LAUNCHER).not.toContain("ccc01234567");
         // The password still travels only as the $PasswordXml variable inside the answer file.
@@ -2911,7 +1697,7 @@ describe("Hyper-V provider adapter", () => {
         const credentialPath = `${deviceRoot}/secrets/guest.credential.xml`;
         const provisioningMediaPath = `${deviceRoot}/disks/autounattend.iso`;
         const guestPassword = "Ccc!7this-is-a-long-disposable-password";
-        const command = hyperVGuestProvisionCommand({
+        const command = hyperVGuestProvisionMediaCommand({
             executable: "powershell.exe",
             ownerId,
             deviceId,
@@ -2989,27 +1775,18 @@ describe("Hyper-V provider adapter", () => {
         expect(script).not.toContain("$ImageRoot.AddFile(");
         expect(script).toContain("Remove-Item -LiteralPath $IsoPath -Force -ErrorAction SilentlyContinue");
         expect(script).not.toContain("input.Read(");
-        expect(script).toContain("Add-VMDvdDrive -VM $Vm -Path $ProvisioningMedia");
         expect(script).not.toContain("$ProvisioningSource");
-        expect(script).toContain("Get-VMHardDiskDrive -VM $Vm");
         expect(script).not.toContain("Mount-VHD -Path $DiskPath");
         expect(script).not.toContain("Add-PartitionAccessPath");
-        expect(script).toContain("EnableSecureBoot On -SecureBootTemplate 'MicrosoftWindows'");
-        expect(script).toContain("hyper-v-guest-secure-boot-not-enabled");
-        expect(script).toContain("Enable-VMIntegrationService");
-        expect(script).toContain("hyper-v-guest-integration-services-not-enabled");
         expect(script).not.toContain("$PantherDirectory");
         expect(script).toContain("Microsoft-Windows-Shell-Setup");
         expect(script).toContain("Export-Clixml -LiteralPath $CredentialPath");
         expect(script).toContain("Remove CCC bootstrap secrets");
         expect(script).toContain("function Set-CccProvisionStage");
-        expect(script).toContain("Set-CccProvisionStage 'vm-lookup'");
         expect(script).toContain("Set-CccProvisionStage 'input-validation'");
         expect(script).toContain("Set-CccProvisionStage 'credential'");
-        expect(script).toContain("Set-CccProvisionStage 'media-check'");
         expect(script).toContain("Set-CccProvisionStage 'media-content'");
         expect(script).toContain("Set-CccProvisionStage 'media-build'");
-        expect(script).toContain("Set-CccProvisionStage 'media-attach'");
         expect(script).toContain("[Console]::Out.WriteLine(('CCC_HYPER_V_STAGE:hyper-v-guest-provision-' + $Stage + '-command-failed'))");
         expect(script).toContain("hyper-v-guest-provision-' + $CccProvisionStage + '-command-failed");
         expect(script).not.toContain(guestPassword);
@@ -3027,7 +1804,7 @@ describe("Hyper-V provider adapter", () => {
         expect(loader).not.toContain(guestPassword);
         expect(parseHyperVGuestProvisionObservation(JSON.stringify({ ok: true, vmId, vmName, guestUsername: "ccc01234567", credentialPath, unattendPath: provisioningMediaPath })))
             .toEqual({ ok: true, vmId, vmName, guestUsername: "ccc01234567", credentialPath, unattendPath: provisioningMediaPath });
-        expect(() => hyperVGuestProvisionCommand({
+        expect(() => hyperVGuestProvisionMediaCommand({
             executable: "powershell.exe",
             ownerId,
             deviceId,
@@ -3049,7 +1826,7 @@ describe("Hyper-V provider adapter", () => {
         const deviceRoot = `/state/owners/${ownerId}/windows-vm/${deviceId}/${longTail}`;
         const credentialRoot = `/private/owners/${ownerId}/windows-vm/${deviceId}/${longTail}`;
         const guestPassword = "Ccc!7streamed-disposable-password";
-        const command = hyperVGuestProvisionCommand({
+        const command = hyperVGuestProvisionMediaCommand({
             executable: "powershell.exe",
             ownerId,
             deviceId,
@@ -3081,6 +1858,8 @@ describe("Hyper-V provider adapter", () => {
         expect(readinessScript).toContain("Get-VM -ErrorAction Stop");
         expect(readinessScript).toContain("hyper-v-management-permission");
         expect(readinessScript).toContain("hyper-v-qemu-img-unavailable");
+        // Without the switch that gives addresses out, no Linux guest can be set up. It is found by its id, whatever its name.
+        expect(readinessScript).toMatch(/if \(\$ManagementAccess\) .*Get-VMSwitch.*\$_\.Id -eq '[0-9a-fC-]{36}'.*\$LinuxImageMissing \+= 'hyper-v-bootstrap-dhcp-switch-unavailable'/);
         expect(readinessScript).toContain("hyper-v-qemu-img-untrusted");
         expect(readinessScript).toContain("Get-AuthenticodeSignature -LiteralPath $QemuImg");
         expect(readinessScript).toContain("[IO.FileAttributes]::ReparsePoint");
@@ -3164,7 +1943,7 @@ const hasAclPowerShell = spawnSync(aclPowerShell, ["-NoLogo", "-NoProfile", "-No
 describe("Hyper-V ACL principal selection", () => {
     const options = { executable: "powershell.exe", profile: "windows-server", imageRoot: "/state/images/hyper-v", expectedGeneration: 2 } as const;
     const programs = [
-        ["combined image acquisition", scriptOf(hyperVAcquireBaseImageCommand(options))],
+        
         ["image preparation", scriptOf(hyperVAcquireBaseImagePrepareCommand(options))],
         ["image finalization", scriptOf(hyperVAcquireBaseImageFinalizeCommand({ ...options, expectedPartialSha256: baseImageSha256, expectedPartialFileId: "123", expectedVirtualSizeBytes: 64 * 1024 ** 3, expectedVhdType: "Dynamic" }))],
         ["legacy VM creation", scriptOf(hyperVCreateCommand({

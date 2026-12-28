@@ -1,7 +1,7 @@
 // What a start, a list and a stop do when the saved state of the terminals is damaged, or this server ends in between.
 // Real owner processes and shells in a temporary HOME.
 import { randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { readPrivateJson } from "../private-json.js";
@@ -181,4 +181,27 @@ local("tells a missing, unsafe, damaged and sound private file apart", () => {
     chmodSync(file,0o640);
     expect(readPrivateJson(file)).toEqual({kind:"unsafe"});
     expect(existsSync(file)).toBe(true);
+});
+
+local("keeps its programs while the home folder is away, and is reachable again when it is back", async () => {
+    const {id} = await sessionsWith().start(shell()), pid = ownerPid(home)!, away = home + "-away";
+    renameSync(home,away);
+    await new Promise(done => setTimeout(done,2500));
+    expect(existsSync(home)).toBe(false);
+    renameSync(away,home);
+    expect((await owner.call("list",{project})).sessions).toMatchObject([{id,state:"running"}]);
+    expect(ownerPid(home)).toBe(pid);
+});
+
+it.runIf(process.platform === "linux")("leaves nothing open when its address cannot be written", async () => {
+    await sessionsWith().start(shell());
+    const pid = ownerPid(home)!, state = join(home,".ccc/server/pty"), sockets = () => readdirSync(state).filter(name => name.endsWith(".s")).length;
+    const open = () => readdirSync(`/proc/${pid}/fd`).length, before = open();
+    rmSync(join(state,"owner.json"));
+    mkdirSync(join(state,"owner.json"));
+    await new Promise(done => setTimeout(done,4500));
+    expect(sockets()).toBe(1);
+    expect(open()).toBeLessThanOrEqual(before + 1);
+    rmSync(join(state,"owner.json"),{recursive:true});
+    await vi.waitFor(async () => expect((await owner.call("list",{project})).sessions).toHaveLength(1),{timeout:15000});
 });

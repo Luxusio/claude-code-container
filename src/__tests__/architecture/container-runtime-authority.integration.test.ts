@@ -445,7 +445,7 @@ for (const row of trace.filter(row => row.phase.startsWith('workspace-') && ['st
 }
 const cleanRows = trace.filter(row => row.phase === 'clean-operation');
 assert.deepEqual(cleanRows.filter(row => ['ps', 'images', 'volume', 'stop', 'rm'].includes(row.args[0])).map(row => row.args[0]),
-  ['ps', 'images', 'images', 'volume', 'stop', 'rm']);
+  ['ps', 'images', 'images', 'images', 'images', 'volume', 'stop', 'rm']);
 for (const row of cleanRows.filter(row => ['stop', 'rm'].includes(row.args[0]))) {
   assert.deepEqual(row.args, [row.args[0], id]);
   assert.equal(row.cwd, originalCwd, 'confirmation changed Clean cwd');

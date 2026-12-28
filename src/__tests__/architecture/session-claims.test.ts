@@ -11,7 +11,7 @@ import type { ProcessStartObservation, SessionLockLiveness } from "../../session
 import { sessionLockOwner } from "../../session/domain/session-lock.js";
 import { NATIVE_RUNTIME_SELECTOR_KEYS, type NativeRuntimeInvocation, type NativeRuntimeSelectors } from "../../runtime/ports/container-runtime-invocation.js";
 import type { SessionClaimObservationSnapshot } from "../../session/ports/session-claim-observation.js";
-import type { SessionClaimRecoveryScope, SessionClaimsPorts } from "../../session/ports/session-claims.js";
+import type { LeftContainer, SessionClaimsPorts } from "../../session/ports/session-claims.js";
 import type { SessionOwnershipReceipt } from "../../session/ports/session-ownership.js";
 
 const current = "project--current.lock";
@@ -53,6 +53,9 @@ function fixture(entries: string[] = [], contents: Record<string, string> = {}) 
     const snapshots = new Map<string, SessionClaimObservationSnapshot>();
     const writes: Array<[string, string]> = [];
     const removals: string[] = [];
+    const unfinished: string[] = [];
+    const left = new Map<string, LeftContainer>();
+    const leftStops: string[] = [];
     const cleanups: SessionClaimObservationSnapshot[] = [];
     const batches: Array<readonly number[]> = [];
     const observations = new Map<number, ProcessStartObservation>();
@@ -143,6 +146,17 @@ function fixture(entries: string[] = [], contents: Record<string, string> = {}) 
                     snapshots.delete(nameOf(snapshot.receipt.path));
                 },
             },
+            retireUnfinishedClaim(name) {
+                expect(held).toBe(true);
+                unfinished.push(name);
+                return undefined;
+            },
+            leftContainer: {
+                read: prefix => left.get(prefix),
+                write(prefix, value) { expect(held).toBe(true); left.set(prefix, value); return undefined; },
+                clear(prefix) { expect(held).toBe(true); left.delete(prefix); return undefined; },
+                stop(value) { expect(held).toBe(true); leftStops.push(value.containerId); return undefined; },
+            },
             projectId() { return "project"; },
             cleanup(snapshot) {
                 expect(held).toBe(true);
@@ -176,10 +190,10 @@ function fixture(entries: string[] = [], contents: Record<string, string> = {}) 
     };
     app = createSessionClaims(ports);
     const inGuard = <T>(operation: () => T) => ports.withLifecycleLock("project", operation);
-    const recover = (scope?: SessionClaimRecoveryScope) => inGuard(() => app.recoverPredecessorsInHeldLifecycleLock("project", undefined, scope));
+    const recover = () => inGuard(() => app.recoverPredecessorsInHeldLifecycleLock("project"));
     const dead = (pid: number) => observations.set(pid, { status: "missing" });
     const alive = (pid: number, token: string) => observations.set(pid, { status: "found", token });
-    return { app, ports, trace, names, records, receipts, snapshots, writes, removals, cleanups, batches,
+    return { app, ports, trace, names, records, receipts, snapshots, writes, removals, unfinished, left, leftStops, cleanups, batches,
         observations, attach, install, inGuard, recover, dead, alive, isHeld: () => held };
 }
 
@@ -282,7 +296,6 @@ describe("explicit session reservation and observation", () => {
         expect(f.app.getSessionLockClaimsForContainer("project")).toEqual([current, old, "project-a.lock"]);
         expect(f.app.getSessionLockClaimsForProjectFamily("project")).toEqual([current, old, profiled]);
         expect(f.app.hasOtherSessionClaims("project", `/claims/${current}`)).toBe(true);
-        expect(f.app.hasOtherReconciledSessionClaims("project", `/claims/${current}`)).toBe(true);
         expect(f.trace.every(item => item === "list")).toBe(true);
         expect(f.removals).toEqual([]);
     });
@@ -338,12 +351,7 @@ describe("guarded stale session reset", () => {
     it.each(["7", versioned(7), direct(7), monitored(7)])("removes a positively dead %s parent without container effects", content => {
         const f = fixture([old], { [old]: content });
         f.dead(7);
-        const scope: SessionClaimRecoveryScope = {
-            runtimeInvocation: invocation("unix:///ambient-b.sock"),
-            inspectContainer() { throw new Error("stale reset must not inspect or select a container"); },
-            stopContainer() { throw new Error("stale reset must never stop a container"); },
-        };
-        expect(f.recover(scope)).toEqual([]);
+        expect(f.recover()).toEqual([]);
         expect(f.removals).toEqual([`/claims/${old}`]);
         expect(f.cleanups).toEqual([]);
         expect(f.trace.at(-2)).toBe("list");
@@ -546,6 +554,17 @@ describe("current session responsibility remains strict", () => {
     });
 });
 
+describe("records that were never finished", () => {
+    it("are handed over for removal, and no other unreadable record is", () => {
+        const later = JSON.stringify({ version: 9, owner: "later" });
+        const names = ["project--empty.lock", "project--zeros.lock", "project--cut.lock", "project--later.lock"];
+        const f = fixture(names, { [names[0]]: "", [names[1]]: "\0\0\0", [names[2]]: '{"version":3,"pi', [names[3]]: later });
+        f.ports.responsibility!.captureClaim = () => { throw new Error("no owner"); };
+        f.inGuard(() => f.app.peerVetoesInHeldLifecycleLock("project", "/claims/none", null, invocation()));
+        expect(f.unfinished).toEqual(names.slice(0, 3));
+    });
+});
+
 describe("obligation transfer retains a responsible successor", () => {
     it("transfers a local Docker obligation across PATH differences to the live true successor without changing either record", () => {
         const f = fixture([old, other], { [old]: monitored(7), [other]: monitored(8) });
@@ -578,17 +597,66 @@ describe("obligation transfer retains a responsible successor", () => {
         expect(veto).toEqual({ sharedDeviceCleanupBlocked: true, exactContainerStopBlocked: true, responsibilityTransferred: false });
         expect(f.removals).toEqual([]);
     });
-    it("a same-ID cleanup-disabled peer cannot inherit a predecessor's true obligation", () => {
-        const f = fixture([old, other], { [old]: monitored(7), [other]: monitored(8) });
-        const source = f.attach(old);
-        const peer = f.attach(other, { lastAcknowledged: { generation, sequence: 1, containerId: fullId, cleanupEnabled: false } });
-        f.alive(8, "owner-start"); f.alive(peer.observation.guardian.pid, "guardian-start");
-        const veto = f.inGuard(() => f.app.peerVetoesInHeldLifecycleLock("project", source.receipt.path, fullId, source.runtimeInvocation));
-        expect(veto).toEqual({ sharedDeviceCleanupBlocked: true, exactContainerStopBlocked: true, responsibilityTransferred: false });
-        expect(() => f.inGuard(() => f.app.retireOwnedClaimInHeldLifecycleLock(source.receipt, source.observation.binding, source.runtimeInvocation,
-            { containerId: fullId, cleanupEnabled: true, containerStopped: false, responsibilityTransferred: false }))).toThrow(/session-cleanup-responsibility-incomplete/);
-        expect(f.names).toEqual([old, other]);
-        expect(f.cleanups).toEqual([]);
+    describe("beside a session that is still preparing in the same container", () => {
+        const beside = (change: Partial<SessionClaimObservation> = {}) => {
+            const f = fixture([old, other], { [old]: monitored(7), [other]: monitored(8) });
+            const source = f.attach(old);
+            const peer = f.attach(other, { lastAcknowledged: { generation, sequence: 1, containerId: fullId, cleanupEnabled: false }, ...change });
+            const end = () => {
+                const veto = f.inGuard(() => f.app.peerVetoesInHeldLifecycleLock("project", source.receipt.path, fullId, source.runtimeInvocation));
+                f.inGuard(() => f.app.retireOwnedClaimInHeldLifecycleLock(source.receipt, source.observation.binding, source.runtimeInvocation,
+                    { containerId: fullId, cleanupEnabled: true, containerStopped: false, responsibilityTransferred: veto.responsibilityTransferred }));
+                return veto;
+            };
+            return { f, source, peer, end };
+        };
+        it("ends, and whoever ends last stops the container", () => {
+            const { f, peer, end } = beside();
+            f.alive(8, "owner-start"); f.alive(peer.observation.guardian.pid, "guardian-start");
+            expect(end()).toEqual({ sharedDeviceCleanupBlocked: true, exactContainerStopBlocked: true, responsibilityTransferred: true });
+            expect(f.names).toEqual([other]);
+            expect(f.left.get("project")?.containerId).toBe(fullId);
+            f.app.stopLeftContainer("project");
+            expect(f.leftStops).toEqual([]);
+            f.dead(8);
+            f.app.stopLeftContainer("project");
+            f.app.stopLeftContainer("project");
+            expect(f.leftStops).toEqual([fullId]);
+            expect(f.left.size).toBe(0);
+        });
+        it("needs no second stop after one that got the duty has stopped the container", () => {
+            const { f, peer, end } = beside();
+            f.alive(8, "owner-start"); f.alive(peer.observation.guardian.pid, "guardian-start");
+            end();
+            const ready = f.attach(other);
+            f.inGuard(() => f.app.retireOwnedClaimInHeldLifecycleLock(ready.receipt, ready.observation.binding, ready.runtimeInvocation,
+                { containerId: fullId, cleanupEnabled: true, containerStopped: true, responsibilityTransferred: false }));
+            f.app.stopLeftContainer("project");
+            expect(f.leftStops).toEqual([]);
+            expect(f.left.size).toBe(0);
+        });
+        it("keeps the note when the container could not be stopped", () => {
+            const { f, peer, end } = beside();
+            f.alive(8, "owner-start"); f.alive(peer.observation.guardian.pid, "guardian-start");
+            end(); f.dead(8);
+            f.ports.responsibility!.leftContainer.stop = () => { throw new Error("engine gone"); };
+            expect(() => f.app.stopLeftContainer("project")).toThrow("engine gone");
+            expect(f.left.size).toBe(1);
+        });
+        it("keeps its own duty when only the guardian of the other one lives", () => {
+            const { f, peer, end } = beside();
+            f.dead(8); f.alive(peer.observation.guardian.pid, "guardian-start");
+            expect(end).toThrow(/session-cleanup-responsibility-incomplete/);
+            expect(f.names).toContain(old);
+            expect(f.left.size).toBe(0);
+        });
+        it("tells that the other one is about to name its container", () => {
+            const { f } = beside({ lastAcknowledged: null });
+            f.alive(8, "owner-start");
+            expect(f.app.isPeerPublishing("project")).toBe(true);
+            f.dead(8);
+            expect(f.app.isPeerPublishing("project")).toBe(false);
+        });
     });
     it("qualified current true same-authority peer carries the obligation while its predecessor retires", () => {
         const f = fixture([old, other], { [old]: monitored(7), [other]: monitored(8) });

@@ -17,7 +17,7 @@ import type { Plan, Surroundings } from "../adapters/plan.js";
 import { inTurn, outcomeOf, planFor } from "../adapters/plans.js";
 import { destination } from "../adapters/remotes.js";
 import { pointState, pointStore } from "../adapters/points.js";
-import { allow, openRepository, operation, publicStatus, requireCommit, snapshot, trusted, type Repository, type Snapshot } from "../adapters/repository.js";
+import { allow, noRepository, openRepository, operation, publicStatus, repositoryAbove, requireCommit, snapshot, trusted, type Repository, type Snapshot } from "../adapters/repository.js";
 import { changing, read, writeWithout } from "../adapters/run.js";
 import { worktrees } from "../adapters/worktrees.js";
 import { differences } from "../application/guard.js";
@@ -264,9 +264,11 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
             gitReflog:question(schemas.gitReflog,async input => ({entries:await reflog(await at(input),input.ref)})),
             gitLost:question(schemas.gitLost,async input => lostCommits(await at(input))),
             /** Begins to keep what changes in a folder. It records nothing yet. */
-            gitInit:action(schemas.gitInit,async ({project,checkout}) => {
+            gitInit:action(schemas.gitInit,async ({project,checkout,inside}) => {
                 const {cwd} = projects.resolve(project,checkout);
                 if (existsSync(join(cwd,".git"))) return;
+                const above = inside ? undefined : await repositoryAbove(cwd);
+                if (above) throw noRepository(above);
                 const {code,output} = await change(cwd,["init","--quiet"]);
                 if (code !== 0) throw new ServerError("git-refused","변경 기록을 시작하지 못했습니다.",{output});
                 events.publish({type:"project.changed",project});

@@ -23,7 +23,8 @@ export interface BrokerWindowsSandboxLifecyclePorts<Prepared, Receipt> {
     listRuntime(handle:Prepared,options:{timeoutMs:number;outputLimit:number}):NativeEffect<BrokerWindowsSandboxResult<Receipt>&{ids:string[]}>;
     isCanonicalConfig(ownerId: string, deviceId: string, path: string): boolean;
     writeConfig(ownerId: string, deviceId: string, device: Record<string, unknown>): undefined;
-    claimSingleton(ownerId: string, device: unknown, sandboxId?: string): {
+    /** `running` are the sandboxes that Windows lists now, if it was asked. A claim for one that it does not list has ended. */
+    claimSingleton(ownerId: string, device: unknown, sandboxId?: string, running?: readonly string[]): {
         ok: true;
     } | {
         ok: false;

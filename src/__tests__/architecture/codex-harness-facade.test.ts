@@ -30,7 +30,7 @@ describe("actual Codex Harness facade and native binding", () => {
         expect(prepareCodexConfigForContainer).toHaveBeenCalledWith("final-id", profile);
         expect(restoreCodexConfigHostOwnership).toHaveBeenCalledWith("final-id", profile);
         expect(vi.mocked(spawnSync).mock.calls.map(call => normalizeNativeRuntimeCall(call, "fixture-runtime"))).toEqual([
-            ["fixture-runtime", ["exec", "-i", "--workdir", "/home/ccc", "--env", "HOME=/home/ccc", "--env", "GIT_TERMINAL_PROMPT=0", "final-id", "python3", "-"], {input: CODEX_HARNESS_BOOTSTRAP, encoding: "utf-8", timeout: 135000}],
+            ["fixture-runtime", ["exec", "-i", "--workdir", "/home/ccc", "--env", "HOME=/home/ccc", "--env", "GIT_TERMINAL_PROMPT=0", "final-id", "python3", "-I", "-"], {input: CODEX_HARNESS_BOOTSTRAP, encoding: "utf-8", timeout: 135000}],
         ]);
         expect(CODEX_HARNESS_BOOTSTRAP).toContain("run_bootstrap(NativeBootstrapPorts())");
         expect(vi.mocked(prepareCodexConfigForContainer).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(spawnSync).mock.invocationCallOrder[0]);

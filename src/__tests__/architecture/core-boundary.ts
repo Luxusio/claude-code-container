@@ -10,7 +10,7 @@ const hyperVDataModules = new Set([
     "@ccc/hyper-v/lifecycle", "@ccc/hyper-v/lifecycle/index.js",
 ]);
 const hyperVPurePlanningModules = new Set(["@ccc/hyper-v/lifecycle", "@ccc/hyper-v/lifecycle/index.js"]);
-const hyperVPurePlanners = new Set(["reconcileHyperVHostNetwork", "planHyperVHostNetworkCleanup"]);
+const hyperVPurePlanners = new Set(["hyperVHostSubnetIsFree", "reconcileHyperVHostNetwork", "planHyperVHostNetworkCleanup"]);
 const flowPeerLayers = new Map<string, CoreLayer>([
     ["application/device-flow.mjs", "application"],
     ["domain/device-flow.mjs", "domain"],

@@ -9,6 +9,7 @@ export interface NestedWorkspaceRepairPorts<A extends WorkspaceRepairAuthority> 
     basename(path: string): string;
     hasGitMetadata(path: string): boolean;
     primarySourceRepositoryForWorktree(path: string): string | null;
+    belongsToBareRepository(path: string): boolean;
     gitLinkKind(path: string): string;
     assertWorkspaceOwnership(workspace: string, source: string): void;
     assertWorkspaceRootOwnership(workspace: string, source: string): void;
@@ -29,7 +30,7 @@ export interface NestedWorkspaceRepairPorts<A extends WorkspaceRepairAuthority> 
     managementGitdirBackpointer(path: string): string;
     staleDestinationNameMatches(recordedGitFile: string, expectedGitFile: string, destination: string): boolean;
     sameDirectExistingObject(left: string, right: string): boolean;
-    quarantineMissingWorktreeRegistration(source: string, destination: string, fence: A["MissingWorktreeRegistrationFence"], preserve?: boolean): A["QuarantinedMissingWorktreeRegistration"];
+    quarantineMissingWorktreeRegistration(source: string, destination: string, fence: A["MissingWorktreeRegistrationFence"], preserve?: boolean, checkout?: string): A["QuarantinedMissingWorktreeRegistration"];
     registeredWorktreePath(source: string, destination: string): boolean;
     restoreQuarantinedMissingWorktreeRegistration(receipt: A["QuarantinedMissingWorktreeRegistration"]): void;
     branchExistsInRepo(source: string, branch: string): "local" | "remote" | "none";

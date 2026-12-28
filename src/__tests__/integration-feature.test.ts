@@ -216,6 +216,8 @@ it("a watch starts an assignment once across polls and restarts, and the trigger
     expect(ids[0]).toHaveLength(1);
     expect(ids[1]).toEqual(ids[0]);
     expect(ids[0][0]).toMatch(/AB-1:me$/);
+    // A preview tells by the ID which ones came already.
+    expect((await (w.registry.list("triggers")[0] as AutomationTrigger).past!({query:"x",everySeconds:30},10,new AbortController().signal)).map(e => e.id)).toEqual(ids[0]);
 });
 it("removes an automatic issue from the queue when it is no longer assigned, and keeps a cancelled one cancelled", async () => {
     const w = world(), s = await tracker([1,2,3].map(n => tmf(n)));

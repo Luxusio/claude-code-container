@@ -1,6 +1,7 @@
 import { randomBytes } from "crypto";
 import { createSessionClaimsStore } from "../adapters/session-claims-store.js";
 import { createNativeSessionClaimObservationStore } from "../adapters/session-claim-observation.js";
+import { stopNativeSessionContainer } from "../adapters/session-cleanup.js";
 import { createSessionClaims } from "../application/session-claims.js";
 import { currentSessionClaimAuthority } from "../domain/session-claim-observation.js";
 import { CleanupResponsibilityIncomplete } from "../domain/session-claims.js";
@@ -36,6 +37,8 @@ export function createNativeSessionClaims(withLifecycleLock: SessionClaimsPorts[
             observationStore: observations,
             projectId: (path) => getProjectId(path),
             retireStaleClaim: store.retireStaleClaim,
+            retireUnfinishedClaim: store.retireUnfinishedClaim,
+            leftContainer: { ...store.leftContainer, stop: left => stopNativeSessionContainer(() => left.containerId, left.runtimeInvocation) },
             cleanup(snapshot) {
                 const { binding } = snapshot.observation;
                 const authority = currentSessionClaimAuthority(snapshot.observation);

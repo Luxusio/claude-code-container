@@ -1,8 +1,8 @@
 import { badge, button, h, iconButton, input, menu, notice, select, tabs, toggle, type Child, type NoticeKind, type NoticeStep } from "../ui";
 import type { RuleDetail } from "./model";
+import { placeOptions } from "./places";
 import type { View, Work } from "./work";
 
-const everyProject = {value:"",label:"모든 프로젝트"};
 const views = [{id:"blocks",label:"블록"},{id:"edit",label:"화면 편집"},{id:"code",label:"전체 코드"},{id:"preview",label:"미리보기"},{id:"runs",label:"실행 기록"}];
 
 export interface HeadState { work?: Work; view: View; run?: string; importing: boolean; projects: {id: string; name: string}[]; trouble?: string }
@@ -63,7 +63,7 @@ export function workHead(ports: HeadPorts) {
         const {rule} = w, options = projects.map(p => ({value:p.id,label:p.name}));
         if (!keepNames) {
             const name = input({label:"자동화 이름",value:w.name,max:200,oninput(v) { w.name = v; }});
-            const place = select([everyProject,...options],{label:"프로젝트",value:w.project ?? "",onchange(v) {
+            const place = select(placeOptions(projects,w.project),{label:"프로젝트",value:w.project ?? "",onchange(v) {
                 w.project = v || undefined;
                 ports.moved(w);
             }});

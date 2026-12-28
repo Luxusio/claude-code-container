@@ -89,7 +89,12 @@ export function* called(tree: ts.SourceFile, ...names: string[]): Generator<Foun
     }
 }
 
-function look({files,find}: Guard) {
+const sorted = (counts: Counts): Counts => Object.fromEntries(Object.entries(counts).sort(([a],[b]) => a < b ? -1 : 1)
+    .map(([file,symbols]) => [file,Object.fromEntries(Object.entries(symbols).sort(([a],[b]) => a < b ? -1 : 1))]));
+/** What goes around a rule now, with the places of `file symbol` for the report. */
+export interface Present { counts: Counts; places: Record<string, string[]> }
+
+export function look({files,find}: Guard): Present {
     const counts: Counts = {}, places: Record<string, string[]> = {};
     for (const file of files) {
         const tree = parse(file);
@@ -100,29 +105,28 @@ function look({files,find}: Guard) {
     }
     return {counts,places};
 }
-const sorted = (counts: Counts): Counts => Object.fromEntries(Object.entries(counts).sort(([a],[b]) => a < b ? -1 : 1)
-    .map(([file,symbols]) => [file,Object.fromEntries(Object.entries(symbols).sort(([a],[b]) => a < b ? -1 : 1))]));
-
 /** What differs from the list, in words. Empty if nothing does. */
-export function compare(guard: Guard, allowed: Counts) {
-    const {counts,places} = look(guard), more: string[] = [], fewer: string[] = [];
+export function compare({counts,places}: Present, allowed: Counts) {
+    const more: string[] = [], fewer: string[] = [];
     for (const file of new Set([...Object.keys(counts),...Object.keys(allowed)])) for (const symbol of new Set([...Object.keys(counts[file] ?? {}),...Object.keys(allowed[file] ?? {})])) {
         const is = counts[file]?.[symbol] ?? 0, may = allowed[file]?.[symbol] ?? 0;
         if (is > may) more.push(symbol + ": " + is + " instead of " + may + ", at " + places[file + " " + symbol].join(", "));
         if (is < may) fewer.push(file + " " + symbol + ": " + is + " instead of " + may);
     }
-    return {counts:sorted(counts),more,fewer};
+    return {more,fewer};
 }
 /** Holds a rule in a test. What went around the rule before it existed stands in `guards/<name>.json`, and that list only shrinks:
  *  the test fails for a new place and also for one that is gone but still listed. UPDATE_GUARDS=1 writes the list again.
  *  scripts/check-guards.mjs compares the lists with those of the base branch. */
-export function hold(name: string, guard: Guard) {
-    const path = join(kept,name + ".json"), known = existsSync(path);
-    const {counts,more,fewer} = compare(guard,known ? JSON.parse(readFileSync(path,"utf8")) as Counts : {});
+export function hold(name: string, guard: Guard) { holdPresent(name,guard.rule,look(guard)); }
+/** The same for something that is counted in another way than file by file. */
+export function holdPresent(name: string, rule: string, present: Present) {
+    const path = join(kept,name + ".json");
     if (process.env.UPDATE_GUARDS === "1") {
-        writeFileSync(path,JSON.stringify(counts,null,2) + "\n");
+        writeFileSync(path,JSON.stringify(sorted(present.counts),null,2) + "\n");
         return;
     }
-    if (more.length) throw new Error(guard.rule + "\n  " + more.join("\n  "));
+    const {more,fewer} = compare(present,existsSync(path) ? JSON.parse(readFileSync(path,"utf8")) as Counts : {});
+    if (more.length) throw new Error(rule + "\n  " + more.join("\n  "));
     if (fewer.length) throw new Error("Better than listed. Run this test with UPDATE_GUARDS=1 and commit guards/" + name + ".json:\n  " + fewer.join("\n  "));
 }

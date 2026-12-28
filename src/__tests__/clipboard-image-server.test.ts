@@ -7,11 +7,12 @@ import { fileURLToPath } from "url";
 import { createHash } from "crypto";
 import { tmpdir } from "os";
 import { truncateSync, existsSync, readFileSync, mkdirSync, mkdtempSync, writeFileSync, rmSync, statSync, symlinkSync, chmodSync, renameSync } from "fs";
+import { answering, hostPrograms, type Answer } from "./helpers/clipboard-programs.js";
 import { fileSymlinkOrSkip } from "./helpers/file-symlink-fixture.js";
 import {createSlackSizedClipboardImageFixture, slackClipboardImageMinimums} from "./helpers/clipboard-image-fixture.js";
 
-const native = vi.hoisted(() => ({ spawn: vi.fn(), spawnSync: vi.fn(), platform: "win32", home: "" }));
-vi.mock("child_process", async () => ({ ...await vi.importActual<typeof import("child_process")>("child_process"), spawn: native.spawn, spawnSync: native.spawnSync }));
+const native = vi.hoisted(() => ({ spawn: vi.fn(), ask: vi.fn<(command: string, args: string[]) => Answer>(), platform: "win32", home: "" }));
+vi.mock("child_process", async () => ({ ...await vi.importActual<typeof import("child_process")>("child_process"), spawn: native.spawn, spawnSync: () => { throw new Error("Nothing may hold up the server"); } }));
 vi.mock("os", async () => ({ ...await vi.importActual<typeof import("os")>("os"), platform: () => native.platform, homedir: () => native.home }));
 vi.mock("@ccc/device-lab/windows-system-powershell.js", async () => ({
     ...await vi.importActual<typeof import("@ccc/device-lab/windows-system-powershell.js")>("@ccc/device-lab/windows-system-powershell.js"),
@@ -112,8 +113,8 @@ beforeEach(async () => {
     children = [];
     server = undefined;
     token = "image-test-token";
-    native.spawn.mockImplementation(() => { const proc = fakeProcess(); children.push(proc); return proc; });
-    native.spawnSync.mockReturnValue({ status: 1, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) });
+    native.spawn.mockImplementation((command: string, args: string[]) => { if (hostPrograms.includes(command)) return answering(native.ask(command, args)); const proc = fakeProcess(); children.push(proc); return proc; });
+    native.ask.mockReturnValue({ status: 1, stdout: Buffer.alloc(0) });
     mod = await import("../clipboard-server.js");
 });
 
@@ -508,8 +509,8 @@ int main(int argc, const char *argv[]) {
         // fallback reads the actual generated PNG from this private home.
         nativeSnapshotOverride = JSON.parse(lines[0]);
         state = {sequence: Number(captured!.marker), image: null, text: null};
-        native.spawnSync.mockImplementation(command => ({status: command === "osascript" ? 0 : 1,
-            stdout: command === "osascript" ? Buffer.from(imagePath) : Buffer.alloc(0), stderr: Buffer.alloc(0)}));
+        native.ask.mockImplementation(command => ({status: command === "osascript" ? 0 : 1,
+            stdout: command === "osascript" ? Buffer.from(imagePath) : Buffer.alloc(0) }));
         await start("darwin");
         expect((await get("image/png")).body).toEqual(png);
         expect((await get("text")).status).toBe(204);
@@ -541,8 +542,8 @@ int main(int argc, const char *argv[]) {
 describe("macOS native image fallback reaches the Codex reader", () => {
     it("tries pngpaste after a valid native snapshot has no image", async () => {
         state = { sequence: 1, image: null, text: "image caption" };
-        native.spawnSync.mockImplementation(command => ({ status: command === "pngpaste" ? 0 : 1,
-            stdout: command === "pngpaste" ? png : Buffer.alloc(0), stderr: Buffer.alloc(0) }));
+        native.ask.mockImplementation(command => ({ status: command === "pngpaste" ? 0 : 1,
+            stdout: command === "pngpaste" ? png : Buffer.alloc(0) }));
         await start("darwin");
         const { readClipboardImagePng } = await import("../codex-clipboard-image.js");
         expect(await readClipboardImagePng(`http://127.0.0.1:${port}`, token)).toEqual(png);
@@ -555,8 +556,8 @@ describe("macOS native image fallback reaches the Codex reader", () => {
             const path = join(root, "한글 image.png");
             writeFileSync(path, png);
             state = { sequence: 1, image: null, text: source === "text-path" ? path : null };
-            native.spawnSync.mockImplementation(command => ({ status: command === "osascript" && source === "file-url" ? 0 : 1,
-                stdout: command === "osascript" && source === "file-url" ? Buffer.from(path) : Buffer.alloc(0), stderr: Buffer.alloc(0) }));
+            native.ask.mockImplementation(command => ({ status: command === "osascript" && source === "file-url" ? 0 : 1,
+                stdout: command === "osascript" && source === "file-url" ? Buffer.from(path) : Buffer.alloc(0) }));
             await start("darwin");
             const { readClipboardImagePng } = await import("../codex-clipboard-image.js");
             expect(await readClipboardImagePng(`http://127.0.0.1:${port}`, token)).toEqual(png);
@@ -570,7 +571,7 @@ describe("macOS native image fallback reaches the Codex reader", () => {
             const bytes = Buffer.from("RIFF....WEBP");
             writeFileSync(path, bytes);
             state = { sequence: 1, image: null, text: path };
-            native.spawnSync.mockReturnValue({ status: 1, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) });
+            native.ask.mockReturnValue({ status: 1, stdout: Buffer.alloc(0) });
             await start("darwin");
             expect((await get("image/png", "bad")).status).toBe(401);
             expect((await get("image/png?path=" + encodeURIComponent(path))).status).toBe(404);
@@ -592,7 +593,7 @@ describe("macOS native image fallback reaches the Codex reader", () => {
             writeFileSync(path, "RIFF....WEBP");
             fileSymlinkOrSkip(context, path, link);
             state = { sequence: 1, image: null, text: link };
-            native.spawnSync.mockReturnValue({ status: 1, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) });
+            native.ask.mockReturnValue({ status: 1, stdout: Buffer.alloc(0) });
             await start("darwin");
             expect((await get("image/png")).status).toBe(204);
         } finally { rmSync(root, { recursive: true, force: true }); }
@@ -600,12 +601,12 @@ describe("macOS native image fallback reaches the Codex reader", () => {
 
     it("discards fallback bytes when the pasteboard marker changes", async () => {
         state = { sequence: 1, image: null, text: null };
-        native.spawnSync.mockImplementation(command => {
+        native.ask.mockImplementation(command => {
             if (command === "pngpaste" && state.sequence === 1) {
                 state = { sequence: 2, image: null, text: "new clipboard" };
-                return { status: 0, stdout: png, stderr: Buffer.alloc(0) };
+                return { status: 0, stdout: png };
             }
-            return { status: 1, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) };
+            return { status: 1, stdout: Buffer.alloc(0) };
         });
         await start("darwin");
         expect((await get("image/png")).status).toBe(204);
@@ -615,6 +616,6 @@ describe("macOS native image fallback reaches the Codex reader", () => {
     it("keeps the native image fast path without invoking converters", async () => {
         await start("darwin");
         expect((await get("image/png")).body).toEqual(png);
-        expect(native.spawnSync).not.toHaveBeenCalled();
+        expect(native.ask).not.toHaveBeenCalled();
     });
 });

@@ -7,7 +7,7 @@ status: current
 # REQ — Create the Windows guest account in the oobeSystem pass
 
 ## Requirement
-`hyperVGuestProvisionCommand` (packages/device-lab/src/host-control/hyper-v/windows-guest.ts) MUST create the CCC
+`hyperVGuestProvisionMediaCommand` (packages/device-lab/src/host-control/hyper-v/windows-guest.ts) MUST create the CCC
 PowerShell-Direct account in the Windows unattend **`oobeSystem`** configuration pass — via
 `<UserAccounts><LocalAccounts><LocalAccount wcm:action="add">` (member of the built-in
 `Administrators` group, password supplied through the `$PasswordXml` variable, never the literal
@@ -45,7 +45,7 @@ travel only through the `$PasswordXml` variable inside the answer file itself.
 
 ## Why
 The zero-config `windows-server` path auto-downloads the Microsoft Windows Server 2025 **evaluation
-VHD**, which `hyperVAcquireBaseImageCommand` stores as-is (download + hash validation, no
+VHD**, which `hyperVAcquireBaseImagePrepareCommand` stores as-is (download + hash validation, no
 sysprep/generalize). That VHD is **specialized** — its `specialize` configuration pass already ran
 during Microsoft's image build and does NOT re-run on first boot. The previous design created the
 CCC account with a `specialize`-pass RunSynchronous command, so on the specialized eval VHD the

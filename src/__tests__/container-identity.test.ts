@@ -380,7 +380,7 @@ describe("validated derived image cache", () => {
             if (args[0] === "build") continue;
             expect(options.timeout).toBe(args[0] === "image" && args[1] === "inspect" ? 30_000 : 600_000);
         }
-        expect(mocks.lock.mock.calls[0][2]).toEqual({ waitMs: 1_260_000, reclaimStale: false });
+        expect(mocks.lock.mock.calls[0][2]).toEqual({ waitMs: 1_260_000 });
     });
 
     it("reports a timed-out build's recent phase, rejects it, and permits a validated retry", () => {

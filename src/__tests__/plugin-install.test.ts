@@ -127,6 +127,15 @@ it("installs a package file made on another computer, and refuses damage and uns
     expect(await t.call("pluginConnect",{path:folder})).toMatchObject({status:400,code:"duplicate"});
 });
 
+it("gives the place of an upload that was given up to another one", async () => {
+    const s = server(), begin = () => s.call("pluginUpload",{upload:randomUUID(),index:0,data:"x"});
+    for (let n = 0; n < 3; n++) expect((await begin()).status).toBe(200);
+    expect(await begin()).toMatchObject({code:"busy"});
+    const now = Date.now();
+    vi.spyOn(Date,"now").mockReturnValue(now + 20000);
+    try { expect((await begin()).status).toBe(200); } finally { vi.mocked(Date.now).mockRestore(); }
+});
+
 const key = "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\n";
 const secrets = {".env":"API_KEY=abc",".env.local":"A=1","config/prod.env":"A=1",".npmrc":"//r/:_authToken=x","id_ed25519":key,"tls/server.key":"x","tls/own.pem":key,"deploy":key,
     "credentials.json":"{}",".aws/config":"x","account.json":JSON.stringify({private_key:key}),
@@ -193,6 +202,7 @@ it("refuses links, incompatible versions and unclear manifests before running an
     expect([compatible("1.0","1.4"),compatible("1.5","1.4"),compatible("2.0","1.4")]).toEqual([true,false,false]);
     for (const url of ["https://user:pw@example.test/x.git","https://token@example.test/x.git","file:///etc","ext::sh -c id","--upload-pack=x","/tmp/x","https://-oProxy/x","ssh://-oProxyCommand=x/y","git@host:a b"]) expect(() => checkRepository(url),url).toThrow();
     for (const url of ["https://git.example.test/team/x.git","ssh://git@example.test:22/x","git@example.test:team/x.git"]) expect(() => checkRepository(url)).not.toThrow();
-    for (const ref of ["-x","a..b","a b","--exec=x"]) expect(() => checkRepository("https://a.test/x",ref)).toThrow();
+    for (const ref of ["my-plugin@1.2.0","v1.0.0+build","fix/#12","feature/x","0123abc"]) expect(() => checkRepository("https://a.test/x",ref),ref).not.toThrow();
+    for (const ref of ["-x","a..b","a b","--exec=x","+x","x@{1}","a:b","^x","x.lock","*"]) expect(() => checkRepository("https://a.test/x",ref)).toThrow();
     await until(async () => (await s.list()).length === 0,"nothing installed");
 });

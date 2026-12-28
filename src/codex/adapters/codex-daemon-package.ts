@@ -37,6 +37,11 @@ if expected != 'codex-cli ' + version: raise RuntimeError('Codex package version
 os.makedirs(root, exist_ok=True)
 with open(root + '/.ccc-package.lock', 'a') as lock:
     fcntl.flock(lock, fcntl.LOCK_EX)
+    # Copies that a time limit or an ending container cut off.
+    for name in os.listdir(root):
+        if name.startswith('.ccc-package-'): shutil.rmtree(root + '/' + name, ignore_errors=True)
+    # The package that CCC chose earlier is gone. Nobody can start anything through this link.
+    if os.path.islink(current) and not os.path.exists(current) and os.readlink(current).startswith('ccc-cli-'): os.unlink(current)
     if os.path.lexists(current):
         if os.path.isfile(current + '/bin/codex') and os.access(current + '/bin/codex', os.X_OK): raise SystemExit(0)
         raise RuntimeError('Existing daemon package selection requires repair; it was preserved')
@@ -57,6 +62,7 @@ with open(root + '/.ccc-package.lock', 'a') as lock:
 print('Codex daemon package prepared from the installed CLI')
 `;
 
+/** Codex also runs without its background server, so a failure is only told. */
 export function prepareCodexDaemonPackage(cli: string, target: string, runner?: BoundNativeSpawnSync): void {
     if (!runner && (cli === "docker" || cli === "podman")) {
         const current = currentNativeRuntimeInvocation();
@@ -65,5 +71,8 @@ export function prepareCodexDaemonPackage(cli: string, target: string, runner?: 
     const args = ["exec", "-i", "-w", "/home/ccc", target, "timeout", "-k", "2s", "90s", "python3", "-I", "-"];
     const options = { input: CODEX_DAEMON_PACKAGE_BOOTSTRAP, encoding: "utf8" as const, timeout: 95000 };
     const result = runner ? runner(args, options) : spawnSync(cli, args, options);
-    if (result.error || result.status !== 0) throw new Error(`Codex daemon package preparation failed: ${result.stderr?.trim()}`, { cause: result.error });
+    if (result.error || result.status !== 0) {
+        const reason = result.stderr?.trim().split("\n").at(-1) || result.error?.message || (result.status === 124 ? "it took longer than 90 seconds" : `exit ${result.status}`);
+        console.error(`[ccc] WARNING: the background server of Codex could not be prepared (${reason.slice(0, 300)}). CCC tries again at the next start.`);
+    }
 }

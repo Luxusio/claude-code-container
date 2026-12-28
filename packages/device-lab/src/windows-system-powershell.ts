@@ -1,3 +1,4 @@
+import { endWindowsProcessTree } from "../providers/domain/windows-process-tree.mjs";
 import { execFile, spawnSync } from "child_process";
 import { lstatSync, promises as fs, realpathSync } from "fs";
 import { dirname, join, resolve } from "path";
@@ -155,34 +156,7 @@ export function windowsHandleBoundTerminationScript(verifyCommandHash = false): 
             "if ($CommandHash -cne $env:CCC_WINDOWS_TERMINATE_COMMAND_HASH) { exit 3 }",
             "if ($Root.HasExited) { exit 5 }",
         ] : ["try { $Rows = @(Get-CimInstance Win32_Process -ErrorAction Stop | Select-Object ProcessId, ParentProcessId, CreationDate) } catch { $Rows = @() }"]),
-        "$Pending = [Collections.Generic.Queue[int]]::new()",
-        "$Pending.Enqueue($RootPid)",
-        "$DescendantRows = [Collections.Generic.List[object]]::new()",
-        "while ($Pending.Count -gt 0) {",
-        "  $ParentPid = $Pending.Dequeue()",
-        "  foreach ($Row in $Rows) {",
-        "    if ([int]$Row.ParentProcessId -eq $ParentPid) {",
-        "      $ChildPid = [int]$Row.ProcessId",
-        "      if ($Row.CreationDate -and $Row.CreationDate.ToUniversalTime() -ge $Root.StartTime.ToUniversalTime()) { $DescendantRows.Add($Row); $Pending.Enqueue($ChildPid) }",
-        "    }",
-        "  }",
-        "}",
-        "$Descendants = [Collections.Generic.List[Diagnostics.Process]]::new()",
-        "foreach ($Row in $DescendantRows) {",
-        "  try {",
-        "    $ChildPid = [int]$Row.ProcessId",
-        "    $Child = [Diagnostics.Process]::GetProcessById($ChildPid)",
-        // CIM CreationDate has microsecond precision; process handles retain 100ns ticks.
-        "    $SnapshotTicks = $Row.CreationDate.ToUniversalTime().Ticks",
-        "    $ObservedTicks = $Child.StartTime.ToUniversalTime().Ticks",
-        "    if (($ObservedTicks - ($ObservedTicks % 10)) -eq $SnapshotTicks) { $Descendants.Add($Child) }",
-        "  } catch { }",
-        "}",
-        "for ($Index = $Descendants.Count - 1; $Index -ge 0; $Index--) {",
-        "  try { $Descendants[$Index].Kill() } catch { }",
-        "}",
-        "$Root.Kill()",
-        "if (-not $Root.WaitForExit([int]$env:CCC_WINDOWS_TERMINATE_TIMEOUT_MS)) { exit 4 }",
+        ...endWindowsProcessTree,
     ].join("; ");
 }
 

@@ -44,7 +44,7 @@ const record = z.object({id:z.string(),connection:z.uuid(),service:z.string().op
     reason:z.enum(["mapping","copy","trust","limit","account","environment","service","unconfirmed"]).optional(),text:z.string().optional(),until:z.number().optional(),repair:z.enum(["login","setup"]).optional(),
     // An earlier CCC knew more reasons.
     account:z.enum(blockedReasons).optional().catch(undefined),
-    copy:z.int().positive().optional(),choice:z.enum(["keep","new"]).optional(),existing:z.array(z.string()).optional(),bases:z.object({base:z.string(),choices:z.array(z.string())}).optional(),onlyNew:z.boolean().optional(),
+    copy:z.int().positive().optional(),choice:z.enum(["keep","new"]).optional(),existing:z.array(z.string()).optional(),bases:z.object({base:z.string(),choices:z.array(z.string()),repository:z.string().optional()}).optional(),onlyNew:z.boolean().optional(),
     prepareId:z.uuid().optional(),startId:z.uuid().optional(),session:z.uuid().optional(),withdrawn:z.boolean().optional(),
     plan:z.object({solution:z.string(),project:z.uuid(),runtime,profile,environment,
         repositories:z.array(z.object({repository:z.string(),mode:z.enum(["shared","fork"]),base:z.string().optional()}))}).optional(),
@@ -53,7 +53,9 @@ const record = z.object({id:z.string(),connection:z.uuid(),service:z.string().op
 const text = z.string().max(500);
 export const roomStore = () => jsonStore<Place[]>({file:"integration/rooms.json",version:1,initial:() => [],crowded:true,
     schema:z.array(z.strictObject({rule:z.uuid(),run:z.string(),made:z.array(z.strictObject({connection:z.uuid(),repository:text,id:text,source:text,target:text}))}))});
-export const recordStore = () => jsonStore<IssueRecord[]>({file:"integration/issues.json",version:1,initial:() => [],schema:z.array(record)});
+export const recordStore = () => jsonStore<IssueRecord[]>({file:"integration/issues.json",version:2,initial:() => [],schema:z.array(record),
+    // Version 1 did not say for which repository a base is asked.
+    migrate:content => content});
 
 /** Tokens stay in their own private file, so nothing that shows the settings can show them.
  *  Each one is stored with the service it was entered for and is never given out for another one. */

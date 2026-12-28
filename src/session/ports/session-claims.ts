@@ -1,20 +1,9 @@
-import type { NativeRuntimeInvocation } from "../../runtime/ports/index.js";
 import type { ProcessStartObservation, SessionLockLiveness } from "../domain/session-lock.js";
 import type { SessionClaimObservationSnapshot, SessionClaimObservationStore } from "./session-claim-observation.js";
 import type { SessionOwnershipReceipt } from "./session-ownership.js";
+import type { NativeRuntimeInvocation } from "../../runtime/ports/index.js";
 
-/** Current project inspection and effects pinned to one native runtime invocation. */
-export interface SessionClaimRecoveryScope {
-    readonly runtimeInvocation?: NativeRuntimeInvocation;
-    inspectContainer(): {
-        known: boolean;
-        containerId: string | null;
-        running?: boolean;
-        requiresLiveVerification?: true;
-        reason?: string;
-    };
-    stopContainer(readContainerId: () => string | null): undefined;
-}
+export interface LeftContainer { readonly containerId: string; readonly runtimeInvocation: NativeRuntimeInvocation }
 
 /** Qualified file effects used only while the caller holds the exact lifecycle guard. */
 export interface SessionClaimResponsibilityPorts {
@@ -25,7 +14,16 @@ export interface SessionClaimResponsibilityPorts {
     projectId(path: string): string;
     /** Revoke an exact current claim after the caller positively verifies its owner is dead. */
     retireStaleClaim?(receipt: SessionOwnershipReceipt): undefined;
+    /** Removes a record that was never finished and that nobody can be writing any more. */
+    retireUnfinishedClaim(name: string): undefined;
     cleanup(snapshot: SessionClaimObservationSnapshot): void;
+    /** The container that a session left running because the only other one was still preparing. Whoever ends last stops it. */
+    leftContainer: {
+        read(prefix: string): LeftContainer | undefined;
+        write(prefix: string, left: LeftContainer): undefined;
+        clear(prefix: string): undefined;
+        stop(left: LeftContainer): undefined;
+    };
 }
 
 export interface SessionClaimsPorts {

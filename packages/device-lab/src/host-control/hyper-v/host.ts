@@ -1,17 +1,13 @@
+import { HYPER_V_DEFAULT_SWITCH_ID, HYPER_V_DEFAULT_SWITCH_NAME } from "../../device-lab/domain/lifecycle/hyper-v-default-switch.js";
 import {
     type HyperVProviderCommand,
     type HyperVRebootOptions,
-    type HyperVNetworkOptions,
-    type HyperVNetworkCleanupOptions,
 } from "./contracts.js";
 import {
-    VM_ID_PATTERN,
     psQuote,
     encodedPowerShell,
-    boundedInteger,
     jsonScript,
     command,
-    elevatedNetworkCommand,
     ownedVmPrelude,
 } from "./core.js";
 
@@ -78,6 +74,8 @@ export function hyperVReadinessCommand(executable: string): HyperVProviderComman
         "}",
         "$LinuxImageMissing = @()",
         "if (-not $QemuImgAvailable) { $LinuxImageMissing += 'hyper-v-qemu-img-unavailable' } elseif (-not $QemuImgTrusted) { $LinuxImageMissing += 'hyper-v-qemu-img-untrusted' }",
+        // A new Linux guest gets its first address there. Only what was really looked at counts as missing.
+        `if ($ManagementAccess) { try { if (@(Get-VMSwitch -ErrorAction Stop | Where-Object { [string]$_.Id -eq '${HYPER_V_DEFAULT_SWITCH_ID}' -or [string]$_.Name -ceq '${HYPER_V_DEFAULT_SWITCH_NAME}' }).Count -eq 0) { $LinuxImageMissing += 'hyper-v-bootstrap-dhcp-switch-unavailable' } } catch { } }`,
         "$RebootPending = (Test-Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\RebootPending') -or (Test-Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WindowsUpdate\\Auto Update\\RebootRequired')",
         "$Missing = @()",
         "if (-not $ModuleAvailable) { $Missing += 'hyper-v-powershell-module' }",
@@ -96,13 +94,15 @@ export function hyperVReadinessCommand(executable: string): HyperVProviderComman
 export function hyperVRebootCommand(options: HyperVRebootOptions): HyperVProviderCommand {
     return command(options.executable, jsonScript([
         ...ownedVmPrelude(options),
-        `$StartIfStopped = ${options.startIfStopped === true ? "$true" : "$false"}`,
+        `$StartIfStopped = ${options.startIfStopped === true || options.force === true ? "$true" : "$false"}`,
         "if ($Vm.State -eq 'Off') {",
         "  if (-not $StartIfStopped) { throw 'hyper-v-reboot-requires-running-vm' }",
         "  try { Start-VM -VM $Vm -ErrorAction Stop | Out-Null } catch { throw 'hyper-v-reboot-start-failed' }",
         "} elseif ($Vm.State -eq 'Running') {",
-        // Restart-VM is always a hard restart; Force only suppresses its confirmation prompt.
-        "  try { Restart-VM -VM $Vm -Force -Confirm:$false -ErrorAction Stop | Out-Null } catch { throw 'hyper-v-reboot-command-failed' }",
+        // Restart-VM is always a hard restart, so without force the guest shuts down first.
+        options.force
+            ? "  try { Restart-VM -VM $Vm -Force -Confirm:$false -ErrorAction Stop | Out-Null } catch { throw 'hyper-v-reboot-command-failed' }"
+            : "  try { Stop-VM -VM $Vm -Force -ErrorAction Stop | Out-Null; Start-VM -VM $Vm -ErrorAction Stop | Out-Null } catch { throw 'hyper-v-reboot-command-failed' }",
         "} else { throw ('hyper-v-reboot-invalid-state:' + [string]$Vm.State) }",
         "$Vm = Get-VM -Id $ExpectedId -ErrorAction Stop",
         "$Disk = @(Get-VMHardDiskDrive -VM $Vm -ErrorAction Stop | Select-Object -First 1)",
@@ -122,7 +122,6 @@ export function hyperVRebootCommand(options: HyperVRebootOptions): HyperVProvide
  * The network is now reconciled through the typed library instead.
  */
 export function hyperVSetupCommand(executable: string): HyperVProviderCommand {
-    const networkProgramEncoded = "";
     const trustedModulePrelude = [
         "$TrustedModuleRoot = Join-Path $PSHOME 'Modules'",
         "$env:PSModulePath = $TrustedModuleRoot",
@@ -171,20 +170,9 @@ export function hyperVSetupCommand(executable: string): HyperVProviderCommand {
         "  $AfterState = 'Enabled'",
         "  $AdministratorsMember = [bool]@(Microsoft.PowerShell.LocalAccounts\\Get-LocalGroupMember -SID $HyperVGroupSid -ErrorAction Stop | Where-Object { $_.SID.Value -eq $SetupUserSid }).Count",
         "  $Pending = (Test-Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\RebootPending') -or (Test-Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WindowsUpdate\\Auto Update\\RebootRequired')",
-        "  $Network = $null",
-        "  $NetworkProgramEncoded = $Reader.ReadLine()",
-        "  if ($NetworkProgramEncoded) {",
-        "    if ($NetworkProgramEncoded.Length -gt 16777216 -or $NetworkProgramEncoded -notmatch '^[A-Za-z0-9+/]+={0,2}$') { throw 'hyper-v-setup-network-program-invalid' }",
-        "    $NetworkProgram = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($NetworkProgramEncoded))",
-        "    if (-not $NetworkProgram -or $NetworkProgram.Length -gt 12582912) { throw 'hyper-v-setup-network-program-invalid' }",
-        "    $NetworkOutput = @(& ([ScriptBlock]::Create($NetworkProgram)))",
-        "    $NetworkText = ($NetworkOutput | Out-String -Width 4096).Trim()",
-        "    if (-not $NetworkText -or $NetworkText.Length -gt 65536) { throw 'hyper-v-setup-network-result-invalid' }",
-        "    $Network = $NetworkText | ConvertFrom-Json -ErrorAction Stop",
-        "    if (-not $Network.ok) { throw 'hyper-v-setup-network-failed' }",
-        "  }",
+        // Nothing on the host changes until the parent has checked which process answered.
+        "  if ($null -eq $Reader.ReadLine()) { throw 'hyper-v-setup-parent-unavailable' }",
         "  $Observation = [ordered]@{ ok = ($AfterState -eq 'Enabled' -and $AdministratorsMember); featureName = $FeatureName; beforeState = $BeforeState; afterState = $AfterState; changed = ($BeforeState -ne $AfterState); rebootRequired = [bool]$Pending; hyperVAdministratorsMember = [bool]$AdministratorsMember; membershipChanged = [bool](-not $WasMember -and $AdministratorsMember) }",
-        "  if ($Network) { $Observation.network = $Network }",
         "  $Envelope = [ordered]@{ ok = $true; observation = $Observation }",
         "} catch {",
         "  $Candidate = [string]$_.Exception.Message",
@@ -208,7 +196,6 @@ export function hyperVSetupCommand(executable: string): HyperVProviderCommand {
         "$ProgressPreference = 'SilentlyContinue'",
         `$Executable = ${psQuote(executable)}`,
         `$InnerEncoded = ${psQuote(innerEncoded)}`,
-        `$NetworkProgramEncoded = ${psQuote(networkProgramEncoded)}`,
         "$IsAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)",
         "$SetupUserSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value",
         "$HyperVGroupSid = [Security.Principal.SecurityIdentifier]'S-1-5-32-578'",
@@ -251,7 +238,7 @@ export function hyperVSetupCommand(executable: string): HyperVProviderCommand {
         "  [uint32]$ClientProcessId = 0",
         "  if (-not [CccHyperVSetupPipeNative]::GetNamedPipeClientProcessId($Pipe.SafePipeHandle.DangerousGetHandle(), [ref]$ClientProcessId) -or $ClientProcessId -ne [uint32]$Child.Id) { throw 'hyper-v-setup-pipe-client-mismatch' }",
         "  $Writer = [IO.StreamWriter]::new($Pipe, [Text.UTF8Encoding]::new($false), 4096, $true)",
-        "  $Writer.WriteLine($NetworkProgramEncoded)",
+        "  $Writer.WriteLine('continue')",
         "  $Writer.Flush()",
         "  $Writer.Dispose()",
         "  $Reader = [IO.StreamReader]::new($Pipe, [Text.UTF8Encoding]::new($false), $false, 4096, $true)",
@@ -265,7 +252,6 @@ export function hyperVSetupCommand(executable: string): HyperVProviderCommand {
         "  $ManagementAccess = $IsAdmin -or $TokenHasHyperVGroup",
         "  $SessionRefreshRequired = [bool]$Observation.hyperVAdministratorsMember -and -not $ManagementAccess",
         "  $Result = [ordered]@{ ok = [bool]$Observation.ok; featureName = [string]$Observation.featureName; beforeState = [string]$Observation.beforeState; afterState = [string]$Observation.afterState; changed = [bool]$Observation.changed; elevated = $IsAdmin; rebootRequired = [bool]$Observation.rebootRequired; hyperVAdministratorsMember = [bool]$Observation.hyperVAdministratorsMember; membershipChanged = [bool]$Observation.membershipChanged; managementAccess = [bool]$ManagementAccess; sessionRefreshRequired = [bool]$SessionRefreshRequired }",
-        "  if ($Observation.network) { $Result.network = $Observation.network }",
         "  $OperationCompleted = $true",
         "  $Result | ConvertTo-Json -Compress -Depth 5",
         "} finally {",
@@ -276,255 +262,4 @@ export function hyperVSetupCommand(executable: string): HyperVProviderCommand {
         "}",
     ].join("\n");
     return command(executable, outerScript);
-}
-
-function hyperVEnsureNetworkScript(options: HyperVNetworkOptions): string {
-    const switchName = String(options.switchName || "");
-    const natName = String(options.natName || "");
-    const prefix = String(options.prefix || "");
-    const gateway = String(options.gateway || "");
-    const marker = String(options.marker || "");
-    if (!switchName || switchName.length > 64 || /[\u0000-\u001f]/.test(switchName)) throw new Error("hyper-v-network-switch-name-invalid");
-    if (!natName || natName.length > 64 || !/^[A-Za-z0-9._-]+$/.test(natName)) throw new Error("hyper-v-network-nat-name-invalid");
-    if (!/^\d{1,3}(?:\.\d{1,3}){3}\/\d{1,2}$/.test(prefix)) throw new Error("hyper-v-network-prefix-invalid");
-    if (!/^\d{1,3}(?:\.\d{1,3}){3}$/.test(gateway)) throw new Error("hyper-v-network-gateway-invalid");
-    if (!/^ccc-device-lab:hyper-v-network:(?:v1|[a-f0-9]{24})$/.test(marker)) throw new Error("hyper-v-network-marker-invalid");
-    const prefixLength = boundedInteger(options.prefixLength, 16, 30, "network-prefix-length");
-    const allowExistingNat = options.allowExistingNat === true;
-    const allowCccOwnedNetworkAdoption = options.allowCccOwnedNetworkAdoption === true;
-    const allowPersistedCccIdentityRepair = options.allowPersistedCccIdentityRepair === true;
-    const expectedSwitchId = String(options.expectedSwitchId || "").toLowerCase();
-    const expectedNatInstanceId = String(options.expectedNatInstanceId || "");
-    if (expectedSwitchId && !VM_ID_PATTERN.test(expectedSwitchId)) throw new Error("hyper-v-network-switch-id-invalid");
-    if (expectedNatInstanceId && (expectedNatInstanceId.length > 256 || /[\u0000-\u001f]/.test(expectedNatInstanceId))) throw new Error("hyper-v-network-nat-instance-id-invalid");
-    const markerPrefix = "ccc-device-lab:hyper-v-network:";
-    const stableMarker = `${markerPrefix}v1`;
-    const expectedStableMarker = marker === stableMarker;
-    const expectedTokenValue = expectedStableMarker ? "" : marker.slice(markerPrefix.length);
-    return jsonScript([
-        "function Set-CccHyperVNetworkStage([string]$Stage) { if ($Stage -notmatch '^hyper-v-network-[a-z0-9-]{3,128}$') { throw 'hyper-v-network-stage-invalid' }; $env:CCC_HYPER_V_STAGE = $Stage; [Console]::Out.WriteLine(('CCC_HYPER_V_STAGE:' + $Stage)) }",
-        "Set-CccHyperVNetworkStage 'hyper-v-network-module-import-failed'",
-        "Import-Module Hyper-V -ErrorAction Stop",
-        `$SwitchName = ${psQuote(switchName)}`,
-        `$NatName = ${psQuote(natName)}`,
-        `$Prefix = ${psQuote(prefix)}`,
-        `$Gateway = ${psQuote(gateway)}`,
-        `$PrefixLength = ${prefixLength}`,
-        `$AllowExistingNat = ${allowExistingNat ? "$true" : "$false"}`,
-        `$AllowCccOwnedNetworkAdoption = ${allowCccOwnedNetworkAdoption ? "$true" : "$false"}`,
-        `$AllowPersistedCccIdentityRepair = ${allowPersistedCccIdentityRepair ? "$true" : "$false"}`,
-        `$ExpectedSwitchId = ${psQuote(expectedSwitchId)}`,
-        `$ExpectedNatInstanceId = ${psQuote(expectedNatInstanceId)}`,
-        `$Marker = ${psQuote(marker)}`,
-        `$MarkerPrefix = ${psQuote(markerPrefix)}`,
-        `$StableMarker = ${psQuote(stableMarker)}`,
-        `$ExpectedStable = ${expectedStableMarker ? "$true" : "$false"}`,
-        `$ExpectedToken = ${expectedStableMarker ? "$false" : "$true"}`,
-        `$ExpectedTokenValue = ${psQuote(expectedTokenValue)}`,
-        "function Convert-IPv4ToUInt32([string]$Address) { $Bytes = [Net.IPAddress]::Parse($Address).GetAddressBytes(); [Array]::Reverse($Bytes); return [BitConverter]::ToUInt32($Bytes, 0) }",
-        "function Test-IPv4PrefixOverlap([string]$LeftAddress, [int]$LeftLength, [string]$RightAddress, [int]$RightLength) { $Length = [Math]::Min($LeftLength, $RightLength); $Mask = if ($Length -eq 0) { [uint32]0 } else { [uint32]([uint32]::MaxValue - [uint32]([Math]::Pow(2, 32 - $Length) - 1)) }; return ((Convert-IPv4ToUInt32 $LeftAddress) -band $Mask) -eq ((Convert-IPv4ToUInt32 $RightAddress) -band $Mask) }",
-        "$CreatedSwitch = $false",
-        "$CreatedGateway = $false",
-        "$CreatedNat = $false",
-        "$CreatedNatInstanceId = ''",
-        "$ExistingSwitchOwned = $false",
-        "$RepairPersistedSwitchMarker = $false",
-        "$RepairedPersistedSwitchMarker = $false",
-        "$OriginalSwitchMarker = ''",
-        "Set-CccHyperVNetworkStage 'hyper-v-network-switch-name-inspection-failed'",
-        "$Switches = @(Get-VMSwitch -Name $SwitchName -ErrorAction SilentlyContinue)",
-        "if ($Switches.Count -gt 1) { throw 'hyper-v-network-switch-ambiguous' }",
-        "Set-CccHyperVNetworkStage 'hyper-v-network-switch-identity-inspection-failed'",
-        "if ($ExpectedSwitchId -and ($Switches.Count -ne 1 -or $Switches[0].Id.ToString().ToLowerInvariant() -cne $ExpectedSwitchId)) { throw 'hyper-v-network-switch-identity-conflict' }",
-        "if ($Switches.Count -eq 1) {",
-        "  if ([string]$Switches[0].SwitchType -ne 'Internal') { throw 'hyper-v-network-switch-type-conflict' }",
-        "  if ([string]$Switches[0].Notes -cne $Marker) {",
-        "    Set-CccHyperVNetworkStage 'hyper-v-network-marker-inspection-failed'",
-        "    $ObservedNotes = $Switches[0].Notes",
-        "    $ObservedMarker = if ($null -eq $ObservedNotes) { '' } else { [Convert]::ToString($ObservedNotes, [Globalization.CultureInfo]::InvariantCulture) }",
-        "    Set-CccHyperVNetworkStage 'hyper-v-network-marker-classification-failed'",
-        "    $ObservedStable = $ObservedMarker -ceq $StableMarker",
-        "    $ObservedToken = $false",
-        "    $ObservedTokenValue = ''",
-        "    if (-not $ObservedStable -and -not [string]::IsNullOrEmpty($ObservedMarker) -and $ObservedMarker.Length -eq ($MarkerPrefix.Length + 24)) {",
-        "      $ObservedPrefix = $ObservedMarker.Substring(0, $MarkerPrefix.Length)",
-        "      $ObservedTokenValue = $ObservedMarker.Substring($MarkerPrefix.Length)",
-        "      $ObservedToken = $ObservedPrefix -ceq $MarkerPrefix",
-        "      if ($ObservedToken) { foreach ($ObservedCharacter in $ObservedTokenValue.ToCharArray()) { $ObservedCode = [int][char]$ObservedCharacter; if (-not (($ObservedCode -ge 48 -and $ObservedCode -le 57) -or ($ObservedCode -ge 97 -and $ObservedCode -le 102))) { $ObservedToken = $false; break } } }",
-        "    }",
-        "    Set-CccHyperVNetworkStage 'hyper-v-network-switch-ownership-conflict'",
-        "    $ObservedMarkerRecognized = $ObservedStable -or $ObservedToken",
-        "    $CanRepairPersistedMarker = $AllowPersistedCccIdentityRepair -and $ExpectedSwitchId -and $ExpectedNatInstanceId",
-        "    if (-not $ObservedMarkerRecognized -and -not $CanRepairPersistedMarker) { throw 'hyper-v-network-switch-ownership-conflict' }",
-        "    if ($AllowPersistedCccIdentityRepair) {",
-        "      Set-CccHyperVNetworkStage 'hyper-v-network-identity-evidence-inspection-failed'",
-        "      if (-not $ExpectedSwitchId -or -not $ExpectedNatInstanceId) { throw 'hyper-v-network-switch-ownership-conflict' }",
-        "      if (-not $ObservedMarkerRecognized) {",
-        "        $RepairPersistedSwitchMarker = $true",
-        "        $OriginalSwitchMarker = $ObservedMarker",
-        "      } else {",
-        "        $TokenToStable = $ExpectedToken -and $NatName -ceq ('CCCDeviceLab-' + $ExpectedTokenValue) -and $ObservedStable",
-        "        $StableToToken = $ExpectedStable -and $NatName -ceq 'CCCDeviceLab' -and $ObservedToken",
-        "        if (-not ($TokenToStable -or $StableToToken)) { throw 'hyper-v-network-switch-ownership-conflict' }",
-        "        Set-CccHyperVNetworkStage 'hyper-v-network-identity-adoption-failed'",
-        "        if ($ObservedStable) { $NatName = 'CCCDeviceLab' } else { $NatName = 'CCCDeviceLab-' + $ObservedTokenValue }",
-        "        $Marker = $ObservedMarker",
-        "      }",
-        "    } elseif ($AllowCccOwnedNetworkAdoption) {",
-        "      if ($ObservedStable) { $NatName = 'CCCDeviceLab' }",
-        "      elseif ($ObservedToken) { $NatName = 'CCCDeviceLab-' + $ObservedTokenValue }",
-        "      else { throw 'hyper-v-network-switch-ownership-conflict' }",
-        "      $Marker = $ObservedMarker",
-        "    } else { throw 'hyper-v-network-switch-ownership-conflict' }",
-        "  }",
-        "  $ExistingSwitchOwned = $true",
-        "}",
-        "Set-CccHyperVNetworkStage 'hyper-v-network-adapter-inspection-failed'",
-        "$ExistingAdapterIndex = $null",
-        "if ($Switches.Count -eq 1) { $ExistingAdapter = Get-NetAdapter -Name ('vEthernet (' + $SwitchName + ')') -ErrorAction SilentlyContinue; if ($ExistingAdapter) { $ExistingAdapterIndex = [int]$ExistingAdapter.ifIndex } }",
-        "Set-CccHyperVNetworkStage 'hyper-v-network-subnet-inspection-failed'",
-        "$PrefixParts = $Prefix.Split('/')",
-        "$ForeignNats = @(Get-NetNat -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne $NatName })",
-        "foreach ($ForeignNat in $ForeignNats) { $Parts = ([string]$ForeignNat.InternalIPInterfaceAddressPrefix).Split('/'); if ($Parts.Count -eq 2 -and (Test-IPv4PrefixOverlap $PrefixParts[0] $PrefixLength $Parts[0] ([int]$Parts[1]))) { throw 'hyper-v-network-subnet-conflict:nat' } }",
-        "$ForeignAddresses = @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -ne '127.0.0.1' -and $_.IPAddress -notlike '169.254.*' -and ($null -eq $ExistingAdapterIndex -or [int]$_.InterfaceIndex -ne $ExistingAdapterIndex) })",
-        "foreach ($ForeignAddress in $ForeignAddresses) { if (Test-IPv4PrefixOverlap $PrefixParts[0] $PrefixLength ([string]$ForeignAddress.IPAddress) ([int]$ForeignAddress.PrefixLength)) { throw 'hyper-v-network-subnet-conflict:interface' } }",
-        "Set-CccHyperVNetworkStage 'hyper-v-network-nat-inspection-failed'",
-        "$Nats = @(Get-NetNat -Name $NatName -ErrorAction SilentlyContinue)",
-        "if ($ExpectedNatInstanceId -and $Nats.Count -ne 1) { throw 'hyper-v-network-nat-identity-conflict' }",
-        "if ($Nats.Count -gt 1) { throw 'hyper-v-network-nat-ambiguous' }",
-        "if ($Nats.Count -eq 1 -and [string]$Nats[0].InternalIPInterfaceAddressPrefix -ne $Prefix) { throw 'hyper-v-network-nat-prefix-conflict' }",
-        "if ($Nats.Count -eq 1 -and -not ($AllowExistingNat -or $ExistingSwitchOwned)) { throw 'hyper-v-network-nat-ownership-conflict' }",
-        "if ($Nats.Count -eq 1 -and $ExpectedNatInstanceId -and ([string]$Nats[0].InstanceID -cne $ExpectedNatInstanceId)) { throw 'hyper-v-network-nat-identity-conflict' }",
-        "Set-CccHyperVNetworkStage 'hyper-v-network-gateway-inspection-failed'",
-        "$IsAdministrator = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)",
-        "$GatewayExists = if ($ExistingAdapterIndex) { [bool]@(Get-NetIPAddress -InterfaceIndex $ExistingAdapterIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -eq $Gateway -and $_.PrefixLength -eq $PrefixLength }).Count } else { $false }",
-        "$RequiresMutation = ($Switches.Count -eq 0) -or (-not $GatewayExists) -or ($Nats.Count -eq 0) -or $RepairPersistedSwitchMarker",
-        "if ($RequiresMutation -and -not $IsAdministrator) { throw 'hyper-v-network-elevation-required' }",
-        "try {",
-        "  Set-CccHyperVNetworkStage 'hyper-v-network-switch-create-failed'",
-        "  if ($Switches.Count -eq 0) { $Switch = New-VMSwitch -Name $SwitchName -SwitchType Internal -Notes $Marker -ErrorAction Stop; $CreatedSwitch = $true; $Switch = Get-VMSwitch -Id $Switch.Id -ErrorAction Stop } else { $Switch = $Switches[0] }",
-        ...(allowPersistedCccIdentityRepair ? [
-            "  if ($RepairPersistedSwitchMarker) {",
-            "    Set-CccHyperVNetworkStage 'hyper-v-network-persisted-marker-repair-failed'",
-            "    Set-VMSwitch -VMSwitch $Switch -Notes $Marker -ErrorAction Stop",
-            "    $RepairedPersistedSwitchMarker = $true",
-            "    $RepairedSwitches = @(Get-VMSwitch -Id ([Guid]$ExpectedSwitchId) -ErrorAction Stop)",
-            "    if ($RepairedSwitches.Count -ne 1 -or $RepairedSwitches[0].Id.ToString().ToLowerInvariant() -cne $ExpectedSwitchId -or [string]$RepairedSwitches[0].Notes -cne $Marker) { throw 'hyper-v-network-persisted-marker-repair-failed' }",
-            "    $Switch = $RepairedSwitches[0]",
-            "  }",
-        ] : []),
-        "  if ([string]$Switch.SwitchType -ne 'Internal') { throw 'hyper-v-network-switch-type-conflict' }",
-        "  if ([string]$Switch.Notes -cne $Marker) { throw 'hyper-v-network-switch-ownership-conflict' }",
-        "  Set-CccHyperVNetworkStage 'hyper-v-network-adapter-inspection-failed'",
-        "  $Adapter = Get-NetAdapter -Name ('vEthernet (' + $SwitchName + ')') -ErrorAction Stop",
-        "  $GatewayMatches = @(Get-NetIPAddress -InterfaceIndex $Adapter.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -eq $Gateway -and $_.PrefixLength -eq $PrefixLength })",
-        "  if ($GatewayMatches.Count -eq 0) {",
-        "    $AdapterAddresses = @(Get-NetIPAddress -InterfaceIndex $Adapter.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.PrefixOrigin -ne 'WellKnown' -and $_.IPAddress -ne '169.254.0.0' })",
-        "    if ($AdapterAddresses.Count -gt 0) { throw 'hyper-v-network-gateway-conflict' }",
-        "    Set-CccHyperVNetworkStage 'hyper-v-network-gateway-create-failed'",
-        "    New-NetIPAddress -InterfaceIndex $Adapter.ifIndex -IPAddress $Gateway -PrefixLength $PrefixLength -AddressFamily IPv4 -ErrorAction Stop | Out-Null; $CreatedGateway = $true",
-        "  }",
-        "  Set-CccHyperVNetworkStage 'hyper-v-network-nat-create-failed'",
-        "  if ($Nats.Count -eq 0) { $Nat = New-NetNat -Name $NatName -InternalIPInterfaceAddressPrefix $Prefix -ErrorAction Stop; $CreatedNat = $true; $CreatedNatInstanceId = [string]$Nat.InstanceID; if (-not $CreatedNatInstanceId) { throw 'hyper-v-network-nat-identity-unavailable' } } else { $Nat = $Nats[0] }",
-        "  if ([string]$Nat.InternalIPInterfaceAddressPrefix -ne $Prefix) { throw 'hyper-v-network-nat-prefix-conflict' }",
-        "  $NatInstanceId = [string]$Nat.InstanceID",
-        "  if (-not $NatInstanceId) { throw 'hyper-v-network-nat-identity-unavailable' }",
-        "  $Result = [ordered]@{ ok = $true; switchName = $Switch.Name; switchId = [string]$Switch.Id; marker = $Marker; natName = $Nat.Name; natInstanceId = $NatInstanceId; prefix = [string]$Nat.InternalIPInterfaceAddressPrefix; gateway = $Gateway; interfaceIndex = [int]$Adapter.ifIndex; createdSwitch = $CreatedSwitch; createdGateway = $CreatedGateway; createdNat = $CreatedNat }",
-        "  $Result | ConvertTo-Json -Compress -Depth 5",
-        "} catch {",
-        ...(allowPersistedCccIdentityRepair ? [
-            "  if ($RepairedPersistedSwitchMarker) {",
-            "    Set-CccHyperVNetworkStage 'hyper-v-network-persisted-marker-rollback-failed'",
-            "    $RollbackSwitches = @(Get-VMSwitch -Id ([Guid]$ExpectedSwitchId) -ErrorAction Stop)",
-            "    if ($RollbackSwitches.Count -ne 1 -or $RollbackSwitches[0].Id.ToString().ToLowerInvariant() -cne $ExpectedSwitchId -or [string]$RollbackSwitches[0].Notes -cne $Marker) { throw 'hyper-v-network-persisted-marker-rollback-conflict' }",
-            "    Set-VMSwitch -VMSwitch $RollbackSwitches[0] -Notes $OriginalSwitchMarker -ErrorAction Stop",
-            "    $RestoredSwitches = @(Get-VMSwitch -Id ([Guid]$ExpectedSwitchId) -ErrorAction Stop)",
-            "    if ($RestoredSwitches.Count -ne 1 -or $RestoredSwitches[0].Id.ToString().ToLowerInvariant() -cne $ExpectedSwitchId -or [string]$RestoredSwitches[0].Notes -cne $OriginalSwitchMarker) { throw 'hyper-v-network-persisted-marker-rollback-failed' }",
-            "  }",
-        ] : []),
-        "  if ($CreatedNat) { $RollbackNats = @(Get-NetNat -Name $NatName -ErrorAction SilentlyContinue); if ($RollbackNats.Count -ne 1 -or [string]$RollbackNats[0].InstanceID -cne $CreatedNatInstanceId) { throw 'hyper-v-network-nat-rollback-identity-conflict' }; Remove-NetNat -InputObject $RollbackNats[0] -Confirm:$false -ErrorAction Stop }",
-        "  if ($CreatedGateway -and $Adapter) { Get-NetIPAddress -InterfaceIndex $Adapter.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -eq $Gateway -and $_.PrefixLength -eq $PrefixLength } | Remove-NetIPAddress -Confirm:$false -ErrorAction SilentlyContinue }",
-        "  if ($CreatedSwitch -and $Switch) { Remove-VMSwitch -VMSwitch $Switch -Force -Confirm:$false -ErrorAction SilentlyContinue }",
-        "  throw",
-        "}",
-    ], "hyper-v-network-module-import-failed", true);
-}
-
-export function hyperVEnsureNetworkCommand(options: HyperVNetworkOptions): HyperVProviderCommand {
-    const script = hyperVEnsureNetworkScript(options);
-    return options.elevated
-        ? elevatedNetworkCommand(options.executable, script, Number(options.elevatedDeadlineUnixMs), options.elevatedMaximumDurationMs)
-        : command(options.executable, script);
-}
-
-export function hyperVCleanupNetworkCommand(options: HyperVNetworkCleanupOptions): HyperVProviderCommand {
-    const switchName = String(options.switchName || "");
-    const natName = String(options.natName || "");
-    const prefix = String(options.prefix || "");
-    const gateway = String(options.gateway || "");
-    const marker = String(options.marker || "");
-    if (!switchName || switchName.length > 64 || /[\u0000-\u001f]/.test(switchName)) throw new Error("hyper-v-network-switch-name-invalid");
-    if (!natName || natName.length > 64 || !/^[A-Za-z0-9._-]+$/.test(natName)) throw new Error("hyper-v-network-nat-name-invalid");
-    if (!/^\d{1,3}(?:\.\d{1,3}){3}\/\d{1,2}$/.test(prefix)) throw new Error("hyper-v-network-prefix-invalid");
-    if (!/^\d{1,3}(?:\.\d{1,3}){3}$/.test(gateway)) throw new Error("hyper-v-network-gateway-invalid");
-    if (!/^ccc-device-lab:hyper-v-network:(?:v1|[a-f0-9]{24})$/.test(marker)) throw new Error("hyper-v-network-marker-invalid");
-    const prefixLength = boundedInteger(options.prefixLength, 16, 30, "network-prefix-length");
-    const removeNat = options.removeNat === true;
-    const removeSwitch = options.removeSwitch !== false;
-    const removeGateway = removeSwitch || options.removeGateway === true;
-    const expectedSwitchId = String(options.expectedSwitchId || "").toLowerCase();
-    const expectedNatInstanceId = String(options.expectedNatInstanceId || "");
-    if ((removeSwitch || removeGateway) && !expectedSwitchId) throw new Error("hyper-v-network-switch-id-invalid");
-    if (expectedSwitchId && !VM_ID_PATTERN.test(expectedSwitchId)) throw new Error("hyper-v-network-switch-id-invalid");
-    if (removeNat && (!expectedNatInstanceId || expectedNatInstanceId.length > 256 || /[\u0000-\u001f]/.test(expectedNatInstanceId))) throw new Error("hyper-v-network-nat-instance-id-invalid");
-    const script = jsonScript([
-        `$SwitchName = ${psQuote(switchName)}`,
-        `$NatName = ${psQuote(natName)}`,
-        `$Prefix = ${psQuote(prefix)}`,
-        `$Gateway = ${psQuote(gateway)}`,
-        `$PrefixLength = ${prefixLength}`,
-        `$RemoveNat = ${removeNat ? "$true" : "$false"}`,
-        `$RemoveSwitch = ${removeSwitch ? "$true" : "$false"}`,
-        `$RemoveGateway = ${removeGateway ? "$true" : "$false"}`,
-        `$ExpectedSwitchId = ${psQuote(expectedSwitchId)}`,
-        `$ExpectedNatInstanceId = ${psQuote(expectedNatInstanceId)}`,
-        `$Marker = ${psQuote(marker)}`,
-        "$RemovedSwitch = $false",
-        "$RemovedNat = $false",
-        "$RemovedGateway = $false",
-        "$DeferredReason = $null",
-        "$Switches = @(Get-VMSwitch -Name $SwitchName -ErrorAction SilentlyContinue)",
-        "if ($Switches.Count -gt 1) { throw 'hyper-v-network-switch-ambiguous' }",
-        "$SwitchById = if ($ExpectedSwitchId) { Get-VMSwitch -Id ([Guid]$ExpectedSwitchId) -ErrorAction SilentlyContinue } else { $null }",
-        "if ($ExpectedSwitchId -and (($Switches.Count -eq 1 -and (-not $SwitchById -or $SwitchById.Name -ne $SwitchName -or $Switches[0].Id.ToString().ToLowerInvariant() -cne $ExpectedSwitchId)) -or ($Switches.Count -eq 0 -and $SwitchById))) { throw 'hyper-v-network-switch-identity-conflict' }",
-        "$Nats = @(Get-NetNat -Name $NatName -ErrorAction SilentlyContinue)",
-        "if ($Nats.Count -gt 1) { throw 'hyper-v-network-nat-ambiguous' }",
-        "if ($Switches.Count -eq 1) {",
-        "  $Switch = $Switches[0]",
-        "  if ([string]$Switch.SwitchType -ne 'Internal') { throw 'hyper-v-network-switch-ownership-conflict' }",
-        "  if (-not $ExpectedSwitchId -and [string]$Switch.Notes -cne $Marker) { throw 'hyper-v-network-switch-ownership-conflict' }",
-        "  if ($RemoveSwitch) { try { $Attached = @(Get-VMNetworkAdapter -All -ErrorAction Stop | Where-Object { $_.SwitchName -eq $SwitchName }) } catch { throw 'hyper-v-network-switch-attachment-inspection-failed' }; if ($Attached.Count -gt 0) { $DeferredReason = 'hyper-v-network-switch-in-use' } }",
-        "}",
-        "if ($DeferredReason) { $Result = [ordered]@{ ok = $true; removedSwitch = $false; removedNat = $false; removedGateway = $false; alreadyMissing = $false; deferred = $true; reason = $DeferredReason }; $Result | ConvertTo-Json -Compress -Depth 5; return }",
-        "$IsAdministrator = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)",
-        "$RequiresMutation = ($Switches.Count -eq 1 -and ($RemoveSwitch -or $RemoveGateway)) -or ($Nats.Count -eq 1 -and $RemoveNat)",
-        "if ($RequiresMutation -and -not $IsAdministrator) { throw 'hyper-v-network-elevation-required' }",
-        "if ($Nats.Count -eq 1 -and $RemoveNat) { if ([string]$Nats[0].InternalIPInterfaceAddressPrefix -ne $Prefix) { throw 'hyper-v-network-nat-prefix-conflict' }; if ([string]$Nats[0].InstanceID -cne $ExpectedNatInstanceId) { throw 'hyper-v-network-nat-identity-conflict' } }",
-        "if ($Switches.Count -eq 1 -and $RemoveSwitch) {",
-        "  try { $Attached = @(Get-VMNetworkAdapter -All -ErrorAction Stop | Where-Object { $_.SwitchName -eq $SwitchName }) } catch { throw 'hyper-v-network-switch-attachment-inspection-failed' }",
-        "  if ($Attached.Count -gt 0) { $Result = [ordered]@{ ok = $true; removedSwitch = $false; removedNat = $false; removedGateway = $false; alreadyMissing = $false; deferred = $true; reason = 'hyper-v-network-switch-in-use' }; $Result | ConvertTo-Json -Compress -Depth 5; return }",
-        "  Remove-VMSwitch -VMSwitch $Switches[0] -Force -Confirm:$false -ErrorAction Stop",
-        "  $RemovedSwitch = $true",
-        "}",
-        "if ($Nats.Count -eq 1 -and $RemoveNat) { Remove-NetNat -InputObject $Nats[0] -Confirm:$false -ErrorAction Stop; $RemovedNat = $true }",
-        "if ($Switches.Count -eq 1 -and $RemoveGateway) {",
-        "  $Adapter = Get-NetAdapter -Name ('vEthernet (' + $SwitchName + ')') -ErrorAction SilentlyContinue",
-        "  if ($Adapter) { $GatewayMatches = @(Get-NetIPAddress -InterfaceIndex $Adapter.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -eq $Gateway -and $_.PrefixLength -eq $PrefixLength }); foreach ($Match in $GatewayMatches) { Remove-NetIPAddress -InputObject $Match -Confirm:$false -ErrorAction Stop; $RemovedGateway = $true } }",
-        "}",
-        "$Result = [ordered]@{ ok = $true; removedSwitch = $RemovedSwitch; removedNat = $RemovedNat; removedGateway = $RemovedGateway; alreadyMissing = (-not $RemovedSwitch -and -not $RemovedNat -and -not $RemovedGateway) }",
-        "$Result | ConvertTo-Json -Compress -Depth 5",
-    ]);
-    return options.elevated
-        ? elevatedNetworkCommand(options.executable, script, Number(options.elevatedDeadlineUnixMs), options.elevatedMaximumDurationMs)
-        : command(options.executable, script);
 }

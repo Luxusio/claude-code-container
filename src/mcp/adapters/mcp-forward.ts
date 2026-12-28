@@ -1,19 +1,28 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
+import { existsSync, lstatSync, mkdirSync } from "fs";
 import { homedir } from "os";
-import { dirname, join } from "path";
+import { basename, dirname, join } from "path";
+import { overwriteBelow, readBelow, readFileNow, UnsafeFile } from "@ccc/safe-files";
 import { withCodexConfigLock } from "../../codex-config-lock.js";
 import { getClaudeJsonFile, getCodexConfigFile } from "../../utils.js";
 import { LIVE_WEB_VARIABLE } from "../domain/live-web.js";
+import { longestDocument as longest, readClaudeDocument, withClaudeDocument, writeClaudeDocument } from "./claude-document.js";
 import type { McpConfigRegenerationPorts } from "../ports/mcp-forward.js";
 
 /** Observe existence now; defer the native read to the application fallback. */
 function readOptionalDocument(file: string): (() => string) | undefined {
     if (!existsSync(file)) return undefined;
-    return () => readFileSync(file, "utf-8");
+    return () => readFileNow(file, longest).toString("utf-8");
 }
 
 export function readHostMcpDocument(): (() => string) | undefined {
     return readOptionalDocument(join(homedir(), ".claude.json"));
+}
+
+const isLink = (file: string) => { try { return lstatSync(file).isSymbolicLink(); } catch { return false; } };
+/** Nobody chose this at the moment, so the session starts without it. */
+function leaveOut(file: string): void {
+    console.warn(`[ccc] ${file} is a link, so CCC left it unchanged. Codex starts without the MCP servers that CCC adds. `
+        + "Replace the link with an ordinary file, or delete it, then start again.");
 }
 
 function isPermissionError(error: unknown): boolean {
@@ -39,7 +48,8 @@ const START_CHROME_DEVTOOLS = `if tr '\\0' '\\n' < /proc/1/environ | grep -qx '$
 export function createNativeMcpConfigPorts(): McpConfigRegenerationPorts<string, string> {
     return {
         resolveClaudeProfile: profile => getClaudeJsonFile(profile),
-        readClaudeProfileDocument: file => readOptionalDocument(file),
+        withClaudeProfile: withClaudeDocument,
+        readClaudeProfileDocument: file => existsSync(file) ? () => readClaudeDocument(file) : undefined,
         readHostMcpDocument: () => readHostMcpDocument(),
         createManagedMcpServers: () => ({
             chromeDevtools: {
@@ -59,25 +69,34 @@ export function createNativeMcpConfigPorts(): McpConfigRegenerationPorts<string,
                 env: { CCC_DEVICE_BROKER_AUTH_FILE: "/run/ccc-device-broker-auth/owner.json" },
             },
         }),
+        skipped: (name, command) => {
+            console.warn(`[ccc] The MCP server ${name} runs ${command}, a program for Windows. It is not available in the Linux container of CCC. `
+                + "Register it with a command that Linux knows too, such as npx, to use it there.");
+        },
         withCodexProfileLock: (profile, operation) => withCodexConfigLock(operation, profile),
         prepareCodexProfile: profile => {
             const codexConfigFile = getCodexConfigFile(profile);
             try { mkdirSync(dirname(codexConfigFile), {recursive: true}); }
             catch (error) { throw codexConfigAccessError("create", codexConfigFile, error); }
+            // A container writes in this folder. Through a link of it CCC would read and change a file somewhere else.
             let existingText = "";
-            if (existsSync(codexConfigFile)) {
-                try { existingText = readFileSync(codexConfigFile, "utf-8"); }
-                catch (error) { throw codexConfigAccessError("read", codexConfigFile, error); }
+            try { existingText = readBelow(dirname(codexConfigFile), basename(codexConfigFile), longest).toString("utf-8"); }
+            catch (error) {
+                if (error instanceof UnsafeFile && error.trouble === "link" && isLink(codexConfigFile)) { leaveOut(codexConfigFile); return undefined; }
+                if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw codexConfigAccessError("read", codexConfigFile, error);
             }
             return {binding: codexConfigFile, existingText};
         },
         publishCodexProfile: (file, text) => {
-            try { writeFileSync(file, text, {mode: 0o600, flush: true}); }
-            catch (error) { throw codexConfigAccessError("write", file, error); }
+            try { overwriteBelow(dirname(file), basename(file), text, {mode: 0o600, flush: true}); }
+            catch (error) {
+                if (error instanceof UnsafeFile && error.trouble === "link" && isLink(file)) leaveOut(file);
+                else throw codexConfigAccessError("write", file, error);
+            }
             return undefined;
         },
         publishClaudeProfile: (file, text) => {
-            writeFileSync(file, text, {mode: 0o600, flush: true});
+            writeClaudeDocument(file, text);
             return undefined;
         },
     };

@@ -40,6 +40,8 @@ export function existing(state: Connections, names: readonly string[]): Connecti
  *  `identityAt`: whose login a profile has now, if there is one that says so. */
 export function oneLoginEach(state: Connections, identityAt: (runtime: Runtime, profile: string) => string | undefined): Connections {
     const accounts = new Map<string,Account>();
+    /** Two profiles that shared a place can have places of their own now. The account stays with the one whose place is still the same. */
+    const stays = ({id,runtime,identity}: Account) => state.profiles.some(p => p.accounts.includes(id) && identityAt(runtime,p.name) === identity);
     const profiles = state.profiles.map(profile => {
         const kept: string[] = [];
         for (const runtime of ["claude","codex","antigravity"] as const) {
@@ -47,7 +49,8 @@ export function oneLoginEach(state: Connections, identityAt: (runtime: Runtime, 
             const account = all.find(a => a.identity === now) ?? all[0];
             if (!account) continue;
             // Only Claude says whose login it is. The account of any other is whatever its profile is signed in with.
-            const own = runtime === "claude" || now === undefined ? account : {...account,identity:now};
+            const own = runtime === "claude" || now === undefined || stays(account) ? account : {...account,identity:now};
+            if (runtime !== "claude" && now !== undefined && own.identity !== now) continue;
             // The login of one profile cannot serve another one, unless both have the same place for it.
             if ((accounts.get(own.id)?.identity ?? own.identity) !== own.identity) continue;
             accounts.set(own.id,own);

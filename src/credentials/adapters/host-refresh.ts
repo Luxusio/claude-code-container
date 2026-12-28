@@ -3,9 +3,10 @@ import { bindNativeRuntimeInvocation, captureNativeRuntimeInvocation, currentNat
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { homedir, tmpdir } from "os";
 import { join } from "path";
+import { gitConfigInstallShell, stagedGitConfig, withIncludedIdentity } from "./host-git-config.js";
 import { systemLineEnds } from "./system-line-ends.js";
 import type { HostCredentialRefreshPorts } from "../ports/host-refresh.js";
-import { gitSigningKeyRewriteShell, SSH_CREDENTIAL_COPY_FAILURE_STAGES, sshCredentialCopyShell } from "./ssh-material.js";
+import { SSH_CREDENTIAL_COPY_FAILURE_STAGES, sshCredentialCopyShell } from "./ssh-material.js";
 
 export function createNativeHostCredentialRefreshPorts(selectRuntime: () => string, runner?: BoundNativeSpawnSync): HostCredentialRefreshPorts {
     let bound = runner;
@@ -21,7 +22,17 @@ export function createNativeHostCredentialRefreshPorts(selectRuntime: () => stri
     let lineEnds = "";
     let gitCli: string;
     let hostSshRoot: string;
-    const stagedPath = "/tmp/ccc-host-gitconfig";
+    /** The settings of the user. Undefined if CCC cannot read them, so that the engine says what is wrong. */
+    const settings = () => {
+        try { return existsSync(hostGitConfig) ? readFileSync(hostGitConfig, "utf8").replace(/^\uFEFF/, "") : ""; }
+        catch { return undefined; }
+    };
+    /** The folder of this computer that the container was made for. */
+    const projectOf = (target: string) => {
+        const {status, stdout} = native(gitCli, ["container", "inspect", "--format", '{{index .Config.Labels "ccc.project.path"}}', target],
+            { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 10_000 });
+        return status === 0 ? String(stdout).trim() : "";
+    };
 
     return {
         refreshSsh(target) {
@@ -59,16 +70,19 @@ export function createNativeHostCredentialRefreshPorts(selectRuntime: () => stri
         stageHostGitConfig(target) {
             gitCli = selectRuntime();
             hostSshRoot = join(homedir(), ".ssh").replace(/\\/g, "/").replace(/\/+$/, "");
-            if (lineEnds) {
+            const own = settings();
+            if (own !== undefined) {
                 const directory = mkdtempSync(join(tmpdir(), "ccc-gitconfig-")), file = join(directory, "gitconfig");
                 try {
                     // The settings of the user come later and win, as on this computer.
-                    writeFileSync(file, lineEnds + (existsSync(hostGitConfig) ? readFileSync(hostGitConfig, "utf8") : ""));
-                    const copied = native(gitCli, ["cp", file, `${target}:${stagedPath}`], { stdio: "ignore" });
+                    writeFileSync(file, lineEnds + own, { mode: 0o600 });
+                    // The container has only this file, not the ones that it includes.
+                    if (/^\s*\[\s*include/im.test(own)) withIncludedIdentity(file, projectOf(target));
+                    const copied = native(gitCli, ["cp", file, `${target}:${stagedGitConfig}`], { stdio: "ignore" });
                     return { status: copied.status };
                 } finally { rmSync(directory, { recursive: true, force: true }); }
             }
-            const copied = native(gitCli, ["cp", hostGitConfig, `${target}:${stagedPath}`], { stdio: "ignore" });
+            const copied = native(gitCli, ["cp", hostGitConfig, `${target}:${stagedGitConfig}`], { stdio: "ignore" });
             return { get status() { return copied.status; } };
         },
         installHostGitConfig(target) {
@@ -80,13 +94,9 @@ export function createNativeHostCredentialRefreshPorts(selectRuntime: () => stri
                     target,
                     "sh",
                     "-c",
-                    `set -e; cp ${stagedPath} /home/ccc/.gitconfig; `
-                    + "git config --file /home/ccc/.gitconfig --add safe.directory '*'; "
-                    + gitSigningKeyRewriteShell()
-                    + "; "
-                    + `chown ccc:ccc /home/ccc/.gitconfig; rm -f ${stagedPath}`,
-                    "ccc-signing-key-rewrite",
-                    "/home/ccc/.gitconfig",
+                    gitConfigInstallShell,
+                    "ccc-gitconfig-install",
+                    stagedGitConfig,
                     hostSshRoot,
                     "/tmp/.ssh-copy",
                 ],

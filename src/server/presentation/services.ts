@@ -88,9 +88,11 @@ export interface WaitingReview { item: string; repository: string; mark: string;
 
 /** src/board. What was started for the items of the lists. */
 export interface BoardService {
-    /** An automation wants to start work on this issue by itself. `start` is not called if the user has already pressed its button.
+    /** An automation wants to start work on this issue by itself. `start` is not called while work goes on that the user has started, nor for
+     *  an issue that they have started if the event was `there` already when CCC began to watch, nor again for an event that came before.
+     *  `since`: the event was not there at that time, or the user agreed to it then, so a start before does not count for it.
      *  The run that it returns is then what the lists show for the issue, unless there is one already. */
-    automatic(rule: string, issue: {connection: string; key: string; url?: string}, start: () => string | undefined): Promise<void>;
+    automatic(rule: string, issue: {connection: string; key: string; url?: string}, event: {id: string; there?: boolean; since?: number}, start: () => string | undefined): Promise<void>;
 }
 
 /** Connects agents to the servers of the plugins that are on in their project. */
@@ -177,6 +179,8 @@ export interface EnvironmentService {
      *  Throws like the start for a choice that never works: `invalid`, `unsupported` (Local with a CCC profile), `archived`, or a folder that is gone. */
     ready(request: {project: string; checkout?: string} & Partial<EnvironmentChoice>): Promise<EnvironmentChoice & ({ready: true}
         | {ready: false; reason: "none" | "stopped" | "busy" | "unavailable" | "unverified" | "profile-missing" | "replace-needed"; /** For `unavailable`: what a start would be refused with. */ code?: string})>;
+    /** Offers a session its tool to ask for a folder of the computer. The caller has checked who asks. */
+    tools(server: McpServer, project: string, session: string): void;
 }
 
 /** src/plugin */

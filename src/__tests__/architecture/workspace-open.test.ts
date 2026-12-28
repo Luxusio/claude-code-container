@@ -20,14 +20,14 @@ function fixture() {
             state.locked = true;
             try { return await attempt(); } finally { state.locked = false; }
         },
-        validateBranch: () => { held(); return undefined; }, exists: () => true, hasGitMetadata: () => true,
+        validateBranch: () => { held(); return undefined; }, settle: async () => { held(); }, exists: () => true, hasGitMetadata: () => true,
         repairRoot: () => { held(); return undefined; }, assertOwner: () => { held(); return undefined; },
         missingRegistration: () => false, registrationPreflight: () => null,
         recoverRegistration: () => { throw new Error("unexpected-registration-recovery"); },
-        recoveryError: createWorkspaceOpenPresentation({ prompt: async () => "n", report: () => undefined, reportError: () => undefined, safeLiteral: text => text }).recoveryError,
+        recoveryError: createWorkspaceOpenPresentation({ prompt: async () => "n", report: () => undefined, reportError: () => undefined, safeLiteral: text => text, pasteable: text => text }).recoveryError,
         inspectWorkspace: () => { held(); return undefined; },
         assertWorkspace: (_path, _cwd, allowTrackedGitlinks) => { held(); state.finalGuard = allowTrackedGitlinks; return undefined; },
-        repairNested: () => [], broken: () => [],
+        currentBranch: () => BRANCH, repairNested: () => [], broken: () => [],
         repairContent: async () => { throw new Error("unexpected-content-repair"); }, submoduleRepos: () => null,
         initSubmodules: () => { throw new Error("unexpected-submodule-initialization"); },
         create: () => ({ workspacePath: WORKSPACE, created: [], copied: [] }), damage: () => null,
@@ -189,7 +189,7 @@ describe("workspace opening policy", () => {
         expect(f.state.locked).toBe(false);
     });
 
-    it.each([BRANCH, "feature/other"])("opens an existing workspace selected by %s without a branch observation or recreation", async branch => {
+    it.each([BRANCH, "feature/other"])("opens an existing workspace selected by %s without recreation", async branch => {
         const f = fixture();
         let nestedObserved = false;
         f.ports.path = (cwd, selector) => {
@@ -197,6 +197,7 @@ describe("workspace opening policy", () => {
             return WORKSPACE;
         };
         f.ports.create = () => { throw new Error("existing-workspace-must-not-be-recreated"); };
+        f.ports.currentBranch = () => branch;
         f.ports.repairNested = () => { f.held(); nestedObserved = true; return []; };
         f.ports.assertWorkspace = (path, cwd, allowTrackedGitlinks) => {
             f.held(); expect(nestedObserved).toBe(true);
@@ -208,6 +209,25 @@ describe("workspace opening policy", () => {
         expect(f.state.locked).toBe(false);
         expect(f.state.finalGuard).toBe(true);
         expect(f.state.reports).toEqual([{ kind: "existing", path: WORKSPACE }]);
+    });
+
+    it("asks before it opens the workspace of another branch whose name leads to the same folder", async () => {
+        const f = fixture(), questions: unknown[] = [];
+        let answer = false;
+        f.ports.currentBranch = () => "fea/ture";
+        f.ports.confirm = async question => { questions.push(question); return answer; };
+        f.ports.repairNested = () => { expect(answer, "a refusal changes nothing").toBe(true); return []; };
+        await expect(f.open()).resolves.toMatchObject({ kind: "refused", reason: "other-branch", error: { message: expect.stringContaining("ccc rm @fea/ture") } });
+        answer = true;
+        await expect(f.open()).resolves.toEqual({ kind: "opened", path: WORKSPACE });
+        expect(questions).toEqual(Array(2).fill({ purpose: "other-branch", current: "fea/ture" }));
+    });
+    it.each(["other", "HEAD"])("only says it when %s was checked out in the workspace", async current => {
+        const f = fixture();
+        f.ports.path = (_cwd, branch) => branch === BRANCH ? WORKSPACE : `/source--${branch}`;
+        f.ports.currentBranch = () => current;
+        await expect(f.open()).resolves.toEqual({ kind: "opened", path: WORKSPACE });
+        expect(f.state.reports).toEqual([{ kind: "other-branch", branch: BRANCH, current }, { kind: "existing", path: WORKSPACE }]);
     });
 
     it("returns failed optional initialization before creating a workspace", async () => {
@@ -264,6 +284,7 @@ function presentationFixture(answer = "n") {
         report: message => { output.push(message); return undefined; },
         reportError: message => { errors.push(message); return undefined; },
         safeLiteral: text => { sanitized.push(text); return text.replace(/\u001b/g, "<ESC>"); },
+        pasteable: text => text,
     });
     return { presentation, output, errors, questions, sanitized };
 }
@@ -318,7 +339,7 @@ describe("native workspace opening presentation", () => {
         f.presentation.report({ kind: "registration-repair", repair, outcome: { ok: true, detail: "" } });
         f.presentation.report({ kind: "registration-repair", repair, outcome: { ok: false, detail: "native refusal" } });
         f.presentation.report({ kind: "registration-repair", repair, outcome: { ok: false, detail: "" } });
-        expect(f.errors).toEqual(["missing registration", "", "damaged metadata", "", "  git worktree repair /checkout/child", "    in /source/child", "  repaired /checkout/child", "  could not repair /checkout/child: native refusal", "  could not repair /checkout/child"]);
+        expect(f.errors).toEqual(["missing registration", "", "damaged metadata", "", "  git -C /source/child worktree repair /checkout/child", "  repaired /checkout/child", "  could not repair /checkout/child: native refusal", "  could not repair /checkout/child"]);
         expect(f.output).toEqual([]);
     });
 

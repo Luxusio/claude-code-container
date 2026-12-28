@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "nod
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { keepFile, keptFile } from "../talk/adapters/attachments.js";
+import { dropFile, keepFile, keptFile } from "../talk/adapters/attachments.js";
 import { NotShown, readShown, shownStore } from "../talk/adapters/shown.js";
 import { createShown } from "../talk/application/shown.js";
 import { withFiles } from "../talk/domain/files.js";
@@ -82,6 +82,8 @@ it("reads the temporary files of a container inside of it, and never those of th
     const here = file(join(temporary,"mine.png"));
     answers(0,Buffer.from("/tmp/shot.png\0PNG"));
     expect((await readShown({folders:[{root:folder}],container},"/tmp/shot.png",temporary)).bytes.toString()).toBe("PNG");
+    // On Linux it lies in /tmp, and the container is asked for its own file of that name.
+    if (here.startsWith("/tmp/")) answers(3);
     await expect(readShown({folders:[{root:folder}],container},here,temporary)).rejects.toThrow(NotShown);
     // A link there can lead to a file with keys.
     answers(0,Buffer.from("/tmp/.ssh/id_rsa\0KEY"));
@@ -109,7 +111,7 @@ it("brings the files of a message to where its agent works", async () => {
 const talks = new Map<string,string>();
 const start = () => { let n = 0; return createShown({store:shownStore,now:() => ++n,id:() => "id" + n,family:id => [id],conversation:id => talks.get(id),changed() { /* nobody looks */ },
     kept:(project,path) => { const f = keptFile(project,path); return f && {id:f.own,name:f.name,size:f.size}; },
-    take:async (project,_,path) => { const {bytes,name} = await readShown({folders:[{root:folder}]},path,temporary), {own} = keepFile(project,name,bytes); return {id:own,name,size:bytes.length}; }}); };
+    take:async (project,_,path) => { const {bytes,name} = await readShown({folders:[{root:folder}]},path,temporary), {own} = keepFile(project,name,bytes); return {id:own,name,size:bytes.length}; },drop:(project,file) => { dropFile(project,file.id); }}); };
 
 it("keeps what a session showed, also when its folder and the session are gone", async () => {
     const shown = start(), source = file(join(folder,"a.png"),"A"); talks.clear(); talks.set("s1","talk");

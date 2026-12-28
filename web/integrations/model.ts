@@ -4,13 +4,13 @@ import type { Option, Tone } from "../ui";
 export type BuiltinKind = "jira-cloud" | "jira-server" | "github" | "gitlab";
 /** `<plugin>/<id>` for a service that a plugin adds. */
 export type Kind = BuiltinKind | `${string}/${string}`;
-export interface Setting { key: string; title: string; type: "text" | "number" | "boolean" | "choice" | "secret"; choices?: string[]; default?: string | number | boolean; description?: string }
+export interface Setting { key: string; title: string; type: "text" | "number" | "boolean" | "choice" | "secret"; choices?: string[]; default?: string | number | boolean; required?: boolean; description?: string }
 export interface AddedKind { kind: `${string}/${string}`; title: string; settings: Setting[] }
 export type Runtime = "shell" | "claude" | "codex" | "antigravity";
 export type Place = "local" | "docker";
 /** `token`: it can be used. `saved`: names of the stored secrets of a plugin. `tracks`: it has issues. */
 export interface Connection { id: string; kind: Kind; name: string; baseUrl: string; place?: string; email?: string;
-    settings?: Record<string,string | number | boolean>; token: boolean; saved?: string[]; tracks: boolean }
+    settings?: Record<string,string | number | boolean>; token: boolean; saved?: string[]; common?: string[]; tracks: boolean }
 export interface Watch { id: string; connection: string; query: string; everySeconds: number; enabled: boolean; autoStart: boolean; status?: {at: number; count?: number; complete?: boolean; error?: string; nextAt?: number} }
 export interface RepositoryRule { repository: string; mode: "shared" | "fork"; bases: {cycle?: string; branch: string}[] }
 export interface Solution { id: string; name: string; match: string[]; project: string; repositories: RepositoryRule[]; runtime?: Runtime; profile?: string; environment?: Place; prompt?: string }
@@ -22,7 +22,7 @@ export type Decision = {state: "ready"; plan: Plan; prompt?: string; explanation
 export interface Issue { record?: string; key: string; title: string; url: string; status: string; fields: Record<string,string[]>; decision: Decision }
 export interface Found { issues: Issue[]; complete: boolean }
 export interface IssueRecord { id: string; connection: string; key: string; title?: string; origin: "manual" | "auto"; state: "waiting" | "starting" | "started" | "failed" | "dismissed" | "left"; at: number;
-    reason?: "mapping" | "copy" | "trust" | "limit" | "account" | "environment" | "service" | "unconfirmed"; checkouts?: {repository: string; checkout: string; branch?: string; base?: string}[]; bases?: {base: string; choices: string[]}; onlyNew?: boolean; url?: string; text?: string; until?: number; plan?: Plan; session?: string; main?: "running" | "completed" | "ended" }
+    reason?: "mapping" | "copy" | "trust" | "limit" | "account" | "environment" | "service" | "unconfirmed"; checkouts?: {repository: string; checkout: string; branch?: string; base?: string}[]; bases?: {base: string; choices: string[]; repository?: string}; onlyNew?: boolean; url?: string; text?: string; until?: number; plan?: Plan; session?: string; main?: "running" | "completed" | "ended" }
 export interface State { connections: Connection[]; kinds: AddedKind[]; watches: Watch[]; limit: number; mapping: Mapping; revision: number; records: IssueRecord[] }
 export interface Project { id: string; name: string; loose?: true; checkouts?: {id: string; path: string}[] }
 export interface Repositories { fork: boolean; repositories: {id: string; name: string; checkouts: string[]}[] }

@@ -14,18 +14,14 @@ export class ContainerRestartRequiredError extends Error {
     }
 }
 
-/** Containers get the host's Docker socket only if the user asks for it. It gives full control over the host.
- *  Without this setting no new work starts in a container that has it. */
-export const hostSocketAllowed = () => process.env.CCC_DOCKER_SOCKET === "1";
-
-/** Expected refusal: every container of a version before CCC_DOCKER_SOCKET has this access. */
+/** Expected refusal: every container of a version before this was a choice has the access, and one made while it was allowed. */
 export class ContainerSocketAccessError extends Error {
     constructor(
         readonly workspacePath: string,
         readonly runtime: RuntimeName,
         readonly profile?: string,
     ) {
-        super("Existing container has host Docker access. Preserve files and recreate it without the socket, or explicitly set CCC_DOCKER_SOCKET=1 for trusted work.");
+        super("Existing container has host Docker access. Preserve files and recreate it without the socket, or run ccc docker-access on for trusted work.");
         this.name = "ContainerSocketAccessError";
     }
 }
@@ -42,7 +38,7 @@ function socketAccessGuidance(command: string) {
     return "The existing container of this workspace can control Docker on this computer. CCC no longer gives this access by default, "
         + "and left the container unchanged.\n"
         + `Copy what you need from it first: files outside the project and the mounted settings are deleted with it. Then run in ${command}\n`
-        + "Then retry your original command. To keep the access for trusted work, set CCC_DOCKER_SOCKET=1 instead."
+        + "Then retry your original command. To keep the access for trusted work, run ccc docker-access on in this folder instead."
         + " Copy the files first in that case too: CCC recreates a container made with another image or other settings "
         + "without asking, at the latest after it stopped.";
 }
@@ -74,7 +70,7 @@ export function formatContainerLifecycleCommandHint(request: {
 
 /** Errors that CCC raises on purpose. Their message is for the user, and a stack would hide it. They are known by name,
  *  because this command does not load the server that defines them. */
-const expected = ["AgentError", "ContainerEngineUnavailableError", "ProjectError", "ServerError", "TerminalError"];
+const expected = ["AgentError", "ContainerEngineUnavailableError", "FolderAttachError", "ProjectError", "ServerError", "TerminalError"];
 
 /** Keep unexpected failures and explicitly requested debug stacks intact. */
 export function formatContainerStartupError(error: unknown, debug = false, platform = process.platform): unknown {

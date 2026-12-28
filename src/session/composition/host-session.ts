@@ -14,7 +14,6 @@ import { getRuntimeInvocation, runWithNativeRuntimeInvocation } from "../../cont
 import type { NativeRuntimeInvocation } from "../../runtime/ports/container-runtime-invocation.js";
 import type { SessionOwnershipHandle, SessionOwnershipReceipt } from "../ports/session-ownership.js";
 import { createNativeSessionClaimObservationStore } from "../adapters/session-claim-observation.js";
-import type { SessionClaimRecoveryScope } from "../ports/session-claims.js";
 import { currentSessionClaimAuthority } from "../domain/session-claim-observation.js";
 import { CleanupResponsibilityIncomplete, sessionClaimPrefix } from "../domain/session-claims.js";
 import { getProjectId } from "../../utils.js";
@@ -66,16 +65,10 @@ export async function withContainerSetupLockAsync<T>(containerPrefix: string, op
 const sessionClaims = createNativeSessionClaims((prefix, operation) =>
     withContainerLifecycleLock(prefix, operation),
 );
-/** Each invocation owns one acquisition, its receipts and its cancellation handlers.
- * Native project locks and process identity remain shared across invocations. */
-export function createHostSession(events: SessionEvents) {
-    return composeSession(events, false);
-}
+/** The one session of this process, with its acquisition, receipts and cancellation handlers. */
+export const cliSession = composeSession(cliSessionEvents);
 
-// Only the original single-session CLI adapter accepts legacy external lock paths.
-export const cliSession = composeSession(cliSessionEvents, true);
-
-function composeSession(events: SessionEvents, legacyCli: boolean) {
+function composeSession(events: SessionEvents) {
     const directClaims = new Map<string, { prefix: string; receipt: SessionOwnershipReceipt }>();
 
     function capturedRuntime(): NativeRuntimeInvocation {
@@ -202,7 +195,10 @@ function composeSession(events: SessionEvents, legacyCli: boolean) {
         };
         // This closure is confined to acquisition, before startup can be entered.
         // It is never inferred from an absent observation during later recovery.
+        // A failed arming already calls it. The rollback that follows then only has the state left to clear.
+        let reservationRemoved = false;
         const rollbackOwn = (_binding: unknown, receipt: SessionOwnershipReceipt) => {
+            if (reservationRemoved) return;
             if (!nativeSessionOwnershipMatches(receipt)) throw new Error("Unarmed session reservation was replaced before rollback.");
             const current = sessionCleanup.getCurrentSession();
             const store = createNativeSessionClaimObservationStore();
@@ -216,6 +212,7 @@ function composeSession(events: SessionEvents, legacyCli: boolean) {
             }
             if (current.lockFile !== receipt.path) throw new Error("Session reservation changed before rollback.");
             removeCapturedNativeSessionOwnership(receipt);
+            reservationRemoved = true;
             if (observation) {
                 try { store.retire(observation); } catch { /* Main retirement is already complete; never reopen its claim. */ }
             }
@@ -309,7 +306,6 @@ function composeSession(events: SessionEvents, legacyCli: boolean) {
         }
         const runtimeInvocation = getRuntimeInvocation();
         const direct = directClaims.get(lockFile);
-        if (!direct && !legacyCli) throw new Error("Session binding lacks this session's direct-claim receipt.");
         const receipt = direct?.receipt ?? Object.freeze(captureNativeSessionOwnership(lockFile));
         if (direct) assertNativeSessionOwnership(receipt);
         validateNativeSessionOwnership({ lockFile, projectPath, profile, toolName }, receipt, process.pid);
@@ -411,11 +407,10 @@ function composeSession(events: SessionEvents, legacyCli: boolean) {
         return sessionClaims.observeActiveSessionsForContainer(containerPrefix, currentLockFile);
     }
 
-    /** Return raw claims, or reconcile first when an explicit project inspection is supplied. */
+    /** Return raw claims, or first remove those of ended processes when a project is named. */
     function getSessionLockClaimsForContainer(containerPrefix: string, recovery?: {
         projectPath: string;
         profile?: string;
-        inspectContainer: SessionClaimRecoveryScope["inspectContainer"];
     }): string[] {
         if (!recovery) return sessionClaims.getSessionLockClaimsForContainer(containerPrefix);
         if (sessionClaimPrefix(getProjectId(recovery.projectPath), recovery.profile) !== containerPrefix) {
@@ -436,14 +431,6 @@ function composeSession(events: SessionEvents, legacyCli: boolean) {
      */
     function getActiveSessionsForProjectFamily(projectId: string): string[] {
         return sessionClaims.getActiveSessionsForProjectFamily(projectId);
-    }
-
-    /**
-     * @deprecated Use getActiveSessionsForContainer instead.
-     * Kept for backwards compatibility: recognizes old single-dash format.
-     */
-    function getActiveSessionsForProject(projectId: string): string[] {
-        return getActiveSessionsForContainer(projectId);
     }
 
     function hasOtherActiveSessions(
@@ -482,20 +469,27 @@ function composeSession(events: SessionEvents, legacyCli: boolean) {
                     return !!current.projectPath && sessionClaimPrefix(getProjectId(current.projectPath), current.profile) === containerPrefix
                         && nativeSessionOwnershipMatches(capturedOwnership);
                 }
-                return legacyCli;
+                return true;
             },
         );
     }
 
-    /** A shell that was just opened in the page may still get the process that takes this duty over. */
+    /** A shell that was just opened in the page may still get the process that takes this duty over, and another command may be about to name its container. */
     function settleSession(): void {
         for (const end = Date.now() + 8000; ;) {
-            try { return void sessionCleanup.cleanupSession(); }
-            catch (error) {
-                const { lockFile, projectPath, profile } = sessionCleanup.getCurrentSession();
-                if (Date.now() > end || !lockFile || !projectPath || !(error instanceof CleanupResponsibilityIncomplete)
-                    || !getActiveSessionsForContainer(sessionClaimPrefix(getProjectId(projectPath), profile))
-                        .some(name => awaitsCleanupSuccessor(join(locksDir(), name)))) throw error;
+            const { lockFile, projectPath, profile } = sessionCleanup.getCurrentSession();
+            // Asked after the cleanup, which checks what the identity of the folder stands for.
+            const prefix = () => projectPath ? sessionClaimPrefix(getProjectId(projectPath), profile) : undefined;
+            try {
+                sessionCleanup.cleanupSession();
+                const own = prefix();
+                if (own !== undefined) sessionClaims.stopLeftContainer(own);
+                return;
+            } catch (error) {
+                if (Date.now() > end || !lockFile || !(error instanceof CleanupResponsibilityIncomplete)) throw error;
+                const own = prefix();
+                if (own === undefined || !getActiveSessionsForContainer(own).some(name => awaitsCleanupSuccessor(join(locksDir(), name)))
+                        && !sessionClaims.isPeerPublishing(own)) throw error;
                 Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
             }
         }
@@ -563,7 +557,6 @@ function composeSession(events: SessionEvents, legacyCli: boolean) {
         getSessionLockClaimsForContainer,
         getSessionLockClaimsForProjectFamily,
         getActiveSessionsForProjectFamily,
-        getActiveSessionsForProject,
         hasOtherActiveSessions,
         hasOtherSessionClaims,
         recreateContainerWithoutInterruptingSessions,

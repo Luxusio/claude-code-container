@@ -45,7 +45,7 @@ export function createClipboardServerLifecycle<Lock, Child, Guard, Requester>(
                     if (lock) break;
                 }
             }
-            if (!lock) throw new Error(`Clipboard startup is still owned or its owner cannot be verified: ${lockPath}. Retry after the owner finishes; inspect empty or malformed legacy locks before removing them.`);
+            if (!lock) throw new Error(`Clipboard startup is still owned or its owner cannot be verified: ${lockPath}. Try again in a minute.`);
         }
         try {
             return await ports.withGlobalGuard(async guard => {

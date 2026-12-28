@@ -1,6 +1,6 @@
 # Typed Windows guest provisioning
 
-Windows VM creation prepares an owner-private DPAPI credential and a three-file `CCC_UNATTEND` ISO. The answer file keeps the existing `oobeSystem` account and autologon element order. Its label-based first-logon launcher invokes the separate cleanup program; that program removes cached answer files and autologon secrets, then writes the current incarnation's completion marker as its last action.
+Windows VM creation prepares an owner-private DPAPI credential and a three-file `CCC_UNATTEND` ISO. The answer file keeps the existing `oobeSystem` account and autologon element order. Its label-based first-logon launcher invokes the separate cleanup program; that program removes cached answer files and autologon secrets, turns off the expiry of the account's password (CCC keeps using the first one; the readiness probe does the same for older VMs), then writes the current incarnation's completion marker as its last action.
 
 Device Lab verifies the created VM, owner-private paths and absence of an already attached provisioning ISO before preparing the secret-bearing files. A typed Hyper-V operation then rechecks exact VM ID, name and Notes, requires an Off VM and one matching OS disk, attaches the ISO once, configures Gen2 Windows Secure Boot and the OS disk as first boot device or the Gen1 BIOS order, enables disabled integration services, and reads back the postconditions. The password travels in command stdin and is never returned in the public create result.
 

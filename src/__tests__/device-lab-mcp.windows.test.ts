@@ -653,6 +653,8 @@ require('node:module').syncBuiltinESMExports();`);
         const screenshotContent = (screenshot.content as Array<{ type: string; data?: string }>)[0];
         expect(screenshotContent.type).toBe("image");
         expect(Buffer.from(screenshotContent.data || "", "base64").toString("utf8")).toBe("fakepng");
+        expect(readdirSync(started.device.helper.downloadsDir).filter(name => name.endsWith(".png"))).toEqual([]);
+        expect(readdirSync(join(started.device.helper.scratchDir, "outbox"))).toEqual([]);
 
         const mismatchedResponse = await client.callTool({
             name: "exec",
