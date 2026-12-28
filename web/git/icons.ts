@@ -3,7 +3,6 @@ import { addIcons } from "../ui/atoms/icon";
 
 /** Only this screen shows them. */
 addIcons({
-    check:["m5 12.500 4.500 4.500L19 7.500"],
     closed:["m9 6 6 6-6 6"],
     tree:["M4 4v13h6M4 9h6","M13 6h8v5h-8zM13 14h8v5h-8z"],
     computer:["M5 5h14v10H5zM2.500 19h19"],

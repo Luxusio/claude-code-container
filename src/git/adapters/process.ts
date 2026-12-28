@@ -16,16 +16,21 @@ import { endTree } from "../../process-tree.js";
 const inherited = new RegExp("^(GIT_(DIR|WORK_TREE|IMPLICIT_WORK_TREE|COMMON_DIR|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|NAMESPACE|PREFIX"
     + "|CONFIG|CONFIG_PARAMETERS|CONFIG_COUNT|CONFIG_KEY_\\d+|CONFIG_VALUE_\\d+|GRAFT_FILE|SHALLOW_FILE|NO_REPLACE_OBJECTS|REPLACE_REF_BASE|ATTR_SOURCE"
     + "|(LITERAL|GLOB|NOGLOB|ICASE)_PATHSPECS|EXTERNAL_DIFF|TEMPLATE_DIR|REFLOG_ACTION|ASKPASS|TRACE.*)|SSH_ASKPASS)$","i");
+/** `ext::<command>` is a command in the place of an address. This variable goes before every setting, so `neverStarted` alone does not refuse it. */
+export function withoutCommandAddresses(env: NodeJS.ProcessEnv) {
+    if (env.GIT_ALLOW_PROTOCOL) env.GIT_ALLOW_PROTOCOL = env.GIT_ALLOW_PROTOCOL.split(":").filter(name => name !== "ext").join(":");
+    return env;
+}
 function environment(extra: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
     const env = {...process.env};
     for (const name of Object.keys(env)) if (inherited.test(name)) delete env[name];
-    // `ext::<command>` is a command in the place of an address.
-    if (env.GIT_ALLOW_PROTOCOL) env.GIT_ALLOW_PROTOCOL = env.GIT_ALLOW_PROTOCOL.split(":").filter(name => name !== "ext").join(":");
+    withoutCommandAddresses(env);
     // Without a terminal, askpass program or editor nothing can wait for an answer that nobody sees.
     return {...env,GIT_TERMINAL_PROMPT:"0",SSH_ASKPASS_REQUIRE:"never",GIT_EDITOR:"true",GIT_SEQUENCE_EDITOR:"true",GIT_PAGER:"cat",...extra};
 }
-/** Neither a question nor a change needs these, so the program that a repository names there never runs. */
-const never = ["core.fsmonitor=false","protocol.ext.allow=never",...(process.platform === "win32" ? ["core.longpaths=true"] : [])];
+/** Neither a question nor a change needs these, so the program that a repository names there never runs. Also for worktree.ts. */
+export const neverStarted = ["core.fsmonitor=false","protocol.ext.allow=never"];
+const never = [...neverStarted,...(process.platform === "win32" ? ["core.longpaths=true"] : [])];
 const settings = (list: string[]) => list.flatMap(setting => ["-c",setting]);
 
 const plain = ["--no-ext-diff","--no-textconv"], outside = "--ignore-submodules=dirty", unsigned = "--no-show-signature";

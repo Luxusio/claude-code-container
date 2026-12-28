@@ -1,3 +1,4 @@
+import { IOS_APPIUM_SESSION_TIMEOUT_MS } from "@ccc/device-lab/device-lab/domain/ios-session-time.js";
 import { renderStageCleanupFailure } from "../adapters/stage-cleanup-result.mjs";
 import { performIosControl, createIosSimulatorNative } from "../adapters/ios-control-transfer.mjs";
 import { createDirectRecording } from "../adapters/direct-recording.mjs";
@@ -66,8 +67,6 @@ function presentRecordingOutcome(outcome) {
 
 
 const IOS_APPIUM_HTTP_TIMEOUT_MS = 5000;
-/** WebDriverAgent is built and started first. */
-const IOS_APPIUM_SESSION_TIMEOUT_MS = 240000;
 export const IOS_APPIUM_HTTP_MAX_TIMEOUT_MS = 300000;
 export const IOS_APPIUM_RESPONSE_LIMIT_BYTES = 16 * 1024 * 1024;
 const IOS_APPIUM_ERROR_TEXT_LIMIT_BYTES = 32 * 1024;

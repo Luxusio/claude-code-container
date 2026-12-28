@@ -2,7 +2,6 @@ import "./switch.css";
 import type { App } from "../app/contract";
 import { hasAutomation } from "../app/offered";
 import { createReading } from "../app/reading";
-import { addIcons } from "../ui/atoms/icon";
 import { button, iconButton, setButton } from "../ui/atoms/button";
 import { h } from "../ui/element";
 import { menu, type MenuItem } from "../ui/molecules/menu";
@@ -10,7 +9,6 @@ import { homes as shared, type Home } from "./homes";
 import { elsewhere } from "./order";
 import { readJobs } from "./work";
 
-addIcons({check:["m5 12 5 5 9-11"],none:[]});
 interface Count { needs: number; doing: number }
 
 /** The name of the home in the header. It leads to the others and says what waits there. */

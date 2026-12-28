@@ -137,6 +137,23 @@ try {
     await more.click(); await page.getByRole("menu").waitFor(); await more.click(); await page.getByRole("menu").waitFor({state:"hidden"});
     pass("a menu works with arrows, explains a blocked entry and closes with its button");
 
+    const pick = part("picker").getByRole("button",{name:/^AI: /}), entry = () => page.waitForFunction(() => document.activeElement?.closest("[role=menu]"));
+    await pick.focus(); await page.keyboard.press("ArrowDown"); await entry();
+    assert.equal(await page.getByRole("menuitemradio",{checked:true}).textContent(),"Claude");
+    assert.equal(await focused(),"Claude","it begins at the present choice");
+    await shot(page,"picker-open");
+    await page.keyboard.press("c"); assert.equal(await focused(),"Codex","a letter leads to the next name with it");
+    // After a pause a letter begins another name.
+    await page.waitForTimeout(800); await page.keyboard.press("a"); await page.keyboard.press("Enter");
+    assert.match(await focused(),/Antigravity.*설치되어 있지 않습니다/,"a blocked one says why and is not taken");
+    await page.keyboard.press("Home"); await page.keyboard.press("ArrowDown"); await page.keyboard.press("Enter");
+    await page.getByRole("menu").waitFor({state:"hidden"});
+    assert.equal(await page.evaluate(() => document.activeElement.ariaLabel),"AI: Codex");
+    await pick.click(); await page.getByRole("menuitemradio",{name:"Claude"}).click();
+    assert.equal(await pick.getAttribute("aria-label"),"AI: Claude");
+    assert.equal(await pick.evaluate(e => getComputedStyle(e).outlineStyle),"none","the mouse leaves no outline");
+    pass("a picker begins at its choice, finds names by their letters and has an outline only for the keyboard");
+
     await part("tabs").getByRole("tab",{name:"변경"}).focus(); await page.keyboard.press("ArrowRight");
     assert.equal(await part("tabs").getByRole("tabpanel").textContent(),"history");
     await page.keyboard.press("End"); assert.equal(await part("tabs").getByRole("tab",{selected:true}).textContent(),"브랜치");

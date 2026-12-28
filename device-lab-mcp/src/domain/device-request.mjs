@@ -1,3 +1,4 @@
+import { iosSessionPreparationMs } from "@ccc/device-lab/device-lab/domain/ios-session-time.js";
 import { isSnapshotTool, snapshotInvocationLimits } from "@ccc/device-lab/device-lab/domain/lifecycle/hyper-v-snapshots.js";
 
 /** @typedef {{[key: string]: unknown, backend?: string, deviceId?: string, name?: string, provider?: string, button?: string, key?: string, packageName?: string, bundleId?: string, component?: string, orientation?: string, text?: string, path?: string, url?: string, launchHost?: string, automationName?: string, incarnationId?: string, command?: string, argv?: string[], action?: string, tool?: string, method?: string, x?: number, y?: number, x1?: number, y1?: number, x2?: number, y2?: number, keyCode?: number, latitude?: number, longitude?: number, altitude?: number, durationMs?: number, timeoutMs?: number, rpcTimeoutMs?: number, helperTimeoutMs?: number, bootTimeoutMs?: number, intervalMs?: number, port?: number, brokerPort?: number, devicePort?: number, appiumPort?: number, serverPort?: number, launchTimeoutMs?: number, limit?: number, broker?: boolean, viaBroker?: boolean, implicitBroker?: boolean, autolaunch?: boolean, physical?: boolean, createAvd?: boolean, deleteAvd?: boolean, deleteSimulator?: boolean, waitForBoot?: boolean, dryRun?: boolean, force?: boolean, enabled?: boolean, preserveNetwork?: boolean, detail?: boolean, confirmDestructive?: boolean, hostCandidates?: string[], region?: unknown}} DeviceArguments */
@@ -240,13 +241,14 @@ export function brokerDeviceToolExecutionTimeout(name, args) {
     if (Number.isFinite(args?.rpcTimeoutMs)) {
         return { rpcTimeoutMs: boundedTimeoutMs(args.rpcTimeoutMs, MAX_DEVICE_TOOL_RPC_TIMEOUT_MS, DEFAULT_BROKER_DEVICE_TOOL_TIMEOUT_MS) };
     }
+    const preparationMs = iosSessionPreparationMs(name, args?.backend);
     if (BROKER_BOUNDED_WAIT_TOOLS.has(name) && Number.isFinite(args?.timeoutMs)) {
         const operationTimeoutMs = boundedTimeoutMs(args.timeoutMs, MAX_DEVICE_OPERATION_TIMEOUT_MS, DEFAULT_BROKER_DEVICE_TOOL_TIMEOUT_MS);
         return {
             rpcTimeoutMs: Math.max(
                 DEFAULT_BROKER_DEVICE_TOOL_TIMEOUT_MS + BROKER_DEVICE_TOOL_RPC_BUFFER_MS,
                 operationTimeoutMs + BROKER_DEVICE_TOOL_RPC_BUFFER_MS,
-            ),
+            ) + preparationMs,
         };
     }
     if (Number.isFinite(args?.timeoutMs)) {
@@ -258,7 +260,7 @@ export function brokerDeviceToolExecutionTimeout(name, args) {
             rpcTimeoutMs: Math.max(
                 DEFAULT_BROKER_DEVICE_TOOL_TIMEOUT_MS,
                 boundedTimeoutMs(requestedHelperTimeoutMs, MAX_DEVICE_HELPER_TIMEOUT_MS, DEFAULT_BROKER_DEVICE_TOOL_TIMEOUT_MS) + BROKER_DEVICE_TOOL_RPC_BUFFER_MS,
-            ),
+            ) + preparationMs,
         };
     }
     if (isSnapshotTool(name)
@@ -267,7 +269,7 @@ export function brokerDeviceToolExecutionTimeout(name, args) {
         return { rpcTimeoutMs: snapshotInvocationLimits(name).rpcTimeoutMilliseconds };
     }
     if (BROKER_FAST_DEVICE_TOOLS.has(name)) return {};
-    const rpcTimeoutMs = DEFAULT_BROKER_DEVICE_TOOL_TIMEOUT_MS + BROKER_DEVICE_TOOL_RPC_BUFFER_MS;
+    const rpcTimeoutMs = DEFAULT_BROKER_DEVICE_TOOL_TIMEOUT_MS + BROKER_DEVICE_TOOL_RPC_BUFFER_MS + preparationMs;
     return { rpcTimeoutMs };
 }
 

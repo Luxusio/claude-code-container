@@ -11,7 +11,7 @@ import { taskActions } from "./actions";
 import { drawPieces } from "./pieces";
 import { entryText, states, whyText, type TaskRow } from "./words";
 
-addIcons({check:["m5 12 5 5 9-11"],back:["m15 5-7 7 7 7"]});
+addIcons({back:["m15 5-7 7 7 7"]});
 interface Opened extends TaskRow { log: Entry[]; pieces: Piece[] }
 type Listed = Omit<ShownSession,"refs"> & {id: string; refs: {runtime: string; cwdRef?: string}};
 interface Origin { link?: {key: string; url: string}; auto?: boolean; rule?: string }

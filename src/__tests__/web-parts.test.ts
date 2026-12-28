@@ -13,7 +13,7 @@ const all: Files = new Map(readdirSync(web,
 const areaOf = (file: string) => file.split("/")[0];
 
 /** Names that belong to web/ui, also under the names the panels gave them. */
-const partNames = new Set(("button iconButton icon input select toggle switchButton badge dot field notice toast dialog modal confirm form menu tabs "
+const partNames = new Set(("button iconButton icon input select picker toggle switchButton badge dot field notice toast dialog modal confirm form menu tabs "
     + "row effects empty loading spinner section details table h el element").split(" "));
 const color = /#[0-9a-f]{3,8}\b|\b(?:rgb|hsl|oklch|lab)a?\(/i;
 

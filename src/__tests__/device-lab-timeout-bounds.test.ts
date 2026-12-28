@@ -33,6 +33,7 @@ import {
     DEVICE_BROKER_HYPER_V_MAX_BOOT_TIMEOUT_MS,
     deviceBrokerBackendToolTimeoutMs,
 } from "@ccc/device-lab/device-lab-broker.js";
+import { IOS_APPIUM_SESSION_TIMEOUT_MS } from "@ccc/device-lab/device-lab/domain/ios-session-time.js";
 
 function toolProperty(toolName: string, property: string): Record<string, unknown> {
     const tool = TOOLS.find((candidate) => candidate.name === toolName);
@@ -122,7 +123,7 @@ describe("device-lab public timeout bounds", () => {
         expect(brokerDeviceToolExecutionTimeout("device_exec", { helperTimeoutMs: Number.MAX_SAFE_INTEGER })).toEqual({
             rpcTimeoutMs: MAX_DEVICE_HELPER_TIMEOUT_MS + 30000,
         });
-        expect(brokerDeviceToolExecutionTimeout("mobile_wait_for_text", { timeoutMs: Number.MAX_SAFE_INTEGER })).toEqual({
+        expect(brokerDeviceToolExecutionTimeout("mobile_wait_for_text", { backend: "android-emulator", timeoutMs: Number.MAX_SAFE_INTEGER })).toEqual({
             rpcTimeoutMs: MAX_DEVICE_OPERATION_TIMEOUT_MS + 30000,
         });
         expect(brokerDeviceToolExecutionTimeout("device_exec", { rpcTimeoutMs: Number.MAX_SAFE_INTEGER })).toEqual({
@@ -321,6 +322,29 @@ describe("device-lab public timeout bounds", () => {
         );
         expect(DEVICE_BROKER_HYPER_V_CREATE_POST_ACQUIRE_BUDGET_MS).toBeGreaterThan(60 * 60 * 1000);
         expect(DEVICE_BROKER_HYPER_V_CLEANUP_RESERVE_MS).toBeGreaterThanOrEqual(5 * 60 * 1000);
+    });
+
+    describe("the first session on an iOS device", () => {
+        const tools = ["mobile_tap", "mobile_dump_ui", "mobile_screenshot", "device_screenshot", "mobile_wait_for_text"];
+
+        it.each(["ios-simulator", "ios-device"].flatMap(backend => tools.map(tool => ({ backend, tool }))))("is waited for by $tool on $backend, by the child and by its caller", ({ backend, tool }) => {
+            // The caller's own limit for another tool stays the caller's.
+            for (const params of tool === "mobile_wait_for_text" ? [{}, { timeoutMs: 90000 }] : [{}]) {
+                const child = deviceBrokerBackendToolTimeoutMs(tool, params, undefined, backend);
+                expect(child).toBeGreaterThanOrEqual(IOS_APPIUM_SESSION_TIMEOUT_MS + deviceBrokerBackendToolTimeoutMs(tool, params));
+                for (const named of [{ backend }, {}]) {
+                    expect(brokerDeviceToolExecutionTimeout(tool, { deviceId: "phone", ...named, ...params }).rpcTimeoutMs).toBeGreaterThan(child);
+                }
+            }
+        });
+
+        it("costs the other devices, and what opens no session, nothing", () => {
+            for (const backend of ["android-emulator", "android-device", "windows-vm", "linux-vm"]) {
+                expect(deviceBrokerBackendToolTimeoutMs("mobile_tap", {}, undefined, backend)).toBe(30000);
+                expect(brokerDeviceToolExecutionTimeout("mobile_tap", { backend })).toEqual({ rpcTimeoutMs: 60000 });
+            }
+            expect(deviceBrokerBackendToolTimeoutMs("device_exec", {}, undefined, "ios-simulator")).toBe(30000);
+        });
     });
 
     it("caps direct Windows helper polling independently of routing", () => {

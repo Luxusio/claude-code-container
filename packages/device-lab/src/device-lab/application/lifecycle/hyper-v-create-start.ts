@@ -6,7 +6,13 @@ import type { SnapshotJournal } from '../../domain/lifecycle/hyper-v-snapshots.j
 import { hyperVSelectedDevice } from '../../domain/lifecycle/hyper-v-stop-delete.js';
 import { hyperVCreateRecord, hyperVQuotaResource, hyperVQuotaProjection, type HyperVQuotaUsage, type HyperVLifecycleOutcome } from '../../domain/lifecycle/hyper-v-create-start.js';
 import { windowsProbeFingerprint, windowsReadinessReason, type WindowsReadinessRequest, type WindowsReadinessIdentity, type WindowsReadinessOutcome } from '../../domain/lifecycle/hyper-v-create-start.js';
+import { HYPER_V_DEFAULT_SWITCH_ID, HYPER_V_DEFAULT_SWITCH_NAME } from '../../domain/lifecycle/hyper-v-default-switch.js';
 import type { WindowsReadinessPorts } from '../../ports/lifecycle/hyper-v-create-start.js';
+/** What this computer calls the switch that Hyper-V makes by itself. Without one, the check before the creation says so. */
+async function defaultSwitchName(ports: Pick<VmCreationPorts, "getVMSwitches">): Promise<string> {
+    const found = await ports.getVMSwitches({ kind: "id", id: HYPER_V_DEFAULT_SWITCH_ID });
+    return found.find((candidate) => candidate.id.toLowerCase() === HYPER_V_DEFAULT_SWITCH_ID)?.name ?? HYPER_V_DEFAULT_SWITCH_NAME;
+}
 class ReadinessRetry extends Error {
     constructor(readonly reason: string) { super(reason); }
 }
@@ -419,7 +425,7 @@ export function createHyperVCreateStartApplication<Session,Connection,Receipt,Pr
             else if (parsed.backend === 'linux-vm') {
                 if (!macAddress)
                     throw new Error('hyper-v-bootstrap-mac-address-missing');
-                network = { kind: 'managed-and-bootstrap', switchName, adapterName: 'CCC Device Network', macAddress, bootstrapSwitchName: 'Default Switch', bootstrapAdapterName: 'CCC Bootstrap DHCP', bootstrapMacAddress: `06${macAddress.slice(2)}` };
+                network = { kind: 'managed-and-bootstrap', switchName, adapterName: 'CCC Device Network', macAddress, bootstrapSwitchName: await defaultSwitchName(ports.creationEffects(session)), bootstrapAdapterName: 'CCC Bootstrap DHCP', bootstrapMacAddress: `06${macAddress.slice(2)}` };
             }
             else
                 network = { kind: 'managed', switchName, adapterName: 'CCC Device Network', macAddress };
@@ -1125,8 +1131,9 @@ export function createHyperVCreateStartApplication<Session,Connection,Receipt,Pr
                 mediaPath: seedDiskPath,
                 managedMacAddress: String(parsed.create?.macAddress || "")
             };
+            let bootstrapSwitchName: string;
             try {
-                await ports.inspectSeed(createConnection, seedTarget, seedDeadlineAt);
+                bootstrapSwitchName = await ports.inspectSeed(createConnection, seedTarget, seedDeadlineAt);
             }
             catch (cause) {
                 const rollback = await rollbackProvisioning();
@@ -1205,7 +1212,7 @@ export function createHyperVCreateStartApplication<Session,Connection,Receipt,Pr
                 return { kind:'operation-failed',reason:'provider-failed',journalDisposition:'retain',recoveryDisposition:'already-handled',error: "hyper-v-linux-seed-invalid-result", ownerId, deviceId: parsed.deviceId, rollback};
             }
             try {
-                await ports.attachSeed(createConnection, seedTarget, seedDeadlineAt);
+                await ports.attachSeed(createConnection, { ...seedTarget, bootstrapSwitchName }, seedDeadlineAt);
             }
             catch (cause) {
                 const rollback = await rollbackProvisioning();

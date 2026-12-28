@@ -1,6 +1,7 @@
 // src/worktree.ts - Git worktree workspace management for ccc
 
 import { commandsIn, notAllowed, refusedFilters, settingsFrom, viewOf, type Setting } from "./git/adapters/settings.js";
+import { neverStarted, withoutCommandAddresses } from "./git/adapters/process.js";
 import { metadataMounts, type LinkedCheckout } from "./workspace/domain/metadata-mounts.js";
 import { spawnSync as startProgram } from "child_process";
 import { createBrokenWorkspaceRepair } from "./workspace/application/repair-broken.js";
@@ -63,7 +64,7 @@ import {
 } from "./workspace/domain/workspace-naming.js";
 
 /** Neither these programs nor the hooks of a repository ever start from here. */
-const NEVER_STARTED = ["-c", "core.fsmonitor=false", "-c", `core.hooksPath=${devNull}`];
+const NEVER_STARTED = [...neverStarted, `core.hooksPath=${devNull}`].flatMap(setting => ["-c", setting]);
 /** Git commands that, without hooks and without a connection, start no program that settings can name. */
 const PROGRAM_FREE_COMMANDS = new Set([
     "branch", "config", "init", "ls-files", "read-tree", "remote", "rev-parse", "show-ref", "symbolic-ref", "update-ref",
@@ -129,7 +130,7 @@ const spawnSync = ((command: string, args: string[], options: GitOptions = {}) =
     if (command !== "git") return startProgram(command, args, options);
     // The lists of a large repository outgrow the usual 1 MB, and a cut list would look like a failed command.
     options = { maxBuffer: Number.POSITIVE_INFINITY, ...options } as GitOptions;
-    const env = options.env ?? process.env;
+    const env = withoutCommandAddresses({ ...(options.env ?? process.env) });
     const start = (environment: NodeJS.ProcessEnv) =>
         startProgram("git", [...NEVER_STARTED, ...args], { ...options, env: withLongPaths(environment) });
     if (PROGRAM_FREE_COMMANDS.has(args[0]) || PROGRAM_FREE_COMMANDS.has(`${args[0]} ${args[1]}`)) {
@@ -183,6 +184,19 @@ function copyDirRecursive(src: string, dest: string, depth: number = 0): void {
         }
     } else {
         copyFileSync(src, dest);
+    }
+}
+
+/** Leaves no part of a folder behind when something in it cannot be copied, as nobody could tell later who made that part. */
+function copyEntry(src: string, dest: string): void {
+    if (!lstatSync(src).isDirectory()) return copyDirRecursive(src, dest);
+    mkdirSync(dest);
+    const identity = capturePathIdentity(dest);
+    try {
+        copyDirRecursive(src, dest);
+    } catch (error) {
+        try { removePathByQuarantine(dest, identity); } catch { /* The caller sees that it is still there. */ }
+        throw error;
     }
 }
 
@@ -2148,6 +2162,19 @@ function assertWorkspaceOwnership(
     const sourceRepositories = scanDirectory(resolvedSource, { strict: true }).filter((entry) => entry.isGitRepo);
     if (sourceRepositories.length === 0) {
         throw new Error(`Unable to verify workspace ownership: no source repositories found.`);
+    }
+    // ccc puts no repository of its own around the worktrees, so this one belongs to somebody else.
+    if (options.allowMissingRepositories && pathExistsStrict(join(workspacePath, ".git"))) {
+        throw new Error(`${terminalSafe(workspacePath)} is a Git repository of its own and not a workspace of ${terminalSafe(resolvedSource)}.`
+            + " ccc does not delete it, also not with -f.");
+    }
+    // A name like that of a workspace proves nothing: somebody else may have made the folder.
+    if (options.allowMissingRepositories && !sourceRepositories.some((source) => {
+        const destination = join(workspacePath, source.name);
+        return pathExistsStrict(destination) || registryContainsWorktree(source.path, destination);
+    })) {
+        throw new Error(`${terminalSafe(workspacePath)} contains no worktree of ${terminalSafe(resolvedSource)}, so ccc cannot tell whether it made this folder.`
+            + " It does not delete it, also not with -f. If you do not need the folder any more, delete it yourself.");
     }
     for (const source of sourceRepositories) {
         const destination = join(workspacePath, source.name);
@@ -5955,7 +5982,7 @@ const createMultiRepoWorkspace = createMultiWorkspaceCreation({
     assertWorkspaceIdentity: (request, identity) => assertDirectoryIdentity(request.destinationPath, identity),
     workspaceEntryCount: (request) => readdirSync(request.destinationPath).length,
     quarantineWorkspace: (request, identity) => removeDirectoryByQuarantine(request.destinationPath, identity),
-    copyEntry: copyDirRecursive,
+    copyEntry,
     captureCopiedIdentity: capturePathIdentity,
     quarantineCopiedEntry: (request, destination, identity) => removePathByQuarantine(
         destination,

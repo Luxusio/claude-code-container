@@ -10,6 +10,7 @@ import {
     createDeviceLabHyperVWindowsExecutor,
     type DeviceLabHyperVWindowsClientOptions,
 } from "./lifecycle-adapter.js";
+import { isOnHyperVDefaultSwitch } from "../../domain/lifecycle/hyper-v-default-switch.js";
 
 export type DeviceLabHyperVLinuxSeedTarget = DeviceLabHyperVWindowsClientOptions & {
     readonly vmId: string;
@@ -39,9 +40,10 @@ export function linuxSeedFailureCode(cause: unknown, fallback: string): string {
     return fallback;
 }
 
+/** Resolves with the name of the switch of the bootstrap adapter, which Windows translates. */
 export async function inspectDeviceLabHyperVLinuxSeedTarget(
     options: DeviceLabHyperVLinuxSeedTarget,
-): Promise<void> {
+): Promise<string> {
     const expectedMac = linuxSeedBootstrapMacAddress(options.managedMacAddress).toLowerCase();
     const selector = { kind: "id" as const, id: options.vmId };
     const client = createDeviceLabHyperVWindowsClient(options);
@@ -56,7 +58,7 @@ export async function inspectDeviceLabHyperVLinuxSeedTarget(
     }
     const adapters = await network.getVMNetworkAdapters({ selector });
     const bootstrap = adapters.filter((adapter) => adapter.name === "CCC Bootstrap DHCP");
-    if (bootstrap.length !== 1 || bootstrap[0].switchName !== "Default Switch") {
+    if (bootstrap.length !== 1 || bootstrap[0].switchName === null || !isOnHyperVDefaultSwitch(bootstrap[0])) {
         fail("hyper-v-linux-bootstrap-adapter-invalid");
     }
     if (bootstrap[0].vmId !== options.vmId.toLowerCase()
@@ -69,7 +71,7 @@ export async function inspectDeviceLabHyperVLinuxSeedTarget(
     if (matches.length !== 1 || matches[0].vmId !== options.vmId.toLowerCase()
         || matches[0].vmName !== options.vmName
         || matches[0].name !== "CCC Bootstrap DHCP"
-        || matches[0].switchName !== "Default Switch") {
+        || !isOnHyperVDefaultSwitch(matches[0])) {
         fail("hyper-v-linux-bootstrap-mac-identity-mismatch");
     }
     const media = await client.getVMDvdDrives(selector);
@@ -77,10 +79,11 @@ export async function inspectDeviceLabHyperVLinuxSeedTarget(
         && win32.normalize(drive.path).toLowerCase() === win32.normalize(options.mediaPath).toLowerCase())) {
         fail("hyper-v-linux-seed-media-already-attached");
     }
+    return bootstrap[0].switchName;
 }
 
 export async function attachDeviceLabHyperVLinuxSeedMedia(
-    options: DeviceLabHyperVLinuxSeedTarget,
+    options: DeviceLabHyperVLinuxSeedTarget & { readonly bootstrapSwitchName: string },
 ): Promise<void> {
     const client = createDeviceLabHyperVWindowsClient(options);
     await client.configureVMGuestBoot({
@@ -91,7 +94,7 @@ export async function attachDeviceLabHyperVLinuxSeedMedia(
         mediaPath: options.mediaPath,
         guestKind: "linux",
         expectedBootstrapAdapterName: "CCC Bootstrap DHCP",
-        expectedBootstrapSwitchName: "Default Switch",
+        expectedBootstrapSwitchName: options.bootstrapSwitchName,
         expectedBootstrapMacAddress: linuxSeedBootstrapMacAddress(options.managedMacAddress),
         bootSettings: options.generation === 2
             ? { generation: 2, secureBoot: { enabled: false } }

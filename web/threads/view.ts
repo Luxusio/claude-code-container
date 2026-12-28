@@ -16,7 +16,7 @@ import { complete, sessionMenu } from "../sessions/menu";
 import { askCard } from "../talk/ask";
 import { choose } from "../talk/choice";
 import { createTalk, type Opening } from "../talk/view";
-import { button, empty, h, iconButton, menu, select, time, type MenuItem } from "../ui";
+import { button, empty, h, iconButton, menu, picker, select, time, type MenuItem } from "../ui";
 import { contextMenu } from "../ui/context";
 import { toggle } from "../ui/atoms/toggle";
 import { toolIcon } from "../ui/atoms/icon";
@@ -59,7 +59,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     const askedNote = h("p",{class:"ui-quiet thread-other",hidden:true},"Antigravity는 여기서 한 번에 한 가지만 답하고, 허락이 필요한 일은 하지 않습니다. 그런 일은 터미널에서 이어가세요.");
     const beside = createTalk(app,{below:askedNote,terminal:() => inTerminal(current()?.session),changed() { /* as above */ }});
     const names: Record<Tool,string> = {claude:"Claude",codex:"Codex"};
-    const tool = select((["claude","codex"] as const).map(t => ({value:t,label:names[t]})),{label:"메인 대화의 AI",onchange(value) { place().tool = value as Tool; draw(); }});
+    const tool = picker((["claude","codex"] as const).map(t => ({value:t,label:names[t],logo:t})),{label:"메인 대화의 AI",onchange(value) { place().tool = value as Tool; draw(); }});
     const toSide = button("스레드",() => { place().side = true; draw(); },{kind:"quiet",data:{action:"threads"}});
     const failedPlace = h("div",{hidden:true});
     const main = h("section",{class:"thread-main",ariaLabel:"메인 대화"},h("div",{class:"thread-narrow"},toSide),talk.root);
@@ -224,7 +224,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         const other = read?.main && read.main.tool !== now;
         warning.hidden = !other;
         if (other) warning.textContent = "보내면 " + names[now] + "로 새 메인 대화가 시작됩니다. 지금 대화는 스레드로 남습니다.";
-        talk.show(sessionOf(read?.main?.session),true,focus,{key,project:of.id,placeholder:of.name + "에 말하기",tools:tool,
+        talk.show(sessionOf(read?.main?.session),true,focus,{key,project:of.id,placeholder:of.name + "에 말하기",tools:tool.root,
             empty:"할 일을 말하면 알맞은 스레드에 맡기고, 끝나면 여기서 알려 드립니다." + (read?.threads.length ? "\n전에 나눈 대화도 오른쪽에서 그대로 이어갈 수 있습니다." : ""),
             ...(read && !read.main ? {entries:[]} : {}),say:(id,text) => say(of.id,{tool:now},id,text)});
     }
