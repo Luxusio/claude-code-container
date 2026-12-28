@@ -223,6 +223,11 @@ it("keeps a thread in the list while the terminal of its new session is not ther
     expect((await start().read(project)).threads.map(found => [found.id,found.session])).toEqual([["old","again"]]);
 });
 
+it("does not list a conversation that has only just begun and is not known to be that of its session", async () => {
+    session("new",{createdAt:now}); past = [talk("begun",{at:now,title:undefined}),talk("nameless",{title:undefined})];
+    expect((await start().read(project)).threads.map(found => found.id).sort()).toEqual(["nameless","new"]);
+});
+
 it("shows the conversations of a folder at once when it has just become a project", async () => {
     const at = (id: string, path: string) => ({id,name:id,archived:false,checkouts:[{id:"c-" + id,path,state:"ready"}]}), all = [at("a","/w/a")];
     const folders = [{path:"/w/a",talks:[talk("one")]},{path:"/w/b",talks:[talk("two")]}];

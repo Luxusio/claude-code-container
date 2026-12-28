@@ -264,10 +264,12 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         // Until a closed session ends, only the user can take that back. What was typed stays for then.
         const takes = runs && session?.closed === undefined, canSay = opening ? !opening.cannot && session?.closed === undefined : now.listens && takes;
         takesWords = canSay;
-        for (const own of pending(mine.own.values(),now)) put("own:" + own.id,own.state + canSay + (own.failed ?? ""),() => {
+        // The first words go with the start of the program. Before it takes them it may ask something, like whether the user trusts the folder.
+        const waits = session?.activity?.state === "waiting", begins = runs && !now.asks?.length && (waits || session?.activity === undefined && Date.now() - (session?.createdAt ?? 0) < 300_000);
+        for (const own of pending(mine.own.values(),now)) put("own:" + own.id,own.state + canSay + begins + waits + (own.failed ?? ""),() => {
             const drop = button("지우기",() => { mine.own.delete(own.id); void act("보낸 말 지우기","talkUnsay",{requestId:own.id}); draw(); },{kind:"quiet"});
             const again = canSay && button(own.state === "kept" ? "보내기" : "다시 보내기",() => { mine.own.delete(own.id); void act("보낸 말 지우기","talkUnsay",{requestId:own.id}).then(() => say(own.state === "failed" ? own.id : crypto.randomUUID(),own.text)); },{kind:"quiet"});
-            const note = own.state === "failed" ? [own.failed!,again,drop] : own.state === "unsure" ? ["전달됐는지 확인하지 못했습니다.",again,drop]
+            const note = own.state === "failed" ? [own.failed!,again,drop] : (own.state === "unsure" || own.state === "sending") && begins ? [waits ? "터미널에서 먼저 답하면 전달됩니다." : "시작하면 전달합니다."] : own.state === "unsure" ? ["전달됐는지 확인하지 못했습니다.",again,drop]
                 : own.state === "kept" ? ["앞의 일이 끊겨 보내지 않았습니다.",again,drop]
                 : own.state === "waiting" && now.busy ? ["지금 하는 일이 끝나면 전달합니다",drop] : own.state === "sending" ? ["보내는 중"] : [];
             return h("div",{class:"talk-own"},...words(own.text),note.length > 0 && h("div",{class:"talk-note"},h("span",{class:"ui-quiet"},note[0]),...note.slice(1)));
@@ -279,9 +281,8 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         for (const element of [...log.children]) if (!wanted.includes(element as HTMLElement)) element.remove();
         for (const [i,element] of wanted.entries()) if (log.children[i] !== element) keepPut(log,element,log.children[i] ?? null);
         toLast();
-        const waits = session?.activity?.state === "waiting";
         const doing = now.entries?.at(-1);
-        setText(status,!runs ? !session || opening ? "" : sessionState(session).label : waits ? "승인이나 답변을 기다립니다" : (now.listens ? now.busy : session!.activity?.state === "working")
+        setText(status,!runs ? !session || opening ? "" : sessionState(session).label : waits ? now.entries?.length || now.asks?.length ? "승인이나 답변을 기다립니다" : "시작하기 전에 답할 것이 있습니다" : (now.listens ? now.busy : session!.activity?.state === "working")
             ? doing?.kind === "step" && doing.state === "running" ? [verbOf(doing.tool),doing.about].filter(Boolean).join(" · ") : "생각하는 중" : "");
         look.hidden = !waits || !runs || !!now.asks?.length;
         stop.hidden = !now.busy || waits || !runs;
