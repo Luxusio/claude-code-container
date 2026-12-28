@@ -102,7 +102,7 @@ export interface Places {
     digest(text: string): string;
 }
 /** A session of CCC, in the words of the page. */
-export interface SessionView { id: string; title: string; projectName: string }
+export interface SessionView { id: string; title: string; projectName: string; /** The user has closed it, and its program ends by itself in a moment. */ closing?: boolean }
 export interface Store { read(): Records; update<T>(change: (records: Records) => T): T }
 export interface ProjectView { id: string; name: string; archived: boolean; checkouts: {id: string; path: string; state: CheckoutState}[] }
 /** `path` is where the folder really is, `recorded` where the project has it, `earlier` where the project had it before. */

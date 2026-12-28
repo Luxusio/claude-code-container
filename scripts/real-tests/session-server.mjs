@@ -9,6 +9,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
+import { trialHome } from "./trial-home.cjs";
 
 const dist = join(process.cwd(),"dist");
 const alive = pid => { try { process.kill(pid,0); return true; } catch { return false; } };
@@ -26,7 +27,7 @@ async function sandbox(name, run) {
     const bin = join(home,"bin");
     mkdirSync(bin);
     // System programs only: a test must never reach a provider CLI installed on this computer.
-    const env = {HOME:home,CCC_PROGRAM_FOLDERS:"given",PATH:bin + ":/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",CCC_AUTOMATION:process.env.CCC_AUTOMATION ?? "1",CCC_DEVICE_BROKER_AUTO_START:"0"};
+    const env = {...trialHome(home),CCC_PROGRAM_FOLDERS:"given",PATH:bin + ":/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",CCC_AUTOMATION:process.env.CCC_AUTOMATION ?? "1",CCC_DEVICE_BROKER_AUTO_START:"0"};
     const folder = path => { mkdirSync(join(home,path),{recursive:true}); return join(home,path); };
     /** Resolves with the printed address, and whether the process stays as the server. */
     async function serve(cwd,extra = {}) {
@@ -333,7 +334,7 @@ const folders = () => sandbox("folders: links, moves, replacement, escape and ol
 
 /** A labelled container made only for this run. Never an existing one. */
 const docker = () => sandbox("shell in a prepared container",async ({home,env,folder,serve}) => {
-    process.env.HOME = home;
+    Object.assign(process.env,trialHome(home));
     const load = name => import(pathToFileURL(join(dist,name)).href);
     const {getContainerName} = await load("docker.js"), {getProjectId} = await load("utils.js");
     const mounts = await load("container/adapters/container-mount-observations.js");

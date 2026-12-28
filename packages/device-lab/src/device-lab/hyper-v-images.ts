@@ -1,5 +1,5 @@
-import { homedir } from "os";
 import { join, resolve } from "path";
+import { cccHome } from "../../providers/state/ccc-home.mjs";
 import { readDeviceLabStateFile } from "../device-lab-state-file.js";
 import { writeJsonFileAtomically } from "../device-lab-shared-state.js";
 import {
@@ -52,7 +52,7 @@ export const HYPER_V_IMAGE_CATALOG = {
 } as const;
 
 export function hyperVSetupRoot(): string {
-    return join(homedir(), ".ccc/device-broker-private/setup");
+    return join(cccHome(), "device-broker-private/setup");
 }
 
 export function hyperVWindowsEvaluationReceiptPath(setupRoot = hyperVSetupRoot()): string {

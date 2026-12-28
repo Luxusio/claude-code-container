@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { trialHome } from "../../scripts/real-tests/trial-home.cjs";
 
 const repository = fileURLToPath(new URL("../../", import.meta.url));
 
@@ -123,7 +124,7 @@ describe.skipIf(process.platform === "win32")("retained bind users through owned
             writeFileSync(join(fixture, "trace.jsonl"), "", { mode: 0o600 });
             const observed = spawnSync(process.execPath, ["--input-type=module", "-e", consumer], {
                 cwd: repository, encoding: "utf8", timeout: 120000, killSignal: "SIGKILL", maxBuffer: 1024 * 1024,
-                env: { ...process.env, HOME: join(fixture, "host-home"), USERPROFILE: join(fixture, "host-home"),
+                env: { ...process.env, ...trialHome(join(fixture, "host-home")),
                     TMPDIR: join(fixture, "tmp"), TMP: join(fixture, "tmp"), TEMP: join(fixture, "tmp"),
                     CCC_BIND_USERS_FIXTURE: fixture, CCC_BIND_USERS_SCENARIO: scenario,
                     CCC_HOME: undefined, CCC_PROFILE: undefined, CCC_RUNTIME: undefined },

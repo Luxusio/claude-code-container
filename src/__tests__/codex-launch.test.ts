@@ -8,6 +8,7 @@ import { createContainerExec } from "../container/application/container-exec.js"
 import { createDefaultToolCatalog } from "../tooling/domain/tool-registry.js";
 import type { ContainerExecPorts } from "../container/ports/container-exec.js";
 import type { RuntimeBindGuard } from "../runtime/ports/runtime-bind-authority.js";
+import { trialHome } from "../../scripts/real-tests/trial-home.cjs";
 
 const prefix = ["exec", "-w", "/project/with spaces", "--env-file", "/tmp/private-env", "ccc-fixture"];
 const bypass = "--dangerously-bypass-approvals-and-sandbox";
@@ -243,7 +244,7 @@ describe("non-destructive Codex launch", () => {
             if (scriptIndex >= 0) {
                 return spawnSync(process.execPath, ["-e", args[scriptIndex + 1]], {
                     encoding: "utf8", timeout: 120000,
-                    env: { ...process.env, HOME: home, CODEX_HOME: selectedHome },
+                    env: { ...process.env, ...trialHome(home), CODEX_HOME: selectedHome },
                 });
             }
             return probe(0, args.includes("--help") ? startHelp : "");

@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { debug, freePort, until } from "./control.mjs";
+import { trialHome } from "../../scripts/real-tests/trial-home.cjs";
 
 const out = join(dirname(import.meta.dirname),"out"), setup = readdirSync(out).filter(name => name.startsWith("CCC-Test-Setup-") && name.endsWith("-" + process.arch + ".exe")).map(name => join(out,name));
 assert.equal(setup.length,1,"one installer in " + out);
@@ -23,7 +24,7 @@ const start = join(roaming,"Microsoft","Windows","Start Menu","Programs");
 for (const folder of [project,start,dirname(command)]) mkdirSync(folder,{recursive:true});
 writeFileSync(command,"rem");
 const root = join(local,"CCC"), app = join(root,"app"), program = join(app,"CCC.exe"), link = join(start,"CCC.lnk");
-const env = {...process.env,HOME:home,USERPROFILE:home,APPDATA:roaming,LOCALAPPDATA:local,CCC_DESKTOP_UNSEEN:"1"};
+const env = {...process.env,...trialHome(home),CCC_DESKTOP_UNSEEN:"1"};
 const json = path => { try { return JSON.parse(readFileSync(path,"utf8")); } catch { return undefined; } };
 const server = () => json(join(home,".ccc/server/state/server.json")), owner = () => json(join(home,".ccc/server/pty/owner.json"))?.identity.pid;
 const alive = pid => { try { process.kill(pid,0); return true; } catch (error) { return error.code === "EPERM"; } };

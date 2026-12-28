@@ -37,7 +37,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             tabs.replaceChildren(...list.map(s => button(s.title + ending(s),() => { chosen = s.id; draw(true); },
                 {kind:"quiet",data:{session:s.id},pressed:s.id === chosen})));
         }
-        setButton(add,{blocked:scope.session ? "" : "스레드나 세션을 먼저 여세요. 터미널은 그 아래에 열립니다."});
+        setButton(add,{blocked:scope.session ? "" : "터미널은 스레드 안에서 열립니다. 스레드의 ⋯ 메뉴에서 ‘터미널로 보기’를 누르세요."});
         end.hidden = empty.hidden = false;
         if (current) empty.hidden = true; else end.hidden = true;
         if (current) setButton(end,{label:closes(current) ? "닫기" : stopLabel(current)});

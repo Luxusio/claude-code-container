@@ -3,7 +3,7 @@
 .session-talk .talk-log{flex:1;max-height:none;margin:0 -12px;padding:20px 12px 24px}
 .session-talk .talk-turn .ui-details{margin-left:0;color:var(--muted)}
 .talk-turn .talk-steps{display:grid;gap:4px;padding:4px 0 0 18px;list-style:none}
-.talk-steps li{display:flex;gap:8px;min-width:0}.talk-steps li>span{flex:none}.talk-steps code{font-family:var(--mono);color:var(--text-soft)}
+.talk-steps li{display:flex;gap:8px;min-width:0}.talk-steps li>span{flex:none}.talk-steps code:has(>.clip){display:flex}.talk-steps code>.clip{flex:0 1 auto;min-width:3ch}.talk-steps code{font-family:var(--mono);color:var(--text-soft)}
 .talk-doing{flex:none}
 .session-talk .talk-write textarea{flex:1;max-height:220px;padding:5px 0;border:0;outline:0;background:none;field-sizing:content}
 .talk-files,.talk-given{display:flex;flex-wrap:wrap;gap:8px}.talk-files{padding:0 4px 8px}.talk-given{justify-content:flex-end;align-items:flex-end;max-width:80%}

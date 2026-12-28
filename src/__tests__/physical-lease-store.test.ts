@@ -16,6 +16,7 @@ import {
 import { ownerId } from "@ccc/device-lab/providers/context.mjs";
 import { isolateDeviceLabTestEnvironment } from "./helpers/device-lab-test-environment.js";
 import { fileSymlinkOrSkip } from "./helpers/file-symlink-fixture.js";
+import { trialHome } from "../../scripts/real-tests/trial-home.cjs";
 
 describe("device-lab MCP direct physical lease store", () => {
     let home: string;
@@ -74,7 +75,7 @@ describe("device-lab MCP direct physical lease store", () => {
         const script = `import { claimPhysicalLease } from ${JSON.stringify(moduleUrl)}; console.log(JSON.stringify(claimPhysicalLease("android-device", ${JSON.stringify(hardwareId)}, ${JSON.stringify(`device-${profile}`)}, { ttlMs: 60000 })));`;
         return new Promise<Record<string, unknown>>((resolveChild, rejectChild) => {
             const child = spawn(process.execPath, ["--input-type=module", "-e", script], {
-                env: { ...process.env, HOME: process.env.HOME, CCC_PROFILE: profile },
+                env: { ...process.env, ...trialHome(process.env.HOME), CCC_PROFILE: profile },
                 stdio: ["ignore", "pipe", "pipe"],
             });
             let stdout = "";

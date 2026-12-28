@@ -23,7 +23,7 @@ import {
     unlinkSync,
     writeFileSync,
 } from "fs";
-import { homedir } from "os";
+import { cccHome as checkedCccHome } from "@ccc/device-lab/providers/state/ccc-home.mjs";
 import { withSharedMutationLock } from "@ccc/device-lab/device-lab-shared-state.js";
 import { dirname, join } from "path";
 import { DEFAULT_PROFILE_NAME as domainDefaultProfileName, normalizeProfile as normalizeProfileRequest } from "./home/domain/profile-request.js";
@@ -59,7 +59,7 @@ export const DEFAULT_PROFILE_MARKER = ".ccc-default-profile";
 const DEFAULT_PROFILE_ENTRIES = ["claude", "claude.json", "codex"];
 
 const layoutPaths = createHomeLayoutPaths({
-    homeDirectory: () => homedir(),
+    homeDirectory: () => dirname(checkedCccHome()),
     // Select the native callee before evaluating the core call's arguments.
     get joinHostPath() {
         return ((join: (...parts: string[]) => string) => (...parts: string[]) => join(...parts))(join);

@@ -12,8 +12,8 @@ await task("F2","갑자기 꺼진 컴퓨터",async t => {
     const look = name => t.picture(page,name);
     const type = async text => { const {field} = parts(); await field.click(); await page.keyboard.insertText(text); await page.keyboard.press("Enter"); };
     const say = async text => { await type(text); await parts().log.getByText("답: " + text).waitFor(); };
-    const panel = page.locator('[data-panel="git"]');
-    const commit = async words => { await panel.getByText(/^작업 중인 변경/).click(); await panel.getByPlaceholder(/무엇을 바꿨는지|커밋 메시지/).click(); await page.keyboard.insertText(words); await panel.getByRole("button",{name:/^(커밋|변경 저장|저장)/}).filter({visible:true}).last().click(); };
+    const panel = () => page.locator('[data-panel="git"]');
+    const commit = async words => { await panel().getByText(/^작업 중인 변경/).click(); await panel().getByPlaceholder(/무엇을 바꿨는지|커밋 메시지/).click(); await page.keyboard.insertText(words); await panel().getByRole("button",{name:/^(커밋|변경 저장|저장)/}).filter({visible:true}).last().click(); };
     // The page keeps the panel with the changes open. The list of the threads stands beside the conversation once it is closed.
     const list = async () => { await page.locator(".tree .project",{hasText:"가게 shop"}).click(); await delay(1500); const close = page.getByRole("button",{name:"변경 닫기"}); if (await close.isVisible()) await close.click(); await parts().side.waitFor(); };
     const start = async (tool, text) => { await t.session(page,"가게 shop",tool); if (tool !== "shell") { await parts().field.waitFor(); await say(text); } };
@@ -42,7 +42,7 @@ await task("F2","갑자기 꺼진 컴퓨터",async t => {
         await until(() => existsSync(join(project,"hook-ran")),"the hook runs",15000);
     });
     await t.step("everything ends at once",async () => { await t.crash(); await delay(1500); await look("off"); });
-    await t.step("CCC starts again",async () => { server = await t.serve(project); await page.goto(server.url); await list(); await delay(4000); await look("again");
+    await t.step("CCC starts again",async () => { server = await t.serve(project); if (t.app) page = await (await t.browser()).open(); else await page.goto(server.url); await list(); await delay(4000); await look("again");
         await page.locator("aside").first().getByText("홈",{exact:true}).click(); await delay(1500); await look("home"); assert.equal(await page.getByText("연결 유실").count(),0,"nothing to look after: all of them go on");
     });
     const {side} = parts(), beside = side.getByLabel("세션에 할 말"), row = name => side.locator(".thread-list").getByText(name,{exact:true});

@@ -8,11 +8,12 @@ import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
+import { trialHome } from "./trial-home.cjs";
 
 const {sandbox} = createRequire(import.meta.url)("./web-support.cjs");
 await sandbox(async t => {
     const {home,delay} = t, work = t.folder("work"), client = randomUUID();
-    const git = (...args) => execFileSync("git",args,{cwd:work,env:{HOME:home,PATH:"/usr/bin:/bin",GIT_CONFIG_NOSYSTEM:"1"},encoding:"utf8"}).trim();
+    const git = (...args) => execFileSync("git",args,{cwd:work,env:{...trialHome(home),PATH:"/usr/bin:/bin",GIT_CONFIG_NOSYSTEM:"1"},encoding:"utf8"}).trim();
     writeFileSync(join(home,".gitconfig"),"[user]\n name = T\n email = t@example.invalid\n[init]\n defaultBranch = main\n");
     git("init","-q");
     writeFileSync(join(work,"a.txt"),"one\n");
@@ -99,7 +100,7 @@ await sandbox(async t => {
         const branch = "half-" + name + (holder ? "-lost" : ""), half = await fork(branch), cache = join(half.path,"cache");
         const clean = panel.locator(".repos-folder").filter({has:page.getByText(half.path,{exact:true})}).getByRole("button",{name:"정리"});
         if (holder) {
-            execFileSync("git",["-C",half.path,"commit","-q","--allow-empty","-m","own work"],{env:{HOME:home,PATH:"/usr/bin:/bin"}});
+            execFileSync("git",["-C",half.path,"commit","-q","--allow-empty","-m","own work"],{env:{...trialHome(home),PATH:"/usr/bin:/bin"}});
             git("branch","other",branch);
         }
         mkdirSync(cache);

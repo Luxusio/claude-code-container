@@ -1,12 +1,14 @@
 // What the tasks with the Git panel share.
 
-/** Opens a project and all of Git with the mouse. */
-export async function gitOf(page, name) {
+/** The same word in both spellings of its syllables: a Mac may answer with either. */
+const spelled = text => "(?:" + ["NFC","NFD"].map(form => text.normalize(form)).join("|") + ")";
+/** The Git panel of a page, wherever it stands. */
+export function gitIn(page) {
     const panel = page.locator('[data-panel="git"]'), sheet = page.locator(".git-sheet");
     const git = {
         panel, sheet,
         /** A line of the list on the left. A dot stands before the one in use. */
-        row: text => panel.locator(".git-refs [role=option]").filter({has:page.locator(".name").filter({hasText:new RegExp("^(● *)?" + text + "$")})}).last(),
+        row: text => panel.locator(".git-refs [role=option]").filter({has:page.locator(".name").filter({hasText:new RegExp("^(● *)?" + spelled(text) + "$")})}).last(),
         async menu(text, item) {
             await git.row(text).click({button:"right"});
             await page.getByRole("menuitem",{name:item,exact:true}).click();
@@ -33,7 +35,12 @@ export async function gitOf(page, name) {
             await panel.getByRole("button",{name:"스테이징한 변경이 없습니다."}).waitFor();
         },
     };
-    await page.locator(".tree .project").filter({hasText:name}).first().click();
+    return git;
+}
+/** Opens a project and all of Git with the mouse. */
+export async function gitOf(page, name) {
+    const git = gitIn(page), {panel} = git;
+    await page.locator(".tree .project").filter({hasText:new RegExp(spelled(name))}).first().click();
     await page.locator('[data-tool="git"]').filter({visible:true}).click();
     await panel.getByRole("button",{name:"Git 전체 보기"}).click();
     await panel.locator(".git-refs [role=option]").first().waitFor();

@@ -22,7 +22,7 @@ sandbox(async t => {
     await server.api("checkoutConnect",{project:id("three"),path:copy});
     const {browser} = await t.browser();
     const page = await t.page(await browser.newContext({viewport:{width:1360,height:860}}),server.url);
-    const editor = page.locator('[data-panel="editor"]'), status = editor.locator(".file-status"), dialog = page.locator("dialog");
+    const editor = page.locator('[data-panel="editor"]'), status = editor.locator(".file-status:not([hidden])"), dialog = page.locator("dialog");
     const text = page.locator(".document:not([hidden]) .cm-content"), save = page.locator('[data-action="save"]');
     const toasts = page.locator(".ui-toast"), confirmed = "저장하고 디스크 내용을 확인했습니다.";
     const shot = name => process.env.SHOTS ? page.screenshot({path:join(process.env.SHOTS,"files-" + name + ".png")}) : undefined;

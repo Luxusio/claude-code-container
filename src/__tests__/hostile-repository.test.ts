@@ -554,7 +554,8 @@ it("knows every file that starts Git or uses the part that does",() => {
         .toEqual(["credentials/adapters/host-git-config.ts","credentials/adapters/system-line-ends.ts","git/adapters/host-git.ts","git/adapters/process.ts"]);
     // `files.js` only reads files, and `lock.js` only keeps others waiting. The workspaces of `ccc` in a terminal use no other part than `host-git.js`.
     expect(having(/from "[^"]*git\/adapters\/(?!(files|lock)\.js)/).filter(path => !path.startsWith("workspace/")))
-        .toEqual(["integration/adapters/checkout.ts","plugin/adapters/git-source.ts",
+        // `index.ts` only asks whether Git is there, by its version and in no repository.
+        .toEqual(["index.ts","integration/adapters/checkout.ts","plugin/adapters/git-source.ts",
             // Reads the links between working trees and starts nothing.
             "project/composition/native.ts",
             "repository/adapters/git.ts","repository/adapters/safe-git.ts",

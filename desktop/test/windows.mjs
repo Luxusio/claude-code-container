@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { debug, freePort, until } from "./control.mjs";
+import { trialHome } from "../../scripts/real-tests/trial-home.cjs";
 
 const built = join(dirname(import.meta.dirname),"out/CCC-win32-" + process.arch), shots = process.argv[2];
 const home = realpathSync.native(mkdtempSync(join(tmpdir(),"cccd-"))), project = join(home,"가게 shop"), roaming = join(home,"AppData","Roaming"), local = join(home,"AppData","Local");
@@ -24,7 +25,7 @@ const pids = new Set();
 async function open(answers = []) {
     const pagePort = await freePort(), mainPort = await freePort(), from = Date.now();
     const child = spawn(program,["--remote-debugging-port=" + pagePort,"--inspect=127.0.0.1:" + mainPort],{stdio:"ignore",
-        env:{...process.env,HOME:home,USERPROFILE:home,APPDATA:roaming,LOCALAPPDATA:local,CCC_DESKTOP_UNSEEN:"1"}});
+        env:{...process.env,...trialHome(home),CCC_DESKTOP_UNSEEN:"1"}});
     pids.add(child.pid);
     const targets = port => fetch("http://127.0.0.1:" + port + "/json/list").then(r => r.json(),() => []);
     const main = await debug((await until("main process",async () => (await targets(mainPort))[0])).webSocketDebuggerUrl);

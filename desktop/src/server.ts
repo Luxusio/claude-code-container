@@ -3,6 +3,7 @@ import { closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statS
 import { request as http } from "node:http";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { cccHome } from "../../packages/device-lab/providers/state/ccc-home.mjs";
 import { setTimeout as pause } from "node:timers/promises";
 import type { Environment } from "./environment.js";
 import type { Programs } from "./program.js";
@@ -30,7 +31,7 @@ export interface Options {
 }
 
 /** The server writes it for programs of this user, see `publishServer` in src/server/adapters/state.ts. */
-const file = join(homedir(),".ccc","server","state","server.json");
+const file = join(cccHome(),"server","state","server.json");
 export function published(): Address | undefined {
     try {
         const value = JSON.parse(readFileSync(file,"utf8")) as Address;
@@ -67,7 +68,7 @@ export const request = <T>({url}: Address, action: string, params: object = {}) 
  *  and it refuses while one runs. It publishes its place itself, see src/terminal/adapters/state.ts. */
 export async function retireTerminals() {
     let owner: {socket: string; key: string};
-    try { owner = JSON.parse(readFileSync(join(homedir(),".ccc","server","pty","owner.json"),"utf8")) as typeof owner; } catch { return; }
+    try { owner = JSON.parse(readFileSync(join(cccHome(),"server","pty","owner.json"),"utf8")) as typeof owner; } catch { return; }
     await new Promise<void>(done => {
         const sent = http({socketPath:owner.socket,path:"/retire",method:"POST",timeout:5000,headers:{Authorization:"Bearer " + owner.key,"Content-Type":"application/json"}},answer => { answer.resume().on("end",done); });
         // It may have ended before.

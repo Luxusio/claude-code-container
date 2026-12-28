@@ -370,7 +370,7 @@ export const parts = {
             return now;
         };
         const refused = async () => {
-            await t.page.getByRole("dialog").getByText(/확인한 뒤 바뀐 내용이 있습니다/).waitFor();
+            await t.page.getByRole("dialog").getByText(/보내지 않았습니다/).waitFor();
             assert.equal((await t.calls("gitRun")).length,0);
         };
         await press();

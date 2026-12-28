@@ -14,10 +14,11 @@ import { setTimeout as delay } from "node:timers/promises";
 import { build } from "esbuild-wasm";
 import { pageStyles } from "../lib/page-styles.mjs";
 import { turnOn, writeKit } from "./plugin-kit.cjs";
+import { trialHome } from "./trial-home.cjs";
 
 const { chromium } = createRequire(import.meta.url)(process.env.PW ?? "playwright-core");
 const pictures = process.argv[2], home = realpathSync(mkdtempSync("/tmp/ccc-gp-"));
-const env = {HOME:home,CCC_PROGRAM_FOLDERS:"given",PATH:"/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",CCC_DEVICE_BROKER_AUTO_START:"0",GIT_CONFIG_GLOBAL:join(home,"gitconfig"),GIT_CONFIG_NOSYSTEM:"1"};
+const env = {...trialHome(home),CCC_PROGRAM_FOLDERS:"given",PATH:"/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",CCC_DEVICE_BROKER_AUTO_START:"0",GIT_CONFIG_GLOBAL:join(home,"gitconfig"),GIT_CONFIG_NOSYSTEM:"1"};
 writeFileSync(env.GIT_CONFIG_GLOBAL,"[user]\n\tname = 김 개발\n\temail = dev@example.org\n[init]\n\tdefaultBranch = main\n");
 const folder = name => { mkdirSync(join(home,name),{recursive:true}); return join(home,name); };
 const gitIn = cwd => (...args) => execFileSync("git",args,{cwd,env,encoding:"utf8",stdio:["ignore","pipe","pipe"],maxBuffer:1 << 28}).trimEnd();

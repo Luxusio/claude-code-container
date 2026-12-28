@@ -7,6 +7,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript";
 import { windowsSystemModulesOnly } from "@ccc/device-lab/providers/domain/process-identity.mjs";
+import { trialHome } from "../../scripts/real-tests/trial-home.cjs";
 
 type Scenario = {name: string; backend: "macos-vm" | "windows-vm" | "linux-vm" | "android-device"; command: "device_start" | "device_stop" | "device_delete" | "device_reboot" | "device_status"; race?: "created" | "runtime" | "incarnation" | "nested" | "secret" | "missing" | "unrelated"; phase?: "provider" | "plan" | "before-cleanup" | "cleanup-commit" | "before-ssh" | "ssh-commit" | "after-ssh" | "physical-release"; cleanup?: boolean; guestFailure?: boolean; auth?: "missing" | "wrong"; writeFault?: boolean; dryRun?: boolean; planOnly?: boolean; detach?: boolean; wallJump?: -1 | 1};
 type StateSnapshot = {bytes: string; dev: string; ino: string; mtime: string; mode: string; nlink: string};
@@ -278,7 +279,7 @@ function executeCurrent(lens: "source" | "emitted", scenario: Scenario, expected
         else console.error(`[lifecycle fixture failure diagnostics] ${diagnostics}`);
     });
     try {
-        const output = spawnSync(process.execPath, [...(lens === "source" ? ["--experimental-loader", pathToFileURL(loader).href] : []), worker], {cwd: project, encoding: "utf8", timeout: 120000, maxBuffer: 2 * 1024 * 1024, env: {HOME: home, USERPROFILE: home, PATH: join(home, "fake"), CCC_LIFECYCLE_FIXTURE_FILE: settingsFile}});
+        const output = spawnSync(process.execPath, [...(lens === "source" ? ["--experimental-loader", pathToFileURL(loader).href] : []), worker], {cwd: project, encoding: "utf8", timeout: 120000, maxBuffer: 2 * 1024 * 1024, env: {...trialHome(home), PATH: join(home, "fake"), CCC_LIFECYCLE_FIXTURE_FILE: settingsFile}});
         writeFileSync(join(diagnostics, "stdout.json"), output.stdout ?? "", {mode: 0o600});
         writeFileSync(join(diagnostics, "stderr.log"), output.stderr ?? "", {mode: 0o600});
         writeFileSync(join(diagnostics, "metadata.json"), JSON.stringify({lens, scenario, exit: output.status, signal: output.signal, error: output.error ? String(output.error) : null, fixtureHome: home, workerSha: createHash("sha256").update(WORKER).digest("hex"), loaderSha: createHash("sha256").update(SOURCE_LOADER).digest("hex"), sourceFiles: [...sourceFiles], emittedFiles: [...emittedFiles]}, null, 2), {mode: 0o600});

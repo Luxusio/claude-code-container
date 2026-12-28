@@ -12,6 +12,7 @@ import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { trialHome } from "../real-tests/trial-home.cjs";
 
 process.chdir(join(dirname(fileURLToPath(import.meta.url)),"../.."));
 process.env.PW ||= "/opt/homebrew/lib/node_modules/openclaw/node_modules/playwright-core";
@@ -56,7 +57,7 @@ let home;
 await sandbox(async t => {
     home = t.home;
     const root = t.folder("work/cart"), file = name => readFileSync(join(root,name),"utf8");
-    const env = {HOME:home,PATH:"/usr/bin:/bin",GIT_CONFIG_NOSYSTEM:"1",GIT_OPTIONAL_LOCKS:"0",LANG:"en_US.UTF-8"};
+    const env = {...trialHome(home),PATH:"/usr/bin:/bin",GIT_CONFIG_NOSYSTEM:"1",GIT_OPTIONAL_LOCKS:"0",LANG:"en_US.UTF-8"};
     const raw = (...args) => execFileSync("git",args,{cwd:root,env,encoding:"utf8",stdio:["ignore","pipe","pipe"]}), git = (...args) => raw(...args).trimEnd();
     mkdirSync(join(root,"src"));
     writeFileSync(join(root,"src/cart.js"),base); writeFileSync(join(root,"README.md"),readme);

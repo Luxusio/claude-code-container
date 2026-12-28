@@ -3,6 +3,7 @@ import { readdir } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { readBelow, replaceBelow } from "@ccc/safe-files";
 import { isHeld } from "../../git/adapters/files.js";
 import type { Args } from "../../git/adapters/process.js";
 import { aliases, entries, hiddenEdits, worktreeList, type Entry, type Read } from "../../git/adapters/reading.js";
@@ -333,6 +334,17 @@ function absoluteLink(path: string) {
     rmSync(back);
     writeFileSync(back,join(path,".git").replaceAll("\\","/") + "\n",{flag:"wx"});
 }
+/**
+ * Git on a Mac starts a relative link at the folder with the syllables of its name put together, and compares the text of the whole path with the place
+ * of the repository. Answers with a function that puts the link back.
+ */
+export function wholeLink(path: string): () => void {
+    // The files of a project can change at any moment, so only the link itself is replaced, never what something in its place leads to.
+    const before = readBelow(path,".git",4096), to = before.toString().trim().replace(/^gitdir: /,"");
+    if (isAbsolute(to)) return () => undefined;
+    replaceBelow(path,".git","gitdir: " + resolve(path,to) + "\n");
+    return () => { if (lstatSync(join(path,".git"),{throwIfNoEntry:false})) replaceBelow(path,".git",before); };
+}
 export const nativeGit: Git = {
     link:readLink,
     status,
@@ -522,7 +534,9 @@ export const nativeGit: Git = {
             await tryMove(path);
             absoluteLink(path);
         }
-        const answer = await lasting(["worktree","remove",...(force ? ["--force"] : []),slashes(path)],10 * 60000,path);
+        const putBack = process.platform === "darwin" && path.normalize("NFC") !== path && existsSync(path) ? wholeLink(path) : undefined;
+        const answer = await lasting(["worktree","remove",...(force ? ["--force"] : []),slashes(path)],10 * 60000,path).catch((error: unknown) => { putBack?.(); throw error; });
+        if (answer.code !== 0) putBack?.();
         // Git for Windows leaves long paths and links to folders behind, some without an error, and forgets the copy all the same.
         if (windows && existsSync(path) && !existsSync(join(path,".git")) && !(await worktrees(args => inside(common,args as Args<"safe">))).some(w => w.path === path)) {
             try { rmSync(path,{recursive:true,force:true,maxRetries:5,retryDelay:200}); }

@@ -23,10 +23,19 @@ await task("F7","일하는 중에 갑자기 끝남",async t => {
     await until(() => !alive(pidOf()),"the server is gone");
     await delay(4000);
     await t.picture(page,"server-gone");
-    server.terminal.close();
-    server = await t.step("ccc agent serve starts again",() => t.serve(project));
+    if (t.app) await t.step("the app offers to start it again",async () => {
+        const {answer, look} = await import("./packed-app.mjs");
+        await delay(6000); look("F7-question");
+        await answer("CCC 서버가 꺼졌습니다","서버 시작",["Return"]);
+        await until(() => alive(pidOf()),"another server");
+    });
+    else { server.terminal.close(); server = await t.step("ccc agent serve starts again",() => t.serve(project)); }
     await t.also("the open page comes back by itself, with the words that were typed",async () => {
+        const from = Date.now();
+        await page.getByText("서버 연결 끊김").waitFor({state:"hidden"});
+        t.note("connected again after " + (Date.now() - from) + " ms");
         await answered(page,"오래 걸리는 첫 일",20000);
+        t.note("with the answer after " + (Date.now() - from) + " ms");
         await t.picture(page,"server-back");
         assert.equal(await field(page).inputValue(),"쓰다 만 글");
         await field(page).fill("");
@@ -36,11 +45,11 @@ await task("F7","일하는 중에 갑자기 끝남",async t => {
 
     // Everything ends at once.
     await say(page,"오래 걸리는 둘째 일");
-    await delay(1500);
-    await field(page).fill("보내지 않은 글");
-    await delay(3000);
+    await field(page).click(); await page.keyboard.insertText("전기가 나가기 전에 쓴 글");
+    // Chromium writes what a page keeps after up to 5 seconds.
+    await delay(6000);
     await t.crash();
-    await page.close();
+    if (!t.app) await page.close();
     server = await t.step("after the power is back ccc agent serve starts at once",async () => { const from = Date.now(), s = await t.serve(project); assert(Date.now() - from < 10000,"took " + (Date.now() - from) + " ms"); return s; });
     const later = await open(server.url);
     await t.step("the session is found by clicking, with the talk so far",async () => {
@@ -53,9 +62,8 @@ await task("F7","일하는 중에 갑자기 끝남",async t => {
         await text(later,"오래 걸리는 둘째 일").first().waitFor();
         await t.picture(later,"talk-after");
     });
-    await t.also("what was typed and not sent is there again",async () => {
-        await until(async () => await field(later).inputValue() === "보내지 않은 글","the field has the words",5000);
-        await field(later).fill("");
+    await t.also("the words that were typed before are there",async () => {
+        await until(async () => await field(later).inputValue() === "전기가 나가기 전에 쓴 글","the field has the words",5000).finally(() => field(later).fill(""));
     });
     await t.step("the talk goes on, and nothing is sent twice",async () => {
         await say(later,"전기가 돌아온 뒤");

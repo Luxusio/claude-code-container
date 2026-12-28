@@ -7,10 +7,11 @@ const { execFileSync } = require("node:child_process");
 const { chmodSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { sandbox, center, choose, chosen, section } = require("./web-support.cjs");
+const { trialHome } = require("./trial-home.cjs");
 
 sandbox(async t => {
     const work = t.folder("work"), root = t.folder("work/shop-api"), closed = t.folder("closed");
-    const env = {PATH:"/usr/bin:/bin",HOME:t.home,GIT_AUTHOR_NAME:"t",GIT_AUTHOR_EMAIL:"t@example.com",
+    const env = {PATH:"/usr/bin:/bin",...trialHome(t.home),GIT_AUTHOR_NAME:"t",GIT_AUTHOR_EMAIL:"t@example.com",
         GIT_COMMITTER_NAME:"t",GIT_COMMITTER_EMAIL:"t@example.com"};
     const git = (...args) => execFileSync("git",args,{cwd:root,encoding:"utf8",env});
     git("init","-qb","main");

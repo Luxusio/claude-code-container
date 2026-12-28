@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { trialHome } from "../../../scripts/real-tests/trial-home.cjs";
 
 // The coordinator emits this graph after all writers stop. Never substitute a
 // Vitest source import: these cases own the actual Node/native composition.
@@ -484,7 +485,7 @@ describe.skipIf(process.platform === "win32")("emitted ordinary native invocatio
             const result = spawnSync(process.execPath, ["--input-type=module", "-e", consumer], {
                 cwd: root, encoding: "utf8", timeout: 120000, killSignal: "SIGKILL", maxBuffer: 2 * 1024 * 1024,
                 input: "yes\n",
-                env: {PATH: join(root, "a"), HOME: join(root, "home"), USERPROFILE: join(root, "home"),
+                env: {PATH: join(root, "a"), ...trialHome(join(root, "home")),
                     TMPDIR: join(root, "tmp"), LANG: "C.UTF-8", TZ: "UTC", container: undefined,
                     CCC_HOME: undefined, CCC_PROFILE: undefined, CCC_RUNTIME: undefined, VITEST: undefined,
                     DOCKER_CONTEXT: "fixture-alias", DOCKER_HOST: undefined, DOCKER_CONFIG: join(root, "home", ".docker"),

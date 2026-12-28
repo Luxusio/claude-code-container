@@ -8,6 +8,7 @@ import type { SpawnSyncReturns } from "node:child_process";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { nodeProviderFixturePreloadSource } from "../helpers/node-provider-fixture.js";
 import { nativeRuntimeInvocationFixture, normalizeNativeRuntimeCall } from "../helpers/native-runtime-fixture.js";
+import { trialHome } from "../../../scripts/real-tests/trial-home.cjs";
 
 const { probe, capture } = vi.hoisted(() => ({ probe: vi.fn<(...args: unknown[]) => SpawnSyncReturns<string>>(), capture: vi.fn() }));
 vi.mock("child_process", async (importOriginal) => ({
@@ -256,7 +257,7 @@ process.exit(91);
             const moduleUrl = new URL(artifact === "source" ? "../../container-runtime.ts" : "../../../dist/container-runtime.js", import.meta.url);
             const loader = createRequire(import.meta.url).resolve("tsx");
             const env: NodeJS.ProcessEnv = {
-                PATH: binDir, PATHEXT: ".EXE", HOME: home, USERPROFILE: home, TMPDIR: home, TEMP: home, TMP: home,
+                PATH: binDir, PATHEXT: ".EXE", ...trialHome(home), TMPDIR: home, TEMP: home, TMP: home,
                 ...scenario.runner,
             };
             for (const key of ["SystemRoot", "SYSTEMROOT", "WINDIR"]) {

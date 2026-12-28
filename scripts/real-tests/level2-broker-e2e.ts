@@ -2,6 +2,7 @@ import { toolInputError } from "../../device-lab-mcp/src/tool-arguments.mjs";
 import { createInputError } from "../../device-lab-mcp/src/creation-input.mjs";
 import { toolOperation, CREATE_TOOL_BACKENDS } from "../../device-lab-mcp/src/tools.mjs";
 import { createBrokerApiClient } from "./broker-api-client.ts";
+import { trialHome } from "./trial-home.cjs";
 import { ownerId } from "#device-lab/providers/context.mjs";
 import assert from "assert";
 import { spawnSync } from "child_process";
@@ -296,8 +297,7 @@ export async function runBrokerE2E(options: any = {}) {
     const testHome = mkdtempSync(join(tmpdir(), "ccc-broker-e2e-home-"));
     const ccc = localCccPathEnv({
         ...process.env,
-        HOME: testHome,
-        USERPROFILE: testHome,
+        ...trialHome(testHome),
         // This private HOME/free-port fixture owns its own legacy runtime.json.
         CCC_DEVICE_BROKER_PORT: "",
         // Empty values still discover the container's conventional auth mount.

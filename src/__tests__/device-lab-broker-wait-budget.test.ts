@@ -17,6 +17,7 @@ import ts from "typescript";
 import * as fencedProcess from "child_process";
 import * as fencedFs from "fs";
 import * as fencedHttp from "http";
+import { trialHome } from "../../scripts/real-tests/trial-home.cjs";
 
 const effects = vi.hoisted(() => ({ root: "", port: 0, denied: 0, scripts: [] as string[], commands: [] as string[], descriptors: new Set<number>(), pids: [] as number[] }));
 const importFences = vi.hoisted(() => {
@@ -272,7 +273,7 @@ globalThis[Symbol.for('ccc-owned-wait-leaf')]=leaf;
 process.on('exit',()=>originalClose(denyFd));
 `, { mode: 0o600 });
         const transport = new StdioClientTransport({ command: process.execPath, args: ["--import", preload, target],
-            env: { ...process.env, HOME: home, NODE_ENV: "production", CCC_DEVICE_BROKER_AUTH_FILE: auth, CCC_DEVICE_LAB_TEST_ALLOW_UNVERIFIED_BROKER: "" } as Record<string, string> });
+            env: { ...process.env, ...trialHome(home), NODE_ENV: "production", CCC_DEVICE_BROKER_AUTH_FILE: auth, CCC_DEVICE_LAB_TEST_ALLOW_UNVERIFIED_BROKER: "" } as Record<string, string> });
         effects.scripts.push(preload, target);
         effects.commands.push(JSON.stringify(["--import", preload, target]));
         const client = new Client({ name: "broker-wait-contract", version: "1.0.0" });

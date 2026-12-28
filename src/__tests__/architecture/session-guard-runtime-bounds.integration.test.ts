@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { trialHome } from "../../../scripts/real-tests/trial-home.cjs";
 
 const repository = fileURLToPath(new URL("../../../", import.meta.url));
 
@@ -91,7 +92,7 @@ fs.appendFileSync(process.env.FIXTURE_TRACE,JSON.stringify({kind:'result',guarde
         let output = "";
         const child = spawn(process.execPath, [program], {
             cwd: root, detached: true, stdio: ["ignore", "pipe", "pipe"],
-            env: { ...process.env, HOME: root, USERPROFILE: root, CCC_HOME: undefined, CCC_PROFILE: undefined,
+            env: { ...process.env, ...trialHome(root), CCC_HOME: undefined, CCC_PROFILE: undefined,
                 CCC_RUNTIME: "docker", FIXTURE_TRACE: trace, FIXTURE_HANG: operation },
         });
         child.stdout!.on("data", data => { output += String(data); });

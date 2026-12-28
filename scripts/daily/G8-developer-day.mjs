@@ -1,4 +1,4 @@
-// F8: a day of a web developer. Two branches in copies of their own, Claude in one and Codex in the other, tests in a shell, commits,
+// G8: a day of a web developer. Two branches in copies of their own, Claude in one and Codex in the other, tests in a shell, commits,
 // an urgent branch in between, a computer that goes off, yesterday's talk, merge and tidying up.
 import { strict as assert } from "node:assert";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { task, until } from "./kit.mjs";
 
 const cart = "exports.total = items => items.reduce((sum,i) => sum + i.price,0);\n";
-await task("F8","개발자의 하루",async t => {
+await task("G8","개발자의 하루",async t => {
     // A clone, as a colleague would make it.
     const origin = t.folder("origin/shop",{git:true,files:{"packages/cart/cart.js":cart,"packages/cart/cart.test.js":"const {total} = require('./cart');\nrequire('node:assert').equal(total([{price:2},{price:3}]),5);\nconsole.log('cart ok');\n","packages/web/theme.css":"body{color:black}\n"}});
     const shop = join(t.folder("work"),"shop");
@@ -141,6 +141,10 @@ await task("F8","개발자의 하루",async t => {
         assert.equal(await page.getByText("No response requested.").count(),0);
     });
     await t.step("a copy with a session that runs is not removed, and one without is",async () => {
+        // After the computer went off, the talk with Codex goes on too. That work is done.
+        await page.locator(".thread-side").getByRole("button",{name:"스레드 목록"}).click();
+        await page.locator(".thread-list").getByText("안녕",{exact:true}).first().click({button:"right"});
+        await page.getByRole("menuitem",{name:/^(닫기|종료)$/}).click();
         await wholeGit();
         await merge("feature/discount");
         await menu("shop--feature-discount","제거");
@@ -148,6 +152,8 @@ await task("F8","개발자의 하루",async t => {
         await t.picture(page,"refused");
         await sheet().getByRole("button",{name:"닫기"}).click();
         assert(existsSync(discount));
+        // A closed session goes on unseen for 30 s, so that the user can bring it back.
+        await until(async () => !/세션/.test(await line("shop--feature-dark-mode").innerText()),"the closed talk has ended",40000);
         await menu("shop--feature-dark-mode","제거");
         await sheet().getByRole("button",{name:"제거",exact:true}).click();
         await sheet().waitFor({state:"detached"});

@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { fileSymlinkOrSkip } from "../helpers/file-symlink-fixture.js";
+import { trialHome } from "../../../scripts/real-tests/trial-home.cjs";
 
 const repository = fileURLToPath(new URL("../../../", import.meta.url));
 const adapterUrl = new URL("../../../packages/device-lab/providers/adapters/state/owner-device-repository.mjs", import.meta.url).href;
@@ -16,7 +17,7 @@ let mutationLockFile: string;
 function isolatedEnv(): NodeJS.ProcessEnv {
     const env = { ...process.env };
     for (const key of Object.keys(env)) if (/^(CCC_|ANDROID_|HOME$|USERPROFILE$|HOMEDRIVE$|HOMEPATH$)/i.test(key)) delete env[key];
-    return { ...env, HOME: root, USERPROFILE: root, NODE_ENV: "test" };
+    return { ...env, ...trialHome(root), NODE_ENV: "test" };
 }
 
 function runNode(script: string, timeout = 120000) {

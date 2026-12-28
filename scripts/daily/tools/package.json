@@ -1,0 +1,16 @@
+{
+  "private": true,
+  "description": "The programs that the everyday tasks use: copy this file into a folder of its own, run npm install there, and name that folder in DAILY_TOOLS.",
+  "scripts": {
+    "postinstall": "node node_modules/@anthropic-ai/claude-code/install.cjs"
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-code": "2.1.358",
+    "@openai/codex": "0.180.0",
+    "eslint": "10.17.0",
+    "husky": "9.1.7",
+    "lint-staged": "17.7.1",
+    "playwright-core": "1.66.1",
+    "prettier": "3.10.3"
+  }
+}

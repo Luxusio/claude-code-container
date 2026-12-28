@@ -62,6 +62,9 @@ const lineClass = (line: string) => line[0] === "+" ? "plus" : line[0] === "-" ?
 const plain = ({blocked,confirm,warnings,facts:{lost,conflicts,ignored}}: Preview) =>
     !blocked && !confirm && !warnings.length && !lost?.length && !conflicts?.length && !ignored?.length;
 
+/** What the user reads, ticks and opens in the dialog, without the refusal. */
+const contentOf = ({facts,warnings,confirm,untrusted}: Preview) => JSON.stringify([facts,warnings,confirm,untrusted]);
+
 /** Looks at a request like the dialog does and runs exactly that, if there is nothing to read first. `known`: the user has agreed to
  *  this address before. Answers what the dialog has to point out if it is needed after all, or nothing if it is not. */
 export async function runDirectly(host: SheetHost, options: SheetOptions, known: (preview: Preview) => boolean): Promise<{shown?: Seen} | undefined> {
@@ -93,6 +96,8 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
     // The user has sent it before the preview was there. It runs then, if there is nothing to read first.
     let sent = false;
     let old = options.shown;
+    /** The shown refusal that passes by itself. */
+    let waiting: HTMLElement | undefined;
 
     function reason() {
         if (failure) return failure;
@@ -164,6 +169,8 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
         else if (blocked) {
             const way = options.way?.(blocked.code), told: HTMLElement = notice({kind:"state",text:blocked.message},{next:way && {label:way.label,run() { if (leaveDialog(told)) way.run(); }}});
             body.append(told);
+            waiting = blocked.code === "closing" ? told : undefined;
+            if (waiting) lookAgain();
         }
         const {untrusted} = preview;
         if (request && untrusted) body.append(h("div",{class:"ui-actions"},button("내용 보기…",() => void host.allow(request,untrusted).then(look,tell))));
@@ -172,6 +179,29 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
             allow();
         }})));
         allow();
+    }
+    /** What the refusal waits for ends by itself, so the user need not ask again. What they ticked or opened meanwhile stays. */
+    function lookAgain() {
+        const mine = generation;
+        timer = window.setTimeout(async () => {
+            const request = options.request(), before = preview;
+            if (!request || !before) return;
+            try {
+                const result = await host.preview(request);
+                if (mine !== generation) return;
+                const isSame = contentOf(result) === contentOf(before);
+                preview = result;
+                if (!isSame || result.blocked && result.blocked.code !== "closing") return draw();
+                if (result.blocked) return lookAgain();
+                waiting?.remove();
+                allow();
+            } catch (error) {
+                if (mine !== generation) return;
+                preview = undefined;
+                body.replaceChildren();
+                tell(error);
+            }
+        },2000);
     }
     function change() {
         clearTimeout(timer);
@@ -184,6 +214,7 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
         timer = window.setTimeout(() => void look(),150);
     }
     async function look() {
+        clearTimeout(timer);
         const mine = ++generation, request = options.request();
         preview = undefined;
         reading = false;

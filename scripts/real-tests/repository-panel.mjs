@@ -7,11 +7,12 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
+import { trialHome } from "./trial-home.cjs";
 
 const {sandbox} = createRequire(import.meta.url)("./web-support.cjs");
 await sandbox(async t => {
     const {home} = t, at = (...p) => join(home,...p);
-    const git = (cwd,...args) => execFileSync("git",args,{cwd,env:{HOME:home,PATH:"/usr/bin:/bin",GIT_CONFIG_NOSYSTEM:"1"},encoding:"utf8"}).trim();
+    const git = (cwd,...args) => execFileSync("git",args,{cwd,env:{...trialHome(home),PATH:"/usr/bin:/bin",GIT_CONFIG_NOSYSTEM:"1"},encoding:"utf8"}).trim();
     writeFileSync(at(".gitconfig"),"[user]\n name = T\n email = t@example.invalid\n[init]\n defaultBranch = main\n[commit]\n gpgSign = false\n");
     for (const name of ["work","origin"]) { t.folder(name);git(at(name),"init","-q");writeFileSync(at(name,"a.txt"),"one\n");git(at(name),"add",".");git(at(name),"commit","-qm","first"); }
     git(at("origin"),"branch","develop");git(home,"clone","-q","--bare",at("origin"),at("service.git"));

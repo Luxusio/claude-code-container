@@ -11,6 +11,7 @@ import { nativeProjects } from "../project/composition/native.js";
 import type { ProjectFolders } from "../project/ports/store.js";
 import { sessionList } from "../server/composition/session-list.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
+import { trialHome } from "../../scripts/real-tests/trial-home.cjs";
 
 /** Other names under which the system answers, as macOS does for a folder that was renamed only in its letter case. */
 const system = vi.hoisted(() => ({renamed:undefined as {from: string; to: string} | undefined}));
@@ -214,7 +215,7 @@ it.skipIf(process.platform === "win32")("loses no project when processes registe
     const runs = Array.from({length:5},(_,n) => {
         const own = [0,1,2].map(i => folder(`p${n}/app${i}`));
         return spawn(process.execPath,["--import",import.meta.resolve("tsx"),"--input-type=module","-e",script,...own,folder("shared")],
-            {env:{...process.env,HOME:home},stdio:["ignore","ignore","inherit"]});
+            {env:{...process.env,...trialHome(home)},stdio:["ignore","ignore","inherit"]});
     });
     expect((await Promise.all(runs.map(run => once(run,"close")))).map(([code]) => code)).toEqual([0,0,0,0,0]);
     const paths = nativeProjects().list().map(p => p.checkouts[0].path);

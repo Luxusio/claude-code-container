@@ -67,7 +67,7 @@ await task("G4","긴 하루: 여러 일과 세 번의 다시 시작",async t => 
         await t.step(of("a shell prints much and stays"),async () => {
             await t.session(page,"가게 shop","shell");
             await page.locator(".term-screen:not([hidden])").last().click();
-            await page.keyboard.type(t.windows ? "1..3000 | % { \"line $_\" }" : "seq -f 'line %.0f' 3000");
+            await page.keyboard.type(t.windows ? "for /L %i in (1,1,3000) do @echo line %i" : "seq -f 'line %.0f' 3000");
             await page.keyboard.press("Enter");
             await t.sees(page,"line 3000");
         });

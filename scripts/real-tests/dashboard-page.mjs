@@ -8,10 +8,11 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { turnOn, writeKit } from "./plugin-kit.cjs";
+import { trialHome } from "./trial-home.cjs";
 const { sandbox, choose, section } = createRequire(import.meta.url)("./web-support.cjs");
 
 await sandbox(async t => {
-    const app = t.folder("app"), git = (...args) => execFileSync("git",["-c","user.name=t","-c","user.email=t@example.org",...args],{cwd:app,stdio:"pipe",env:{HOME:t.home,PATH:"/usr/bin:/bin",GIT_CONFIG_NOSYSTEM:"1"}});
+    const app = t.folder("app"), git = (...args) => execFileSync("git",["-c","user.name=t","-c","user.email=t@example.org",...args],{cwd:app,stdio:"pipe",env:{...trialHome(t.home),PATH:"/usr/bin:/bin",GIT_CONFIG_NOSYSTEM:"1"}});
     const commit = text => { writeFileSync(join(app,"login.ts"),text + "\n"); git("add","."); git("commit","-qm",text); };
     git("init","-qb","main"); commit("base"); git("switch","-qc","side"); commit("side"); git("switch","-q","main"); commit("main");
     assert.throws(() => git("merge","side"));

@@ -1,8 +1,9 @@
 // What the everyday tasks share: a new user on this computer, with CCC installed the way npm installs it, a real terminal, the real
 // Claude Code and Codex, and a real Chromium. Works on Linux, macOS and Windows. Only the models behind the CLIs are stand-ins.
-//   DAILY_TOOLS  folder whose node_modules holds playwright-core, @anthropic-ai/claude-code and @openai/codex
+//   DAILY_TOOLS  folder where tools/package.json was installed: playwright-core, @anthropic-ai/claude-code, @openai/codex and what a team uses for its hooks
 //   DAILY_CCC    prefix into which CCC was installed (see run.mjs)
 //   DAILY_OUT    folder for results and pictures
+//   DAILY_APP    1: with the packed app instead of a server in a terminal and a browser, see packed-app.mjs
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -13,6 +14,7 @@ import { probeDeviceRuntimeProcessLiveness } from "@ccc/device-lab/device-lab-pr
 import { windowsSystemModulesOnly } from "@ccc/device-lab/providers/domain/process-identity.mjs";
 import * as claude from "../real-tests/fixtures/claude-model.mjs";
 import * as codex from "../real-tests/fixtures/codex-model.mjs";
+import { trialHome } from "../real-tests/trial-home.cjs";
 
 const require = createRequire(import.meta.url), windows = process.platform === "win32";
 // npm unpacks this program of node-pty without the right to run it. CCC sees to that itself, for its own copy.
@@ -65,9 +67,9 @@ function chmodAll(path, writable) {
 /** What a server printed that is no answer to a full disk. */
 const faults = text => text.replace(/^.*Background work: Error ENOSPC\n(?: {4}.*\n)*/gm,"");
 /** Programs of one user: they name the home, or have it in their environment. Several users of one computer can share an installed CCC. */
-function ownedBy(home, prefix) {
+function ownedBy(home, ...folders) {
     // Windows shows no environment of others. There every run has its own prefix.
-    if (windows) return running(home,prefix);
+    if (windows) return running(home,...folders);
     const named = running(home), has = text => new RegExp("(^|[\\s\\0])HOME=" + RegExp.escape(home) + "($|[\\s\\0])").test(text);
     const others = process.platform === "linux"
         ? readdirSync("/proc").filter(name => /^\d+$/.test(name)).filter(pid => { try { return has(readFileSync(`/proc/${pid}/environ`,"utf8")); } catch { return false; } }).flatMap(pid => { try { return [{pid:Number(pid),command:readFileSync(`/proc/${pid}/cmdline`,"utf8").replaceAll("\0"," ").trim()}]; } catch { return []; } })
@@ -87,13 +89,14 @@ export async function task(id, title, run, options = {}) {
     // A Unix socket path is limited to about 100 bytes. Windows users have a Korean name and a space in it often enough.
     const base = realpathSync.native(mkdtempSync(join(options.on ?? (windows ? tmpdir() : "/tmp"),"ccc-d-"))), home = join(base,options.home ?? (windows ? "홍 길동" : "u"));
     mkdirSync(home,{recursive:true});
-    const models = {claude:await claude.model(options.claude),codex:await codex.model()};
+    const models = {claude:await claude.model(options.claude),codex:await codex.model(options.codex)};
     const env = clean(home);
     Object.assign(env,claude.environment(models.claude.port));
     mkdirSync(join(home,".codex"));
     writeFileSync(join(home,".codex/config.toml"),codex.settings(models.codex.port,"/nowhere"));
     const closing = [], terminals = new Set(), browsers = new Set(), pages = new Set();
-    let count = 0, at;
+    /** `own`: where else programs of CCC run from. */
+    let count = 0, at, own = [];
     const picture = async (page, name) => { const file = join(shots,`${id}-${process.platform}-${name}.png`); await page.screenshot({path:file}).catch(() => undefined); return file; };
     const failed = async (name, error) => {
         const text = hide(error.stack ?? error);
@@ -104,8 +107,10 @@ export async function task(id, title, run, options = {}) {
             console.log("page:\n" + hide(await page.evaluate(() => document.body.innerText.replace(/\n{2,}/g,"\n").slice(0,1500)).catch(String)));
         }
         for (const terminal of terminals) if (terminal.screen().trim()) console.log("terminal:\n" + hide(terminal.screen()));
-        const log = join(home,".ccc/server/server.log");
-        if (existsSync(log)) console.log("server log:\n" + hide(readFileSync(log,"utf8").slice(-3000)));
+        for (const name of ["server.log","pty/owner.log"]) {
+            const file = join(home,".ccc/server",name);
+            if (existsSync(file)) console.log(name + ":\n" + hide(readFileSync(file,"utf8").slice(-3000)));
+        }
     };
     const cleaning = [];
     const attempt = async (name, body) => {
@@ -201,33 +206,50 @@ export async function task(id, title, run, options = {}) {
         },
         /** `ccc agent serve` in a terminal, as the guide says. Gives the terminal and the printed address. */
         async serve(cwd = home, more) {
+            if (process.env.DAILY_APP === "1") {
+                const app = await import("./packed-app.mjs");
+                own = [app.inside()];
+                return app.openApp(t,cwd);
+            }
             const terminal = t.terminal(cwd,{cols:220,...more});
             terminal.enter("ccc agent serve");
             const [url] = await terminal.sees(/http:\/\/127\.0\.0\.1:\d+\/[a-f0-9]{48}/,60000);
             return {terminal,url,async stop() {
                 // The file is gone before the program is, and what still belongs to it would end with its window.
-                const {identity,pid:known} = json(join(more?.env?.HOME ?? home,".ccc/server/state/server.json")) ?? {}, pid = identity?.pid ?? known, from = Date.now(); terminal.interrupt(); await until(() => !alive(pid),"the server ends"); console.log("     the server ended in " + (Date.now() - from) / 1000 + " s");
+                const {identity,pid:known} = json(join(more?.env?.HOME ?? home,".ccc/server/state/server.json")) ?? {}, pid = identity?.pid ?? known, from = Date.now(); terminal.interrupt(); await until(() => !alive(pid),"the server ends");
+                // The program around the server ends a moment later. Until the shell is back, closing the window would end the sessions with it.
+                await terminal.run("echo back"); console.log("     the server ended in " + (Date.now() - from) / 1000 + " s");
                 if (/^\s+(?:at )?\S+ \S+\.js:\d+|Background work/m.test(faults(terminal.screen()))) t.problems.push("The end of the server prints faults:\n" + hide(terminal.screen())); terminal.close(); }};
         },
         server: () => json(join(home,".ccc/server/state/server.json")),
         owner: () => json(join(home,".ccc/server/pty/owner.json")),
         /** A browser of the user, with a new profile. What goes wrong inside the page fails the task at its end. */
         /** `visible`: a real window, which has the clipboard of this computer. On Linux it needs a display (xvfb-run). */
-        async browser({width = 1360,height = 900,phone = false,visible = false} = {}) {
+        async browser({width = 1360,height = 900,phone = false,visible = false,other = false} = {}) {
+            // The first one is the window of the app. `other`: a browser beside it.
+            if (t.app && !other) return {context:t.app.context,open:async () => {
+                // The screen of a computer on GitHub is so small that the list of threads closes.
+                await t.app.page.setViewportSize({width,height});
+                return t.app.page;
+            }};
             const browser = await chromium.launch({headless:!visible,...process.env.DAILY_BROWSER ? {executablePath:process.env.DAILY_BROWSER} : {}});
             browsers.add(browser);
             const context = await browser.newContext({viewport:{width,height},locale:"ko-KR",timezoneId:"Asia/Seoul",...phone ? {isMobile:true,hasTouch:true,deviceScaleFactor:2} : {},permissions:["clipboard-read","clipboard-write"]});
             context.setDefaultTimeout(20000);
             return {browser,context,async open(url) {
                 const page = await context.newPage();
-                pages.add(page);
-                page.on("pageerror",error => t.problems.push(hide(error.stack)));
-                page.on("console",m => { if (m.type() === "error" && !/ERR_CONNECTION|ERR_INTERNET|ERR_EMPTY|ERR_SOCKET|ERR_INCOMPLETE|Failed to fetch|status of (?:400|409|502|504)/.test(m.text())) t.problems.push(hide(m.text())); });
+                t.watch(page);
                 await page.goto(url);
                 return page;
             }};
         },
         problems: [],
+        /** What goes wrong inside this page fails the task at its end. */
+        watch(page) {
+            pages.add(page);
+            page.on("pageerror",error => t.problems.push(hide(error.stack)));
+            page.on("console",m => { if (m.type() === "error" && !/ERR_CONNECTION|ERR_INTERNET|ERR_EMPTY|ERR_SOCKET|ERR_INCOMPLETE|Failed to fetch|status of (?:400|409|502|504)/.test(m.text())) t.problems.push(hide(m.text())); });
+        },
         /** How the checks of the page get around in it. */
         moves:require("../real-tests/page-moves.cjs"),
         picture: (page, name) => picture(page,name),
@@ -264,14 +286,16 @@ export async function task(id, title, run, options = {}) {
         lock: path => chmodAll(path,false), unlock: path => chmodAll(path,true),
         /** The power goes off: everything of CCC ends at once, in no order. */
         async crash() {
-            const all = ownedBy(home,prefix);
+            const all = ownedBy(home,prefix,...own);
             // None of them may see the end of another one and write it down.
             if (!windows) for (const {pid} of all) try { process.kill(pid,"SIGSTOP"); } catch { /* ended */ }
             for (const {pid} of all) kill(pid);
-            for (const terminal of [...terminals]) terminal.close(); await until(() => !ownedBy(home,prefix).length,"everything ended");
+            for (const terminal of [...terminals]) terminal.close(); await until(() => !ownedBy(home,prefix,...own).length,"everything ended");
         },
         /** What runs of CCC and of its sessions. The terminals of the task itself are the user's. */
-        running() { const own = new Set([...terminals].map(terminal => terminal.pid)); return ownedBy(home,prefix).filter(({pid}) => !own.has(pid)); },
+        running() { const windowsOfUser = new Set([...terminals].map(terminal => terminal.pid)); return ownedBy(home,prefix,...own).filter(({pid}) => !windowsOfUser.has(pid)); },
+        /** Those of the AI tools too, which are not named after this home. */
+        programs:() => running(home,tools),
         /** Removes what the task made outside its home, once the terminals and pages of a failure were shown. */
         after(work) { cleaning.push(work); },
     };
@@ -283,7 +307,7 @@ export async function task(id, title, run, options = {}) {
     for (const browser of browsers) await browser.close().catch(() => undefined);
     for (const terminal of [...terminals]) terminal.close();
     for (const pid of [t.server()?.identity?.pid ?? t.server()?.pid,t.owner()?.identity?.pid]) if (pid && alive(pid)) kill(pid);
-    for (const {pid} of running(home)) kill(pid);
+    for (const {pid} of running(home,...own)) kill(pid);
     for (const model of Object.values(models)) model.close();
     // node-pty reads the last output of a window for a second.
     if (windows) await Promise.race([Promise.all(closing).then(() => delay(1500)),delay(10000)]);
@@ -308,17 +332,16 @@ function clean(home) {
     // Git for Windows gives users its `cmd` folder only. The Unix programs beside it are there on machines of GitHub and in Git Bash.
     const others = env[path].split(delimiter).filter(f => !windows || !/\\Git\\(?:usr|mingw64)\\/i.test(f + "\\"));
     env[path] = [windows ? prefix : join(prefix,"bin"),join(tools,"node_modules/.bin"),dirname(process.execPath),...others].join(delimiter);
-    Object.assign(env,{...windows ? {} : {HOME:home},GIT_CONFIG_GLOBAL:join(home,".gitconfig"),LANG:"ko_KR.UTF-8",TZ:"Asia/Seoul",USER:process.env.USER ?? process.env.USERNAME ?? "day"});
+    Object.assign(env,trialHome(home),{GIT_CONFIG_GLOBAL:join(home,".gitconfig"),LANG:"ko_KR.UTF-8",TZ:"Asia/Seoul",USER:process.env.USER ?? process.env.USERNAME ?? "day"});
     if (windows) {
         // Windows has no HOME and no SHELL, only Git Bash has. The many modules of GitHub's machines would make every first PowerShell slow.
         for (const name of Object.keys(env)) if (/^(?:HOME|SHELL|MSYS.*|MINGW.*|EXEPATH|PSModulePath)$/i.test(name)) delete env[name];
         const drive = parse(home).root.slice(0,2);
         // Codex asks Windows itself for the folder of the user, which is still that of this account.
         env.CODEX_HOME = join(home,".codex");
-        Object.assign(env,{HOMEDRIVE:drive,HOMEPATH:home.slice(2),USERPROFILE:home,APPDATA:join(home,"AppData","Roaming"),LOCALAPPDATA:join(home,"AppData","Local")});
+        Object.assign(env,{HOMEDRIVE:drive,HOMEPATH:home.slice(2)});
         // Codex asks Windows itself for the folder of the user, whatever USERPROFILE says.
         env.CODEX_HOME = join(home,".codex");
-        for (const folder of [env.APPDATA,env.LOCALAPPDATA]) mkdirSync(folder,{recursive:true});
     }
     if (process.platform === "darwin") env.SHELL = "/bin/zsh"; // The machines of GitHub have an older one.
     writeFileSync(join(home,".gitconfig"),"[user]\n\tname = 김하루\n\temail = day@example.com\n");

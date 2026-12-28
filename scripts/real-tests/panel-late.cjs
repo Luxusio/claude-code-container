@@ -9,10 +9,11 @@ const { execFileSync } = require("node:child_process");
 const { existsSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { sandbox, center, section } = require("./web-support.cjs");
+const { trialHome } = require("./trial-home.cjs");
 
 sandbox(async t => {
     const {home} = t, at = (...parts) => join(home,...parts);
-    const git = (cwd, ...args) => execFileSync("git",args,{cwd,env:{HOME:home,PATH:"/usr/bin:/bin",GIT_CONFIG_NOSYSTEM:"1"},encoding:"utf8"}).trim();
+    const git = (cwd, ...args) => execFileSync("git",args,{cwd,env:{...trialHome(home),PATH:"/usr/bin:/bin",GIT_CONFIG_NOSYSTEM:"1"},encoding:"utf8"}).trim();
     writeFileSync(at(".gitconfig"),"[user]\n name = T\n email = t@example.invalid\n[init]\n defaultBranch = main\n[commit]\n gpgSign = false\n");
     for (const name of ["one","two","origin"]) {
         t.folder(name);

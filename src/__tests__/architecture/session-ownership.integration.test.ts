@@ -13,6 +13,7 @@ import { readDeviceRuntimeProcessIdentityAsync } from "@ccc/device-lab/device-la
 import { getProjectId } from "../../utils.js";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { trialHome } from "../../../scripts/real-tests/trial-home.cjs";
 
 // These children import the shipped JavaScript, outside Vitest's source aliases.
 // After SIGKILL the observer uses only native filesystem/process operations:
@@ -128,7 +129,7 @@ require('node:module').syncBuiltinESMExports();
     const stops = () => calls().filter(args => args[0] === "stop");
     async function launch(failures = 0, acknowledged = true) {
         const child = spawn(process.execPath, [join(distribution, "session-ownership-guardian.js"), String(process.pid)], {
-            env: { ...process.env, HOME: home, USERPROFILE: home, CCC_RUNTIME: "docker",
+            env: { ...process.env, ...trialHome(home), CCC_RUNTIME: "docker",
                 CCC_DEVICE_BROKER_AUTO_START: "0", NODE_OPTIONS: "--require " + JSON.stringify(shim),
                 CCC_FIXTURE_EXECUTABLE: join(root, "docker"), CCC_FIXTURE_LOG: log, CCC_FIXTURE_GUARD: guard, CCC_FIXTURE_FAILURES: String(failures) },
             stdio: ["ignore", "pipe", "pipe", "ipc"],
@@ -642,7 +643,7 @@ export async function load(url, context, nextLoad) {
         const child = spawn(process.execPath, ["--import", pathToFileURL(preload).href,
             join(distribution, "session-ownership-guardian.js"), String(process.pid)], {
             cwd: root,
-            env: { HOME: home, USERPROFILE: home, TMPDIR: root, TMP: root, TEMP: root,
+            env: { ...trialHome(home), TMPDIR: root, TMP: root, TEMP: root,
                 PATH: process.platform === "win32" ? `${bin};${dirname(process.execPath)}` : `${bin}:${dirname(process.execPath)}:/usr/local/bin:/usr/bin:/bin`,
                 CCC_RUNTIME: "docker", CCC_TEST_RUNTIME_LOG: log, CCC_DEVICE_BROKER_AUTO_START: "0",
                 ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) },
@@ -701,7 +702,7 @@ export async function load(url, context, nextLoad) {
         const child = spawn(process.execPath, [ownerScript, join(root, project), profile, containerId, mode], {
             cwd: root,
             env: {
-                HOME: home, USERPROFILE: home, TMPDIR: root, TMP: root, TEMP: root,
+                ...trialHome(home), TMPDIR: root, TMP: root, TEMP: root,
                 PATH: process.platform === "win32" ? `${bin};${dirname(process.execPath)}`
                     : `${bin}:${dirname(process.execPath)}:/usr/local/bin:/usr/bin:/bin`,
                 CCC_RUNTIME: "docker", CCC_TEST_RUNTIME_LOG: log, MISE_DISABLE: "1",

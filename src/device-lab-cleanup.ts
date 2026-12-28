@@ -11,8 +11,8 @@ export { shouldCleanupDevice } from "./device-admin/domain/device-admin-cleanup.
 // Cohesive native cleanup authority. Legacy admin imports and reexports shared bindings.
 import { unlinkSync } from "fs";
 import { createHash } from "crypto";
-import { homedir } from "os";
 import { dirname, join } from "path";
+import { cccHome } from "./home-layout.js";
 import { spawnSync } from "child_process";
 import { isDeepStrictEqual } from "util";
 import { deviceProgram } from "@ccc/device-lab/program-search.js";
@@ -66,23 +66,23 @@ export function deviceLabOwnerId(cwd = process.cwd(), profile?: string): string 
 }
 
 function ownerDevicesFile(ownerId: string, stateKey: string): string {
-    return join(homedir(), ".ccc/devices/owners", ownerId, stateKey, "devices.json");
+    return join(cccHome(), "devices/owners", ownerId, stateKey, "devices.json");
 }
 
 export function physicalLeaseLockFile(stateKey: string, hardwareId: string): string {
-    return join(homedir(), ".ccc/devices/physical-leases", stateKey, "locks", `${encodeURIComponent(hardwareId)}.json`);
+    return join(cccHome(), "devices/physical-leases", stateKey, "locks", `${encodeURIComponent(hardwareId)}.json`);
 }
 
 export function physicalLeaseMutationLockFile(stateKey: string, hardwareId: string): string {
-    return join(homedir(), ".ccc/devices/physical-leases", stateKey, "locks", `${encodeURIComponent(hardwareId)}.mutation.lock`);
+    return join(cccHome(), "devices/physical-leases", stateKey, "locks", `${encodeURIComponent(hardwareId)}.mutation.lock`);
 }
 
 export function physicalLeaseAggregateFile(stateKey: string): string {
-    return join(homedir(), ".ccc/devices/physical-leases", `${stateKey}.json`);
+    return join(cccHome(), "devices/physical-leases", `${stateKey}.json`);
 }
 
 export function physicalLeaseAggregateMutationLockFile(stateKey: string): string {
-    return join(homedir(), ".ccc/devices/physical-leases", `${stateKey}.mutation.lock`);
+    return join(cccHome(), "devices/physical-leases", `${stateKey}.mutation.lock`);
 }
 
 export function readPhysicalLeaseAggregate(file: string, stateKey: string): PhysicalLeaseRecord[] {
@@ -333,11 +333,11 @@ export function transitionOwnerDeviceRecordWithPhysicalLease(
 }
 
 function windowsSandboxLockFile(): string {
-    return join(homedir(), ".ccc/devices/host-locks/windows-sandbox.json");
+    return join(cccHome(), "devices/host-locks/windows-sandbox.json");
 }
 
 function windowsSandboxMutationLockFile(): string {
-    return join(homedir(), ".ccc/devices/host-locks/windows-sandbox.mutation.lock");
+    return join(cccHome(), "devices/host-locks/windows-sandbox.mutation.lock");
 }
 
 export function releaseWindowsSandboxLockForOwner(ownerId: string, backend: Backend, device: DeviceRecord): void {
@@ -418,7 +418,7 @@ function cleanupNotice(result: CleanupDeviceResult): string | null {
 }
 export function cleanupOwnerDevices(cwd = process.cwd(), timeoutMs = 5000, profile?: string): { ownerId: string; results: CleanupDeviceResult[] } {
  // A container that was made before it had a folder of its own left its locks in the first one.
- for (const folder of ["devices/owners", "container-devices"]) releaseLocksOfEndedContainers(join(homedir(), ".ccc", folder, deviceLabOwnerId(cwd, profile)));
+ for (const folder of ["devices/owners", "container-devices"]) releaseLocksOfEndedContainers(join(cccHome(), folder, deviceLabOwnerId(cwd, profile)));
  const report = createDeviceAdminCleanup(deviceAdminCleanupNativePorts()).owner(cwd, timeoutMs, profile);
  for (const result of report.results) { const notice = cleanupNotice(result); if (notice) console.error(notice); }
  return report;

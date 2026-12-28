@@ -163,6 +163,8 @@ await task("D4","개발 서버 보기",async t => {
     });
     await close("in a container",there,there.one,there.two,viewer);
     await t.step("ccc rm takes the containers away",async () => {
+        // The last session was closed after the others, and its 30 seconds are not over yet.
+        await until(() => !t.running().some(({command}) => /docker\b.*\bexec\b/.test(command)),"every closed session has ended",40000);
         for (const folder of [shop,cafe]) {
             // No session is left in it. That the page prepared it keeps nobody from removing it.
             const terminal = t.terminal(folder), {text,code} = await terminal.run("ccc rm");

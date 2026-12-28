@@ -21,6 +21,9 @@ const folded = (path: string) => windows ? path.toLowerCase() : mac ? path.norma
 /** Whether two paths or names are the same text, as far as that is certain without a look at the disk. */
 export const sameSpelling = (left: string, right: string): boolean => folded(left) === folded(right);
 
+/** Git on a Mac puts the syllables of the paths it is given together, and compares them as text with those it wrote down. */
+export const spellingOfGit = (path: string, platform = process.platform): string => platform === "darwin" ? path.normalize("NFC") : path;
+
 // Use one observed spelling before computing containment and relative links.
 // Direct ownership comparisons still require their separate no-link/object
 // proof; native canonical spelling alone does not establish that authority.

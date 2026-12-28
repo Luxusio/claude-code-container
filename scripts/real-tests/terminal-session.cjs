@@ -7,6 +7,7 @@ const { join } = require("node:path");
 const { pathToFileURL } = require("node:url");
 const pty = require("node-pty");
 const { sandbox, center } = require("./web-support.cjs");
+const { trialHome } = require("./trial-home.cjs");
 
 sandbox(async t => {
     const folder = t.folder("shop-api"), entry = join(process.cwd(),"dist/index.js");
@@ -32,7 +33,7 @@ if (process.env.CCC_HELD && process.argv[1]?.endsWith("index.js")) {
 }`);
     /** A window of the user with `ccc` in it. */
     function open(words, more = {}) {
-        const env = {HOME:t.home,PATH:"/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",TERM:"xterm-256color",CCC_DEVICE_BROKER_AUTO_START:"0",
+        const env = {...trialHome(t.home),PATH:"/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",TERM:"xterm-256color",CCC_DEVICE_BROKER_AUTO_START:"0",
             NODE_OPTIONS:"--import=" + pathToFileURL(inside).href,MARK:"mine",...more};
         const began = Date.now(), child = pty.spawn(process.execPath,[entry,...words],{cwd:folder,env,cols:100,rows:30,name:"xterm-256color"});
         let text = "", code;
