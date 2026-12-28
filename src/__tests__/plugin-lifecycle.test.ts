@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, st
 import { join } from "node:path";
 import type { StepContext } from "@ccc/plugin-sdk";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { recordContainerFolders } from "../container/adapters/container-folders.js";
 import { allowFolder } from "../folder-access.js";
 import { copySample, edit, serverWith, until, writePlugin } from "./helpers/plugins.js";
 import { alive, gone, temporaryHome } from "./helpers/terminal-owner.js";
@@ -216,6 +217,37 @@ it("still asks when the session in the container is gone and the server has star
         expect((await s.find(id)).waiting).toBeDefined();
         expect((await who(s,id)).version).toBe("a");
     }
+});
+
+it("asks also where a container worked while no server ran, in a folder that is no project", async () => {
+    let s = server();
+    const folder = writePlugin(join(home,"loose/one"),reporter("a")), apart = writePlugin(join(home,"apart/two"),reporter("a"),{name:"test.two"});
+    await s.connect(folder); await s.connect(apart);
+    await s.feature.stop?.();
+    // As `ccc` does it before a container gets a folder.
+    recordContainerFolders([join(home,"loose")]);
+    for (const path of [folder,apart]) edit(join(path,"main.mjs"),() => reporter("b"));
+    s = server();
+    await s.feature.start?.();
+    await until(async () => (await s.find("test.one")).waiting,"review");
+    expect((await who(s,"test.one")).version).toBe("a");
+    await until(async () => (await who(s,"test.two")).version === "b","reload of the other one");
+});
+
+it("asks once about a plugin of the time before CCC wrote down what containers had", async () => {
+    let s = server();
+    const folder = writePlugin(join(home,"one"),reporter("a"));
+    await s.connect(folder);
+    await s.feature.stop?.();
+    rmSync(join(home,".ccc/server/containers"),{recursive:true});
+    edit(join(folder,"main.mjs"),() => reporter("b"));
+    s = server();
+    await s.feature.start?.();
+    const waiting = await until(async () => (await s.find("test.one")).waiting,"review");
+    expect((await who(s,"test.one")).version).toBe("a");
+    await s.call("pluginApprove",{plugin:"test.one",revision:waiting.revision,permissions:waiting.permissions});
+    edit(join(folder,"main.mjs"),() => reporter("c"));
+    await until(async () => (await who(s,"test.one")).version === "c","reload");
 });
 
 it("a session keeps hearing the version it started with, also after a restart, and that version ends with it", async () => {

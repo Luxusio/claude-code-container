@@ -185,9 +185,6 @@
   "src/plugin/composition/error-place.ts": {
     "fs": 1
   },
-  "src/plugin/composition/installed.ts": {
-    "fs": 1
-  },
   "src/plugin/composition/kit.ts": {
     "fs": 1
   },

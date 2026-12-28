@@ -5764,6 +5764,27 @@
    "type": "array"
   }
  },
+ "containers/folders.json": {
+  "1": {
+   "properties": {
+    "folders": {
+     "items": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "since": {
+     "type": "number"
+    }
+   },
+   "required": [
+    "since",
+    "folders"
+   ],
+   "type": "object"
+  }
+ },
  "dashboard/documents.json": {
   "1": {
    "properties": {

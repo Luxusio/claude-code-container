@@ -215,9 +215,10 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
     const readable = (plugin: Installed) => { if (plugin.problem && !plugin.problem.revision) delete plugin.problem; };
     /** Whether a container can write in the connected folder of this plugin, or could since it was connected. Keeps a yes. */
     async function exposed(id: string): Promise<boolean> {
-        const {source,contained} = need(id);
+        const plugin = need(id), {source,contained} = plugin;
         if (source.type !== "folder" || contained) return contained === true;
-        const found = await ports.contained(source.path);
+        // What the user confirmed last was seen, whoever wrote it.
+        const found = await ports.contained(source.path,confirmed(plugin)?.at ?? ports.now());
         if (found && find(id)) store.update(state => { const e = state.plugins.find(e => e.id === id); if (e) e.contained = true; });
         return found !== false; // Without an answer the user decides.
     }
