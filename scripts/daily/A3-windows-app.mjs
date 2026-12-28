@@ -102,6 +102,9 @@ await task("A3","Windows 앱 설치",async t => {
         await t.step("the Start menu opens it with the same session",async () => {
             // The Start menu starts the shortcut.
             execFileSync("powershell.exe",["-NoProfile","-Command",`Start-Process -FilePath '${link.replaceAll("'","''")}'`],{env:t.env,windowsHide:true});
+            const trace = async () => { for (let i = 0; i < 6; i++) { await delay(1500); console.log("   " + i + " " + JSON.stringify(t.running().filter(p => /CCC\.exe/i.test(p.command)).map(p => p.pid + " " + p.command.slice(-60)))); } };
+            console.log("   link " + existsSync(link)); await trace();
+            if (hands("front","CCC").status) { look("nothing-came"); execFileSync("powershell.exe",["-NoProfile","-Command",`Start-Process -FilePath '${link.replaceAll("'","''")}'`],{env:t.env,windowsHide:true}); await trace(); }
             await delay(4000);
             await front();
             await delay(5000);
