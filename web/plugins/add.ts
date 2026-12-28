@@ -83,7 +83,7 @@ export function addPlugin(app: App, {kit,shipped = [],add,check}: {kit?: string;
     show();
     /** Stands in the open place until the user goes to another one. */
     let elsewhere: HTMLElement | undefined;
-    return form({title:"플러그인 추가",action:"추가",body:[choice.root,body],opened(change) { main = change; update(); },
+    return form({title:"플러그인 추가",about:"",action:"추가",body:[choice.root,body],opened(change) { main = change; update(); },
         async submit() {
             sent = selected;
             const source = sources[sent];
