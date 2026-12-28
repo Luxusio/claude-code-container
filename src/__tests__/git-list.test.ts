@@ -111,7 +111,7 @@ const file = (path: string, layer: Row["layer"] = "untracked") => ({id:layer + p
 
 it("stages all files, also those that the list had no room for, and each of them once", async () => {
     const waiting = Array.from({length:2300},(_,i) => file(String(i).padStart(4,"0"))), sent: string[][] = [];
-    const folder = {status:{changes:waiting.slice(0,1000),truncated:true,unlisted:0},changes:1000,blocked:"",locked:() => false};
+    const folder = {visible:true,status:{changes:waiting.slice(0,1000),truncated:true,unlisted:0},changes:1000,blocked:"",locked:() => false};
     const runAll = async ([{request}]: {request: {files: string[]}}[]) => {
         sent.push(request.files);
         waiting.splice(0,1000);
@@ -128,11 +128,11 @@ it("stages all files, also those that the list had no room for, and each of them
 });
 
 it("gives back what was typed for a conflict that is gone, unless it is in the file", async () => {
-    const say = vi.fn(), side = {label:"",exists:true,text:""}, confirm = async () => true;
+    const giveBack = vi.fn(), side = {label:"",exists:true,text:""}, confirm = async () => true;
     const conflict = {id:"a",seen:"1",path:"src/a.ts",kind:"",base:side,ours:side,theirs:side,result:{...side,text:"old",editable:true,crlf:false}} satisfies Conflict;
     let leave = () => { /* stays */ };
     const folder = {checkout:"c",status:undefined,read:async () => conflict,poll:async () => undefined,write:async () => { leave(); return {told:false}; }};
-    const conflicts = new Conflicts({folder,message:{say},app:{confirm},compare:{close() { /* nothing is drawn */ }},choices:{now:() => () => true}} as never);
+    const conflicts = new Conflicts({folder,message:{giveBack,done() { /* nothing was said */ }},app:{confirm},compare:{close() { /* nothing is drawn */ }},choices:{now:() => () => true}} as never);
     const type = async (text: string) => {
         await conflicts.load({id:"a"} as Row,() => true);
         Object.assign(inPage(conflicts.root).querySelector("textarea")!,{value:text});
@@ -140,9 +140,9 @@ it("gives back what was typed for a conflict that is gone, unless it is in the f
     await type("mine");
     conflicts.put();
     conflicts.keep([{id:"a"} as Row]);
-    expect(say).not.toHaveBeenCalled();
+    expect(giveBack).not.toHaveBeenCalled();
     conflicts.keep([]);
-    expect(say.mock.calls).toEqual([[expect.stringContaining("복사하세요"),{kind:"state",output:"src/a.ts\nmine"}]]);
+    expect(giveBack.mock.calls).toEqual([[expect.stringMatching(/^src\/a\.ts.*복사하세요/),"mine"]]);
     expect(conflicts.dirty).toBe(false);
     // Saved while the user went to another file.
     await type("saved");
@@ -150,7 +150,7 @@ it("gives back what was typed for a conflict that is gone, unless it is in the f
     inPage(conflicts.root).all.find(e => e.tag === "button" && e.textContent === "이 내용으로 해결")!.press();
     await vi.waitFor(() => expect(conflicts.dirty).toBe(false));
     conflicts.keep([]);
-    expect(say).toHaveBeenCalledTimes(1);
+    expect(giveBack).toHaveBeenCalledTimes(1);
 });
 
 it("writes out signs that turn the direction of code", () => {

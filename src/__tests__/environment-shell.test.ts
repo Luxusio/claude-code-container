@@ -69,7 +69,8 @@ afterEach(async () => {
     for (const child of children) if (child.exitCode === null) child.kill("SIGKILL");
     await vi.waitFor(() => expect(claims()).toHaveLength(0),20000).catch(() => undefined);
     vi.unstubAllEnvs();
-    rmSync(home,{recursive:true,force:true});
+    // What took over from a killed session can still write its last file.
+    rmSync(home,{recursive:true,force:true,maxRetries:10,retryDelay:100});
 });
 const until = (check: () => void) => vi.waitFor(check,{interval:50});
 const locks = () => { try { return readdirSync(join(home,".ccc/run/locks")).filter(n => n.endsWith(".lock")); } catch { return []; } };

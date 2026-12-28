@@ -211,10 +211,10 @@ function rpc(base,owner,token,params){return new Promise((resolve,reject)=>{cons
  if(physical)controller(()=>{leaseFile=path.join(home,'.ccc/devices/physical-leases/android-device/locks/FIXTURE-USB.json');fs.mkdirSync(path.dirname(leaseFile),{recursive:true});initialExpiry=new Date(Date.now()+10000).toISOString();fs.writeFileSync(leaseFile,JSON.stringify({backend:'android-device',hardwareId:'FIXTURE-USB',ownerId:owner,deviceId:id,claimId:'fixture-claim',claimNonce:'fixture-nonce',expiresAt:initialExpiry}),{mode:0o600});});
  let state=scenario.command==='device_reboot'?'Running':'Off';
  const fixtureProviderPaths={tart:path.join(home,'fake/tart'),'powershell.exe':path.join(home,'fake/powershell.exe'),adb:path.join(home,'fake/adb'),'ssh.exe':path.join(home,'fake/ssh.exe'),ssh:path.join(home,'fake/ssh')};
- // Linux guest transport uses the explicitly configured providerPaths.ssh token.
- const expectedGui=linux?hyperv.hyperVLinuxGuiReadyCommand({executable:fixtureProviderPaths.ssh,deviceRoot:initial.deviceRoot,privateRoot:initial.privateRoot,sshPrivateKeyPath:initial.sshPrivateKeyPath,knownHostsPath:initial.sshKnownHostsPath,guestUsername:initial.guestUsername,networkAddress:initial.networkAddress,timeoutMs:30000}):null;
+ // The broker asks for ssh.exe first, for Linux guests too.
+ const expectedGui=linux?hyperv.hyperVLinuxGuiReadyCommand({executable:fixtureProviderPaths['ssh.exe'],deviceRoot:initial.deviceRoot,privateRoot:initial.privateRoot,sshPrivateKeyPath:initial.sshPrivateKeyPath,knownHostsPath:initial.sshKnownHostsPath,guestUsername:initial.guestUsername,networkAddress:initial.networkAddress,timeoutMs:30000}):null;
  function ownedSshResponse(command){
-  if(command.executable!==fixtureProviderPaths.ssh)return deny('unallocated SSH executable',[command.executable]);
+  if(command.executable!==fixtureProviderPaths['ssh.exe'])return deny('unallocated SSH executable',[command.executable]);
   const exactGui=command.mode===expectedGui.mode&&command.executable===expectedGui.executable&&JSON.stringify(command.args)===JSON.stringify(expectedGui.args);
   return{...command,status:scenario.guestFailure?1:0,stdout:scenario.guestFailure?'':exactGui?'CCC_HYPER_V_GUI_READY\n':'ccc-hyper-v-linux-ready\n',stderr:scenario.guestFailure?'fixture-private-provider-output':''};
  }

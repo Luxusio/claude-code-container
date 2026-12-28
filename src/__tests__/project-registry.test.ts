@@ -471,7 +471,7 @@ it("asks also for the folders that others name", async () => {
     const watch = driveWatch(path => path === "/copy" ? Promise.reject(Object.assign(new Error("down"),{code:"EHOSTDOWN"})) : Promise.resolve({dev:1n}));
     watch.include(() => [{path:"/copy"}]);
     await watch.look([]);
-    expect(watch.isAway("/copy/src")).toBe(true);
+    expect(watch.isAway("/copy" + sep + "src")).toBe(true);
 });
 it("opens a project after only the letter case of its folder was changed", () => {
     const projects = nativeProjects(), path = folder("App"), {id} = projects.open(path).project;
