@@ -72,6 +72,21 @@ it.skipIf(process.getuid?.() !== 0)("brings the settings as root into the home o
     expect(readdirSync(inside("home/ccc"))).toEqual([".gitconfig"]);
 });
 
+inContainer("changes the user of the program only as the system allows it", () => {
+    // In the container it starts as root. Once it is the user, the system refuses to set the groups.
+    const rules = `import os
+me = [0]
+def groups(_):
+    if me[0] != 0: raise PermissionError(1, "Operation not permitted")
+os.geteuid, os.setgroups, os.setegid, os.seteuid = lambda: me[0], groups, lambda _: None, lambda uid: me.__setitem__(0, uid)
+`;
+    change = script => script.replace("import fcntl, os",() => rules + "import fcntl, os");
+    if (process.getuid!() === 0) chownSync(inside("home/ccc"),1000,1000);
+    host("[user]\n\tname = Me\n");
+    start();
+    expect([value("user.name"),warned,readdirSync(inside("home/ccc")).sort()]).toEqual(["Me",[],[".gitconfig"]]);
+});
+
 inContainer("shows programs that ask only for the settings of the user the ones of the computer", () => {
     host("[user]\n\tname = Me\n[include]\n\tpath = more\n[remote \"a.b\"]\n\tfetch = +one\n\tfetch = +two\n");
     start();

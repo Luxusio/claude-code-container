@@ -715,7 +715,7 @@ it("tells the inbox once when automatic issues wait for an account, or for a pro
     w.refusal.code = "runtime-missing";
     await map(w,{},1);
     await until(async () => await waiting("environment") === 6,"wait for the program");
-    expect(await notices()).toMatchObject([{kind:"question",text:expect.stringContaining("CLI가 이 컴퓨터에 없습니다")}]);
+    expect(await notices()).toMatchObject([{kind:"question",text:expect.stringContaining("AI 도구가 이 컴퓨터에 없습니다")}]);
     expect((await w.call("integrationState")).records.every((r: any) => r.plan?.project === w.project)).toBe(true);
     expect(w.report.mock.calls).toEqual([]);
     // One after the other leaves. The notice stays until nobody waits for it.

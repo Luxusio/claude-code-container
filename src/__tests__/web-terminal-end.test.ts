@@ -1,14 +1,15 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StandInElement, standInPage } from "./helpers/page-elements.js";
 
-interface Drawn { options: {linkHandler: {activate(event: unknown, address: string): void}; macOptionClickForcesSelection?: boolean; altClickMovesCursor?: boolean}; modes: {mouseTrackingMode?: string}; type(data: string): void }
+interface Drawn { options: {linkHandler: {activate(event: unknown, address: string): void}; macOptionClickForcesSelection?: boolean; altClickMovesCursor?: boolean}; modes: {mouseTrackingMode?: string}; type(data: string): void; asks: ((params: number[]) => boolean)[] }
 const {ask,drawn} = vi.hoisted(() => ({ask:vi.fn(async (_question: {text?: string; signal?: AbortSignal}) => true),drawn:[] as unknown[]}));
 vi.mock("../../web/app/questions",() => ({ask}));
 vi.mock("@xterm/xterm",() => ({Terminal:class {
     type: (data: string) => void = () => undefined;
     constructor(public options: object) { drawn.push(this); }
-    cols = 80; rows = 24; modes = {}; buffer = {active:{type:"normal"}}; unicode = {activeVersion:"6"}; parser = {registerCsiHandler() { /* not asked */ }};
+    cols = 80; rows = 24; modes = {}; buffer = {active:{type:"normal"}}; unicode = {activeVersion:"6"}; asks: ((params: number[]) => boolean)[] = []; parser = {registerCsiHandler:(_id: object, ask: (params: number[]) => boolean) => { this.asks.push(ask); }};
     loadAddon() { /* nothing to load */ }
+    focus() { /* nobody types */ }
     onData(type: (data: string) => void) { this.type = type; }
     attachCustomKeyEventHandler() { /* nobody types */ }
     open(root: StandInElement) { const screen = new StandInElement("div"); screen.className = "xterm-screen"; root.append(screen); }
@@ -117,13 +118,13 @@ async function typing() {
         if (fail) throw Object.assign(new Error("offline"),{code:"offline"});
         return {data:output.slice(input.after),cursor:output.length,end:output.length,gap:false,owner:true,lease:1,sequence:0,exited:false,state:"running",cols:80,rows:24};
     };
-    const view = openTerminal({project:"p",id:"s"},{request:request as never,image:vi.fn(),client:"c",ended:vi.fn()},true), term = drawn.at(-1) as Drawn;
+    const image = vi.fn(), view = openTerminal({project:"p",id:"s"},{request:request as never,image,client:"c",ended:vi.fn()},true), term = drawn.at(-1) as Drawn;
     Object.assign(view.root,{clientHeight:100,clientWidth:100});
     const print = (text: string) => { output += text; wake(); };
     view.setVisible(true);
     print("$ ");
     await vi.waitFor(() => expect(view.status()).toMatchObject({owner:true,answered:true}));
-    return {view,term,sent,print,waits:() => vi.waitFor(() => expect(waiting).toBe(true)),cut(next: boolean) { fail = next; wake(); }};
+    return {view,term,sent,image,print,waits:() => vi.waitFor(() => expect(waiting).toBe(true)),cut(next: boolean) { fail = next; wake(); }};
 }
 const question = "\x1b[c", answer = "\x1b[?1;2c";
 
@@ -220,4 +221,58 @@ it("takes the question about a link away with its terminal", async () => {
     expect(signal().aborted).toBe(false);
     view.dispose();
     expect(signal().aborted).toBe(true);
+});
+
+describe("files given to a terminal",() => {
+    const png = new File(["x"],"화면.png",{type:"image/png"}), pdf = new File(["x"],"요구 사항.pdf",{type:"application/pdf"});
+    const give = (type: "paste" | "drop" | "dragover", files: File[]) => {
+        const data = {files,types:files.length ? ["Files"] : [],getData:() => ""};
+        return Object.assign(new Event(type,{cancelable:true}),type === "paste" ? {clipboardData:data} : {dataTransfer:data});
+    };
+    const holding = (read: () => Promise<unknown>) => { vi.stubGlobal("navigator",{clipboard:{read:vi.fn(read)}}); };
+
+    it("takes a dropped picture like a pasted one, and leaves nothing to the browser",async () => {
+        const {view,sent,image} = await typing();
+        image.mockResolvedValue({path:"/images/1.png"});
+        for (const type of ["dragover","drop"] as const) {
+            const event = give(type,[png]);
+            view.root.dispatchEvent(event);
+            expect(event.defaultPrevented).toBe(true);
+        }
+        await vi.waitFor(() => expect(sent).toEqual(["/images/1.png "]));
+        expect(image).toHaveBeenCalledExactlyOnceWith("p","s",png);
+        view.dispose();
+    });
+    it.each(["paste","drop"] as const)("says after a %s that another file cannot go this way",async type => {
+        const {view,image} = await typing();
+        view.root.dispatchEvent(give(type,[pdf]));
+        expect(view.status().note).toMatchObject({kind:"state",text:expect.stringContaining("그림만")});
+        expect(image).not.toHaveBeenCalled();
+        view.dispose();
+    });
+    it("keeps what it says until the user types, also when the program asks where the cursor is",async () => {
+        const {view,term,sent} = await typing();
+        view.root.dispatchEvent(give("drop",[pdf]));
+        expect(term.asks[0]([6])).toBe(false);
+        term.type("\x1b[5;3R");
+        await vi.waitFor(() => expect(sent).toEqual(["\x1b[5;3R"]));
+        expect(view.status().note).toBeDefined();
+        // Shift+F3 looks the same.
+        term.type("\x1b[1;2R");
+        expect(view.status().note).toBeUndefined();
+        view.dispose();
+    });
+    it("looks for the picture that a paste as plain text does not mention",async () => {
+        const {view,sent,image} = await typing();
+        image.mockResolvedValue({path:"/images/2.png"});
+        holding(async () => [{types:["image/png"],getType:async () => png}]);
+        view.root.dispatchEvent(give("paste",[]));
+        await vi.waitFor(() => expect(sent).toEqual(["/images/2.png "]));
+        holding(async () => { throw new Error("not allowed"); });
+        view.root.dispatchEvent(give("paste",[]));
+        await new Promise(done => setTimeout(done));
+        expect(image).toHaveBeenCalledOnce();
+        expect(view.status().note).toBeUndefined();
+        view.dispose();
+    });
 });

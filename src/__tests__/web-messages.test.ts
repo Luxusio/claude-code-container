@@ -89,3 +89,36 @@ it("names sessions of other projects with their project, and offers to link only
     expect(offered).toEqual([["api","검토"],["프로젝트 없이 연 세션","질문"]]);
     panel.dispose();
 });
+
+it("shows the messages of the main conversation on the page of a project, and follows it to its next session", async () => {
+    const {mount} = await import("../../web/messages/panel.js");
+    const {setPage} = await import("../../web/app/page.js");
+    setPage({store:{on:() => () => undefined,session:(_project: string, id: string) => ({id,title:id,state:"running",refs:{runtime:"claude"}})}} as unknown as Page);
+    let main: {session: string} | undefined;
+    const read: unknown[] = [], heard = new Set<(events: ServerEvent[], gap: boolean) => void>();
+    const app = {failed:vi.fn(),onEvents:(_types: string[], handle: (events: ServerEvent[], gap: boolean) => void) => { heard.add(handle); return () => { heard.delete(handle); }; },
+        async request(action: string, params: {session?: string}) {
+            if (action === "threadRead") return {main,threads:[]};
+            read.push(params);
+            return {session:{id:params.session,receives:true,queued:0,delegates:false,parentMissing:false},others:[],elsewhere:[],messages:[]};
+        }};
+    const root = inPage(document.createElement("div")), panel = mount(root as unknown as HTMLElement,app as unknown as App,{project:"p"});
+    const changed = () => { for (const tell of heard) tell([{sequence:1,at:1,type:"thread.changed",project:"p"}],false); };
+    panel.setVisible(true);
+    await vi.waitFor(() => expect(root.textContent).toContain("아직 열린 대화가 없습니다."));
+    expect(read).toEqual([]);
+    main = {session:"first"};
+    changed();
+    await vi.waitFor(() => expect(read).toEqual([{project:"p",session:"first"}]));
+    await vi.waitFor(() => expect(root.textContent).toContain("만들기 권한"));
+    main = {session:"second"};
+    changed();
+    await vi.waitFor(() => expect(read.at(-1)).toEqual({project:"p",session:"second"}));
+    // A session that the user opens is the one that is meant.
+    panel.setScope!({project:"p",session:"own"});
+    await vi.waitFor(() => expect(read.at(-1)).toEqual({project:"p",session:"own"}));
+    panel.setScope!({project:"p"});
+    await vi.waitFor(() => expect(read.at(-1)).toEqual({project:"p",session:"second"}));
+    panel.dispose();
+    expect(heard.size).toBe(0);
+});

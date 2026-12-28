@@ -136,7 +136,7 @@ await sandbox(async t => {
         await l("dialog [data-action=use-folder]").click();
         await picture("add-project");
         await l("dialog button[type=submit]").click();
-        await l("dialog").getByRole("heading",{name:"cart에 새 세션"}).waitFor();
+        await l("dialog").getByRole("heading",{name:"cart에 새 스레드"}).waitFor();
         await page.keyboard.press("Escape");
         await l("dialog").waitFor({state:"detached"});
         await l(".overview h1").getByText("cart").waitFor();

@@ -1030,7 +1030,7 @@ function nativeContainerToolInstallation() {
             switch (event.kind) {
                 case "claude-restored": console.error(event.version ? `Reusing claude ${event.version} from the shared volume.` : "Reusing claude from the shared volume."); break;
                 case "claude-installing": console.error("Installing claude (first run)..."); break;
-                case "npm-installing": console.error(`Installing ${event.command}...`); break;
+                case "npm-installing": console.error(`Installing ${event.command} (first run, this can take a minute)...`); break;
                 case "npm-repairing": console.error(`${event.command} is installed but does not run${event.reason ? ` (${event.reason})` : ""}. Installing it again...`); break;
                 case "bubblewrap-installing": console.error("Installing bubblewrap for Codex..."); break;
                 case "uv-installing": process.stderr.write("\x1b[2m▸ Installing uv (one-time, ~30-60s)...\x1b[0m\n"); break;

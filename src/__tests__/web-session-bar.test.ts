@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { App, Change, Send } from "../../web/app/contract.js";
+import { RequestError, type App, type Change, type Send } from "../../web/app/contract.js";
 import { setPage } from "../../web/app/page.js";
 import type { Project, Session } from "../../web/app/store.js";
 import { placeOf } from "../../web/app/where.js";
 import { inPage, StandInElement, standInPage } from "./helpers/page-elements.js";
 
-vi.mock("../../web/terminal/surface",() => ({createSurface:() => ({nodes:[],show() {},setVisible() {},dispose() {}})}));
+vi.mock("../../web/terminal/surface",() => ({createSurface:() => ({nodes:[],show() {},typing:() => false,asks:() => false,setVisible() {},dispose() {}})}));
 vi.mock("../../web/terminal/pool",() => ({terminalFor:vi.fn(),forget:vi.fn()}));
 import { sessionMenu } from "../../web/sessions/menu.js";
 import { mount } from "../../web/sessions/view.js";
@@ -16,20 +16,22 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllGlobals(); });
 
-function shown(more: Partial<Session>, talk: Promise<unknown> = new Promise(() => undefined)) {
+let redraw: () => void;
+function shown(more: Partial<Session>, talk?: object) {
     const session = {id:"s",project:"p",source:"ccc",title:"s",label:"s",state:"running",mode:"pty",origin:"user",refs:{runtime:"claude"},...more} as Session;
-    const store = {project:() => undefined,session:() => session,sessions:() => [session],visits:() => 0,view:() => ({project:"p",session:"s"}),on:() => () => undefined,loadSessions:async () => undefined};
+    const store = {project:() => undefined,session:() => session,sessions:() => [session],visits:() => 0,view:() => ({project:"p",session:"s"}),on:(run: () => void) => { redraw = run; return () => undefined; },loadSessions:async () => undefined};
     // Offline, so the line about tasks is not loaded.
     setPage({store,terminal:{},connection:{reachable:() => new Promise(() => undefined)}} as never);
     const failed = vi.fn();
-    const request = async (action?: string) => { if (action === "talkRead") { const now = talk; talk = new Promise(() => undefined); return now; } throw Object.assign(new Error("no"),{code:"invalid"}); };
+    let read = 0;
+    const request = async (action?: string) => { if (action === "talkRead") return talk && !read++ ? talk as never : new Promise<never>(() => undefined); throw Object.assign(new Error("no"),{code:"invalid"}); };
     const change = async ({run}: Change<unknown>) => ({value:await run(request as Send),told:false});
     const app = {failed,confirm:async () => true,request,change,onEvents:() => () => undefined};
     const root = new StandInElement("div");
     const panel = mount(root as unknown as HTMLElement,app as unknown as App,{project:"p",session:"s"});
     panel.setVisible(true);
     const items = sessionMenu(app as unknown as App,session), bar = inPage(root).all.find(e => e.className === "bar")!;
-    return {root,failed,items,bar,actions:items.map(i => i.data!.action + " " + i.label)};
+    return {root,session,failed,items,bar,actions:items.map(i => i.data!.action + " " + i.label)};
 }
 
 it("offers for a session from outside only to remove it, and only once it does not run", () => {
@@ -70,6 +72,46 @@ it("leaves the room above a running session to its terminal, and says how a sess
     const {bar} = shown({state:"exited",resumable:true});
     expect(bar.hidden).toBe(false);
     expect(bar.textContent).toMatch(/종료됨.*같은 설정으로 새 세션/);
+});
+
+it("shows the conversation of a session that has ended, also on a page that never saw it run", async () => {
+    const said = {state:"1",entries:[{id:"a",at:1,kind:"user",text:"메뉴판 만들기"}],listens:false,busy:false,said:[],entered:[]};
+    const talkOf = (root: StandInElement) => inPage(root).all.find(e => e.className === "session-talk")!;
+    const {root} = shown({state:"exited",resumable:true},said);
+    await vi.waitFor(() => expect(talkOf(root).hidden).toBe(false));
+    // Nothing was said in it. Its terminal may tell why.
+    const empty = shown({state:"exited"},{...said,entries:[]});
+    await new Promise(done => setTimeout(done,50));
+    expect(talkOf(empty.root).hidden).toBe(true);
+    // The program gave up by itself. Its last lines say why, and not the words from before.
+    const failed = shown({state:"exited",exitCode:1,resumable:true},said);
+    await new Promise(done => setTimeout(done,50));
+    expect(talkOf(failed.root).hidden).toBe(true);
+    // It was to go on with a conversation, and ended before it could.
+    const again = shown({state:"running"},said);
+    await new Promise(done => setTimeout(done,50));
+    Object.assign(again.session,{state:"exited",exitCode:0});
+    redraw();
+    expect(talkOf(again.root).hidden).toBe(true);
+});
+
+it("follows a session that was replaced while its page opened, without a word about the old one", async () => {
+    let read = 0;
+    const session = {id:"s",project:"p",source:"ccc",title:"s",state:"running",mode:"pty",refs:{runtime:"claude"}} as Session, failed = vi.fn();
+    const refusal = new RequestError("not-found","",undefined,{kind:"state",action:"talkRead",original:""});
+    const open = (listed: () => Session | undefined, loadSessions = vi.fn(async () => { read++; })) => {
+        setPage({store:{project:() => undefined,session:listed,sessions:() => [],visits:() => 0,view:() => ({project:"p",session:"s"}),on:() => () => undefined,listed:() => "read",loadSessions},terminal:{},connection:{reachable:() => new Promise(() => undefined)}} as never);
+        const panel = mount(new StandInElement("div") as unknown as HTMLElement,{failed,request:async () => { throw refusal; },onEvents:() => () => undefined} as unknown as App,{project:"p",session:"s"});
+        panel.setVisible(true);
+        return loadSessions;
+    };
+    const load = open(() => read ? undefined : session);
+    await vi.waitFor(() => expect(load).toHaveBeenCalledWith("p"));
+    await new Promise(done => setTimeout(done,20));
+    expect(failed).not.toHaveBeenCalled();
+    // One that the list still has is a failure.
+    open(() => session);
+    await vi.waitFor(() => expect(failed).toHaveBeenCalledExactlyOnceWith(refusal,{about:"대화를 읽지 못했습니다."}));
 });
 
 it("names beside a session only a place that is not the usual one",() => {

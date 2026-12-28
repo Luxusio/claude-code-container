@@ -95,7 +95,7 @@ it("neither cleaning a working copy nor removing a worktree takes a running cont
     const main = projects.list()[0].checkouts[0].id;
     const {worktrees} = await ask("gitReferences",{project,checkout:main});
     const remove = {kind:"worktree-remove",worktree:worktrees.find((w: {path: string}) => w.path === copies[1].path).id};
-    expect((await ask("gitPreview",{project,checkout:main,request:remove})).blocked).toMatchObject({code:"in-use",message:expect.stringContaining("컨테이너")});
+    expect((await ask("gitPreview",{project,checkout:main,request:remove})).blocked).toMatchObject({code:"environment-running",message:expect.stringContaining("컨테이너")});
     expect(existsSync(copies[1].path)).toBe(true);
     container({state:"stopped",id,claims:[]});
     expect((await clean(copies[0].path)).removed).toBe(copies[0].path);
@@ -121,7 +121,7 @@ it.each([
     const main = projects.list()[0].checkouts[0].id, {worktrees} = await ask("gitReferences",{project,checkout:main});
     const request = {kind:"worktree-remove",worktree:worktrees.find((w: {path: string}) => w.path === path).id};
     const preview = () => ask("gitPreview",{project,checkout:main,request});
-    expect((await preview()).blocked).toMatchObject({code:"in-use",message:expect.stringContaining("컨테이너")});
+    expect((await preview()).blocked).toMatchObject({code:expect.stringMatching(/^environment-/),message:expect.stringContaining("컨테이너")});
     expect(existsSync(path)).toBe(true);
     container({state:"stopped",id,claims:[]});
     expect((await preview()).blocked).toBeUndefined();
@@ -156,7 +156,7 @@ async function prepared(open: object[] = []) {
     }
     return {ask,projects,project,checkout,path,move,clean,preview,disconnect};
 }
-const inUse = {code:"in-use",message:expect.stringContaining("컨테이너")};
+const inUse = {code:"environment-running",message:expect.stringContaining("컨테이너")};
 
 it("deletes no copy that was moved and connected again while its container runs on", async () => {
     const {ask,project,checkout,move,clean,preview} = await prepared(), moved = move("moved");
@@ -411,7 +411,7 @@ it.each(["connected again","connected again and then disconnected","disconnected
     const {worktrees} = await ask("gitReferences",{project,checkout:main});
     const request = {kind:"worktree-remove",worktree:worktrees.find((w: {path: string}) => w.path === moved).id};
     const blocked = async () => (await ask("gitPreview",{project,checkout:main,request})).blocked;
-    expect(await blocked()).toMatchObject({code:"in-use",message:expect.stringContaining("컨테이너")});
+    expect(await blocked()).toMatchObject({code:expect.stringMatching(/^environment-/),message:expect.stringContaining("컨테이너")});
     // The settings show the container that has to be stopped.
     expect((await ask("environmentLeft")).containers).toMatchObject([{path}]);
     // A copy that has nothing to do with it is not held up.

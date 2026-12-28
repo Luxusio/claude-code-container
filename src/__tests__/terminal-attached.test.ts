@@ -121,6 +121,11 @@ it("runs the typed command again and adds the link of the server before the word
     expect(args.slice(-2)).toEqual(["resume","id"]);
     expect(args.join(" ")).toContain(":5/mcp");
     expect(env).toMatchObject({A:"b",CCC_AGENT_KEY:"k"});
+    // What the user writes in the page reaches the CLI. Codex gets it through a program of CCC, which knows only a plain start.
+    expect(env).not.toHaveProperty("CCC_LINKED_CODEX");
+    expect(typedCommand({...typed,words:[]},"/a",{port:5,key:"k"}).env).toMatchObject({CCC_LINKED_CODEX:expect.stringMatching(/^\/home\/ccc\/\.codex\/ccc-link\/.+\/run\.mjs$/)});
+    expect(typedCommand({...typed,runtime:"claude",tool:"claude",words:["--continue"]},"/a",{port:5,key:"k"}).args)
+        .toEqual(expect.arrayContaining([expect.stringMatching(/^--plugin-dir=\/home\/ccc\/\.claude\/ccc-link\//)]));
     expect(typedCommand({...typed,runtime:"shell",tool:"shell",words:[]},"/a",{port:5,key:"k"})).toMatchObject({args:["--x","/ccc.js","--env","A=1","shell"],env:{A:"b"}});
 });
 

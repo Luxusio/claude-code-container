@@ -50,7 +50,8 @@ const options = (names: Record<string,string>) => Object.entries(names).map(([va
 interface Choice { runtime: string; mode: string; environment?: string }
 
 export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: Scope): Panel => {
-    let scope = first, visible = false;
+    /** `scope`: the page of a project shows its main conversation, so the messages there are those of that session. */
+    let given = first, scope = first, visible = false;
     const {store} = page();
     /** Unsent text of every session. The fields themselves are never drawn again, so an open composition is safe. */
     const drafts = createDrafts<{message: string; task: string; permit?: Permit; /** With what the user started the child, whose answer never came. */ choice?: Choice}>({
@@ -112,7 +113,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
 
     /** What is below `problem`: nothing while the first answer is on its way. */
     let below: HTMLElement | undefined;
-    const noSession = empty("세션을 선택하세요.");
+    const noSession = empty("세션을 선택하세요."), noTalk = empty("아직 열린 대화가 없습니다. 말을 걸면 여기에 메시지와 권한이 나옵니다.");
     function showBelow(next: HTMLElement | undefined) {
         if (next === below) return;
         below = next;
@@ -177,7 +178,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     function draw() {
         const view = conversation.value(), self = view && store.session(scope.project,key());
         // Before the first answer `problem` says what happens. A session that was removed has nothing to say.
-        if (!view || !self) return showBelow(!scope.session || view !== undefined ? noSession : undefined);
+        if (!view || !self) return showBelow(!scope.session ? given.project && !given.session ? noTalk : noSession : view !== undefined ? noSession : undefined);
         // Each of the two answers may be the newer one. Nothing reaches a program that has ended.
         const receives = (known: Known, listed: Session) => known.receives && sessionState(listed).life === "running";
         const s = {...view.session,receives:receives(view.session,self)}, tool = self.refs.runtime;
@@ -190,7 +191,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             : !s.receives ? sessionState(self).label + ". 메시지를 받을 수 없습니다."
             : "입력 중인 글은 건드리지 않습니다. 다음에 입력을 보내거나 세션이 메시지함을 읽을 때 전달됩니다." + (s.queued ? " 지금 " + s.queued + "개가 기다립니다." : ""));
         compose.hidden = !s.receives;
-        const name = (id: string) => id === "operator" ? "나" : id === "main-agent" ? "메인 에이전트" : id === s.id ? "이 세션" : store.session(scope.project,id)?.title ?? distantName(id) ?? "제거된 세션";
+        const name = (id: string) => id === "operator" ? "나" : id === "main-agent" ? "메인 에이전트" : id === "ccc" ? "CCC" : id === s.id ? "이 세션" : store.session(scope.project,id)?.title ?? distantName(id) ?? "제거된 세션";
         const bodyOf = (m: Message) => !ended(m) ? m.text : store.session(scope.project,m.from)?.agent?.phase === "unknown"
             ? "CCC가 결과를 확인할 수 없다고 알렸습니다." : "CCC가 작업이 끝났다고 알렸습니다.";
         const why = ({state,reason = ""}: Message) => state === "unconfirmed" ? "도구가 가져갔지만 읽었는지 알 수 없습니다. " + (unsure[reason] ?? "")
@@ -252,6 +253,18 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         enable();
     }
     const reading = createReading(app);
+    reading.reader<string,{session?: string}>({
+        place:problem,
+        of:() => given.session ? undefined : given.project,
+        read:async (project,signal) => ({session:(await app.request<{main?: {session?: string}}>("threadRead",{project},signal)).main?.session}),
+        events:["thread.changed","session.started","session.ended"],
+        about:e => !e.project || e.project === given.project,
+        draw(value) {
+            scope = given.session ? given : {...given,session:value?.session};
+            reading.moved();
+            draw();
+        },
+    });
     /** Null: the session was removed. */
     const conversation = reading.reader<{project: string; session: string},View | null>({
         place:problem,
@@ -334,7 +347,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             await act("작업 " + child.listed.title,"취소했습니다.",(send,{project}) => send("delegateCancel",{project,session:child.id}));
     }
     async function permit() {
-        const own = draft(), meant = own.permit;
+        const own = drafts.hold(key()), meant = own().permit;
         const create: Create = {enabled:boxOf(allowed).checked,depth:Number(depth.control.value),children:Number(count.control.value),
             runtimes:chosen(tools),environments:chosen(spots)};
         const view = conversation.value();
@@ -348,7 +361,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         if (!saved) return;
         if (saved.value.reduced && !saved.told) app.say(lessSaved);
         // What was changed meanwhile is not saved.
-        if (own.permit === meant) own.permit = undefined;
+        if (own().permit === meant) own().permit = undefined;
         if (id === key()) draw();
     }
     const unwatch = [
@@ -365,7 +378,11 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             // The list may have changed meanwhile, also if the next answer is the same.
             if (next) draw();
         },
-        setScope(next) { scope = next; },
+        setScope(next) {
+            const same = next.project === given.project && !next.session && !given.session;
+            given = next;
+            if (!same) scope = next;
+        },
         dirty:() => drafts.written(),
         dispose() {
             visible = false;

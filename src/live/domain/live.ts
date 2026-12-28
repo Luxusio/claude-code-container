@@ -1,7 +1,8 @@
 /** One screen of the agent that a person can watch and use. Title and address come from the app: untrusted text. */
 export interface LiveScreen { id: string; kind: string; title: string; address: string; session: string }
-/** Why there is nothing to look at. `local`: the session runs without a container. `older`: its container cannot show screens yet. */
-export type NoScreens = "local" | "older";
+/** Why there is nothing to look at. `local`: the session runs without a container. `older`: its container cannot show screens yet.
+ *  `shared`: its container uses the network of the host. There the browser of the agent is no screen, and no app has a window. */
+export type NoScreens = "local" | "older" | "shared";
 /** What the page gets, in this order. A picture is base64 and covers one area of the screen. */
 export type LiveItem = {number: number} & ({event: Record<string,unknown> & {type: string}} | {picture: Record<string,unknown> & {data: string}});
 

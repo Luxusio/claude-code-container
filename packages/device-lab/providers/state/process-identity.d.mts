@@ -144,6 +144,8 @@ export type RefreshedRuntimeProcessRecord<Runtime> = Runtime extends object
     ? Runtime | (Omit<Runtime, "processIdentity"> & { processIdentity: ProcessIdentity })
     : Runtime;
 
+/** What Windows PowerShell is asked about one process. */
+export function windowsProcessIdentityScript(pid: number): string;
 export function readProcessIdentity(pid: unknown, options?: ProcessIdentityBudgetOptions): ProcessIdentity | null;
 export function readProcessIdentityAsync(pid: unknown, options?: ProcessIdentityBudgetOptions): Promise<ProcessIdentity | null>;
 export function waitForProcessIdentity(pid: unknown, timeoutMs?: unknown): Promise<ProcessIdentity | null>;

@@ -19,6 +19,15 @@ it("shows the full name of a tool of another program on the card", async () => {
     expect(text("mcp__ccc_agent__thread_start")).toContain("스레드에 맡기기 · mcp__ccc_agent__thread_start");
 });
 
+it("asks about work outside of the container once, for this conversation, or not", async () => {
+    const {askCard} = await import("../../web/talk/ask.js"), decide = vi.fn(() => Promise.resolve(false));
+    const card = inPage(askCard({id:"a",tool:"thread_message",about:{thread:"영수증",text:"영수증 고치기"}},{terminal() {},decide}));
+    expect(card.textContent).toContain("‘영수증’ 스레드에 이 일을 맡길까요?"); expect(card.textContent).toContain("영수증 고치기");
+    for (const [label,...given] of [["이번만 허락",true],["이 대화에서 계속 허락",true,{for:"always"}],["거절",false]] as const) {
+        card.all.find(e => e.tag === "button" && e.textContent === label)!.press(); await new Promise(done => setTimeout(done)); expect(decide).toHaveBeenLastCalledWith(...given);
+    }
+});
+
 it("says that an answer in own words is too long instead of cutting it", async () => {
     const {askCard} = await import("../../web/talk/ask.js"), decide = vi.fn(async () => true), question = "어디?";
     const card = inPage(askCard({id:"long",tool:"AskUserQuestion",about:{},choices:[{question,options:[{label:"여기"}]}]},{terminal() {},decide}));

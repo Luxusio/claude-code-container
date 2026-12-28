@@ -16,6 +16,11 @@ it("makes one short clean line of a prompt", () => {
     expect(nameFrom("a\u202eb\u0007 c")).toBe("a b  c");
     expect([...nameFrom("가".repeat(80))!]).toHaveLength(60);
     expect([...cleanName("😀".repeat(80))]).toHaveLength(60);
+    // Emoji are joined to one picture, and a Mac gives Korean in parts.
+    for (const name of ["👨‍👩‍👧 가족 ❤️","👩🏽‍💻 일","❤️‍🔥"]) expect(cleanName(name)).toBe(name);
+    expect(cleanName("a\u200db\u200d")).toBe("a b");
+    expect(cleanName("한글 이름 ".repeat(8).normalize("NFD"))).toBe("한글 이름 ".repeat(8).trim());
+    expect(cleanName("👨‍👩‍👧".repeat(9),12)).toBe("👨‍👩‍👧".repeat(2) + "…");
     for (const command of ["","/clear","/model opus"]) expect(nameFrom(command)).toBeUndefined();
     expect(nameFrom("/Users/me/app 폴더의 테스트를 고쳐줘")).toContain("/Users/me/app");
     expect(firstLine("Delegated task:\n\n  검토해줘\n둘째 줄")).toBe("검토해줘");

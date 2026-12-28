@@ -1,3 +1,4 @@
+import { lstatSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { z } from "zod";
@@ -69,9 +70,14 @@ function isKept(claims: ReadClaim[]) {
     return claims.some(c => c.unread) ? undefined : false;
 }
 
+/** Also yes for a folder that nobody may look at now. Only a clear no says that it is gone. */
+export function isThere(folder: string): boolean {
+    try { return lstatSync(folder,{throwIfNoEntry:false}) !== undefined; } catch { return true; }
+}
 /** The container of a folder that is gone or no longer connected. Only the labels CCC gave it can still prove whose it is. */
-export function leftContainer(root: string, profile: string): {containerId: string; running: boolean} | null | undefined {
-    const details = inspect(getContainerName(root,normalizeProfile(profile)));
+export const leftContainer = (root: string, profile: string) => leftWithName(root,getContainerName(root,normalizeProfile(profile)));
+export function leftWithName(root: string, name: string): {containerId: string; running: boolean} | null | undefined {
+    const details = inspect(name);
     if (!details) return details;
     const labels = details.Config.Labels;
     return labels?.["ccc.managed"] === "true" && labels["ccc.project.path"] === root ? {containerId:details.Id,running:details.State.Running} : undefined;

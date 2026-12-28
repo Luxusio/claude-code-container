@@ -238,7 +238,9 @@ export function createSessionOwnershipGuardian(ports: SessionOwnershipGuardianPo
                     cleanupEnabled = frame.cleanupEnabled;
                 } else if (frame.type === "release") {
                     if (Object.keys(frame).some(key => !["type", "sequence"].includes(key))) throw new Error("Invalid ownership frame.");
-                    await ports.send({ type: "ack", sequence: frame.sequence });
+                    try { await ports.send({ type: "ack", sequence: frame.sequence }); }
+                    // A session may end right after it has asked. That is a disconnect and no failure to tell its terminal.
+                    catch { return await cleanupAndFinish(); }
                     sequence = frame.sequence;
                     finished = true;
                     ports.finish();

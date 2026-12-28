@@ -4,7 +4,7 @@ import type { Json } from "./model";
 
 /** Fixed values of CCC's own steps, by the name of the field. */
 export const fixedNames: Record<string,Record<string,string>> = {
-    runtime:{claude:"Claude",codex:"Codex",antigravity:"Antigravity",shell:"Shell"},
+    runtime:{claude:"Claude",codex:"Codex",antigravity:"Antigravity",shell:"터미널"},
     environment:{local:"이 컴퓨터",docker:"Docker 컨테이너"},
     mode:{shared:"연결된 폴더 그대로 사용",fork:"새 작업 사본 만들기"},
     until:{ended:"세션이 끝날 때까지",completed:"작업을 완료로 표시할 때까지"},

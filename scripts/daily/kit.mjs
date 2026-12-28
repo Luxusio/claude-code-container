@@ -4,11 +4,13 @@
 //   DAILY_CCC    prefix into which CCC was installed (see run.mjs)
 //   DAILY_OUT    folder for results and pictures
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { release, tmpdir } from "node:os";
 import { delimiter, dirname, join, parse } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { probeDeviceRuntimeProcessLiveness } from "@ccc/device-lab/device-lab-process-identity.js";
+import { windowsSystemModulesOnly } from "@ccc/device-lab/providers/domain/process-identity.mjs";
 import * as claude from "../real-tests/fixtures/claude-model.mjs";
 import * as codex from "../real-tests/fixtures/codex-model.mjs";
 
@@ -23,7 +25,8 @@ const { chromium } = createRequire(join(tools,"package.json"))("playwright-core"
 export { delay, windows };
 /** The key for copying, pasting and saving: Cmd on a Mac. */
 export const mod = process.platform === "darwin" ? "Meta" : "Control";
-export const alive = pid => { try { process.kill(pid,0); return true; } catch (error) { return error.code === "EPERM"; } };
+/** 0 would ask about the own group of processes. */
+export const alive = pid => !!pid && probeDeviceRuntimeProcessLiveness(pid) !== "exited";
 export async function until(check, what, timeout = 30000) {
     for (const end = Date.now() + timeout; ; await delay(50)) {
         const value = await check();
@@ -45,7 +48,7 @@ export function kill(pid) {
 /** Command lines of this computer that name one of the folders. */
 function running(...folders) {
     const lines = windows
-        ? execFileSync("powershell.exe",["-NoProfile","-Command","[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.CommandLine)\" }"],{encoding:"utf8",windowsHide:true,maxBuffer:32 * 1024 * 1024})
+        ? execFileSync("powershell.exe",["-NoProfile","-Command",windowsSystemModulesOnly + "; [Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.CommandLine)\" }"],{encoding:"utf8",windowsHide:true,maxBuffer:32 * 1024 * 1024})
         : execFileSync("ps",["-axwwo","pid=,args="],{encoding:"utf8",maxBuffer:32 * 1024 * 1024});
     return lines.split(/\r?\n/).map(l => /^\s*(\d+) (.*)$/.exec(l)).filter(m => m && Number(m[1]) !== process.pid && folders.some(f => m[2].includes(f))).map(m => ({pid:Number(m[1]),command:m[2]}));
 }
@@ -54,7 +57,7 @@ function running(...folders) {
  * Runs one task of the list. `run` gets the day `t` and does the steps with `t.step`. The first step that fails ends the task,
  * unless it is started with `t.also`. `t.skip` says what this computer cannot do.
  * @param {string} id  number in the list, for example "B2"
- * @param {{home?: string}} options  `home`: name of the home folder
+ * @param {{home?: string, claude?: Function}} options  `home`: name of the home folder. `claude`: what the model behind Claude Code answers, see fixtures/claude-model.mjs
  */
 export async function task(id, title, run, options = {}) {
     const began = Date.now(), steps = [], notes = [], shots = join(out,"pictures");
@@ -62,7 +65,7 @@ export async function task(id, title, run, options = {}) {
     // A Unix socket path is limited to about 100 bytes. Windows users have a Korean name and a space in it often enough.
     const base = realpathSync.native(mkdtempSync(join(windows ? tmpdir() : "/tmp","ccc-d-"))), home = join(base,options.home ?? (windows ? "홍 길동" : "u"));
     mkdirSync(home,{recursive:true});
-    const models = {claude:await claude.model(),codex:await codex.model()};
+    const models = {claude:await claude.model(options.claude),codex:await codex.model()};
     const env = clean(home);
     Object.assign(env,claude.environment(models.claude.port));
     mkdirSync(join(home,".codex"));
@@ -74,11 +77,15 @@ export async function task(id, title, run, options = {}) {
         const text = hide(error.stack ?? error);
         steps.push({name,ok:false,text});
         console.log("FAIL " + name + "\n" + text);
-        for (const page of pages) if (!page.isClosed()) await picture(page,"failed-" + ++count);
+        for (const page of pages) if (!page.isClosed()) {
+            await picture(page,"failed-" + ++count);
+            console.log("page:\n" + hide(await page.evaluate(() => document.body.innerText.replace(/\n{2,}/g,"\n").slice(0,1500)).catch(String)));
+        }
         for (const terminal of terminals) if (terminal.screen().trim()) console.log("terminal:\n" + hide(terminal.screen()));
         const log = join(home,".ccc/server/server.log");
         if (existsSync(log)) console.log("server log:\n" + hide(readFileSync(log,"utf8").slice(-3000)));
     };
+    const cleaning = [];
     const attempt = async (name, body) => {
         const from = Date.now(), value = await Promise.resolve().then(body).catch(error => { at = name; throw error; }), ms = Date.now() - from;
         steps.push({name,ok:true,ms});
@@ -106,6 +113,24 @@ export async function task(id, title, run, options = {}) {
             return path;
         },
         git: (cwd, ...args) => execFileSync("git",args,{cwd,env,encoding:"utf8",windowsHide:true}).trimEnd(),
+        /** A computer on which these programs were never installed: nothing that starts later finds them on its PATH. */
+        without(...names) {
+            // Otherwise CCC finds on Windows what is installed for everybody, whatever PATH says.
+            env.CCC_PROGRAM_FOLDERS = "given";
+            const path = Object.keys(env).find(n => n.toUpperCase() === "PATH"), files = names.flatMap(n => windows ? [n + ".exe",n + ".cmd",n + ".ps1",n] : [n]);
+            env[path] = env[path].split(delimiter).filter(Boolean).flatMap((folder, i) => {
+                if (!files.some(f => existsSync(join(folder,f)))) return [folder];
+                if (windows && /^[a-z]:\\windows\\system32\\?$/i.test(folder)) throw new Error("Remove " + files.filter(f => existsSync(join(folder,f))) + " from " + folder + " before this task. Nothing works without that folder.");
+                // The folder has the programs of the system in it as well, so they stay. Windows gives each program a folder.
+                const rest = join(base,"path-" + names.join("-") + i);
+                mkdirSync(rest);
+                for (const name of readdirSync(folder)) if (!files.includes(name.toLowerCase())) {
+                    if (!windows) symlinkSync(join(folder,name),join(rest,name));
+                    else if (folder.includes("node_modules")) writeFileSync(join(rest,name),readFileSync(join(folder,name),"utf8").replaceAll("%dp0%",folder).replaceAll("$basedir",folder));
+                }
+                return [rest];
+            }).join(delimiter);
+        },
         /** A terminal window with the shell of this system. */
         terminal(cwd = home, {cols = 160,rows = 40,shell = windows ? "powershell.exe" : process.platform === "darwin" ? "/bin/zsh" : "/bin/bash",env:more = {}} = {}) {
             const screen = new Terminal({cols,rows,allowProposedApi:true,scrollback:20000,...windows ? {windowsPty:{backend:"conpty",buildNumber:Number(release().split(".")[2])}} : {}});
@@ -126,6 +151,8 @@ export async function task(id, title, run, options = {}) {
                 type(text) { child.write(text); },
                 enter(text = "") { child.write(text + "\r"); },
                 interrupt() { child.write("\x03"); },
+                /** The user closes the window: the system tells the programs in it, and nobody kills them. */
+                hangUp() { terminals.delete(own); if (!ended) { if (windows) child.kill(); else child.destroy(); } },
                 resize(cols, rows) { child.resize(cols,rows); screen.resize(cols,rows); },
                 sees: (text, timeout) => until(() => { const s = own.screen(); return text instanceof RegExp ? text.exec(s) : s.includes(text); },"terminal shows " + text,timeout),
                 /** Runs a command and gives what it printed and its exit code. */
@@ -152,7 +179,10 @@ export async function task(id, title, run, options = {}) {
             const terminal = t.terminal(cwd,{cols:220,...more});
             terminal.enter("ccc agent serve");
             const [url] = await terminal.sees(/http:\/\/127\.0\.0\.1:\d+\/[a-f0-9]{48}/,60000);
-            return {terminal,url,async stop() { const {identity,pid} = t.server(); terminal.interrupt(); await until(() => !alive(identity?.pid ?? pid),"the server ends"); terminal.close(); }};
+            return {terminal,url,async stop() {
+                // The file is gone before the program is, and what still belongs to it would end with its window.
+                const pid = t.server()?.identity?.pid ?? t.server()?.pid, from = Date.now(); terminal.interrupt(); await until(() => !alive(pid),"the server ends"); console.log("     the server ended in " + (Date.now() - from) / 1000 + " s");
+                if (/^\s+(?:at )?\S+ \S+\.js:\d+|Background work/m.test(terminal.screen())) t.problems.push("The end of the server prints faults:\n" + hide(terminal.screen())); terminal.close(); }};
         },
         server: () => json(join(home,".ccc/server/state/server.json")),
         owner: () => json(join(home,".ccc/server/pty/owner.json")),
@@ -173,6 +203,8 @@ export async function task(id, title, run, options = {}) {
             }};
         },
         problems: [],
+        /** How the checks of the page get around in it. */
+        moves:require("../real-tests/page-moves.cjs"),
         picture: (page, name) => picture(page,name),
         /** A new-session dialog, filled in with the mouse. `tool`: claude, codex, agy or shell. Runs on this computer. */
         async session(page, project, tool, environment = "local") {
@@ -197,11 +229,14 @@ export async function task(id, title, run, options = {}) {
         /** The power goes off: everything of CCC ends at once, in no order. */
         async crash() { for (const {pid} of running(home,prefix)) kill(pid); for (const terminal of [...terminals]) terminal.close(); await until(() => !running(home).length,"everything ended"); },
         running:() => running(home,prefix),
+        /** Removes what the task made outside its home, once the terminals and pages of a failure were shown. */
+        after(work) { cleaning.push(work); },
     };
     try {
         await run(t);
         if (t.problems.length) await failed("no errors inside the page",new Error([...new Set(t.problems)].join("\n")));
     } catch (error) { await failed(at ?? (steps.length ? "after: " + steps.at(-1).name : "start"),error); }
+    for (const work of cleaning) await work();
     for (const browser of browsers) await browser.close().catch(() => undefined);
     for (const terminal of [...terminals]) terminal.close();
     for (const pid of [t.server()?.identity?.pid ?? t.server()?.pid,t.owner()?.identity?.pid]) if (pid && alive(pid)) kill(pid);
@@ -214,6 +249,8 @@ export async function task(id, title, run, options = {}) {
     const result = {id,title,system:process.platform,arch:process.arch,result:bad ? "failed" : done ? "passed" : "not tried",seconds:Math.round((Date.now() - began) / 1000),steps,notes};
     writeFileSync(join(out,`${id}-${process.platform}.json`),JSON.stringify(result,null,1));
     console.log(result.result.toUpperCase() + " " + id + " " + title);
+    // Windows can wait for ever for the end of a terminal that was closed. The result is written.
+    if (windows) { await delay(500); process.kill(process.pid,"SIGKILL"); }
     process.exit(bad ? 1 : 0);
 }
 
@@ -233,9 +270,9 @@ function clean(home) {
         // Windows has no HOME and no SHELL, only Git Bash has. The many modules of GitHub's machines would make every first PowerShell slow.
         for (const name of Object.keys(env)) if (/^(?:HOME|SHELL|MSYS.*|MINGW.*|EXEPATH|PSModulePath)$/i.test(name)) delete env[name];
         const drive = parse(home).root.slice(0,2);
-        // Codex asks Windows itself for the folder of the user, which is still that of this account.
-        env.CODEX_HOME = join(home,".codex");
         Object.assign(env,{HOMEDRIVE:drive,HOMEPATH:home.slice(2),USERPROFILE:home,APPDATA:join(home,"AppData","Roaming"),LOCALAPPDATA:join(home,"AppData","Local")});
+        // Codex asks Windows itself for the folder of the user, whatever USERPROFILE says.
+        env.CODEX_HOME = join(home,".codex");
         for (const folder of [env.APPDATA,env.LOCALAPPDATA]) mkdirSync(folder,{recursive:true});
     }
     writeFileSync(join(home,".gitconfig"),"[user]\n\tname = 김하루\n\temail = day@example.com\n");

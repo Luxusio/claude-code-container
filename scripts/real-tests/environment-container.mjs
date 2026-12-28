@@ -414,7 +414,10 @@ try {
     await server.post("environmentStopLeft",{name:lost.name,container:lost.container.id,accepted:[],requestId:randomUUID()});
     await until(() => docker("inspect",lost.container.id,"--format","{{.State.Running}}") === "false","end of the lost container",60000);
     await until(async () => !(await server.post("environmentLeft")).containers.length,"empty list");
-    await server.post("repositoryClean",{project,copy:listed,requestId:randomUUID()});
+    const seen = await server.post("repositoryInspect",{project,copy:listed});
+    assert.deepEqual(seen.containers,[lost.name]);
+    await server.post("repositoryClean",{project,copy:listed,requestId:randomUUID(),contents:seen.contents});
+    assert.equal(docker("ps","-aq","--filter","name=^" + lost.name + "$"),"","its container went with it");
     assert(!(await server.post("projectList")).projects[0].checkouts.some(c => c.id === copy.checkout));
     target = shared;
     container = (await server.post("environmentState",target)).container.id;

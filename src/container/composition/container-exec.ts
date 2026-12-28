@@ -96,11 +96,19 @@ export function presentContainerExecReplacementReason(evidence: ContainerExecRep
     }
 }
 
+/** Another session can take minutes to prepare the container. Whoever waits for it is told so. */
+export const tellingWait = (lock: ContainerExecPorts<unknown>["setupLock"], tell: () => void, afterMs = 1500): typeof lock =>
+    async (prefix, operation) => {
+        const timer = setTimeout(tell, afterMs);
+        try { return await lock(prefix, () => { clearTimeout(timer); return operation(); }); }
+        finally { clearTimeout(timer); }
+    };
+
 export function presentContainerExecReport(report: ContainerExecReport): void {
     switch (report.kind) {
         case "progress": {
             const messages = { checking: "Checking container...", starting: "Starting container...", broker: "Preparing device broker...",
-                setup: "Synchronizing container setup...", uv: "Ensuring uv...", mcp: "Building MCP config...", proxy: "Setting up localhost proxy...",
+                setup: "Synchronizing container setup...", waiting: "Waiting for another session that prepares this container...", uv: "Ensuring uv...", mcp: "Building MCP config...", proxy: "Setting up localhost proxy...",
                 mise: "Installing project tools (mise)...", tools: "Checking tools...", clipboard: "Syncing clipboard shims..." };
             process.stderr.write(`\x1b[2m▸ ${messages[report.phase]}\x1b[0m\n`);
             return;
@@ -199,7 +207,7 @@ export function createNativeContainerExecPorts(bindings: ContainerExecNativeBind
             return "port" in result && result.port !== DEVICE_BROKER_DEFAULT_PORT ? result.port : undefined;
         },
         lifecycleLock: withContainerLifecycleLockAsync,
-        setupLock: withContainerSetupLockAsync,
+        setupLock: tellingWait(withContainerSetupLockAsync, () => presentContainerExecReport({ kind: "progress", phase: "waiting" })),
         prepareContainer: prepareProjectContainerStartup,
         stateLock: withProjectContainerStateLockAsync,
         beginSessionStartupInHeldLifecycleLock,

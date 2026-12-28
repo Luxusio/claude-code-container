@@ -43,7 +43,8 @@ export function watchChanges(app: App, show: (count: Changed, more: boolean) => 
         }
         timer = window.setTimeout(() => void look(),pause || Math.min(longest,Math.max(10000,(performance.now() - began) * 20)));
     }
-    app.onEvents(["git.changed","session.ended"],(events,gap) => {
+    // An agent that has stopped working says what it changed, and the page must not say otherwise beside it.
+    app.onEvents(["git.changed","session.ended","agent.activity"],(events,gap) => {
         if (!gap && !events.some(e => e.project === scope.project)) return;
         // One operation tells of several changes, and the Git panel looks at the same moment.
         clearTimeout(timer);

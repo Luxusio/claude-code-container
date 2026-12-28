@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { hostProgram, refreshProgramFolders, registeredPaths, windowsProgramFolders, withoutProgramSearch } from "@ccc/device-lab/program-search.js";
 import { ask } from "../git/adapters/process.js";
+import { initialize } from "../git/adapters/run.js";
 import { captureNativeRuntimeInvocation } from "../runtime/adapters/container-runtime-invocation.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
@@ -43,6 +44,34 @@ it.runIf(windows)("finds a program that was installed after the start, and keeps
     expect(hostProgram("ccc-probe")).toBe(join(folder,".local","bin","ccc-probe.exe"));
 });
 
+it.runIf(windows)("finds Git without a new start, once it is installed", () => {
+    vi.stubEnv("CCC_PROGRAM_FOLDERS","");
+    vi.stubEnv("HOME",folder);
+    vi.stubEnv("PATH",join(folder,"first"));
+    mkdirSync(join(folder,".local","bin"),{recursive:true});
+    copyFileSync(join(process.env.SystemRoot!,"System32","hostname.exe"),join(folder,".local","bin","ccc-later.exe"));
+    // Windows is not asked more often than every three seconds.
+    const now = performance.now();
+    vi.spyOn(performance,"now").mockReturnValue(now + 10000);
+    try { expect(hostProgram("ccc-later")).toBe(join(folder,".local","bin","ccc-later.exe")); }
+    finally { vi.restoreAllMocks(); }
+});
+
+it.runIf(existsSync("/usr/bin/git") && process.platform === "linux")("does not take the offer of macOS to install Git for Git", async () => {
+    vi.stubEnv("PATH","/usr/bin");
+    const system = Object.getOwnPropertyDescriptor(process,"platform")!;
+    Object.defineProperty(process,"platform",{...system,value:"darwin"});
+    // This computer has no xcode-select, so it names no folder with a Git.
+    try { expect(existsSync(hostProgram("git"))).toBe(false); }
+    finally { Object.defineProperty(process,"platform",system); }
+});
+
+it("says that Git is missing when a folder is to keep its changes", async () => {
+    vi.stubEnv("PATH",folder);
+    vi.stubEnv("CCC_PROGRAM_FOLDERS","given");
+    await expect(initialize(folder)).rejects.toMatchObject({code:"git-missing"});
+});
+
 it("leaves the terminals of the user as they were", () => {
     expect(withoutProgramSearch({NODEFAULTCURRENTDIRECTORYINEXEPATH:"ccc",A:"1"})).toEqual({A:"1"});
     expect(withoutProgramSearch({NoDefaultCurrentDirectoryInExePath:"1"})).toEqual({NoDefaultCurrentDirectoryInExePath:"1"});
@@ -57,6 +86,7 @@ it.runIf(windows)("uses the installed programs in every folder", async () => {
     expect([code,out.toString()]).toEqual([128,""]);
     expect(basename(hostProgram("git")).toLowerCase()).toBe("git.exe");
     vi.stubEnv("PATH",".;" + join(folder,"none"));
+    vi.stubEnv("CCC_PROGRAM_FOLDERS","given");
     expect(hostProgram("git")).toBe("git");
     expect(() => captureNativeRuntimeInvocation("docker",{cwd:folder})).toThrow();
 });

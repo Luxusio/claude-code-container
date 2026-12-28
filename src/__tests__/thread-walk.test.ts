@@ -30,9 +30,9 @@ function world(): World {
     const post = (to: string, text: string, id: string) => { if (sessions.find(s => s.id === to)?.state !== "running") throw new Error("ended"); if (!letters.has(id)) letters.set(id,{to,text,state:"queued"}); };
     const create = () => createThreads({store:threadStore,now:() => now,time:String,id:randomUUID,report:error => { errors.push(error); },changed() {},later:(ms,run) => { later.push({at:now + ms,run}); },
         list:() => Promise.resolve(sessions),past:() => Promise.resolve({talks:[],incomplete:false}),conversations:ids => new Map(ids.flatMap(id => talks.has(id) ? [[id,talks.get(id)!]] : [])),
-        kept:{read:() => Promise.resolve({entries:[],more:false})},asks:() => [],shown:() => [],hand:(_,_from,text) => Promise.resolve(text),
+        kept:{read:() => Promise.resolve({entries:[],more:false,unanswered:false})},asks:() => [],question:() => false,shown:() => [],hand:(_,_from,text) => Promise.resolve(text),
         work:(_,all) => Promise.resolve(all.map(s => ({session:s.id,project,asks:false,runs:s.state === "running",begun:true,tasks:threads.find(t => t.session.id === s.id)?.tasks ?? []}))),
-        registry:() => ({prompted:() => undefined,wrote:() => undefined,askedByUser:id => byUser.has(id),mayLeaveTo:() => true,instruct:(to,text,id) => { post(to,text,id); },tell:(to,text,id) => { post(to,text,id); },reached:id => letters.get(id)?.state,notifications:() => []}),
+        registry:() => ({prompted:() => undefined,wrote:() => undefined,askedByUser:id => byUser.has(id),mayLeaveTo:() => true,letLeaveTo() {},instruct:(to,text,id) => { post(to,text,id); },tell:(to,text,id) => { post(to,text,id); },reached:id => letters.get(id)?.state,notifications:() => []}),
         begin:({title}) => { const talk = "t" + (threads.length + 1), session = open(title,talk); threads.push({title,talk,session,tasks:[],owed:false,facts:0,taken:0}); return Promise.resolve(session.id); },
         rest:(_,id) => { const s = sessions.find(s => s.id === id)!; s.state = "exited"; lose(id); return Promise.resolve(true); },
         ask:() => Promise.reject(new Error("not here")),

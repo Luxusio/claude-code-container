@@ -7,6 +7,7 @@ import { decodeNativeSessionRuntimeInvocation } from "./session/adapters/session
 import { createNativeSessionClaimObservationStore } from "./session/adapters/session-claim-observation.js";
 import { sessionClaimPrefix } from "./session/domain/session-claims.js";
 import { getProjectId } from "@ccc/device-lab/project-identity.js";
+import { probeDeviceRuntimeProcessLiveness } from "@ccc/device-lab/device-lab-process-identity.js";
 
 const ownerPid = Number(process.argv[2]);
 if (!process.send || !process.connected || !Number.isSafeInteger(ownerPid) || ownerPid <= 0) {
@@ -57,9 +58,18 @@ function finish(status: 0 | 1 = 0, error?: unknown): void {
     finishing = true;
     if (pendingSends === 0) process.exit(exitStatus);
 }
-let cleaning: Promise<typeof import("./session/composition/session-ownership.js")> | undefined;
+let cleaning: Promise<typeof import("./session/composition/session-ownership.js") & typeof import("./container/adapters/mount-markers.js")> | undefined;
 /** Loaded right after READY, which must not wait for it: an update can replace the files of this version long before the clean-up. */
-const loadCleaning = () => cleaning ??= import("./session/composition/session-ownership.js");
+const loadCleaning = () => cleaning ??= Promise.all([import("./session/composition/session-ownership.js"), import("./container/adapters/mount-markers.js")])
+    .then(([sessions, markers]) => ({ ...sessions, ...markers }));
+/** A killed parent leaves the files with which it checked its mounts. One that still lives removes its own. */
+async function andMarkers(work: Promise<void>) {
+    try { await work; }
+    finally {
+        const { removeMountMarkersOf } = await loadCleaning();
+        if (probeDeviceRuntimeProcessLiveness(ownerPid) === "exited") removeMountMarkersOf(ownerPid);
+    }
+}
 const guardian = createSessionOwnershipGuardian({
     decodeRuntimeInvocation: decodeNativeSessionRuntimeInvocation,
     async validate(binding, receipt, runtimeInvocation) {
@@ -88,10 +98,10 @@ const guardian = createSessionOwnershipGuardian({
             throw new Error("Session ownership guardian IPC parent does not match its owner.");
         }
     },
-    rollback: rollbackCapturedNativeSessionOwnership,
+    rollback: (binding, receipt) => andMarkers(rollbackCapturedNativeSessionOwnership(binding, receipt)),
     async cleanup(binding, receipt, containerId, runtimeInvocation) {
         const { cleanupCapturedNativeSessionOwnership } = await loadCleaning();
-        await cleanupCapturedNativeSessionOwnership(binding, receipt, containerId, runtimeInvocation);
+        await andMarkers(cleanupCapturedNativeSessionOwnership(binding, receipt, containerId, runtimeInvocation));
     },
     send(message) {
         return new Promise<void>((resolve, reject) => {

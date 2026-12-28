@@ -1,5 +1,6 @@
-import { lstat, open, rename } from "node:fs/promises";
+import { lstat } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { isHeld } from "./files.js";
 import { blocked, names } from "./plan.js";
 import { entries, hiddenEdits, type Read } from "./reading.js";
 import type { Repository, Snapshot } from "./repository.js";
@@ -85,15 +86,6 @@ async function replaced(repo: Repository, all: Target[]) {
     }
     for (const folder of folders) for (const path of split(await text(repo,["ls-files","--others","-z","--",folder],large))) found.add(path);
     return [...found].sort();
-}
-const program = /\.(exe|dll|node|com|scr|ocx)$/i;
-/** Whether Windows keeps this file from being replaced, because another program has it open or runs it. Git would go on without
- *  it, some commands even without an error, and what stays would look like an edit of the user. */
-async function isHeld(path: string) {
-    const refused = (error: NodeJS.ErrnoException) => error.code === "EBUSY";
-    // To its own name: this asks for the same right as deleting and changes nothing, not even a date.
-    if (await rename(path,path).then(() => false,refused)) return true;
-    return program.test(path) && await open(path,"r+").then(async file => { await file.close(); return false; },refused);
 }
 export async function held(repo: Repository, all: Target[]) {
     if (process.platform !== "win32") return [];

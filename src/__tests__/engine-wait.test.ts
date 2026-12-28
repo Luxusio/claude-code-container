@@ -4,9 +4,9 @@ import { formatContainerStartupError } from "../container-restart-guidance.js";
 import { ContainerEngineUnavailableError } from "../runtime/domain/container-runtime.js";
 
 const down = {status:1,stderr:"error during connect: this error may indicate that the docker daemon is not running"}, fine = {status:0,stderr:""};
-let readFromEngine: typeof import("../runtime/adapters/engine-wait.js").readFromEngine;
+let readFromEngine: typeof import("../runtime/adapters/engine-wait.js").readFromEngine, waitForEngineAtMost: typeof import("../runtime/adapters/engine-wait.js").waitForEngineAtMost;
 const told = vi.spyOn(console,"error").mockImplementation(() => undefined), sleep = vi.fn();
-beforeEach(async () => { vi.resetModules(); ({readFromEngine} = await import("../runtime/adapters/engine-wait.js")); });
+beforeEach(async () => { vi.resetModules(); ({readFromEngine,waitForEngineAtMost} = await import("../runtime/adapters/engine-wait.js")); });
 afterEach(() => { vi.clearAllMocks(); });
 
 it("goes on when the engine answers again, and says once that it waits", () => {
@@ -22,6 +22,12 @@ it("gives up after ten seconds in all, also when it is asked again", () => {
     sleep.mockClear();
     expect(readFromEngine(read,sleep)).toBe(down);
     expect(sleep).not.toHaveBeenCalled();
+});
+
+it("waits only as long as it was told to", () => {
+    waitForEngineAtMost(2000);
+    expect(readFromEngine(() => down,sleep)).toBe(down);
+    expect(sleep.mock.calls.map(([ms]) => ms)).toEqual([1000,1000]);
 });
 
 it("does not repeat what the engine answered", () => {
