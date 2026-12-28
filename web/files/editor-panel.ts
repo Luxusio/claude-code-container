@@ -1,7 +1,7 @@
 import "./files.css";
 import { RequestError, type PanelModule, type Scope, type Send } from "../app/contract";
 import { explain, type Explained } from "../app/errors";
-import { isLetter, shortcut } from "../app/keys";
+import { hasKeys, isLetter, shortcut } from "../app/keys";
 import { load, page } from "../app/page";
 import { button, empty, h, loading, notice, setButton, type NoticeContent, type NoticeStep, setTip } from "../ui";
 import { copyName } from "./copies";
@@ -202,7 +202,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             buffer.append(element);
             const made: Document = {target,root:element,revision:content.revision,mode:content.mode,bom:next.bom,newline:next.newline,saved:next.text,
                 sent:new Set(),turn:0,
-                message:next.mixed ? "줄 끝 문자가 섞인 파일입니다. 기존 줄은 그대로 두고 새 줄만 LF로 저장합니다." : "UTF-8 · " + shortcut("S") + "로 저장",
+                message:next.mixed ? "줄 끝 문자가 섞인 파일입니다. 기존 줄은 그대로 두고 새 줄만 LF로 저장합니다." : "UTF-8" + (hasKeys() ? " · " + shortcut("S") + "로 저장" : ""),
                 editor:module.edit(element,target.path,next.text,() => {
                     made.message = dirty(made) ? "저장하지 않은 변경" : "";
                     if (!dirty(made)) made.refused = undefined;
