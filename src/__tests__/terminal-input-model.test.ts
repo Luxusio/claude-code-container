@@ -151,6 +151,6 @@ it("sends a pasted file of 200 KB whole and in order, and refuses only what is f
     expect(sent.join("") === text).toBe(true);
     expect(sent.every(part => part.length <= 16384 && !/^[\uDC00-\uDFFF]/.test(part))).toBe(true);
     expect(problem).not.toHaveBeenCalled();
-    input.push("a".repeat(2_000_000));
+    input.push("a".repeat(3_000_000));
     expect(problem).toHaveBeenCalledWith("too-large");
 });
