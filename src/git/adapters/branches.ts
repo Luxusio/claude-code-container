@@ -7,7 +7,7 @@ import { commits, compare } from "./history.js";
 import { aftermath, asking, blocked, branchName, contained, follow, headOf, listed, merged, must, names, plan, refusal, refused, sessionIds, sessionWarning, settle, unfinished, withHooks, withNote, type Context, type Of, type Plan } from "./plan.js";
 import { withoutSubmodules } from "./process.js";
 import { text as fileText } from "./files.js";
-import { hooksAhead } from "./hooks-ahead.js";
+import { hooksAhead, hooksAlong } from "./hooks-ahead.js";
 import { aliases } from "./reading.js";
 import { commitOf, digest, fileState, followedBy, identify, isAncestor, operation, published, repeated, series, snapshot, staged as stagedFiles, upcoming, type Repository, type Snapshot } from "./repository.js";
 import { maybe, read, text, write } from "./run.js";
@@ -133,9 +133,9 @@ export async function deleteBranch({repo,around}: Context, {branch}: Of<"branch-
         ...(only.total ? {confirm:{field:"unmerged",message:`이 브랜치에만 있는 커밋 ${only.total}개를 더 이상 브랜치로 찾을 수 없게 됩니다.`}} : {})});
 }
 
-/** Likely conflicts, the files that will be written and the hooks after that. Only a forecast: the merge itself decides. `now`: what the folder has. */
-const predicted = (repo: Repository, sides: string[], ours: string, now = ours) => merged(repo,sides,async (tree,conflicts,env) => {
-    const [writes,hooks] = await Promise.all([files(repo,ours,tree,env),conflicts.length ? undefined : hooksAhead(repo,now,tree,env)]);
+/** Likely conflicts, the files that will be written and the hooks after that. Only a forecast: the merge itself decides. */
+const predicted = (repo: Repository, sides: string[], ours: string) => merged(repo,sides,async (tree,conflicts,env) => {
+    const [writes,hooks] = await Promise.all([files(repo,ours,tree,env),conflicts.length ? undefined : hooksAhead(repo,ours,tree,env)]);
     return {conflicts,writes,hooks};
 });
 /** Every way to bring a commit into a folder without one is the same. */
@@ -188,12 +188,14 @@ export async function rebase({repo,now,around}: Context, {onto}: Of<"rebase">): 
     const keepsMerges = !/^(false|no|off|0|)$/i.test(lastValue(repo.settings,"rebase.rebasemerges") ?? "");
     const dirty = now.all.filter(row => row.layer !== "untracked");
     const known = unfinished(now) ?? (base === sha && !from.length ? blocked("up-to-date","이미 그 커밋 위에 있습니다.") : dirty.length ? blocked("dirty","먼저 커밋하거나 stash에 넣으세요: " + names([...new Set(dirty.map(r => r.path))])) : undefined);
-    const outlook = known || base === now.head ? undefined : await predicted(repo,[sha,now.head],sha,now.head);
+    const outlook = known || base === now.head ? undefined : await merged(repo,[sha,now.head],(tree,_,env) => files(repo,sha,tree,env));
     // The outcome of a merge has files that no commit names, if the other side renamed their folder.
-    const reason = known ?? await protect(repo,[...await files(repo,now.head,sha),...await applied(repo,[now.head,"--not",...without]),...outlook?.writes ?? []]);
+    const reason = known ?? await protect(repo,[...await files(repo,now.head,sha),...await applied(repo,[now.head,"--not",...without]),...outlook ?? []]);
     // First Git goes to the other commit, and then it makes the own ones again.
-    const hooks = reason || base === now.head ? [] : [await hooksAhead(repo,now.head,sha),outlook?.hooks];
-    return withHooks(repo,hooks,plan(ids,{branch:now.branch,head:now.head,target:short(onto),targetSha:sha,base,fastForward:base === now.head,commits:moved.commits,commitCount:moved.total},run,{...reason,
+    const hooks = reason || base === now.head ? [] : await hooksAlong(repo,now.head,sha,without[1] ?? base,[now.head,"--not",...without],true);
+    return withHooks(repo,hooks ?? [],plan(ids,{branch:now.branch,head:now.head,target:short(onto),targetSha:sha,base,fastForward:base === now.head,commits:moved.commits,commitCount:moved.total},run,{...reason,
+        // Git cannot go on after a hook has stopped it in the middle of a rebase.
+        ...(hooks ? {} : blocked("hooks","여기에 들어올 커밋이 훅 파일을 미리 확인할 수 없는 내용으로 바꿉니다. 도중에 멈추면 이어 갈 수 없어 시작하지 않았습니다. 병합을 선택하거나, 터미널에서 git rebase를 실행하세요.")),
         ...(open > 0 ? {confirm:{field:"published",message:`이미 원격에 있는 커밋 ${open}개의 이력이 바뀝니다. 다음 push에서 원격 이력을 다시 써야 합니다.`}} : {}),
         warnings:[...sessionWarning(sessions),...(from.length ? [`원격에서 없앤 커밋 ${removed!.total}개는 이 브랜치에서도 빠집니다: ` + names(removed!.commits.map(commit => commit.sha.slice(0,8) + " " + commit.subject))] : []),...(Number(merges) && !keepsMerges ? [`병합 커밋 ${Number(merges)}개는 풀려서 한 줄로 이어집니다.`] : [])]}),change);
 }
@@ -302,7 +304,10 @@ export async function proceed({repo,now}: Context, {kind}: Of<"continue" | "skip
     const name = (active?.current?.sha ?? (waiting ? queue?.todo[0] : undefined))?.slice(0,8) ?? "", title = [name,active?.current?.subject].filter(Boolean).join(" ");
     const others = all ? "" : " 이 작업과 관계없는 수정은 그대로 둡니다.";
     const confirm = quiet.length ? {confirm:{field:"hidden",message:`Git에 숨긴 수정(assume-unchanged) ${quiet.length}개도 함께 사라지고 되돌릴 수 없습니다: ${names(quiet)}.`}} : {};
-    return plan(ids,facts,async () => {
+    const step = kind === "continue" && active?.kind === "rebase" && !now.conflicts && active.original ? active.current?.sha : undefined, before = step && await maybe(repo,["rev-parse","--verify","--quiet",step + "^"]);
+    // Later commits of the list can change the hooks again.
+    const hooks = before ? await hooksAlong(repo,now.head,now.head,before,[active!.original!,"--not",step!],false) : undefined;
+    const change = async (repo: Context["repo"]): Promise<Outcome> => {
         // After another commit Git refuses to skip. Its --continue leaves the first commit of the list out as well.
         const goOn = (...args: string[]) => write(repo,[active!.kind,...args],apart);
         const settled = kind === "continue" && !waiting ? await ownStep(repo,active!.kind) : undefined;
@@ -315,7 +320,8 @@ export async function proceed({repo,now}: Context, {kind}: Of<"continue" | "skip
         const still = await operation(repo,""), gone = !still || (still.waiting && !single);
         if (!gone) throw refused("abort-failed","중단하지 못했습니다. 다른 작업은 하지 않았습니다.",written);
         return {state:"done",head:await headOf(repo)};
-    },!active ? blocked("no-operation","진행 중인 Git 작업이 없습니다.") : kind === "continue" && now.conflicts ? blocked("conflicts","모든 충돌을 먼저 해결하세요.")
+    };
+    return withHooks(repo,hooks ?? [],plan(ids,facts,() => change(repo),!active ? blocked("no-operation","진행 중인 Git 작업이 없습니다.") : kind === "continue" && now.conflicts ? blocked("conflicts","모든 충돌을 먼저 해결하세요.")
         : kind === "skip" && active.kind === "merge" ? blocked("invalid","병합은 건너뛸 수 없습니다. 중단하세요.")
         : kind === "skip" && done ? blocked("invalid","멈췄던 커밋은 이미 처리했습니다. 계속하거나 중단하세요.")
         : (kind === "continue" || kind === "skip" && committed) && waiting && now.all.some(row => row.layer === "staged") ? blocked("staged","스테이징한 변경을 먼저 커밋하거나 해제하세요.")
@@ -329,7 +335,7 @@ export async function proceed({repo,now}: Context, {kind}: Of<"continue" | "skip
         : kind === "skip" && waiting ? {warnings:["이 커밋을 적용하지 않고 계속합니다: " + title,...(back.length ? ["되돌아가는 파일의 커밋하지 않은 변경은 사라집니다." + others] : []),...unnamed(now)]}
         : kind === "skip" ? {...confirm,warnings:["지금 적용하던 커밋을 빼고 계속합니다" + (title ? ": " + title : "") + ". 이 커밋에서 해결하던 내용은 사라집니다." + others,...unnamed(now)]}
         : retry && active.unsure ? {warnings:[`이 커밋을 이미 적용했는지 확인할 수 없습니다: ${title}. '계속'은 이 커밋부터 적용합니다. 이미 적용했다면 '건너뛰기'를 누르거나 터미널에서 git ${active.kind} --continue를 실행하세요.`]}
-        : done && coming.first ? {warnings:["이미 적용한 커밋이라 다시 적용하지 않습니다: " + coming.first.slice(0,8)]} : {}));
+        : done && coming.first ? {warnings:["이미 적용한 커밋이라 다시 적용하지 않습니다: " + coming.first.slice(0,8)]} : {})),change);
 }
 
 /** After a lost answer: what the repository says about a merge, rebase or new branch. */

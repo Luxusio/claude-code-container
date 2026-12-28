@@ -46,7 +46,7 @@ export function withHooks(repo: Trusted<Repository>, ahead: (Later | undefined)[
     const later = ahead.filter(next => next !== undefined);
     if (found.preview.blocked || !later.length) return found;
     const all = new Map(later.flatMap(({hooks}) => commandsOf(hooks)).map(command => [command[0] + "\0" + command[2],command])), asks = notAllowed(repo.commonDir,[...all.values()]);
-    if (asks.length) return asking(repo.commonDir,asks,shownHooks(asks),"가져올 커밋이 이 저장소의 훅을 바꿉니다. 훅은 이 컴퓨터에서 실행되니 바뀔 내용을 먼저 확인하고 허용하세요. 아직 바꾼 것은 없습니다.",found.preview.facts);
+    if (asks.length) return asking(repo.commonDir,asks,shownHooks(asks),"가져올 커밋이 이 저장소의 훅을 바꿉니다. 훅은 이 컴퓨터에서 실행되니 바뀔 내용을 먼저 확인하고 허용하세요. 그 전에는 시작하지 않습니다.",found.preview.facts);
     return {preview:found.preview,run:() => run({...repo,hooks:{...repo.hooks,later}})};
 }
 /** The same reason, found only when the plan was carried out. */

@@ -83,8 +83,10 @@ function shownOf(content: Buffer | undefined, path: string, inRepository: boolea
     const all = content.toString("utf8").trimEnd().split(/\r?\n/), lines = all.slice(0,linesShown).join("\n").slice(0,lengthShown);
     return clear(lines) + (all.join("\n").length > lines.length ? "\n(뒤에 더 있음: " + path + ")" : "");
 }
-/** A file of the repository as it will be with this content. */
-export const fileWith = (path: string, content: Buffer, isProgram: boolean): HookFile => ({path,runs:windows || isProgram,hash:hashOf(content),shown:shownOf(content,path,true)});
+const wholeLimit = 256 * 1024;
+/** A file of the repository as it will be with this content. Until then nobody can open it, so all of it is shown. Undefined if that is not possible. */
+export const fileWith = (path: string, content: Buffer, isProgram: boolean): HookFile | undefined =>
+    content.length > wholeLimit || content.includes(0) ? undefined : {path,runs:windows || isProgram,hash:hashOf(content),shown:clear(content.toString("utf8").trimEnd().replaceAll("\r\n","\n"))};
 const known = new Map<string,{state: string; seen: HookFile}>();
 function look(path: string, inside: (path: string) => boolean): HookFile | undefined {
     const found = open(path);
