@@ -64,6 +64,12 @@ export const createThreadFeature: FeatureFactory = context => {
         rest:async (project,session) => await services.delegation?.rest(project,session) ?? false,
         ask:(project,from,text,requestId) => asked(project,from,text,requestId),
         asks:(project,session) => services.delegation?.asks(project)?.read(session) ?? [],
+        question(project,session,ask,decided) {
+            const asks = services.delegation?.asks(project);
+            asks?.ask(session,ask,decided);
+            if (asks) events.publish({type:"thread.changed",project:home(project)});
+            return asks !== undefined;
+        },
     });
     services.threads = {
         tools(server,own,session) {
@@ -228,7 +234,7 @@ export const createThreadFeature: FeatureFactory = context => {
                 if (has(at) && (facts.has(e.type) || threads.awaits(at))) threads.notice(at);
             });
             // What the last server wanted to look at later is only in the notes.
-            for (const id of new Set(projects.list().map(p => home(p.id)))) if (has(id)) threads.notice(id);
+            for (const id of new Set(projects.list().map(p => home(p.id)))) if (has(id)) { threads.notice(id); void threads.askAgain(id).catch(report); }
         },
         stop() { stop?.(); },
     };

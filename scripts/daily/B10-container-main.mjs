@@ -33,15 +33,20 @@ await task("B10","컨테이너의 메인 대화와 이 컴퓨터의 스레드",a
             console.log("     " + JSON.stringify(await list())); assert.equal(reports.length,1);
             assert.deepEqual((await list()).map(([,where]) => where).sort(),["docker","docker","local"]);
         });
-        await t.step("work for the thread on this computer needs a yes, and the user hears so",async () => {
-            await say("전해: 영수증: 영수증 고치기"); await log.getByText("허락이 필요합니다").waitFor(); await t.picture(page,"3-refused"); assert.equal(reports.length,1);
+        const card = main.getByText("‘영수증’ 스레드에 이 일을 맡길까요?"), press = name => main.getByRole("button",{name,exact:true}).click(), heard = n => until(async () => await log.getByText("답을 들었습니다.").count() === n,"answer " + n);
+        const ask = async work => { await say("전해: 영수증: " + work); await card.waitFor(); };
+        await t.step("work for the thread on this computer is asked about in the conversation, and a no holds",async () => {
+            await ask("영수증 지우기"); await t.picture(page,"3-card"); await press("거절"); await card.waitFor({state:"hidden"}); await heard(1); assert.equal(reports.length,1);
         });
-        await t.step("the user allows it, and it is done",async () => {
-            await page.locator("nav.tools").getByRole("button",{name:/^더보기/}).click(); await delay(500); await t.picture(page,"4-menu");
-            await page.getByRole("button",{name:"메시지",exact:true}).filter({visible:true}).first().click({timeout:3000}); await delay(1500); await t.picture(page,"5-messages");
-            await page.getByText("만들기 권한").first().click(); await page.waitForTimeout(500); await t.picture(page,"6-rights");
-            await page.getByLabel("다른 세션을 만들 수 있음").check(); await page.getByLabel("이 컴퓨터").last().check(); await page.getByRole("button",{name:"권한 저장"}).click(); await page.getByRole("button",{name:"허용",exact:true}).click(); await delay(1500); await t.picture(page,"7-saved");
-            await home(); await say("전해: 영수증: 영수증 고치기"); await log.getByText("스레드에 전했습니다.").waitFor(); await until(() => reports.length === 2,"the second report"); await until(async () => await log.getByText("보고를 받았습니다.").count() === 2,"its answer"); await t.picture(page,"8-done");
+        await t.step("the user allows it this once, and it is done",async () => { await ask("영수증 고치기"); await press("이번만 허락"); await until(() => reports.length === 2,"the second report"); await t.picture(page,"4-once"); });
+        await t.step("the next one is asked about again, and from then on no more",async () => {
+            await ask("영수증 늘리기"); await press("이 대화에서 계속 허락"); await until(() => reports.length === 3,"the third report");
+            await say("전해: 영수증: 영수증 줄이기"); await until(() => reports.length === 4,"the fourth report"); assert.equal(await card.count(),0); await t.picture(page,"5-always");
+        });
+        await t.step("the page shows what was allowed, to take it back",async () => {
+            await page.locator("nav.tools").getByRole("button",{name:/^더보기/}).click(); await page.getByRole("button",{name:"메시지",exact:true}).filter({visible:true}).first().click();
+            await page.getByText("만들기 권한").first().click(); const local = page.getByLabel("이 컴퓨터").last(); await local.waitFor(); assert.equal(await local.isChecked(),true);
+            await local.uncheck(); await page.getByRole("button",{name:"권한 저장"}).click(); await delay(1000); await ask("영수증 접기"); await t.picture(page,"6-taken-back");
         });
         await server.stop();
     } finally { for (const {id} of containers(t.home)) console.log("     container " + id.slice(0,12)); cleanUp(t.home); }

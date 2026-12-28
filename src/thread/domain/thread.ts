@@ -7,12 +7,14 @@ import type { Note } from "./notes.js";
 export const automaticTurns = 20;
 /** Threads that the main session keeps at work at the same time. */
 export const together = {least:1,usual:3,most:8} as const;
-export const limits = {title:80,task:8192,topic:60,decision:500,decisions:300,index:40,words:240,page:16000,briefing:3000,files:12,search:200} as const;
+export const limits = {title:80,task:8192,topic:60,decision:500,decisions:300,index:40,wishes:5,words:240,page:16000,briefing:3000,files:12,search:200} as const;
 /** A thread in which nothing happens for this long counts as finished, as in the projects of Claude. */
 export const quietMs = 7 * 86400000;
 
 export interface Decision { id: string; topic: string; text: string; /** The thread in which it was made. */ by: string; at: number; /** A later one took its place. */ over?: true;
     /** Recorded by a session that is confined to its container, so nobody outside knows whether the user said it. */ inside?: true }
+/** Work for a thread outside of the container of the session that gives it. It waits for the answer of the user. `card`: the question. */
+export interface Wish { card: string; by: string; thread: string; title: string; text: string; message: string }
 export interface State {
     main?: {session: string; tool: string; conversation?: string; since: number};
     /** Automatic turns that are left, and when the user last filled them up. */
@@ -25,6 +27,7 @@ export interface State {
     decisions: Decision[];
     /** The last decision that each session heard of. */
     heard: Record<string,string>;
+    wishes?: Wish[];
 }
 export const initial = (): State => ({turns:automaticTurns,most:together.usual,notes:[],decisions:[],heard:{}});
 

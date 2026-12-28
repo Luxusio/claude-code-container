@@ -35,6 +35,8 @@ const ownVerbs: [RegExp,string][] = [[/^thread_(list|read)$/,"스레드 보기"]
 /** The name of a tool of CCC itself. Another server can have one that is called the same. */
 export const ownTool = (tool: string) => /^mcp__ccc_agent__(\w+)$/.exec(tool)?.[1];
 export const verbOf = (tool: string) => (ownTool(tool) === undefined ? verbs : ownVerbs).find(([names]) => names.test(ownTool(tool) ?? tool))?.[1] ?? tool.replace(/^mcp__/,"").replaceAll("__"," · ");
+/** What the agent does now. `last`: of the conversation. The number of a thread or task says nothing to the user. */
+export const doingNow = (last: TalkEntry | undefined) => last?.kind === "step" && last.state === "running" ? [verbOf(last.tool),/^[0-9a-f-]{36}$/.test(last.about) ? "" : last.about].filter(Boolean).join(" · ") : "생각하는 중";
 /** "파일 읽기 3 · 명령 실행 2", in the order in which each came first. */
 export function summary(steps: readonly Step[]) {
     const counts = new Map<string,number>();

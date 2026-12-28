@@ -104,6 +104,23 @@ it("says that the program ended before it answered, and where the reason is", as
     [...root.querySelectorAll("button")].find(b => b.textContent.includes("까닭 보기"))!.press(); expect(terminal).toHaveBeenCalled(); talk.dispose();
 });
 
+it("shows what was written and not sent wherever the same conversation is open", async () => {
+    const change = createChange({allow:async () => false,failed() {},say() {},send:(async () => { throw new RequestError("limit","자리가 없습니다."); }) as never,tell() {},projectName:() => undefined});
+    const read = {state:"1",entries:[],listens:true,busy:false,said:[],entered:[]};
+    const own = {...app().app,request:(_: string, {wait}: {wait: number}) => wait ? new Promise(() => undefined) : Promise.resolve(read),change:((c: object) => change({shown:() => true,...c} as never)) as App["change"]} as App;
+    const views = [0,1].map(() => createTalk(own,{terminal() {},changed() {}})), [alone,beside] = views.map(v => inPage(v.root)), field = (root: typeof alone) => labelled(root,"세션에 할 말");
+    const s = {id:"s",project:"p",state:"running",refs:{runtime:"claude"}} as never, refuse = async () => { throw new RequestError("limit","자리가 없습니다."); };
+    views[0].setVisible(true); views[0].show(s,true); type(field(alone),"안녕"); views[0].setVisible(false);
+    // The page of the project has another key for the same conversation.
+    views[1].setVisible(true); views[1].show(s,true,false,opened({key:"thread s",say:refuse})); expect(field(beside).value).toBe("안녕"); expect(views[0].written("s")).toBe(true);
+    labelled(beside,"보내기").press(); await settle(); expect(beside.textContent).toContain("보내지 못했습니다. 자리가 없습니다."); type(field(beside),"그리고"); views[1].setVisible(false);
+    views[0].setVisible(true); views[0].show(s,true); await settle(); expect(alone.textContent).toContain("보내지 못했습니다. 자리가 없습니다."); expect(field(alone).value).toBe("그리고");
+    // Another session shows the conversation of the project now, and what the first one says is no longer part of it.
+    views[1].show({id:"next",project:"p",state:"running",refs:{runtime:"claude"}} as never,true,false,opened({key:"thread s"})); expect(field(beside).value).toBe("그리고");
+    views[0].setVisible(true); expect(field(alone).value).toBe("");
+    for (const view of views) view.dispose();
+});
+
 it("keeps what is being written in sight when nothing can be said any more", () => {
     const talk = createTalk(app().app,{terminal() {},changed() {}}), root = inPage(talk.root), box = () => root.querySelector(".talk-compose")!.hidden, say = vi.fn(async () => "s");
     talk.setVisible(true);

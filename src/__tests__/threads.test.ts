@@ -8,6 +8,7 @@ import { createThreads, type ListedSession, type PastTalk } from "../thread/appl
 import { automaticTurns, limits, pageOf, quietMs, type Reach } from "../thread/domain/index.js";
 import type { FeatureContext } from "../server/presentation/feature.js";
 import type { TalkEntry } from "../talk/domain/entry.js";
+import { howToReport } from "../talk/domain/orders.js";
 import { createThreadFeature } from "../thread/presentation/feature.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
@@ -32,15 +33,18 @@ const talk = (id: string, more: Partial<PastTalk> = {}): PastTalk => ({id,at:now
 const said = (kind: "user" | "answer", text: string, at = 1) => ({kind,text,at,id:text}) as TalkEntry;
 const ports = (): Parameters<typeof createThreads>[0] => ({store:threadStore,now:() => now,time:String,id:randomUUID,report,changed() {},later:(ms,run) => { later.push({ms,run}); },
     list:async () => sessions,past:async () => ({talks:past,incomplete:false}),conversations:ids => new Map(ids.flatMap(id => talks.has(id) ? [[id,talks.get(id)!]] : [])),
-    kept:{read},asks:() => [],work:async (_,all) => all.map(s => ({session:s.id,project:s.project ?? project,asks:false,tasks:[],begun:true,...work.get(s.id)}) as Seen),
-    registry:of => ({prompted:id => byUser.get(id),wrote:id => byUser.get(id),askedByUser:id => byUser.has(id),mayLeaveTo:() => leaves,reached:id => reach.get(id) ?? "received",instruct:(...given) => { asked.push(of); instructed(...given); },tell:told,notifications:() => []}),
+    kept:{read},asks:(_,id) => [...cards.values()].filter(c => c.session === id).map(c => c.ask),question(_,id,ask,decided) { if (!canAsk) return false; cards.set(ask.id,{session:id,ask,decided}); return true; },work:async (_,all) => all.map(s => ({session:s.id,project:s.project ?? project,asks:false,tasks:[],begun:true,...work.get(s.id)}) as Seen),
+    registry:of => ({prompted:id => byUser.get(id),wrote:id => byUser.get(id),askedByUser:id => byUser.has(id),mayLeaveTo:() => leaves,letLeaveTo:(...given) => { left(...given); leaves = true; },reached:id => reach.get(id) ?? "received",instruct:(...given) => { asked.push(of); instructed(...given); },tell:told,notifications:() => []}),
     begin:async request => { begun(request); const id = "new" + begun.mock.calls.length; session(id,{createdAt:now}); return id; },
     hand:async (_,_from,text) => text,shown:(_,id) => showed.get(id) ?? [],
     rest:async (_,id) => { rested.push(id); if (heldByWindow.has(id)) return false; sessions.find(s => s.id === id)!.state = "exited"; return true; },
     ask:async (_,_from,text) => { begun(text); const id = "run" + begun.mock.calls.length; session(id,{createdAt:now,mode:"pipe",refs:{runtime:"antigravity"}}); talks.set(id,"agy"); return id; },
     resume:async (_,from,request) => { resumed(from,request); session("again",{createdAt:now}); talks.set("again",from.talk?.id ?? talks.get(from.session!.id)!); return "again"; }});
+type Question = Parameters<Parameters<typeof createThreads>[0]["question"]>;
+const cards = new Map<string,{session: string; ask: Question[2]; decided: Question[3]}>(), left = vi.fn();
+let canAsk = false;
 let reach = new Map<string,Reach>(), leaves = false, rested: string[] = [], heldByWindow = new Set<string>();
-const start = () => { reach = new Map(); leaves = false; rested = []; heldByWindow = new Set(); return createThreads(ports()); };
+const start = () => { reach = new Map(); leaves = false; canAsk = false; cards.clear(); left.mockReset(); rested = []; heldByWindow = new Set(); return createThreads(ports()); };
 type Threads = ReturnType<typeof start>;
 const withMain = () => { const t = start(); session("main"); t.setMain(project,"main","claude"); return t; };
 const shown = async (t: Threads) => (await t.read(project)).threads.map(({id,state}) => [id,state]);
@@ -266,6 +270,28 @@ it("gives no work to a conversation outside of the container of the main one, un
     for (const id of ["here","old"]) await expect(t.message(project,"main",id,"일","m1")).rejects.toMatchObject({code:"not-permitted"});
     expect(instructed).not.toHaveBeenCalled(); expect(resumed).not.toHaveBeenCalled();
     await t.message(project,"main","inside","일","m2"); leaves = true; await t.message(project,"main","here","일","m3"); expect(instructed).toHaveBeenCalledTimes(2);
+});
+
+it("asks the user on a card before a main conversation in a container gives work to the computer", async () => {
+    const t = start(), inside = {runtime:"claude",environment:"docker",profile:"default"}; canAsk = true;
+    session("main",{refs:inside}); t.setMain(project,"main","claude"); session("here");
+    const answer = async (given: {allow: boolean; answers?: Record<string,string>}) => { const [id,card] = [...cards][0]; await card.decided(given); cards.delete(id); return told.mock.lastCall!; };
+    await expect(t.message(project,"main","here","하나" + howToReport.main,"m1")).resolves.toMatchObject({state:"asked"}); await expect(t.message(project,"main","here","다른 말","m1")).resolves.toMatchObject({state:"asked"});
+    expect([...cards.values()]).toMatchObject([{session:"main",ask:{tool:"thread_message",about:{thread:"here",text:"하나"}}}]); expect(instructed).not.toHaveBeenCalled();
+    const [id] = cards.keys(); expect(await answer({allow:true})).toEqual(["main",expect.stringMatching(/allowed it.*this one message/),"answer:" + id]);
+    expect(instructed).toHaveBeenCalledExactlyOnceWith("here","하나" + howToReport.main,"m1"); expect(left).not.toHaveBeenCalled(); expect(threadStore(project).read().wishes).toEqual([]);
+    await t.message(project,"main","here","둘","m2"); expect((await answer({allow:false}))[1]).toContain("does not want"); expect(instructed).toHaveBeenCalledTimes(1);
+    // The next server asks again, but not for a session that has ended.
+    await t.message(project,"main","here","셋","m3"); session("gone",{refs:inside}); await t.message(project,"gone","here","넷","m4"); sessions.at(-1)!.state = "exited"; cards.clear();
+    const next = createThreads(ports()); await next.askAgain(project); expect([...cards.values()].map(c => c.ask.about.text)).toEqual(["셋"]); expect(threadStore(project).read().wishes).toHaveLength(1);
+    await answer({allow:true,answers:{for:"always"}}); expect(left).toHaveBeenCalledExactlyOnceWith("main","local"); expect(instructed).toHaveBeenLastCalledWith("here","셋","m3");
+    await expect(next.message(project,"main","here","다섯","m5")).resolves.toMatchObject({state:"sent"}); expect(cards.size).toBe(0);
+});
+it("tells the agent why allowed work could not be sent, and does not pile up questions", async () => {
+    const t = start(); canAsk = true; session("main",{refs:{runtime:"claude",environment:"docker",profile:"default"}}); t.setMain(project,"main","claude"); session("here");
+    for (let i = 0; i < limits.wishes; i++) await t.message(project,"main","here","일","m" + i);
+    await expect(t.message(project,"main","here","일","more")).rejects.toMatchObject({code:"limit"});
+    sessions.pop(); await [...cards.values()][0].decided({allow:true}); expect(told.mock.lastCall![1]).toMatch(/could not be sent: There is no such thread/); expect(threadStore(project).read().wishes).toHaveLength(limits.wishes - 1);
 });
 
 it("asks for the permission again before it gives more work to a thread of its own on the computer", async () => {

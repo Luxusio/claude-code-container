@@ -12,9 +12,10 @@ export function answers({text,results,request,use}) {
         if (to) return [use(ccc + "thread_list",{search:to})];
         const asked = all.lastIndexOf("전해: "), [,wanted,more] = asked < 0 ? [] : /전해: ([^:"]+): ([^"\\]+)/.exec(all.slice(asked)) ?? [];
         if (more && known.includes('"started_by"') || more && known.includes('"last_active"')) { const [,thread] = /"id":"([^"]+)","title":"[^"]*/.exec(known) ?? []; return thread ? [use(ccc + "thread_message",{thread,text:"할 일: " + more,message_id:crypto.randomUUID()})] : wanted + " 스레드가 없습니다."; }
-        if (known.includes("you may not give work there")) return "그 스레드는 이 컴퓨터에서 일해서 허락이 필요합니다.";
+        if (known.includes('"state":"asked"')) return "허락을 기다립니다.";
         if (known.includes('"state":"sent')) return "스레드에 전했습니다.";
         if (known.includes('"thread"')) return "스레드에 맡겼습니다. 끝나면 알려 드리겠습니다.";
+        if (text.includes("CCC") && /The user (allowed|does not want)/.test(all.slice(all.lastIndexOf("Messages delivered by CCC")))) return "답을 들었습니다.";
         if (text.includes("CCC")) { reports.push(text); return "보고를 받았습니다. 잘 끝났습니다."; }
         return undefined;
     }

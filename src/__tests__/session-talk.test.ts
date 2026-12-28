@@ -16,13 +16,17 @@ import { talk } from "../talk/domain/entry.js";
 import { matching, mention } from "../talk/domain/find.js";
 import { filesIn, plainName, withFiles } from "../talk/domain/files.js";
 import { madeBy } from "../../web/threads/model.js";
-import { beganOtherwise, cutOff, parts, pending, summary, verbOf } from "../../web/talk/model.js";
+import { beganOtherwise, cutOff, doingNow, parts, pending, summary, verbOf } from "../../web/talk/model.js";
 
 const at = "2026-12-24T01:00:00.000Z", folders: string[] = [];
 afterEach(() => { for (const f of folders.splice(0)) rmSync(f,{recursive:true,force:true}); });
 const claude = (type: string, content: unknown, more = {}) => claudeLine({type,uuid:"u1",timestamp:at,message:{content},...more});
 
 describe("a line of a conversation file", () => {
+    it("tells no number of a thread as what the agent does now", () => {
+        const step = (about: string) => doingNow({id:"s",at:1,kind:"step",tool:"mcp__ccc_agent__thread_message",about,state:"running"});
+        expect(step(randomUUID())).toBe("스레드에 맡기기"); expect(step("영수증")).toBe("스레드에 맡기기 · 영수증");
+    });
     it("of Claude is a message, an answer or a step", () => {
         expect(claude("user","고쳐 줘")).toMatchObject([{kind:"user",text:"고쳐 줘"}]);
         expect(claude("assistant",[{type:"thinking",thinking:"x"},{type:"text",text:"네"},{type:"tool_use",id:"t1",name:"Read",input:{file_path:"a.ts"}}]))
