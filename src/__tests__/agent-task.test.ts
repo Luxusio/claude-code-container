@@ -306,3 +306,24 @@ local("offers automations only where the user speaks, and knows whose words bega
     await vi.waitFor(() => expect(s.registry.askedByUser(given.session)).toBe(true));
     await s.service.wait(project,own.session);
 });
+
+local("keeps the answer of a job that was cancelled just as it ended", async () => {
+    const owner = ownerClient({launcher}), client = randomUUID(), jobs = delegatedJobs(owner,project,client,undefined,20);
+    servers.push({stop:() => owner.close()});
+    const run = (id: string, script: string) => {
+        const finish = vi.fn();
+        jobs.launch(id,"claude",finish,async () => ({label:"Job",size:{cols:80,rows:24},
+            command:{file:process.execPath,args:["-e",script],cwd:home,env:{PATH:process.env.PATH!,HOME:home},mode:"pipe"},
+            refs:{checkouts:[client],cwdRef:client,environment:"local",profile:"default",runtime:"claude"}}));
+        return finish;
+    };
+    const done = randomUUID(), again = vi.fn(), answer = run(done,`console.log(JSON.stringify({type:"result",result:"ok"}))`);
+    await vi.waitFor(() => expect(answer.mock.calls).toEqual([[true,"ok"]]),{timeout:5000});
+    // The next server resumes it and hears the request before the end.
+    jobs.resume(done,"claude",again)();
+    await vi.waitFor(() => expect(again).toHaveBeenCalledWith(true,"ok"),{timeout:10000});
+    const running = randomUUID(), first = run(running,"setInterval(()=>{},1000)"), stopped = vi.fn();
+    await vi.waitFor(async () => expect(await owner.call("settled",{project,id:running,wait:0})).toMatchObject({state:"running"}),{timeout:10000});
+    jobs.resume(running,"claude",stopped)();
+    for (const finish of [first,stopped]) await vi.waitFor(() => expect(finish).toHaveBeenCalledWith(false,expect.any(String)),{timeout:10000});
+});

@@ -474,7 +474,7 @@ function composeSession(events: SessionEvents) {
         );
     }
 
-    /** A shell that was just opened in the page may still get the process that takes this duty over, and another command may be about to name its container. */
+    /** A shell that was just opened in the page may still get the process that takes this duty over. */
     function settleSession(): void {
         for (const end = Date.now() + 8000; ;) {
             const { lockFile, projectPath, profile } = sessionCleanup.getCurrentSession();
@@ -488,8 +488,7 @@ function composeSession(events: SessionEvents) {
             } catch (error) {
                 if (Date.now() > end || !lockFile || !(error instanceof CleanupResponsibilityIncomplete)) throw error;
                 const own = prefix();
-                if (own === undefined || !getActiveSessionsForContainer(own).some(name => awaitsCleanupSuccessor(join(locksDir(), name)))
-                        && !sessionClaims.isPeerPublishing(own)) throw error;
+                if (own === undefined || !getActiveSessionsForContainer(own).some(name => awaitsCleanupSuccessor(join(locksDir(), name)))) throw error;
                 Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
             }
         }
