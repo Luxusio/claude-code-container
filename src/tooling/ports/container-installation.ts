@@ -15,6 +15,8 @@ export type ClaudeConfirmation<Evidence> =
     | { kind: "unusable"; evidence: Evidence };
 export type NpmWrapperObservation<Evidence> =
     | { kind: "present" }
+    /** The launcher is there, but nobody recorded that the tool behind it is whole. */
+    | { kind: "unchecked" }
     | { kind: "missing" }
     | { kind: "failed"; reason: ContainerToolFailureReason; evidence: Evidence };
 export type NpmCacheObservation<Evidence> =

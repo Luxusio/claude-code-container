@@ -170,7 +170,7 @@ try {
     await box.getByText(/실행 버튼 · 실행할 자동화: 검토 시작/).waitFor(); await box.getByText("패널: 변경").waitFor(); await box.getByText("패널: acme/x (이 컴퓨터에 없음)").waitFor();
     await box.locator("details summary").last().click(); await box.locator(".dash-scheme").last().waitFor();
     await shot("import-new");
-    await by("적용").click(); await page.waitForFunction(() => window.said.some(s => s[0] === "설정을 적용했습니다."));
+    await by("적용").click(); await page.waitForFunction(() => window.said.some(s => s[0].startsWith("설정을 적용했습니다.") && s[0].includes("고르세요"))); // the file names no arrangement that was in use
     assert.ok((await api("dashboardList",{kind:"dashboard"})).items.some(i => i.id === "team")); assert.ok((await api("dashboardList",{kind:"layout"})).items.some(i => i.id === "wide"));
     const hostile = {version:2,dashboards:[{schemaVersion:1,id:"evil",columns:1,widgets:Array.from({length:120000},(_,i) => ({id:"w" + i,type:"t",rect:[0,0,1,1]}))}]}, before = Date.now();
     const answer = await api("settingsReview",{file:hostile});

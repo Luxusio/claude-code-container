@@ -1,36 +1,18 @@
-/** `install`: where it is missing. `repair`: also where it is there and does not run. `update`: its newest version. */
-export type NpmToolChange = "install" | "repair" | "update";
+/** `install`: where it is missing or does not run. `update`: its newest version. */
+export type NpmToolChange = "install" | "update";
+
+/** Beside each installed Node: `partial` while npm works and after it was cut off, `ready` once the tool ran. Without it the tool has to be tried. */
+export const npmToolRecord = (cmd: string) => `.ccc-${cmd}`;
 
 /**
  * Every project's container installs into the same volume. One at a time: npm removes and renames
  * the folders another npm is writing. Who waited finds the tool there and is done.
- * npm leaves a version that it takes for installed as it is, so a broken one is removed first.
+ * npm leaves a version that it takes for installed as it is, so a broken or partial one is removed first.
  */
 export function buildNpmToolInstallScript(tool: { readonly cmd: string; readonly pkg: string }, change: NpmToolChange = "install"): string {
     const [scope, name] = tool.pkg.includes("/") ? tool.pkg.split("/") : ["", tool.pkg];
     const folder = `$modules/${scope ? `${scope}/` : ""}`;
-    const install = `"$mise" exec node@24 -- npm install -g ${tool.pkg}${change === "update" ? "@latest" : ""}`;
-    const works = `works() {
-    code=0
-    PATH="$node_dir/bin:$PATH" timeout -k 1s 10s "$tool" --version >/dev/null 2>&1 || code=$?
-    case "$code" in 0|124|137) return 0 ;; *) return 1 ;; esac
-}
-`;
     const remove = `rm -rf "${folder}${name}" "$tool"`;
-    const steps = {
-        install: { before: 'if [ -x "$tool" ]; then exit 0; fi', after: "" },
-        repair: { before: `${works}if works; then exit 0; fi`, after: "" },
-        update: {
-            before: works,
-            after: `if ! works; then
-    ${remove}
-    ${install}
-    works || { echo "${tool.cmd} was installed again and still does not run:" >&2; PATH="$node_dir/bin:$PATH" "$tool" --version >&2; exit 1; }
-fi
-echo "${tool.cmd} $(PATH="$node_dir/bin:$PATH" "$tool" --version)"
-`,
-        },
-    }[change];
     return `set -e
 cd ~
 mise=~/.local/bin/mise
@@ -39,10 +21,28 @@ exec 9>"$data/.ccc-npm.lock"
 flock -w 280 9 || { echo "Another container is still installing tools; try again shortly." >&2; exit 124; }
 node_dir=$("$mise" where node@24)
 tool="$node_dir/bin/${tool.cmd}"
-${steps.before}
-modules=$("$mise" exec node@24 -- npm root -g)
+record="$node_dir/${npmToolRecord(tool.cmd)}"
+works() {
+    code=0
+    PATH="$node_dir/bin:$PATH" timeout -k 1s 10s "$tool" --version >/dev/null 2>&1 || code=$?
+    case "$code" in 0|124|137) return 0 ;; *) return 1 ;; esac
+}
+whole=false
+if [ "$(cat "$record" 2>/dev/null)" != partial ] && works; then whole=true; fi
+${change === "install" ? `if [ "$whole" = true ]; then echo ready > "$record"; exit 0; fi
+` : ""}modules=$("$mise" exec node@24 -- npm root -g)
+echo partial > "$record"
 rm -rf "${folder}.${name}-"*
 rm -f "$data/shims/${tool.cmd}"
-${change === "repair" ? `${remove}\n` : ""}${install}
-${steps.after}"$mise" reshim`;
+if [ "$whole" = false ]; then ${remove}; fi
+"$mise" exec node@24 -- npm install -g ${tool.pkg}${change === "update" ? "@latest" : ""} || {
+    failed=$?
+    # npm itself put the earlier version back.
+    if [ "$whole" = true ] && works; then echo ready > "$record"; fi
+    exit "$failed"
+}
+if works; then echo ready > "$record"; else rm -f "$record"; fi
+${change === "update" ? `[ -e "$record" ] || { echo "${tool.cmd} was installed again and still does not run:" >&2; PATH="$node_dir/bin:$PATH" "$tool" --version >&2; exit 1; }
+echo "${tool.cmd} $(PATH="$node_dir/bin:$PATH" "$tool" --version)"
+` : ""}"$mise" reshim`;
 }

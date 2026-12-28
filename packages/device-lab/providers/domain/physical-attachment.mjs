@@ -1,3 +1,4 @@
+import { newDeviceFault } from './device-name.mjs';
 /** Raw attachment data retains fields outside this operation's policy.
  * @typedef {{[key:string]:unknown,runtimeId?:string,operation?:string,claimedAt?:string}} AttachmentLifecycle
  * @typedef {{[key:string]:unknown,active?:boolean,pid?:number|null,runtimeId?:string,processIdentity?:object|null,endedAt?:string}} AttachmentRecording
@@ -6,7 +7,8 @@
 /** @param {AttachmentDevice[]} devices
  * @param {string} id @param {'serial'|'udid'} field @param {string} hardware */
 export function attachmentDuplicate(devices,id,field,hardware) {
-    if (devices.some(device=>device.id===id)) return `Device already exists for this owner: ${id}`;
+    const fault = newDeviceFault(devices,id);
+    if (fault) return fault;
     if (devices.some(device=>device[field]===hardware)) return field==='serial'
         ? `Android serial already attached for this owner: ${hardware}` : `iOS UDID already attached for this owner: ${hardware}`;
     return null;

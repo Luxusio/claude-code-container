@@ -76,7 +76,13 @@ export const parts = {
         const {write} = await begin(t), call = await write("고쳐 줘");
         await t.fail(call.number,{code:"runtime-missing",kind:"outside",details:{tool:"codex"}});
         await row(t,"고쳐 줘").getByRole("button",{name:"Codex 설치"}).click();
-        assert.deepEqual(await t.opened(),[["install",{tool:"codex"}]]);
+        assert.deepEqual(await t.opened(),[["install",{project,checkout:"c",tool:"codex"}]]);
+    },
+    async "the way to the container leads to the one of this session, and of this project"(t) {
+        const {write} = await begin(t), call = await write("고쳐 줘");
+        await t.fail(call.number,{code:"environment-not-ready",text:"준비되지 않았습니다."});
+        await row(t,"고쳐 줘").getByRole("button",{name:"실행 환경 열기"}).click();
+        assert.deepEqual(await t.opened(),[["environments",{project,checkout:"c"}]]);
     },
     async "a file that did not arrive holds the message back"(t) {
         const {field,send} = await begin(t);

@@ -34,7 +34,8 @@ export interface BrokerWindowsSandboxLifecyclePorts<Prepared, Receipt> {
     releaseSingleton(ownerId: string, device: unknown, sandboxId?: string): undefined;
     updateSingletonRuntimeId(ownerId: string, device: unknown, claimedId: string | undefined, runtimeId: string): undefined;
     helperPaths(ownerId: string, deviceId: string): BrokerWindowsSandboxHelperPaths;
-    removeMarker(path: string): undefined;
+    /** Removes what the last run of the sandbox left to say that its helper is ready. */
+    resetHelperMarkers(ownerId: string, deviceId: string): undefined;
     snapshotWindows(options:{timeoutMs:number;outputLimit:number}):NativeEffect<BrokerWindowsSandboxResult<Receipt>&{handles:number[]|null}>;
     launchWatchdog(startedAfter:string,paths:BrokerWindowsSandboxHelperPaths,baseline:number[],options:{timeoutMs:number;outputLimit:number}):NativeEffect<BrokerWindowsSandboxResult<Receipt>>;
     waitForMinimizeConfirmation(path: string): NativeEffect<BrokerWindowsSandboxResult<Receipt>>;

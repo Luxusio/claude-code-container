@@ -22,6 +22,7 @@ function fixture() {
         commandTimeoutMs: 5000,
         usesDefaultCommandRunner: false, strictAppiumPortOwnership: true,
         readDevices: () => [device],
+        projectFile: () => null,
         stateFailure: () => ({ kind: "refused", reason: "state-read-failed", error: "state-read-failed" }),
         notFound: () => ({ kind: "refused", reason: "missing", error: "device-not-found" }),
         publish: (_owner, _state, _id, _expected, replacement) => {
@@ -332,6 +333,19 @@ describe("broker Appium application policies", () => {
         expect(await app.request(owner, { ...target, method: "GET", path: "/source", requestTimeoutMs: 10 })).toEqual({
             kind: "refused", reason: "deadline", error: "appium-request-timeout",
         });
+    });
+
+    it("installs an app only from the project, at the path it has on this computer", async () => {
+        const { ports, device } = fixture();
+        device.appium = { ...serverMetadata, sessionId: "session-one" };
+        const sent: unknown[] = [];
+        ports.sessionCommand = async (_endpoint, _session, request) => { sent.push(request.body); return { ok: true, receipt: null }; };
+        ports.projectFile = path => path.startsWith("/project/app/") ? path.replace("/project/app", "/home/me/app") : null;
+        const install = (appPath: string) => createBrokerAppiumApplication(ports).request(owner, { ...target, method: "POST", path: "/appium/device/install_app", body: { appPath } });
+        expect(await install("/home/me/.ssh/id")).toMatchObject({ kind: "refused", error: "device-tool-path-outside-project-mount", detail: expect.stringContaining("project folder") });
+        expect(sent).toEqual([]);
+        expect(await install("/project/app/out/app.apk")).toMatchObject({ kind: "request-completed" });
+        expect(sent).toEqual([{ appPath: "/home/me/app/out/app.apk" }]);
     });
 
     it.each([true, false])("passes an admitted session command and its remaining budget with semantic ok=%s", async (ok) => {

@@ -168,8 +168,8 @@ function pluginView(body: HTMLElement, app: App, choice: {plugin: string; view: 
         dispose() { gone = true; panel?.dispose(); body.replaceChildren(); }};
 }
 
-/** Fills one widget. `sample` shows example data and sends nothing. */
-export function mountWidget(body: HTMLElement, app: App, entry: WidgetEntry, catalog: Catalog, scope: Scope, sample: boolean, hear?: (figure: ReturnType<typeof figures[string]>) => void): Content {
+/** Fills one widget of the document `home`. `sample` shows example data and sends nothing. */
+export function mountWidget(body: HTMLElement, app: App, entry: WidgetEntry, catalog: Catalog, scope: Scope, sample: boolean, home: string | undefined, hear?: (figure: ReturnType<typeof figures[string]>) => void): Content {
     const widget = catalog.widgets.find(w => w.id === entry.type);
     if (!widget) return tell(body,"이 컴퓨터에 없는 위젯입니다. 설정은 그대로 보관합니다.");
     if ("automation" in widget.source) return actionButton(body,app,entry,catalog,sample);
@@ -184,7 +184,7 @@ export function mountWidget(body: HTMLElement, app: App, entry: WidgetEntry, cat
 
     if (typeof entry.project === "string" && !catalog.projects.some(p => p.id === entry.project))
         return tell(body,"보관했거나 이 컴퓨터에 없는 프로젝트입니다. 프로젝트를 복원하거나 편집에서 다른 범위를 고르세요.");
-    if (query === "issues") return mountIssues(body,app,entry,catalog);
+    if (query === "issues") return mountIssues(body,app,entry,catalog,home);
     let current = scope;
     const problem = h("div"), content = h("div",{class:"dash-content"}), missing = unreadLine(app), reading = createReading(app);
     function ask(at: {project?: string}, signal: AbortSignal): Promise<Answer> {

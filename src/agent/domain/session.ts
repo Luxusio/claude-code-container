@@ -63,8 +63,10 @@ export interface Session extends Beginning {
     over?: boolean;
     /** What the hooks of the CLI said last. Missing: they said nothing yet. */
     activity?: Activity;
-    /** When the user last gave this session a prompt. Questions from before that no longer wait. */
+    /** When this session last got a prompt, whoever wrote it. */
     prompted?: number;
+    /** When the user last wrote in it themselves. Questions from before that no longer wait. */
+    wrote?: number;
     /** Who began its present turn. `given`: its first prompt, not yet sent, comes from CCC or another session. */
     turn?: "given" | "user" | "other";
 }

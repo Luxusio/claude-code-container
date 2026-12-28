@@ -60,7 +60,7 @@ export async function armSessionOwnership(
         return new Promise((resolve, reject) => {
             const timer = ports.setTimer(() => {
                 if (pending.has(key)) lost(new Error("Session ownership guardian acknowledgement timed out."));
-            }, ports.timeoutMs);
+            }, message.type === "init" ? ports.readyTimeoutMs : ports.timeoutMs);
             pending.set(key, { resolve, reject, timer });
             void channel.send(message).catch((error: unknown) => lost(error instanceof Error ? error : new Error("Session ownership guardian IPC failed.")));
         });
@@ -147,6 +147,14 @@ export async function armSessionOwnership(
             }
         },
     };
+}
+
+/** Whether this record means the process that asks. If the system does not tell its start in time, the number decides: nobody else
+ *  has it while this process lives. */
+export function isRecordedGuardian(recorded: { pid: number; startToken: string | null }, ownPid: number, startOf: (pid: number) => string | null): boolean {
+    if (recorded.pid !== ownPid) return false;
+    const own = recorded.startToken === null ? null : startOf(ownPid);
+    return own === null || own === recorded.startToken;
 }
 
 export function createSessionOwnershipGuardian(ports: SessionOwnershipGuardianPorts) {

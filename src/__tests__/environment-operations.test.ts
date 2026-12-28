@@ -6,6 +6,7 @@ import { untilEnded } from "../environment/application/keeper.js";
 import { operationStore } from "../environment/adapters/state.js";
 import { affected, changedFiles, record, unseen, type Operation } from "../environment/domain/environment.js";
 import { environmentFeature } from "../environment/presentation/feature.js";
+import { drives } from "../project/adapters/drives.js";
 import { nativeProjects } from "../project/composition/native.js";
 import { createEvents } from "../server/application/events.js";
 import { nativeOperations } from "../server/composition/operations.js";
@@ -93,6 +94,10 @@ it("hides ~/.gitconfig from the files to lose only where CCC writes it again", (
     const diff = "C /home/ccc/.gitconfig\nA /tmp/x";
     expect(changedFiles(diff,[]).total).toBe(2);
     expect(changedFiles(diff,[],["/home/ccc/.gitconfig"])).toEqual({total:1,moved:false,groups:[{path:"/tmp",count:1}]});
+});
+
+it("does not list the links that CCC makes for mise", () => {
+    expect(changedFiles(["C /home","A /home/ccc/.cache/mise","A /home/ccc/.local/state/mise/incomplete-installs","A /home/ccc/.cache/other"].join("\n"),[]).total).toBe(1);
 });
 
 it("keeps one operation per container and never forgets a running one", () => {
@@ -199,6 +204,9 @@ it("lets an agent on this computer repair Docker, and only that", async () => {
     container({state:"unavailable",reason:"engine-unavailable",claims:[]});
     await repair();
     expect((start.mock.lastCall![0].prompt as {text: string}).text).toContain("응답하지 않습니다");
+    container({state:"unavailable",reason:"engine-forbidden",claims:[]});
+    await repair();
+    expect((start.mock.lastCall![0].prompt as {text: string}).text).toContain("권한이 없습니다");
 });
 
 it("starts one preparation per request, blocks a second one and follows it across servers", async () => {
@@ -277,6 +285,10 @@ it("does not disconnect a folder under its running container, and lists the cont
     expect((await ask("checkoutDisconnect",{project,checkout:api})).refused).toBe("environment-running");
     expect(projects.list()[0].checkouts).toHaveLength(2);
     expect(await ask("environmentLeft")).toEqual({containers:[]});
+    // Its drive does not answer, so the folder is still connected and its container not left over.
+    const away = vi.spyOn(drives,"isAway").mockImplementation(path => path === join(home,"api"));
+    expect(await ask("environmentLeft")).toEqual({containers:[]});
+    away.mockRestore();
 
     rmSync(join(home,"api"),{recursive:true});
     expect((await ask("environmentStop",{project,checkout:api,requestId:randomUUID(),container:id,accepted:[]})).refused).toBe("folder-missing");

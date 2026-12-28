@@ -44,7 +44,9 @@ the same public actions with `deviceId: "x11-current-display"`.
 Run `npm ci` once at the repository root, then `npm run build:packages` to build
 core dependencies. Individual builds use `npm run build --workspace <name>`.
 `npm run build` also embeds the runtime packages in the CCC distribution, so end
-users still install only CCC. `npm run test:packages` checks package boundaries
+users still install only CCC. The build and an install check only the types of
+what runs; `npm run typecheck` checks those of the tests and tools.
+`npm run test:packages` checks package boundaries
 and the extracted distribution; normal unit tests use `npm test`. Native provider
 E2Es still require their corresponding host and devices.
 
@@ -315,7 +317,7 @@ npm publishing uses OIDC Trusted Publishing (no token required). Configure it at
 ### `ccc` command not found (npm install)
 
 ```bash
-npm install -g claude-code-container
+npm install -g --allow-scripts=node-pty claude-code-container
 ```
 
 ### Build Errors

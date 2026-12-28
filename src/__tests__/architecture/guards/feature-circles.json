@@ -16,12 +16,14 @@
   },
   "assistant": {
     "board": 1,
-    "server": 1
+    "server": 1,
+    "talk": 1
   },
   "automation": {
     "account": 1,
     "agent": 1,
     "credentials": 1,
+    "environment": 1,
     "server": 1
   },
   "board": {

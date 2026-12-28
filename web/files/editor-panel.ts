@@ -11,8 +11,8 @@ import "./texts";
 
 type Editor = ReturnType<typeof import("../editor").edit>;
 const same = (a: Scope, b: Scope) => a.project === b.project && a.checkout === b.checkout && a.session === b.session;
-interface Content { revision: string; text?: string }
-interface Document { target: FileTarget; root: HTMLElement; editor: Editor; revision: string; bom: string; newline: "\n" | "\r\n";
+interface Content { revision: string; mode: number; text?: string }
+interface Document { target: FileTarget; root: HTMLElement; editor: Editor; revision: string; mode: number; bom: string; newline: "\n" | "\r\n";
     saved: string; message: string;
     /** The texts of all saves since the page and the disk last agreed. The disk may have any of them, also of a save that seemed to fail. */
     sent: Set<string>;
@@ -128,7 +128,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         const next = decode(content.text!);
         // First, because the editor reports this like any other change and that sets a message of its own.
         if (textOf(d) !== next.text) d.editor.replace(next.text);
-        Object.assign(d,{revision:content.revision,bom:next.bom,newline:next.newline,saved:next.text,sent:new Set(),
+        Object.assign(d,{revision:content.revision,mode:content.mode,bom:next.bom,newline:next.newline,saved:next.text,sent:new Set(),
             outside:undefined,refused:undefined,unread:undefined,message});
         d.turn++;
         draw();
@@ -183,7 +183,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             if (before) discard(before);
             const element = h("div",{class:"document"});
             buffer.append(element);
-            const made: Document = {target,root:element,revision:content.revision,bom:next.bom,newline:next.newline,saved:next.text,
+            const made: Document = {target,root:element,revision:content.revision,mode:content.mode,bom:next.bom,newline:next.newline,saved:next.text,
                 sent:new Set(),turn:0,
                 message:next.mixed ? "줄 끝 문자가 섞인 파일입니다. 기존 줄은 그대로 두고 새 줄만 LF로 저장합니다." : "UTF-8 · " + shortcut("S") + "로 저장",
                 editor:module.edit(element,target.path,next.text,() => {
@@ -235,7 +235,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             }
             const wantedText = encode(d,snapshot);
             d.sent.add(snapshot);
-            const {revision} = await send<Content>("fileWrite",{...address(d.target),text:wantedText,revision:decided ? over : d.revision});
+            const {revision} = await send<Content>("fileWrite",{...address(d.target),text:wantedText,revision:decided ? over : d.revision,...(over === null ? {mode:d.mode} : {})});
             // Believe the disk, not the answer.
             const after = await read(d.target,undefined,send);
             if (after.revision !== revision || after.text !== wantedText) throw new RequestError("changed","");
@@ -258,6 +258,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             const content = await read(d.target,d.revision,send);
             if (over()) return;
             if (d.turn !== turn) return again();
+            d.mode = content.mode;
             const found = [...d.sent].find(text => encode(d,text) === content.text);
             if (content.text === undefined) {
                 // The answer to a save was lost, and nothing was saved.

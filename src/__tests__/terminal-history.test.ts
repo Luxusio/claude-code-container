@@ -54,6 +54,45 @@ it("lets the start stand in for an end that an earlier version did not record, a
     for (let i = 0; i < 16; i++) await sessions.stop(project,start(),client);
     const [first,second,...rest] = sessions.records();
     const old = [{...first,completed:true},...[second,...rest].map(({endedAt:_endedAt,...r}) => r)];
-    const later = manager(old,1000), next = later.start();
-    expect(later.ids()).toEqual([first.id,...rest.map(r => r.id),next]);
+    const later = manager(old,1000), last = later.start();
+    // The archived one does not count, so there was one place left.
+    expect(later.ids()).toHaveLength(17);
+    const next = later.start();
+    expect(later.ids()).toEqual([first.id,...rest.map(r => r.id),last,next]);
+});
+
+it("opens new sessions however many are archived, and keeps the output of the latest ones", async () => {
+    const {sessions,start,ids} = manager(), archived: string[] = [];
+    for (let i = 0; i < 70; i++) {
+        archived.push(start());
+        await sessions.stop(project,archived[i],client);
+        sessions.complete(project,archived[i],true);
+    }
+    const open = Array.from({length:8},() => start());
+    expect(ids()).toEqual([...archived,...open]);
+    expect(() => start()).toThrow(expect.objectContaining({code:"limit"}));
+    const gaps = await Promise.all(archived.map(async id => (await sessions.read(project,id,0,client)).gap));
+    expect(gaps).toEqual(archived.map((_,i) => i < 6));
+});
+
+it("still has an end to its list, which the file of the owner can hold", async () => {
+    const {sessions,start} = manager();
+    await sessions.stop(project,start(),client);
+    const one = sessions.records()[0], many = (completed: boolean) => Array.from({length:2000},(_,i) => ({...one,id:"r" + i,project:"other",endedAt:i + 1,completed}));
+    expect(() => manager(many(true),9000).start()).toThrow(expect.objectContaining({code:"history-full"}));
+    const later = manager(many(false),9000);
+    later.start();
+    expect([later.sessions.size(),later.sessions.records()[0].id]).toEqual([2000,"r1"]);
+});
+
+it("counts a session that was taken out of the archive from then on", async () => {
+    const {sessions,start,ids} = manager(), old = start();
+    await sessions.stop(project,old,client);
+    sessions.complete(project,old,true);
+    for (let i = 0; i < 16; i++) await sessions.stop(project,start(),client);
+    sessions.complete(project,old,false);
+    const first = ids()[1];
+    start();
+    expect(ids()).toContain(old);
+    expect(ids()).not.toContain(first);
 });

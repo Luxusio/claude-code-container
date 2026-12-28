@@ -10,6 +10,7 @@ vi.mock("crypto", async original => {
     const actual = await original<typeof import("crypto")>();
     return { ...actual, randomUUID: () => vmBirthEntropy.uuid ?? actual.randomUUID() };
 });
+import { knownHostsOption } from "./helpers/ssh-options.js";
 import { brokerEmulatorInventory } from "./helpers/android-process-inventory.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import * as fixtureFs from "fs";
@@ -245,7 +246,7 @@ function isHyperVNetworkCleanupScript(script: string): boolean {
 }
 
 const macosSshOptions = (ownerId: string, deviceId: string) => ["-F", "none", "-o", "IdentityAgent=none", "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no",
-    "-o", `UserKnownHostsFile=${join(backendRoot(ownerId, "macos"), deviceId, "known_hosts")}`, "-o", `HostKeyAlias=${deviceId}`, "--"];
+    "-o", knownHostsOption(join(backendRoot(ownerId, "macos"), deviceId, "known_hosts")), "-o", `HostKeyAlias=${deviceId}`, "--"];
 
 /** CCC asks Tart where a Mac is before it connects. */
 function writeFakeTartAddress(binDir: string, address: string) {
@@ -326,6 +327,32 @@ describe("device-lab host broker lifecycle commands", () => {
             expect(commandRunner).not.toHaveBeenCalled();
             protectedFiles.forEach((file, index) => expect(readFileSync(file)).toEqual(original[index]));
         } finally { await close(server); cleanupOwner(ownerId); }
+    });
+
+    it.skipIf(process.platform === "win32")("uploads no file that a link in the project leads out to", async () => {
+        const hostProjectPath = mkdtempSync(join(tmpdir(), "ccc-broker-project-")), outside = mkdtempSync(join(tmpdir(), "ccc-broker-outside-"));
+        const ownerId = deviceLabOwnerId(hostProjectPath);
+        writeFileSync(join(outside, "secret"), "secret");
+        writeFileSync(join(hostProjectPath, "App.exe"), "app");
+        symlinkSync(join(outside, "secret"), join(hostProjectPath, "file"));
+        symlinkSync(outside, join(hostProjectPath, "folder"));
+        symlinkSync(join(outside, "not-there"), join(hostProjectPath, "nowhere"));
+        symlinkSync("App.exe", join(hostProjectPath, "inside"));
+        writeBrokerDevices(ownerId, "windows", [{ id: "sandbox", name: "Sandbox", backend: "windows-sandbox", ownerId, status: "running" }]);
+        const deviceToolRunner = vi.fn(async () => ({ status: 200, payload: { ok: true } }));
+        const server = createDeviceBrokerServer({ cwd: hostProjectPath, host: "127.0.0.1", port: 0, deviceToolRunner: deviceToolRunner as any });
+        const baseUrl = await listen(server);
+        const upload = (localPath: string) => fetch(ownerRpcEndpoint(baseUrl, ownerId), { method: "POST", headers: ownerRpcHeaders(ownerId),
+            body: JSON.stringify({ method: "broker.device.tool.invoke", params: { tool: "device_upload", backend: "windows-sandbox", deviceId: "sandbox", localPath, remotePath: "C:\\ccc\\uploads\\file" } }) });
+        try {
+            for (const path of ["file", "folder/secret", "nowhere", "folder/new/file"]) {
+                const refused = await upload(path);
+                expect(refused.status, path).toBe(400);
+                expect(await refused.json()).toMatchObject({ error: "device-tool-path-outside-project-mount" });
+            }
+            expect(deviceToolRunner).not.toHaveBeenCalled();
+            for (const path of ["App.exe", "inside", "new/file"]) expect((await upload(path)).status, path).toBe(200);
+        } finally { await close(server); cleanupOwner(ownerId); for (const path of [hostProjectPath, outside]) rmSync(path, { recursive: true, force: true }); }
     });
 
     it("refuses a new sandbox whose id leads to files of CCC or of another sandbox, and changes nothing", async () => {
@@ -4696,6 +4723,13 @@ describe("device-lab host broker lifecycle commands", () => {
             claimNonce,
             expiresAt: new Date(Date.now() + 60_000).toISOString(),
         }));
+        /** Whether the lease was locked when the owner record of the phone was written. */
+        const leaseLockedAt: boolean[] = [];
+        const rename = fixtureFs.renameSync;
+        vi.spyOn(fixtureFs, "renameSync").mockImplementation((from, to) => {
+            if (String(to).endsWith(join("android-device", "devices.json"))) leaseLockedAt.push(existsSync(join(leaseDir, `${encodeURIComponent(serial)}.mutation.lock`)));
+            rename(from, to);
+        });
         const commandRunner = vi.fn((command) => ({
             mode: command.mode,
             provider: command.provider,
@@ -4819,6 +4853,14 @@ describe("device-lab host broker lifecycle commands", () => {
             }));
             const state = JSON.parse(readFileSync(stateFile, "utf8")) as { devices: unknown[] };
             expect(state.devices).toEqual([]);
+
+            writeBrokerDevices(ownerId, "android-device", [attachedDevice]);
+            writeFileSync(leaseFile, JSON.stringify(currentLease));
+            leaseLockedAt.length = 0;
+            expect((await invoke("device_delete")).status).toBe(200);
+            expect(leaseLockedAt.length).toBeGreaterThan(0);
+            expect(leaseLockedAt).not.toContain(false);
+            expect(existsSync(leaseFile)).toBe(false);
         } finally {
             await close(server);
         }
@@ -7996,6 +8038,8 @@ if (process.argv[1] === ${JSON.stringify(join(context.binDir, "xcrun"))}
             cliPath: join(fakeRoot, "dist", "index.js"),
             host: "127.0.0.1",
             port: 0,
+            // On a Mac the broker would first install the Appium that these handlers do not use.
+            platform: "linux",
             commandTimeoutMs: 1,
         });
         const baseUrl = await listen(server);
@@ -8011,7 +8055,7 @@ if (process.argv[1] === ${JSON.stringify(join(context.binDir, "xcrun"))}
                         params: { tool, backend, deviceId, ...extra },
                     }),
                 });
-                expect(response.status).toBe(200);
+                expect(response.status, await response.clone().text()).toBe(200);
                 const body = await response.json() as { result: { mcpResult: { content: Array<{ text: string }> } } };
                 expect(JSON.parse(body.result.mcpResult.content[0].text)).toEqual({
                     handler,
@@ -8342,7 +8386,7 @@ if (process.argv[1] === ${JSON.stringify(join(context.binDir, "xcrun"))}
         try {
             device();
             expect(await invoke({ tool: "device_record_video_start", localPath: linked }))
-                .toMatchObject({ status: 400, body: { error: "recording-local-path-symlink-rejected" } });
+                .toMatchObject({ status: 400, body: { error: "device-tool-path-outside-project-mount" } });
             expect(commandRunner).not.toHaveBeenCalled();
             device(pending(linked, "/sdcard/late.mp4"));
             expect((await invoke({ tool: "device_record_video_stop" })).status).toBe(400);
@@ -8645,8 +8689,9 @@ if (process.argv[1] === ${JSON.stringify(join(context.binDir, "xcrun"))}
                 "",
             ].join("\n"));
             if (process.platform === "win32") {
-                // Exercise the production .cmd provider launcher with the real Node executable.
-                writeFileSync(fakeAdb, `@echo off\r\n"${process.execPath}" "${adbProgram}" %*\r\nexit /b %errorlevel%\r\n`);
+                // Exercise the production .cmd provider launcher with the real Node executable. Windows reads the file in the
+                // letters of the computer's language, so it doesn't name the folder.
+                writeFileSync(fakeAdb, `@echo off\r\n"${process.execPath}" "%~dp0adb.cjs" %*\r\nexit /b %errorlevel%\r\n`);
             } else chmodSync(fakeAdb, 0o755);
             recorder = spawn(process.execPath, ["-e", `const fs=require('node:fs');fs.writeFileSync(${JSON.stringify(ready)},'ready');setInterval(()=>{if(fs.existsSync(${JSON.stringify(stopFile)}))process.exit(0);},25);`], { detached: process.platform !== "win32", windowsHide: true, stdio: "ignore" });
             const ownedRecorder = recorder;
@@ -10268,7 +10313,7 @@ esac
             args: command.args,
             status: 0,
             pid: command.mode === "detached" ? 12346 : undefined,
-            stdout: "started",
+            stdout: command.provider === "process-inventory" ? "emulator -avd ccc-test-visible -port 5584\n" : "started",
             stderr: "",
         }));
         const server = createDeviceBrokerServer({
@@ -10582,6 +10627,7 @@ esac
         expect(script).toContain("\"\"--no-cli-ui --no-web-ui\"\"");
         expect(script).toContain(">NUL 2>NUL");
         expect(script).toContain(", 0, False");
+        expect(windowsHiddenVbsLauncherScript("C:\\emulator.exe", ["-avd", "Pixel"], "C:\\Users\\Test User\\out.log")).toContain(">\"\"C:\\Users\\Test User\\out.log\"\" 2>&1");
     });
 
     it("wraps minimized Windows provider commands through PowerShell Start-Process", () => {
@@ -10726,6 +10772,11 @@ esac
         writeBrokerDevices(ownerId, "windows", [
             { id: "win-registered", backend: "windows-sandbox", status: "stopped", configPath, sandboxId },
         ]);
+        // What the helper of the last run left behind would speak for the new one.
+        const downloads = join(windowsRoot, "win-registered", "downloads"), left = ["ccc-guest-helper.ready.txt", "ccc-guest-helper.heartbeat.txt", "ccc-guest-helper-bootstrap.ready.txt"];
+        mkdirSync(downloads, { recursive: true });
+        for (const name of [...left, "report.txt"]) writeFileSync(join(downloads, name), "last run");
+        let foundAtLaunch: string[] | null = null;
         let listCalls = 0;
         const commandRunner = vi.fn((command) => {
             if (command.provider === "wsb" && command.args?.[0] === "list") {
@@ -10736,6 +10787,7 @@ esac
             if (command.provider === "powershell" && command.mode === "exec") {
                 return { mode: command.mode, provider: command.provider, status: 0, stdout: "[101,202]", stderr: "" };
             }
+            if (command.provider === "wsb" && command.args?.[0] === "start") foundAtLaunch = readdirSync(downloads);
             if (command.provider === "powershell") {
                 mkdirSync(join(windowsRoot, "win-registered", "downloads"), { recursive: true });
                 writeFileSync(join(windowsRoot, "win-registered", "downloads", "ccc-minimize-watchdog.result.txt"), "minimized");
@@ -10765,6 +10817,7 @@ esac
             });
             expect(started.status).toBe(200);
             const startedBody = await started.json();
+            expect(foundAtLaunch).toEqual(["report.txt"]);
             expect(startedBody.result.execution.command).toEqual({ mode: "exec", provider: "wsb", status: 0, stdout: "", stderr: "" });
             expect(startedBody.result.minimizeWatchdog).toEqual({ mode: "detached", provider: "powershell", status: 0, pid: 99999995, stdout: "", stderr: "" });
             expect(startedBody.result.minimizeConfirmation).toEqual({ mode: "exec", provider: "windows-sandbox-window", status: 0, stdout: "minimized", stderr: "" });
@@ -12780,10 +12833,12 @@ describe('emitted default-runner Android HTTP responsiveness', () => {
                 expect(initialCalls).toEqual([expect.objectContaining({status: 0, elapsedMs: expect.any(Number), timeoutMs: expect.any(Number)})]);
                 expect(initialCalls[0].elapsedMs).toBeGreaterThanOrEqual(0);
                 expect(initialCalls[0].timeoutMs).toBeGreaterThan(0);
-                expect(initialCalls[0].timeoutMs).toBeLessThanOrEqual(2000);
                 expect(initialCalls[0].admissionCommandMs).toBeGreaterThan(0);
+                expect(initialCalls[0].admissionCommandMs).toBeLessThanOrEqual(2000);
                 expect(initialCalls[0].admissionCompletionMs).toBeGreaterThan(initialCalls[0].admissionCommandMs);
-                expect(initialCalls[0].admissionCompletionMs).toBeLessThanOrEqual(2000);
+                // The command's own two seconds, and what ending it may take.
+                expect(initialCalls[0].admissionCompletionMs).toBeLessThanOrEqual(2000 + 15000 + 1000);
+                expect(initialCalls[0].timeoutMs).toBeLessThanOrEqual(initialCalls[0].admissionCompletionMs);
                 expect(initialCalls[0].queryStartedAt).toBeLessThan(initialCalls[0].commandDeadlineAt);
                 expect(initialCalls[0].callbackDeliveredAt).toBeGreaterThan(initialCalls[0].commandDeadlineAt);
                 expect(initialCalls[0].callbackDeliveredAt).toBeLessThan(initialCalls[0].completionDeadlineAt);
@@ -12793,7 +12848,6 @@ describe('emitted default-runner Android HTTP responsiveness', () => {
                     commandHash: expect.stringMatching(/^[a-f0-9]{64}$/), timeoutMs: expect.any(Number),
                 })]);
                 expect(ownedCleanupCalls[0].timeoutMs).toBeGreaterThan(0);
-                expect(ownedCleanupCalls[0].timeoutMs).toBeLessThanOrEqual(2000);
                 expect(ownedCleanupCalls[0].timeoutMs).toBeLessThanOrEqual(Math.ceil(initialCalls[0].completionDeadlineAt - initialCalls[0].callbackDeliveredAt));
                 expect(execution.cleanup).toMatchObject({pid: nativePid});
                 expect(execution.error).toContain('timed out');

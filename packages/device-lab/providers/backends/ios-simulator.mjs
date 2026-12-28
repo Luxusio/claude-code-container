@@ -1,8 +1,9 @@
+import { iosSourceInPixels } from "../domain/ios-screen.mjs";
 import { appiumSessionEnded, wdaLocalPort } from "@ccc/device-lab/device-lab/domain/broker-appium.js";
 import { operationLimitMs, TRANSFER_USUAL_MS } from "../domain/operation-limits.mjs";
 import { IOS_APPIUM_SESSION_TIMEOUT_MS } from "@ccc/device-lab/device-lab/domain/ios-session-time.js";
 import { renderStageCleanupFailure } from "../adapters/stage-cleanup-result.mjs";
-import { performIosControl, createIosSimulatorNative } from "../adapters/ios-control-transfer.mjs";
+import { performIosControl, createIosSimulatorNative, iosScreenScale } from "../adapters/ios-control-transfer.mjs";
 import { createDirectRecording } from "../adapters/direct-recording.mjs";
 import { createIosObservationAccess } from "../application/ios-observation-access.mjs";
 import { iosControlOrientation, iosContainerRelativePathAllowed } from "../domain/ios-control-transfer.mjs";
@@ -232,6 +233,10 @@ export async function fetchIosAppiumJson(url, options = {}) {
     }
 }
 
+/** @param {{serverUrl:string,sessionId:string,pixels?:boolean}} effect @param {unknown} source */
+async function sourceOfScreen(effect, source) {
+    return effect.pixels ? iosSourceInPixels(source, await iosScreenScale(fetchIosAppiumJson, effect, true)) : source;
+}
 /** @template {import('../ports/ios-observation-access.mjs').IosAccessAppiumEffect} Effect
  * @param {Effect} effect
  * @returns {Promise<import('../ports/ios-observation-access.mjs').IosAccessAppiumResult<Effect>>} */
@@ -253,7 +258,7 @@ export async function performIosAppiumEffect(effect) {
     });
     const value = response?.value ?? response;
     const result = effect.kind === "create-session" ? { sessionId: typeof value?.sessionId === "string" && value.sessionId ? value.sessionId : typeof response?.sessionId === "string" && response.sessionId ? response.sessionId : null }
-        : effect.kind === "source" ? { source: response?.value ?? response?.source ?? response }
+        : effect.kind === "source" ? { source: await sourceOfScreen(effect, response?.value ?? response?.source ?? response) }
         : effect.kind === "screenshot" ? { data: response?.value || response?.screenshot || undefined }
         : effect.kind === "active-app" ? { bundleIds: [value?.bundleId, value?.bundleID].filter((bundleId) => typeof bundleId === "string"), activeApp: value } : undefined;
     return /** @type {import('../ports/ios-observation-access.mjs').IosAccessAppiumResult<Effect>} */ (result);

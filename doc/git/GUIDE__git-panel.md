@@ -30,7 +30,7 @@ the browser as `ccc-git-level`). A new user begins with the simple one.
 | --- | --- | --- |
 | Shows | The history first. Its first line opens the changes that are not saved yet, a commit opens its review | Also branches, staging, remotes, stashes, search, recovery |
 | Words | No word of Git beside the history, except the button "Git 전체 보기" and the names of branches | Those of Git |
-| "변경 저장" | Stages every listed file and commits. Never pushes | Commit of what is staged |
+| "변경 저장" | Stages every listed file and commits, except submodules that only wait for `git submodule update` (`behind`). Never pushes | Commit of what is staged |
 | "되돌리기" of a file | Puts it into a stash, so that "되돌린 변경 다시 가져오기" brings it back | Stash, chosen by the user |
 | Conflict, unfinished operation | One sentence and the way to all of Git | Solved here |
 
@@ -173,6 +173,12 @@ A deleted branch comes back at its commit, but without its settings, such as the
   is the one of the panel is what Git itself answers to `git commit`, kept apart from the output of hooks. The content
   proves nothing, because everybody who commits the same index gets the same. If Git fails and HEAD has moved, the answer
   is `unconfirmed`. No message of a reflog is read for this.
+- A submodule whose folder is at an older commit than the recorded one is `behind`, as after a Pull of somebody's update. Staging
+  everything leaves it out, because that would undo the update. Its own button still stages it.
+- A disk or setting without executable bits or links does not tell what a file is, so a resolved conflict keeps what one side has.
+- Push goes to `branch.<name>.pushRemote` or `remote.pushDefault` if that names a remote (`pushRemote`). Pull stays with the followed one.
+- Fetch ends after 2 minutes without a word of Git, Push after 15. Neither has a limit while data flows. The question to the
+  remote before a push waits 5 minutes, because it can lead to a sign-in in the browser. Without a person it waits one.
 - `truncated` says that the list of changes ends at a limit (`src/git/domain/limits.ts`). `unlisted` counts changes whose name is not
   UTF-8. They stop no simple save, whose message names them. An untracked repository inside the folder is no change.
 - The commit sheet reads the staged files from the index, not from the limited list. Each has an ID of its content. A

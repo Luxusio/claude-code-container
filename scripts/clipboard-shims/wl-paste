@@ -82,7 +82,7 @@ _fetch_text() {
     # Through a file: a shell variable loses the line breaks at the end.
     _tmp=$(mktemp) || exit 1
     trap 'rm -f "$_tmp"' EXIT
-    curl -sf --connect-timeout 3 --max-time 10 -H "Authorization: Bearer $CCC_CLIPBOARD_TOKEN" -o "$_tmp" "$1" 2>/dev/null || { echo "wl-paste: clipboard server error" >&2; exit 1; }
+    curl -sf --noproxy 127.0.0.1,localhost,host.docker.internal --connect-timeout 3 --max-time 10 -H "Authorization: Bearer $CCC_CLIPBOARD_TOKEN" -o "$_tmp" "$1" 2>/dev/null || { echo "wl-paste: clipboard server error" >&2; exit 1; }
     [ -s "$_tmp" ] || { echo "wl-paste: clipboard is empty" >&2; exit 1; }
     cat -- "$_tmp"
 }
@@ -95,7 +95,7 @@ _png="$(dirname "$0")/ccc-clipboard-png"
 _fetch_binary() {
     _tmp=$(mktemp)
     trap 'rm -f "$_tmp"' EXIT
-    if curl -sf --connect-timeout 3 --max-time 10 -H "Authorization: Bearer $CCC_CLIPBOARD_TOKEN" -o "$_tmp" "$1" 2>/dev/null && [ -s "$_tmp" ]; then
+    if curl -sf --noproxy 127.0.0.1,localhost,host.docker.internal --connect-timeout 3 --max-time 10 -H "Authorization: Bearer $CCC_CLIPBOARD_TOKEN" -o "$_tmp" "$1" 2>/dev/null && [ -s "$_tmp" ]; then
         "$2" "$_tmp"
     else
         echo "wl-paste: clipboard is empty or server error" >&2

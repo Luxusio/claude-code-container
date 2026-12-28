@@ -5,7 +5,7 @@ import { brotliCompressSync, constants, gzipSync } from "node:zlib";
 import { failed } from "../../failure/adapters/incidents.js";
 import { answerOf, CccError } from "../../failure/domain/index.js";
 import { builtAssets, type Assets, type Encoding } from "../adapters/assets.js";
-import type { PageAddress } from "../adapters/address.js";
+import { maxPorts, type PageAddress } from "../adapters/address.js";
 import { maxFileBytes } from "../../talk/adapters/attachments.js";
 import { maxImageBytes } from "../adapters/images.js";
 import { assetPath, linkHtml, pageHtml } from "./page.js";
@@ -152,15 +152,15 @@ export async function startPage(options: {address?: PageAddress; assets?: Assets
     const wanted = options.address?.ports ?? [];
     for (const port of [...wanted,0]) try { await listen(port); break; } catch (error) { if (!port) throw error; }
     const {port} = server.address() as {port: number};
-    const other = wanted.find(p => p !== port && p !== wanted[0]);
-    if (other !== undefined) try { const more = create(); await listen(other,more); servers.push(more); } catch { /* somebody has it */ }
+    const others = wanted.slice(1).filter(p => p !== port);
+    for (const other of others) try { const more = create(); await listen(other,more); servers.push(more); } catch { /* somebody has it */ }
     const origins = servers.map(s => "http://127.0.0.1:" + (s.address() as {port: number}).port), [origin] = origins;
     // After the page has its port, so that the frames cannot take it.
     const views = await startViews(options.address?.views,origins);
     viewOrigin = views.origin;
     hosts.push(...origins.map(o => o.slice(7)));
-    // An unusual port is kept next to the usual one, which the next server tries first.
-    return {server,views,url:origin + path,origin,port,address:{ports:[...new Set([wanted[0] ?? port,port !== wanted[0] ? port : other ?? port])],key,views:views.port} satisfies PageAddress,serve(value: PageRoutes) { routes = value; },
+    // Unusual ports are kept next to the usual one, which the next server tries first.
+    return {server,views,url:origin + path,origin,origins,port,address:{ports:[...new Set([wanted[0] ?? port,port,...others])].slice(0,maxPorts),key,views:views.port} satisfies PageAddress,serve(value: PageRoutes) { routes = value; },
         close:async () => {
             await Promise.all(servers.map(s => new Promise<void>(done => { s.close(() => done()); s.closeAllConnections(); })));
         }};

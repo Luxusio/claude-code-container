@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { h } from "../../web/ui/element.js";
+import { Changes } from "../../web/git/changes.js";
+import { Conflicts } from "../../web/git/conflicts.js";
+import { DiffView } from "../../web/git/diff.js";
 import { VirtualList } from "../../web/git/list.js";
+import type { Conflict, DiffResult, Row } from "../git/domain/model.js";
 import { inPage, standInPage } from "./helpers/page-elements.js";
 
 /** What the browser does with a list: without a height it neither takes nor tells a scroll position. */
@@ -99,4 +103,59 @@ it("starts again for other contents, also while it has no height", () => {
     list.host.scrollLeft = 70;
     list.go(30);
     expect(list.host.scrollLeft).toBe(70);
+});
+
+/** Gives a list room, so that it draws its lines. */
+const roomy = <T extends object>(body: T) => Object.defineProperties(body,{clientHeight:{value:1000},scrollTop:{value:0,writable:true}});
+const file = (path: string, layer: Row["layer"] = "untracked") => ({id:layer + path,path,code:"?",layer,seen:"1"}) as Row;
+
+it("stages all files, also those that the list had no room for, and each of them once", async () => {
+    const waiting = Array.from({length:2300},(_,i) => file(String(i).padStart(4,"0"))), sent: string[][] = [];
+    const folder = {status:{changes:waiting.slice(0,1000),truncated:true,unlisted:0},changes:1000,blocked:"",locked:() => false};
+    const runAll = async ([{request}]: {request: {files: string[]}}[]) => {
+        sent.push(request.files);
+        waiting.splice(0,1000);
+        folder.status = {changes:[...waiting.slice(0,1000),file("staged","staged")],truncated:true,unlisted:0};
+        return true;
+    };
+    const changes = new Changes({full:true,folder,runAll,choices:{now:() => () => true},compare:{showsRow:() => false}} as never);
+    roomy(changes.body);
+    changes.draw();
+    const all = inPage(changes.body).all.find(e => e.className.includes("git-stage") && e.textContent.startsWith("모두"))!;
+    all.press();
+    await vi.waitFor(() => expect(sent.map(ids => ids.length)).toEqual([1000,1000,300]));
+    expect(new Set(sent.flat()).size).toBe(2300);
+});
+
+it("gives back what was typed for a conflict that is gone, unless it is in the file", async () => {
+    const say = vi.fn(), side = {label:"",exists:true,text:""}, confirm = async () => true;
+    const conflict = {id:"a",seen:"1",path:"src/a.ts",kind:"",base:side,ours:side,theirs:side,result:{...side,text:"old",editable:true,crlf:false}} satisfies Conflict;
+    let leave = () => { /* stays */ };
+    const folder = {checkout:"c",status:undefined,read:async () => conflict,poll:async () => undefined,write:async () => { leave(); return {told:false}; }};
+    const conflicts = new Conflicts({folder,message:{say},app:{confirm},compare:{close() { /* nothing is drawn */ }},choices:{now:() => () => true}} as never);
+    const type = async (text: string) => {
+        await conflicts.load({id:"a"} as Row,() => true);
+        Object.assign(inPage(conflicts.root).querySelector("textarea")!,{value:text});
+    };
+    await type("mine");
+    conflicts.put();
+    conflicts.keep([{id:"a"} as Row]);
+    expect(say).not.toHaveBeenCalled();
+    conflicts.keep([]);
+    expect(say.mock.calls).toEqual([[expect.stringContaining("복사하세요"),{kind:"state",output:"src/a.ts\nmine"}]]);
+    expect(conflicts.dirty).toBe(false);
+    // Saved while the user went to another file.
+    await type("saved");
+    leave = () => { conflicts.put(); };
+    inPage(conflicts.root).all.find(e => e.tag === "button" && e.textContent === "이 내용으로 해결")!.press();
+    await vi.waitFor(() => expect(conflicts.dirty).toBe(false));
+    conflicts.keep([]);
+    expect(say).toHaveBeenCalledTimes(1);
+});
+
+it("writes out signs that turn the direction of code", () => {
+    const view = new DiffView();
+    roomy(view.body);
+    view.show({lines:["@@ -0,0 +1 @@","+a\u202eb\u2066c"]} as DiffResult);
+    expect(inPage(view.body).textContent).toContain("aU+202EbU+2066c");
 });

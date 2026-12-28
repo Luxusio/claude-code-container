@@ -60,7 +60,8 @@ export const delegatedLine = "Delegated task:";
 /** Undefined: this line gives no name, and the next prompt may. A command of the CLI itself says nothing about the work.
  *  A line that could hold a secret is not used at all, because guessing which part of it is secret would be wrong. */
 export function nameFrom(line: string): string | undefined {
-    const text = line.trim();
+    // Far more than a name shows. A prompt can be one line of any length.
+    const text = line.trim().slice(0,1000);
     if (!text || text === delegatedLine || /^\/[\w:-]+(\s|$)/.test(text)) return undefined;
     if (looksSecret(text) || spoken(text) || commanded(text) || password(text) || text.split(/\s+/).some(random)) return undefined;
     return cleanName(text) || undefined;

@@ -11,6 +11,8 @@ export interface BrokerObservation { ok:boolean; selection?:{host:string;port:nu
 export interface BrokerStatusObservation extends BrokerObservation { available:boolean }
 export interface BrokerBackendsObservation extends BrokerObservation { backends:BrokerBackendObservation[]|null; payloadReceipt:unknown }
 export interface BrokerInventoryObservation extends BrokerBackendsObservation { devices:DeviceRecord[]|null }
+/** `mobileSession` names the session, whose screen is measured only once. */
+export type MobileEffectTarget = DeviceArguments & {backend:string;deviceId:string;mobileSession?:string};
 export type MobileObservation =
  | {kind:'completed';receipt:unknown;source?:unknown;sourceText?:string;clipboardText?:unknown;screenshotData?:string}
  | {kind:'failed';localBudgetExhausted:boolean;receipt:unknown};
@@ -92,9 +94,9 @@ export interface DeviceRequestPorts<Result> {
  invokeBrokerLifecycle(args:DeviceArguments):Promise<BrokerObservation>;
  brokerDeviceTool(args:DeviceArguments):Promise<BrokerObservation>;
  brokerPhysical(args:DeviceArguments):Promise<BrokerObservation>;
- ensureMobileSession(args:DeviceArguments):Promise<BrokerObservation>;
+ ensureMobileSession(args:DeviceArguments):Promise<BrokerObservation & {session?:string}>;
  observeMobileSessionStatus(args:DeviceArguments):Promise<BrokerObservation>;
- executeMobileEffect(args:DeviceArguments & {backend:string;deviceId:string},effect:MobileEffect):Promise<MobileObservation>;
+ executeMobileEffect(args:MobileEffectTarget,effect:MobileEffect):Promise<MobileObservation>;
  observeActiveApp(args: ActiveAppObservationInput): Promise<ActiveAppObservation>;
  presentActiveAppWait(outcome: ActiveAppWaitOutcome): Result;
  macosTartCreateRpcTimeoutMs(args: DeviceArguments): number|null;

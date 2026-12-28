@@ -88,13 +88,13 @@ if [ "$OUTPUT" = "1" ]; then
     # Through a file: a shell variable loses the line breaks at the end.
     _tmp=$(mktemp) || exit 1
     trap 'rm -f "$_tmp"' EXIT
-    curl -sf --connect-timeout 3 --max-time 10 -H "Authorization: Bearer $CCC_CLIPBOARD_TOKEN" -o "$_tmp" "$CCC_CLIPBOARD_URL/clipboard/text" 2>/dev/null || { echo "xsel: clipboard server error" >&2; exit 1; }
+    curl -sf --noproxy 127.0.0.1,localhost,host.docker.internal --connect-timeout 3 --max-time 10 -H "Authorization: Bearer $CCC_CLIPBOARD_TOKEN" -o "$_tmp" "$CCC_CLIPBOARD_URL/clipboard/text" 2>/dev/null || { echo "xsel: clipboard server error" >&2; exit 1; }
     [ -s "$_tmp" ] || { echo "xsel: clipboard is empty" >&2; exit 1; }
     cat -- "$_tmp"
     exit 0
 fi
 
-_status=$(if [ "$CLEAR" = 1 ]; then : ; else cat; fi | curl -fs --connect-timeout 3 --max-time 10 \
+_status=$(if [ "$CLEAR" = 1 ]; then : ; else cat; fi | curl -fs --noproxy 127.0.0.1,localhost,host.docker.internal --connect-timeout 3 --max-time 10 \
     -H "Authorization: Bearer $CCC_CLIPBOARD_TOKEN" \
     -H "Content-Type: text/plain;charset=utf-8" \
     --data-binary @- -o /dev/null -w '%{http_code}' \

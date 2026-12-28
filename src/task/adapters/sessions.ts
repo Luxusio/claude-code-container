@@ -18,7 +18,7 @@ export async function lookAt({sessions,agents}: Pick<FeatureContext,"sessions" |
             const s = listed.get(id);
             return s?.state === "running" && s.activity?.state === "waiting";
         },
-        prompted:id => registry?.prompted(id),
+        wrote:id => registry?.wrote(id),
         questions:id => open.get(id) ?? [],
         now(id) {
             const passed = new Set<string>();

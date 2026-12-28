@@ -14,3 +14,17 @@ export function shownPage(page: Pick<WebContents,"on">) {
     };
 }
 export type ShownPage = ReturnType<typeof shownPage>;
+
+/** The page calls `window.focus()` when the user clicks one of its notices. Chromium does not bring back a minimized window for that,
+ *  and tells the app nothing, so the function of the page is replaced by one that does. */
+export function followFocus(page: Pick<WebContents,"on" | "executeJavaScript">, {document}: Pick<ShownPage,"document">, show: () => void) {
+    page.on("did-navigate",(_event,url) => { if (url.startsWith("http:")) void follow(); });
+    async function follow() {
+        const followed = document();
+        for (;;) {
+            const asked = await page.executeJavaScript("new Promise(done => { window.focus = () => done(true); })").catch(() => false) as boolean;
+            if (!asked || document() !== followed) return;
+            show();
+        }
+    }
+}

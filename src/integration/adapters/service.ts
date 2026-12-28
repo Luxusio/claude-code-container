@@ -13,6 +13,8 @@ export interface Service {
     search(query: string, fields: string[], max: number, signal?: AbortSignal): Promise<IssuePage>;
     get(key: string, fields: string[], signal?: AbortSignal): Promise<Issue>;
     repositories?(query: string, signal?: AbortSignal): Promise<RemoteRepository[]>;
+    /** Whether the account may push to this repository. Refused or not found if it cannot even see it. */
+    mayWrite?(repository: string, signal?: AbortSignal): Promise<boolean>;
     mergeRequests?(signal?: AbortSignal): MergeRequests;
     /** What automations may change at an issue. */
     changes?(signal?: AbortSignal): IssueChanges;

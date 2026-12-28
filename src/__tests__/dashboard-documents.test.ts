@@ -180,7 +180,7 @@ it("settings travel in one file: v1 is still read, a review changes nothing and 
     // Nothing is written if one part changed since the review.
     await expect(one.call("settingsApply",{general:{change:review.general.incoming,expected:{...review.general.current,defaultTool:"agy"}},documents:entries})).rejects.toMatchObject({code:"changed"});
     expect(readFileSync(join(home,".ccc/server/dashboard/documents.json"),"utf8")).toBe(before);
-    expect(await one.call("settingsApply",{general:{change:review.general.incoming,expected:review.general.current},documents:entries})).toEqual({written:2});
+    expect(await one.call("settingsApply",{general:{change:review.general.incoming,expected:review.general.current},documents:entries})).toEqual({written:2,chosen:[]});
     expect(JSON.parse(readFileSync(join(home,".ccc/config.json"),"utf8"))).toMatchObject({defaultTool:"claude",remote:{key:"private"}});
     const old = await one.call("settingsReview",{file:{version:1,defaultTool:"agy",inbox:{},usage:{}}});
     expect(old).toMatchObject({documents:[],general:{incoming:{defaultTool:"agy",inbox:{refreshSeconds:10}}}});

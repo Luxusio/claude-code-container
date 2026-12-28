@@ -73,6 +73,17 @@ describe("a .git that leads to another repository", () => {
         expect((await f.status()).untrusted).toBeUndefined();
         expect(linked(box.root).directory).toBe(join(box.root,".bare"));
     });
+    it("needs no question for a submodule with a sparse checkout, or one whose name Git writes in quotes", () => {
+        save("a","1\n");
+        for (const name of ["sub","one # two"]) {
+            const library = other("library " + name);
+            mkdirSync(join(library,"docs")); writeFileSync(join(library,"docs/x"),"1\n"); inside(library,"add","docs"); inside(library,"commit","-qm","docs");
+            box.git("submodule","add","-q",library,name);
+            const sub = join(box.root,name);
+            inside(sub,"sparse-checkout","set","--cone","docs");
+            expect(linked(sub).directory).toBe(join(box.root,".git/modules",name));
+        }
+    });
     it.skipIf(process.platform === "win32")("counts also as a link", () => {
         const victim = other("victim");
         rmSync(join(box.root,".git"),{recursive:true});
@@ -100,6 +111,14 @@ describe("a message with a line that begins like a comment", () => {
         solve();
         expect((await f.go({kind:"continue"})).state).toBe("done");
         expect([said("HEAD~1").replace("Z\n","+00:00\n"),box.git("log","-1","--format=%B"),(await f.status()).operation]).toEqual([own + message,"#13 next",undefined]);
+    });
+    it("gets no help of Git with it, whatever way of cleaning the user has chosen", async () => {
+        box.git("config","commit.cleanup","scissors");
+        both(body);
+        expect((await f.go({kind:"rebase",onto:"refs/heads/side"})).state).toBe("conflict");
+        solve();
+        expect((await f.go({kind:"continue"})).state).toBe("done");
+        expect(box.git("log","-1","--format=%B","HEAD~1")).toBe(body);
     });
     it("stays after a cherry-pick, alone and in a series", async () => {
         both(body);
@@ -130,5 +149,39 @@ describe("a rebase onto the remote branch", () => {
         expect((await f.go(request)).state).toBe("done");
         expect(box.git("log","--format=%s")).toBe("mine\ntheirs\na");
         expect(readFileSync(join(box.root,"mine"),"utf8")).toBe("1\n");
+    });
+});
+
+describe("a folder without a commit", () => {
+    let head: string;
+    beforeEach(() => {
+        const team = other("team");
+        head = inside(team,"rev-parse","HEAD");
+        box.git("remote","add","origin",team); box.git("fetch","-q");
+    });
+    const clean = async () => [box.git("rev-parse","HEAD"),box.get("page"),box.git("status","--porcelain"),(await f.status()).branch];
+    const track = () => ({kind:"branch-create",name:"main",from:head,track:"refs/remotes/origin/main"} as const);
+
+    it.each([true,false])("gets the files of the branch that it is on, with switch %s", async change => {
+        expect((await f.go({...track(),switch:change})).state).toBe("done");
+        expect([await clean(),box.git("rev-parse","--abbrev-ref","@{upstream}")]).toEqual([[head,"1\n","","main"],"origin/main"]);
+    });
+    it.each([{kind:"merge",source:"refs/remotes/origin/main",mode:"no-ff"},{kind:"rebase",onto:"refs/remotes/origin/main"}] as const)("can pull by $kind", async request => {
+        expect((await f.preview(request)).facts.commitCount).toBe(1);
+        expect((await f.go(request)).state).toBe("done");
+        expect(await clean()).toEqual([head,"1\n","","main"]);
+    });
+    it("loses neither what is staged nor a file of the user", async () => {
+        box.put("page","mine\n");
+        expect(await code(f.go({...track(),switch:true}))).not.toBe("done");
+        box.git("add","page");
+        for (const request of [{...track(),switch:true},{...track(),name:"next",switch:true},{kind:"merge",source:"refs/remotes/origin/main",mode:"ff"}] as const) expect(await code(f.go(request))).toBe("staged");
+        expect([box.get("page"),box.git("show",":page")]).toEqual(["mine\n","mine"]);
+    });
+    it("keeps its branch free of commits that others make", async () => {
+        const start = {from:head};
+        expect((await f.preview({kind:"worktree-add",branch:"main",...start})).blocked?.code).toBe("branch-in-use");
+        box.git("branch","-q","spare","origin/main");
+        expect((await f.preview({kind:"branch-rename",branch:"refs/heads/spare",name:"main"})).blocked?.code).toBe("branch-in-use");
     });
 });

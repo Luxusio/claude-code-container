@@ -2,7 +2,8 @@ import { expect, it, vi } from "vitest";
 import { relations, treeRows, type TreeSession } from "../../web/app/tree.js";
 import { found, nameOf, sessionState } from "../../web/app/labels.js";
 import { createStore, parse } from "../../web/app/store.js";
-import { decode, encode } from "../../web/files/text.js";
+import { EditorState } from "@codemirror/state";
+import { decode, differences, encode } from "../../web/files/text.js";
 import { automaticAnswer, createInput, droppedPath, lineAfter, pastedContent, pastedText, type InputPorts, type Line } from "../../web/terminal/input.js";
 
 const s = (id: string, parent?: string, extra: Partial<TreeSession> = {}): TreeSession => ({id,parent,state:"running",source:"ccc",...extra});
@@ -335,6 +336,26 @@ it("writes back every line end as it was read", () => {
     }
     expect(encode(decode("a\r\nb\r\n"),"a\nX\nb\n")).toBe("a\r\nX\r\nb\r\n");
     expect(encode(decode("a\nb\r\nc\n"),"a\nb\r\ncX\n")).toBe("a\nb\r\ncX\n");
+});
+
+it("changes only what differs when a file is read again, so the cursor stays at its text", () => {
+    const place = (before: string, after: string, at: number) => {
+        const {state} = EditorState.create({doc:before,selection:{anchor:at}}).update({changes:differences(before,after)});
+        expect(state.doc.toString()).toBe(after);
+        return state.selection.main.head;
+    };
+    expect(place("a\nb\nc\n","x\ny\na\nb\nc\n",4)).toBe(8);
+    expect(place("a\nb\nc\n","a\nb\nc\nd\n",2)).toBe(2);
+    // An agent changes several places at once.
+    expect(place("a\nb\nc\nd\n","x\na\nb\nc!\nd\ny",3)).toBe(5);
+    const long = Array.from({length:3000},(_,i) => "line " + i).join("\n");
+    expect(place(long,"new\n" + long.replaceAll("7","seven"),0),"too much for lines").toBe(0);
+    for (let n = 0; n < 500; n++) {
+        const text = () => Array.from({length:Math.random() * 9},() => "ab😀\n\n"[Math.floor(Math.random() * 6)]).join("");
+        place(text(),text(),0);
+    }
+    for (const [before,after] of [["",""],["","a"],["a",""],["aa","aaa"],["aaa","aa"],["😀","😁"],["🐀","😀"],["a","b"]]) place(before,after,0);
+    expect(differences("x😀","x😁")).toEqual([{from:1,to:3,insert:"😁"}]);
 });
 
 it("takes only text for a line that is being written", () => {

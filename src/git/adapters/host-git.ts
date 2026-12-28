@@ -1,4 +1,4 @@
-import { spawnSync as startProgram } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { devNull } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
@@ -28,6 +28,9 @@ const isIn = (commands: Set<string>, args: string[]) => commands.has(args[0]) ||
 const changes = (args: string[]) => !isIn(QUIET_COMMANDS, args) && !args.some((arg) => ANSWERS[args[0]]?.test(arg));
 /** Newer versions of Git also take hooks from the settings. */
 const HOOK_EVENTS = ["reference-transaction", "post-checkout", "post-index-change"];
+
+/** Without the option a server on Windows shows a black window for each of them. */
+const startProgram = ((command: string, args: string[], options: object) => spawnSync(command, args, { windowsHide: true, ...options })) as typeof spawnSync;
 
 export type GitOptions = { cwd?: string; env?: NodeJS.ProcessEnv };
 

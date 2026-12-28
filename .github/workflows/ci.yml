@@ -94,9 +94,8 @@ jobs:
             fi
           done
 
-      # With all type checks.
-      - name: Build
-        run: npm run build
+      - name: Type checks
+        run: npm run typecheck
 
       - name: Verify packaged Hyper-V assets
         run: npm run test:hyper-v:package
@@ -148,9 +147,6 @@ jobs:
 
       - name: Install dependencies and build
         run: npm ci
-        env:
-          # The type check of the tests needs more than Node takes by itself on a Mac with little memory.
-          NODE_OPTIONS: --max-old-space-size=4096
 
       # The name of the user is also in the path of the temporary folder. Windows PowerShell 5.1 and tar know only the letters of the
       # system's code page. That is a western one here, so an é is for this computer what 홍 is for a Korean one.
@@ -257,6 +253,9 @@ jobs:
 
       - name: Folders of a running container
         run: node scripts/run-every-test.mjs src/__tests__/attached-folders.docker.test.ts
+        env:
+          # The runner has Podman too, which CCC would prefer.
+          CCC_RUNTIME: docker
 
   podman:
     needs: scope

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { spawnSync } from "child_process";
+import { execFile, spawnSync } from "child_process";
+import { createServer } from "http";
+import type { AddressInfo } from "net";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -95,4 +97,32 @@ case "$*" in *http_code*) /bin/cat >/dev/null; printf '200';; *)
             rmSync(directory, { recursive: true, force: true });
         }
     });
+});
+
+it.runIf(process.platform === "linux")("reaches the clipboard server past the proxy of the user", async () => {
+    const seen: string[] = [], server = createServer((request, response) => {
+        seen.push(`${request.method} ${request.url}`);
+        response.statusCode = request.url === "/host/open-url" ? 204 : 200;
+        request.resume().on("end", () => response.end(request.url === "/health" ? '{"valid":true}' : "text"));
+    });
+    await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`, proxy = "http://127.0.0.1:1";
+    const env = { PATH: process.env.PATH, HOME: process.env.HOME, http_proxy: proxy, all_proxy: proxy, CCC_CLIPBOARD_URL: url, CCC_CLIPBOARD_TOKEN: "t", CCC_CLIPBOARD_GENERATION: "0123456789ab" };
+    const run = (file: string, args: string[], input = "") => new Promise<string | undefined>(done => {
+        const child = execFile(file, args, { env, timeout: 10000 }, error => { done(error ? `${args.join(" ")}: ${error.message}` : undefined); });
+        child.stdin!.on("error", () => undefined).end(input);
+    });
+    const directory = mkdtempSync(join(tmpdir(), "ccc-clipboard-proxy-"));
+    try {
+        for (const { name, args } of [...shims, { name: "xclip", args: ["-selection", "clipboard", "-t", "image/png", "-o"] }, { name: "wl-paste", args: ["-t", "image/png"] },
+            { name: "xclip", args: ["-selection", "clipboard"] }, { name: "xsel", args: ["--clipboard", "--input"] }, { name: "ccc-open-url", args: ["https://example.com"] }])
+            expect(await run("/bin/sh", [join(shimsDir, name), ...args], "copied")).toBeUndefined();
+        const bridge = join(shimsDir, "../ccc-x11-bridge");
+        expect(await run("bash", ["-c", 'source "$1"; bridge_tmp=$2 url=$CCC_CLIPBOARD_URL token=t host_marker=1; printf x > "$2/local"; '
+            + 'bridge_endpoint_answers "$url" t && bridge_http_get text "$2/out" && bridge_upload_local && bridge_wait_for_change', "test", bridge, directory])).toBeUndefined();
+        expect(seen).toHaveLength(shims.length + 9);
+    } finally {
+        server.close(); server.closeAllConnections();
+        rmSync(directory, { recursive: true, force: true });
+    }
 });

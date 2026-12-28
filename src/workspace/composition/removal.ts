@@ -5,12 +5,13 @@ import { isSameContent } from "../adapters/content.js";
 import {
     assertDirectoryIdentity, captureDirectoryIdentity, captureEntryIdentity, type DirectoryIdentity, pathExistsStrict,
 } from "../adapters/file-identity.js";
-import { forgetInnerWorktrees, innerWorktreeRefusal, innerWorktrees } from "../adapters/inner-worktrees.js";
+import { forgetInnerWorktrees, type InnerWorktree, innerWorktreeRefusal, innerWorktrees } from "../adapters/inner-worktrees.js";
 import {
     gitLinkKind, isValidWorktree, primarySourceRepositoryForWorktree, stableGitLinkSnapshot, unreachableRecordedGitPath,
 } from "../adapters/git-links.js";
 import { currentBranch, currentRefArguments, hasGitMetadata } from "../adapters/git-queries.js";
 import { assertWorkspaceBranch, assertWorkspaceRootOwnership } from "../adapters/ownership.js";
+import { commitsOnlyHere } from "../adapters/other-repositories.js";
 import { removeDirectoryByQuarantine, removePathByQuarantine } from "../adapters/quarantine.js";
 import {
     captureExistingWorktreeRegistrationFence, removeRegisteredWorktree, type WorktreeRegistrationFence,
@@ -19,7 +20,7 @@ import {
     assertNestedRepositoryIdentity, captureNestedRepositoryIdentity, type NestedRepositoryIdentity,
     pinnedNestedRepositoryEnvironment, withSanitizedGitRepositoryEnvironment,
 } from "../adapters/repository-identity.js";
-import { pathContent, relayNestedRemovalError, unmanagedPathRefusal } from "../adapters/repository-notices.js";
+import { atOperatorPath, pathContent, relayNestedRemovalError, unmanagedPathRefusal } from "../adapters/repository-notices.js";
 import { scanDirectory, scanSourceDirectory, scanUnifiedNestedRepositories } from "../adapters/repository-scan.js";
 import { isNestedTrackedGitlink, trackedGitlinkPaths } from "../adapters/submodules.js";
 import { pasteableArgument, terminalSafe } from "../adapters/terminal-text.js";
@@ -27,7 +28,7 @@ import { getWorkspacePath, validateBranchName } from "../adapters/workspaces.js"
 import { assertNestedWorktreeDestinationFence, ensureNestedWorktreeParent } from "../adapters/worktree-addition.js";
 import { createWorkspaceRemovalDispatch } from "../application/dispatch.js";
 import { createMultiWorkspaceRemoval } from "../application/multi-removal.js";
-import { createUnifiedWorkspaceRemoval } from "../application/unified-removal.js";
+import { createUnifiedWorkspaceRemoval, type UnifiedRemovalRequest } from "../application/unified-removal.js";
 import type { RemoveResult } from "../domain/removal-result.js";
 import { noted } from "./noted.js";
 
@@ -52,9 +53,25 @@ const workspaceRemovalDispatch = createWorkspaceRemovalDispatch<DirectoryIdentit
     observePathContent: path => pathContent(path),
     captureWorkspaceIdentity: path => captureDirectoryIdentity(path),
     sourceHasGitMetadata: sourcePath => hasGitMetadata(sourcePath),
-    removeUnified: (request, identity) => removeUnifiedWorkspace(request, identity),
-    removeMulti: (request, identity) => removeMultiRepoWorkspace(request, identity),
+    removeUnified: (request, identity) => withoutLoss(request, () => removeUnifiedWorkspace(request, identity)),
+    removeMulti: (request, identity) => withoutLoss(request, () => removeMultiRepoWorkspace(request, identity)),
 });
+
+/** Work of the user in a workspace that belongs neither to it nor to its source. */
+export function lostAlsoWithForce(sourcePath: string, workspacePath: string): { inner: InnerWorktree[]; refusals: string[] } {
+    const source = resolve(sourcePath), inner = innerWorktrees(source, workspacePath);
+    return { inner, refusals: [...inner.flatMap(tree => innerWorktreeRefusal(tree) ?? []), ...commitsOnlyHere(source, workspacePath)] };
+}
+
+/** Without `-f` everything that is not in the source keeps the workspace anyway. */
+function withoutLoss({ repositoryPath, destinationPath, options }: UnifiedRemovalRequest, remove: () => RemoveResult): RemoveResult {
+    if (options?.force !== true) return remove();
+    const { inner, refusals } = lostAlsoWithForce(repositoryPath, destinationPath);
+    if (refusals.length > 0) return { removed: [], errors: refusals };
+    const result = remove();
+    forgetInnerWorktrees(inner);
+    return result;
+}
 
 /**
  * Remove a workspace: remove git worktrees, delete copied items, remove directory.
@@ -69,9 +86,6 @@ const workspaceRemovalDispatch = createWorkspaceRemovalDispatch<DirectoryIdentit
  */
 export function removeWorkspace(sourcePath: string, branch: string, opts?: { force?: boolean }): RemoveResult {
     const workspacePath = getWorkspacePath(resolve(sourcePath), branch);
-    const inner = opts?.force && isThere(workspacePath) ? innerWorktrees(resolve(sourcePath), workspacePath) : [];
-    const refusals = inner.flatMap(tree => innerWorktreeRefusal(tree) ?? []);
-    if (refusals.length > 0) return { removed: [], errors: refusals };
     const outcome = noted("remove", sourcePath, workspacePath, branch,
         () => workspaceRemovalDispatch.removeWorkspace(sourcePath, branch, opts));
     switch (outcome.kind) {
@@ -80,7 +94,6 @@ export function removeWorkspace(sourcePath: string, branch: string, opts?: { for
         case "unmanaged":
             return { removed: [], errors: outcome.paths.map(({ path, content }) => unmanagedPathRefusal(path, content)) };
         case "dispatched":
-            forgetInnerWorktrees(inner);
             return outcome.result;
     }
 }
@@ -172,10 +185,17 @@ const removeUnifiedWorkspace = createUnifiedWorkspaceRemoval<
     },
     workspaceName: (request) => basename(request.destinationPath),
     sourceName: (request) => basename(request.repositoryPath),
-    removeRegisteredRoot: (request, identity, registration, veto) => removeRegisteredWorktree(
-        request.repositoryPath, request.destinationPath, identity, true,
-        dirname(request.destinationPath), registration, undefined, undefined, veto,
-    ),
+    removeRegisteredRoot: (request, identity, registration, veto) => {
+        try {
+            // Git needs force here for submodules. The user may not have asked to lose edits.
+            removeRegisteredWorktree(
+                request.repositoryPath, request.destinationPath, identity, true,
+                dirname(request.destinationPath), registration, undefined, undefined, veto, request.options?.force === true,
+            );
+        } catch (error) {
+            throw new Error(atOperatorPath((error as Error).message, request.destinationPath), { cause: error });
+        }
+    },
 });
 
 /** What `git worktree remove` would refuse for, asked without starting the removal. */

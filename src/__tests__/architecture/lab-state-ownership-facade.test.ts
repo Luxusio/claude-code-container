@@ -56,6 +56,7 @@ beforeEach(() => {
     vi.resetAllMocks();
     vi.stubEnv("container", "");
     vi.stubEnv("CCC_PODMAN_CGROUPS", "");
+    vi.stubEnv("CCC_SELINUX_RELABEL", "off");
     preloadNativeRuntimeFixture(runtime, { runtime: "docker", flavor: "docker-native", rootless: false, remote: false });
     native.spawn.mockImplementation((_cli: string, args: string[]) => {
         if (args.includes("volume")) return success(volume + "\n");

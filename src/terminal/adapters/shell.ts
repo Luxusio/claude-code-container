@@ -1,5 +1,6 @@
 import { isAbsolute, win32 } from "node:path";
 import { refreshProgramFolders, withoutProgramSearch } from "@ccc/device-lab/program-search.js";
+import { withoutLocalProxy } from "../../local-connections.js";
 import type { Command } from "../ports/host.js";
 
 /** What describes the terminal, the agent or the session that the server was started from. zsh on macOS even keeps its
@@ -28,7 +29,7 @@ export function terminalEnvironment(cwd: string, source: NodeJS.ProcessEnv = pro
     // was not started from a terminal application.
     if (process.platform !== "win32" && !env.LC_ALL && !env.LC_CTYPE && !env.LANG)
         env.LC_CTYPE = process.platform === "darwin" ? "UTF-8" : "C.UTF-8";
-    return env;
+    return withoutLocalProxy(env,windows);
 }
 
 export function localShell(cwd: string, source: NodeJS.ProcessEnv = process.env, windows = process.platform === "win32"): Command {

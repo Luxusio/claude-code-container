@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync
 import { join } from "node:path";
 import { zstdCompressSync } from "node:zlib";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { firstName, quoted } from "../agent/adapters/past-files.js";
 import { windowsTicks } from "../agent/adapters/past-open.js";
 import { coordinator } from "../agent/adapters/server.js";
 import { _setRuntimeInfoForTest } from "../container-runtime.js";
@@ -104,6 +105,13 @@ it("leaves out what a container linked from elsewhere, and says that something i
     const {talks,incomplete} = await sessions.past(project);
     expect([talks.map(t => t.id),incomplete]).toEqual([[a],true]);
 });
+
+it("says that a folder has earlier conversations than those it lists", async () => {
+    for (let n = 1; n <= 200; n++) claude(n,"일 " + n);
+    const own = async () => (await sessions.pastFolders()).folders.find(f => f.path === root)!;
+    expect(await own()).not.toHaveProperty("older"); claude(201,"하나 더");
+    const {older,talks} = await own(); expect([older,talks.length]).toEqual([true,200]);
+},30000);
 
 it("prefers the name that the CLI gives, and shows none that could hold a secret", async () => {
     const named = claude(1,"첫 줄",{more:[{type:"ai-title",aiTitle:"자동 이름"},{type:"custom-title",customTitle:"내 이름"},{type:"ai-title",aiTitle:"더 새로운 자동 이름"}]});
@@ -284,4 +292,19 @@ it("finds a conversation that begins with a big picture", async () => {
     const path = join(home,".claude/projects",root.replace(/[^A-Za-z0-9]/g,"-"),id + ".jsonl"), rest = {sessionId:id,cwd:root,entrypoint:"cli",isSidechain:false};
     write(path,[{type:"last-prompt",sessionId:id},{type:"user",message:{role:"user",content:[picture,{type:"text",text:"이 화면 고쳐 줘"}]},...rest}],1);
     expect(await list()).toMatchObject([{id,title:"이 화면 고쳐 줘"}]);
+});
+it("finds a conversation that begins with a command, if the model answered", async () => {
+    const say = (content: string) => ({type:"user",cwd:root,message:{role:"user",content}}), answer = (model: string) => ({type:"assistant",cwd:root,message:{role:"assistant",model,content:[{type:"text",text:"x"}]}});
+    const kept = (at: number, ...lines: object[]) => { const id = randomUUID(); write(join(home,".claude/projects/x",id + ".jsonl"),lines,at); return id; };
+    const command = say("<command-message>review</command-message>\n<command-name>/review</command-name>\n<command-args>12</command-args>");
+    const review = kept(1,command,{...say("Review it."),isMeta:true},answer("claude-opus-5"));
+    kept(2,command,answer("<synthetic>"));
+    kept(3,say("<command-name>/login</command-name>"));
+    expect((await list()).map(t => t.id)).toEqual([review]);
+});
+it("reads a long prompt in one go, whatever it repeats", () => {
+    const many = (piece: string) => piece.repeat(Math.ceil(100_000 / piece.length)), began = performance.now();
+    for (const text of ["# " + many("\n") + "x",many("<message "),many('<message from="human">'),"x " + many("pin "),"x " + many("password "),"-u " + many("a")]) { firstName([text]); quoted(text); }
+    expect(performance.now() - began).toBeLessThan(5000);
+    expect(firstName(["고쳐 줘 " + many("그리고 ")])).toMatch(/^고쳐 줘 그리고 .*…$/);
 });
