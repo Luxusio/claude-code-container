@@ -38,6 +38,8 @@ vi.mock("@ccc/safe-files", async original => {
             return read(join(root, name));
         },
         overwriteBelow: (root: string, name: string, text: string, options: object) => fs.writeFileSync(join(root, name), text, options),
+        replaceBelow: () => undefined,
+        removeBelow: () => undefined,
     };
 });
 

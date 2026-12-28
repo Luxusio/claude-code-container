@@ -6,6 +6,8 @@ import { withCodexConfigLock } from "../../codex-config-lock.js";
 import { getClaudeJsonFile, getCodexConfigFile } from "../../utils.js";
 import { LIVE_WEB_VARIABLE } from "../domain/live-web.js";
 import { longestDocument as longest, readClaudeDocument, withClaudeDocument, writeClaudeDocument } from "./claude-document.js";
+import { isWholeCodexConfig } from "../domain/mcp-managed-toml.js";
+import { readWithCopy, writeWithCopy } from "./kept-copy.js";
 import type { McpConfigRegenerationPorts } from "../ports/mcp-forward.js";
 
 /** Observe existence now; defer the native read to the application fallback. */
@@ -45,7 +47,10 @@ function codexConfigAccessError(action: "create" | "read" | "write", file: strin
 // network other programs could reach that port. Codex does not pass the variable on, so read it there.
 const START_CHROME_DEVTOOLS = `if tr '\\0' '\\n' < /proc/1/environ | grep -qx '${LIVE_WEB_VARIABLE}=1'; then set -- "$@" --chromeArg=--remote-debugging-port=0; fi; exec npx -y chrome-devtools-mcp "$@"`;
 
-export function createNativeMcpConfigPorts(): McpConfigRegenerationPorts<string, string> {
+/** Into the file that is there, because its access list lets the containers of the profile read it. */
+const intoCodexConfig = (file: string) => (text: string) => { overwriteBelow(dirname(file), basename(file), text, {mode: 0o600, flush: true}); };
+
+export function createNativeMcpConfigPorts(): McpConfigRegenerationPorts<string, {file: string; existingText: string}> {
     return {
         resolveClaudeProfile: profile => getClaudeJsonFile(profile),
         withClaudeProfile: withClaudeDocument,
@@ -80,15 +85,18 @@ export function createNativeMcpConfigPorts(): McpConfigRegenerationPorts<string,
             catch (error) { throw codexConfigAccessError("create", codexConfigFile, error); }
             // A container writes in this folder. Through a link of it CCC would read and change a file somewhere else.
             let existingText = "";
-            try { existingText = readBelow(dirname(codexConfigFile), basename(codexConfigFile), longest).toString("utf-8"); }
+            try {
+                existingText = readBelow(dirname(codexConfigFile), basename(codexConfigFile), longest).toString("utf-8");
+                existingText = readWithCopy(codexConfigFile, longest, existingText, isWholeCodexConfig, intoCodexConfig(codexConfigFile));
+            }
             catch (error) {
                 if (error instanceof UnsafeFile && error.trouble === "link" && isLink(codexConfigFile)) { leaveOut(codexConfigFile); return undefined; }
                 if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw codexConfigAccessError("read", codexConfigFile, error);
             }
-            return {binding: codexConfigFile, existingText};
+            return {binding: {file: codexConfigFile, existingText}, existingText};
         },
-        publishCodexProfile: (file, text) => {
-            try { overwriteBelow(dirname(file), basename(file), text, {mode: 0o600, flush: true}); }
+        publishCodexProfile: ({file, existingText}, text) => {
+            try { writeWithCopy(file, existingText, text, intoCodexConfig(file)); }
             catch (error) {
                 if (error instanceof UnsafeFile && error.trouble === "link" && isLink(file)) leaveOut(file);
                 else throw codexConfigAccessError("write", file, error);

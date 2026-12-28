@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fileSymlinkOrSkip } from "../helpers/file-symlink-fixture.js";
 
-const f = vi.hoisted(() => ({ home: "", faults: new Map<string, unknown>(), writes: [] as string[] }));
+const f = vi.hoisted(() => ({ home: "", faults: new Map<string, unknown>(), cuts: new Map<string, number>(), writes: [] as string[] }));
 vi.mock("os", async original => ({ ...await original<typeof import("os")>(), homedir: () => f.home }));
 vi.mock("fs", async original => {
     const actual = await original<typeof import("fs")>();
@@ -14,7 +14,12 @@ vi.mock("fs", async original => {
         existsSync: (path: import("fs").PathLike) => { fail("exists", path); return actual.existsSync(path); },
         mkdirSync: ((path: import("fs").PathLike, options: import("fs").MakeDirectoryOptions) => { fail("mkdir", path); return actual.mkdirSync(path, options); }) as typeof actual.mkdirSync,
         readFileSync: ((path: import("fs").PathOrFileDescriptor, options: unknown) => { fail("read", path); return actual.readFileSync(path, options as BufferEncoding); }) as typeof actual.readFileSync,
-        writeFileSync: ((path: import("fs").PathOrFileDescriptor, data: string, options: unknown) => { fail("write", path); f.writes.push(String(path)); return actual.writeFileSync(path, data, options as import("fs").WriteFileOptions); }) as typeof actual.writeFileSync,
+        writeFileSync: ((path: import("fs").PathOrFileDescriptor, data: string, options: unknown) => {
+            fail("write", path); f.writes.push(String(path));
+            const left = f.cuts.get(String(path)) ?? 0;
+            if (left > 0) { f.cuts.set(String(path), left - 1); actual.writeFileSync(path, data.slice(0, 20), options as import("fs").WriteFileOptions); throw new Error("disk full"); }
+            return actual.writeFileSync(path, data, options as import("fs").WriteFileOptions);
+        }) as typeof actual.writeFileSync,
     };
 });
 
@@ -24,6 +29,12 @@ vi.mock("@ccc/safe-files", async original => {
         const path = join(root, name), key = `write:${path}`;
         if (f.faults.has(key)) throw f.faults.get(key);
         f.writes.push(path);
+        const left = f.cuts.get(path) ?? 0;
+        if (left > 0) {
+            f.cuts.set(path, left - 1);
+            actual.overwriteBelow(root, name, rest[0].slice(0, 20));
+            throw new Error("disk full");
+        }
         actual.overwriteBelow(root, name, ...rest);
     } };
 });
@@ -32,7 +43,7 @@ let api: typeof import("../../mcp-forward.js");
 let utils: typeof import("../../utils.js");
 let layout: typeof import("../../home-layout.js");
 beforeEach(async () => {
-    f.home = mkdtempSync(join(tmpdir(), "ccc-mcp-native-")); f.faults.clear(); f.writes = [];
+    f.home = mkdtempSync(join(tmpdir(), "ccc-mcp-native-")); f.faults.clear(); f.cuts.clear(); f.writes = [];
     vi.stubEnv("container", ""); vi.resetModules();
     api = await import("../../mcp-forward.js"); utils = await import("../../utils.js"); layout = await import("../../home-layout.js");
 });
@@ -201,6 +212,38 @@ describe("private native facade, real lock and direct filesystem publication", (
         api.buildMcpConfig();
         expect(readFileSync(codex, "utf8")).toContain("/project/y");
         expect(readFileSync(codex, "utf8").match(/\[mcp_servers\.host\]/g)).toHaveLength(1);
+    });
+    describe.each(["claude", "codex"] as const)("a write of the %s settings that is cut off", which => {
+        const own = { claude: '{"projects":{"/project/x":{"history":["much"]}}}', codex: 'model = "gpt-5"\n[projects."/project/x"]\ntrust_level = "trusted"\n' }[which];
+        const copies = (file: string) => readdirSync(dirname(file)).filter(name => name.includes("copy"));
+        it("leaves the earlier content", () => {
+            const file = prepare()[which]; mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, own);
+            f.cuts.set(file, 1);
+            expect(() => api.buildMcpConfig()).toThrow("disk full");
+            expect(readFileSync(file, "utf8").trimEnd()).toBe(own.trimEnd()); expect(copies(file)).toEqual([]);
+        });
+        it("is undone at the next start if nothing could be written any more", () => {
+            const file = prepare()[which]; mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, own);
+            f.cuts.set(file, 2);
+            expect(() => api.buildMcpConfig()).toThrow("disk full");
+            expect(copies(file)).toHaveLength(1);
+            if (process.platform !== "win32") expect(statSync(join(dirname(file), copies(file)[0])).mode & 0o777).toBe(0o600);
+            // Claude's text can by chance be whole again, because the rest of the file is not cut off first.
+            if (which === "claude") writeFileSync(file, "{\"projects\":");
+            const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+            api.buildMcpConfig();
+            const text = readFileSync(file, "utf8");
+            expect(text).toContain(which === "claude" ? '"much"' : 'trust_level = "trusted"'); expect(text).toContain("device-lab");
+            expect(copies(file)).toEqual([]); expect(warned).toHaveBeenCalledOnce();
+            warned.mockRestore();
+        });
+        it("does not bring back what is out of date", () => {
+            const file = prepare()[which]; mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, own);
+            api.buildMcpConfig();
+            writeFileSync(file + ".ccc-copy", "old");
+            api.buildMcpConfig();
+            expect(readFileSync(file, "utf8")).toContain("/project/x"); expect(copies(file)).toEqual([]);
+        });
     });
     it("refuses exact container marker with no Codex publication or restoration", () => {
         const { claude, codex } = prepare(); vi.stubEnv("container", "docker"); const restore = vi.fn();

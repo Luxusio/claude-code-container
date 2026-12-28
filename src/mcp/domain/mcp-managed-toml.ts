@@ -235,6 +235,9 @@ function codexAssignmentUsesRetiredX11Server(code: string): boolean {
     }
 }
 
+/** The block is the end of what CCC writes, so without it the text was cut off. */
+export const isWholeCodexConfig = (text: string) => text.includes(CODEX_MANAGED_END);
+
 /** The names in the line of the block that lists them. Undefined in a block of an earlier CCC. */
 function managedNames(block: readonly TomlStatement[]): string[] | undefined {
     const line = block.find(({raw}) => raw.startsWith(CODEX_MANAGED_NAMES));
