@@ -45,7 +45,7 @@ export interface Session {
     agent?: {phase: string; job?: boolean; queued: number; lost: number};
 }
 export type View = {page: string} | {project: string; session?: string};
-export interface Options { profiles: {id: string; name: string}[]; defaultTool: string; /** Tools that a session on this computer would not find. */ missing: string[]; refreshSeconds: number }
+export interface Options { profiles: {id: string; name: string}[]; defaultTool: string; /** Tools that a session on this computer would not find. */ missing: string[]; refreshSeconds: number; /** Of the computer where CCC runs. The page may be open on another one. */ platform?: string }
 
 /** The home that the user looks at on this device, kept so that the first drawing is right. `web/home/homes.ts` decides it.
  *  `elsewhere`: projects that belong to other homes only. */

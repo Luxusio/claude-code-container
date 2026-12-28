@@ -17,6 +17,8 @@ export class CommitBox {
     private place = "";
     /** A commit whose answer was lost. */
     private unanswered: {place: string; message: string; amend: boolean; head: string} | undefined;
+    /** The last message as it was put into the box, which nobody has changed yet. */
+    private filled = "";
     private readonly message = textarea({label:"커밋 메시지",placeholder:"커밋 메시지",oninput:text => {
         this.git.choices.change("draft");
         this.drafts.set(this.place,text);
@@ -84,12 +86,19 @@ export class CommitBox {
     /** The box was changed. An empty message becomes the last one, unless the user goes on typing or changes the box again. */
     private async fillAmend() {
         const {folder} = this.git, choice = this.git.choices.change("draft");
+        // It was only there to be corrected.
+        if (!this.amend.checked && this.filled && this.message.value === this.filled) {
+            this.message.value = "";
+            this.drafts.forget(this.place);
+        }
+        this.filled = "";
         this.draw();
         if (!this.amend.checked || this.message.value.trim() || !folder.status?.head) return;
         await this.git.attempt("last message",async current => {
             const last = await this.detail(folder.status!.head);
             if (!current()) return;
             this.message.value = messageOf(last);
+            this.filled = this.message.value;
             this.draw();
         },{choice});
     }
@@ -159,8 +168,10 @@ export class CommitBox {
     async recall() {
         const wanted = this.unanswered, head = this.git.folder.status?.head;
         if (!wanted || !head || wanted.place !== this.place || head === wanted.head) return false;
-        this.unanswered = undefined;
         const [now,old] = await Promise.all([this.detail(head),wanted.head ? this.detail(wanted.head) : undefined]);
+        // Only now somebody knows. Another look may have been faster.
+        if (this.unanswered !== wanted) return false;
+        this.unanswered = undefined;
         const follows = now.parents[0] === (wanted.amend ? old?.parents[0] : old?.sha);
         if (!follows || plain(messageOf(now)) !== plain(wanted.message)) return false;
         this.forget(wanted.place,wanted.message);

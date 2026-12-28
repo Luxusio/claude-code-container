@@ -130,8 +130,9 @@ export function connectionsView(host: Host): View {
     function status(c: Connection): [tone: Tone, text: string] {
         if (!isAdded(c.kind)) return c.token ? ["good","토큰 저장됨"] : ["wait","토큰 필요"];
         if (!c.token) return ["wait","플러그인 꺼짐"];
-        const missing = kinds.find(k => k.kind === c.kind)!.settings.filter(s => s.type === "secret" && !c.saved!.includes(s.key));
-        return missing.length ? ["wait",missing.map(s => s.title).join(", ") + " 없음"] : ["good","준비됨"];
+        const secrets = kinds.find(k => k.kind === c.kind)!.settings.filter(s => s.type === "secret" && !c.saved!.includes(s.key));
+        const missing = secrets.filter(s => !c.common?.includes(s.key));
+        return missing.length ? ["wait",missing.map(s => s.title).join(", ") + " 없음"] : ["good",secrets.length ? "플러그인 값 사용" : "준비됨"];
     }
     async function test(c: Connection) {
         const {account} = await host.request<{account?: string}>("integrationConnectionTest",{id:c.id});

@@ -14,7 +14,7 @@ export const createPageFeature = (now = Date.now): FeatureFactory => ({sessions,
         pageOptions:reading(z.strictObject({}),() => {
             const {defaultTool,inbox} = portableSettings();
             return {profiles:services.accounts?.profiles() ?? listProfiles().map(id => ({id,name:id})),
-                defaultTool,missing:missingAgents(),refreshSeconds:inbox.refreshSeconds};
+                defaultTool,missing:missingAgents(),refreshSeconds:inbox.refreshSeconds,platform:process.platform};
         }),
         pageSettings:reading(z.strictObject({}),() => ({...portableSettings(),...settingsProblem()})),
         pageSettingsPreview:reading(z.strictObject({candidate:z.unknown()}),({candidate}) => {

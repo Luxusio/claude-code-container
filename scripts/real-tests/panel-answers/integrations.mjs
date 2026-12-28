@@ -105,4 +105,20 @@ export const parts = {
         await t.settle();
         assert.equal(await name.inputValue(),"쓰던 이름");
     },
+    async "the base that is chosen for one repository leaves the others of its solution alone"(t) {
+        const fork = repository => ({repository,mode:"fork",bases:[{branch:"develop"}]}), solutions = [{...solution,repositories:[fork("g"),fork("h")]}];
+        const waiting = record({state:"waiting",reason:"mapping",text:"고르세요",session:undefined,main:undefined,checkouts:[],bases:{base:"develop",choices:["refs/heads/develop","origin/develop"],repository:"h"}});
+        const {press} = await begin(t,state({mapping:mapping({solutions}),records:[waiting]}));
+        await t.on("integrationMappingSave",{answer:{revision:2}});
+        await press("origin/develop 사용");
+        const [{params}] = await t.calls("integrationMappingSave");
+        assert.deepEqual(params.mapping.solutions[0].repositories.map(r => r.bases[0].branch),["develop","origin/develop"]);
+    },
+    async "a secret that the settings of the plugin have is not missing in the connection"(t) {
+        const kinds = [{kind:"kit/forge",title:"Forge",tracker:true,provider:false,settings:[{key:"token",title:"토큰",type:"secret"}]}], own = more => connection({kind:"kit/forge",saved:[],...more});
+        const {tab} = await begin(t,state({kinds,connections:[own({common:["token"]}),own({id:"k",name:"다른 곳",common:[]})]}));
+        await tab("연결");
+        await t.page.getByText("플러그인 값 사용").waitFor();
+        await t.page.getByText("토큰 없음").waitFor();
+    },
 };

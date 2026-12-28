@@ -25,6 +25,8 @@ export interface SheetOptions {
     says?(outcome: Outcome): Said | undefined;
     /** After a lost answer and a new look: tells whether it was carried out all the same. Then nothing is left to decide. */
     lost?(): Promise<boolean>;
+    /** Nothing more follows: it was carried out, or the user left it. */
+    ended?(): unknown;
 }
 export interface SheetHost {
     preview(request: Request): Promise<Preview>;
@@ -232,6 +234,7 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
         open = false;
         generation++;
         clearTimeout(timer);
+        void options.ended?.();
     });
     void look();
     return {close:() => close()};

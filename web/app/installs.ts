@@ -1,6 +1,5 @@
 import type { Next } from "./errors";
 
-const windows = () => navigator.userAgent.includes("Windows");
 const script = (url: string, shell = "bash") => ({windows:`powershell -ExecutionPolicy ByPass -c "irm ${url}.ps1 | iex"`,other:`curl -fsSL ${url}.sh | ${shell}`});
 /** What each maker says how its command is installed. */
 export const installs: Record<string,{name: string; command: string; run: {windows: string; other: string}}> = {
@@ -8,7 +7,8 @@ export const installs: Record<string,{name: string; command: string; run: {windo
     codex:{name:"Codex",command:"codex",run:script("https://chatgpt.com/codex/install","sh")},
     antigravity:{name:"Antigravity",command:"agy",run:script("https://antigravity.google/cli/install")},
 };
-export const commandOf = (tool: string) => installs[tool].run[windows() ? "windows" : "other"];
+/** For the computer where CCC runs, because the command runs there. */
+export const commandOf = (tool: string, platform: string | undefined) => installs[tool].run[platform === "win32" ? "windows" : "other"];
 /** Finds a tool by its name in CCC or by its command. */
 const toolOf = (value: unknown) => Object.entries(installs).find(([id,{command}]) => id === value || command === value)?.[0];
 /** Why it cannot start here, and what helps. `value`: the tool, if somebody said which. */

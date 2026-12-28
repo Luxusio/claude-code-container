@@ -130,4 +130,93 @@ export const parts = {
         await t.settle();
         assert.equal(await result.inputValue(),"b를 고침");
     },
+    async "a part of a conflict that was chosen by mistake can be taken back, and the file as it was"(t) {
+        const text = "a\n<<<<<<< HEAD\n1\n=======\n2\n>>>>>>> b\nz", side = value => ({exists:true,text:value,label:"x"});
+        await begin(t,{one:status("one",{changes:[row("a.txt","conflict","UU")],conflicts:1})});
+        await t.on("gitConflict",{answer:{id:"conflicta.txt",seen:"1",base:side("0"),ours:side("1"),theirs:side("2"),result:{editable:true,text}}});
+        await t.page.getByText("a.txt",{exact:true}).first().click();
+        const result = t.page.getByLabel("해결한 결과"), reset = t.page.getByRole("button",{name:"처음 상태로"});
+        await t.page.getByRole("button",{name:"아래쪽 사용"}).click();
+        assert.equal(await result.inputValue(),"a\n2\nz");
+        await result.focus();
+        await t.page.keyboard.press("Control+z");
+        assert.equal(await result.inputValue(),text);
+        await t.page.getByRole("button",{name:"위쪽 사용"}).click();
+        assert.equal(await result.inputValue(),"a\n1\nz");
+        await reset.click();
+        assert.equal(await result.inputValue(),text);
+        assert.equal(await reset.isVisible(),false);
+    },
+    async "the last message goes with the check mark that brought it, unless somebody changed it"(t) {
+        const {message} = await begin(t), box = t.page.getByRole("checkbox",{name:"마지막 커밋 고치기"});
+        await t.on("gitCommitDetail",{answer:{sha:"1".repeat(40),parents:[],subject:"지난 일",body:"",files:[]}});
+        await box.check();
+        await t.settle();
+        assert.equal(await message.inputValue(),"지난 일");
+        await box.uncheck();
+        assert.equal(await message.inputValue(),"");
+        await box.check();
+        await t.settle();
+        await message.fill("지난 일과 새 일");
+        await box.uncheck();
+        assert.equal(await message.inputValue(),"지난 일과 새 일");
+    },
+    async "a commit whose answer was lost is looked for again when the first look failed"(t) {
+        const {message,commit,now} = await begin(t), next = "2".repeat(40), detail = (sha,parents,subject) => ({sha,parents,subject,body:"",files:[]});
+        await message.fill("새 일");
+        await t.on("gitCommitDetail",{failure:{code:"unconfirmed",kind:"unsure"}});
+        await commit.click();
+        const run = await t.open("gitRun");
+        await now({one:status("one",{head:next,changes:[]})});
+        await t.fail(run.number,{code:"unconfirmed",kind:"unsure"});
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "gitCommitDetail"));
+        await t.settle();
+        assert.equal(await message.inputValue(),"새 일");
+        const first = "1".repeat(40);
+        await t.on("gitCommitDetail",{answer:"=>asked.commit === '" + next + "' ? " + JSON.stringify(detail(next,[first],"새 일")) + " : " + JSON.stringify(detail(first,[],"처음"))});
+        await now({one:status("one",{head:next,changes:[],refs:"r2"})});
+        await t.tell("git.changed",{project});
+        await t.page.getByText(/커밋된 것을 확인했습니다/).waitFor();
+        assert.equal(await message.inputValue(),"");
+    },
+    async "a folder inside of another repository says so, and gets one of its own only after a question"(t) {
+        await begin(t);
+        await t.on("gitStatus",{failure:{code:"not-a-repository",details:{inside:"/work/repo"}}});
+        await t.on("gitInit",{held:true});
+        await t.scope({project,checkout:"two"});
+        await t.page.getByText(/위에 있는 저장소가 이미 기록합니다: \/work\/repo/).waitFor();
+        assert.equal(await t.page.getByRole("button",{name:"변경 기록 시작"}).isVisible(),false);
+        const apart = t.page.getByRole("button",{name:"이 폴더만 따로 기록"});
+        await t.agrees(false);
+        await apart.click();
+        await t.settle();
+        assert.equal((await t.calls("gitInit")).length,0);
+        await t.agrees(true);
+        await apart.click();
+        assert.equal((await t.open("gitInit")).params.inside,true);
+    },
+    async "taking back one file leaves the others staged, and stops when the file got a new part"(t) {
+        const kept = row("b.txt"), mine = row("a.txt","unstaged"), {now} = await begin(t,{one:status("one",{changes:[kept,mine]})});
+        const takeBack = async () => { await t.page.getByText("a.txt",{exact:true}).first().click({button:"right"}); await t.page.getByRole("menuitem",{name:/되돌리기/}).click(); };
+        // Somebody stages it at this moment.
+        await now({one:status("one",{changes:[kept,row("a.txt","staged"),mine]})});
+        await takeBack();
+        await t.page.getByText(/방금 파일이 또 바뀌었습니다/).waitFor();
+        assert.equal((await t.calls("gitRun")).length,0);
+        await now({one:status("one",{changes:[kept,mine]})});
+        await t.tell("git.changed",{project});
+        await t.page.waitForTimeout(400);
+        await takeBack();
+        const first = await t.open("gitRun");
+        assert.deepEqual(first.params.request,{kind:"unstage",files:[kept.id]});
+        const loose = row("b.txt","unstaged");
+        await now({one:status("one",{changes:[loose,mine]})});
+        await t.answer(first.number,{state:"done"});
+        const stash = await t.open("gitRun");
+        assert.deepEqual([stash.params.request.kind,stash.params.request.files],["stash",[mine.id]]);
+        await now({one:status("one",{changes:[loose]})});
+        await t.answer(stash.number,done);
+        const last = await t.open("gitRun");
+        assert.deepEqual(last.params.request,{kind:"stage",files:[loose.id]});
+    },
 };

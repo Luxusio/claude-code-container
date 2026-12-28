@@ -1140,6 +1140,16 @@ it.each(["during the creation","after the question"])("takes an older merge requ
     expect((await w.call("automationRun",{run:(await runs())[0].id})).steps[1].activity.output.requests).toMatchObject([{id:"2",state:"open"}]);
     expect([sent(),stored(corrected).merges.length]).toEqual([1,2]);
 });
+it("names the secrets that a connection takes from the settings of the plugin", async () => {
+    const w = await serve([]);
+    await install(w);
+    await w.call("pluginSettings",{plugin:"test.forge",values:{address:address()},secrets:{token:secret}});
+    await w.call("integrationConnectionSave",{kind,name:"Same",settings:{}});
+    await w.call("integrationConnectionSave",{kind,name:"Other",settings:{address:"https://other.example"}});
+    const shown = await w.call("integrationState");
+    expect(shown.connections.map((c: any) => [c.name,c.saved,c.common])).toEqual([["Same",[],["token"]],["Other",[],[]]]);
+    expect(JSON.stringify(shown)).not.toContain(secret);
+});
 it("finds the merged request of a run although a setting that names no place was changed meanwhile", async () => {
     change(s => { s.issues.splice(1); });
     const w = await serve([]);

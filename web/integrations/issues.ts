@@ -220,8 +220,10 @@ export function issuesView(host: Host): View {
     async function decideBase(id: string, r: IssueRecord, name: string) {
         const mapping = JSON.parse(JSON.stringify(state!.mapping)) as Mapping;
         const repositories = mapping.solutions.find(s => s.id === r.plan?.solution)?.repositories ?? [];
-        const rules = repositories.flatMap(x => x.mode === "fork" ? x.bases : []).filter(b => b.branch === r.bases!.base);
-        if (!rules.length) return host.wrong(problemOf(id),"매핑이 바뀌었습니다. 매핑 설정에서 확인하세요.");
+        const {base,repository} = r.bases!, has = repositories.filter(x => x.mode === "fork" && (repository === undefined || x.repository === repository) && x.bases.some(b => b.branch === base));
+        const rules = has.flatMap(x => x.bases).filter(b => b.branch === base);
+        // An older record does not say which one it was, and the others may be right as they are.
+        if (has.length !== 1) return host.wrong(problemOf(id),"매핑이 바뀌었습니다. 매핑 설정에서 확인하세요.");
         for (const rule of rules) rule.branch = name;
         await host.carryOut("솔루션 매핑","매핑의 기준 브랜치를 " + shortName(name) + "(으)로 바꿨습니다. 기다리던 이슈를 다시 확인합니다.",
             send => send("integrationMappingSave",{mapping,revision:state!.revision}));
