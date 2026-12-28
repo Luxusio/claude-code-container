@@ -27,5 +27,5 @@ export function mountStart(root: HTMLElement, app: App, actions: {open(path: str
     }
     update();
     root.replaceChildren(h("form",{class:"start",onsubmit:(event: SubmitEvent) => void submit(event)},h("h1",{},"어느 폴더에서 일할까요?"),
-        h("p",{},"고른 폴더에서 Claude, Codex 같은 도구를 실행합니다. 파일은 옮기거나 바꾸지 않습니다."),folders.root,h("div",{class:"ui-actions"},accept,button("폴더 없이 시작",() => actions.newSession()))));
+        h("p",{},"고른 폴더에서 Claude, Codex 같은 도구를 실행합니다. 폴더를 고르는 것만으로는 파일이 바뀌지 않습니다."),folders.root,h("div",{class:"ui-actions"},accept,button("폴더 없이 시작",() => actions.newSession()))));
 }

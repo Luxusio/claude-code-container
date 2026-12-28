@@ -45,7 +45,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
     let typed: ReturnType<typeof setTimeout> | undefined;
     const words = input({type:"search",label:"대화에서 찾기",placeholder:"찾을 말",oninput() { clearTimeout(typed); typed = setTimeout(() => void look(),250); }});
     const search = h("div",{class:"talk-search",hidden:true},words);
-    const begin = h("div",{hidden:true},h("p",{class:"ui-quiet"},"할 일을 말하면 알맞은 프로젝트에서 세션을 열어 맡기고, 끝나거나 결정이 필요하면 여기서 먼저 알려 드립니다."),
+    const begin = h("div",{hidden:true},h("p",{class:"ui-quiet"},"할 일을 말하면 알맞은 프로젝트의 스레드에 맡기고, 끝나거나 결정이 필요하면 여기서 먼저 알려 드립니다."),
         h("div",{class:"talk-examples"},...examples.map(text => button(text,() => { field.value = text; changed(); field.focus(); }))));
     const field = textarea({rows:1,label:"메인 에이전트에게 부탁하기",placeholder:"할 일을 말해 주세요",oninput:changed});
     const submit = iconButton("up","보내기",() => write()), over = h("p",{class:"ui-problem",hidden:true,attrs:{role:"status"}});

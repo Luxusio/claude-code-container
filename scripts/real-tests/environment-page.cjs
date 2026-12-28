@@ -322,7 +322,7 @@ sandbox(async t => {
     t.program("claude",'process.stdout.write("asked: "+(process.argv.at(-1).includes("docker 명령을 찾지 못했습니다")?"no docker":"other")+"\\r\\n");setInterval(()=>{},1000);');
     await refresh({container:{state:"unavailable",reason:"engine-forbidden"}});
     await panel.getByText("sudo usermod").waitFor();
-    await button("AI에게 맡기기").waitFor();
+    await button("Docker 문제를 AI에게 맡기기").waitFor();
     await look("no-right");
     await page.setViewportSize({width:400,height:900});
     await look("no-right-narrow");
@@ -330,7 +330,7 @@ sandbox(async t => {
     await page.setViewportSize({width:1280,height:1000});
     await refresh({container:{state:"unavailable",reason:"engine-missing"}});
     await look("no-docker");
-    await button("AI에게 맡기기").click();
+    await button("Docker 문제를 AI에게 맡기기").click();
     await page.getByText("asked: no docker").first().waitFor();
     if (pictures) await page.screenshot({path:join(pictures,"repair.png")});
     console.log("PASS an agent is asked to get Docker to work, in a session that the user sees");

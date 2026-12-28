@@ -143,6 +143,15 @@ it("does not say twice what a program had entered before it ended, when the page
     expect(say).toHaveBeenCalledOnce(); expect(root.textContent).toContain("안녕"); talk.dispose();
 });
 
+it("says that nothing was sent while the user has to decide about the container", async () => {
+    const talk = createTalk(app().app,{terminal() {},changed() {}}), root = inPage(talk.root), its = opened({say:() => new Promise(() => undefined)});
+    talk.setVisible(true); talk.show(undefined,true,false,its);
+    type(labelled(root,"세션에 할 말"),"안녕"); labelled(root,"보내기").press(); await settle();
+    expect(root.textContent).toContain("대화를 시작하는 중입니다");
+    talk.show(undefined,true,false,{...its,held:true});
+    expect(root.textContent).toContain("아직 보내지 않았습니다"); expect(root.textContent).not.toContain("대화를 시작하는 중입니다"); talk.dispose();
+});
+
 it("shows what was written and not sent wherever the same conversation is open", async () => {
     const change = createChange({allow:async () => false,failed() {},say() {},send:(async () => { throw new RequestError("limit","자리가 없습니다."); }) as never,tell() {},projectName:() => undefined});
     const read = {state:"1",entries:[],listens:true,busy:false,said:[],entered:[]};

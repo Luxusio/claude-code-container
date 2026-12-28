@@ -144,7 +144,7 @@ export class BranchActions {
                 wanted = text;
                 refresh();
             }}),{hint:"비우면 브랜치 없이 커밋만 엽니다."}).root],
-            says:() => ({text:"작업 사본을 만들고 프로젝트에 연결했습니다. 저장소 목록에서 선택할 수 있습니다."}),
+            says:() => ({text:"작업 사본을 만들고 프로젝트에 연결했습니다. 거기서 AI와 일하려면 새 스레드를 만들 때 ‘작업 사본’에서 고르세요."}),
             done:({checkout}) => {
                 if (checkout) void folder.loadRepositories();
                 void folder.loadReferences();

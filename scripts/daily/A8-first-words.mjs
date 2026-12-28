@@ -87,11 +87,13 @@ await task("A8","처음 쓰는 Claude와 Codex에 말하기",async t => {
         await other.keyboard.press("Enter");
         await log(other).getByText("안녕 반가워").waitFor({timeout:1000});
         await other.getByRole("button",{name:"이 컴퓨터에서 실행"}).waitFor({timeout:10000});
+        await other.getByText("아직 보내지 않았습니다").waitFor();
         await t.picture(other,"docker-off");
     });
     await t.step("this computer is chosen, and the words are on their way",async () => {
         await other.getByRole("button",{name:"이 컴퓨터에서 실행"}).click();
         await other.getByRole("button",{name:"보내지 않기"}).waitFor({state:"detached"});
+        assert.equal(await other.getByText("아직 보내지 않았습니다").count(),0,"nothing is left to choose");
     });
     await t.step("the conversation leads to the questions of Claude, and the words arrive once after them",async () => {
         await other.getByText("시작하기 전에 답할 것이 있습니다").waitFor({timeout:20000});

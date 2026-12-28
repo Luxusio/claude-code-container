@@ -2,7 +2,7 @@ import { createIntent } from "../app/change";
 import type { App } from "../app/contract";
 
 export { isRepairable as repairable } from "../../src/environment/domain/engine-causes.js";
-export const repairLabel = "AI에게 맡기기";
+export const repairLabel = "Docker 문제를 AI에게 맡기기";
 
 /** Opens a session in which an agent finds out why Docker does not work, and repairs it with the user. */
 export function repairs(app: App) {
