@@ -1,9 +1,10 @@
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { basename, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { readStableProcessStart } from "@ccc/device-lab/device-lab-process-identity.js";
+import { begin, move, stateOf } from "../git/adapters/hook-moves.js";
 import { strayIn } from "../git/adapters/links.js";
 import { clearPlaces, noteAdded, temporaryPlace } from "../git/adapters/settings.js";
 import { holdState, restIn } from "../git/adapters/stopped.js";
@@ -258,6 +259,41 @@ describe("a hook that uses more than its own folder", () => {
             expect(lstatSync(join(box.root,"data/link")).isSymbolicLink()).toBe(true);
             if (add) expect(box.git("show","--format=","--name-only","HEAD").split("\n").sort()).toEqual(["a","data/cfg","data/in/x","data/known","data/link"]);
             expect(left()).toEqual([]);
+        });
+
+        it("commits the links that it makes or changes, and a second change of a file next to it", async () => {
+            const own = inProject();
+            save("v1","1\n"); save("v2","2\n"); save(own + "/count","0\n");
+            symlinkSync("v1",join(box.root,"current")); box.git("add","current"); box.git("commit","-qm","link");
+            plant("pre-commit",up + `git rev-parse HEAD\nln -sfn v2 current\ngit add current\nln -s v1 latest\ncp -P v1 copy\ngit add latest copy\necho 1 > ${own}/count\ngit add ${own}/count\necho 2 > ${own}/count\ngit add ${own}/count\n`,own);
+            await allow();
+            box.put("a","2\n"); box.git("add","a");
+            expect((await f.go({kind:"commit",message:"x"})).note).toBeUndefined();
+            expect([box.git("show","HEAD:current"),box.git("show","HEAD:latest"),box.git("show","HEAD:copy"),box.git("show",`HEAD:${own}/count`)]).toEqual(["v2","v1","1","2"]);
+            expect([readlinkSync(join(box.root,"current")),lstatSync(join(box.root,"copy")).isFile(),left()]).toEqual(["v2",true,[]]);
+        });
+
+        it.skipIf(!existsSync("/dev/shm"))("moves everything also to another disk", () => {
+            const base = mkdtempSync("/dev/shm/ccc-disk-"), place = join(box.home,"place"), root = join(place,"tree"), version = join(base,"version");
+            try {
+                if (statSync(base).dev === statSync(box.home).dev) return;
+                mkdirSync(root,{recursive:true}); writeFileSync(version,"1\n"); symlinkSync(version,join(root,"version"));
+                begin(place,[{root,base,folders:[base],entries:{[version]:{state:stateOf(version)}}}]);
+                mkdirSync(join(root,"made")); writeFileSync(join(root,"made/x"),"1\n"); rmSync(join(root,"version")); writeFileSync(join(root,"version"),"2\n");
+                expect(move(place,false)).toEqual({late:[],left:[],stayed:[]});
+                expect([readFileSync(join(base,"made/x"),"utf8"),readFileSync(version,"utf8"),readlinkSync(join(root,"made"))]).toEqual(["1\n","2\n",join(base,"made")]);
+                expect(move(place,true)).toEqual({late:[],left:[],stayed:[]});
+            } finally { rmSync(base,{recursive:true,force:true}); }
+        });
+
+        it("removes no file that somebody has written since the hook removed it", async () => {
+            const real = join(box.root,"gone");
+            save("gone","1\n"); save("other","1\n");
+            plant("pre-commit",up + `rm gone\nsleep 0.1\necho user > "${real}"\nsleep 0.1\necho 2 > next\nmv -f next other\ngit add other\n`);
+            await allow();
+            box.put("a","2\n"); box.git("add","a");
+            expect((await f.go({kind:"commit",message:"x"})).note).toMatch(/: gone$/);
+            expect([box.get("gone"),box.git("show","HEAD:other")]).toEqual(["user\n","2"]);
         });
 
         it("replaces a file that Git has just written, and keeps what somebody writes after that", async () => {
