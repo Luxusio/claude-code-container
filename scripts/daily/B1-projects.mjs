@@ -14,7 +14,7 @@ await task("B1","프로젝트 열기",async t => {
         // The prompt names the folder.
         await until(async () => (await t.screen(page)).trim(),"a prompt");
         await page.waitForTimeout(1500);
-        await page.keyboard.type(t.windows ? "(Get-Location).Path; 'x' > made.txt" : "pwd; echo x > made.txt"); await page.keyboard.press("Enter");
+        await page.keyboard.type(t.windows ? "cd & echo x> made.txt" : "pwd; echo x > made.txt"); await page.keyboard.press("Enter");
         await until(() => existsSync(join(where,"made.txt")),"a file made in the folder");
     };
     await t.step("the folder is found by clicking through the list",async () => {
@@ -26,7 +26,7 @@ await task("B1","프로젝트 열기",async t => {
     });
     await t.step("a shell works in it",async () => {
         await shell(name,project);
-        assert.ok((await t.screen(page)).replaceAll("\n","").includes(name),await t.screen(page));
+        await until(async () => (await t.screen(page)).replaceAll("\n","").includes(name),"the name of the folder on the screen",5000);
         await t.picture(page,"shell");
     });
     await t.step("its changes are seen",async () => {

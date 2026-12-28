@@ -197,6 +197,8 @@ await task("B5","글 붙여넣기",async t => {
             assert.equal(t.git(project,"rev-parse","HEAD"),before,"it was committed by itself");
             await panel.getByRole("button",{name:"변경 저장",exact:true}).click();
             await until(() => t.git(project,"rev-parse","HEAD") !== before,"the commit: " + name,10000);
+            // Until the panel knows of it, the box still belongs to this commit and goes away with it.
+            await panel.getByText("작업 중인 변경 없음").waitFor({timeout:10000});
             // Git itself makes one empty line of several, and CCC takes away the space around it.
             same(t.git(project,"log","-1","--format=%B"),plain(value.text).trim().replace(/\n{3,}/g,"\n\n"),name);
         }
