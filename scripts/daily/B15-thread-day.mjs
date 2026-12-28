@@ -41,6 +41,8 @@ function claude({text,results,request,use}) {
     return undefined;
 }
 
+// Time enough to reach both of two threads on a slow machine.
+process.env.STAND_IN_LONG = "16000";
 await task("B15","스레드 열 개와 보내는 하루",async t => {
     const project = t.folder("가게 shop",{git:true,files:{"읽어보기.md":"# 가게\n"}});
     t.settleClaude(project); t.settleCodex(project);
@@ -88,7 +90,8 @@ await task("B15","스레드 열 개와 보내는 하루",async t => {
     });
     await t.step("two are stopped in the middle of their work and go on later",async () => {
         await give(["오래 검색","codex"],["오래 후기","claude"]);
-        for (const title of ["오래 검색","오래 후기"]) { await show(title); await stop.click(); await stop.waitFor({state:"hidden"}); await shot("stopped"); }
+        for (const title of ["오래 검색","오래 후기"]) { await show(title); await stop.click(); await stop.waitFor({state:"hidden"}); }
+        await shot("stopped");
         for (const title of ["오래 검색","오래 후기"]) await goOn(title,"이어서 해 줘");
         await ended("오래 검색","오래 후기");
     });
