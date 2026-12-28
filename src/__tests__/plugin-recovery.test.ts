@@ -195,7 +195,7 @@ it("a late registration and the last crash do not end the server while the state
     const saved = readFileSync(state,"utf8"), ids = () => s.service.list("steps").map(q => q.id), extra = "test.one/extra";
     await query(s,"later");
     // Written by a newer CCC, for example.
-    writeFileSync(state,saved.replace(/"version":\s*1/,'"version":2'));
+    writeFileSync(state,saved.replace(/"version":\s*\d+/,'"version":99'));
     await until(() => ids().includes(extra),"late registration");
     // It is offered, but a step needs its settings, and those are in the state.
     expect(await s.ask("test.one","extra")).toMatchObject({code:"state-newer"});
