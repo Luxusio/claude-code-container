@@ -16,7 +16,7 @@ import { talk } from "../talk/domain/entry.js";
 import { matching, mention } from "../talk/domain/find.js";
 import { filesIn, plainName, withFiles } from "../talk/domain/files.js";
 import { madeBy } from "../../web/threads/model.js";
-import { parts, pending, summary, verbOf } from "../../web/talk/model.js";
+import { beganOtherwise, parts, pending, summary, verbOf } from "../../web/talk/model.js";
 
 const at = "2026-12-24T01:00:00.000Z", folders: string[] = [];
 afterEach(() => { for (const f of folders.splice(0)) rmSync(f,{recursive:true,force:true}); });
@@ -189,6 +189,11 @@ it("knows that the message arrived with which a session was opened, also after i
     const own = {id:"a",text:"시작해 줘",at:5000,sent:true,opens:true as const}, step = {id:"9",kind:"step" as const,at:9000,tool:"Read",about:"",state:"done" as const};
     expect(pending([own],{entered:[],said:[],entries:[step]})).toEqual([]);
     expect(pending([own],{entered:[],said:[],entries:[{...step,at:4000}]}).map(o => o.state)).toEqual(["unsure"]);
+    // The user said something else there first. The page shows only the end of a long conversation, so it notes that while it sees the beginning.
+    const other = {id:"1",kind:"user" as const,at:6000,text:"다른 말",files:0}, now = {entered:[],said:[],entries:[other,step]};
+    expect(pending([own],now).map(o => o.state)).toEqual(["unsure"]); expect(beganOtherwise(own,now)).toBe(true);
+    expect(beganOtherwise(own,{entries:[{...other,text:own.text},{...other,id:"2"}]})).toBe(false); expect(beganOtherwise(own,{entries:[step]})).toBe(false);
+    expect(beganOtherwise(own,{entries:[other],more:true})).toBe(false); expect(pending([own],{...now,more:true})).toEqual([]);
     expect(pending([own],{entered:[],said:[{...own,reach:"waiting"}],entries:[step]}).map(o => o.state)).toEqual(["waiting"]);
 });
 it("names a tool of CCC only if it is one", () => {

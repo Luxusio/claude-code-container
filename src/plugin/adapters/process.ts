@@ -52,9 +52,9 @@ function nodeReadsProxy(env: Record<string,string>) {
     const addresses = Object.entries(env).filter(([name,value]) => value && /^https?_proxy$/i.test(name)).map(([,value]) => value);
     return addresses.length > 0 && addresses.every(address => {
         try {
-            const {protocol,username,password} = new URL(address);
+            const {protocol,username,password,pathname,search,hash} = new URL(address);
             decodeURIComponent(username + password);
-            return protocol === "http:" || protocol === "https:";
+            return (protocol === "http:" || protocol === "https:") && pathname === "/" && !search && !hash;
         } catch { return false; }
     });
 }

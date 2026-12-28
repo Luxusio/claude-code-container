@@ -48,7 +48,7 @@ export async function prepare(job: Job, progress: Progress, ready: () => void) {
     if (before.state === "unverified") throw new JobError("container-unverified","The container with this name could not be verified as this project's own. It was left unchanged.");
     if (before.socket && !hostSocketAllowed(root))
         throw new JobError("replace-needed","The existing container can control the Docker of this computer. It was left unchanged. Replace it to continue without that access.");
-    if (before.state === "running" && before.kept) return ready();
+    if (before.state === "running" && before.kept && !before.empty) return ready();
     let refused = false;
     const native = createNativeContainerExecPorts({ensureDirectories:ensureDirs,ensureProjectTools:async () => undefined,assetDirectory:dirname(entry),trustedCliPath:entry});
     const ports: ContainerExecPorts<string> = {...native,

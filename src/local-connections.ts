@@ -1,6 +1,6 @@
 const proxy = /^(https?|all)_proxy$/i;
 /** Where sessions and containers reach the servers of CCC and of the user on this computer. */
-const local = ["127.0.0.1","localhost","host.docker.internal"];
+const local = ["127.0.0.1","::1","localhost","host.docker.internal"];
 
 /** Sends what stays on this computer past the proxy of the user, which cannot reach it. Everything else keeps its way. */
 export function withoutLocalProxy<T extends NodeJS.ProcessEnv>(env: T, windows = process.platform === "win32"): T {
