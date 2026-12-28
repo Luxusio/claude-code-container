@@ -6,6 +6,7 @@ import { untilEnded } from "../environment/application/keeper.js";
 import { operationStore } from "../environment/adapters/state.js";
 import { affected, changedFiles, record, unseen, type Operation } from "../environment/domain/environment.js";
 import { environmentFeature } from "../environment/presentation/feature.js";
+import { drives } from "../project/adapters/drives.js";
 import { nativeProjects } from "../project/composition/native.js";
 import { createEvents } from "../server/application/events.js";
 import { nativeOperations } from "../server/composition/operations.js";
@@ -284,6 +285,10 @@ it("does not disconnect a folder under its running container, and lists the cont
     expect((await ask("checkoutDisconnect",{project,checkout:api})).refused).toBe("environment-running");
     expect(projects.list()[0].checkouts).toHaveLength(2);
     expect(await ask("environmentLeft")).toEqual({containers:[]});
+    // Its drive does not answer, so the folder is still connected and its container not left over.
+    const away = vi.spyOn(drives,"isAway").mockImplementation(path => path === join(home,"api"));
+    expect(await ask("environmentLeft")).toEqual({containers:[]});
+    away.mockRestore();
 
     rmSync(join(home,"api"),{recursive:true});
     expect((await ask("environmentStop",{project,checkout:api,requestId:randomUUID(),container:id,accepted:[]})).refused).toBe("folder-missing");

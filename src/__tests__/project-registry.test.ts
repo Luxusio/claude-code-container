@@ -1,10 +1,15 @@
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { driveWatch, drives } from "../project/adapters/drives.js";
+import { createProjects } from "../project/application/projects.js";
 import { nativeProjects } from "../project/composition/native.js";
+import type { ProjectFolders } from "../project/ports/store.js";
+import { sessionList } from "../server/composition/session-list.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
 let home: string, file: string;
@@ -224,4 +229,70 @@ it("gives the projects of an earlier version the same IDs at every reading, and 
     nativeProjects().keep();
     rmSync(old);
     expect(read()).toEqual([first]);
+});
+
+/** One project on each drive, by the name of the drive. `touched`: the folders that the server itself looked at, and so waited for. */
+function onDrives(names: string[], ask: (path: string) => Promise<{dev: bigint}>) {
+    const touched: string[] = [], identity = (path: string) => ({device:path.slice(1),inode:"1",born:"1"}), watch = driveWatch(ask);
+    const all = names.map(name => ({id:randomUUID(),name,createdAt:1,archived:false,checkouts:[{id:randomUUID(),path:"/" + name,identity:identity("/" + name)}]}));
+    const folders = {observe(path: string) { touched.push(path); return identity(path); },tree(path: string) { touched.push(path); return {origin:"/origin",sure:true}; },
+        canonical:(path: string) => ({path,name:path,identity:identity(path)}),within:(root: string) => root};
+    const projects = createProjects({read:() => ({version:1,projects:all}),update() { throw new Error("nothing changes here"); }},folders as unknown as ProjectFolders,{id:randomUUID,now:Date.now},watch);
+    return {projects,all,touched,watch,states:() => projects.shown().map(p => p.checkouts[0].state)};
+}
+it("does not wait for a drive that is gone, never calls its folders missing, and says when it is back", async () => {
+    vi.useFakeTimers();
+    try {
+        let hangs = false, back!: () => void;
+        const asked: string[] = [], changed = vi.fn(), {projects,all,touched,watch,states} = onDrives(["disk","network"],path => {
+            asked.push(path);
+            return hangs && path === "/network" ? new Promise(done => { back = () => done({dev:2n}); }) : Promise.resolve({dev:1n});
+        });
+        watch.onChange(changed);
+        await projects.look();
+        expect([states(),changed.mock.calls.length]).toEqual([["ready","ready"],0]);
+        hangs = true; asked.length = touched.length = 0;
+        const looked = projects.look();
+        await vi.advanceTimersByTimeAsync(2100);
+        await looked;
+        expect(states()).toEqual(["ready","away"]);
+        expect(() => projects.resolve(all[1].id)).toThrow(expect.objectContaining({code:"folder-away"}));
+        expect(projects.located(["/disk"])[1].checkouts[0]).toMatchObject({path:"/network",state:"away"});
+        expect(projects.whereIs(all[1].checkouts[0],[])).toBeUndefined();
+        // It still belongs to its repository.
+        expect(projects.shown()[1].checkouts[0].origin).toBe("/origin");
+        expect([watch.isAway("/network/src"),watch.isAway("/networks")]).toEqual([true,false]);
+        expect(touched).not.toContain("/network");
+        // It is asked once, so it holds one thread and not one for each look.
+        await vi.advanceTimersByTimeAsync(5000);
+        await projects.look();
+        expect(asked.filter(path => path === "/network")).toHaveLength(1);
+        expect(changed).toHaveBeenCalledTimes(1);
+        back();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(changed).toHaveBeenCalledTimes(2);
+        expect(states()).toEqual(["ready","ready"]);
+    } finally { vi.useRealTimers(); }
+});
+it("tells a drive that refuses at once from a folder that is gone", async () => {
+    let code = "EHOSTDOWN";
+    const {projects,states,watch} = onDrives(["network"],path => path === "/network" ? Promise.reject(Object.assign(new Error(code),{code})) : Promise.resolve({dev:1n}));
+    await projects.look();
+    expect(states()).toEqual(["away"]);
+    code = "ENOENT";
+    await projects.look();
+    expect(watch.isAway("/network")).toBe(false);
+});
+it("forgets nothing about sessions while the folder of a command cannot be asked for", async () => {
+    const projects = nativeProjects(), path = folder("app"), {id} = projects.open(path).project, read = vi.fn(() => new Map<string,string>());
+    const {list} = sessionList({projects,owner:{call:async () => ({sessions:[]})} as never,agentsOf:() => ({list:() => []}) as never,conversations:{of:() => new Map()},
+        names:{read,pinned:() => new Set(),beginnings:() => new Map()} as never,elsewhere:async () => []});
+    await list(id);
+    expect(read).toHaveBeenLastCalledWith(id,new Set());
+    const away = vi.spyOn(drives,"isAway").mockImplementation(at => at === path);
+    try {
+        await list(id);
+        expect(read).toHaveBeenLastCalledWith(id,undefined);
+        expect(() => projects.open(path)).toThrow(expect.objectContaining({code:"folder-away"}));
+    } finally { away.mockRestore(); }
 });

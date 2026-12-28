@@ -10,6 +10,7 @@ import { delegatedJobs } from "../server/adapters/jobs.js";
 import { claimLiveness, runningCommands } from "../server/adapters/other-terminals.js";
 import { agentCommand, fitting, windowsCommandLength } from "../server/composition/agent-start.js";
 import { sessionClosing } from "../server/composition/closing.js";
+import { ProjectError } from "../project/domain/registry.js";
 import { lossesWhileRunning, restoreSessions } from "../server/composition/restoring.js";
 import { createSessions } from "../server/composition/sessions.js";
 import { bootedAt, lastWindowsStart } from "../system/adapters/booted.js";
@@ -178,6 +179,14 @@ describe("opening again what ended with the computer",() => {
         await first.run();
         await second.run();
         expect([first.report.mock.calls.length,second.sessions.start.mock.calls.length]).toEqual([1,0]);
+    });
+    it("tries one again whose drive did not answer",async () => {
+        const all = [lost()];
+        await restoring([],() => ({})).run();
+        await restoring(all,() => { throw new ProjectError("folder-away","x"); }).run();
+        const second = restoring(all,() => ({id:randomUUID()}));
+        await second.run();
+        expect(second.sessions.start).toHaveBeenCalledOnce();
     });
     it("counts as here before although it found nothing at its first start",async () => {
         await restoring([],() => ({})).run();

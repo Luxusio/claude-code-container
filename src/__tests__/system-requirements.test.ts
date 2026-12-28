@@ -20,10 +20,12 @@ import { builtinSteps } from "../automation/adapters/steps.js";
 import { allowHostSocket, hostSocketAllowed } from "../docker-access.js";
 import { noted } from "../failure/adapters/incidents.js";
 import { environment } from "../plugin/adapters/process.js";
+import { drives } from "../project/adapters/drives.js";
 import { nativeProjects } from "../project/composition/native.js";
 import { protectShell } from "../server/adapters/environments.js";
 import { ServerError } from "../server/adapters/errors.js";
 import { jsonStore } from "../server/adapters/json-store.js";
+import { agentsDirectory, coordinatorIsPublished } from "../server/adapters/state.js";
 import { agentHosts } from "../server/composition/agent-hosts.js";
 import type { FeatureContext } from "../server/presentation/feature.js";
 import { ownerDirectory, preparePrivateDirectory, showLife } from "../terminal/adapters/state.js";
@@ -54,12 +56,21 @@ it("listens on loopback only, for the page and for agents", async () => {
     const folder = join(home,"project");
     mkdirSync(folder);
     projects.open(folder);
-    const coordinator = {server,admin:"a".repeat(64),registry:{saved:() => [],reconcile:() => undefined},external:() => [],silent:() => [],save:() => undefined,detach:() => undefined};
+    preparePrivateDirectory(agentsDirectory());
+    const coordinator = {server,admin:"a".repeat(64),registry:{saved:() => [],reconcile:() => undefined},said:{prune:() => undefined},external:() => [],silent:() => [],save:() => undefined,detach:() => undefined};
     const hosts = agentHosts({projects,owner:{} as never,client:randomUUID(),sessions:() => ({list:async () => ({sessions:[]})}) as never,
         inbox:() => undefined,coordinate:() => coordinator as never,report:error => { throw error; }});
     try {
         await hosts.refresh();
         for (const each of [page.server,server]) expect((each.address() as AddressInfo).address).toBe("127.0.0.1");
+        // While the drive of its folder is away, an agent there still finds its address, although another folder is there.
+        const [{id}] = projects.list(), other = join(home,"other");
+        mkdirSync(other);
+        projects.connect(id,other);
+        const away = vi.spyOn(drives,"isAway").mockImplementation(path => path === folder);
+        await hosts.refresh();
+        away.mockRestore();
+        expect([folder,other].map(path => coordinatorIsPublished(path,coordinator.admin))).toEqual([true,false]);
     } finally {
         hosts.close();
         server.close();
