@@ -17,7 +17,7 @@ export const said = new Error("The state of the container says why.");
  *  `name` is the project, `target` the container, `place` leads to it with only what the user chose.
  *  `local` chooses the way that needs nothing, where there is one. The start itself checks again. */
 export function createContainer(app: App, name: string, target: () => {project: string; checkout: string; profile: string}, place: () => Scope,
-    tell: {changed(state: Container): void; local?(): void}) {
+    tell: {changed(state: Container): void; local?(): void; /** What follows on the preparation, for a place that is no dialog. */ after?: string}) {
     const text = h("span",{tabIndex:-1,attrs:{role:"status"}}), trouble = h("div",{class:"ui-stack"}), actions = h("div",{class:"ui-actions"});
     const root = h("div",{class:"container-state",hidden:true},text,trouble,actions);
     let state: Container = checking;
@@ -130,7 +130,7 @@ export function createContainer(app: App, name: string, target: () => {project: 
         void ask(progress(target()),({operation}) => {
             if (operation?.state === "running") {
                 const phase = phases[operation.phase] ?? operation.phase;
-                const text = (working[operation.action] ?? working.prepare) + " " + phase + ". 이 창을 닫으면 준비만 계속하고 세션은 시작하지 않습니다.";
+                const text = (working[operation.action] ?? working.prepare) + " " + phase + ". " + (tell.after ?? "이 창을 닫으면 준비만 계속하고 세션은 시작하지 않습니다.");
                 show({state:"working",label:"준비 중",text},...instead());
                 timer = setTimeout(follow,1000);
             } else if (operation?.code === "replace-needed") outdated(unusable(problems["replace-needed"]));

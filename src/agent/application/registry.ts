@@ -440,6 +440,13 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             s.activity = {state:"waiting",since:host.now()};
             tell(s);
         },
+        /** Its CLI asks for messages for the first time. That is after the questions with which it began, although its first prompt is still to come. */
+        listens(id: string) {
+            const s = find(id);
+            if (!s?.starting || s.activity?.state !== "waiting" || asked.has(id)) return;
+            delete s.activity;
+            tell(s);
+        },
         /** The user sent something in its terminal. The CLI takes it only once nothing waits there any more. */
         typed: release,
         /** The agent of a task stops. Returns what it has to do before that. `busy`: something of it still runs in the background and may wake it.

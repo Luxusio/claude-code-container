@@ -1,7 +1,6 @@
 import { family, homeId } from "../../src/project/domain/home.js";
 import { talkRuntimes } from "../../src/agent/domain/conversation.js";
-import { isRepairable } from "../../src/environment/domain/engine-causes.js";
-import type { App, Send } from "../app/contract";
+import { RequestError, type App, type Send } from "../app/contract";
 import { keepPut } from "../app/dom";
 import { placeIn, placeOfCheckout } from "../app/family";
 import { placeMark } from "../sessions/parts/session";
@@ -15,6 +14,7 @@ import type { FoundTalk } from "../sessions/past";
 import { nameOf, sessionState, shortAgo, toolName } from "../sessions/parts/state";
 import { archiveTalk } from "../sessions/talk-archive";
 import { olderWords, onArchive, openTalk } from "../sessions/talks";
+import { lacksContainer } from "../sessions/place";
 import { startSession, undecided } from "../sessions/start";
 import { complete, sessionMenu } from "../sessions/menu";
 import { answerAsk, askCard } from "../talk/ask";
@@ -120,13 +120,15 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         const {createContainer} = await import("../sessions/container");
         return new Promise<boolean>((done,failed) => {
             let tried = false;
+            const looks = h("p",{class:"ui-quiet",attrs:{role:"status"}},"컨테이너를 확인하는 중입니다.");
             const box = h("div",{class:"thread-prepare"}), end = (run: () => void) => { container.end(); box.remove(); run(); };
-            const container = createContainer(app,of.name,() => place,() => place,{changed({state}) {
+            const container = createContainer(app,of.name,() => place,() => place,{after:"준비되면 보냅니다.",changed({state}) {
+                looks.hidden = state !== "checking";
                 if (tried && state === "ready") end(() => { done(false); });
                 // They have asked for another look, and it would only have to be prepared.
                 else if (tried && state === "prepare") go();
             },local:() => { end(() => { done(true); }); }});
-            box.append(h("p",{class:"ui-quiet"},"컨테이너가 준비되면 보냅니다."),container.root,button("보내지 않기",() => { end(() => { failed(new Error("컨테이너를 준비하지 않았습니다.")); }); },{kind:"quiet"}));
+            box.append(looks,container.root,button("보내지 않기",() => { end(() => { failed(new RequestError("aborted","The user did not want to send it.")); }); },{kind:"quiet"}));
             box.dataset.fixed = String(!canMove);
             box.dataset.project = shownFor;
             preparing.append(box);
@@ -144,9 +146,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     async function say(send: Send, of: string, params: {thread?: string; tool?: Tool}, requestId: string, text: string) {
         const run = (here = false) => send<{session: string; project: string}>("threadSay",{project:of,...params,requestId,text,...(here ? {here} : {})});
         const {session,project:opened} = await run().catch(async (error: unknown) => {
-            const {code} = error as {code?: string};
-            // Without Docker nothing can be prepared, but the same place says so and offers this computer.
-            if (code !== "environment-not-ready" && !isRepairable(code)) throw error;
+            if (!lacksContainer((error as {code?: string}).code)) throw error;
             // The folder of the thread may only be connected now.
             if (params.thread !== undefined) await Promise.all([store.load(),threads.refresh()]);
             const thread = params.thread === undefined ? undefined : read?.threads.find(t => t.id === params.thread), own = store.project(thread?.project ?? of);
