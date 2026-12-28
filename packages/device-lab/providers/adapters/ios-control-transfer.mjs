@@ -9,15 +9,15 @@ const screenScales = createIosScreenScales();
 
 /** @typedef {(url:string, options:{method:string,body?:string,timeoutMs:number}) => Promise<unknown>} FetchJson */
 /** How many pixels of a screenshot make one point of this session.
- * @param {FetchJson} fetchJson @param {import("../ports/ios-control-transfer.mjs").IosControlSession} session */
-export function iosScreenScale(fetchJson, session) {
+ * @param {FetchJson} fetchJson @param {import("../ports/ios-control-transfer.mjs").IosControlSession} session @param {boolean} [describing] */
+export function iosScreenScale(fetchJson, session, describing) {
     const url = `${session.serverUrl}/session/${session.sessionId}`;
     /** @param {Promise<unknown>} response */
     const value = async response => /** @type {{value?:unknown}|null} */ (await response)?.value;
     return screenScales(url, {
         info: () => value(fetchJson(`${url}/execute/sync`, { method: "POST", body: JSON.stringify(IOS_SCREEN_INFO), timeoutMs: OPERATION_USUAL_MS })),
         picture: async () => pngSize(await value(fetchJson(`${url}/screenshot`, { method: "GET", timeoutMs: OPERATION_USUAL_MS }))),
-    });
+    }, describing);
 }
 
 /** @param {import("../domain/ios-control-transfer.mjs").IosControlCommand} command */

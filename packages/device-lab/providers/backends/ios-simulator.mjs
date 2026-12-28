@@ -235,7 +235,7 @@ export async function fetchIosAppiumJson(url, options = {}) {
 
 /** @param {{serverUrl:string,sessionId:string,pixels?:boolean}} effect @param {unknown} source */
 async function sourceOfScreen(effect, source) {
-    return effect.pixels ? iosSourceInPixels(source, await iosScreenScale(fetchIosAppiumJson, effect)) : source;
+    return effect.pixels ? iosSourceInPixels(source, await iosScreenScale(fetchIosAppiumJson, effect, true)) : source;
 }
 /** @template {import('../ports/ios-observation-access.mjs').IosAccessAppiumEffect} Effect
  * @param {Effect} effect

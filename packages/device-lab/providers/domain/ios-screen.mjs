@@ -21,14 +21,24 @@ export function iosPixelsPerPoint(info, picture) {
 }
 
 /** Finds the scale of a session once.
- * @returns {(session:string|undefined, read:{info:()=>Promise<unknown>,picture:()=>Promise<unknown>}) => Promise<number>} */
+ * `describing`: the scale is for a description only, so the one that the phone names will do when it refuses a picture.
+ * @returns {(session:string|undefined, read:{info:()=>Promise<unknown>,picture:()=>Promise<unknown>}, describing?:boolean) => Promise<number>} */
 export function createIosScreenScales() {
     /** @type {Map<string,number>} */
     const known = new Map();
-    return async (session, read) => {
+    return async (session, read, describing = false) => {
         const before = session && known.get(session);
         if (before) return before;
-        const scale = iosPixelsPerPoint(await read.info(), await read.picture());
+        const info = await read.info();
+        /** @type {unknown} */
+        let picture;
+        try { picture = await read.picture(); }
+        catch (error) {
+            const named = describing && info && typeof info === "object" ? iosPixelsPerPoint({ scale: /** @type {{scale?:unknown}} */ (info).scale }, null) : null;
+            if (named) return named;
+            throw error;
+        }
+        const scale = iosPixelsPerPoint(info, picture);
         if (!scale) throw new Error("The size of the iPhone's screen could not be read, so the place on it is not known. Try again.");
         if (session) {
             if (known.size >= REMEMBERED_SESSIONS) known.clear();

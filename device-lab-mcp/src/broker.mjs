@@ -2658,7 +2658,7 @@ async function mobileScreenScale(args, effect) {
         return {scale: await iosScreenScales(args.mobileSession, {
             info: () => read({method:'POST',path:'/execute/sync',body:IOS_SCREEN_INFO}),
             picture: async () => pngSize(await read({method:'GET',path:'/screenshot'})),
-        })};
+        }, effect.kind === 'read-source')};
     } catch (error) { return {failed: failed ?? {ok:false,error:'ios-screen-size-unknown',detail:error.message}}; }
 }
 /** Native frames for one admitted effect; sequencing and budgets remain in application.
