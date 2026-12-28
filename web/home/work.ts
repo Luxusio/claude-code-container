@@ -27,6 +27,8 @@ export interface Job {
     /** What comes next, or why it does not go on. */
     detail?: string;
     steps?: {done: number; all: number};
+    /** Its session, or one below it, waits for an answer of the user. */
+    asks?: true;
     session?: {project: string; session: string}; project?: string; task?: string; run?: string; at: number;
 }
 
@@ -57,7 +59,7 @@ export function jobs(sessions: RunningSession[], tasks: TaskRow[], runs: OpenRun
         const {label,tone} = sessionState(s), asks = waits(s) || work.waiting > 0, told = own.length ? ofTasks(own) : undefined;
         result.push({id:s.id,title:own.length === 1 ? own[0].title : nameOf(s).name,...told,tone:asks || told?.tone === "wait" ? "wait" : tone,
             state:[runtimes[s.refs.runtime] ?? "플러그인",s.projectName,label,...(work.running ? Object.values(workTexts(work)) : [])].filter(Boolean).join(" · "),
-            session:{project:s.project,session:s.id},project:s.project,...(own.length === 1 ? {task:own[0].id} : {}),at:s.createdAt ?? 0});
+            session:{project:s.project,session:s.id},project:s.project,...(asks ? {asks} : {}),...(own.length === 1 ? {task:own[0].id} : {}),at:s.createdAt ?? 0});
     }
     for (const t of tasks) if (t.shown.state !== "done" && t.shown.state !== "todo" && !(t.session && covered.has(t.session)))
         result.push({id:t.id,title:t.title,...ofTasks([t]),state:[names.get(t.project),states[t.shown.state].label].filter(Boolean).join(" · "),task:t.id,project:t.project,at:t.changed,

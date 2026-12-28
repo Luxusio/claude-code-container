@@ -4,6 +4,7 @@ import { action, reading, typed, type FeatureFactory } from "../../server/presen
 import { definition, name, origin } from "../adapters/state.js";
 import { createAutomations } from "../composition/automations.js";
 import { AutomationError, canonical, type Json } from "../domain/json.js";
+import { refusal } from "../domain/refusal.js";
 import { activeVersion, allSteps, type Rule } from "../domain/rule.js";
 import { registerAutomationTools } from "./tools.js";
 import { lookOf, status, subject, type Run } from "../domain/run.js";
@@ -78,10 +79,10 @@ export const createAutomationFeature: FeatureFactory = context => {
             automationList:reading(z.strictObject({}),guarded(() => {
                 const all = runs.list();
                 return {rules:rules.list().map(r => {
-                    const own = all.filter(x => x.rule === r.id), d = rules.definitionOf(r);
+                    const own = all.filter(x => x.rule === r.id), latest = own.at(-1), d = rules.definitionOf(r);
                     return {id:r.id,name:r.name,project:r.project,enabled:r.enabled,revision:r.revision,active:r.active,changed:!!r.draft,origin:r.origin,
                         trouble:r.stopped ?? automations.trouble(r.id),needsProject:!r.project && !!d && rules.needsProject(d),trigger:d?.trigger.type,/** Its condition looks at an issue or at the inputs of an app, so only those can start it. */ needsIssue:/\{\{(?:issue|app)\./.test(JSON.stringify(d?.when ?? [])),event:d?.trigger.settings.event,next:automations.nextDue(r),
-                        open:own.filter(x => !x.ended).length,failed:own.filter(x => status(x).status === "failed").length,last:own.at(-1)?.createdAt};
+                        open:own.filter(x => !x.ended).length,failed:own.filter(x => status(x).status === "failed").length,last:latest && {id:latest.id,at:latest.createdAt,...status(latest)}};
                 })};
             })),
             automationCatalog:reading(z.strictObject({}),guarded(() => automations.describe())),
@@ -106,6 +107,9 @@ export const createAutomationFeature: FeatureFactory = context => {
                     rules.allowed(id);
                     const {environment,profile} = context.services.environments?.standard(id) ?? {environment:"docker",profile:"default"};
                     if (!context.services.delegation || environment !== "docker" && environment !== "local") throw new ServerError("unsupported","이 프로젝트의 실행 환경에서는 AI가 자동화를 만들 수 없습니다. 직접 만들어 주세요.");
+                    // A start waits for Docker for some time. That it is not there is known at once.
+                    const at = environment === "docker" ? await context.services.environments?.ready({project:id,environment,profile}) : undefined;
+                    if (at && !at.ready && at.code) throw new ServerError(at.code,refusal(at.code)?.text ?? "작업 폴더의 Docker 컨테이너를 사용할 수 없습니다.");
                     return context.services.delegation.start({requestId,project:id,environment,runtime,...(environment === "docker" ? {profile} : {}),prompt:setUp(text),said:true,title:"자동화 만들기"});
                 })),
             automationSetupState:reading(z.strictObject({project:z.uuid(),session:z.uuid()}),guarded(async ({project:id,session}) => {
@@ -129,6 +133,7 @@ export const createAutomationFeature: FeatureFactory = context => {
             automationRun:reading(z.strictObject(run),guarded(input => full(automations.run(input.run)))),
             automationPause:action(z.strictObject(run),guarded(input => full(engine.pause(input.run)))),
             automationResume:action(z.strictObject(run),guarded(input => full(engine.resume(input.run)))),
+            automationLook:action(z.strictObject(run),guarded(input => full(engine.look(input.run)))),
             automationRetry:action(z.strictObject({...run,step:z.string().max(100),group:z.int().positive()}),guarded(input => full(engine.retry(input.run,input.step,input.group)))),
             automationCancel:action(z.strictObject(run),guarded(input => full(engine.cancel(input.run)))),
             automationAnswer:action(z.strictObject({...run,wait:z.string().max(200),choice:z.string().max(200).optional(),

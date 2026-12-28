@@ -203,6 +203,17 @@ await task("E2","이슈에서 개발 시작",async t => {
         assert.deepEqual(lab.merges.map(m => [m.state,m.target,m.title]),[["opened","main","group/sub/app#4 쿠폰 기간 오류"]]);
         assert.equal(t.git(remote,"show",lab.merges[0].source + ":쿠폰.txt"),"끝나는 날까지");
     });
+    await t.step("an issue that 홈 works on is not started again from the settings, but leads to its session",async () => {
+        await pickFrom(panel.getByLabel("연결",{exact:true}),{label:"회사 Jira"});
+        await press(panel,"조회");
+        const known = item("로그인 버튼이 눌리지 않음");
+        await known.getByText("홈에서 시작한 작업이 진행 중입니다.").waitFor();
+        assert.equal(await known.getByRole("button",{name:"시작",exact:true}).count(),0);
+        await t.picture(page,"known");
+        await press(known,"세션 열기");
+        await log.getByText("이슈 SHOP-1의 개발을 맡아 주세요.").waitFor();
+        assert.equal(copies(),4);
+    });
     await t.step("no token is in the terminal, and the server ends with Ctrl+C",async () => {
         assert.ok(![token,wrong].some(secret => server.terminal.raw().includes(secret)));
         await server.stop();

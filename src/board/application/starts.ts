@@ -14,10 +14,14 @@ interface Ports {
     /** The same text gives the same ID. */
     request(text: string): string;
     now(): number;
+    /** Work on these items that was started outside the lists. An item that nothing works on is missing. */
+    elsewhere?(items: string[]): Promise<Map<string,{session?: Opened; auto?: boolean; link?: Link}>>;
+    /** Tells the user that such work is only beginning. */
+    beginning?(): Error;
 }
 const same = (a: Opened, b: Opened) => a.session === b.session && a.project === b.project;
 
-export function createStarts({store,start,made,run,work,request,now}: Ports) {
+export function createStarts({store,start,made,run,work,request,now,elsewhere,beginning}: Ports) {
     /** Notes what a run opened, as long as the run is known. */
     function followed(found: Start): {start: Start; run?: RunState} {
         const look = found.run === undefined ? undefined : run(found.run);
@@ -43,10 +47,23 @@ export function createStarts({store,start,made,run,work,request,now}: Ports) {
     });
     /** The start that the user saw stays in its row. */
     const restore = (before: Start) => store.update(all => { const at = all.findIndex(s => s.item === before.item); if (at >= 0) all[at] = before; });
+    /** Work that was started outside the lists becomes the start of its item, so there is never a second one beside it.
+     *  Only in the turn of the item. What a list started itself goes first while it lasts. Returns something while its session is not open yet. */
+    async function adopt(item: string, found?: Map<string,{session?: Opened; auto?: boolean; link?: Link}>) {
+        const other = (found ?? await elsewhere?.([item]))?.get(item);
+        if (!other) return;
+        const before = store.read().find(s => s.item === item), {session,auto,link} = other;
+        if (before && isBegun(before) && (session && followed(before).start.sessions.some(s => same(s,session)) || !(await progress(before)).over)) return;
+        if (!session) return auto ? "beginning alone" : "beginning";
+        // Its agent has ended, so nothing works on the item.
+        if ((await work([session]))[0].runs === false) return;
+        put({item,...following(before,!!before && isBegun(before),now()),rule:"",sessions:[session],...(auto ? {auto} : {}),...(link ? {link} : {}),at:now()});
+    }
     async function begun(item: string, rule: string, input: unknown, again?: string, link?: Link): Promise<Progress> {
-        const before = store.read().find(s => s.item === item);
-        const renew = before?.run !== undefined && before.run === again && (await progress(before)).over;
-        if (before?.run !== undefined && !renew) return progress(before);
+        if (await adopt(item)) throw beginning?.() ?? new Error("The work on this item is being started");
+        const before = store.read().find(s => s.item === item), isKnown = !!before && isBegun(before);
+        const renew = isKnown && (before.run ?? "") === again && (await progress(before)).over;
+        if (isKnown && !renew) return progress(before);
         const next = following(before,renew,now()), id = request(requestOf({item,...next}));
         // CCC may have ended before it noted the run. Then the work has begun, whichever automation is chosen now.
         let own = before && !renew ? made(before.rule,id) : undefined;
@@ -75,18 +92,23 @@ export function createStarts({store,start,made,run,work,request,now}: Ports) {
     return {
         /** How far the work on these items is. An item that nobody started is missing. */
         async look(items: string[]) {
+            // Without an answer the lists show what is known here. A start asks again, and is refused then.
+            const others = await Promise.resolve(elsewhere?.(items)).catch(() => undefined);
+            // A start that is under way takes care of it itself.
+            if (others) await Promise.all([...others.keys()].filter(item => !turns.has(item)).map(item => inTurn(item,() => adopt(item,others))));
             const wanted = new Set(items), looked = store.read().filter(s => wanted.has(s.item) && isBegun(s)).map(followed);
             const all = await work(looked.flatMap(l => l.start.sessions));
             let at = 0;
             return new Map(looked.map(({start,run}) => [start.item,progressOf(start,run,all.slice(at,at += start.sessions.length))] as const));
         },
-        /** Starts the work once. `again`: the run that the user saw as over. Only then is there another one. */
+        /** Starts the work once. `again`: the run that the user saw as over. Only then is there another one. "" for work that was started without a run. */
         begin:(item: string, rule: string, input: unknown, again?: string, link?: Link): Promise<Progress> => inTurn(item,() => begun(item,rule,input,again,link)),
         /** An automation begins by itself, also after work of the user on the item is over, but never beside it. `there`: the event is not new, so what the user has started counts even if it is over.
          *  An event that came to nothing here, or that has begun its work, does not come back as news. Another event of the same automation is one.
          *  `since`: the event was not there at that time, or the user agreed to it then. Unknown: it may be new, so it counts as new.
          *  Several automations for one issue are left alone, and the first counts. Resolves to whether the lists show something new. */
         automatic:(item: string, rule: string, start: () => string | undefined, {id,there = false,since}: {id: string; there?: boolean; since?: number}, link?: Link): Promise<boolean> => inTurn(item,async () => {
+            if (await adopt(item) === "beginning") return false;
             const last = store.read().find(s => s.item === item);
             // CCC may have ended before it noted the run.
             const run = last && !isBegun(last) ? made(last.rule,request(requestOf(last))) : undefined, before = run === undefined ? last : {...last!,run};
@@ -129,6 +151,11 @@ export function createStarts({store,start,made,run,work,request,now}: Ports) {
             put(entry);
             return progress(entry);
         }),
+        /** The items that something started here works on. Leaves out what was started elsewhere and is not noted yet. */
+        async working(items: string[]) {
+            const own = store.read().filter(s => items.includes(s.item) && isBegun(s)), all = await Promise.all(own.map(progress));
+            return new Map(own.flatMap((s,i) => all[i].over ? [] : [[s.item,all[i].session ? {session:all[i].session} : {}] as const]));
+        },
         /** What a session was opened for, the newest start first. */
         of:(session: Opened) => store.read().reverse().find(s => s.sessions.some(o => same(o,session))),
         /** For the event of a run, so that its sessions are noted also while nobody looks. */

@@ -189,6 +189,16 @@ local("opens the terminals again after a restart, once, in their folder and with
     expect(report).not.toHaveBeenCalled();
 });
 
+local("leaves the input of a session that a feature started to the first window that shows it", async () => {
+    const {sessions} = server(), window = randomUUID();
+    const {id} = await openedByServer(sessions,client).start(shell({client:randomUUID(),origin:"automation"}));
+    expect(await owner.call("claim",{project,id,client:window,open:[window]})).toEqual({lease:2});
+    // One that a window started stays with it.
+    const own = await sessions.start(shell({client:window}));
+    const other = randomUUID();
+    await expect(owner.call("claim",{project,id:own.id,client:other,open:[other]})).rejects.toMatchObject({code:"not-owner"});
+});
+
 local("leaves a terminal to the next server if this one ends while it opens it", async () => {
     const first = server();
     await first.restore();

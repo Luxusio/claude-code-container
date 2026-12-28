@@ -1,4 +1,5 @@
 import "./switch.css";
+import type { Notice } from "../app/answers";
 import type { App } from "../app/contract";
 import { hasAutomation } from "../app/offered";
 import { createReading } from "../app/reading";
@@ -7,10 +8,15 @@ import { h } from "../ui/element";
 import { menu, type MenuItem } from "../ui/molecules/menu";
 import { homes as shared, type Home } from "./homes";
 import { elsewhere } from "./order";
-import { readJobs } from "./work";
+import { readJobs, type Job } from "./work";
 
-/** `needs`: the notices that wait for the user. */
+/** `needs`: what waits for the user, by notice or by session. A session that asks in its own conversation has no notice. */
 interface Count { needs: string[]; doing: number }
+
+export function needsOf(notices: Pick<Notice,"id" | "session">[], jobs: Pick<Job,"id" | "asks" | "session">[]) {
+    const told = new Set(notices.map(n => n.session));
+    return [...notices.map(n => n.id),...jobs.flatMap(j => j.asks && !told.has(j.session?.session) ? [j.id] : [])];
+}
 
 /** The name of the home in the header. It leads to the others and says what waits there. */
 export function mountSwitch(app: App) {
@@ -27,13 +33,13 @@ export function mountSwitch(app: App) {
     const own = (h: Home) => h.builtin ? undefined : h.doc;
     /** Only with several homes there is something to compare. */
     const reader = reading.reader({of:() => homes.all().length > 1 ? homes.all().map(h => [h.id,h.doc.home]) : undefined,place:problem,waiting:"",every:30000,
-        events:["inbox.changed","task.changed","session.*","automation.run"],
+        events:["inbox.changed","task.changed","session.*","agent.*","automation.run"],
         async read(_all,signal) {
             const [{jobs},{notices}] = await Promise.all([readJobs(app,signal),app.request("inboxList",{},signal)]);
             const docs = homes.all().map(h => h.doc);
             return homes.all().map(home => {
                 const not = elsewhere(own(home),docs), here = (project?: string) => project === undefined || !not.includes(project);
-                return [home.id,{needs:notices.filter(n => n.attention && here(n.project)).map(n => n.id),doing:jobs.filter(j => here(j.project)).length}] as const;
+                return [home.id,{needs:needsOf(notices.filter(n => n.attention && here(n.project)),jobs.filter(j => here(j.project))),doing:jobs.filter(j => here(j.project)).length}] as const;
             });
         },
         draw(found) { counts = new Map(found); draw(); }});

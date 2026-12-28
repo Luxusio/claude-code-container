@@ -1,6 +1,10 @@
 import type { Intent } from "../app/change";
 import { RequestError, type App } from "../app/contract";
+import { explain, register } from "../app/errors";
 import { button, h, notice, select, working } from "../ui";
+
+const elsewhere = " Docker 없이 쓰려면 실행 환경에서 ‘이 컴퓨터’를 고르세요.";
+register("automationSetup",{"engine-unavailable":"Docker가 꺼져 있거나 응답하지 않습니다. Docker를 실행한 뒤 다시 시도하세요." + elsewhere,"engine-missing":"Docker가 설치되어 있지 않습니다. Docker를 설치하고 실행한 뒤 다시 시도하세요." + elsewhere});
 
 export interface Asked { text: string; /** Unknown if the sentence names none and there are several. */ project?: string; /** Offered first when the user has to say which one. */ likely?: string; runtime: "claude" | "codex" }
 interface State { state?: "running" | "completed" | "failed" | "cancelled" | "unknown"; waiting?: boolean; answer?: string; reason?: string; rule?: string }
@@ -68,8 +72,10 @@ export function setupView({text,project,likely,runtime}: Asked, {app,starting,pr
             const declined = error instanceof RequestError && error.code === "trust-needed";
             // Asked for again, the server answers with the session that it may have started already.
             if (starting.open()) return body.replaceChildren(notice({kind:"unsure",text:"AI를 시작했는지 확인하지 못했습니다. 다시 확인하면 이미 시작한 세션을 이어서 보여 줍니다."},{next:{label:"다시 확인",run:start}}),offers());
-            if (!declined) app.failed(error);
-            body.replaceChildren(notice({kind:"state",text:declined ? "이 프로젝트에서 자동화를 허용하지 않아 AI를 시작하지 않았습니다." : "AI 세션을 시작하지 못했습니다."}),offers());
+            const shown = declined ? undefined : explain(error), next = shown?.next;
+            // The reason and the way on stand where the user looks.
+            body.replaceChildren(notice(shown ?? {kind:"state",text:declined ? "이 프로젝트에서 자동화를 허용하지 않아 AI를 시작하지 않았습니다." : "AI 세션을 시작하지 못했습니다."},
+                {again:start,next:next && {label:next.label,run:() => app.open(next.panel,next.scope)}}),offers());
         }
     }
     const stop = app.onEvents(["delegate.changed","session.ended","automation.rules","inbox.changed"],() => { void look(); });

@@ -32,6 +32,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, scope) 
             async load() {
                 const {mountNotices} = await import("../inbox/panel");
                 return {mount:(root,app) => mountNotices(root,app,{
+                    sessions:true,
                     count(number) {
                         count.textContent = number ? String(number) : "";
                         part("notices").element.toggleAttribute("data-none",!number);

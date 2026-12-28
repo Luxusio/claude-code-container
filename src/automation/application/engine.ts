@@ -2,7 +2,7 @@ import { blockedReasons } from "../../account/domain/index.js";
 import { approval, callable, control, isControl } from "../domain/control.js";
 import { AutomationError, canonical, isObject, type Json, type JsonObject } from "../domain/json.js";
 import { allSteps, scope, type StepDefinition } from "../domain/rule.js";
-import { admissible, asks, causes, failureOf, isAfter, isUntouched, next, reasons, stepOf, type Activity, type NewFact, type Run, type RunEvent, type Wait } from "../domain/run.js";
+import { admissible, asks, causes, failureOf, isAfter, isUntouched, next, reasons, stepOf, subject, type Activity, type NewFact, type Run, type RunEvent, type Wait } from "../domain/run.js";
 import { holds, resolve } from "../domain/template.js";
 import type { Operation, EnginePorts, StepCall, StepOutcome } from "../ports/engine.js";
 import { accepted, completed } from "./input.js";
@@ -76,6 +76,12 @@ export function createEngine(ports: EnginePorts) {
     };
     const noticeKey = (run: string, wait: string) => "automation:" + run + ":" + wait;
 
+    /** What came out, in the words of the agent that worked last. A repeated run takes the place of the one before, so results nobody reads do not pile up. */
+    function doneNotice(run: Run) {
+        const about = subject(run.event), answers = run.definition.steps.map(s => (run.activities[s.id]?.output as {answer?: unknown} | undefined)?.answer);
+        const answer = answers.filter((a): a is string => typeof a === "string" && !!a.trim()).at(-1);
+        return {key:about ? noticeKey(run.id,"done") : "automation:done:" + run.rule,id:run.id + "|done",kind:"completed" as const,title:[run.name,about?.key].filter(Boolean).join(" "),text:answer?.trim().slice(0,1000) ?? "자동화를 마쳤습니다."};
+    }
     /** Puts a question or a failure into the Inbox and remembers that it is there. */
     function announce(run: Run, a: Activity) {
         const {wait} = a, notice = a.state === "failed" ? {key:noticeKey(run.id,"failed"),id:run.id + "|failed",kind:"failed" as const,title:run.name,text:failureText(run)}
@@ -363,7 +369,7 @@ export function createEngine(ports: EnginePorts) {
             case "admit": return false; // decided for all runs of the rule together
             case "end":
                 // Before the end is stored: after it nobody would look at this run again.
-                if (run.definition.notify) ports.raise(run,{key:noticeKey(id,"done"),id:id + "|done",kind:"completed",title:run.name,text:"자동화를 마쳤습니다."});
+                if (run.definition.notify) ports.raise(run,doneNotice(run));
                 change(id,r => r.ended ? undefined : [{type:"ended",outcome:"done"}]);
                 return true;
             case "wake": change(id,r => r.activities[move.path].state === "waiting" ? [{type:"woken",path:move.path}] : undefined); return true;
@@ -529,6 +535,13 @@ export function createEngine(ports: EnginePorts) {
         /** Shows the open question of a run again. */
         remind(id: string) { const run = runs.read(id); if (run && !run.ended) for (const a of Object.values(run.activities)) if (a.state === "waiting") announce(run,a); },
         pause(id: string) { found(id); const run = change(id,r => { if (r.ended) throw closed(); return r.paused ? undefined : [{type:"paused"}]; }); void takeBack(id); admit(run.rule); return run; },
+        /** The user does not want to wait for the next look, for example because Docker runs now. */
+        look(id: string) {
+            found(id);
+            const run = change(id,r => { if (r.ended || r.paused) throw closed(); return Object.values(r.activities).filter(a => a.state === "waiting" && (a.wait?.reason === "limit" || a.wait?.reason === "event")).map(a => ({type:"woken" as const,path:a.path})); });
+            proceed(run);
+            return run;
+        },
         resume(id: string) { found(id); const run = change(id,r => { if (r.ended) throw closed(); return r.paused ? [{type:"resumed"},
                 // Its event may have passed, and what was taken back has to be asked for again.
                 ...Object.values(r.activities).filter(a => a.state === "waiting" && !asks(a.wait)).map(a => ({type:"woken" as const,path:a.path}))] : undefined; }); proceed(run); return run; },

@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { turnLog } from "../../failure/adapters/log-file.js";
-import { noted } from "../../failure/adapters/incidents.js";
+import { noted, reporter } from "../../failure/adapters/incidents.js";
 import { agentsCommit, namesFromPrompt, restoresSessions } from "../../home/presentation/settings.js";
 import { extendedCommand } from "../../plugin/composition/session-command.js";
 import { drives } from "../../project/adapters/drives.js";
@@ -40,7 +40,6 @@ import { delegation } from "./delegation.js";
 import { offered, withAutomation } from "./features.js";
 import { nativeOperations } from "./operations.js";
 import { outsideRequests } from "./outside-requests.js";
-import { TerminalError } from "../../terminal/domain/session.js";
 import { sessionClosing } from "./closing.js";
 import { lossesWhileRunning, restoreSessions } from "./restoring.js";
 import { pastTalks } from "./past-talks.js";
@@ -67,8 +66,7 @@ async function become(entry: string, folder?: string) {
     // Before anything else touches a folder, because one on a drive that is gone would keep the page from opening.
     await projects.look();
     let closing = false;
-    // Work that the end of the server cuts off is no fault, and the next server does it again.
-    const report = (error: unknown) => { if (!(closing && error instanceof TerminalError && error.code === "closing")) noted("Background work",error); };
+    const report = reporter(() => closing);
     removeOldBackups(Date.now(),report);
     removeUnsent(Date.now(),report);
     turnLog(loginLog());

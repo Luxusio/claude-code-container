@@ -76,6 +76,13 @@ export function noted(work: string, error: unknown, ports: IncidentPorts = nativ
     ports.log(ports.now().toISOString() + " " + work + ": " + described(error));
 }
 
+/** Writes down failures of background work. `closing`: the program ends, so whatever is refused for that reason is no failure and
+ *  would only fill the terminal of the user with places in the code. */
+export const reporter = (closing: () => boolean, ports: IncidentPorts = native) => (error: unknown) => {
+    if (closing() && (error as {code?: unknown} | undefined)?.code === "closing") return;
+    noted("Background work",error,ports);
+};
+
 /** The answer to a request that failed. The only place that writes failures of requests to the output of the server:
  *  one line for `outside` and `unsure`, everything that helps to find it for a defect. No parameters, no message, no foreign paths. */
 export function failed(error: unknown, {action,changes = false,fields = []}: Attempt, ports: IncidentPorts = native): {status: number; body: FailureAnswer} {
