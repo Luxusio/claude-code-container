@@ -165,6 +165,14 @@ describe("iOS lifecycle identity and cleanup admission",()=>{
         expect(result).toEqual({kind:"text",message:"raw staged recording refusal; simulator and device metadata were deleted, but the staged recording requires explicit recovery"});
         expect(f.state()).toBeNull();expect(f.trace.find(row=>row[0]==="discard")).toEqual(["discard","/allocated/stage",{label:"recording-local-path",stageParent:"/allocated/recording/unit",stagePrefix:".recording-stage-"}]);
     });
+    it("turns a booted simulator off before a forced delete drops its record, and keeps the record when that fails",async()=>{
+        const f=fixture("delete-booted","delete");
+        expect(await createIosSimulatorLifecycle(f.ports).delete({deviceId:"unit",force:true})).toMatchObject({kind:"json",payload:{simulatorDeleted:false}});
+        expect(f.commands).toEqual([["shutdown","host-udid"]]);expect(f.state()).toBeNull();
+        const failed=fixture("delete-shutdown-fail","delete");
+        expect(await createIosSimulatorLifecycle(failed.ports).delete({deviceId:"unit",force:true})).toMatchObject({kind:"command-failure"});
+        expect(failed.state()).toMatchObject({status:"booted"});
+    });
     it("preserves metadata for stage recovery when deleting only the definition",async()=>{
         const f=fixture("stage-refusal","delete");const result=await createIosSimulatorLifecycle(f.ports).delete({deviceId:"unit",force:true});
         expect(result).toEqual({kind:"text",message:"raw staged recording refusal; device metadata was preserved for explicit recovery"});

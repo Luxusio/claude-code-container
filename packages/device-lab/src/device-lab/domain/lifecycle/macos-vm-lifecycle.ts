@@ -1,5 +1,7 @@
 import { deviceNameSlug } from "../../../../providers/domain/device-name.mjs";
 import {addressWasFound, withoutFoundAddress} from "../../../../providers/domain/lifecycle/machine-state.mjs";
+import {restoreRecoveryProviderInstances, snapshotProviderInstances, withoutProviderInstance, type MacosSideInstances} from "../../../../providers/domain/lifecycle/macos-side-instances.mjs";
+import {instanceOwned} from "../../../../providers/domain/owned-instance.mjs";
 export const BROKER_MACOS_TART_CLONE_TIMEOUT_MS = 600000;
 export const BROKER_MACOS_TART_CREATE_TIMEOUT_MS = 630000;
 
@@ -142,9 +144,16 @@ export type BrokerMacosBoot =
     {ok: false; reason: "missing-target" | "timed-out" | "machine-ended"; instance: string | null; last?: BrokerMacosIpObservation; attempts?: BrokerMacosIpObservation[]};
 export interface BrokerMacosLifecycleMarker {runtimeId: string; operation: "start"; claimedAt: string;}
 export type BrokerMacosPublicationChange = {kind: "start" | "stop" | "delete"; boot: BrokerMacosBoot | null; helper?: Record<string, unknown>} |
-    {kind: "reserve-start"; lifecycle: BrokerMacosLifecycleMarker; boot: null};
+    {kind: "reserve-start"; lifecycle: BrokerMacosLifecycleMarker; boot: null} | {kind: "forget-instance"; instance: string; boot: null};
+/** The snapshots and restore candidates of a machine. Each is a whole VM that only this record knows. */
+export function brokerMacosSideInstances(ownerId: string, device: unknown): string[] {
+    const record = device as MacosSideInstances & {providerInstance?: unknown};
+    return [...snapshotProviderInstances(record), ...restoreRecoveryProviderInstances(record)].map(item => item.instance)
+        .filter(instance => instanceOwned(ownerId, instance) && instance !== record.providerInstance);
+}
 export function brokerMacosReplacement(candidate: Record<string, unknown>, change: BrokerMacosPublicationChange): Record<string, unknown> | null {
     if (change.kind === "delete") return null;
+    if (change.kind === "forget-instance") return { ...candidate, ...withoutProviderInstance(candidate as MacosSideInstances, change.instance) };
     if (change.kind === "reserve-start") return { ...candidate, status: "starting", bootReady: false, lastBootCheck: null, lifecycle: { ...change.lifecycle },
         ...(candidate.ssh ? { ssh: withoutFoundAddress(candidate).ssh } : {}) };
     const { lifecycle: _lifecycle, ...settled } = candidate;

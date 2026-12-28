@@ -11,7 +11,7 @@ import { tartListArguments, tartMachineState } from "@ccc/device-lab/providers/d
 import { iosExecInputError } from "@ccc/device-lab/providers/domain/ios-observation-access.mjs";
 import {planBrokerMacosCreateCommand as semanticMacosCreate, planBrokerMacosExistingCommand as semanticMacosExisting} from "./device-lab/application/lifecycle/macos-vm-lifecycle.js";
 import type {BrokerAndroidPreparationPorts} from "./device-lab/ports/lifecycle/android-emulator-lifecycle.js";
-import {NativeProviderLifecycleEffect, renderBrokerAndroidLifecycle, renderBrokerIosMacosLifecycle, renderBrokerSandboxLifecycle, renderBrokerProviderRollback} from "./device-lab/broker/broker-outcomes-codec.js";
+import {NativeProviderLifecycleEffect, renderBrokerAndroidLifecycle, renderBrokerIosMacosLifecycle, renderBrokerSandboxLifecycle, renderBrokerLifecycleObservation, renderBrokerProviderRollback} from "./device-lab/broker/broker-outcomes-codec.js";
 import {renderBrokerOwnerResolution, renderBrokerDeviceStatus, renderBrokerRecording, renderBrokerAppium, NativeBrokerExecutionReceipt, NativeRecordingSignalReceipt, NativeAppiumResponseReceipt, NativeAppiumTerminationReceipt, NativeAppiumVerificationReceipt, NativeAppiumRuntimeReceipt, NativeAppiumInstrumentationReceipt, type NativeStatusConnection} from "./device-lab/broker/broker-outcomes-codec.js";
 import { recordingRuntimeMatches, recordingTargetMatches, recordingSerial, type BrokerRecordingRefusal, type BrokerRecordingRequest, type BrokerRecordingTarget } from "./device-lab/domain/broker-recording.js";
 import type {BrokerRecordingArtifactContext, BrokerRecordingProcess} from "./device-lab/ports/broker-recording.js";
@@ -292,6 +292,8 @@ const DEVICE_BROKER_WINDOWS_SANDBOX_MINIMIZE_WATCHDOG_MS = 180000;
 const DEVICE_BROKER_WINDOWS_SANDBOX_MINIMIZE_CONFIRM_TIMEOUT_MS = 30000;
 const DEVICE_BROKER_MACOS_PROVIDER_PATHS = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"];
 const DEVICE_BROKER_DETACHED_READY_MS = 150;
+/** How long Tart has to refuse a start, such as one more than the two Macs that macOS lets run. */
+const DEVICE_BROKER_MACOS_REFUSAL_MS = 2000;
 const DEVICE_BROKER_RECORDING_LIMIT_BYTES = 2 * 1024 * 1024 * 1024;
 const DEVICE_BROKER_RECORDING_STOP_TIMEOUT_MS = 3000;
 const DEVICE_BROKER_PHYSICAL_LEASE_TTL_MS = 60 * 60 * 1000;
@@ -792,6 +794,8 @@ type ProviderCommandRunnerOptions = {
     wrapperTimeoutMs?: number;
     cleanupGraceMs?: number;
     remainingMs?: () => number;
+    /** A detached command writes here what it has to say. */
+    detachedLog?: string;
 };
 type ProviderCommandRunner = (command: ProviderCommand, options: ProviderCommandRunnerOptions) => ProviderCommandResult;
 type BrokerDeviceToolRunner = (ownerId: string, parsed: DeviceToolParamSuccess, match: DeviceToolMatch, normalized: NormalizedBrokerOptions) => BrokerRpcResult | Promise<BrokerRpcResult>;
@@ -8904,17 +8908,20 @@ export function defaultProviderCommandRunner(command: ProviderCommand, options: 
         try {
             const invocation = detachedProviderCommandSpawn(command);
             let child: ReturnType<typeof spawn>;
+            const log = options.detachedLog ? openSync(options.detachedLog, "w", 0o600) : null;
             try {
                 child = spawn(invocation.executable || command.executable, invocation.args, hiddenChildProcessOptions({
                     detached: true,
                     windowsVerbatimArguments: invocation.windowsVerbatimArguments,
-                    stdio: "ignore" as const,
+                    stdio: log === null ? "ignore" as const : ["ignore" as const, log, log],
                     ...(commandEnv ? { env: { ...process.env, ...commandEnv } } : {}),
                     ...(command.cwd ? { cwd: command.cwd } : {}),
                 }));
             } catch (error) {
                 removeWindowsLauncher(invocation.cleanupPath);
                 throw error;
+            } finally {
+                if (log !== null) closeSync(log);
             }
             scheduleWindowsLauncherCleanup(invocation.cleanupPath, child);
             child.once("error", () => undefined);
@@ -10159,6 +10166,16 @@ async function provisionBrokerMacosGuestHelper(ownerId: string, expected: unknow
         ...(selectedExecution ? {execution: selectedExecution} : {})};
 }
 
+/** Named by a hash, because the name of a VM can hold anything. */
+function macosStartLogPath(command: ProviderCommand): string {
+    return join(brokerPrivateRoot(), "macos-start", `${createHash("sha256").update(command.args?.at(-1) ?? "").digest("hex").slice(0, 32)}.log`);
+}
+function endedMacosStart(command: ProviderCommand, started: ProviderCommandResult): ProviderCommandResult {
+    let said = "";
+    try { said = readFileSync(macosStartLogPath(command), "utf8").trim().slice(-2000); } catch { /* It said nothing. */ }
+    return { ...started, status: null, error: `${command.provider} ended and the machine is not running`, ...(said ? { stderr: said } : {}) };
+}
+
 function brokerMacosLifecyclePorts(normalized: NormalizedBrokerOptions): BrokerMacosVmLifecyclePorts<NativeProviderLifecycleEffect> {
     const remaining = normalized.macosCreateRemainingMs || normalized.macosStartRemainingMs;
     const claimRepository = remaining ? createBrokerOwnerRepository({...ownerRepositoryPorts,
@@ -10176,13 +10193,18 @@ function brokerMacosLifecyclePorts(normalized: NormalizedBrokerOptions): BrokerM
         },
         execute: async (effect, options) => {
             let receipt: ProviderCommandResult;
-            try {receipt = await runBudgetedProviderCommand(normalized, effect.command, options);}
+            const starts = effect.command.mode === "detached";
+            if (starts) mkdirSync(dirname(macosStartLogPath(effect.command)), { recursive: true, mode: 0o700 });
+            try {receipt = await runBudgetedProviderCommand(normalized, effect.command, starts ? {...options, detachedLog: macosStartLogPath(effect.command)} : options);}
             catch (error) {
                 // Sizing a clone, or its compensation, may exhaust admission time.
                 // Preserve the original claim failure and this refused cleanup.
                 if (!normalized.macosCreateRemainingMs || !["set", "delete"].includes(effect.command.args?.[0] ?? "") || !(error instanceof CleanupOperationDeadlineError)) throw error;
                 receipt = {mode: effect.command.mode, provider: effect.command.provider, status: null, error: "macos-tart-create-budget-exhausted", timedOut: true};
             }
+            if (starts && normalized.usesDefaultCommandRunner && commandSucceeded(receipt)
+                && await waitForProcessExit(receipt.pid, Math.min(DEVICE_BROKER_MACOS_REFUSAL_MS, options.remainingMs?.() ?? Infinity))) receipt = endedMacosStart(effect.command, receipt);
+            if (effect.command.args?.[0] === "delete" && commandSucceeded(receipt)) rmSync(macosStartLogPath(effect.command), { force: true });
             if (normalized.cleanupObservation) normalized.cleanupObservation.execution = receipt;
             return observed(receipt);
         },
@@ -10208,6 +10230,7 @@ function brokerMacosLifecyclePorts(normalized: NormalizedBrokerOptions): BrokerM
             const listed = await runBudgetedProviderCommand(normalized, { mode: "exec", provider: "tart", executable: effect.command.executable, args: tartListArguments() }, options);
             return tartMachineState(nativeLifecycleObservation(listed).ok ? listed.stdout ?? null : null, instance);
         },
+        endedStart: (effect, started) => ({ ...started, ...nativeLifecycleObservation(endedMacosStart(effect.command, renderBrokerLifecycleObservation(started))) }),
         provisionGuestHelper: (ownerId, expected, device, options) => provisionBrokerMacosGuestHelper(ownerId, expected, device, options, normalized),
         timestamp: () => new Date().toISOString(), runtimeId: randomUUID, now: normalized.hyperVMonotonicNow, sleep,
         claimDefinition: (owner, parsed, device) => claimRepository.claim(owner, parsed.stateKey, device, createOwnerDeviceUniqueFields(parsed), remaining ? () => {assertCleanupDeadline(normalized); return undefined;} : undefined),
