@@ -7,7 +7,7 @@ import { outsideUsers, runningContainers } from "../repository/adapters/users.js
 import { createRepositoryFeature } from "../repository/presentation/feature.js";
 import { systemFolders } from "./helpers/programs.js";
 import { client } from "./helpers/repository-client.js";
-import { at, git, id, refusal, repository, served, useRepositoryHome } from "./helpers/repository-home.js";
+import { address, at, git, id, refusal, repository, served, useRepositoryHome } from "./helpers/repository-home.js";
 
 // What CCC notes about repositories and copies, once the disk or another program says something else.
 
@@ -135,4 +135,32 @@ it.each([null,{items:[]}])("names the plugin whose search answers with %j", asyn
     const feature = createRepositoryFeature({projects:{},sessions:{},events:{},operations:{},services:{contributions:{list:() => [provider]}}} as never);
     const search = Object.entries(feature.actions!).find(([name]) => /search/i.test(name))![1];
     await expect(search.run({provider:"p",query:""} as never)).rejects.toMatchObject({code:"provider-failed",message:expect.stringContaining("plug")});
+});
+
+it("follows a repository to its new address, and only if the same one is there", async () => {
+    const {url,bare} = served("one"), {projects,repositories} = client();
+    git(at(),"init","--quiet",at("second"));
+    git(at("second"),"commit","--quiet","--allow-empty","-m","another first one");
+    const other = {url:address(at("second"))};
+    mkdirSync(at("p"));
+    const project = projects.open(at("p")).project.id, {repository:own,checkout} = await repositories.add({requestId:id(),project,url});
+    const folder = projects.resolve(project,checkout).cwd, branches = git(folder,"for-each-ref"), to = at("moved.git"), moved = address(to);
+    const now = async () => (await repositories.overview(project)).repositories.find(r => r.id === own)!.url;
+    const fork = (branch: string) => repositories.prepare({requestId:id(),project,repositories:[{repository:own,mode:"fork",branch}]});
+    renameSync(bare,to);
+    expect((await refusal(fork("a"))).code).toBe("remote-unreachable");
+    expect((await refusal(repositories.readdress(project,own,url))).code).toBe("remote-unreachable");
+    expect((await refusal(repositories.readdress(project,own,other.url))).code).toBe("address-other");
+    expect([await now(),git(folder,"for-each-ref"),git(folder,"remote","get-url","origin")]).toEqual([url,branches,url]);
+    await repositories.readdress(project,own,moved);
+    await repositories.readdress(project,own,moved);
+    expect([await now(),git(folder,"remote","get-url","origin")]).toEqual([moved,moved]);
+    expect((await fork("a")).checkouts[0].branch).toBe("a");
+    // The new address leads to the same original, and the former one is not cloned over it.
+    expect((await repositories.add({requestId:id(),project,url:moved})).repository).toBe(own);
+    expect((await refusal(repositories.add({requestId:id(),project,url}))).code).toBe("address-changed");
+    await repositories.add({requestId:id(),project,url:other.url});
+    expect((await refusal(repositories.readdress(project,own,other.url))).code).toBe("address-taken");
+    const mine = projects.open(repository("mine")).project.id, [{id:kept}] = repositories.list(mine);
+    expect((await refusal(repositories.readdress(mine,kept,moved))).code).toBe("not-ours");
 });

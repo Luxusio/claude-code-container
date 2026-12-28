@@ -240,6 +240,25 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
         }});
     }
 
+    // The new address of a repository that CCC cloned
+    let moved: Repository | undefined;
+    const target = typing("새 주소","https://host/group/name.git","같은 저장소인지 확인한 뒤 바꿉니다. 작업 폴더와 브랜치는 그대로 둡니다. 이 저장소를 쓰는 다른 프로젝트에도 적용됩니다.");
+    const addressTitle = h("h3");
+    const addressForm: Form = {inputs:[target.control],fields:[target.field],first:target.control,root:formRoot(addressTitle,entry("바꾸기",() => {
+        const repository = moved, {project} = scope, asks = asker(), url = needed(target.field,target.control,"저장소 주소를 입력하세요.");
+        if (!repository || !url) return undefined;
+        return change(repository.name + " 저장소 주소 바꾸기","새 주소의 저장소를 확인하는 중입니다.",async send => {
+            await send("repositoryAddress",{project,repository:repository.id,url});
+            if (asks()) close();
+            return "저장소 주소를 바꿨습니다.";
+        },{at:() => asks() ? target.field : undefined});
+    },[target.field.root]))};
+    function openAddress(repository: Repository) {
+        moved = repository;
+        addressTitle.textContent = repository.name + " 저장소 주소 바꾸기";
+        open(addressForm);
+    }
+
     // The new place of a folder that was moved
     let moving: Folder | undefined;
     const place = typing("새 위치",examplePath("project")), movePath = h("div",{class:"folder-path"});
@@ -462,7 +481,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
         const rows = (some: Folder[]) => some.map(f => folderRow(f,alone));
         const origin = ({kind,url}: Repository) => kind === "managed" ? "CCC 관리" + (url ? " · " + url : "") : "내 저장소";
         const parts = repositories.map(r => section(r.name,rows(folders.filter(f => f.repository === r.id)),{hint:origin(r),
-            actions:[inRow(r.id)("작업 사본 만들기",() => openFork(r))]}));
+            actions:[r.kind === "managed" && inRow(r.id)("주소 바꾸기",() => openAddress(r),"quiet"),inRow(r.id)("작업 사본 만들기",() => openFork(r))].filter(b => b !== false)}));
         const inside = folders.filter(f => !f.repository && f.inside), plain = folders.filter(f => !f.repository && !f.inside);
         if (inside.length) parts.push(section("저장소의 하위 폴더",rows(inside)));
         if (plain.length) parts.push(section("Git 없는 폴더",rows(plain)));
@@ -493,7 +512,8 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
             const changed = next.project !== scope.project;
             scope = next;
             if (!changed) return;
-            forking = moving = undefined;
+            forking = moved = undefined;
+            moving = undefined;
             close();
             results.replaceChildren();
             show();

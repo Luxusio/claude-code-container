@@ -30,7 +30,7 @@ export const environmentFeature = (launcher?: WorkerLauncher): FeatureFactory =>
     const environments = createEnvironments({
         settings:settingsStore(),operations:store,
         projects:() => projects.list(true).map(p => p.id),
-        roots:() => projects.list(true).flatMap(p => p.checkouts.filter(c => c.state === "ready").map(c => c.path)),
+        roots:archived => projects.list(archived).flatMap(p => p.checkouts.filter(c => c.state === "ready").map(c => c.path)),
         inside,
         whereIs:(folder,place) => projects.whereIs(folder,[place]),
         connected:(project,checkout) => projects.list(true).some(p => p.id === project && p.checkouts.some(c => c.id === checkout)),
