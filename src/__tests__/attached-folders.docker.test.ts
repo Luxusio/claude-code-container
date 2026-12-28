@@ -1,6 +1,6 @@
 // Runs the real helper with a real Docker engine. Without one, or without an image that has Perl, there is nothing to check.
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { attachFolders, changeAttached, FolderInUseError, hasFolders } from "../container/adapters/attached-folders.js";
@@ -70,7 +70,7 @@ describe.runIf(image)("folders of a running container",{timeout:120_000},() => {
         ["has a file of it open","exec 7>>/project/photos/file; exec sleep 300"],
         ["has made it its root","mkdir -p /project/photos/bin; exec perl -e 'chroot q(/project/photos); sleep 300'"],
         ["runs a program from it","cp /usr/bin/sleep /project/photos/s && exec /project/photos/s 300"],
-    ])("says that a folder is still in use when a program %s, until that ends",(_title,command) => {
+    ])("keeps a folder as leaving when a program %s, until the container has stopped",(_title,command) => {
         attachFolders(id,[at(photos,"/project/photos"),at(music,"/project/music")]);
         docker("exec","-d",id,"sh","-c",command);
         spawnSync("sleep",["1"]);
@@ -80,9 +80,25 @@ describe.runIf(image)("folders of a running container",{timeout:120_000},() => {
         expect(inside("ls /project/music/file").status).toBe(0);
         // Another one is not concerned, and the container still runs.
         changeAttached(id,() => [],"/project/music");
+        // It can have handed the folder to another one in a way that nobody sees.
         inside("kill -9 -1");
+        expect(() => { changeAttached(id,() => [],"/project/photos"); }).toThrow(FolderInUseError);
+        docker("restart","-t","0",id);
         changeAttached(id,() => [],"/project/photos");
         expect(saved()).not.toHaveProperty("held");
+    });
+    it("does not take the user of another folder on the same disk for one of this",() => {
+        docker("rm","-f",id);
+        id = docker("run","-d","--privileged","--entrypoint","sleep",image!,"600");
+        attachFolders(id,[at(photos,"/project/photos"),at(music,"/project/music")]);
+        docker("exec","-d",id,"sh","-c","cd /project/photos && exec sleep 300");
+        spawnSync("sleep",["1"]);
+        const others = (before: {host: string}[]) => before.filter(f => f.host !== photos) as never;
+        expect(() => { changeAttached(id,others,"/project/photos"); }).toThrow(FolderInUseError);
+        docker("exec","-d",id,"unshare","-m","sleep","300");
+        spawnSync("sleep",["1"]);
+        changeAttached(id,() => [],"/project/music");
+        expect(saved()).toMatchObject({held:[{target:"/project/photos"}]});
     });
     it("finds the copy that a program made for itself",() => {
         docker("rm","-f",id);
@@ -98,8 +114,6 @@ describe.runIf(image)("folders of a running container",{timeout:120_000},() => {
         docker("exec","-d",id,"unshare","-m","sh","-c","cd /project/photos && exec sleep 300");
         spawnSync("sleep",["1"]);
         for (let i = 0; i < 2; i++) expect(() => { changeAttached(id,() => [],"/project/photos"); }).toThrow(FolderInUseError);
-        inside("kill -9 -1");
-        changeAttached(id,() => [],"/project/photos");
     });
     it("leaves everything as it is while Docker does not answer",() => {
         attachFolders(id,[at(photos,"/project/photos")]);
@@ -144,14 +158,38 @@ describe.runIf(image)("folders of a running container",{timeout:120_000},() => {
         const remote = vi.mocked(isContainerHostRemote).mockReturnValue(true), below = join(photos,"앨범 One".normalize("NFD")), run = vi.mocked(runtimeSpawnSync), ask = run.getMockImplementation()!;
         mkdirSync(below,{recursive:true});
         // The inode of another system.
-        let path = (name: string) => name;
-        run.mockImplementation((args,options) => ask(args.map(a => a.replace(/^0 \d+ \d+ ([^]*)$/,(_,name: string) => "0 1 1 " + path(name))),options));
+        let path = (name: string) => name, marks = true;
+        const asked: string[] = [];
+        run.mockImplementation((args,options) => ask(args.map(a => a.replace(/^(0|\.\S+) \d+ \d+ ([^]*)$/,(_,how: string,name: string) => {
+            asked.push(how[0]);
+            return (marks ? how : "0") + " 1 1 " + path(name);
+        })),options));
+        const attach = (target: string) => { asked.length = 0; attachFolders(id,[at(below,target)]); return asked.join(""); };
         try {
-            attachFolders(id,[at(below,"/project/album")]);
+            expect(attach("/project/album")).toBe("0");
+            // No name that is known here: a file in the folder decides.
             path = name => name.replaceAll("One","Two");
-            expect(() => { attachFolders(id,[at(below,"/project/album"),at(music,"/project/music")]); }).not.toThrow();
-            expect(() => { attachFolders(id,[at(below,"/project/second")]); }).toThrow("another folder is in its place");
+            expect(attach("/project/second")).toBe("0.");
+            expect(readdirSync(below)).toEqual([]);
+            marks = false;
+            expect(() => { attach("/project/third"); }).toThrow("another folder is in its place");
         } finally { run.mockImplementation(ask); remote.mockReset(); }
+    });
+    it("notices that another folder is at the path now, and attaches that one",() => {
+        const project = join(home,"project"), one = [at(project,"/project/p")];
+        mkdirSync(project);
+        writeFileSync(join(project,"file"),"old");
+        attachFolders(id,one);
+        docker("exec","-d",id,"sh","-c","cd /project/p && exec sleep 300");
+        expect(hasFolders(id,["/project/p"])).toBe(true);
+        renameSync(project,project + "-old");
+        expect(hasFolders(id,["/project/p"])).toBe(false);
+        mkdirSync(project);
+        writeFileSync(join(project,"file"),"new");
+        expect(hasFolders(id,["/project/p"])).toBe(false);
+        attachFolders(id,one);
+        expect(hasFolders(id,["/project/p"])).toBe(true);
+        expect(inside("cat /project/p/file").stdout).toBe("new");
     });
     it("takes a folder back also when another one is gone from the computer",() => {
         const gone = join(home,"gone");
@@ -160,7 +198,7 @@ describe.runIf(image)("folders of a running container",{timeout:120_000},() => {
         rmSync(gone,{recursive:true});
         changeAttached(id,before => before.filter(f => f.host !== photos),"/project/photos");
         expect(inside("ls /project/photos/file").status).not.toBe(0);
-        expect(hasFolders(id,["/project/gone"])).toBe(true);
+        expect(saved()).toMatchObject({folders:[{target:"/project/gone"}]});
     });
     it("takes a withdrawn folder away also if nothing was written down about it",() => {
         attachFolders(id,[at(photos,"/project/photos")]);

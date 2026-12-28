@@ -269,8 +269,9 @@ async function launchOwnedBroker(owner, launch) {
         const endpoint = brokerEndpoints.getStore() || selectedBrokerEndpoint();
         const child = spawn(launch.command, launch.args, {
             stdio: ["ignore", descriptor, descriptor], windowsHide: true,
-            // Other servers may use it longer than this one runs, so a signal to the group of this one is not for it.
-            detached: process.platform !== "win32",
+            // Other servers may use it longer than this one runs, so a signal to the group of this one is not for it. On Windows it would
+            // end together with this one. It ends itself after its last server.
+            detached: true,
             env: { ...process.env, CCC_DEVICE_BROKER_PORT: endpoint.configured ? String(endpoint.port) : undefined,
                 CCC_DEVICE_BROKER_SESSIONS: brokerUsersDirectory(endpoint) },
         });

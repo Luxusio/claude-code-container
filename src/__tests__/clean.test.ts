@@ -42,7 +42,7 @@ vi.mock("../docker.js", async (importOriginal) => {
 const getSessionLockClaimsForContainerMock = vi.fn<(...args: unknown[]) => string[]>();
 const withContainerLifecycleLockMock = vi.fn((_: string, operation: () => unknown) => operation());
 vi.mock("../session.js", () => ({
-    getSessionLockClaimsForContainer: getSessionLockClaimsForContainerMock,
+    getActiveSessionsForContainer: getSessionLockClaimsForContainerMock,
     withContainerLifecycleLock: withContainerLifecycleLockMock,
 }));
 

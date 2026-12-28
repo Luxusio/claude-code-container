@@ -16,7 +16,7 @@ import type {
 import type { NativeRuntimeInvocation } from "../../runtime/ports/container-runtime-invocation.js";
 import type { SessionOwnershipPublicationPorts } from "../ports/session-ownership.js";
 import { createNativeSessionClaimObservationStore } from "../adapters/session-claim-observation.js";
-import { processStartToken } from "../../session-lock-liveness.js";
+import { processStartToken, startAnswerMs } from "../../session-lock-liveness.js";
 
 function createNativeSessionPublication(
     binding: SessionOwnershipBinding, receipt: SessionOwnershipReceipt, runtimeInvocation: NativeRuntimeInvocation,
@@ -86,6 +86,7 @@ export async function armNativeSessionOwnership(
             if (timer.immediate) clearImmediate(timer.immediate);
         },
         timeoutMs: 5000,
+        readyTimeoutMs: 5000 + startAnswerMs(),
     }, onFailure);
     const prefix = sessionClaimPrefix(getProjectId(binding.projectPath), binding.profile);
     return options.lifecycleLockHeld ? arm() : withLifecycleLockAsync(prefix, arm);
