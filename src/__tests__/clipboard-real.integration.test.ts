@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createClipboardServer } from "../clipboard-server.js";
 import { readHostProgram } from "../clipboard/adapters/host-programs.js";
 
@@ -41,7 +41,8 @@ const mac = {
         ${{ picture: "board.writeObjects($([$.NSImage.alloc.initWithContentsOfFile(values[0])]))",
             png: `board.setDataForType(file(), "public.png")`,
             "beside text": `board.setDataForType(file(), "public.png"); board.setStringForType("caption", "public.utf8-plain-text")`,
-            files: "board.writeObjects($(values.map(path => $.NSURL.fileURLWithPath(path))))",
+            // Finder names a file by its number.
+            files: "board.writeObjects($(values.map((path, i) => i ? $.NSURL.fileURLWithPath(path) : $.NSURL.fileURLWithPath(path).fileReferenceURL)))",
             text: `board.setStringForType(values[0], "public.utf8-plain-text")` }[what]}`]] as const,
 };
 
@@ -54,6 +55,8 @@ describe.runIf(process.env.CI && (process.platform === "win32" || process.platfo
     const copy = async (what: Copied, ...values: string[]) => {
         const [command, args] = system.copy(what, values);
         expect((await readHostProgram(command, args, { timeout: 30_000 })).status).toBe(0);
+        // Without a helper a Mac does not tell that the clipboard changed, and an answer counts for 200 ms.
+        await new Promise(done => setTimeout(done, 300));
     };
     const picture = async () => {
         const answer = await ask("image/png"), body = Buffer.from(await answer.arrayBuffer());
@@ -63,13 +66,13 @@ describe.runIf(process.env.CI && (process.platform === "win32" || process.platfo
         folder = mkdtempSync(join(tmpdir(), "ccc clipboard 한글 "));
         server = createClipboardServer("secret", system.platform);
         port = await server.start("127.0.0.1");
+        await copy("text", "something");
         // The first question starts the helper of the system.
-        await expect.poll(async () => (await ask("targets")).status, { timeout: 60_000, interval: 500 }).toBeLessThan(300);
+        await vi.waitFor(async () => expect((await ask("targets")).status).toBeLessThan(300), { timeout: 60_000, interval: 500 });
     }, 90_000);
     afterAll(async () => {
         server.server.closeAllConnections();
         await new Promise(done => server.server.close(done));
-        server.shutdown();
         rmSync(folder, { recursive: true, force: true, maxRetries: 5 });
     });
 
