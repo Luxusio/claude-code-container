@@ -89,7 +89,7 @@ import { fileURLToPath, pathToFileURL } from "url";
 import { createBrokerStartup, createHostBrokerLogFile } from "./device-lab/broker/launch/index.js";
 import { isDeepStrictEqual } from "util";
 import { Worker } from "worker_threads";
-import { androidAvdHome, listOwnedAndroidAvdArtifactsAsync, ownedAndroidAvdName, removeOwnedAndroidAvdArtifactsAsync } from "@ccc/device-lab/providers/state/android-avd-storage.mjs";
+import { androidAvdHome, androidAvdNameOfAnotherOwner, listOwnedAndroidAvdArtifactsAsync, ownedAndroidAvdName, removeOwnedAndroidAvdArtifactsAsync } from "@ccc/device-lab/providers/state/android-avd-storage.mjs";
 import { readAndroidAvdIdentityAsync } from "@ccc/device-lab/providers/state/android-avd-identity.mjs";
 import { forgetCreationsOf, forgetRecordedCreations, noteCreation, settleCreations } from "@ccc/device-lab/providers/adapters/state/unfinished-creations.mjs";
 import { simulatorOfCreation, type CreationNote } from "@ccc/device-lab/providers/domain/lifecycle/unfinished-creation.mjs";
@@ -763,6 +763,8 @@ export type ProviderCommand = {
     windowStyle?: "minimized";
     waitForExit?: boolean;
     windowsHiddenLauncher?: boolean;
+    /** A detached command writes its output here instead of nowhere. */
+    outputFile?: string;
     env?: NodeJS.ProcessEnv;
     cwd?: string;
 };
@@ -4916,8 +4918,14 @@ function approvedAndroidAvdRoot(recordedRoot: unknown, platform: NodeJS.Platform
     return normalize(approved) === normalize(recorded) ? approved : null;
 }
 
+/** Matches the command line of an emulator of this AVD. */
+function androidAvdProcessPattern(avdName: string): string {
+    const escaped = avdName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return `(?:^|\\s)(?:-avd(?:\\s+|=)["']?${escaped}(?=["'\\s]|$)|@${escaped}(?=\\s|$))`;
+}
+
 async function androidAvdProcessState(avdName: string, normalized: NormalizedBrokerOptions, timeoutMs = 10000, registeredName = false): Promise<
-    | { ok: true; active: boolean }
+    | { ok: true; active: boolean; serials: string[] }
     | { ok: false; status: number; error: string; detail: string }> {
     if (!/^[A-Za-z0-9._-]+$/.test(avdName)
         || (!registeredName && !ownedAndroidAvdName(avdName, avdName.slice(4, 20)))) {
@@ -4954,12 +4962,36 @@ async function androidAvdProcessState(avdName: string, normalized: NormalizedBro
             detail: result.stderr || result.stdout || result.error || `process-inventory-exit-${result.status ?? "unknown"}`,
         };
     }
-    const escaped = avdName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const matcher = new RegExp(`(?:^|\\s)(?:-avd(?:\\s+|=)["']?${escaped}(?=["'\\s]|$)|@${escaped}(?=\\s|$))`);
-    return {
-        ok: true,
-        active: String(result.stdout || "").split(/\r?\n/).some((line) => matcher.test(line)),
-    };
+    const matcher = new RegExp(androidAvdProcessPattern(avdName));
+    const lines = String(result.stdout || "").split(/\r?\n/).filter((line) => matcher.test(line));
+    const ports = lines.map(line => Number(/\s-ports?(?:\s+|=)["']?(\d+)/.exec(line)?.[1])).filter(validAndroidEmulatorPort);
+    return { ok: true, active: lines.length > 0, serials: ports.map(port => `emulator-${port}`) };
+}
+
+/** Ends the emulator itself and what it started, not another program that has the name on its command line. */
+async function endAndroidAvdProcesses(avdName: string, normalized: NormalizedBrokerOptions, options: { timeoutMs: number; outputLimit: number }): Promise<ProviderCommandResult> {
+    if (!/^[A-Za-z0-9._-]+$/.test(avdName)) return { mode: "exec", provider: "process-inventory", status: null, error: "android-avd-identity-unavailable" };
+    const pattern = androidAvdProcessPattern(avdName);
+    if (normalized.platform === "win32") {
+        return runBudgetedProviderCommand(normalized, { mode: "exec", provider: "process-inventory", executable: "powershell.exe", args: ["-NoProfile", "-NonInteractive", "-Command",
+            windowsSystemModulesOnly + `; Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $_.Name -match '^(emulator|qemu-system-.*)\\.exe$' -and $_.CommandLine -cmatch '${pattern.replaceAll("'", "''")}' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`] }, options);
+    }
+    const listed = await runBudgetedProviderCommand(normalized, { mode: "exec", provider: "process-inventory", executable: "/bin/ps", args: ["-eo", "pid=,args="] }, { ...options, outputLimit: 8 * 1024 * 1024 });
+    if (!commandSucceeded(listed) || listed.timedOut || listed.outputLimitExceeded) return { ...listed, stdout: "", error: listed.error || "android-emulator-process-inventory-unavailable" };
+    const matcher = new RegExp(pattern);
+    const pids = String(listed.stdout || "").split("\n").filter(line => matcher.test(line))
+        .flatMap(line => /^\s*(\d+)\s+(?:\S*\/)?(?:emulator|qemu-system-)\S*\s/.exec(line)?.[1] ?? []);
+    if (!pids.length) return { mode: "exec", provider: "process-inventory", status: null, error: "android-emulator-process-not-found" };
+    return runBudgetedProviderCommand(normalized, { mode: "exec", provider: "process-inventory", executable: "/bin/kill", args: ["-KILL", ...pids] }, options);
+}
+
+/** The file for what the emulator of this AVD writes. Each launch has its own: an earlier emulator may still hold the last one. */
+function newAndroidEmulatorOutputFile(args: readonly string[] = []): string | undefined {
+    const folder = join(brokerRoot(), "launchers", "emulator-output");
+    const prefix = createHash("sha256").update(args[args.indexOf("-avd") + 1] ?? "").digest("hex").slice(0, 16);
+    try { mkdirSync(folder, { recursive: true, mode: 0o700 }); } catch { return undefined; }
+    for (const name of readdirSync(folder)) if (name.startsWith(prefix)) try { unlinkSync(join(folder, name)); } catch { /* still written to */ }
+    return join(folder, `${prefix}-${randomUUID()}.log`);
 }
 
 async function resolveAndroidEmulatorCreatePortForInvoke(
@@ -7768,10 +7800,10 @@ function quoteWindowsProcessArgument(value: string): string {
     return result;
 }
 
-export function windowsHiddenVbsLauncherScript(executable: string, args: string[]): string {
-    assertSafeWindowsCommandArguments([executable, ...args]);
+export function windowsHiddenVbsLauncherScript(executable: string, args: string[], outputFile?: string): string {
+    assertSafeWindowsCommandArguments([executable, ...args, ...(outputFile ? [outputFile] : [])]);
     const commandLine = [executable, ...args].map(quoteBatchArgument).join(" ");
-    const hiddenCommand = `%ComSpec% /d /s /c "${commandLine} >NUL 2>NUL"`;
+    const hiddenCommand = `%ComSpec% /d /s /c "${commandLine} ${outputFile ? `>${quoteBatchArgument(outputFile)} 2>&1` : ">NUL 2>NUL"}"`;
     return [
         "Set Shell = CreateObject(\"WScript.Shell\")",
         `Shell.Run "${hiddenCommand.replace(/"/g, "\"\"")}", 0, False`,
@@ -7799,7 +7831,7 @@ export function windowsHiddenVbsLauncherInvocation(command: ProviderCommand): { 
         join(brokerRoot(), "launchers", provider),
         windowsHiddenVbsLauncherPrefix(command),
         "vbs",
-        windowsHiddenVbsLauncherScript(command.executable, command.args || []),
+        windowsHiddenVbsLauncherScript(command.executable, command.args || [], command.outputFile),
     );
     return { executable: "wscript.exe", args: ["//B", launcherPath], cleanupPath: launcherPath };
 }
@@ -8905,17 +8937,22 @@ export function defaultProviderCommandRunner(command: ProviderCommand, options: 
         try {
             const invocation = detachedProviderCommandSpawn(command);
             let child: ReturnType<typeof spawn>;
+            let output: number | "ignore" = "ignore";
             try {
+                // On Windows the launcher sends it there.
+                if (command.outputFile && process.platform !== "win32") output = openSync(command.outputFile, "a", 0o600);
                 child = spawn(invocation.executable || command.executable, invocation.args, hiddenChildProcessOptions({
                     detached: true,
                     windowsVerbatimArguments: invocation.windowsVerbatimArguments,
-                    stdio: "ignore" as const,
+                    stdio: ["ignore" as const, output, output],
                     ...(commandEnv ? { env: { ...process.env, ...commandEnv } } : {}),
                     ...(command.cwd ? { cwd: command.cwd } : {}),
                 }));
             } catch (error) {
                 removeWindowsLauncher(invocation.cleanupPath);
                 throw error;
+            } finally {
+                if (typeof output === "number") closeSync(output);
             }
             scheduleWindowsLauncherCleanup(invocation.cleanupPath, child);
             child.once("error", () => undefined);
@@ -9801,7 +9838,7 @@ type NativeAndroidRuntime = {adb: string; emulator: string};
 function brokerAndroidPreparationPorts(normalized: NormalizedBrokerOptions): BrokerAndroidPreparationPorts<NativeAndroidRuntime, NativeProviderLifecycleEffect> {
     const ready = (command: ProviderCommand) => ({ kind: "ready" as const, effect: new NativeProviderLifecycleEffect(command), mode: command.mode, provider: command.provider });
     return {
-        captureRuntime: () => ({ adb: executableFor("adb", normalized), emulator: executableFor("emulator", normalized) }), ownedAvdName: ownedAndroidAvdName,
+        captureRuntime: () => ({ adb: executableFor("adb", normalized), emulator: executableFor("emulator", normalized) }), ownedAvdName: ownedAndroidAvdName, avdOfAnotherOwner: androidAvdNameOfAnotherOwner,
         prepareCreate: ({ avdName, systemImage, deviceProfile }) => ready({ mode: "exec", provider: "avdmanager", executable: executableFor("avdmanager", normalized), args: ["create", "avd", "--name", avdName, "--package", systemImage, "--force", ...(deviceProfile ? ["--device", deviceProfile] : [])], input: "no\n" }),
         prepareStatus: (runtime, serial) => ready({ mode: "exec", provider: "adb", executable: runtime.adb, args: ["-s", serial, "get-state"] }),
         prepareStop: (runtime, serial) => ready({ mode: "exec", provider: "adb", executable: runtime.adb, args: ["-s", serial, "emu", "kill"] }),
@@ -9812,8 +9849,19 @@ function nativeAndroidFailureReason(status: number) {
     return status === 400 ? "invalid" as const : status === 503 ? "provider-unavailable" as const : status === 502 ? "provider-failed" as const : status === 500 ? "state-write-failed" as const : "conflict" as const;
 }
 function brokerAndroidLifecyclePorts(normalized: NormalizedBrokerOptions): BrokerAndroidEmulatorLifecyclePorts<NativeProviderLifecycleEffect, NativeBrokerExecutionReceipt> {
+    let outputFile: string | undefined;
     return {
-        executePrepared: async (effect, options) => { const receipt = await runBudgetedProviderCommand(normalized, effect.command, options); if (normalized.cleanupObservation) normalized.cleanupObservation.execution = receipt; return nativeLifecycleObservation(receipt); },
+        executePrepared: async (effect, options) => {
+            const launches = effect.command.provider === "emulator" && normalized.usesDefaultCommandRunner;
+            if (launches) outputFile = newAndroidEmulatorOutputFile(effect.command.args);
+            const receipt = await runBudgetedProviderCommand(normalized, launches ? { ...effect.command, outputFile } : effect.command, options);
+            if (normalized.cleanupObservation) normalized.cleanupObservation.execution = receipt;
+            return nativeLifecycleObservation(receipt);
+        },
+        launchOutput: () => {
+            try { return outputFile ? readFileSync(outputFile, "utf8").trim().slice(-1500) : ""; } catch { return ""; }
+        },
+        endAvdProcesses: async (name, options) => nativeLifecycleObservation(await endAndroidAvdProcesses(name, normalized, options)),
         observeStopInventory: async (effect, serial, options) => {
             const receipt = await runBudgetedProviderCommand(normalized, effect.command, options);
             const lines = String(receipt.stdout || "").split(/\r?\n/).map(line => line.trim());
@@ -9843,7 +9891,7 @@ function brokerAndroidLifecyclePorts(normalized: NormalizedBrokerOptions): Broke
             return result; const { status, ...facts } = result; return { ...facts, reason: nativeAndroidFailureReason(status) }; },
         avdProcesses: async (name, timeout, registered) => { const result = await androidAvdProcessState(name, normalized, timeout, registered); if (result.ok)
             return result; const { status, ...facts } = result; return { ...facts, reason: nativeAndroidFailureReason(status) }; },
-        ownedAvdName: ownedAndroidAvdName, approvedAvdRoot: root => approvedAndroidAvdRoot(root, normalized.platform),
+        ownedAvdName: ownedAndroidAvdName, avdOfAnotherOwner: androidAvdNameOfAnotherOwner, approvedAvdRoot: root => approvedAndroidAvdRoot(root, normalized.platform),
         avdArtifacts: (owner, root) => listOwnedAndroidAvdArtifactsAsync(owner, { root }),
         removeAvdArtifacts: (name, owner, root, verifyInactive) => removeOwnedAndroidAvdArtifactsAsync(name, owner, { root, verifyInactive }),
         claimDefinition: (owner, parsed, device) => withAndroidPortAllocation(() => {

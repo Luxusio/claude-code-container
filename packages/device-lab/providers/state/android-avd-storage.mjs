@@ -128,6 +128,13 @@ export function ownedAndroidAvdName(name, ownerId, suffixPattern = "[A-Za-z0-9._
     return new RegExp(`^ccc-${ownerId}-${suffixPattern}$`).test(name);
 }
 
+/** The name says that CCC made this AVD for another project. The disks of some computers ignore upper and lower case.
+ * @param {unknown} name @param {unknown} ownerId */
+export function androidAvdNameOfAnotherOwner(name, ownerId) {
+    const owner = typeof name === "string" ? /^ccc-([a-f0-9]{16})-/i.exec(name)?.[1] : undefined;
+    return owner !== undefined && owner.toLowerCase() !== ownerId;
+}
+
 function artifactCandidate(root, entry, ownerId, options) {
     const match = /^(.*?)(\.avd|\.ini)$/.exec(entry.name);
     const quarantineMatch = /^\.ccc-avd-delete-(.+)-([a-f0-9]{32})$/.exec(entry.name);

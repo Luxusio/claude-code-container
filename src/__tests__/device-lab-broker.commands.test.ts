@@ -10269,7 +10269,7 @@ esac
             args: command.args,
             status: 0,
             pid: command.mode === "detached" ? 12346 : undefined,
-            stdout: "started",
+            stdout: command.provider === "process-inventory" ? "emulator -avd ccc-test-visible -port 5584\n" : "started",
             stderr: "",
         }));
         const server = createDeviceBrokerServer({
@@ -10583,6 +10583,7 @@ esac
         expect(script).toContain("\"\"--no-cli-ui --no-web-ui\"\"");
         expect(script).toContain(">NUL 2>NUL");
         expect(script).toContain(", 0, False");
+        expect(windowsHiddenVbsLauncherScript("C:\\emulator.exe", ["-avd", "Pixel"], "C:\\Users\\Test User\\out.log")).toContain(">\"\"C:\\Users\\Test User\\out.log\"\" 2>&1");
     });
 
     it("wraps minimized Windows provider commands through PowerShell Start-Process", () => {
