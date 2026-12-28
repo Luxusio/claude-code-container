@@ -3,7 +3,8 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { runtimeFacts } from "../../agent/domain/index.js";
 import { earlierLogins, returnEarlierLogin } from "../../credentials/adapters/earlier-login.js";
-import { antigravityLogin, claudeLogin, claudeWithoutLogin, codexLogin, codexLoginAt, computerLogin, placeIdentity, shownEmail, type OwnLogin } from "../../credentials/adapters/login.js";
+import { antigravityLogin, claudeLogin, claudeWithoutLogin, codexLogin, codexLoginAt, codexSettings, computerLogin, placeIdentity, shownEmail, type OwnLogin } from "../../credentials/adapters/login.js";
+import { hasOtherModelProvider } from "../../mcp/domain/mcp-managed-toml.js";
 import { createProfile, listProfiles, validateProfileName } from "../../profile.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import { dropUsage, forgetProfile } from "../adapters/forget.js";
@@ -44,7 +45,7 @@ export function nativeAccountPorts(changed: () => void): AccountPorts {
                 const login = loginOf(runtime,profile), email = login && (login.email ?? shownEmail(reported(login.identity)?.email).email);
                 return login && {...login,...(email === undefined ? {} : {email})};
             },
-            needsNone:(runtime,profile) => runtime === "claude" && claudeWithoutLogin(profile),
+            needsNone:(runtime,profile) => runtime === "claude" ? claudeWithoutLogin(profile) : runtime === "codex" && hasOtherModelProvider(codexSettings(profile) ?? ""),
             placeOf(runtime,profile) {
                 if (runtime === "claude") return undefined;
                 return runtime === "codex" ? placeIdentity("codex",profile) : placeIdentity("agy",antigravityPlace(profile));

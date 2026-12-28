@@ -150,6 +150,18 @@ describe("private native facade, real lock and direct filesystem publication", (
         expect(servers(claude)).toEqual(["chrome-devtools", "device-lab", "mine", "other"]);
         expect((JSON.parse(readFileSync(claude, "utf8")) as typeof state).mcpServers.mine).toEqual({ command: "npx", args: ["mine"], env: { KEY: "k" } });
     });
+    it("keeps a server of the profile whose name at home is one that only Windows can start", () => {
+        const { claude } = prepare();
+        api.buildMcpConfig();
+        const state = JSON.parse(readFileSync(claude, "utf8")) as { mcpServers: Record<string, object> };
+        state.mcpServers.tool = { command: "npx", args: ["tool"] };
+        writeFileSync(claude, JSON.stringify(state));
+        atHome({ tool: { command: "C:\\Tools\\tool.exe" } });
+        const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        api.buildMcpConfig(); api.buildMcpConfig();
+        warned.mockRestore();
+        expect((JSON.parse(readFileSync(claude, "utf8")) as typeof state).mcpServers.tool).toEqual({ command: "npx", args: ["tool"] });
+    });
     it("does not know what an earlier CCC copied, and still takes its former servers away", () => {
         const { claude } = prepare("before");
         writeFileSync(claude, JSON.stringify({ mcpServers: { playwright: { command: "npx" }, mine: { command: "npx" }, retired: { command: "/opt/ccc/x11-mcp/server.mjs" } } }));
