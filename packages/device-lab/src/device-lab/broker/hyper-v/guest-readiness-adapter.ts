@@ -40,6 +40,8 @@ export function parseWindowsReadinessProbe(value:string):GuestProbe|null {
 }
 
 const PROBE_SOURCE = [
+    // Also reaches VMs that were made before their first logon set this.
+    "Set-LocalUser -Name $env:USERNAME -PasswordNeverExpires $true -ErrorAction SilentlyContinue",
     "$Winlogon = 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon'",
     "[ordered]@{",
     "  computerName = [Environment]::MachineName",

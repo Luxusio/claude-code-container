@@ -1,6 +1,7 @@
 import pluginN from "eslint-plugin-n";
 import tseslint from "typescript-eslint";
 
+const node = { version: "^24.15.0 || >=26.0.0" };
 const starts = ":matches(CallExpression[callee.name=/spawn|exec|run/i], CallExpression[callee.property.name=/spawn|exec|run/i])";
 const startsGit = {
     selector: ["value", "quasis.0.value.raw"].map(text => starts + "[arguments.0." + text + "=/^git(\\.exe)?( |$)/]").join(", "),
@@ -17,10 +18,29 @@ export default tseslint.config(
         languageOptions: { parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname, lib: ["es2022"] } },
         rules: {
             "@typescript-eslint/no-floating-promises": "error",
-            "n/no-unsupported-features/node-builtins": [
-                "error",
-                { version: "^24.15.0 || >=26.0.0" },
-            ],
+            "n/no-unsupported-features/node-builtins": ["error", node],
+        },
+    },
+    {
+        files: ["packages/device-lab/providers/**/*.mjs", "device-lab-mcp/{server.mjs,src/**/*.mjs,scripts/**/*.mjs}", "scripts/install.js", "scripts/install/**/*.mjs"],
+        extends: [tseslint.configs.base],
+        plugins: { n: pluginN },
+        languageOptions: { parserOptions: { project: "tsconfig.lint.json", tsconfigRootDir: import.meta.dirname, lib: ["es2022"] } },
+        rules: {
+            "@typescript-eslint/no-floating-promises": "error",
+            "n/no-unsupported-features/node-builtins": ["error", node],
+            "no-restricted-syntax": ["error", startsGit],
+        },
+    },
+    {
+        files: ["desktop/src/**/*.ts"],
+        extends: [tseslint.configs.base],
+        plugins: { n: pluginN },
+        languageOptions: { parserOptions: { project: "desktop/tsconfig.json", tsconfigRootDir: import.meta.dirname, lib: ["es2022"] } },
+        rules: {
+            "@typescript-eslint/no-floating-promises": "error",
+            "n/no-unsupported-features/node-builtins": ["error", node],
+            "no-restricted-syntax": ["error", startsGit],
         },
     },
     {

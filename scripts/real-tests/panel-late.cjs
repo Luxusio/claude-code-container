@@ -3,6 +3,7 @@
 // one failed.
 //   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/panel-late.cjs
 // Env: SHOTS (folder for pictures), ONLY (a part of the names).
+const { pickFrom } = require("./pick.cjs");
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
 const { existsSync, writeFileSync } = require("node:fs");
@@ -295,7 +296,7 @@ sandbox(async t => {
         "an arrangement of the dashboard is saved after its page was left": async () => {
             await go("dashboard");
             await page.getByRole("button",{name:"편집",exact:true}).click();
-            await page.locator("select").filter({hasText:/추가/}).first().selectOption({index:1});
+            await pickFrom(page.locator(".ui-select").filter({hasText:/추가/}).first(),{index:1});
             await page.getByRole("button",{name:/검토/}).first().click();
             const held = await hold("dashboardSave");
             await dialog.getByRole("button",{name:"저장",exact:true}).click();

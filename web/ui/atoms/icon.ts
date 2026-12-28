@@ -34,6 +34,7 @@ const paths: Record<string,string[]> = {
     warning:["M12 4 2.500 20h19zM12 10v4m0 2.500v.5"],
     menu:["M4 7h16M4 12h16M4 17h16"],
     check:["m5 12.500 4.500 4.500L19 7.500"],
+    copy:["M10 8h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2","M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"],
     // Keeps the place of a mark that is not there.
     none:[],
 };

@@ -1,6 +1,6 @@
 import { RequestError } from "../app/contract";
 import { explain } from "../app/errors";
-import { badge, button, field, h, input, select, toggle, type Field, type Tone } from "../ui";
+import { badge, button, field, h, input, lateDrawing, select, toggle, type Field, type Tone } from "../ui";
 import { isAdded, kindName, kindNames, withValue, type AddedKind, type BuiltinKind, type Connection, type Kind, type Setting, type State } from "./model";
 import type { Host, View } from "./panel";
 
@@ -36,7 +36,10 @@ export function connectionsView(host: Host): View {
     }
     const named = ({name}: {name: string}) => "‘" + name + "’ 연결";
     const suggested = (kind: Kind) => kind.startsWith("jira-") ? "Jira" : kindName(kind,kinds);
+    /** Tells the button of one draft from that of the next. */
+    let forms = 0;
     function edit(next: Draft | undefined) {
+        forms++;
         draft = next;
         touched = false;
         problem.replaceChildren();
@@ -68,27 +71,31 @@ export function connectionsView(host: Host): View {
         return known("settings." + key,field(title,entry,{hint}));
     }
     /** Shows a mistake at its field. Anything else is shown below the form. */
-    function refused(error: unknown) {
+    function refused(d: Draft, error: unknown) {
+        // The fields are those of another connection by now.
+        if (draft !== d) throw error;
         const about = error instanceof RequestError && error.kind === "input" ? (error.details as {field?: string} | undefined)?.field : undefined;
         const wrong = about === undefined ? undefined : fields.get(about);
         if (!wrong) throw error;
         wrong.error(explain(error)?.text);
-        wrong.root.querySelector<HTMLElement>("input,select")?.focus();
+        wrong.root.querySelector<HTMLElement>("input,.ui-select")?.focus();
     }
     async function save(d: Draft) {
         const builtin = !isAdded(d.kind), {kind,name} = d;
         const place = builtin ? {baseUrl:d.baseUrl,...(kind === "jira-cloud" ? {email:d.email} : {})} : {settings:d.settings};
         for (const f of fields.values()) f.error();
         const entered = builtin ? {token:d.secret} : {secrets:d.secrets}, secret = builtin ? d.secret !== "" : Object.keys(d.secrets).length > 0;
+        const written = () => JSON.stringify({...d,id:undefined}), sent = written();
         const done = await host.carryOut(named(d),"연결을 저장했습니다.",async send => {
             const {id,baseUrl,place:lead} = await send<Connection>("integrationConnectionSave",{...(d.id ? {id:d.id} : {}),kind,name,...place});
             // Trying again changes this connection and adds no second one.
             d.id = id;
             if (secret) await send("integrationTokenSet",{id,baseUrl,place:lead,...entered});
             return true;
-        }).catch(refused);
+        }).catch(error => refused(d,error));
         if (!done) return;
-        if (draft === d) edit(undefined);
+        // What was typed meanwhile is not saved yet.
+        if (draft === d && written() === sent) edit(undefined);
         await host.reload();
     }
     function builtinFields(d: Draft, kind: BuiltinKind) {
@@ -103,7 +110,7 @@ export function connectionsView(host: Host): View {
                 {hint:tokens[kind] + ". 이 컴퓨터에만 저장합니다."}).root,
         ];
     }
-    function drawForm() {
+    function makeForm() {
         fields.clear();
         if (!draft) return form.replaceChildren(h("div",{class:"ig-row"},button("연결 추가",() => edit(fresh()),{kind:"main"})));
         const d = draft, added = kinds.find(k => k.kind === d.kind), builtin = isAdded(d.kind) ? undefined : d.kind;
@@ -121,15 +128,17 @@ export function connectionsView(host: Host): View {
                 ...(builtin ? builtinFields(d,builtin) : added?.settings.map(s => asked(d,s)) ?? [])),
             !builtin && h("p",{class:"ui-quiet"},added ? "이 연결은 플러그인이 처리합니다. 주소를 바꾸면 비밀값을 다시 입력해야 합니다." : turnedOff),
             problem,
-            h("div",{class:"ig-row"},button("저장",() => host.act(() => save(d),{place:problem}),{kind:"main",blocked:builtin || added ? "" : turnedOff}),
+            h("div",{class:"ig-row"},button("저장",() => host.act(() => save(d),{place:problem,about:() => draft}),{kind:"main",data:{key:"save-connection:" + forms},blocked:builtin || added ? "" : turnedOff}),
                 button("취소",() => edit(undefined),{kind:"quiet"}))));
     }
+    const {now:drawForm,late:drawLater} = lateDrawing(form,makeForm);
     drawForm();
     function status(c: Connection): [tone: Tone, text: string] {
         if (!isAdded(c.kind)) return c.token ? ["good","토큰 저장됨"] : ["wait","토큰 필요"];
         if (!c.token) return ["wait","플러그인 꺼짐"];
-        const missing = kinds.find(k => k.kind === c.kind)!.settings.filter(s => s.type === "secret" && !c.saved!.includes(s.key));
-        return missing.length ? ["wait",missing.map(s => s.title).join(", ") + " 없음"] : ["good","준비됨"];
+        const secrets = kinds.find(k => k.kind === c.kind)!.settings.filter(s => s.type === "secret" && !c.saved!.includes(s.key));
+        const missing = secrets.filter(s => s.required !== false && !c.common?.includes(s.key));
+        return missing.length ? ["wait",missing.map(s => s.title).join(", ") + " 없음"] : ["good",secrets.some(s => c.common?.includes(s.key)) ? "플러그인 값 사용" : "준비됨"];
     }
     async function test(c: Connection) {
         const {account} = await host.request<{account?: string}>("integrationConnectionTest",{id:c.id});
@@ -147,18 +156,19 @@ export function connectionsView(host: Host): View {
         if (draft?.id === c.id) edit(undefined);
         await host.reload();
     }
+    const sure = () => host.confirm({title:"저장하지 않은 변경",text:"쓰던 연결을 저장하지 않았습니다. 버리고 다른 연결을 고칠까요?",action:"버리기",danger:true});
     function item(c: Connection) {
         const place = h("div",{class:"ig-wide ig-problem"}), added = isAdded(c.kind), what = added ? "비밀값" : "토큰";
         const [tone,text] = status(c), stored = added ? c.saved!.length > 0 : c.token;
         const check = () => host.act(() => test(c),{place,again:check});
         const {id,kind,name,baseUrl} = c;
-        const correct = () => edit({...fresh(),id,kind,name,baseUrl,email:c.email ?? "",settings:{...c.settings},saved:c.saved ?? []});
+        const correct = async () => { if (!touched || await sure()) edit({...fresh(),id,kind,name,baseUrl,email:c.email ?? "",settings:{...c.settings},saved:c.saved ?? []}); };
         return h("div",{class:"ig-item"},
             h("div",{class:"ig-title"},h("b",{},name),h("span",{class:"ui-quiet"},[kindName(kind,kinds),baseUrl].filter(Boolean).join(" · ")),badge(text,tone)),
-            h("div",{class:"ui-actions"},button("연결 확인",check,{blocked:c.token ? "" : added ? turnedOff : "토큰을 먼저 저장하세요."}),
+            h("div",{class:"ui-actions"},button("연결 확인",check,{data:{key:"test:" + c.id},blocked:c.token ? "" : added ? turnedOff : "토큰을 먼저 저장하세요."}),
                 button("수정",correct),
-                stored && button(what + " 삭제",() => host.act(() => removeToken(c,what),{place}),{kind:"quiet"}),
-                button("연결 삭제",() => host.act(() => remove(c),{place}),{kind:"quiet"})),
+                stored && button(what + " 삭제",() => host.act(() => removeToken(c,what),{place}),{kind:"quiet",data:{key:"clear:" + c.id}}),
+                button("연결 삭제",() => host.act(() => remove(c),{place}),{kind:"quiet",data:{key:"remove:" + c.id}})),
             place);
     }
     let drawn = "";
@@ -169,7 +179,7 @@ export function connectionsView(host: Host): View {
             const changed = JSON.stringify(next) !== JSON.stringify(kinds);
             kinds = next;
             // What the user typed is in the draft and stays.
-            if (changed && draft && !form.contains(document.activeElement)) drawForm();
+            if (changed && draft) drawLater();
             const now = JSON.stringify([connections,kinds]);
             // An unchanged list keeps the focus and what it says about a failure.
             if (now === drawn) return;

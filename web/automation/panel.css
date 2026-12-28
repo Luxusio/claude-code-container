@@ -10,13 +10,13 @@
 .auto-bar h3{margin:0;min-width:0;overflow-wrap:anywhere;font-size:var(--size-title);font-weight:600}
 .auto-body>:is(.auto-bar,p){margin-bottom:8px}.auto-end{margin-left:auto}
 .auto-back,.auto-bar>.ui-button.quiet:first-child{margin-left:-12px}
-.auto-names>input{flex:1 1 220px;font-weight:600}.auto-names>select{flex:0 1 220px}
-.auto-actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;margin-left:auto}.auto-actions select{max-width:200px}
+.auto-names>input{flex:1 1 220px;font-weight:600}.auto-names>.ui-select{flex:0 1 220px}
+.auto-actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;margin-left:auto}.auto-actions .ui-select{max-width:200px}
 .auto-problems{display:contents}.auto-card h3{overflow-wrap:anywhere}.auto-nested{margin-left:18px}
 .auto-fields{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,250px),1fr));gap:0 16px;align-items:start;flex:1;min-width:0}.auto-fields>.wide{grid-column:1/-1}
 .auto-value{position:relative;min-width:0}.auto-value .ui-field>label,.auto-value>.auto-group>.auto-name{padding-right:96px;overflow-wrap:anywhere}
-select.auto-connect{position:absolute;top:4px;right:0;width:88px;padding:2px 22px 2px 4px;border-color:transparent;background-color:transparent;color:var(--muted);font-size:var(--size-small)}
-select.auto-connect:is(:hover,:focus){color:var(--text);background-color:var(--hover)}.auto-connect option{background:var(--bg-raised);color:var(--text)}
+.auto-value>.auto-connect{position:absolute;top:4px;right:0;width:88px;padding:2px 4px;border-color:transparent;background-color:transparent;color:var(--muted);font-size:var(--size-small)}
+.auto-value>.auto-connect:is(:hover,:focus){color:var(--text);background-color:var(--hover)}
 .auto-value:has(>.auto-connect) .ui-field{gap:9px 0}.auto-value:has(>.auto-connect) .ui-field>small{margin-top:-5px}
 .auto-group{display:grid;gap:6px;justify-items:start;margin:10px 0}.auto-group>:not(button,span){width:100%}.auto-name{font-weight:500}
 .auto-switch{display:grid;margin:10px 0}
@@ -24,7 +24,7 @@ select.auto-connect:is(:hover,:focus){color:var(--text);background-color:var(--h
 .auto-link{display:flex;align-items:center;gap:6px;padding:0 0 0 9px;border:1px solid var(--edge);border-radius:var(--radius);background:var(--active);overflow-wrap:anywhere}.auto-link>span{flex:1;min-width:0}
 .auto-test{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}.auto-test>input{flex:1 1 120px}.auto-inside{margin-left:8px;padding-left:12px;border-left:1px solid var(--edge)}
 .auto-days{display:flex;flex-wrap:wrap;gap:2px 16px}.auto-grants{display:grid;padding:2px 0 8px}
-.auto-add>select{width:min(100%,260px)}
+.auto-add>.ui-select{width:min(100%,260px)}
 .auto :is(pre,.auto-code),.auto-review{border:1px solid var(--border-faint);border-radius:var(--radius);background:var(--bg-code)}
 .auto pre,.auto-review{margin:4px 0;max-height:260px;overflow:auto;padding:8px 10px;color:var(--text-code);font:var(--size-small)/1.55 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
 .auto-review{max-height:50vh}
@@ -57,5 +57,5 @@ select.auto-connect:is(:hover,:focus){color:var(--text);background-color:var(--h
 @container auto (max-width:640px){
 .auto-under{margin-left:10px;padding-left:10px}.auto-face{gap:12px;padding-inline:12px}
 .auto-split{grid-template-columns:minmax(0,1fr)}.auto-list{border:0}.auto-split[data-show=main]>.auto-list,.auto-split[data-show=list]>.auto-main{display:none}
-.auto-top>.auto-back{display:inline-flex}.auto-top{padding:8px 12px 0}.auto-body{padding:10px 12px 20px}.auto-actions{margin-left:0;justify-content:flex-start}.auto-names>select{flex-grow:1;max-width:none}
+.auto-top>.auto-back{display:inline-flex}.auto-top{padding:8px 12px 0}.auto-body{padding:10px 12px 20px}.auto-actions{margin-left:0;justify-content:flex-start}.auto-names>.ui-select{flex-grow:1;max-width:none}
 }

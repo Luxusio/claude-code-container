@@ -8,6 +8,7 @@ import { observationMacosHelper } from "../domain/device-observation.mjs";
 import { materializeMacosObservationPlan, observationMacosStartArgs } from "../adapters/macos-observation-plan.mjs";
 import { createMacosVmLifecycleApplication, waitForMacosGuestHelperReadiness } from "../application/lifecycle/macos-vm-lifecycle.mjs";
 import { macosProviderInstanceReferenced, managedProviderResource, snapshotProviderInstances, restoreRecoveryProviderInstances } from "../domain/lifecycle/macos-vm-lifecycle.mjs";
+import { reached, tartListArguments, tartMachineState } from "../domain/lifecycle/machine-state.mjs";
 import { MACOS_WINDOW_JXA } from "./macos-window-focus.mjs";
 import { createDesktopControlTransfer } from "../application/desktop-control-transfer.mjs";
 import { renderDesktopTransferCleanup } from "../adapters/desktop-transfer-result.mjs";
@@ -21,7 +22,8 @@ import { readScreenshotFile } from "../screenshot-file.mjs";
 import { claimMacosDevice, findMacosDevice, readMacosDevices, transitionMacosDevice, updateMacosDevice } from "../state/macos-state.mjs";
 import { withOwnerDeviceOperation, withOwnerDeviceOperations } from "../state/device-store.mjs";
 import { requiresOwnerDeviceOperation } from "../state/device-operation-policy.mjs";
-import { inspectProcessIdentity, signalOwnedRuntimeProcess } from "../state/process-identity.mjs";
+import { signalOwnedRuntimeProcess } from "../state/process-identity.mjs";
+import { inspectRecordedRuntime } from "../adapters/recorded-runtime.mjs";
 import { commitLocalOutputStage, createLocalOutputStage, stageLocalInputFile } from "../transfer-file.mjs";
 import { spawn } from "child_process";
 import { randomUUID } from "crypto";
@@ -75,7 +77,6 @@ const MACOS_PROVIDER_TIMEOUTS = {
     ip: 10000,
 };
 const MACOS_HELPER_TIMEOUT_MS = 30000;
-const MACOS_LIFECYCLE_CLAIM_TTL_MS = 15 * 60 * 1000;
 const tartFeatureCache = new Map();
 
 /** @param {import('../ports/lifecycle/macos-vm-lifecycle.mjs').MacosVmStartBudget} budget */
@@ -93,7 +94,6 @@ const macosVmNativeLifecycle = createMacosVmLifecycleApplication({
     get owner() { return ownerId; },
     get deviceId() { return macosDeviceId; },
     get runtimeId() { return randomUUID; },
-    get claimTtlMs() { return macosLifecycleClaimTtlMs; },
     get validateSshKey() { return validateMacosSshKeyPath; },
     get helperMetadata() { return macosHelperMetadata; },
     providerPlan: device => macosNativePlan(macosProviderPlan(device)),
@@ -104,6 +104,7 @@ const macosVmNativeLifecycle = createMacosVmLifecycleApplication({
     cloneInstance: (plan,source,target) => macosNativeObservation(runProviderCommand(plan.evidence.providerCommand,['clone',source,target],'clone')),
     deleteInstance: macosDeleteInstance,
     stopInstance: macosStopInstance,
+    instanceState: plan => macosInstanceState(plan, plan.providerInstance),
     launchProvider: (plan,device,budget) => {
         if (!(macosStartRemainingMs(budget) >= 1)) return null;
         const native = plan.evidence;
@@ -111,15 +112,20 @@ const macosVmNativeLifecycle = createMacosVmLifecycleApplication({
             ? {command:native.providerCommand,args:providerByName('tart').startArgs(native.providerInstance,{...device,softnet:device.softnet !== false && tartSupportsFeature(native.providerCommand,'--with-softnet',budget)})}
             : native.startCommand;
         if (!(macosStartRemainingMs(budget) >= 1)) return null;
-        const child = spawn(startCommand.command,startCommand.args,{detached:true,stdio:'ignore',env:process.env,windowsHide:true});
-        return {child,startCommand};
+        const log = macosStartLog(device);
+        const output = openSync(log,'w',0o600);
+        try {
+            const child = spawn(startCommand.command,startCommand.args,{detached:true,stdio:['ignore','ignore',output],env:process.env,windowsHide:true});
+            macosStartLogs.set(child,log);
+            return {child,startCommand};
+        } finally { closeSync(output); }
     },
     waitProviderStart: async (child,budget) => {
         const timeoutMs = Math.floor(Math.min(200,macosStartRemainingMs(budget)));
         const error = await waitForProviderStart(child,'macOS VM provider start',timeoutMs);
         return error ? {kind:'native',evidence:error} : null;
     },
-    waitBoot: (plan,timeoutMs,budget) => waitForMacosBoot(plan.evidence,timeoutMs,budget),
+    waitBoot: (plan,timeoutMs,budget,child) => waitForMacosBoot(plan.evidence,budget,child),
     interruptGuestRecording: (device,recording) => {
         const bridge = sshBridge(device,'device_record_video_stop');
         if (!bridge.error) runHelperCommand(bridge.discovery.ssh,[...sshBaseArgs(device),bridge.target,`pkill -INT -f ${shellQuote(`screencapture.*${recording.remotePath}`)} || true`],undefined,sshCommandOptions(device));
@@ -129,21 +135,7 @@ const macosVmNativeLifecycle = createMacosVmLifecycleApplication({
     get signalRecording() { return signalOwnedRuntimeProcess; },
     get waitRecordingExit() { return waitForOwnedRecordingExit; },
     timestamp: () => new Date().toISOString(),
-    now: () => Date.now(),
     monotonicNow: () => performance.now(),
-    get parseLifecycleClaimedAt() {
-        const clock = Date;
-        const parse = clock.parse;
-        /** @param {string} value */
-        return (value) => {
-            // Property lookup precedes argument evaluation; only the native call
-            // happens here, retaining its receiver and noncallability error.
-            const Date = { parse };
-            if (typeof parse !== "function") return Date.parse(value);
-            return Reflect.apply(parse, clock, [value]);
-        };
-    },
-
 });
 
 /** @param {import('../ports/lifecycle/macos-vm-lifecycle.mjs').MacosVmProviderPlan} evidence
@@ -159,11 +151,21 @@ function macosNativeObservation(evidence) {
 /** @param {import('../ports/lifecycle/macos-vm-lifecycle.mjs').MacosVmNativePlan} plan
  * @param {string | undefined} instance */
 function macosDeleteInstance(plan, instance) {
-    return macosNativeObservation(runProviderCommand(plan.evidence.providerCommand, ['delete', instance], 'delete'));
+    const deleted = macosNativeObservation(runProviderCommand(plan.evidence.providerCommand, ['delete', instance], 'delete'));
+    return { ...deleted, ok: reached("delete", deleted.ok, () => macosInstanceState(plan, instance)) };
+}
+/** @param {import('../ports/lifecycle/macos-vm-lifecycle.mjs').MacosVmNativePlan} plan
+ * @param {string | undefined} instance
+ * @returns {import('../domain/lifecycle/machine-state.mjs').MachineState} */
+function macosInstanceState(plan, instance) {
+    if (plan.selectedProvider !== "tart" || !plan.evidence.providerCommand || !instance) return "unknown";
+    const listed = runWithTimeout(plan.evidence.providerCommand, tartListArguments(), 10000);
+    return tartMachineState(listed.status === 0 ? listed.stdout : null, instance);
 }
 /** @param {import('../ports/lifecycle/macos-vm-lifecycle.mjs').MacosVmNativePlan} plan */
 function macosStopInstance(plan) {
-    return macosNativeObservation(runProviderCommand(plan.evidence.stopCommand.command, plan.evidence.stopCommand.args, 'stop'));
+    const stopped = macosNativeObservation(runProviderCommand(plan.evidence.stopCommand.command, plan.evidence.stopCommand.args, 'stop'));
+    return { ...stopped, ok: reached("stop", stopped.ok, () => macosInstanceState(plan, plan.providerInstance)) };
 }
 /** @param {import('../ports/lifecycle/macos-vm-lifecycle.mjs').MacosVmNativeObservation} observation
  * @param {"operation" | "cleanup" | "output"} kind */
@@ -184,8 +186,8 @@ function presentMacosLifecycle(outcome) {
         const text = evidence ? macosCloneFailureText({target:evidence.target,command:evidence.command.evidence,cleanup:evidence.cleanup?.evidence||null}) : null;
         return textResult(false, `${text || `Error: ${outcome.error}`}. Restore candidate preserved: ${outcome.candidate}`);
     }
-    const value = /** @type {{device?:import('../ports/lifecycle/macos-vm-lifecycle.mjs').MacosVmDevice,native?:import('../ports/lifecycle/macos-vm-lifecycle.mjs').MacosVmCommandResult,resumedActivation?:boolean,rollback?:import('../ports/lifecycle/macos-vm-lifecycle.mjs').MacosVmRollback} & Record<string,unknown>} */ (outcome.value);
-    const {native,resumedActivation,...payload} = value;
+    const value = /** @type {{device?:import('../ports/lifecycle/macos-vm-lifecycle.mjs').MacosVmDevice,native?:import('../ports/lifecycle/macos-vm-lifecycle.mjs').MacosVmCommandResult,rollback?:import('../ports/lifecycle/macos-vm-lifecycle.mjs').MacosVmRollback} & Record<string,unknown>} */ (outcome.value);
+    const {native,...payload} = value;
     if (payload.device) payload.device = deviceWithPlan(payload.device);
     if (payload.rollback?.evidence) {
         const {evidence,...rollback} = payload.rollback;
@@ -201,7 +203,6 @@ function presentMacosLifecycle(outcome) {
         payload.rollback = {...rollback,status:/** @type {import('../ports/lifecycle/macos-vm-lifecycle.mjs').MacosVmCommandResult} */ (nativeStatus).status};
     }
     if (native) Object.assign(payload,{stdout:native.stdout,stderr:native.stderr,status:native.status});
-    else if (resumedActivation) Object.assign(payload,{stdout:'',stderr:'',status:0});
     return outcome.kind === 'problem' ? textResult(false,JSON.stringify(payload)) : jsonResult(payload);
 }
 // Public direct lifecycle facade presents semantic outcomes at the native edge.
@@ -424,12 +425,6 @@ function validateMacosSshKeyPath(sshKeyPath) {
 
 
 
-function macosLifecycleClaimTtlMs() {
-    const parsed = Number(process.env.CCC_MACOS_VM_LIFECYCLE_CLAIM_TTL_MS || MACOS_LIFECYCLE_CLAIM_TTL_MS);
-    return Number.isFinite(parsed) && parsed > 0 ? parsed : MACOS_LIFECYCLE_CLAIM_TTL_MS;
-}
-
-
 function recoverStaleMacosLifecycle(deviceId) {
     return macosVmLifecycle.recoverStale(deviceId);
 }
@@ -472,13 +467,20 @@ function sshTarget(device) {
     return `${device.ssh.user}@${device.ssh.host}`;
 }
 
+/** Another machine had a found address before, and ssh refuses a password where the key has changed. */
+function macosHostKeyArgs(device) {
+    if (device.ssh?.hostFound !== true) return [];
+    const file = join(macosWorkspaceDir(device), "known_hosts").replaceAll("%", "%%");
+    return ["-o", `UserKnownHostsFile=${/\s/.test(file) ? `"${file}"` : file}`, "-o", `HostKeyAlias=${device.id}`];
+}
+
 function sshBaseArgs(device) {
     const args = [];
     if (device.ssh?.keyPath) args.push("-i", device.ssh.keyPath);
     if (device.ssh?.port) args.push("-p", String(device.ssh.port));
     if (device.ssh?.password) args.push("-o", "BatchMode=no", "-o", "PubkeyAuthentication=no");
     else args.push("-o", "BatchMode=yes");
-    args.push("-o", "StrictHostKeyChecking=no");
+    args.push("-o", "StrictHostKeyChecking=no", ...macosHostKeyArgs(device));
     return args;
 }
 
@@ -547,11 +549,21 @@ async function waitForProviderStart(child, label, timeoutMs) {
     });
 }
 
-async function waitForMacosBoot(plan, _timeoutMs, budget) {
+/** What the tool of a started machine writes, by its process. @type {WeakMap<object, string>} */
+const macosStartLogs = new WeakMap();
+
+function macosStartOutput(child) {
+    try { return readFileSync(macosStartLogs.get(child) ?? "", "utf8").trim().slice(-2000); } catch { return ""; }
+}
+
+function macosStartLog(device) { ensureMacosWorkspace(device); return join(macosToolsDir(device), "start.log"); }
+
+async function waitForMacosBoot(plan, budget, child) {
     if (plan.selectedProvider !== "tart" || !plan.providerCommand || !plan.providerInstance) {
         return { ready: false, skipped: true, reason: "boot readiness is only implemented for Tart" };
     }
     let last = null;
+    let ended = false;
     const attempts = [];
     const ipAttempts = () => [
         { resolver: "dhcp-leases", args: ["ip", plan.providerInstance] },
@@ -586,6 +598,7 @@ async function waitForMacosBoot(plan, _timeoutMs, budget) {
         }
         const remainingMs = macosStartRemainingMs(budget);
         if (remainingMs > 0) await sleep(Math.min(5000, remainingMs));
+        if (child && (typeof child.exitCode === "number" || child.signalCode)) { ended = true; break; }
     }
     return {
         ready: false,
@@ -593,9 +606,11 @@ async function waitForMacosBoot(plan, _timeoutMs, budget) {
         provider: "tart",
         status: last?.status ?? null,
         stdout: last?.stdout || "",
-        stderr: last?.stderr || "",
+        stderr: ended ? macosStartOutput(child) : last?.stderr || "",
         attempts: attempts.slice(-8),
-        error: `Timed out waiting for Tart IP for ${plan.providerInstance}`,
+        error: ended
+            ? `Tart ended before ${plan.providerInstance} had an IP address`
+            : `Timed out waiting for Tart IP for ${plan.providerInstance}`,
     };
 }
 
@@ -610,7 +625,7 @@ async function waitForOwnedRecordingExit(recording, timeoutMs) {
     const deadline = performance.now() + Math.max(0, timeoutMs);
     const remainingMs = () => Math.max(0, deadline - performance.now());
     while (remainingMs() >= 1) {
-        const observation = inspectProcessIdentity(identity, recording.pid, { remainingMs });
+        const observation = inspectRecordedRuntime(identity, recording.pid, { remainingMs });
         if (!(remainingMs() >= 1)) return false;
         if (observation.status === "exited") return true;
         if (observation.status !== "match") return false;
@@ -627,7 +642,7 @@ function scpBaseArgs(device) {
     if (device.ssh?.port) args.push("-P", String(device.ssh.port));
     if (device.ssh?.password) args.push("-o", "BatchMode=no", "-o", "PubkeyAuthentication=no");
     else args.push("-o", "BatchMode=yes");
-    args.push("-o", "StrictHostKeyChecking=no");
+    args.push("-o", "StrictHostKeyChecking=no", ...macosHostKeyArgs(device));
     return args;
 }
 
@@ -1044,8 +1059,20 @@ async function waitForMacosGuestHelperWithinBudget(budget, provision, delay = sl
     return { ok: false, error: "macos-helper-readiness-timeout", ...(command ? { command } : {}), provisioning: { ...outcome.last?.provisioning, status: "failed", updatedAt: new Date().toISOString() } };
 }
 
+/** A start that did not wait for the boot leaves the address open. */
+function findMacosAddress(device) {
+    const { selectedProvider, evidence, providerInstance } = macosNativePlan(macosProviderPlan(device));
+    if (selectedProvider !== "tart" || !evidence.providerCommand || !providerInstance) return;
+    for (const args of [["ip", providerInstance], ["ip", "--resolver=arp", providerInstance]]) {
+        const found = runWithTimeout(evidence.providerCommand, args, Math.min(MACOS_PROVIDER_TIMEOUTS.ip, macosProviderTimeoutMs("ip")));
+        const address = String(found.stdout || "").trim();
+        if (found.status === 0 && address) { device.ssh = { ...device.ssh, host: address, hostFound: true }; return; }
+    }
+}
+
 /** @returns {{target:string, discovery:ReturnType<typeof sshDiscovery>, error?:undefined}|{error:ReturnType<typeof textResult>, target?:undefined, discovery?:undefined}} */
 function sshBridge(device, toolName) {
+    if (device.ssh?.user && !device.ssh.host && device.status === "running") findMacosAddress(device);
     const target = sshTarget(device);
     if (!target) return { error: helperRequiredResult(device, toolName) };
     const keyPolicy = validateMacosSshKeyPath(device.ssh?.keyPath);
@@ -1437,6 +1464,7 @@ const macosImages = createMacosImageSnapshots({
     validateSshKey: path => validateMacosSshKeyPath(path),
     helperMetadata: device => macosHelperMetadata(device),
     providerPlan: device => macosNativePlan(macosProviderPlan(device)),
+    instanceState: macosInstanceState,
     stopInstance: macosStopInstance,
     deleteInstance: macosDeleteInstance,
     imageDiagnostic: macosImageDiagnostic,

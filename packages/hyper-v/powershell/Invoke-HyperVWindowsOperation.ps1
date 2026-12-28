@@ -651,7 +651,7 @@ function ConvertTo-HyperVWindowsDiagnosticBool {
     param(
         [AllowNull()] [object] $Value,
         [AllowNull()] [object] $Default,
-        [Parameter(Mandatory = $true)] [System.Collections.Generic.List[string]] $DiagnosticErrors,
+        [Parameter(Mandatory = $true)] [AllowEmptyCollection()] [System.Collections.Generic.List[string]] $DiagnosticErrors,
         [Parameter(Mandatory = $true)] [string] $ErrorCode
     )
     if ($Value -is [bool]) { return [bool]$Value }
@@ -739,7 +739,8 @@ function Get-HyperVWindowsGuestBootDiagnosticResult {
         $Id = ConvertTo-HyperVWindowsDiagnosticString `
             (Get-HyperVWindowsDiagnosticProperty $_ 'Id' $null $DiagnosticErrors 'hyper-v-diagnostic-integration-services-incomplete' -Required) `
             '' $DiagnosticErrors 'hyper-v-diagnostic-integration-services-incomplete' -Required
-        $Id.Trim('{}').ToLowerInvariant() -eq $HeartbeatServiceId
+        # A real host returns 'Microsoft:<VM ID>\<service ID>'.
+        ($Id -split '\\')[-1].Trim('{}').ToLowerInvariant() -eq $HeartbeatServiceId
     } | Select-Object -First 1)
 
     $Firmware = $null
@@ -1236,10 +1237,11 @@ try {
                 if ($Text.Length -lt 1 -or $Text.Length -gt 2048 -or $Text.Contains([char]0)) {
                     throw 'hyper-v-console-text-invalid'
                 }
+                # TypeText takes ASCII only, and reports success for anything else.
+                if ($Text -match '[^\x00-\x7f]') { throw 'hyper-v-console-text-not-ascii' }
                 $Keyboard = Get-HyperVConsoleKeyboard $Context
                 for ($Offset = 0; $Offset -lt $Text.Length;) {
                     $Count = [Math]::Min(128, $Text.Length - $Offset)
-                    if ($Offset + $Count -lt $Text.Length -and [char]::IsHighSurrogate($Text[$Offset + $Count - 1])) { $Count-- }
                     $Chunk = $Text.Substring($Offset, $Count)
                     $null = Invoke-HyperVConsoleMethod $Keyboard 'TypeText' @{ asciiText = $Chunk }
                     $Offset += $Count
@@ -1327,19 +1329,31 @@ try {
                 if ($Action -eq "exec") {
                     $GuestCommand = [string]$Request.command
                     if ($GuestCommand.Length -lt 1 -or $GuestCommand.Length -gt 4096 -or $GuestCommand.Contains([char]0)) { throw "guest-command-invalid" }
+                    # Redirected output is written in the guest's OEM code page unless it is told otherwise.
+                    # param and using must stay the first statement of a command.
+                    $GuestProgram = [Management.Automation.Language.Parser]::ParseInput($GuestCommand, [ref]$null, [ref]$null)
+                    if ($null -eq $GuestProgram.ParamBlock -and @($GuestProgram.UsingStatements).Count -eq 0) {
+                        $GuestCommand = 'try{[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)}catch{};' + $GuestCommand
+                    }
                     $EncodedCommand = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($GuestCommand))
                     $GuestResult = Invoke-Command -Session $Session -ArgumentList $EncodedCommand -ScriptBlock {
                         param($Command)
+                        # The command has already run, so long output is shortened instead of losing its exit code.
+                        function Read-BoundedOutput([string]$Path) {
+                            $Text = [IO.File]::ReadAllText($Path)
+                            if ($Text.Length -le 16384) { return $Text }
+                            $Omitted = $Text.Length - 16000
+                            return $Text.Substring(0, 8000) + "`n[... $Omitted characters omitted ...]`n" + $Text.Substring($Text.Length - 8000)
+                        }
                         $StdoutPath = [IO.Path]::GetTempFileName()
                         $StderrPath = [IO.Path]::GetTempFileName()
                         try {
                             $Process = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',$Command) -Wait -PassThru -RedirectStandardOutput $StdoutPath -RedirectStandardError $StderrPath
-                            [ordered]@{ status = [int]$Process.ExitCode; stdout = [IO.File]::ReadAllText($StdoutPath); stderr = [IO.File]::ReadAllText($StderrPath) }
+                            [ordered]@{ status = [int]$Process.ExitCode; stdout = (Read-BoundedOutput $StdoutPath); stderr = (Read-BoundedOutput $StderrPath) }
                         } finally {
                             Remove-Item -LiteralPath $StdoutPath,$StderrPath -Force -ErrorAction SilentlyContinue
                         }
                     } -ErrorAction Stop
-                    if (([string]$GuestResult.stdout).Length -gt 16384 -or ([string]$GuestResult.stderr).Length -gt 16384) { throw "guest-output-too-large" }
                     Write-HyperVWindowsSuccess $Operation @([ordered]@{
                         action = "exec"; status = [int]$GuestResult.status
                         stdout = [string]$GuestResult.stdout; stderr = [string]$GuestResult.stderr
@@ -1374,7 +1388,8 @@ try {
                     $Encoded = Invoke-Command -Session $Session -ArgumentList $RemotePath,$Limit -ScriptBlock {
                         param($Path,$Maximum)
                         if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw 'guest-download-source-missing' }
-                        $Stream = [IO.File]::Open($Path,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+                        # A log that its program still writes is copied up to its length at this moment.
+                        $Stream = [IO.File]::Open($Path,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
                         try {
                             if ($Stream.Length -gt $Maximum) { throw 'guest-download-source-too-large' }
                             $Buffer = New-Object byte[] ([int]$Stream.Length)
@@ -1384,7 +1399,6 @@ try {
                                 if ($Read -le 0) { throw 'guest-download-source-changed' }
                                 $Offset += $Read
                             }
-                            if ($Stream.ReadByte() -ge 0) { throw 'guest-download-source-changed' }
                             [Convert]::ToBase64String($Buffer)
                         } finally { $Stream.Dispose() }
                     } -ErrorAction Stop

@@ -111,6 +111,17 @@ export function androidAvdHome(options = {}) {
     return resolve(home, ".android", "avd");
 }
 
+/** The user may keep the AVD home behind a link, for example on a larger disk. It is followed once; what
+ *  is below it must not be a link. */
+function physicalAvdHome(options) {
+    const home = androidAvdHome(options);
+    try { return realpathSync.native(home); }
+    catch (error) {
+        if (error.code === "ENOENT" || error.code === "ENOTDIR") return home;
+        throw error;
+    }
+}
+
 export function ownedAndroidAvdName(name, ownerId, suffixPattern = "[A-Za-z0-9._-]+") {
     if (!/^[a-f0-9]{16}$/.test(String(ownerId || ""))) return false;
     if (typeof name !== "string" || name.length > 128) return false;
@@ -173,7 +184,7 @@ function admitArtifact(names, candidate, metadata, canonical, root, rootIdentity
 }
 
 export function listOwnedAndroidAvdArtifacts(ownerId, options = {}) {
-    const root = androidAvdHome(options);
+    const root = physicalAvdHome(options);
     const rootIdentity = stableDirectory(root, "Android AVD home", options);
     if (!rootIdentity) return [];
     const mountPoints = options.mountPoints || linuxMountPoints();
@@ -241,6 +252,9 @@ export function removeOwnedAndroidAvdArtifacts(name, ownerId, options = {}) {
                 throw new Error("Android AVD quarantine directory is invalid");
             }
             const staged = [];
+            // Once files are being removed the rest is not put back: half an AVD looks whole at its old
+            // place. The next deletion clears what stays in the quarantine.
+            let removing = false;
             try {
                 for (const source of sources) {
                     const { path, identity, stagedName } = source;
@@ -269,9 +283,10 @@ export function removeOwnedAndroidAvdArtifacts(name, ownerId, options = {}) {
                 }
                 if (options.verifyInactive) assertInactive(options.verifyInactive(name), name, "during cleanup");
                 assertSafeRemovalTree(quarantine, artifact.rootIdentity, mountPoints, options);
+                removing = true;
                 rmSync(quarantine, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
             } catch (error) {
-                for (const entry of staged.reverse()) {
+                if (!removing) for (const entry of staged.reverse()) {
                     if (sameIdentity(artifact.root, artifact.rootIdentity)
                         && !existsSync(entry.originalPath)
                         && existsSync(entry.stagedPath)
@@ -375,7 +390,7 @@ async function assertArtifactIdentitiesAsync(artifact, entries, options) {
 }
 
 export async function listOwnedAndroidAvdArtifactsAsync(ownerId, options = {}) {
-    const root = androidAvdHome(options);
+    const root = physicalAvdHome(options);
     const rootIdentity = await stableDirectoryAsync(root, "Android AVD home", options);
     if (!rootIdentity) return [];
     const mountPoints = options.mountPoints || await linuxMountPointsAsync();
@@ -499,6 +514,7 @@ export async function removeOwnedAndroidAvdArtifactsAsync(name, ownerId, options
             throw new Error("Android AVD quarantine directory is invalid");
         }
         const staged = [];
+        let removing = false;
         const stagedEntries = () => [
             { path: quarantine, identity: quarantineIdentity },
             ...staged.map((entry) => ({ path: entry.stagedPath, identity: entry.identity })),
@@ -526,9 +542,10 @@ export async function removeOwnedAndroidAvdArtifactsAsync(name, ownerId, options
             await assertSafeRemovalTreeAsync(quarantine, artifact.rootIdentity, mountPoints, options);
             await assertArtifactIdentitiesAsync(artifact, stagedEntries(), options);
             assertNativeMutationFence(artifact, stagedEntries(), options);
+            removing = true;
             await asyncFs.rm(quarantine, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
         } catch (error) {
-            await rollbackStagedArtifacts(artifact, quarantine, quarantineIdentity, staged, options);
+            if (!removing) await rollbackStagedArtifacts(artifact, quarantine, quarantineIdentity, staged, options);
             throw error;
         }
         await assertArtifactIdentitiesAsync(artifact, [], options);

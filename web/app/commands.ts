@@ -1,8 +1,9 @@
-import { h, icon } from "../ui";
+import { h, icon, input } from "../ui";
 import { toolIcon } from "../ui/atoms/icon";
-import { openBox } from "../ui/molecules/dialog";
+import { box, openBox } from "../ui/organisms/dialog";
 import "./commands.css";
 import type { PanelEntry } from "./contract";
+import { isLetter } from "./keys";
 import { runtimes, sessionState } from "./labels";
 import { panels } from "./panels";
 import { search } from "./search";
@@ -54,14 +55,14 @@ export function openCommands(all: Command[], back: Element | null) {
     let found = all, at = 0;
     const list = h("ul",{id:"command-list",role:"listbox",ariaLabel:"이동과 명령"}), none = h("p",{class:"none",hidden:true},"찾는 항목이 없습니다.");
     none.setAttribute("role","status");
-    const input = h("input",{type:"text",role:"combobox",ariaLabel:"이동과 명령",ariaExpanded:"true",autocomplete:"off",spellcheck:false,
-        placeholder:"세션, 프로젝트, 도구 찾기",oninput() {
-        found = search(all,input.value);
+    const field = input({bare:true,label:"이동과 명령",placeholder:"세션, 프로젝트, 도구 찾기",oninput(words) {
+        found = search(all,words);
         at = 0;
         draw();
     }});
-    input.setAttribute("aria-controls",list.id);
-    const dialog = h("dialog",{class:"ui-dialog commands",ariaLabel:"이동과 명령"},input,list,none);
+    for (const [name,value] of [["role","combobox"],["aria-expanded","true"],["aria-controls",list.id]]) field.setAttribute(name,value);
+    field.spellcheck = false;
+    const dialog = box("commands","이동과 명령",field,list,none);
 
     function run(command: Command | undefined) {
         if (!command) return;
@@ -81,7 +82,7 @@ export function openCommands(all: Command[], back: Element | null) {
         const row = list.children[at];
         row?.setAttribute("aria-selected","true");
         row?.scrollIntoView({block:"nearest"});
-        input.setAttribute("aria-activedescendant",row?.id ?? "");
+        field.setAttribute("aria-activedescendant",row?.id ?? "");
     }
     dialog.addEventListener("keydown",event => {
         // Enter, Escape and the arrows belong to the input method while a syllable is being composed.
@@ -90,7 +91,7 @@ export function openCommands(all: Command[], back: Element | null) {
         if (event.key === "Enter") run(found[at]);
         else if (event.key === "ArrowDown" && length) mark((at + 1) % length);
         else if (event.key === "ArrowUp" && length) mark((at + length - 1) % length);
-        else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") dialog.close();
+        else if ((event.metaKey || event.ctrlKey) && isLetter(event,"k")) dialog.close();
         else return;
         event.preventDefault();
         event.stopPropagation();
@@ -100,5 +101,5 @@ export function openCommands(all: Command[], back: Element | null) {
         // The next list was opened before the browser told of the end of this one. A command that has run already took the focus where it belongs.
         if (!document.querySelector("dialog.commands[open]") && !dialog.returnValue && back instanceof HTMLElement && back.isConnected) back.focus();
     });
-    input.focus();
+    field.focus();
 }

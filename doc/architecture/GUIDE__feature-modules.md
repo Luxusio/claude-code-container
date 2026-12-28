@@ -21,12 +21,9 @@ A feature without a `composition` folder, such as `git`, `task` or `board`, wire
 Device Lab has its own package boundary. Its launch policy lives in
 `packages/device-lab/src/device-lab/broker/launch`.
 
-Use `createHostSession(events)` for each embedded invocation. Never mix the legacy
-singleton CLI functions with these sessions. Supply a cancellation registration
-that returns a disposer and an ownership-loss callback for this invocation.
-Ownership receipts, pending acquisition, cleanup and publication belong to the
-invocation. Native filesystem locks still coordinate processes and workspaces.
-A new scope cannot adopt or exempt a peer claim by passing its path.
+A process has one host session, `src/session.ts`. Ownership receipts, pending
+acquisition, cleanup and publication belong to it. Native filesystem locks
+coordinate processes and workspaces.
 
 Run `npm run typecheck:architecture` and the architecture tests, including
 `core-boundary.test.ts` and `module-graph.test.ts`. They cover inward dependencies,

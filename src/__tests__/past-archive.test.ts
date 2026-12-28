@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { coordinator } from "../agent/adapters/server.js";
 import { nativeProjects } from "../project/composition/native.js";
 import { archiveInTool, type ToolArchive } from "../server/adapters/tool-archive.js";
+import { laterArchives } from "../server/adapters/closed.js";
 import { pastTalks } from "../server/composition/past-talks.js";
 import { createSessions, type Sessions, type StartSession } from "../server/composition/sessions.js";
 import type { OwnerClient } from "../terminal/adapters/owner-client.js";
@@ -16,11 +17,12 @@ import { temporaryHome } from "./helpers/terminal-owner.js";
 // Made-up conversations in the places of the CLIs. The terminal owner, the accounts and the CLIs themselves are stand-ins.
 let home: string, root: string, project: string, checkout: string, sessions: Sessions, agents: ReturnType<typeof coordinator>;
 let open: {id: string; state: string; completed: boolean; refs: Record<string,unknown>; args: string[]; title: string}[], talks: Map<string,string>;
-let asked: ToolArchive[], refuses: boolean, container: boolean, told: string[];
+let asked: ToolArchive[], refuses: boolean, container: boolean, told: string[], reported: unknown[], unanswered: boolean;
 const owner = {leftovers:() => [],call:async (method: string, params: any) => {
     if (method === "settled") return new Promise(() => {});
     if (method === "list") return {sessions:open.map(s => ({mode:"pty",...s}))};
     if (method === "opened") return {owner:"owner",opened:open.some(s => s.id === params.id),session:open.find(s => s.id === params.id)};
+    if (method === "complete" && unanswered) throw new Error("no answer");
     if (method === "complete") return Object.assign(open.find(s => s.id === params.id)!,{completed:params.completed});
     const session = {id:params.id,project:params.project,pid:900000 + open.length,state:"running",completed:false,requestId:params.requestId,refs:params.refs,title:params.label + " 1",args:params.command.args};
     open.push(session);
@@ -34,7 +36,7 @@ function moveRollout(id: string, archived: boolean) {
 }
 
 beforeEach(() => {
-    home = temporaryHome(); [open,asked,told] = [[],[],[]]; talks = new Map(); refuses = false; container = false;
+    home = temporaryHome(); [open,asked,told,reported] = [[],[],[],[]]; unanswered = false; talks = new Map(); refuses = false; container = false;
     for (const name of ["CCC_PROFILE","CLAUDE_CONFIG_DIR","CODEX_HOME","GEMINI_CLI_HOME","XDG_DATA_HOME","OPENCODE_DB"]) vi.stubEnv(name,"");
     vi.stubEnv("HOME",home);
     root = join(home,"app"); mkdirSync(root);
@@ -43,7 +45,7 @@ beforeEach(() => {
     const projects = nativeProjects(), found = projects.open(root);
     project = found.project.id; checkout = found.checkout.id;
     agents = coordinator(() => () => {},20000);
-    const hosted = {coordinator:agents,port:1,watch:vi.fn()}, report = (error: unknown) => { throw error; };
+    const hosted = {coordinator:agents,port:1,watch:vi.fn()}, report = (error: unknown) => { if (!unanswered) throw error; reported.push(error); };
     const accounts = {conversationsOf:(ids: string[]) => new Map(ids.flatMap(id => talks.has(id) ? [[id,talks.get(id)!] as const] : [])),
         conversation:(session: string, id: string) => talks.set(session,id),assign:async () => undefined};
     const find = (_root: string, cwd: string) => { if (!container) throw new Error("none runs"); return {invocation:{} as never,containerId:"a".repeat(64),cwd}; };
@@ -54,7 +56,7 @@ beforeEach(() => {
         return true;
     };
     sessions = createSessions({projects,owner,entry:"/ccc.js",hosted:() => hosted,host:async () => hosted,accounts:() => accounts as never,archived:(_project,session) => told.push(session),
-        past:pastTalks({projects,profiles:() => ["default"],report,container:find,archive}),report,container:find});
+        past:pastTalks({projects,profiles:() => ["default"],report,container:find,archive}),report,container:find,later:laterArchives()});
 });
 afterEach(() => { agents.shutdown(); vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); });
 
@@ -161,6 +163,53 @@ it("keeps an ended session and its conversation alike, whichever side the user c
     // Nothing is new any more.
     await list();
     expect(told).toHaveLength(2);
+});
+
+it("tells the sessions later if it could not tell them now", async () => {
+    const id = codex();
+    await start({conversation:id});
+    open[0].state = "exited";
+    moveRollout(id,true);
+    unanswered = true;
+    await list();
+    expect([open[0].completed,reported.length]).toEqual([false,1]);
+    unanswered = false;
+    await list();
+    expect(open[0].completed).toBe(true);
+});
+
+it("does not archive a session again that the user took back although its CLI refused", async () => {
+    const id = codex(), session = await start({conversation:id});
+    Object.assign(open[0],{state:"exited",completed:true});
+    await sessions.archiveOf(project,session.id,true);
+    refuses = true;
+    open[0].completed = false;
+    await expect(sessions.archiveOf(project,session.id,false)).rejects.toMatchObject({code:"archive-refused"});
+    await list();
+    expect(open[0].completed).toBe(false);
+});
+
+it("lets an old look change nothing that the user has decided meanwhile", async () => {
+    const id = codex(), session = await start({conversation:id});
+    open[0].state = "exited";
+    moveRollout(id,true);
+    const looking = list(), decided = sessions.decide(session.id);
+    await looking;
+    expect(open[0].completed).toBe(false);
+    decided();
+    await list();
+    expect(open[0].completed).toBe(true);
+});
+
+it("archives in its CLI what the user archived while it ran, also after a restart of the server", async () => {
+    const id = codex(), session = await start({conversation:id});
+    open[0].completed = true;
+    expect(await sessions.archiveOf(project,session.id,true)).toBeUndefined();
+    await sessions.archiveLeft();
+    expect(asked).toEqual([]);
+    open[0].state = "exited";
+    await sessions.archiveLeft();
+    expect([existsSync(rollout(id,true)),laterArchives().all()]).toEqual([true,{}]);
 });
 
 it("leaves sessions alone that were archived before CCC told the CLIs", async () => {

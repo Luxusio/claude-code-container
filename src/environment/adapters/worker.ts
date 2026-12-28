@@ -4,9 +4,10 @@ import { promisify } from "node:util";
 import { z } from "zod";
 import { inspectDeviceRuntimeProcessIdentityAsync } from "@ccc/device-lab/device-lab-process-identity.js";
 import { cccHome } from "../../home-layout.js";
+import { ServerError } from "../../server/adapters/errors.js";
 import { requireHelper } from "../../system/adapters/helpers.js";
 import { terminalEnvironment } from "../../terminal/adapters/shell.js";
-import type { Files, Job, Observation, Operation } from "../domain/environment.js";
+import type { Files, FolderChange, Job, Observation, Operation } from "../domain/environment.js";
 
 const run = promisify(execFile);
 /** How to start the process. Tests that run from TypeScript sources add a loader. */
@@ -35,6 +36,12 @@ export function worker(launcher = defaultLauncher()) {
     return {
         observe: (root: string, profile: string, left = false) => read(observation,["observe",root,profile,...(left ? ["left"] : [])]),
         files: async (container: string) => await read(files,["files",container]) ?? undefined,
+        /** How many containers it was changed in. Throws with the reason if one did not take it. */
+        async folder(change: FolderChange) {
+            const {changed,problem} = await read(z.object({changed:count.optional(),problem:z.string().optional()}),["folder",JSON.stringify(change)]);
+            if (problem !== undefined) throw new ServerError("folder-not-attached",problem);
+            return changed;
+        },
         launch: (job: Job, failed: (error: Error) => void) => detached(["run",JSON.stringify(job)],failed),
         /** `started` tells the process of the shell from a later one with the same number. */
         shell: (root: string, profile: string, pid: number, started: string | null, failed: (error: Error) => void) => detached(["shell",root,profile,String(pid),started ?? ""],failed),

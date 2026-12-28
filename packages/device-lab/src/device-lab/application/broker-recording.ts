@@ -1,4 +1,4 @@
-import { recordingProvider, recordingUnsupported, recordingSerial, recordingLaunchPlan, recordingObject, recordingCopyPending } from "../domain/broker-recording.js";
+import { recordingProvider, recordingUnsupported, recordingSerial, recordingLaunchPlan, recordingObject, recordingCopyPending, recordingEndedUnseen } from "../domain/broker-recording.js";
 import type { BrokerRecordingRequest, BrokerRecordingRefusal, BrokerRecordingStatusOutcome, BrokerRecordingStartOutcome, BrokerRecordingStopOutcome, BrokerRecordingTarget } from "../domain/broker-recording.js";
 import type { BrokerRecordingPorts, BrokerRecordingExecution, BrokerRecordingSignal } from "../ports/broker-recording.js";
 const DEVICE_BROKER_RECORDING_STOP_TIMEOUT_MS = 3000;
@@ -15,16 +15,17 @@ export function createBrokerRecordingApplication(ports: BrokerRecordingPorts) {
             ? match.device.recording
             : null;
         const pending = recordingCopyPending(observedRecording);
-        const observation = !pending && observedRecording?.processIdentity && typeof observedRecording.pid === "number"
+        const observation = !pending && !recordingEndedUnseen(observedRecording) && observedRecording?.processIdentity && typeof observedRecording.pid === "number"
             ? ports.observeProcess(observedRecording.processIdentity, observedRecording.pid)
             : null;
         const recorderEnded = observation?.status === "mismatch" || observation?.status === "exited";
         const stopped = observedRecording && recorderEnded
             ? {...observedRecording, active: false, stoppedAt: ports.timestamp()} : null;
-        const recovery = stopped && recordingCopyPending(stopped) ? {...stopped, artifactCopyPending: true} : null;
+        const recovery = !stopped ? null : recordingCopyPending(stopped) ? {...stopped, artifactCopyPending: true}
+            : recordingEndedUnseen(stopped) ? stopped : null;
         const continued = observedRecording && observation?.processIdentity
             ? {...observedRecording, processIdentity: observation.processIdentity} : null;
-        const transition = !pending && observedRecording && (recorderEnded || continued)
+        const transition = !pending && !recordingEndedUnseen(observedRecording) && observedRecording && (recorderEnded || continued)
             ? transitionOwnerRecordingRuntime(ownerId, match.stateKey, String(parsed.deviceId), observedRecording, continued || recovery, match)
             : null;
         const recording = transition?.matched ? transition.device?.recording || null
@@ -105,7 +106,8 @@ export function createBrokerRecordingApplication(ports: BrokerRecordingPorts) {
         const leaseFailure = refreshPhysicalDeviceLeaseForOperation(ownerId, match, String(parsed.deviceId));
         if (leaseFailure) return leaseFailure;
         const recording = recordingObject(match.device.recording) && !Array.isArray(match.device.recording) ? match.device.recording : null;
-        const pending = recordingCopyPending(recording);
+        const endedUnseen = recordingEndedUnseen(recording);
+        const pending = recordingCopyPending(recording) || endedUnseen;
         if (!recording || (!recording.active && !pending)) {
             return {kind: "refused", reason: "conflict", error: "recording-not-active", ownerId, backend: match.backend, stateKey: match.stateKey, deviceId: parsed.deviceId, recording: recording || null};
         }
@@ -134,7 +136,8 @@ export function createBrokerRecordingApplication(ports: BrokerRecordingPorts) {
         let stopCommandFailed: BrokerRecordingExecution | null = null;
         const provider = recordingProvider(match.stateKey) || String(recording.provider || "unknown");
         // A copy-complete receipt identifies the destination already copied, even if a retry supplies another path.
-        const localPath = recording.artifactCopied === true && typeof recording.localPath === "string" ? recording.localPath
+        // simctl writes the file itself, where the start put it.
+        const localPath = (!android || recording.artifactCopied === true) && typeof recording.localPath === "string" ? recording.localPath
             : parsed.localPath || (typeof recording.localPath === "string" ? recording.localPath : ports.localPath(ownerId, match.stateKey, String(parsed.deviceId), "mp4"));
         if (android && serial && !alreadyStopped) {
             const stop = ports.stopAndroidRecording(context, serial);
@@ -157,6 +160,7 @@ export function createBrokerRecordingApplication(ports: BrokerRecordingPorts) {
         }
         let stoppedRecording: Record<string, unknown> = {...recording, active: false, localPath, stoppedAt: pending ? recording.stoppedAt : ports.timestamp()};
         let expectedRecording = recording;
+        let warning: { warning: "recording-file-missing" | "recording-file-incomplete"; detail: string } | null = null;
         if (android && serial && recordingCopyPending(stoppedRecording)) {
             stoppedRecording = {...stoppedRecording, artifactCopyPending: true};
             const retained = transitionOwnerRecordingRuntime(ownerId, match.stateKey, String(parsed.deviceId), recording, stoppedRecording, match);
@@ -165,13 +169,29 @@ export function createBrokerRecordingApplication(ports: BrokerRecordingPorts) {
             }
             if (stoppedRecording.artifactCopied !== true) {
                 ports.prepareOutput(localPath);
-                const pull = () => ports.pullAndroidRecording({ownerId, target: match, recording: stoppedRecording}, serial, String(stoppedRecording.remotePath), localPath);
-                let artifactCopy = pull();
+                const remotePath = String(stoppedRecording.remotePath);
+                const pull = () => ports.pullAndroidRecording({ownerId, target: match, recording: stoppedRecording}, serial, remotePath, localPath);
+                const look = () => ports.recordedFile({ownerId, target: match, recording: stoppedRecording}, serial, remotePath);
+                let artifactCopy = pull(), copiedBytes = -1;
                 for (let left = 10; artifactCopy.ok && !ports.artifactWhole(localPath) && left > 0; left--) {
                     await ports.pause(500);
+                    // A file that did not grow is not copied again.
+                    const file = look();
+                    if (file.state === "present" && file.bytes === copiedBytes) continue;
+                    copiedBytes = file.state === "present" ? file.bytes : -1;
                     artifactCopy = pull();
                 }
                 executions.push(artifactCopy);
+                if (!artifactCopy.ok && look().state === "missing") {
+                    // Nothing is left to wait for: without this the device could never record or be stopped again.
+                    const transition = transitionOwnerRecordingRuntime(ownerId, match.stateKey, String(parsed.deviceId), stoppedRecording, null, match);
+                    if (!transition.matched) {
+                        return {kind: "refused", reason: "conflict", error: "recording-runtime-state-conflict", ownerId, backend: match.backend, stateKey: match.stateKey, deviceId: parsed.deviceId, found: transition.found, currentRecording: transition.currentRecording, signal, executions};
+                    }
+                    return {kind: "stopped", ownerId, tool: parsed.tool, backend: match.backend, stateKey: match.stateKey, deviceId: parsed.deviceId, provider, signal, executions,
+                        warning: "recording-file-missing", detail: `There is no video: ${remotePath} is not on the device. A new recording can be started.`,
+                        recording: {...stoppedRecording, artifactCopyPending: false, artifactLost: true, localPath: null}, device: transition.device};
+                }
                 if (!artifactCopy.ok) {
                     return {kind: "stopped-with-copy-failure", error: "recording-artifact-copy-failed", ownerId, tool: parsed.tool, backend: match.backend, stateKey: match.stateKey, deviceId: parsed.deviceId, provider, signal, executions, recording: stoppedRecording, device: retained.device};
                 }
@@ -183,7 +203,9 @@ export function createBrokerRecordingApplication(ports: BrokerRecordingPorts) {
                 stoppedRecording = copiedRecording;
             }
             // One that never got its end stays on the device, so that nothing is lost.
-            const removal = ports.artifactWhole(localPath) ? ports.removeAndroidRecording({ownerId, target: match, recording: stoppedRecording}, serial, String(stoppedRecording.remotePath)) : null;
+            const whole = ports.artifactWhole(localPath);
+            if (!whole) warning = {warning: "recording-file-incomplete", detail: `The recording broke off and may not play. What the device has stays there as ${String(stoppedRecording.remotePath)}.`};
+            const removal = whole ? ports.removeAndroidRecording({ownerId, target: match, recording: stoppedRecording}, serial, String(stoppedRecording.remotePath)) : null;
             if (removal) executions.push(removal);
             if (removal && !removal.ok) {
                 return {kind: "refused", reason: "provider-failed", error: "recording-artifact-remove-failed", ownerId, backend: match.backend, stateKey: match.stateKey, deviceId: parsed.deviceId, signal, executions, recording: stoppedRecording};
@@ -194,7 +216,7 @@ export function createBrokerRecordingApplication(ports: BrokerRecordingPorts) {
         if (!transition.matched) {
             return {kind: "refused", reason: "conflict", error: "recording-runtime-state-conflict", ownerId, backend: match.backend, stateKey: match.stateKey, deviceId: parsed.deviceId, found: transition.found, currentRecording: transition.currentRecording, signal, executions};
         }
-        return {kind: "stopped", ownerId, tool: parsed.tool, backend: match.backend, stateKey: match.stateKey, deviceId: parsed.deviceId, provider, signal, executions,
+        return {kind: "stopped", ownerId, tool: parsed.tool, backend: match.backend, stateKey: match.stateKey, deviceId: parsed.deviceId, provider, signal, executions, ...(warning ?? {}),
             recording: {...stoppedRecording, ...(recordingCopyPending(stoppedRecording) ? {artifactCopyPending: false} : {})}, device: transition.device};
     }
 

@@ -135,24 +135,12 @@ export type SessionClaimRuntimeEquality = (from: SessionClaimObservation, to: Se
 
 const sameRuntimeDigest: SessionClaimRuntimeEquality = (from, to) => from.runtime.digest === to.runtime.digest;
 
+/** `preparing`: whether the other session has not yet the right to stop the container, because its command does not run yet. */
 export function canTransferSessionClaimObligation(from: SessionClaimObservation, to: SessionClaimObservation,
-    sameRuntime: SessionClaimRuntimeEquality = sameRuntimeDigest): boolean {
+    sameRuntime: SessionClaimRuntimeEquality = sameRuntimeDigest, preparing = false): boolean {
     const source = currentSessionClaimAuthority(from);
     const target = to.lastAcknowledged;
     return from.claim.path !== to.claim.path && source !== null && to.registration === "ready" && to.pending === null
-        && target?.generation === to.generation && target.cleanupEnabled && target.containerId === source.containerId
+        && target?.generation === to.generation && target.cleanupEnabled !== preparing && target.containerId === source.containerId
         && sameRuntime(from, to) && from.binding.prefix === to.binding.prefix;
-}
-
-/** Called only for the qualified, positively dead cohort. Differing authorities remain incomplete. */
-export function selectSessionClaimRecoverySurvivor(observations: readonly SessionClaimObservation[],
-    sameRuntime: SessionClaimRuntimeEquality = sameRuntimeDigest): SessionClaimObservation | null {
-    if (!observations.length) return null;
-    const eligible = observations.filter(item => item.registration === "ready" && item.pending === null
-        && item.lastAcknowledged?.generation === item.generation && item.lastAcknowledged.cleanupEnabled
-        && item.lastAcknowledged.containerId !== null
-        && currentSessionClaimAuthority(item)?.containerId === item.lastAcknowledged.containerId);
-    const survivor = [...eligible].sort((a, b) => a.claim.path < b.claim.path ? -1 : a.claim.path > b.claim.path ? 1 : 0)[0];
-    if (!survivor) return null;
-    return observations.every(item => item === survivor || canTransferSessionClaimObligation(item, survivor, sameRuntime)) ? survivor : null;
 }

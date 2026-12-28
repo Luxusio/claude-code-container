@@ -1,0 +1,134 @@
+import { strict as assert } from "node:assert";
+
+const id = n => `00000000-0000-4000-8000-00000000000${n}`;
+const task = (n,more = {}) => ({id:id(n),project:"p",title:"작업 " + n,revision:1,state:"doing",steps:[{id:"s1",title:"하나",done:false},{id:"s2",title:"둘",done:false}],changed:n,log:[],pieces:[],shown:{state:"doing"},...more});
+async function begin(t,tasks) {
+    await t.on("taskList",{answer:{tasks}});
+    await t.on("taskRead",{answer:"=>({task:" + JSON.stringify(tasks) + ".find(t => t.id === asked.id)})"});
+    await t.on("projectList",{answer:{projects:[{id:"p",name:"p"}]}});
+    await t.on("inboxList",{answer:{notices:[]}});
+    await t.on("boardOf",{answer:{}});
+    await t.on("sessionList",{answer:{sessions:[{id:"s",project:"p",title:"s",state:"running",source:"ccc",refs:{runtime:"claude"}}]}});
+}
+
+export const parts = {
+    async "a new task whose answer was lost is asked for again with the same id"(t) {
+        await begin(t,[]);
+        await t.on("taskAdd",{failure:{code:"unconfirmed",kind:"unsure",text:"모릅니다."}});
+        await t.panel("tasks",{});
+        await t.page.getByRole("button",{name:"작업 추가"}).click();
+        await t.page.getByLabel("제목").fill("새 작업");
+        for (const _ of [1,2]) { await t.page.getByRole("button",{name:"추가",exact:true}).click(); await t.settle(); }
+        const ids = (await t.calls("taskAdd")).map(c => c.params.requestId);
+        assert.equal(ids.length,2);
+        assert.equal(ids[0],ids[1]);
+        await t.page.getByLabel("제목").fill("다른 작업");
+        await t.page.getByRole("button",{name:"추가",exact:true}).click();
+        await t.settle();
+        assert.notEqual((await t.calls("taskAdd"))[2].params.requestId,ids[0],"another content is another task");
+    },
+    async "the end of a message to one task clears nothing that is written for another"(t) {
+        await begin(t,[task(1,{session:"s"}),task(2,{session:"s"})]);
+        await t.panel("tasks",{task:id(1)});
+        await t.settle();
+        const field = t.page.getByLabel("이 작업에 대해 말하기");
+        await field.fill("같은 말");
+        await field.press("Enter");
+        const sent = await t.open("messageSend");
+        await t.scope({task:id(2)});
+        await t.settle();
+        await field.fill("같은 말");
+        await t.answer(sent.number,{});
+        await t.settle();
+        assert.equal(await field.inputValue(),"같은 말");
+    },
+    async "a step that could not be saved is not shown as done"(t) {
+        await begin(t,[task(1)]);
+        await t.on("taskChange",{failure:{}});
+        await t.panel("tasks",{task:id(1)});
+        const box = t.page.getByLabel("하나");
+        await box.click();
+        await t.settle();
+        assert.equal((await t.calls("taskChange")).length,1);
+        assert.equal(await box.isChecked(),false);
+        assert.equal((await t.failures()).length,1,"it is said once, by the page of the task");
+    },
+    async "a step that is refused because the agent changed the task is not shown as done"(t) {
+        await begin(t,[task(1)]);
+        await t.on("taskChange",{held:true});
+        await t.panel("tasks",{task:id(1)});
+        await t.page.getByLabel("하나").click();
+        const asked = await t.open("taskChange");
+        await t.on("taskRead",{answer:{task:task(1,{revision:2,title:"새 제목"})}});
+        await t.on("taskList",{answer:{tasks:[task(1,{revision:2,title:"새 제목"})]}});
+        await t.fail(asked.number,{code:"changed"});
+        await t.page.getByRole("heading",{name:"새 제목"}).waitFor();
+        await t.settle();
+        assert.equal(await t.page.getByLabel("하나").isChecked(),false);
+    },
+    async "of two quick ticks only the one that was saved is shown as done"(t) {
+        await begin(t,[task(1)]);
+        await t.on("taskChange",{held:true});
+        await t.panel("tasks",{task:id(1)});
+        await t.page.getByLabel("하나").click();
+        await t.page.getByLabel("둘").click();
+        const now = task(1,{revision:2,steps:task(1).steps.map(s => ({...s,done:s.id === "s1"}))});
+        await t.on("taskRead",{answer:{task:now}});
+        await t.on("taskList",{answer:{tasks:[now]}});
+        await t.answer((await t.open("taskChange")).number,{});
+        await t.settle();
+        await t.fail((await t.open("taskChange")).number,{});
+        await t.settle();
+        assert.deepEqual([await t.page.getByLabel("하나").isChecked(),await t.page.getByLabel("둘").isChecked()],[true,false]);
+    },
+    async "steps that are ticked one after the other are all saved, each on top of the one before"(t) {
+        await begin(t,[task(1)]);
+        await t.panel("tasks",{task:id(1)});
+        await t.page.getByLabel("하나").click();
+        await t.page.getByLabel("둘").click();
+        const first = await t.open("taskChange");
+        assert.equal((await t.calls("taskChange")).length,1);
+        const now = task(1,{revision:2,steps:task(1).steps.map(s => ({...s,done:s.id === "s1"}))});
+        await t.on("taskList",{answer:{tasks:[now]}});
+        await t.on("taskRead",{answer:{task:now}});
+        await t.answer(first.number,{task:now});
+        const second = await t.open("taskChange");
+        assert.deepEqual([second.params.revision,second.params.steps.map(s => s.done)],[2,[true,true]]);
+    },
+    async "an edit goes on when the agent changed the task meanwhile, and loses neither side"(t) {
+        await begin(t,[task(1)]);
+        await t.panel("tasks",{task:id(1)});
+        await t.page.getByRole("button",{name:"작업 메뉴"}).click();
+        await t.page.getByRole("menuitem",{name:"수정"}).click();
+        const steps = t.page.getByLabel("단계"), save = t.page.getByRole("button",{name:"저장",exact:true});
+        await steps.fill("하나\n둘\n내가 쓴 것");
+        await t.on("taskRead",{answer:{task:task(1,{revision:5,steps:[{id:"s1",title:"하나",done:true},{id:"s2",title:"둘",done:false},{id:"s3",title:"AI가 쓴 것",done:false}]})}});
+        await t.on("taskChange",{failure:{code:"changed"}});
+        await save.click();
+        await t.page.getByText("새 내용을 합쳤습니다").waitFor();
+        assert.equal(await steps.inputValue(),"하나\n둘\n내가 쓴 것\nAI가 쓴 것");
+        await t.on("taskChange",{answer:{}});
+        await save.click();
+        await t.settle();
+        const {revision,steps:sent} = (await t.calls("taskChange")).at(-1).params;
+        assert.deepEqual([revision,sent[0]],[5,{id:"s1",title:"하나",done:true}]);
+    },
+    async "too many steps are said at the field, and nothing is sent"(t) {
+        await begin(t,[]);
+        await t.panel("tasks",{});
+        await t.page.getByRole("button",{name:"작업 추가"}).click();
+        await t.page.getByLabel("제목").fill("긴 작업");
+        await t.page.getByLabel("단계").fill(Array.from({length:51},(_,i) => "단계 " + i).join("\n"));
+        await t.page.getByRole("button",{name:"추가",exact:true}).click();
+        await t.page.getByText("단계는 50개까지 적을 수 있습니다.").waitFor();
+        assert.equal((await t.calls("taskAdd")).length,0);
+    },
+    async "the task of a project that was put away is still there"(t) {
+        await begin(t,[]);
+        await t.on("projectList",{answer:{projects:[{id:"p",name:"p",archived:true}]}});
+        await t.on("taskList",{answer:"=>({tasks:asked.project === 'p' ? [" + JSON.stringify(task(1)) + "] : []})"});
+        await t.on("taskRead",{answer:{task:task(1)}});
+        await t.panel("tasks",{task:id(1)});
+        await t.page.getByRole("heading",{name:"작업 1"}).waitFor();
+    },
+};

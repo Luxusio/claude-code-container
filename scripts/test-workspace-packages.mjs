@@ -4,7 +4,7 @@ import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, re
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { assembleWorkspaceRuntime } from "./workspace-build.mjs";
+import { assembleWorkspaceRuntime, runtimePackages } from "./workspace-build.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const outputLimit = 4 * 1024 * 1024;
@@ -47,7 +47,7 @@ function validatePackageLayout(packageRoot) {
     }
     const binTargets = bin => typeof bin === "string" ? [bin] : Object.values(bin || {});
     for (const target of binTargets(manifest.bin)) requireFile(join(packageRoot, target));
-    for (const name of ["device-lab", "hyper-v"]) {
+    for (const name of runtimePackages) {
         const directory = join(packageRoot, "dist/packages", name);
         const pkg = JSON.parse(readFileSync(join(directory, "package.json"), "utf8"));
         assert.equal(pkg.name, `@ccc/${name}`);
@@ -66,7 +66,7 @@ function validatePackageLayout(packageRoot) {
             } else requireFile(absolute);
         }
         for (const target of binTargets(pkg.bin)) requireFile(join(directory, target));
-        assert(readdirSync(join(directory, "powershell")).length > 0, `Missing ${name} native assets`);
+        if (["device-lab", "hyper-v"].includes(name)) assert(readdirSync(join(directory, "powershell")).length > 0, `Missing ${name} native assets`);
     }
     const appium = join(packageRoot, "dist/packages/device-lab/appium-runtime");
     for (const file of ["package.json", "package-lock.json"]) requireFile(join(appium, file));

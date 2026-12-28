@@ -1,3 +1,4 @@
+import { reachedAsync, sandboxMachineState } from '../../../../providers/domain/lifecycle/machine-state.mjs';
 import { brokerWindowsSandboxField as field, brokerWindowsSandboxRecord, brokerWindowsSandboxCommandSucceeded as succeeded, brokerWindowsSandboxRuntimeChoice } from '../../domain/lifecycle/windows-sandbox-lifecycle.js';
 import type { BrokerWindowsSandboxResult, BrokerWindowsSandboxPrepared, BrokerWindowsSandboxInput, BrokerWindowsSandboxOutcome, BrokerWindowsSandboxFacts } from '../../domain/lifecycle/windows-sandbox-lifecycle.js';
 import type { BrokerWindowsSandboxLifecyclePorts } from '../../ports/lifecycle/windows-sandbox-lifecycle.js';
@@ -48,7 +49,7 @@ export function createBrokerWindowsSandboxLifecycle<Prepared, Receipt>(ports: Br
         if(collision?.kind==='preexisting')return {kind:'refused',category:'provider-failed',error:'windows-sandbox-runtime-already-present',detail:collision.error,facts:{device,invoked:false,mutatesHost:false}};
         let runtime:{sandboxId?:string;requestedSandboxId?:string;minimized:boolean}={sandboxId:prepared.sandboxId,minimized:prepared.minimized};
         if(parsed.command==='device_start') {
-            const lock=ports.claimSingleton(ownerId,device,prepared.sandboxId);
+            const lock=ports.claimSingleton(ownerId,device,prepared.sandboxId,...ports.platform==='win32'&&baseline?.ok?[baseline.sandboxIds]:[]);
             if(!lock.ok)return {kind:'refused',category:'conflict',error:'windows-sandbox-host-busy',detail:lock.error,lock:lock.lock};
         }
         const auxiliary=parsed.command==='device_stop'||parsed.command==='device_delete'?ports.cleanupAuxiliary(ownerId,parsed,expected):null;
@@ -61,7 +62,11 @@ export function createBrokerWindowsSandboxLifecycle<Prepared, Receipt>(ports: Br
         const windowSnapshot=helper&&prepared.minimized&&ports.platform==='win32'?await ports.snapshotWindows(bounds):null;
         const handles=windowSnapshot&&succeeded(windowSnapshot)?windowSnapshot.handles:null;
         const execution=await ports.run(prepared.handle,bounds);
-        let success=succeeded(execution);
+        const {handle}=prepared,stoppedId=parsed.command==='device_start'?undefined:prepared.sandboxId;
+        let success=stoppedId?await reachedAsync('stop',succeeded(execution),async()=>{
+            const listed=await ports.listRuntime(handle,{timeoutMs:Math.min(10000,ports.commandTimeoutMs),outputLimit:ports.outputLimit});
+            return sandboxMachineState(succeeded(listed)?listed.ids:null,stoppedId);
+        }):succeeded(execution);
         const mutatedHost=success||auxiliary?.result.changed===true||auxiliary?.result.appium.cleared===true||auxiliary?.result.recording.cleared===true||auxiliary?.result.minimizeWatchdog.cleared===true;
         let registration:BrokerWindowsSandboxResult<Receipt>|null=null,watchdog:BrokerWindowsSandboxResult<Receipt>|null=null,confirmation:BrokerWindowsSandboxResult<Receipt>|null=null;
         let watchdogCleanup:ReturnType<typeof ports.cancelWatchdog>|null=null;

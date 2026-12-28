@@ -1,12 +1,12 @@
 import { wholeReference, type Comparison, type Test } from "../../src/automation/domain/template.js";
 import type { StepDefinition } from "../../src/automation/domain/rule.js";
-import { button, checkbox, details, field, h, iconButton, input, notice, section, select, textarea, toggle, type Child, type Option } from "../ui";
+import { button, checkbox, details, field, h, iconButton, input, notice, section, select, textarea, toggle, type Child, type Option, suggest } from "../ui";
 import { comparisons, compatible, sources, type Catalog, type Choices, type Definition, type Json, type JsonObject, type Problem, type Schema,
     type Source } from "./model";
 import { isPluginList, pick } from "./names";
 import { schedule } from "./schedule";
 import { known as knownBy, wording, type Wording } from "./blocks";
-import { group, offered, written } from "./values";
+import { basis, basisOf, group, offered, written } from "./values";
 
 const together: Option[] = [["all","모두 맞으면"],["any","하나라도 맞으면"],["not","모두 맞지는 않으면"]].map(([value,label]) => ({value,label})), deepest = 2;
 /** A group without tests says nothing, so it goes with its last one. */
@@ -63,7 +63,7 @@ export interface EditorPorts {
 export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPorts) {
     const {catalog,changed} = ports;
     const open: {dispose(): void}[] = [];
-    let ended = false, lists: HTMLElement[] = [], told: {host: HTMLElement; step?: string}[] = [];
+    let ended = false, told: {host: HTMLElement; step?: string}[] = [];
     /** Typing keeps the focus. Only a different structure draws the form again. */
     const redraw = () => { changed(); draw(); };
 
@@ -177,19 +177,18 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
     }
     /** `when` of a rule or a step. Without a condition there is none. */
     function tests(holder: {when?: Test[]}, from: Source[]) {
-        const values = "auto-values-" + lists.length;
-        lists.push(h("datalist",{id:values},...from.map(s => h("option",{value:"{{" + s.path + "}}"},s.label))));
         const first = (): Test => ({value:from[0] ? "{{" + from[0].path + "}}" : "",is:"equals",to:""});
         const comparison = (test: Comparison) => {
             const left = input({label:"비교할 값",value:written(test.value),oninput:v => { test.value = v; changed(); }});
-            left.setAttribute("list",values);
+            suggest(left,() => from.map(s => ({value:"{{" + s.path + "}}",label:s.label})));
             return [left,
                 select(comparisons,{label:"비교",value:test.is,onchange(v) {
                     test.is = v as Comparison["is"];
                     if (v === "exists" || v === "missing") delete test.to;
+                    else if (Array.isArray(test.to) || v === "one-of") test.to = basisOf(test.is,basis(test.to));
                     redraw();
                 }}),
-                test.is !== "exists" && test.is !== "missing" && input({label:"기준 값",value:written(test.to),oninput:v => { test.to = v; changed(); }})];
+                test.is !== "exists" && test.is !== "missing" && input({label:"기준 값",value:basis(test.to),oninput:v => { test.to = basisOf(test.is,v); changed(); }})];
         };
         // Belongs to the holder only once something is in it.
         const top = holder.when ?? [], put = (list: Test[], test: Test) => { list.push(test); if (list === top) holder.when = top; redraw(); };
@@ -314,11 +313,16 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
         return section("실행 방식",[h("div",{class:"auto-fields"},limit.root,
             h("div",{class:"auto-switch"},told,h("small",{class:"ui-quiet"},"실행이 끝나면 알림에 남깁니다. 실패와 질문은 항상 알립니다.")))]);
     }
+    /** Values that whoever made the rule left to be changed. */
+    function named() {
+        const {settings = []} = d;
+        return section("설정값",[h("div",{class:"auto-fields"},...settings.map(s => valueField(s.name,{title:s.title,type:typeof s.value},s.value,[],
+            v => { s.value = (v ?? (typeof s.value === "number" ? 0 : "")) as typeof s.value; })))],{hint:"단계와 조건이 함께 쓰는 값입니다."});
+    }
     function draw() {
         for (const item of open.splice(0)) item.dispose();
         const scroller = root.parentElement, scroll = scroller?.scrollTop ?? 0;
         const active = document.activeElement, focused = active && root.contains(active) ? active.getAttribute("aria-label") : null;
-        lists = [];
         told = [];
         names.clear();
         if (ports.only) return root.replaceChildren(...(ports.only === "trigger" ? [trigger()] : single(ports.only).filter(n => !!n)));
@@ -327,11 +331,11 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
         root.replaceChildren(...[
             room(),
             start,
+            ...(d.settings?.length ? [named()] : []),
             ...d.steps.map(card),
             h("div",{class:"auto-add"},select(steps,{label:"단계 추가",onchange:add})),
             ...(d.failed ? [notice({kind:"state",title:`실패하면 실행할 단계가 ${d.failed.length}개 있습니다`,text:"‘블록’ 화면에서 고칠 수 있습니다."})] : []),
             running(),
-            ...lists,
         ]);
         tell();
         if (scroller) scroller.scrollTop = scroll;

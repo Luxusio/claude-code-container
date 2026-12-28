@@ -19,6 +19,8 @@ export interface RemovalFacts extends WorkFacts {
     remains: boolean;
     broken: boolean;
     sessions: number;
+    /** Docker does not tell whether a container uses the folder. */
+    containersUnknown?: boolean;
     lastFolder: boolean;
 }
 /** Also for a session that starts after the look. */
@@ -31,6 +33,7 @@ const checks: [code: string, message: string, applies: (f: RemovalFacts) => bool
         + "남은 파일을 확인하고 이 폴더를 직접 지운 뒤 다시 정리하세요. 나머지는 CCC가 마칩니다.",f => f.remains],
     ["links-broken","The Git links of this folder do not match its path. Repair them with Git first.",f => f.broken],
     ["in-use",inUse,f => f.sessions > 0],
+    ["environment-unknown","Docker does not say whether a container still uses this folder. Check that it answers, then try again.",f => f.containersUnknown === true],
     ["locked","This worktree is locked. Unlock it with Git first.",f => f.locked],
     ["operation","Finish or abort the running Git operation first.",f => f.operation !== undefined],
     ["dirty","This folder has changes that are not committed.",f => f.changes > 0],

@@ -84,12 +84,15 @@ def grant(fd, path):
             child_path = path + "/" + name
             if child_path in mounts:
                 continue
-            metadata = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            # Another session of this profile may remove its temporary files meanwhile.
+            try: metadata = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            except FileNotFoundError: continue
             if not (stat.S_ISDIR(metadata.st_mode) or stat.S_ISREG(metadata.st_mode)):
                 continue
             if root_path == '/home/ccc/.codex' and path == root_path and name in ('auth.json', 'config.toml') and not stat.S_ISREG(metadata.st_mode):
                 raise RuntimeError('Invalid Codex credential file')
-            child = os.open(name, flags | (os.O_DIRECTORY if stat.S_ISDIR(metadata.st_mode) else 0), dir_fd=fd)
+            try: child = os.open(name, flags | (os.O_DIRECTORY if stat.S_ISDIR(metadata.st_mode) else 0), dir_fd=fd)
+            except FileNotFoundError: continue
             try: grant(child, child_path)
             finally: os.close(child)
 fd = os.open("/", flags | os.O_DIRECTORY)
@@ -337,7 +340,7 @@ function createNativeWindowsCodexRecoveryPorts(cli: string, target: string, runn
     const run = (mode: "probe" | "repair") => native(["exec", "-i", target, "python3", "-I", "-", mode], { input: CODEX_CONTROL_SOCKET_RECOVERY, encoding: "utf8", timeout: 10000 });
     return {
         probePrivateState: () => {
-            const probe = native(["exec", target, "python3", "-c", CODEX_STATE_OWNER_PROBE], { encoding: "utf8", timeout: 10000 });
+            const probe = native(["exec", target, "python3", "-I", "-c", CODEX_STATE_OWNER_PROBE], { encoding: "utf8", timeout: 10000 });
             if (!probe.error && probe.status === 0) return "healthy";
             if (probe.error || probe.status !== 1) throw new Error(`Codex private state ownership probe failed: ${probe.error?.message ?? probe.stderr?.trim() ?? `exit ${probe.status}`}`, { cause: probe.error });
             return "repair-required";
@@ -423,7 +426,7 @@ function createNativeWindowsCodexRecoveryPorts(cli: string, target: string, runn
             }
         },
         controlPeerServer: (_context, peer) => {
-            const processProbe = native(["exec", "--user", "root", peer.id, "python3", "-c", "import glob,os,sys; found=False\nfor path in glob.glob('/proc/[0-9]*/cmdline'):\n try:\n  args=open(path,'rb').read().split(b'\\0'); found=found or (b'codex' in os.path.basename(args[0]) and b'app-server' in args[1:])\n except (FileNotFoundError,PermissionError): pass\nsys.exit(10 if found else 0)"], { encoding: "utf8", timeout: 10000 });
+            const processProbe = native(["exec", "--user", "root", peer.id, "python3", "-I", "-c", "import glob,os,sys; found=False\nfor path in glob.glob('/proc/[0-9]*/cmdline'):\n try:\n  args=open(path,'rb').read().split(b'\\0'); found=found or (b'codex' in os.path.basename(args[0]) and b'app-server' in args[1:])\n except (FileNotFoundError,PermissionError): pass\nsys.exit(10 if found else 0)"], { encoding: "utf8", timeout: 10000 });
             return processProbe.error || processProbe.status !== 0 ? "may-be-serving" : "absent";
         },
         quarantineControlSocket: _context => {

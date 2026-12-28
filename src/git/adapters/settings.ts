@@ -3,6 +3,7 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSyn
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { z } from "zod";
+import { probeDeviceRuntimeProcessLiveness } from "@ccc/device-lab/device-lab-process-identity.js";
 import { nativeFolders } from "../../project/adapters/folders.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import { featureDirectory, jsonStore } from "../../server/adapters/json-store.js";
@@ -242,7 +243,7 @@ export function fillPlace(place: string, common: string, files: PrivateFiles, mo
 export function noteAdded(place: string, args: readonly string[], common: string) {
     if (args[0] === "worktree" && args[1] === "add") writeFileSync(join(place,"adds"),JSON.stringify({path:args.at(-2),common}));
 }
-const isRunning = (pid: number) => { try { process.kill(pid,0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code !== "ESRCH"; } };
+const isRunning = (pid: number) => probeDeviceRuntimeProcessLiveness(pid) !== "exited";
 /** Removes the settings that a killed process left behind: they can hold a login. */
 export function clearPlaces(folder: string) {
     for (const name of readdirSync(folder)) {

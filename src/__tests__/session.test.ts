@@ -65,6 +65,11 @@ function fixtureWrite(path: string, content: string): void {
 function isClaimPath(path: unknown): path is string {
     return typeof path === "string" && (path.endsWith(".lock") || path.includes(".lock."));
 }
+// Its own test writes real files. Here the record goes to the same place in one step.
+vi.mock("../session/adapters/whole-file.js", async () => {
+    const { writeFileSync } = await import("fs");
+    return { createWholeFile: (path: string, content: string) => writeFileSync(path, content, { mode: 0o600, flag: "wx" }) };
+});
 vi.mock("fs", async (importOriginal) => {
     const actual = (await importOriginal()) as Record<string, unknown>;
     return {
@@ -188,7 +193,6 @@ const {
     clearSession,
     createSessionLock,
     removeSessionLock,
-    getActiveSessionsForProject,
     getActiveSessionsForContainer,
     getSessionLockClaimsForContainer,
     getSessionLockClaimsForProjectFamily,
@@ -758,7 +762,7 @@ describe("session.ts", () => {
             const script = String(mockSpawnSync.mock.calls[0]?.[1]?.at(-1));
             expect(script).toContain("}\ncatch [System.ArgumentException]");
             expect(script).not.toContain("}; catch");
-            expect(mockSpawnSync.mock.calls[0]?.[2]).toMatchObject({ timeout: 5000 });
+            expect(mockSpawnSync.mock.calls[0]?.[2]).toMatchObject({ timeout: 20_000 });
             expect(mockWriteFileSync).toHaveBeenCalledOnce();
         });
 
@@ -1244,7 +1248,6 @@ describe("session.ts", () => {
             mockSpawnSync.mockReturnValue({ status: 0, stdout: "MISSING\n", stderr: "" });
 
             expect(getActiveSessionsForContainer("proj-abc")).toEqual([]);
-            expect(getActiveSessionsForProject("proj-abc")).toEqual([]);
             expect(getActiveSessionsForProjectFamily("proj-abc")).toEqual([]);
             expect(getSessionLockClaimsForContainer("proj-abc")).toEqual(["proj-abc--legacy.lock"]);
             expect(mockUnlinkSync).not.toHaveBeenCalled();
@@ -1362,32 +1365,6 @@ describe("session.ts", () => {
 
             expect(getActiveSessionsForContainer("my-project-abc--p--work"))
                 .toEqual(["my-project-abc--p--work--sessaabbccdd112233.lock"]);
-        });
-    });
-
-    // ── getActiveSessionsForProject (backward compat) ────────────────────────
-
-    describe("getActiveSessionsForProject", () => {
-        it("delegates to getActiveSessionsForContainer", () => {
-            mockExistsSync.mockReturnValue(true);
-            mockReaddirSync.mockReturnValue([
-                "my-project-abc--session1aabbccdd11223344.lock",
-            ]);
-            mockReadFileSync.mockReturnValue(String(process.pid));
-            vi.spyOn(process, "kill").mockImplementation(() => true);
-
-            const result = getActiveSessionsForProject("my-project-abc");
-
-            expect(result).toContain("my-project-abc--session1aabbccdd11223344.lock");
-        });
-
-        it("creates and reads an empty locks directory when it does not exist", () => {
-            mockExistsSync.mockReturnValue(false);
-
-            const result = getActiveSessionsForProject("my-project-abc");
-
-            expect(result).toEqual([]);
-            expect(mockReaddirSync).toHaveBeenCalledOnce();
         });
     });
 
@@ -1527,15 +1504,13 @@ describe("session.ts", () => {
             vi.spyOn(process, "kill").mockImplementation(() => {
                 throw Object.assign(new Error("missing parent"), { code: "ESRCH" });
             });
-            const inspectContainer = vi.fn(() => { throw new Error("Stale reconciliation must not inspect a container"); });
 
-            expect(getSessionLockClaimsForContainer("proj-abc", { projectPath, inspectContainer })).toEqual([]);
+            expect(getSessionLockClaimsForContainer("proj-abc", { projectPath })).toEqual([]);
 
             expect(mockUnlinkSync.mock.calls.map(([path]) => path)).toEqual([
                 lockFile, `${lockFile}.guardian.json`, `${lockFile}.runtime.json`,
             ]);
             expect([lockFile, `${lockFile}.guardian.json`, `${lockFile}.runtime.json`].some(path => claimFiles.has(path))).toBe(false);
-            expect(inspectContainer).not.toHaveBeenCalled();
             expect(mockNativeEnumeration).not.toHaveBeenCalled();
             expect(mockSpawnSync).not.toHaveBeenCalled();
             expect(mockCleanupOwnerDevices).not.toHaveBeenCalled();
@@ -1559,16 +1534,14 @@ describe("session.ts", () => {
             mockUnlinkSync.mockImplementation((path: string) => {
                 if (path === lockFile) fixtureWrite(guardian, originalGuardian.content);
             });
-            const inspectContainer = vi.fn();
 
-            expect(getSessionLockClaimsForContainer("proj-abc", { projectPath, inspectContainer })).toEqual([]);
+            expect(getSessionLockClaimsForContainer("proj-abc", { projectPath })).toEqual([]);
 
             expect(claimFiles.has(lockFile)).toBe(false);
             expect(claimFiles.has(runtime)).toBe(false);
             expect(claimFiles.get(guardian)?.content).toBe(originalGuardian.content);
             expect(claimFiles.get(guardian)?.inode).not.toBe(originalGuardian.inode);
             expect(mockUnlinkSync).not.toHaveBeenCalledWith(guardian);
-            expect(inspectContainer).not.toHaveBeenCalled();
             expect(mockNativeEnumeration).not.toHaveBeenCalled();
             expect(mockSpawnSync).not.toHaveBeenCalled();
         });
@@ -2538,7 +2511,7 @@ describe("session.ts", () => {
             process.removeAllListeners("SIGHUP");
         });
 
-        it("cleanup callback calls cleanupSession and process.exit(0) when signal fires", () => {
+        it("cleanup callback calls cleanupSession and exits as interrupted when signal fires", () => {
             const projectId = "my-project-abc123";
             const lockFileName = `${projectId}--aabbccddeeff00112233445566778899.lock`;
             const lockFile = join(fixtureLocks, lockFileName);
@@ -2561,7 +2534,7 @@ describe("session.ts", () => {
             process.emit("SIGINT");
 
             expect(mockUnlinkSync).toHaveBeenCalledWith(lockFile);
-            expect(mockExit).toHaveBeenCalledWith(0);
+            expect(mockExit).toHaveBeenCalledWith(130);
 
             mockExit.mockRestore();
             process.removeAllListeners("SIGTERM");

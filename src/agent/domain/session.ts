@@ -4,7 +4,7 @@ import type { Activity } from "./activity.js";
 import type { Assignment } from "./assignment.js";
 import type { CreatePermission } from "./permission.js";
 
-/** Where work runs. IDs and names only. Without a checkout it uses the defaults of the project. */
+/** Where work runs. IDs and names only. Without a checkout it uses the defaults of the project. A terminal of the user has no `checkouts`. */
 export interface Place { checkout?: string; checkouts?: string[]; folder?: string; profile?: string }
 
 export type Provider = "claude" | "codex" | "antigravity";

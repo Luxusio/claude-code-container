@@ -37,7 +37,7 @@ sandbox(async t => {
     const work = () => panel.locator(".git-graph .changes").click();
     await work();
     await until(async () => (await names()).length === 3,"three files");
-    await until(async () => (await tool.getAttribute("title")) === "변경: 바뀐 파일 3개","the number");
+    await until(async () => (await tool.getAttribute("data-tip")) === "변경: 바뀐 파일 3개","the number");
     await rows.filter({hasText:"안내문.md"}).click();
     await panel.getByText("제주는 하루 더 걸립니다.").waitFor();
     await shot("simple");
@@ -61,20 +61,22 @@ sandbox(async t => {
     await until(() => holds("가격표.csv","9000"),"the file is as before");
     await until(async () => (await names()).length === 2,"two files");
     assert(read("안내문.md").includes("제주"),"the other file stays");
-    await button("되돌린 변경 다시 가져오기").click();
-    await until(() => holds("가격표.csv","9900"),"the change is back");
+    // Git changes the files before it is finished, and until then the page asks to click again.
+    const busy = panel.getByText("다른 변경을 처리하는 중입니다.",{exact:false});
+    const pressed = async (press,done,what) => {
+        await press();
+        await until(async () => {
+            if (done()) return true;
+            if (await busy.isVisible()) { await button("닫기").click(); await press(); }
+            return false;
+        },what);
+    };
+    const again = () => button("되돌린 변경 다시 가져오기").click();
+    await pressed(again,() => holds("가격표.csv","9900"),"the change is back");
     // Git writes the file first and forgets the stash after that.
     await until(() => { try { return git("stash","list") === ""; } catch { return false; /* Git is just deleting it */ } },"nothing is left aside");
-    await back("교환 안내.md");
-    // As long as the one before is not finished, the page asks to click again.
-    const busy = panel.getByText("다른 변경을 처리하는 중입니다.",{exact:false});
-    await until(async () => {
-        if (!existsSync(join(root,"교환 안내.md"))) return true;
-        if (await busy.isVisible()) { await button("닫기").click(); await back("교환 안내.md"); }
-        return false;
-    },"the new file is gone");
-    await button("되돌린 변경 다시 가져오기").click();
-    await until(() => existsSync(join(root,"교환 안내.md")),"the new file is back");
+    await pressed(() => back("교환 안내.md"),() => !existsSync(join(root,"교환 안내.md")),"the new file is gone");
+    await pressed(again,() => existsSync(join(root,"교환 안내.md")),"the new file is back");
 
     // Saving takes everything that is listed, with one click.
     await until(async () => (await names()).length === 3,"three files again");
@@ -143,7 +145,7 @@ sandbox(async t => {
     // A folder without Git says so, and offers to begin with it.
     await server.api("projectOpen",{path:plain});
     await t.start(page,"notes");
-    await until(async () => await tool.getAttribute("title") === "변경: 아직 기록하지 않는 폴더입니다","the button knows that there is no Git");
+    await until(async () => await tool.getAttribute("data-tip") === "변경: 아직 기록하지 않는 폴더입니다","the button knows that there is no Git");
     assert.equal(await tool.locator(".count").isVisible(),false);
     await page.locator(".tree").getByText("shop",{exact:true}).click();
     await until(async () => await tool.locator(".count").textContent() === "1","the number is back");

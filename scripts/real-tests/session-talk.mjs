@@ -26,7 +26,7 @@ async function turn(text,ids){busy=true;stopped=false;process.stdout.write("> "+
  if(stopped)line("user",{role:"user",content:[{type:"text",text:"[Request interrupted by user]"}]});
  else line("assistant",{role:"assistant",content:[{type:"text",text:"**고쳤습니다.** 쿠폰을 한 번 쓰면 버튼이 꺼집니다.\\n\\n- 고친 파일: \`src/cart.ts\`\\n- 시험 12개 통과"}]});
  process.stdout.write("done\\r\\n");busy=false;await post("/link/ended",{answer:"",reason:"answer"})}
-process.stdin.on("data",d=>{typed+=d;if(typed.includes("y")&&!globalThis.on){globalThis.on=1;typed="";void link()}else if(typed.endsWith("\\r")){const t=typed.slice(0,-1);typed="";void turn(t)}});
+process.stdin.on("data",d=>{typed+=d;if(typed.includes("y")&&!globalThis.on){globalThis.on=1;typed="";void link()}else if(typed.endsWith("\\r")){const t=typed.slice(0,-1);typed="";if(t)void turn(t)}});
 async function link(){process.stdout.write("ready\\r\\n");for(;;){let order={op:"none"};try{order=await (await post("/link/next",{busy})).json()}catch{await pause(200)}
  if(order.op==="stop")stopped=true;if(order.op==="prompt")void turn(order.text,order.ids);await pause(20)}}
 `;
@@ -45,7 +45,7 @@ await sandbox(async ({serve,home,root}) => {
         page.setDefaultTimeout(15000);
         page.on("pageerror",e => errors.push(e.message));
         const shot = async name => { if (process.argv[2]) await page.screenshot({path:join(process.argv[2],name + ".png")}); };
-        const field = page.getByLabel("세션에 할 말"), log = page.getByRole("log",{name:"대화"}), rows = page.locator(".stage"), screen = page.locator(".term-screen:not([hidden])");
+        const field = page.locator(".term").getByLabel("세션에 할 말"), log = page.getByRole("log",{name:"대화"}), rows = page.locator(".stage"), screen = page.locator(".term-screen:not([hidden])");
         await page.goto(server.url + "#p/" + project + "/" + id);
         await rows.getByText("Do you trust this folder?").waitFor();
         assert.equal(await field.isVisible(),false,"what the CLI asks first is on its terminal");
@@ -55,6 +55,8 @@ await sandbox(async ({serve,home,root}) => {
         await page.waitForTimeout(500);
         await screen.click();
         await page.keyboard.type("y");
+        // A line that is only half typed stays in front of the user.
+        await page.keyboard.press("Enter");
         await field.waitFor();
         await page.getByText("아직 나눈 대화가 없습니다").waitFor();
         console.log("PASS a session shows its terminal until its CLI listens, and then the conversation");
@@ -69,7 +71,7 @@ await sandbox(async ({serve,home,root}) => {
         await shot("talk-answer");
         console.log("PASS a message begins a turn, and its steps and the answer follow");
 
-        await page.locator("input[type=file]").setInputFiles([{name:"결제 화면.png",mimeType:"image/png",buffer:png},{name:"요구 사항.pdf",mimeType:"application/pdf",buffer:Buffer.from("%PDF-1.4 test")}]);
+        await page.locator(".term input[type=file]").setInputFiles([{name:"결제 화면.png",mimeType:"image/png",buffer:png},{name:"요구 사항.pdf",mimeType:"application/pdf",buffer:Buffer.from("%PDF-1.4 test")}]);
         await page.locator(".talk-files .talk-file").nth(1).waitFor();
         await until(async () => !await page.locator(".talk-files").getByText("전달하는 중").count());
         await shot("talk-files");
@@ -81,7 +83,7 @@ await sandbox(async ({serve,home,root}) => {
             const args = readFileSync(join(home,"started"),"utf8");
             return /Read\(\/(\/[^*]+)\/\*\*\)/.exec(args)?.[1];
         });
-        const sent = await log.locator(".talk-file").first().getAttribute("title");
+        const sent = await log.locator(".talk-file").first().getAttribute("data-tip");
         assert.ok(sent.startsWith(prompt),"Claude may read what was attached");
         assert.equal(readFileSync(sent,"utf8"),"%PDF-1.4 test");
         console.log("PASS a picture and a file reach the agent and stay in the conversation");

@@ -17,7 +17,7 @@ import { asking, type Plan, type Surroundings } from "../adapters/plan.js";
 import { inTurn, outcomeOf, planFor } from "../adapters/plans.js";
 import { destination } from "../adapters/remotes.js";
 import { pointState, pointStore } from "../adapters/points.js";
-import { allow, openRepository, operation, publicStatus, requireCommit, snapshot, trusted, type Repository, type Snapshot } from "../adapters/repository.js";
+import { allow, noRepository, openRepository, operation, publicStatus, repositoryAbove, requireCommit, snapshot, trusted, type Repository, type Snapshot } from "../adapters/repository.js";
 import { changing, read, strayText, writeWithout, type Trusted } from "../adapters/run.js";
 import { askedLinks, straysIn } from "../adapters/links.js";
 import { worktrees } from "../adapters/worktrees.js";
@@ -71,16 +71,15 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
             throw error;
         }
     }
-    /** Sessions that may still run, by checkout. */
+    /** Sessions that may still run, by checkout. `unlocated`: an older client did not say where one works. */
     async function active(project: string) {
+        let unlocated = false;
         const map = new Map<string,{id: string; title: string; project: string}[]>();
-        const first = projects.list(true).find(p => p.id === project)?.checkouts[0]?.id;
         for (const s of (await sessions.list(project)).sessions) if (s.state === "running" || s.state === "unknown") {
-            // A session from the user's own terminal does not say where it works. It was opened in the project folder.
-            const used = "checkouts" in s.refs ? [...s.refs.checkouts,s.refs.cwdRef] : [first ?? ""];
-            for (const id of new Set(used)) map.set(id,[...map.get(id) ?? [],{id:s.id,title:s.title,project}]);
+            if (!("checkouts" in s.refs)) { unlocated = true; continue; }
+            for (const id of new Set([...s.refs.checkouts,s.refs.cwdRef])) map.set(id,[...map.get(id) ?? [],{id:s.id,title:s.title,project}]);
         }
-        return map;
+        return {map,unlocated};
     }
     function around(project: string, checkout: string): Surroundings {
         return {
@@ -96,7 +95,7 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
                         sessions:here.map(({id,title,project}) => ({id,title,project}))};
                 });
             },
-            sessions:() => active(project).then(map => map.get(checkout) ?? [],() => undefined),
+            sessions:() => active(project).then(({map,unlocated}) => map.get(checkout) ?? (unlocated ? undefined : []),() => undefined),
             copies,
             connect(path) {
                 try {
@@ -145,7 +144,7 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
         return known === now.stamp ? {unchanged:true} : publicStatus(now);
     }
     async function gitRepositories({project}: In<"gitRepositories">): Promise<{repositories: RepositorySummary[]}> {
-        const found = projects.list(true).find(p => p.id === project), used = await active(project).catch(() => new Map());
+        const found = projects.list(true).find(p => p.id === project), used = await active(project).then(({map}) => map,() => new Map<string,unknown[]>());
         return {repositories:await Promise.all((found?.checkouts ?? []).map(async c => {
             const base = {checkout:c.id,name:basename(c.path),path:c.path,sessions:(used.get(c.id) ?? []).length};
             try {
@@ -280,9 +279,11 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
             gitReflog:question(schemas.gitReflog,async input => ({entries:await reflog(await at(input),input.ref)})),
             gitLost:question(schemas.gitLost,async input => lostCommits(await at(input))),
             /** Begins to keep what changes in a folder. It records nothing yet. */
-            gitInit:action(schemas.gitInit,async ({project,checkout}) => {
+            gitInit:action(schemas.gitInit,async ({project,checkout,inside}) => {
                 const {cwd} = projects.resolve(project,checkout);
                 if (existsSync(join(cwd,".git"))) return;
+                const above = inside ? undefined : await repositoryAbove(cwd);
+                if (above) throw noRepository(above);
                 const {code,output} = await change(cwd,["init","--quiet"]);
                 if (code !== 0) throw new ServerError("git-refused","변경 기록을 시작하지 못했습니다.",{output});
                 events.publish({type:"project.changed",project});

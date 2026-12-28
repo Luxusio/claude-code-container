@@ -12,6 +12,8 @@ import { ring } from "./ring";
 import { dot, type Tone } from "../ui/atoms/badge";
 import { button } from "../ui/atoms/button";
 import { h } from "../ui/element";
+import { meter } from "../ui/atoms/meter";
+import { bare } from "../ui/atoms/bare";
 
 export type RunningSession = ShownSession & TreeSession & {project: string; projectName?: string; subagents?: Helper[]};
 export interface OpenRun { id: string; name: string; status: string; wait?: Wait; project?: string; createdAt: number; sessions?: {project: string; session: string}[] }
@@ -46,9 +48,10 @@ export function jobs(sessions: RunningSession[], tasks: TaskRow[], runs: OpenRun
     const {below} = relations(sessions), known = new Map(sessions.map(s => [s.id,s])), covered = new Set<string>(), result: Job[] = [];
     for (const {session:s,below:work} of shownSessions(sessions)) {
         const family = new Set([s,...below(s)].map(f => f.id)), own = tasks.filter(t => t.session && family.has(t.session) && t.shown.state !== "done");
-        for (const id of family) covered.add(id);
         // Its work is done and reported. That its program is still open is said by the list on the left.
         if (!own.length && tasks.some(t => t.session === s.id) && !work.running && !waits(s) && s.activity?.state !== "working") continue;
+        // Only what is listed stands for its automation.
+        for (const id of family) covered.add(id);
         const {label,tone} = sessionState(s), asks = waits(s) || work.waiting > 0, told = own.length ? ofTasks(own) : undefined;
         result.push({id:s.id,title:own.length === 1 ? own[0].title : nameOf(s).name,...told,tone:asks || told?.tone === "wait" ? "wait" : tone,
             state:[runtimes[s.refs.runtime] ?? "플러그인",s.projectName,label,...(work.running ? Object.values(workTexts(work)) : [])].filter(Boolean).join(" · "),
@@ -68,14 +71,14 @@ export function jobs(sessions: RunningSession[], tasks: TaskRow[], runs: OpenRun
 }
 export async function readJobs(app: App, signal: AbortSignal) {
     const [{rows},{runs},{tasks},{projects}] = await Promise.all([app.request<{rows: RunningSession[]}>("dashboardQuery",{query:"running"},signal),
-        hasAutomation() ? app.request<{runs: OpenRun[]}>("automationRuns",{open:true,limit:50},signal) : {runs:[]},app.request<{tasks: TaskRow[]}>("taskList",{},signal),
-        app.request<{projects: {id: string; name: string}[]}>("projectList",{archived:true},signal)]);
+        hasAutomation() ? app.request<{runs: OpenRun[]}>("automationRuns",{open:true,limit:50},signal) : {runs:[]},app.request("taskList",{},signal),
+        app.request("projectList",{archived:true},signal)]);
     return jobs(rows,tasks,runs,new Map(projects.map(p => [p.id,p.name])));
 }
 function card(j: Job, app: App) {
     const open = () => j.run ? app.open("automation",{run:j.run}) : j.task ? app.open("tasks",{task:j.task}) : j.session && app.select(j.session);
-    return h("button",{type:"button",class:"ui-group home-job",data:{job:j.id,tone:j.tone},onclick:open},h("strong",{class:"ui-clip",title:j.title},j.title),
-        j.steps && (hasAutomation() ? ring(j.steps.done / j.steps.all,{label:`${j.steps.all}단계 중 ${j.steps.done}단계 끝남`}) : h("meter",{min:0,max:j.steps.all,value:j.steps.done,ariaLabel:"끝낸 단계"})),j.detail && h("span",{class:"ui-quiet"},j.detail),
+    return bare({class:"ui-group home-job",data:{job:j.id,tone:j.tone},onclick:open},h("strong",{class:"ui-clip",tip:j.title},j.title),
+        j.steps && (hasAutomation() ? ring(j.steps.done / j.steps.all,{label:`${j.steps.all}단계 중 ${j.steps.done}단계 끝남`}) : meter(j.steps.done,{max:j.steps.all,label:"끝낸 단계"})),j.detail && h("span",{class:"ui-quiet"},j.detail),
         h("span",{class:"home-state ui-quiet"},dot(j.tone),h("span",{class:"ui-clip"},j.state)));
 }
 

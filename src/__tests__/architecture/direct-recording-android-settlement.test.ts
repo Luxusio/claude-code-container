@@ -60,6 +60,7 @@ function fixture(recording: RecordingRecord = active, kind: AndroidRecordingPort
         fallbackStop(_target, _remote, timeoutMs) {
             effects.push("fallback"); timeouts.push(timeoutMs!); state.onFallback(); return { ok: state.fallbackOk };
         },
+        recordedFile: () => ({ state: "unknown" }), stagedFile: () => ({ state: "unknown" }),
         observeGuest(_target, timeoutMs) { effects.push("guest"); timeouts.push(timeoutMs); state.onGuest(); return { status: state.guest }; },
         createStage() { effects.push("stage"); return { ok: true, stage }; },
         copyRecording(_target, source, stagedPath) {

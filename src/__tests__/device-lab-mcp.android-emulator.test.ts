@@ -343,13 +343,13 @@ describe("device-lab MCP Android emulator lifecycle with fake SDK", () => {
                 device: { recording: unknown; status: string };
             };
             expect(stoppedPayload.device.status).toBe("stopped");
-            expect(stoppedPayload.device.recording).toBeNull();
+            expect(stoppedPayload.device.recording).toMatchObject({ active: false });
 
             const statusAfterDeviceStop = await client.callTool({
                 name: "record_video",
                 arguments: { action: "status", deviceId: "android-pixel-owned" },
             });
-            expect(JSON.parse(((statusAfterDeviceStop.content as Array<{ text?: string }>)[0].text ?? "{}")).recording).toBeNull();
+            expect(JSON.parse(((statusAfterDeviceStop.content as Array<{ text?: string }>)[0].text ?? "{}")).recording).toMatchObject({ active: false });
 
             const deleted = await client.callTool({
                 name: "delete",
@@ -1713,7 +1713,7 @@ if (args[0] === '-s' && args[1] === 'emulator-5674' && args[2] === 'emu') {
         }
     });
 
-    it("preserves running state and the AVD when force-delete cannot terminate the owned process", { timeout: TIMEOUT }, async () => {
+    it("force-deletes an emulator whose recorded process number belongs to another process", { timeout: TIMEOUT }, async () => {
         const inventory = await client.callTool({ name: "devices", arguments: { view: "available", backend: "android-emulator" } });
         const ownerId = (parseToolJson(inventory) as { ownerId: string }).ownerId;
         const statePath = join(homeDir, ".ccc", "devices", "owners", ownerId, "android", "devices.json");
@@ -1750,28 +1750,10 @@ if (args[0] === '-s' && args[1] === 'emulator-5674' && args[2] === 'emu') {
                 name: "delete",
                 arguments: { deviceId, force: true, deleteAvd: true, confirmDestructive: true },
             });
-            expect(deleted.isError).toBe(true);
-            const failure = parseToolJson(deleted) as {
-                error: string;
-                runtimeStop: { reason: string; exited: boolean };
-                stateReverted: boolean;
-            };
-            expect(failure).toEqual(expect.objectContaining({
-                error: "android-emulator-force-delete-stop-failed",
-                runtimeStop: expect.objectContaining({ reason: "runtime-process-identity-mismatch", exited: false }),
-                stateReverted: true,
-            }));
-
-            const persisted = (parseToolJson(await client.callTool({
-                name: "status",
-                arguments: { deviceId },
-            })) as { device: Record<string, any> }).device;
-            expect(persisted).toEqual(expect.objectContaining({
-                status: "starting",
-                pid: original.pid,
-                runtime: corrupted.runtime,
-            }));
-            expect(readFileSync(logPath, "utf8").slice(beforeLog.length)).not.toContain(`avdmanager delete avd --name ${avdName}`);
+            // The recorded process is gone, whatever has its number now is not touched.
+            expect(deleted.isError, JSON.stringify(deleted.content)).not.toBe(true);
+            expect(readFileSync(logPath, "utf8").slice(beforeLog.length)).toContain("adb -s emulator-5668 emu kill");
+            expect(JSON.parse(readFileSync(statePath, "utf8")).devices).not.toContainEqual(expect.objectContaining({ id: deviceId }));
         } finally {
             const currentState = JSON.parse(readFileSync(statePath, "utf8")) as { devices: Array<Record<string, any>> };
             const index = currentState.devices.findIndex((device) => device.id === deviceId);

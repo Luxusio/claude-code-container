@@ -1,7 +1,11 @@
 import "./panel.css";
+import type { Account, Answers, Profile, RealAccount } from "../app/answers";
+import { createIntent, createStep } from "../app/change";
 import { RequestError, type App, type Panel, type PanelModule, type Scope } from "../app/contract";
 import { explain } from "../app/errors";
 import { setText } from "../app/dom";
+import { page as screen } from "../app/page";
+import { looseFolder } from "../app/loose";
 import { createReading } from "../app/reading";
 import { badge, button, details, effects, empty, field, form, h, iconButton, input, menu, notice, section, select, table,
     type Child, type Field, type MenuItem } from "../ui";
@@ -13,18 +17,7 @@ import { questions } from "./parts/question";
 import type { Remaining } from "./parts/usage";
 import { effectOf, names, place, type Fact, type Runtime } from "./words";
 
-interface Account {
-    id: string; runtime: Runtime; alias: string; places: string[]; blocked?: Blocked;
-}
-interface Profile { name: string; accounts: string[]; separate: boolean; connected: Runtime[] }
-interface Login {
-    runtime: Runtime; source: string; stable: boolean; email?: string; account?: string; connected: boolean;
-}
-/** One account at its provider, with every place that holds a login of it. */
-interface Real {
-    key: string; runtime: Runtime; email?: string; account?: string; places: string[]; identified: boolean; usage?: Remaining;
-}
-interface List { real: Real[]; accounts: Account[]; logins: Login[]; profiles: Profile[] }
+type List = Answers["accountList"];
 interface Preview { stamp: string; effects: Fact[] }
 type Change = {kind: string} & Record<string,unknown>;
 
@@ -39,15 +32,16 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const problem = h("div",{class:"ui-stack"}), people = h("div",{class:"acct-list"}), profiles = h("div"), cards = new Map<string,{key: string; element: HTMLElement}>();
     const advanced = details("고급",[h("div",{class:"acct-top"},
         h("p",{class:"ui-quiet"},"프로필은 로그인과 설정을 나누어 쓰는 묶음입니다. 새 세션을 만들 때 고를 수 있습니다."),button("프로필 만들기",() => void create())),profiles]);
+    const adding = button("계정 추가",() => void add(),{icon:"plus",data:{key:"add"}});
     const page = h("div",{class:"acct"},h("div",{class:"acct-top"},h("p",{class:"ui-quiet"},"세션이 쓰는 AI 계정과 남은 사용량입니다."),
-        button("계정 추가",() => void add(),{icon:"plus",data:{key:"add"}})),problem,people,advanced);
+        adding),problem,people,advanced);
     root.append(page);
 
     const reading = createReading(app), accounts = reading.reader({of:() => "all",place:problem,
         events:["account.changed","session.ended"],
         async read(_all,signal) {
             const settings = app.request<{usage?: {warningPercent?: number}}>("settingsRead",{},signal).catch(() => undefined);
-            const data = await app.request<List>("accountList",{},signal);
+            const data = await app.request("accountList",{},signal);
             return {data,warning:(await settings)?.usage?.warningPercent ?? usualLimit};
         },
         draw:() => draw()});
@@ -79,9 +73,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     /** Carries out what the user agreed to. After a lost answer nobody knows whether it happened, so nothing here repeats it. */
     async function apply(change: Change, preview: Preview, about: string) {
         try {
-            const requestId = crypto.randomUUID();
             const {told} = await app.change({about,done:() => "적용했습니다.",
-                run:send => accounts.during(() => send("accountApply",{change,stamp:preview.stamp,requestId}))});
+                run:send => accounts.during(() => createIntent().run("",requestId => send("accountApply",{change,stamp:preview.stamp,requestId})))});
             if (!told) app.say("적용했습니다.");
         } catch (error) {
             if (!(error instanceof RequestError) || !["unsure","defect"].includes(error.kind)) throw error;
@@ -142,34 +135,38 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             opened(set) { main = set; update(); },failed:shownIn(own),submit:() => look(change())});
         if (next) await review(change(),change().alias + " 계정을 " + profile.name + "에 연결","적용",false,signal);
     }
-    /** Where a CLI can be opened for a sign-in. Any folder will do, so nobody has to have a project. */
+    /** Where a CLI can be opened for a sign-in. Any folder that is there will do, so nobody has to have a project. */
     async function anywhere() {
-        const {projects} = await app.request<{projects: {id: string; name: string; archived?: boolean; loose?: boolean}[]}>("projectList");
-        const open = projects.filter(p => !p.archived && !p.loose);
+        const {projects} = await app.request("projectList");
+        const open = projects.filter(p => !p.archived && !p.loose && p.checkouts[0]?.state === "ready");
         return open.find(p => p.id === scope.project) ?? open[0];
     }
-    /** Opens the CLI of the profile without choosing an account. Its own login screen does the rest. */
-    async function openLogin(profile: string, runtime: Runtime, here: boolean, known?: {id: string}) {
-        const project = known ?? (await app.change({about:names[runtime] + " 로그인",done:() => "로그인에 쓸 폴더를 만들었습니다.",run:send => send<{id: string}>("projectLoose")})).value;
-        const params = {project:project.id,...(here ? {environment:"local"} : {environment:"docker",profile,signIn:true}),runtime,client:crypto.randomUUID(),requestId:crypto.randomUUID(),cols:100,rows:30};
-        const {value:{id},told} = await app.change({about:names[runtime] + " 로그인",
-            done:() => "로그인할 세션을 열었습니다. 왼쪽 목록에서 고르세요.",run:send => send<{id: string}>("sessionStart",params)});
-        // Who went on to something else stays there.
-        if (!told) app.select({project:project.id,session:id});
+    /** Opens the CLI of the profile without choosing an account. Its own login screen does the rest. Pressing again goes on where it failed. */
+    function opener() {
+        const folder = createStep<{id: string}>(), starting = createIntent();
+        return async (profile: string, runtime: Runtime, here: boolean, known?: {id: string}) => {
+            const project = known ?? (await app.change({about:names[runtime] + " 로그인",done:() => "로그인에 쓸 폴더를 만들었습니다.",run:send => folder("",() => looseFolder(send))})).value;
+            const params = {project:project.id,...(here ? {environment:"local"} : {environment:"docker",profile,signIn:true}),runtime,client:screen().terminal.client,cols:100,rows:30};
+            const {value:{id},told} = await app.change({about:names[runtime] + " 로그인",
+                done:() => "로그인할 세션을 열었습니다. 왼쪽 목록에서 고르세요.",run:send => starting.run(params,requestId => send<{id: string}>("sessionStart",{...params,requestId}))});
+            // Who went on to something else stays there.
+            if (!told) app.select({project:project.id,session:id});
+        };
     }
-    /** Whether new sessions of the user run on this computer. Then the login belongs there too, and needs no Docker. */
-    const isHere = async (project?: {id: string}) => (await app.request<{effective: {environment: string}}>("environmentList",project ? {project:project.id} : {})).effective.environment === "local";
+    /** Whether new sessions of the user run on this computer. Then a new login belongs there too, and needs no Docker. */
+    const isHere = async (project?: {id: string}) => (await app.request("environmentList",project ? {project:project.id} : {})).effective.environment === "local";
     const steps = (runtime: Runtime, here: boolean) => here ? names[runtime] + "를 이 컴퓨터에서 엽니다. 거기서 로그인하면 이 컴퓨터에서 실행하는 세션이 그 계정을 씁니다."
         + (runtime === "antigravity" ? "" : " 로그인 화면이 나오지 않으면 " + (runtime === "codex" ? "/logout을 입력한 뒤 다시 여세요." : "/login을 입력하세요.")) : names[runtime] + "의 로그인 화면을 Docker 컨테이너에서 엽니다. 거기서 로그인하면 이 목록에 나타납니다."
         + (runtime === "antigravity" ? "" : " 로그인 화면이 나오지 않으면 " + (runtime === "codex" ? "/logout을 입력한 뒤 다시 여세요." : "/login을 입력하세요."));
+    /** Signs in again where the account is, wherever new sessions run. */
     async function signIn(profile: string, runtime: Runtime) {
         const signal = question.next();
         let at: Scope | undefined;
         try {
-            const project = await anywhere(), here = await isHere(project);
+            const project = await anywhere();
             if (signal.aborted) return;
             at = {...(project ? {project:project.id} : {}),profile};
-            if (await app.confirm({title:names[runtime] + " 로그인",action:"열기",text:steps(runtime,here),signal})) await openLogin(profile,runtime,here,project);
+            if (await app.confirm({title:names[runtime] + " 로그인",action:"열기",text:steps(runtime,false),signal})) await opener()(profile,runtime,false,project);
         } catch (error) { app.failed(error,{scope:at}); }
     }
     /** A profile holds one login of each service, so another account of the same service gets a profile of its own. */
@@ -182,22 +179,23 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             if (!taken(profile)) return {profile,made:false};
         }
     }
-    async function add(wanted: Runtime = "claude") {
+    /** `apart`: in a profile, because the user has asked for exactly that. */
+    async function add(wanted: Runtime = "claude", apart = false) {
         const data = accounts.value()?.data;
         if (!data) return;
-        const project = await anywhere(), here = await isHere(project);
+        const project = await anywhere(), here = !apart && await isHere(project), openLogin = opener();
         const service = select(all.map(value => ({value,label:names[value]})),{value:wanted,onchange:() => draw()}), signal = question.next();
         const note = h("p",{class:"ui-quiet"}), own = h("p",{class:"ui-quiet"});
         const chosen = () => service.value as Runtime;
         function draw() {
-            const {profile} = placeFor(data!,chosen());
+            const {profile} = placeFor(accounts.value()?.data ?? data!,chosen());
             setText(note,steps(chosen(),here));
             setText(own,here || profile === "default" ? "" : "지금 쓰는 " + names[chosen()] + " 계정은 그대로 두고, 새 계정은 프로필 " + profile + "에 따로 저장합니다. 새 세션의 고급에서 이 프로필을 고르면 새 계정을 씁니다.");
             own.hidden = here || profile === "default";
         }
         draw();
         await ask({signal,title:"계정 추가",action:"로그인 화면 열기",body:[field("서비스",service).root,note,own],failed:shownIn(),async submit() {
-            const runtime = chosen(), {profile,made} = placeFor(data,runtime);
+            const runtime = chosen(), {profile,made} = placeFor(accounts.value()?.data ?? data,runtime);
             if (!here && made && profile !== "default") {
                 const change = {kind:"create",profile};
                 await apply(change,await look(change),profile + " 프로필 만들기");
@@ -215,10 +213,10 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     }
     const elsewhere = (runtime: Runtime) => "이 컴퓨터에서 " + names[runtime] + "를 열어 다시 로그인하세요.";
     /** What the user calls an account: the name given here, otherwise its address. */
-    const called = (real: Pick<Real,"email">, account?: Account) => account?.alias ?? real.email;
+    const called = (real: Pick<RealAccount,"email">, account?: Account) => account?.alias ?? real.email;
 
     /** One account. Says something about its login only if that does not work. */
-    function realRow(data: List, real: Real, warning: number, alone: boolean) {
+    function realRow(data: List, real: RealAccount, warning: number, alone: boolean) {
         const {runtime,places,usage:left} = real, account = data.accounts.find(a => a.id === real.account);
         const problem = account?.blocked && accountProblem(account.blocked);
         const profile = (account?.places ?? places).find(source => source !== "mac"), helps = !!problem?.signIn;
@@ -232,7 +230,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             // The same address can belong to two accounts, and an unknown one has none.
             (!name || !alone) && places.map(place).join(", ")].filter(Boolean).join(" · "),
             status:problem?.badge,text:text.filter(Boolean).join(" "),usage:left,warning,
-            actions:[taken ? button("새 프로필에 로그인",() => add(runtime),{data:{key:"add:" + real.key}}) : helps && profile && button("로그인",() => signIn(profile,runtime),{data:{key:"login:" + real.key}}),
+            actions:[taken ? button("새 프로필에 로그인",() => add(runtime,true),{data:{key:"add:" + real.key}}) : helps && profile && button("로그인",() => signIn(profile,runtime),{data:{key:"login:" + real.key}}),
                 (account || profile) && more((name ?? names[runtime]) + " 계정 메뉴","real:" + real.key,items)]});
     }
     function accountItem(data: List, profile: Profile, account: Account) {
@@ -287,7 +285,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         });
         const places = data.logins, shown = data.real.map(r => ({...r,usage:undefined}));
         const inside = data.profiles.map(p => card("p:" + p.name,[p,data.accounts.filter(a => p.accounts.includes(a.id)),places,shown],() => profileCard(data,p)));
-        if (!rows.length) rows.push(empty("아직 로그인한 계정이 없습니다.",{action:{label:"계정 추가",run:() => void add()}}));
+        // An empty list offers it itself. The room of the button stays, so nothing moves.
+        adding.style.visibility = rows.length ? "" : "hidden";
+        if (!rows.length) rows.push(empty("아직 로그인한 계정이 없습니다.",{action:{label:"계정 추가",main:true,run:() => void add()}}));
         fill(people,rows);
         fill(profiles,inside);
         for (const [id,{element}] of cards) if (!element.isConnected) cards.delete(id);

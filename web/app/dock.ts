@@ -8,6 +8,8 @@ import type { App, PanelEntry, Scope } from "./contract";
 import { h, icon, keepPut } from "./dom";
 import { createHost, type Host } from "./host";
 import "./icons";
+import { setTip } from "../ui/atoms/tip";
+import { bare } from "../ui/atoms/bare";
 
 const sessionPanel: Pick<PanelEntry,"id" | "title" | "load"> = {id:"session",title:"세션",load:() => import("../sessions/view")};
 
@@ -67,7 +69,7 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
         createTabComponent:({id}) => {
             const element = h("div",{class:"dv-default-tab",data:{tab:id}},known.get(id)?.title ?? "");
             if (id !== sessionPanel.id) {
-                const button = h("button",{type:"button",class:"icon",ariaLabel:(known.get(id)?.title ?? "탭") + " 닫기",onclick:event => { event.stopPropagation(); void close(id); }},icon("close"));
+                const button = bare({class:"icon",ariaLabel:(known.get(id)?.title ?? "탭") + " 닫기",onclick:event => { event.stopPropagation(); void close(id); }},icon("close"));
                 // Dockview starts a drag on pointerdown.
                 button.addEventListener("pointerdown",event => event.stopPropagation());
                 element.append(button);
@@ -77,7 +79,7 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
         /** One group over the whole area, for as long as the user looks at it. The arrangement stays as it was. */
         createRightHeaderActionComponent:group => {
             const {api} = group;
-            const toggle = h("button",{type:"button",class:"icon dock-expand",onclick:() => {
+            const toggle = bare({class:"icon dock-expand",onclick:() => {
                 const large = !api.isMaximized();
                 if (large) api.maximize(); else api.exitMaximized();
                 parts.get(group.activePanel?.id ?? "")?.host.enlarged(large);
@@ -85,7 +87,8 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
             const draw = () => {
                 const large = api.isMaximized();
                 toggle.replaceChildren(icon(large ? "shrink" : "expand"));
-                toggle.title = toggle.ariaLabel = large ? "원래 크기로" : "크게 보기";
+                toggle.ariaLabel = large ? "원래 크기로" : "크게 보기";
+                setTip(toggle,toggle.ariaLabel);
                 toggle.hidden = !large && dock.groups.length < 2;
             };
             const stops: {dispose(): void}[] = [];
@@ -204,6 +207,11 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
         if (!before || !sameStructure(now,before)) keepShares();
         edited(before ? chosenSizes(now,before,desktop) : now);
     }
+    /** All groups are there again after one had the whole area. */
+    function regained() {
+        const now = dock.hasMaximizedGroup() || narrow ? undefined : screen();
+        if (now && seen && !sameStructure(now,seen)) noticed(); else if (!narrow) look();
+    }
     function look(now = dock.hasMaximizedGroup() ? seen : screen()) { seen = now; shown = shape(now); }
     reset();
     const arrangement = connectArrangement(app,{
@@ -239,6 +247,8 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
     function resize() {
         if (!active || !root.clientWidth || !root.clientHeight) return;
         const next = root.clientWidth < 680;
+        // One group over the whole area hides what changed in it from the arrangement.
+        if (!narrow && next && dock.hasMaximizedGroup()) { dock.exitMaximizedGroup(); regained(); }
         if (!narrow) noticed();
         if (narrow !== next) {
             const ids = dock.panels.map(p => p.id);
@@ -277,7 +287,8 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
     observer.observe(root);
     document.addEventListener("visibilitychange",sync);
     // The others have their size again. That is not a change of the user, but the window may be another one by now.
-    dock.onDidMaximizedGroupChange(({isMaximized}) => { if (!isMaximized && !changing && !narrow) requestAnimationFrame(() => look()); });
+    // A tab that was opened or closed meanwhile is one.
+    dock.onDidMaximizedGroupChange(({isMaximized}) => { if (!isMaximized && !changing && !narrow) requestAnimationFrame(regained); });
     dock.onDidActivePanelChange(settle);
     dock.onDidLayoutChange(() => {
         if (changing || !active) return;

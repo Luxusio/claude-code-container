@@ -84,7 +84,7 @@ sandbox(async t => {
         await panel.getByRole("button",{name:"파일 1개 커밋",exact:true}).click();
         // While the last change is still being finished the page refuses the next one, and says so.
         const [opened,busy] = [sheet.first(),page.getByText("다른 변경을 처리하는 중입니다",{exact:false}).first()];
-        await opened.or(busy).first().waitFor();
+        await opened.or(busy).filter({visible:true}).first().waitFor();
         return await opened.isVisible();
     },"the question");
     await sheet.getByText("새로 포함됨",{exact:false}).waitFor();

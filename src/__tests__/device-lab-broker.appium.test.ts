@@ -301,7 +301,8 @@ describe("device-lab host broker Appium session authority", () => {
                 } });
                 if (mode === "late-identity") expect(body.execution).toMatchObject({ timedOut: true, processIdentity: saved });
                 else expect(body.execution.error).toContain("process identity");
-                expect(observed).toEqual(["cmdline", "stat"]);
+                // Without an identity it asks once more whether the child still lives.
+                expect(observed).toEqual(["cmdline", "stat", ...mode === "missing-identity" ? ["stat"] : []]);
                 expect(nativeCommand).not.toHaveBeenCalled();
                 expect(child.kill).not.toHaveBeenCalled();
                 expect(signal.mock.calls.every(([, delivered]) => delivered === 0)).toBe(true);
@@ -3183,6 +3184,22 @@ describe("device-lab host broker Appium session authority", () => {
         }
     });
 
+    it("takes a session that ended by itself as deleted", async () => {
+        const cwd = "/project/broker-appium-session-gone-test", ownerId = deviceLabOwnerId(cwd), simulatorName = `ccc-${ownerId}-ios-owned`;
+        const fakeAppium = await createFakeAppiumServer("SESSION-GONE", { deleteStatus: 404 });
+        const server = createDeviceBrokerServer({ cwd, host: "127.0.0.1", port: 0, providerPaths: { xcrun: "/fake/xcrun" }, commandRunner: iosSimulatorInventoryRunner(simulatorName, "SIM-UDID-2") });
+        const endpoint = ownerRpcEndpoint(await listen(server), ownerId);
+        const root = writeBrokerDevices(ownerId, "ios", [{ id: "ios-owned", status: "booted", backend: "ios-simulator", simulatorName, udid: "SIM-UDID-2", appium: {
+            authority: "host-broker", processOwner: "host-broker", startedBy: "broker.appium.start", serverUrl: `http://127.0.0.1:${fakeAppium.port}`, sessionId: "SESSION-GONE",
+        } }]);
+        try {
+            const deleted = await fetch(endpoint, { method: "POST", headers: ownerRpcHeaders(ownerId),
+                body: JSON.stringify({ method: "broker.appium.session.delete", params: { backend: "ios-simulator", deviceId: "ios-owned" } }) });
+            expect(deleted.status, await deleted.clone().text()).toBe(200);
+            expect(JSON.parse(readFileSync(join(root, "devices.json"), "utf8")).devices[0].appium).not.toHaveProperty("sessionId");
+        } finally { await close(server); await fakeAppium.close(); cleanupOwner(ownerId); }
+    });
+
     it("preserves WebDriver session metadata and does not create a replacement when force delete fails", async () => {
         const ownerId = deviceLabOwnerId("/project/broker-appium-force-delete-failure-test");
         const simulatorName = `ccc-${ownerId}-ios-owned`;
@@ -3593,6 +3610,8 @@ describe("device-lab host broker Appium session authority", () => {
                     ? JSON.stringify({ devices: { runtime: [{ name: iosSimulatorName, udid: "SIM-UDID-1", state: iosRunning ? "Booted" : "Shutdown" }] } })
                     : command.provider === "adb" && command.args?.join(" ") === "devices -l"
                         ? `List of devices attached\n${androidRunning ? "emulator-5580\tdevice\n" : ""}`
+                    : command.provider === "adb" && command.args?.join(" ") === "-s emulator-5580 emu avd name"
+                        ? `ccc-${ownerA}-pixel-owned\nOK\n`
                     : command.provider === "wsb" && command.args?.[0] === "list"
                         ? JSON.stringify({ WindowsSandboxEnvironments: sandboxRunning ? [{ Id: "12345678-1234-4234-9234-1234567890ab" }] : [] })
                     : "",
@@ -3779,6 +3798,7 @@ describe("device-lab host broker Appium session authority", () => {
             if (command.provider === "process-inventory") now += 11_000;
             return { ...command, status: 0, stderr: "", stdout: command.provider === "adb" && command.args?.join(" ") === "devices -l"
                 ? "List of devices attached\nemulator-5580\tdevice\n"
+                : command.args?.join(" ") === "-s emulator-5580 emu avd name" ? `${original.avdName}\nOK\n`
                 : command.provider === "process-inventory" ? `emulator -avd ${original.avdName} -port 5580\n` : "" };
         });
         const server = createDeviceBrokerServer({ cwd, host: "127.0.0.1", port: 0,
@@ -3843,7 +3863,9 @@ describe("device-lab host broker Appium session authority", () => {
                 now += 2000;
             }
             return {...command, status: 0, stderr: "", stdout: command.provider === "xcrun" && command.args?.join(" ") === "simctl list devices -j"
-                ? JSON.stringify({devices: {runtime: [{name: simulatorName, udid: "LATE-SIM-UDID", state: "Booted"}]}}) : ""};
+                ? JSON.stringify({devices: {runtime: [{name: simulatorName, udid: "LATE-SIM-UDID", state: "Booted"}]}})
+                : command.provider === "adb" && command.args?.join(" ") === "devices -l" ? "List of devices attached\nemulator-5580\tdevice\n"
+                : command.args?.join(" ") === "-s emulator-5580 emu avd name" ? `${simulatorName}\nOK\n` : ""};
         });
         const server = createDeviceBrokerServer({cwd, host: "127.0.0.1", port: 0, commandTimeoutMs: 1000,
             ...(stateKey === "windows" ? {platform: "linux" as const} : {}),
@@ -4244,9 +4266,10 @@ describe("device-lab host broker Appium session authority", () => {
 
     it("runs provider cleanup outside the state mutation lock and preserves a concurrent successor record", async () => {
         const ownerId = deviceLabOwnerId("/project/broker-owner-cleanup-race-test");
-        let androidRoot = "";
+        let androidRoot = "", killed = false;
         const commandRunner = vi.fn((command) => {
             expect(existsSync(join(androidRoot, "devices.mutation.lock"))).toBe(false);
+            if (command.provider === "adb" && command.args?.at(-1) === "kill") killed = true;
             if (command.provider === "adb" && command.args?.at(-1) === "kill") writeFileSync(join(androidRoot, "devices.json"), JSON.stringify({
                 devices: [{
                     id: "pixel-cleanup-race",
@@ -4263,7 +4286,8 @@ describe("device-lab host broker Appium session authority", () => {
                 executable: command.executable,
                 args: command.args,
                 status: 0,
-                stdout: command.provider === "adb" && command.args?.join(" ") === "devices -l" ? "List of devices attached\n" : "",
+                stdout: command.provider === "adb" && command.args?.join(" ") === "devices -l" ? `List of devices attached\n${killed ? "" : "emulator-5582\tdevice\n"}`
+                    : command.args?.join(" ") === "-s emulator-5582 emu avd name" ? `ccc-${ownerId}-pixel-cleanup-race\nOK\n` : "",
                 stderr: "",
             };
         });

@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Outcome, Preview, Request, Row, Status } from "../../git/domain/model.js";
 import { commandsOf, hooksOf } from "../../git/adapters/hooks.js";
@@ -10,13 +10,14 @@ import { nativeProjects } from "../../project/composition/native.js";
 import { nativeOperations } from "../../server/composition/operations.js";
 import { createEvents, type ServerEvent } from "../../server/application/events.js";
 import type { FeatureContext } from "../../server/presentation/feature.js";
+import { shortFolder } from "./short-folder.js";
 import { commandLimit, startsManyProcesses } from "./limits.js";
 
 startsManyProcesses();
 
 /** The real feature with real Git and state files in a temporary HOME. Only the session list is a stand-in. */
 export function gitSandbox(name = "app") {
-    const home = realpathSync(mkdtempSync("/tmp/ccc-g-"));
+    const home = shortFolder("ccc-g-");
     const saved = {HOME:process.env.HOME,USERPROFILE:process.env.USERPROFILE,GIT_CONFIG_GLOBAL:process.env.GIT_CONFIG_GLOBAL,GIT_CONFIG_NOSYSTEM:process.env.GIT_CONFIG_NOSYSTEM};
     Object.assign(process.env,{HOME:home,USERPROFILE:home,GIT_CONFIG_GLOBAL:join(home,"gitconfig"),GIT_CONFIG_NOSYSTEM:"1"});
     writeFileSync(join(home,"gitconfig"),"[user]\n\tname = 김 테스트\n\temail = test@example.org\n[init]\n\tdefaultBranch = main\n[protocol \"file\"]\n\tallow = always\n");

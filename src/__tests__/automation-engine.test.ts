@@ -45,7 +45,7 @@ beforeEach(() => {
             preview:async input => ({would:input}),execute:(i,c) => write(i,c),reconcile:(i,c) => reconcile(i,c)},
         {id:"fake/blind",title:"확인 불가",effect:"write",input:{type:"object"},output:{type:"object"},execute:(i,c) => write(i,c)},
         {id:"fake/read",title:"읽기",effect:"read",input:{type:"object"},output:{type:"object",properties:{n:{type:"integer"}}},preview:async () => ({n:1}),execute:async () => ({output:{n:1}})}],
-        triggers:[{id:"fake/issues",title:"이슈",settings:[{key:"token",title:"",type:"secret"}],output:{type:"object",properties:{key:{type:"string"}}},watch(_s,e,signal) { emit = e; stopped = signal; }}]});
+        triggers:[{id:"fake/issues",title:"이슈",settings:[{key:"token",title:"",type:"secret"}],output:{type:"object",properties:{key:{type:"string"}}},watch(_s,e,signal,told) { emit = e; stopped = signal; told!(); }}]});
     context = {projects,server:untouchedServer(),owner:undefined as never,sessions:{list:async () => ({sessions:[]}),start:vi.fn()} as never,events:createEvents(() => clock,report),operations:undefined as never,
         services:{contributions:plugins as never,inbox:{raise(n) { notices.set(n.key,n); return n.key; },close(key) { notices.delete(key); },onAnswer(_f,handle) { answer = reply => handle(reply,() => undefined); }}},origin:() => "http://127.0.0.1:1",report};
 });
@@ -94,6 +94,51 @@ it("starts one run per rule and event and keeps version, input, request ID, targ
     expect(await send(s)).toBe(run);
     expect(s.rules.read(rule).versions.map(v => [v.version,v.definition.steps[0].id])).toEqual([[1,"make"],[2,"other"]]);
     expect(() => s.rules.save(rule,1,{name:"x",draft:define([])})).toThrow(expect.objectContaining({code:"changed"}));
+});
+
+it("fails a step of a plugin that gives nothing back, and looks a write up before it says so", async () => {
+    const s = await serve(), nothing = async () => undefined as never;
+    write.mockImplementation(async (_input,{requestId}) => { writes.push(requestId); return undefined as never; });
+    enable(s,define([step("make","fake/blind"),step("show","transform",{a:"b"})]));
+    const found = enable(s,define([step("make","fake/write")]));
+    const {runs:both} = await s.receive(issue("A-1"));
+    await s.engine.idle();
+    const [blind,known] = both.map(id => s.run(id)).sort((a,b) => Number(a.rule === found) - Number(b.rule === found));
+    expect(blind.activities.make).toMatchObject({state:"failed",error:{code:"output"}});
+    expect(blind.activities.show).toBeUndefined();
+    expect(known).toMatchObject({ended:{outcome:"done"},activities:{make:{how:"reconciled",output:{url:"found"}}}});
+    // Its answer about what happened may be nothing as well.
+    reconcile.mockImplementation(nothing);
+    const {runs:later} = await s.receive(issue("A-2"));
+    await s.engine.idle();
+    expect(later.map(id => s.run(id).activities.make.state)).toEqual(["failed","failed"]);
+    expect(writes).toHaveLength(4);
+});
+
+it("fills in the account of the rule for code as well, in the preview and in the run", async () => {
+    const s = await serve(), seen: unknown[] = [];
+    context.services.contributions!.registerBuiltin("who","1",{steps:[{id:"who/am",title:"누구",effect:"read",input:{type:"object",properties:{environment:{type:"string"},profile:{type:"string"}}},output:{type:"object"},
+        preview:async input => { seen.push(input); return {}; },execute:async input => { seen.push(input); return {output:{}}; }}]});
+    const d = define([step("code","code",{},{code:"export default async (ccc) => { await ccc.call('who/am',{environment:'docker'}); return 1; }",grants:["who/am"]})],{profile:"team"});
+    const rule = enable(s,d);
+    await s.preview(d,project,{type:"issue.found",data:{}},rule);
+    await send(s);
+    expect(seen).toEqual([{environment:"docker",profile:"team"},{environment:"docker",profile:"team"}]);
+});
+
+it("knows the rule behind a session that CCC opened again", async () => {
+    const id = randomUUID(), again = randomUUID();
+    context.sessions = {list:async () => ({sessions:[]}),start:vi.fn(async () => ({id,project,refs:{cwdRef:checkout}}))} as never;
+    const s = await serve(), rule = enable(s,define([step("go","session.start",{runtime:"shell",environment:"local"})]));
+    const loop = enable(s,define([step("go","fake/read")],{trigger:{type:"event",settings:{event:"session.ended"}}}));
+    await send(s);
+    // The session ended with the computer. Its successor names it as the request.
+    context.events.publish({type:"session.started",project,session:id,data:{runtime:"shell",checkouts:[checkout]}});
+    context.events.publish({type:"session.ended",project,session:id,data:{runtime:"shell"}});
+    context.events.publish({type:"session.started",project,session:again,data:{runtime:"shell",checkouts:[checkout],requestId:id}});
+    context.events.publish({type:"session.ended",project,session:again,data:{runtime:"shell"}});
+    await s.engine.idle();
+    expect(s.runs.list().filter(r => r.rule === loop).map(r => r.chain)).toEqual([[rule,loop],[rule,loop]]);
 });
 
 it("delivers an answer of the next day once, also after a restart", async () => {
@@ -331,12 +376,14 @@ it("previews without a single write", async () => {
     const d = define([step("git","fake/read"),step("make","fake/write",{text:"{{issue.key}}"}),step("go","session.start",{runtime:"claude",environment:"local",prompt:"/talos:develop {{issue.key}}"}),
         step("wait","session.wait",{session:"{{steps.go.session}}"}),step("no","fake/write",{},{when:[{value:"{{steps.git.n}}",is:"equals",to:2}]}),step("code","code",{},{code:"export default async (ccc) => ccc.call('fake/write',{text:'z'})",grants:["fake/write"]})]);
     const before = s.runs.list().length;
-    const show = (reviewed: string[]) => s.preview(d,project,{type:"issue.found",data:{issue:{key:"A-9"}}},reviewed);
-    const {steps} = await show([]);
+    const rule = s.rules.create(randomUUID(),{name:"p",draft:d});
+    const show = (id?: string) => s.preview(d,project,{type:"issue.found",data:{issue:{key:"A-9"}}},id);
+    const {steps} = await show(rule.id);
     expect(steps.map(x => [x.step,x.state])).toEqual([["git","ready"],["make","ready"],["go","ready"],["wait","later"],["no","skipped"],["code","unavailable"]]);
     expect(steps[2].shows).toMatchObject({folder:join(home,"app"),runtime:"claude",arguments:["/talos:develop A-9"]});
-    const rule = s.rules.create(randomUUID(),{name:"p",draft:d});
-    const {steps:reviewed} = await show(s.rules.unread(rule,d).map(u => u.hash));
+    s.rules.review(rule.id,s.rules.unread(rule,d).map(u => u.hash));
+    expect((await show()).steps.at(-1)).toMatchObject({state:"unavailable"});
+    const {steps:reviewed} = await show(rule.id);
     expect(reviewed.at(-1)).toMatchObject({state:"later",calls:[{operation:"fake/write",effect:"write",input:{text:"z"},shows:{would:{text:"z"}}}]});
     await delay(50);
     expect([write.mock.calls.length,vi.mocked(context.sessions.start).mock.calls.length,notices.size,s.runs.list().length - before]).toEqual([0,0,0,0]);

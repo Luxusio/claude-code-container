@@ -12,6 +12,8 @@ import {
     processIdentityMatches,
     readProcessIdentity,
     readProcessIdentityAsync,
+    recordedRuntimeProcessEnded,
+    recordedStartEnded,
     refreshOwnedRuntimeProcessIdentity,
     rememberOwnChild,
     signalOwnedRuntimeProcess,
@@ -19,6 +21,7 @@ import {
     terminateOwnedRuntimeProcessTree,
     waitForProcessIdentity,
 } from "@ccc/device-lab/providers/state/process-identity.mjs";
+import { compareProcessRecords } from "@ccc/device-lab/providers/domain/process-identity.mjs";
 import { heldLauncher } from "./helpers/held-launcher.js";
 
 vi.mock("fs", async original => ({ ...await original<typeof import("fs")>() }));
@@ -70,7 +73,7 @@ describe("device runtime process identity", () => {
             const current = readProcessIdentity(child.pid)!;
             expect(current.commandHash).not.toBe(recorded.commandHash);
             expect(inspectProcessIdentity(recorded, child.pid)).toMatchObject({ status: "match", current });
-            expect(inspectProcessIdentity({ ...recorded, startToken: "another start" }, child.pid).status).toBe("mismatch");
+            expect(inspectProcessIdentity({ ...recorded, startToken: `${recorded.startToken}0` }, child.pid).status).toBe("mismatch");
             expect(inspectProcessIdentity({ ...recorded, commandHash: "0".repeat(64) }, child.pid).status).toBe("mismatch");
             child.kill("SIGKILL");
             await exited;
@@ -83,6 +86,17 @@ describe("device runtime process identity", () => {
         }
     });
 
+    it("needs the fixed wording only for a record that was not written in it", () => {
+        const live = { pid: 42, startToken: "utc:Mon Dec 28 05:49:42 2026", commandHash: "a".repeat(64), stable: "b".repeat(64) };
+        expect(compareProcessRecords({ ...live }, live)).toBe("match");
+        expect(compareProcessRecords({ ...live, startToken: `${live.startToken}0` }, live)).toBe("mismatch");
+        expect(compareProcessRecords({ ...live, commandHash: "0".repeat(64) }, live)).toBe("mismatch");
+        const older = { ...live, startToken: "ps:Mo 28 Dez 06:49:42 2026", commandHash: "c".repeat(64) };
+        expect(compareProcessRecords(older, live)).toBe("match");
+        expect(compareProcessRecords({ ...older, stable: "d".repeat(64) }, live)).toBe("unavailable");
+        expect(compareProcessRecords({ ...older, startToken: "ps:Mo 28 Dez 06:49:41 2026" }, live)).toBe("mismatch");
+    });
+
     it("reads the current process with a stable start token and hashed command", () => {
         const first = readProcessIdentity(process.pid);
         const second = readProcessIdentity(process.pid);
@@ -93,7 +107,7 @@ describe("device runtime process identity", () => {
         expect(processIdentityMatches(first, second)).toBe(true);
     });
 
-    it.skipIf(process.platform !== "linux")("recognizes only the saved birth of an unreaped same-parent Linux child", async () => {
+    it.skipIf(process.platform !== "linux")("takes a Linux child that nobody collected yet for ended", async () => {
         const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
         const closed = new Promise<void>((resolve, reject) => { child.once("close", () => resolve());child.once("error", reject); });
         let identity: ReturnType<typeof readProcessIdentity>;
@@ -112,13 +126,11 @@ describe("device runtime process identity", () => {
             } while (performance.now() < deadline);
             expect(dead).toBe(true);
             expect(inspectProcessIdentity(identity, child.pid)).toEqual({ status: "exited", current: null, liveness: "exited" });
-            expect(inspectProcessIdentity({ ...identity, startToken: "linux:0" }, child.pid).status).toBe("mismatch");
-            expect(inspectProcessIdentity({ ...identity, pid: process.pid }, child.pid).status).toBe("unavailable");
-            expect(inspectProcessIdentity(null, child.pid).status).toBe("unavailable");
-            expect(inspectProcessIdentity({ ...identity, startToken: undefined }, child.pid).status).toBe("unavailable");
-            expect(inspectProcessIdentity({ ...identity, commandHash: undefined }, child.pid).status).toBe("unavailable");
+            // Nobody with this number lives, whatever was recorded about it.
+            expect(inspectProcessIdentity({ ...identity, startToken: "linux:0" }, child.pid).status).toBe("exited");
+            expect(inspectProcessIdentity(null, child.pid).status).toBe("exited");
             expect(inspectProcessIdentity(identity, child.pid, { readIdentity: () => null, probeLiveness: () => "alive" }).status).toBe("unavailable");
-            expect(inspectProcessIdentity(identity, child.pid, { readIdentity: () => null }).status).toBe("unavailable");
+            expect(inspectProcessIdentity(identity, child.pid, { readIdentity: () => null }).status).toBe("exited");
             expect(inspectProcessIdentity(identity, child.pid, { probeLiveness: () => "alive" }).status).toBe("unavailable");
         } finally {
             if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
@@ -127,11 +139,11 @@ describe("device runtime process identity", () => {
         }
     });
 
-    it.skipIf(process.platform !== "linux")("recognizes native dead-state X only with a complete matching Linux birth", () => {
+    it.skipIf(process.platform !== "linux")("takes the native dead state X for ended", () => {
         const identity = readProcessIdentity(process.pid)!;
         const path = `/proc/${process.pid}/stat`, originalRead = nativeFs.readFileSync;
         const stat = originalRead(path, "utf8"), close = stat.lastIndexOf(")"), fields = stat.slice(close + 1).trim().split(/\s+/);
-        fields[0] = "X";
+        fields[0] = "X"; fields[17] = "1";
         const read = vi.spyOn(nativeFs, "readFileSync").mockImplementation(((file: Parameters<typeof originalRead>[0], options?: unknown) => {
             if (file === path) return stat.slice(0, close + 1) + " " + fields.join(" ");
             if (file === `/proc/${process.pid}/cmdline`) return Buffer.alloc(0);
@@ -139,8 +151,9 @@ describe("device runtime process identity", () => {
         }) as typeof originalRead);
         try {
             expect(inspectProcessIdentity(identity, process.pid).status).toBe("exited");
-            expect(inspectProcessIdentity({ ...identity, startToken: "linux:0" }, process.pid).status).toBe("mismatch");
-            expect(inspectProcessIdentity({ ...identity, commandHash: undefined }, process.pid).status).toBe("unavailable");
+            // Its first thread ended, others still run.
+            fields[17] = "2";
+            expect(inspectProcessIdentity(identity, process.pid).status).toBe("unavailable");
         } finally { read.mockRestore(); }
     });
 
@@ -351,7 +364,7 @@ describe("device runtime process identity", () => {
             platform("darwin");
             const clock = localClock();
             vi.spyOn(nativeProcess, "spawnSync").mockImplementation(((_file, args) => nativeOutput(
-                args?.includes("lstart=") ? "Wed Oct 15 12:00:00 2026\n" : "owned emulator\n",
+                args?.includes("lstart=") ? "Wed Oct 15 12:00:00 2026 owned emulator\n" : "",
             )) as typeof nativeProcess.spawnSync);
             const identity = readProcessIdentity(42)!;
             expect(identity).toBeTruthy();
@@ -600,22 +613,19 @@ describe("device runtime process identity", () => {
             expect(execFile).not.toHaveBeenCalled();
         });
 
-        it("shares one remainder across sequential Darwin probes while preserving the 5000ms cap", () => {
+        it("asks macOS once, in a wording that no caller changes, within the 5000ms cap", () => {
             platform("darwin");
             const clock = localClock();
-            const spawnSync = vi.spyOn(nativeProcess, "spawnSync").mockImplementation(((_executable: unknown, args: string[]) => {
-                if (args.includes("lstart=")) { clock.advance(4500); return nativeOutput("started"); }
-                clock.advance(1);
-                return nativeOutput("node appium");
+            const spawnSync = vi.spyOn(nativeProcess, "spawnSync").mockImplementation((() => {
+                clock.advance(4500); return nativeOutput("Wed Oct 15 12:00:00 2026 node appium");
             }) as any);
-            expect(readProcessIdentity(42, { now: clock.now, remainingMs: () => 6000 })).toMatchObject({ pid: 42, startToken: "ps:started" });
+            expect(readProcessIdentity(42, { now: clock.now, remainingMs: () => 6000 })).toMatchObject({ pid: 42, startToken: "utc:Wed Oct 15 12:00:00 2026" });
             expect(spawnSync.mock.calls).toEqual([
-                ["/bin/ps", ["-p", "42", "-o", "lstart="], expect.objectContaining({ timeout: 5000, killSignal: "SIGKILL" })],
-                ["/bin/ps", ["-p", "42", "-o", "command="], expect.objectContaining({ timeout: 1500, killSignal: "SIGKILL" })],
+                ["/bin/ps", ["-p", "42", "-o", "lstart=", "-o", "command=", "-ww"], expect.objectContaining({ timeout: 5000, killSignal: "SIGKILL", env: { LC_ALL: "C", TZ: "UTC" } })],
             ]);
         });
 
-        it("does not start a second sequential native probe after the first consumes the total", () => {
+        it("does not take an identity that arrived after the allowance", () => {
             platform("darwin");
             const clock = localClock();
             const spawnSync = vi.spyOn(nativeProcess, "spawnSync").mockImplementation((() => { clock.advance(6000); return nativeOutput("started"); }) as any);
@@ -623,22 +633,20 @@ describe("device runtime process identity", () => {
             expect(spawnSync).toHaveBeenCalledTimes(1);
         });
 
-        it.each([false, true])("dispatches independent async probes in parallel with retained caps and rejects late success: late=%s", async late => {
+        it.each([false, true])("asks macOS once with the retained cap and rejects late success: late=%s", async late => {
             platform("darwin");
             const clock = localClock(), pending: { args: string[]; callback: (error: Error | null, stdout: string) => void }[] = [];
             const execFile = vi.spyOn(nativeProcess, "execFile").mockImplementation(((_executable: unknown, args: string[], _options: unknown, callback: any) => {
                 pending.push({ args, callback });
             }) as any);
             const promise = readProcessIdentityAsync(42, { now: clock.now, remainingMs: () => 6000 });
-            expect(pending).toHaveLength(2);
-            expect(execFile.mock.calls.map(call => (call[2] as { timeout?: number }).timeout)).toEqual([5000, 5000]);
-            clock.advance(4500);
-            pending.find(call => call.args.includes("lstart="))!.callback(null, "started");
-            clock.advance(late ? 1500 : 1000);
-            pending.find(call => call.args.includes("command="))!.callback(null, "node appium");
+            expect(pending).toHaveLength(1);
+            expect(execFile.mock.calls.map(call => (call[2] as { timeout?: number }).timeout)).toEqual([5000]);
+            clock.advance(late ? 6000 : 5500);
+            pending[0].callback(null, "Wed Oct 15 12:00:00 2026 node appium");
             const result = await promise;
             if (late) expect(result).toBeNull();
-            else expect(result).toMatchObject({ pid: 42, startToken: "ps:started" });
+            else expect(result).toMatchObject({ pid: 42, startToken: "utc:Wed Oct 15 12:00:00 2026" });
         });
 
         it("checks admission independently before each async dispatch", async () => {
@@ -675,9 +683,23 @@ describe("device runtime process identity", () => {
 
         it("retains 5000ms native read caps with safe envelope arithmetic and a large clock origin", () => {
             platform("darwin");
-            const spawnSync = vi.spyOn(nativeProcess, "spawnSync").mockImplementation(((_executable: unknown, args: string[]) => nativeOutput(args.includes("lstart=") ? "started" : "node appium")) as any);
+            const spawnSync = vi.spyOn(nativeProcess, "spawnSync").mockImplementation(((_executable: unknown, args: string[]) => nativeOutput(args.includes("lstart=") ? "Wed Oct 15 12:00:00 2026 node appium" : "")) as any);
             expect(readProcessIdentity(42, { now: () => Number.MAX_SAFE_INTEGER, remainingMs: () => Number.MAX_SAFE_INTEGER })).toBeTruthy();
-            expect(spawnSync.mock.calls.map(call => call[2]?.timeout)).toEqual([5000, 5000]);
+            expect(spawnSync.mock.calls.map(call => call[2]?.timeout)).toEqual([5000]);
+        });
+
+        it("gives a slow Windows 20 seconds to answer, and takes silence for no proof of anything", async () => {
+            platform("win32");
+            vi.spyOn(process, "kill").mockReturnValue(true);
+            const spawnSync = vi.spyOn(nativeProcess, "spawnSync").mockReturnValue({ ...nativeOutput(""), status: null, signal: "SIGKILL" } as any);
+            const execFile = vi.spyOn(nativeProcess, "execFile").mockImplementation(((_executable: unknown, _args: unknown, _options: unknown, callback: any) => { callback(new Error("ETIMEDOUT"), "", ""); }) as any);
+            const recorded = { pid: 42, startToken: "windows:2026-12-28T04:25:48.8209708Z", commandHash: "0".repeat(64) };
+            const observation = inspectProcessIdentity(recorded, 42);
+            expect(observation.status).toBe("unavailable");
+            expect(recordedRuntimeProcessEnded(recorded, observation)).toBe(false);
+            expect(recordedStartEnded(42, recorded.startToken)).toBe(false);
+            expect(await readProcessIdentityAsync(42)).toBeNull();
+            for (const call of [...spawnSync.mock.calls, ...execFile.mock.calls]) expect((call[2] as { timeout?: number }).timeout).toBeGreaterThan(19_000);
         });
 
         it("retains the native 10000ms taskkill cap under the finite Windows tree envelope", async () => {

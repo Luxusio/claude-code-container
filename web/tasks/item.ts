@@ -1,5 +1,6 @@
 import "./item.css";
 import type { Entry, Piece } from "../../src/task/domain/index.js";
+import { createIntent } from "../app/change";
 import type { App, Panel } from "../app/contract";
 import { runtimes, sessionState, type ShownSession } from "../app/labels";
 import { createReading } from "../app/reading";
@@ -7,6 +8,7 @@ import { mountNotices } from "../inbox/panel";
 import { button, checkbox, details, h, iconButton, menu, row, setButton, textarea, timeText } from "../ui";
 import { dot } from "../ui/atoms/badge";
 import { addIcons } from "../ui/atoms/icon";
+import { atOnce } from "../ui/atoms/toggle";
 import { taskActions } from "./actions";
 import { drawPieces } from "./pieces";
 import { entryText, states, whyText, type TaskRow } from "./words";
@@ -29,13 +31,20 @@ export function mountItem(root: HTMLElement, app: App, back: () => void): Panel 
     root.replaceChildren(h("div",{class:"item"},h("div",{class:"item-main"},h("div",{class:"item-top"},button("작업 목록",back,{kind:"quiet",icon:"back"}),options),title,meta,problem,
         h("div",{class:"item-body"},needs,asks,live,body),write),h("aside",{class:"item-side"},steps,ways,log)));
 
+    /** The list of everything leaves out projects that were put away. Their tasks are still there. */
+    async function rowOf(id: string, signal: AbortSignal) {
+        const listed = async (of: {project?: string}) => (await app.request("taskList",of,signal)).tasks.find(t => t.id === id), row = await listed({});
+        if (row) return row;
+        const {projects} = await app.request("projectList",{archived:true},signal);
+        return (await Promise.all(projects.filter(p => p.archived).map(p => listed({project:p.id})))).find(Boolean);
+    }
     const found = reading.reader<string,Known>({of:() => id,place:problem,events:["task.changed","session.*","agent.*","inbox.changed","git.*","board.changed"],every:30000,
         async read(id,signal) {
-            const {tasks} = await app.request<{tasks: TaskRow[]}>("taskList",{},signal), row = tasks.find(t => t.id === id);
+            const row = await rowOf(id!,signal);
             if (!row) return {};
             const {project,session:at} = row, own = {project,...(at ? {session:at} : {})};
             const [{task},{projects},origin,sessions] = await Promise.all([app.request<{task?: Opened}>("taskRead",{project,id},signal),
-                app.request<{projects: {id: string; name: string; loose?: true}[]}>("projectList",{archived:true},signal),
+                app.request("projectList",{archived:true},signal),
                 at ? app.request<Origin>("boardOf",own,signal) : {},at ? app.request<{sessions: Listed[]}>("sessionList",{project},signal) : {sessions:[]}]);
             const session = sessions.sessions.find(s => s.id === at), checkout = session?.refs.cwdRef, home = projects.find(p => p.id === project);
             // Without Git, or without the folder, there is nothing to list.
@@ -54,7 +63,7 @@ export function mountItem(root: HTMLElement, app: App, back: () => void): Panel 
             h("p",{class:"ui-quiet"},"AI가 쓰는 것과 같은 화면입니다" + (now.screens.length > 1 ? `. 그 밖에 ${now.screens.length - 1}개` : ""))),
             button("직접 눌러 보기",() => app.open("live",{project:t.project,session:t.session}),{kind:"main"}));
     }});
-    const actions = taskActions(app,found);
+    const actions = taskActions(app,found,t => t.id === id);
     const waiting = mountNotices(asks,app,{silent:true,lead:true,shows:n => !!n.session && n.session === found.value()?.task?.session,key:() => found.value()?.task?.session ?? "",
         names:() => ({title:"답을 기다립니다",detail:""}),count(number) { notices = number; drawNeeds(); }});
     menu(options,() => {
@@ -94,13 +103,13 @@ export function mountItem(root: HTMLElement, app: App, back: () => void): Panel 
         const told = drawPieces(app,t.project,t.pieces,pictures,life.signal), more = files && files.paths.length - mostFiles;
         body.replaceChildren(...(t.result ? [h("section",{},h("h3",{},"결과"),h("p",{},t.result))] : []),...(told.length ? [h("p",{class:"ui-quiet"},"에이전트가 정리한 내용"),...told] : []),
             ...(t.evidence?.length ? [h("section",{},h("h3",{},"확인한 방법"),...drawPieces(app,t.project,[{type:"checks",items:t.evidence.map(text => ({text,ok:true}))}],pictures,life.signal))] : []),
-            ...(files?.paths.length ? [h("section",{},h("h3",{},"지금 바뀐 파일",h("span",{},String(files.paths.length))),h("ul",{class:"item-files"},...files.paths.slice(0,mostFiles).map(p => h("li",{class:"ui-clip",title:p},p))),more! > 0 && h("p",{class:"ui-quiet"},`그 밖에 ${more}개`))] : []),
+            ...(files?.paths.length ? [h("section",{},h("h3",{},"지금 바뀐 파일",h("span",{},String(files.paths.length))),h("ul",{class:"item-files"},...files.paths.slice(0,mostFiles).map(p => h("li",{class:"ui-clip",tip:p},p))),more! > 0 && h("p",{class:"ui-quiet"},`그 밖에 ${more}개`))] : []),
             ...(!t.session && t.shown.state === "todo" ? [h("section",{},h("p",{class:"ui-quiet"},"아직 아무도 시작하지 않았습니다."),h("div",{class:"ui-actions"},button("맡기기",() => actions.give(t),{kind:"main"})))]
                 : !told.length && !t.result ? [h("p",{class:"ui-quiet"},"에이전트가 아직 정리한 내용이 없습니다. 자세한 과정은 세션에서 볼 수 있습니다.")] : []));
         steps.hidden = !t.steps.length;
         steps.replaceChildren(h("h3",{},"단계",h("span",{},t.steps.filter(s => s.done).length + "/" + t.steps.length)),...t.steps.map(s => {
-            const box = checkbox(s.title,{checked:s.done,onchange:done => void actions.change(t,{steps:t.steps.map(({id,title,done:was}) => ({id,title,done:id === s.id ? done : was}))},"바꿨습니다.")});
-            box.querySelector("input")!.dataset.key = "step-" + s.id;
+            const box = checkbox(s.title,{checked:ticks.get(t.id + s.id) ?? s.done});
+            atOnce(box.querySelector("input")!,done => tick(t,s.id,done)).dataset.key = "step-" + s.id;
             return box;
         }));
         const at = t.session ? {project:t.project,session:t.session} : undefined;
@@ -115,19 +124,34 @@ export function mountItem(root: HTMLElement, app: App, back: () => void): Panel 
         drawWrite();
         if (focused) root.querySelector<HTMLElement>(`[data-key="${CSS.escape(focused)}"]`)?.focus({preventScroll:true});
     }
-    /** The same text again after a lost answer is the same message. */
-    let last = {text:"",id:""};
+    /** What was pressed and is not saved yet. One is saved after the other, each on top of what the one before left. */
+    const ticks = new Map<string,boolean>();
+    let turn: Promise<unknown> = Promise.resolve();
+    function tick(first: Opened, step: string, done: boolean) {
+        const key = first.id + step;
+        ticks.set(key,done);
+        const mine = turn.then(async () => {
+            const known = found.value()?.task, t = known?.id === first.id ? known : first;
+            const saved = await actions.change(t,{steps:t.steps.map(({id,title,done:was}) => ({id,title,done:id === step ? done : was}))},"바꿨습니다.");
+            if (ticks.get(key) === done) ticks.delete(key);
+            // The list was drawn anew with the tick meanwhile, and may never have got it.
+            draw(found.value());
+            return saved;
+        });
+        turn = mine;
+        return mine;
+    }
+    const saying = createIntent();
     async function say() {
         const t = found.value()?.task, text = field.value.trim();
         if (!t?.session || !text || sending) return;
-        if (last.text !== text) last = {text,id:crypto.randomUUID()};
+        const said = {project:t.project,session:t.session,text}, asked = id;
         sending = true;
         drawWrite();
         try {
-            await app.change({about:"작업 ‘" + t.title + "’",of:{project:t.project},done:() => "전달했습니다.",run:send => send("messageSend",{project:t.project,session:t.session,requestId:last.id,text})});
-            last = {text:"",id:""};
-            if (field.value.trim() === text) field.value = "";
-            app.say("세션에 전달했습니다.");
+            const {told} = await app.change({about:"작업 ‘" + t.title + "’",of:{project:t.project},shown:() => id === asked,done:() => "전달했습니다.",run:send => saying.run(said,requestId => send("messageSend",{...said,requestId}))});
+            if (id === asked && field.value.trim() === text) field.value = "";
+            if (!told) app.say("세션에 전달했습니다.");
         } catch (error) { app.failed(error); }
         finally { sending = false; drawWrite(); }
     }
@@ -149,6 +173,7 @@ export function mountItem(root: HTMLElement, app: App, back: () => void): Panel 
             life = new AbortController();
             id = next;
             field.value = "";
+            ticks.clear();
             reading.moved();
             waiting.setScope?.({});
         },

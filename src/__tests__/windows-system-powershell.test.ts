@@ -1,3 +1,5 @@
+import { endWindowsProcessTree } from "@ccc/device-lab/providers/domain/windows-process-tree.mjs";
+import { windowsHandleBoundTerminationScript as fallbackTerminationScript } from "@ccc/device-lab/providers/state/windows-system-powershell.mjs";
 import * as childProcess from "child_process";
 import { once } from "node:events";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
@@ -263,6 +265,26 @@ describe("canonical Windows PowerShell", () => {
         expect(script).toContain("$Descendants[$Index].Kill()");
         expect(script).toContain("$Root.Kill()");
         expect(script).not.toContain("taskkill");
+    });
+
+    it("judges a child by the start of its own parent, and takes every process once", () => {
+        const script = windowsHandleBoundTerminationScript();
+        expect(script).toContain("-ge $Started[$ParentPid]");
+        expect(script).toContain("-not $Started.ContainsKey($ChildPid)");
+        expect(fallbackTerminationScript()).toBe(script);
+    });
+
+    it.runIf(process.platform === "win32")("does not take the program of an earlier owner of a number for a descendant", { timeout: 20000 }, () => {
+        const powershell = canonicalWindowsPowerShellPath();
+        if (!powershell) throw new Error("Native Windows qualification requires system PowerShell");
+        // 902 is a child of 901 and has a number that an earlier program had. That one started 903, before 902 began.
+        const script = ["$Root = [pscustomobject]@{ Id = 901; StartTime = [datetime]'2026-01-01T00:00:00Z' }",
+            "$Root | Add-Member ScriptMethod Kill { }", "$Root | Add-Member ScriptMethod WaitForExit { param($Limit) $true }",
+            "$Rows = @(@(901,1,0), @(902,901,50), @(903,902,20), @(904,902,60), @(901,904,70)) | ForEach-Object { [pscustomobject]@{ ProcessId = $_[0]; ParentProcessId = $_[1]; CreationDate = ([datetime]'2026-01-01T00:00:00Z').AddSeconds($_[2]) } }",
+            ...endWindowsProcessTree.filter(line => !line.includes("GetProcessById")), "[Console]::Out.Write(($DescendantRows.ProcessId -join ','))"].join("; ");
+        const result = childProcess.spawnSync(powershell, hiddenWindowsPowerShellArgs(["-NoProfile", "-NonInteractive", "-Command", script]),
+            { encoding: "utf8", windowsHide: true, env: { ...process.env, CCC_WINDOWS_TERMINATE_TIMEOUT_MS: "1" } });
+        expect(result.stdout, result.stderr).toBe("902,904");
     });
 
     it.runIf(process.platform === "win32").each(["matching", "mismatched-hash", "unavailable-cim"] as const)(

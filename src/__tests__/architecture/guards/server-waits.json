@@ -1,0 +1,18 @@
+{
+  "src/git/adapters/host-git.ts": {
+    "spawnSync": 1
+  },
+  "src/git/adapters/lock.ts": {
+    "readStableProcessStart": 2
+  },
+  "src/server/adapters/other-terminals.ts": {
+    "sessionLockLiveness": 1
+  },
+  "src/server/composition/operations.ts": {
+    "readStableProcessStart": 1
+  },
+  "src/terminal/adapters/node-pty.ts": {
+    "readStableProcessStart": 2,
+    "spawnSync": 1
+  }
+}

@@ -33,16 +33,16 @@ describe("canonical workspace naming", () => {
 
     it.each([
         ["", []], ["repo", []], ["--a--b", []], ["a--", ["a"]],
-        ["a---b", ["a"]], ["a----b", ["a", "a--"]],
+        ["a---b", ["a", "a-"]], ["a----b", ["a", "a-", "a--"]],
         ["a--b--c", ["a", "a--b"]], [" a -- b ", [" a "]],
-    ] as const)("walks non-overlapping literal separators in %j", (name, expected) => {
+    ] as const)("walks every literal separator in %j", (name, expected) => {
         expect([...iterateWorkspaceSourceBasenames(name)]).toEqual(expected);
     });
 
     it("defers all string effects and later searches until the consumer resumes", () => {
         const events: unknown[][] = [];
         const input = {
-            indexOf(separator: string, from?: number) { events.push(["index", separator, from]); return from === undefined ? 1 : from === 3 ? 4 : -1; },
+            indexOf(separator: string, from?: number) { events.push(["index", separator, from]); return from === undefined ? 1 : from === 2 ? 4 : -1; },
             slice(start: number, end: number) { events.push(["slice", start, end]); return end === 1 ? "a" : "a--b"; },
         } as unknown as string;
         const iterator = iterateWorkspaceSourceBasenames(input);
@@ -51,7 +51,7 @@ describe("canonical workspace naming", () => {
         expect(events).toEqual([["index", "--", undefined], ["slice", 0, 1]]);
         events.push(["native", "first"]);
         expect(iterator.next()).toEqual({ value: "a--b", done: false });
-        expect(events).toEqual([["index", "--", undefined], ["slice", 0, 1], ["native", "first"], ["index", "--", 3], ["slice", 0, 4]]);
+        expect(events).toEqual([["index", "--", undefined], ["slice", 0, 1], ["native", "first"], ["index", "--", 2], ["slice", 0, 4]]);
         expect(iterator.return()).toEqual({ value: undefined, done: true });
         expect(events).toHaveLength(5);
     });

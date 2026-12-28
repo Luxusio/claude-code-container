@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { ServerError } from "../../server/adapters/errors.js";
 import { action, reading, typed, type FeatureFactory } from "../../server/presentation/feature.js";
-import { pastEvents } from "../adapters/past-events.js";
 import { definition, name, origin } from "../adapters/state.js";
 import { createAutomations } from "../composition/automations.js";
 import { AutomationError, canonical, type Json } from "../domain/json.js";
@@ -94,7 +93,6 @@ export const createAutomationFeature: FeatureFactory = context => {
             automationRead:reading(z.strictObject(rule),guarded(input => detail(rules.read(input.rule)))),
             automationCreate:action(z.strictObject({...request,...content,origin:origin.optional()}),guarded(({requestId,...value}) => { project(value.project); return changed(detail(rules.create(requestId,value))); })),
             automationSave:action(z.strictObject({...rule,...revision,...content}),guarded(({rule:id,revision:seen,...value}) => { project(value.project); return changed(detail(rules.save(id,seen,value))); })),
-            automationCheck:reading(z.strictObject({draft,project:z.uuid().optional()}),guarded(input => ({problems:rules.check(input.draft,input.project)}))),
             automationReview:action(z.strictObject({...rule,hashes:z.array(z.string().regex(/^[a-f0-9]{64}$/)).max(50)}),guarded(input => detail(rules.review(input.rule,input.hashes)))),
             automationActivate:action(z.strictObject({...rule,...revision,/** `false`: only makes the version ready. */ enabled:z.literal(false).optional()}),
                 guarded(input => changed(detail(rules.activate(input.rule,input.revision,input.enabled ?? true))))),
@@ -118,11 +116,9 @@ export const createAutomationFeature: FeatureFactory = context => {
             automationUndo:action(z.strictObject({...rule,...revision}),guarded(input => automations.undo(input.rule,input.revision) ? detail(rules.read(input.rule)) : {gone:true})),
             automationPreview:reading(z.strictObject({rule:z.uuid().optional(),project:z.uuid().optional(),draft,
                 event:z.strictObject({type:z.string().min(1).max(200),data:json})}),
-                guarded(input => automations.preview(input.draft,input.project,input.event,input.rule ? rules.read(input.rule).reviewed : []))),
+                guarded(input => automations.preview(input.draft,input.project,input.event,input.rule))),
             automationStart:action(z.strictObject({...rule,...request,project:z.uuid().optional(),input:json.optional(),off:z.literal(true).optional()}),
                 guarded(input => automations.start(input.rule,input.requestId,input.input ?? {},input.project,input.off))),
-            automationEvents:reading(z.strictObject(rule),guarded(input => ({events:pastEvents.read(rules.read(input.rule).id).reverse()}))),
-            automationEventsClear:action(z.strictObject(rule),guarded(input => { pastEvents.clear(rules.read(input.rule).id); return {}; })),
             automationWebhook:action(z.strictObject(rule),guarded(input => {
                 if (rules.definitionOf(rules.read(input.rule))?.trigger.type !== "webhook") throw new AutomationError("invalid","Webhook으로 시작하는 자동화가 아닙니다.");
                 return automations.webhook.renew(input.rule);

@@ -12,7 +12,7 @@ import { resumeLabel, resumeSession, resumeTitle } from "./resume";
 import { relations } from "../app/tree";
 import { hasAutomation } from "../app/offered";
 import { trustMeaning } from "../automation/trust";
-import { button, empty, h, loading } from "../ui";
+import { button, empty, h, loading, setTip } from "../ui";
 import { toggle } from "../ui/atoms/toggle";
 import { stateDot } from "./parts/session";
 import { pathBack } from "./parts/work";
@@ -34,13 +34,14 @@ const absent = {
 /** `shown`: whether the overview of this project is on screen. A session of the project is shown in the same panel. */
 function overview(app: App, project: Project, shown: () => boolean) {
     const {store} = page();
-    /** `about` is what changes in the project, and `done` how it ended. */
+    /** `about` is what changes in the project, and `done` how it ended. False: it did not, and the user knows. */
     const run = async (about: string, done: string, action: string, params: object) => {
         const of = {project:project.id};
         try {
             await app.change({about,of,shown,done:() => done,run:send => send(action,{...of,...params})});
-            await store.load();
-        } catch (error) { app.failed(error); }
+        } catch (error) { app.failed(error); return false; }
+        await store.load().catch(app.failed);
+        return true;
     };
     const copyOf = (c: Project["checkouts"][number]) => h("div",{class:"checkout"},
         h("div",{},h("b",{},folderName(c.path)),h("code",{},c.path),
@@ -53,7 +54,7 @@ function overview(app: App, project: Project, shown: () => boolean) {
         if (sure) await run(c.path + " 폴더","연결을 해제했습니다.","checkoutDisconnect",{checkout:c.id});
     };
     const name = button(project.name,() => void renameProject(app,project),{kind:"quiet"});
-    name.title = "이름 변경";
+    setTip(name,"이름 변경");
     return h("div",{class:"overview"},h("div",{class:"overview-head"},h("h1",{},name),
             project.archived && button("복원",() => void archiveProject(app,project))),
         h("h2",{},"작업 사본"),...project.checkouts.map(copyOf),
@@ -67,7 +68,7 @@ function overview(app: App, project: Project, shown: () => boolean) {
 export const mount: PanelModule["mount"] = (root,app,first) => {
     let scope: Scope = first, visible = false, drawn = "", shown: string | undefined, visit = -1;
     const {store} = page();
-    const surface = createSurface(app);
+    const surface = createSurface(app,() => draw());
     const about = h("div",{class:"about"}), next = h("div",{class:"next"});
     const bar = h("div",{class:"bar",hidden:true},about,next), body = h("div",{class:"session-info",hidden:true});
     const path = h("div",{hidden:true}), work = createWork(app);
@@ -88,7 +89,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     /** While a session runs there is nothing to say about it here: the list on the left has its state and the heading its place. */
     function sessionBar(s: Session) {
         const own = s.source === "ccc", ended = s.state !== "running";
-        const quiet = (label: string, action: string, run: () => unknown, title = "") => Object.assign(button(label,run,{kind:"quiet",data:{action}}),{title});
+        const quiet = (label: string, action: string, run: () => unknown, tip = "") => button(label,run,{kind:"quiet",data:{action},tip});
         bar.hidden = !ended && !reopens(s);
         about.replaceChildren(stateDot(s),h("b",{data:{state:s.state}},reopens(s) ? "닫는 중 · 곧 종료됩니다" : sessionState(s).label));
         next.replaceChildren(...([reopens(s) && quiet("되살리기","reopen",() => reopenSession(app,s)),own && s.resumable && quiet(resumeLabel(s),"resume",() => resumeSession(app,s),resumeTitle(s)),

@@ -9,9 +9,7 @@ export const name = "level 0 package smoke";
 export async function run(options: { homeDir?: string; env?: Record<string, string> } = {}) {
     assert.strictEqual(existsSync(join(repoRoot, "dist", "index.js")), true);
     assert.strictEqual(existsSync(join(repoRoot, "dist", "device-lab-mcp", "server.mjs")), true);
-    assert.strictEqual(existsSync(join(repoRoot, "dist", "packages", "device-lab", "powershell", "Ccc.HyperV.Core.psm1")), true);
-    assert.strictEqual(existsSync(join(repoRoot, "dist", "packages", "device-lab", "powershell", "Get-LinuxBootstrapNetwork.ps1")), true);
-    assert.strictEqual(existsSync(join(repoRoot, "dist", "packages", "device-lab", "powershell", "Get-GuestBootDiagnostic.ps1")), true);
+    assert.strictEqual(existsSync(join(repoRoot, "dist", "packages", "hyper-v", "powershell", "Invoke-HyperVWindowsOperation.ps1")), true);
     assert.strictEqual(existsSync(join(repoRoot, "dist", "lab-mcp", "server.mjs")), false);
     assert.strictEqual(existsSync(join(repoRoot, "dist", "packages", "device-lab", "providers", "state", "ios-state.mjs")), true);
     assert.strictEqual(existsSync(join(repoRoot, "dist", "packages", "device-lab", "providers", "state", "macos-state.mjs")), true);

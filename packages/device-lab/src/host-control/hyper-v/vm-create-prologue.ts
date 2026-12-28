@@ -32,7 +32,7 @@ export type HyperVCreatePrologueOptions = {
  *
  * It reports which directories it created. That is not bookkeeping: the process that creates
  * them is no longer the process that must remove them on failure, and compensation may only
- * remove what creation actually made. `hyperVRecoverOrphanCommand`, the broker's own rollback,
+ * remove what creation actually made. The broker's own rollback
  * removes disks and media and never directories, so nothing else covers this.
  */
 export function hyperVCreatePrologueCommand(options: HyperVCreatePrologueOptions): HyperVProviderCommand {

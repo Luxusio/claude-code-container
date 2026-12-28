@@ -64,9 +64,20 @@ export function takeInput(surface: HTMLElement, field: HTMLTextAreaElement, {sen
     }
     field.addEventListener("compositionend",() => queueMicrotask(written));
     field.addEventListener("input",event => { if (!(event as InputEvent).isComposing) written(); });
+    /** Letters that a keyboard writes with AltGr, or with Option on a Mac, such as @. They are no shortcut, so the app must not see those keys held. */
+    const byThird = (event: KeyboardEvent) => event.getModifierState("AltGraph") || mac && event.altKey && !event.ctrlKey && !event.metaKey;
+    function letGo() {
+        for (const [name,key] of keys) if (["Control","Alt","AltGraph"].includes(key)) { keys.delete(name); send({type:"key",down:false,key}); }
+    }
     field.addEventListener("keydown",event => {
         // The way out for a person without a mouse: every other key belongs to the app.
         if (event.key === "Escape" && event.shiftKey) { event.preventDefault(); field.blur(); return; }
+        if (byThird(event) && (event.key.length === 1 || event.key === "Dead")) {
+            letGo();
+            if (event.key === "Dead") return;
+            event.preventDefault();
+            return send({type:"text",text:event.key});
+        }
         if (event.isComposing || event.keyCode === 229 || ["Unidentified","Dead","Process","Meta"].includes(event.key)) return;
         const command = mac ? event.metaKey : event.ctrlKey, key = event.key;
         if (command && key.toLowerCase() === "v") return;

@@ -21,8 +21,8 @@ export type WorkspaceRemovalDispatchOutcome<Content, Result> =
 
 export interface WorkspaceRemovalDispatchPorts<Identity, Content, Result> extends WorkspaceDispatchPorts {
     destinationExists(path: string): boolean;
-    assertRequestedBranch(destinationPath: string, branch: string, sourcePath: string): void;
-    observeUnreachableRepositories(destinationPath: string, unreachable: string[]): void;
+    assertRequestedBranch(destinationPath: string, branch: string, sourcePath: string, force: boolean): void;
+    observeUnreachableRepositories(destinationPath: string, unreachable: string[], sourcePath: string): void;
     observePathContent(path: string): Content;
     captureWorkspaceIdentity(path: string): Identity;
     removeUnified(request: { repositoryPath: string; destinationPath: string; branch: string; options: { force?: boolean } | undefined }, identity: Identity): Result;

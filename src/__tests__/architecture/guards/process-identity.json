@@ -1,0 +1,20 @@
+{
+  "desktop/src/server.ts": {
+    "kill(pid,0)": 1
+  },
+  "device-lab-mcp/src/broker.mjs": {
+    "startToken ===": 2
+  },
+  "packages/device-lab/src/device-lab-broker.ts": {
+    "startToken ===": 2
+  },
+  "scripts/agent-hooks/hook.mjs": {
+    "kill(pid,0)": 1
+  },
+  "scripts/durability/exclusive-real-provider-run.self-test.mjs": {
+    "startToken ===": 1
+  },
+  "src/session/adapters/session-claim-observation.ts": {
+    "startToken ===": 1
+  }
+}

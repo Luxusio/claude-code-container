@@ -1,5 +1,6 @@
 import { defineMacosImageDevice } from "../../domain/macos-image-snapshots.mjs";
 import { macosProviderInstanceReferenced, managedProviderResource, snapshotProviderInstances, restoreRecoveryProviderInstances, macosSshConfig } from "../../domain/lifecycle/macos-vm-lifecycle.mjs";
+import { addressWasFound, withoutFoundAddress } from "../../domain/lifecycle/machine-state.mjs";
 import { recordingGenerationMatches } from "../../domain/runtime-generation.mjs";
 /** @typedef {import("../../ports/lifecycle/macos-vm-lifecycle.mjs").MacosVmDevice} MacosVmDevice */
 /** @typedef {import("../../ports/lifecycle/macos-vm-lifecycle.mjs").MacosVmLifecycleInput} MacosVmLifecycleInput */
@@ -98,17 +99,12 @@ export function createMacosVmLifecycleApplication(ports) {
         };
     }
 
-    /** @param {MacosVmLifecycleClaim | null | undefined} lifecycle */
-    function staleMacosLifecycle(lifecycle) {
-        if (!lifecycle) return false;
-        const claimedAt = (0, ports.parseLifecycleClaimedAt)(lifecycle.claimedAt || "");
-        return !Number.isFinite(claimedAt) || (0, ports.now)() - claimedAt >= (0, ports.claimTtlMs)();
-    }
-
-    /** @param {string} deviceId */
+    /** The caller holds the operation lock of the device, which a live command never shares: the command
+     *  that left this claim has ended.
+     * @param {string} deviceId */
     function recoverStaleMacosLifecycle(deviceId) {
         const device = (0, ports.find)(deviceId);
-        if (!device?.lifecycle || !staleMacosLifecycle(device.lifecycle)) return { device };
+        if (!device?.lifecycle) return { device };
 
         const lifecycle = device.lifecycle;
         if (lifecycle.operation === "start") {
@@ -384,7 +380,10 @@ export function createMacosVmLifecycleApplication(ports) {
         const timeoutError = waitForBoot ? "macos-boot-not-ready" : "macos-helper-readiness-timeout";
         const device = (0, ports.find)(deviceId);
         if (!device) return undefined;
-        if (device.status !== "stopped" || device.lifecycle) {
+        const found = device.status === "stopped" || device.lifecycle ? null : (0, ports.instanceState)((0, ports.providerPlan)(device));
+        // A start whose boot took too long left it running: only the rest of the start is done.
+        const alreadyRuns = found === "running";
+        if (device.status !== "stopped" && !alreadyRuns && found !== "stopped" || device.lifecycle) {
             return refused( `Refusing to start ${deviceId} while status is ${device.status}${device.lifecycle ? ` and lifecycle operation ${device.lifecycle.operation || "unknown"} is active` : ""}`);
         }
         if (!(budget.remainingMs() >= 1)) return problem({ ok: false, error: timeoutError, device });
@@ -393,7 +392,7 @@ export function createMacosVmLifecycleApplication(ports) {
         const safeDevice = device.ssh?.keyPath && keyPolicy.path !== device.ssh.keyPath
             ? { ...device, ssh: { ...device.ssh, keyPath: keyPolicy.path } }
             : device;
-        const startDevice = headless === undefined ? safeDevice : { ...safeDevice, headless: Boolean(headless) };
+        const startDevice = withoutFoundAddress(headless === undefined ? safeDevice : { ...safeDevice, headless: Boolean(headless) });
 
         if (!(budget.remainingMs() >= 1)) return problem({ ok: false, error: timeoutError, device });
         const plan = (0, ports.providerPlan)(startDevice);
@@ -410,19 +409,23 @@ export function createMacosVmLifecycleApplication(ports) {
         });
         if (!claim.transition.matched) return macosLifecycleConflict(deviceId, "start-claim", claim.transition);
 
-        const launched = budget.remainingMs() >= 1 ? ports.launchProvider(plan,startDevice,budget) : null;
-        if (!launched) {
+        const launched = !alreadyRuns && budget.remainingMs() >= 1 ? ports.launchProvider(plan,startDevice,budget) : null;
+        if (!launched && !alreadyRuns) {
             const aborted = abortMacosLifecycle(deviceId, claim.lifecycle, device);
             if (!aborted.matched) return macosLifecycleConflict(deviceId, "start-claim", aborted);
             return problem({ ok: false, error: timeoutError, device: aborted.device });
         }
-        const {child,startCommand} = launched;
-        const startError = await (0, ports.waitProviderStart)(child,budget);
-        if (startError) {
-            abortMacosLifecycle(deviceId, claim.lifecycle, device);
-            return startError;
+        if (launched) {
+            const startError = await (0, ports.waitProviderStart)(launched.child,budget);
+            if (startError) {
+                abortMacosLifecycle(deviceId, claim.lifecycle, device);
+                return startError;
+            }
+            launched.child.unref();
         }
-        child.unref();
+        const rollbackStarted = () => launched
+            ? rollbackStartedMacosVm(deviceId, claim.lifecycle, plan)
+            : { ok: false, attempted: false, reason: "provider-instance-was-running", providerInstance: plan.providerInstance || null };
 
         /** @type {MacosVmDevice} */
         const startedDevice = {
@@ -430,13 +433,13 @@ export function createMacosVmLifecycleApplication(ports) {
             provider: plan.selectedProvider,
             providerInstance: plan.providerInstance,
             status: waitForBoot ? "starting" : "running",
-            runtime: {
+            runtime: launched ? {
                 runtimeId: claim.lifecycle.runtimeId,
-                providerPid: child.pid || null,
+                providerPid: launched.child.pid || null,
                 startedAt: (0, ports.timestamp)(),
-                startCommand,
+                startCommand: launched.startCommand,
                 detached: true,
-            },
+            } : device.runtime,
         };
         const started = macosLifecycleReplacement(/** @type {MacosVmDevice} */ (claim.claimed), claim.lifecycle, {
             provider: plan.selectedProvider,
@@ -448,25 +451,22 @@ export function createMacosVmLifecycleApplication(ports) {
         });
         const startedTransition = (0, ports.transition)(deviceId, claim.claimed, started);
         if (!startedTransition.matched) {
-            const rollback = rollbackStartedMacosVm(deviceId, claim.lifecycle, plan);
+            const rollback = rollbackStarted();
             return macosLifecycleConflict(deviceId, "start-runtime", startedTransition, rollback);
         }
         const persistedStarted = currentMacosLifecycleDevice(deviceId, claim.lifecycle);
         if (!persistedStarted) {
-            const rollback = rollbackStartedMacosVm(deviceId, claim.lifecycle, plan);
+            const rollback = rollbackStarted();
             return macosLifecycleConflict(deviceId, "start-runtime-readback", { found: Boolean((0, ports.find)(deviceId)), matched: false }, rollback);
         }
         let boot = waitForBoot
-            ? budget.remainingMs() >= 1 ? await (0, ports.waitBoot)(plan, bootTimeoutMs, budget) : { ready: false, skipped: false }
+            ? budget.remainingMs() >= 1 ? await (0, ports.waitBoot)(plan, bootTimeoutMs, budget, launched?.child ?? null) : { ready: false, skipped: false }
             : { ready: false, skipped: budget.remainingMs() > 0 };
         if (!(budget.remainingMs() > 0) && (boot.ready || boot.skipped)) boot = { ...boot, ready: false, skipped: false };
         startedDevice.status = boot.ready || boot.skipped ? "running" : "starting";
         startedDevice.bootReady = boot.ready;
         startedDevice.lastBootCheck = boot;
-        // An address that a start found changes with a restored machine or a new lease. One of the user stays.
-        const { host, hostFound } = startedDevice.ssh ?? {};
-        const known = /** @type {{ip?: unknown} | null | undefined} */ (device.lastBootCheck)?.ip;
-        if (boot.ready && boot.ip && startedDevice.ssh?.user && (!host || hostFound === true || host === known)) {
+        if (boot.ready && boot.ip && startedDevice.ssh?.user && addressWasFound(startedDevice)) {
             startedDevice.ssh = { ...startedDevice.ssh, host: boot.ip, hostFound: true };
         }
         let provision = budget.remainingMs() >= 1
@@ -499,7 +499,7 @@ export function createMacosVmLifecycleApplication(ports) {
         const completedTransition = (0, ports.transition)(deviceId, persistedStarted, completed);
         const admittedAfterCompletion = budget.remainingMs() > 0;
         if (!completedTransition.matched) {
-            const rollback = rollbackStartedMacosVm(deviceId, claim.lifecycle, plan);
+            const rollback = rollbackStarted();
             return macosLifecycleConflict(deviceId, "start-complete", completedTransition, rollback);
         }
         const updated = /** @type {MacosVmDevice} */ (completedTransition.device);

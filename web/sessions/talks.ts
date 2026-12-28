@@ -1,7 +1,9 @@
+import type { Answers } from "../app/answers";
 import type { App } from "../app/contract";
 import { folderName, icon } from "../app/dom";
 import { homeOfFolder, keyOf, placeIn, type Placed as KnownFolder } from "../app/family";
 import { load, page } from "../app/page";
+import { holds } from "../app/search";
 import type { Project } from "../app/store";
 import { iconButton } from "../ui/atoms/button";
 import { h } from "../ui/element";
@@ -10,10 +12,11 @@ import type { FoundTalk } from "./past";
 import { toolIcon } from "../ui/atoms/icon";
 import { indented, placeMark } from "./parts/session";
 import { openElsewhere, shortAgo, talkName, toolName } from "./parts/state";
+import { bare } from "../ui/atoms/bare";
 
 /** `project`: it is connected. `loose`: it stands for no project of the user, for example a folder that an app made for one conversation. */
 export interface TalkFolder extends KnownFolder { checkout?: string; loose?: true; talks: FoundTalk[] }
-interface Answer { folders: TalkFolder[]; unplaced: number; incomplete: boolean }
+type Answer = Answers["conversationFolders"];
 /** A project with all rows below it. */
 export interface Block { path: string; rows: HTMLElement[] }
 interface Placed { folder: TalkFolder; talk: FoundTalk }
@@ -27,7 +30,7 @@ const patience = 3000;
 
 /** A line that opens or closes a part of the list. It ends with an arrow and begins below the names, so it does not look like a folder. */
 export function foldLine(key: string, label: string, shown: boolean, press: () => void) {
-    const button = h("button",{type:"button",class:"fold",data:{key},onclick:press},h("span",{},label),icon("open"));
+    const button = bare({class:"fold",data:{key},onclick:press},h("span",{},label),icon("open"));
     button.setAttribute("aria-expanded",String(shown));
     return button;
 }
@@ -47,6 +50,7 @@ async function connected(app: App, {path,loose,project:own,origin,inner}: Pick<T
         const {id} = await send<Project>("projectOpen",{path:origin});
         return send<Project>("checkoutConnect",{project:id,path});
     }});
+    page().store.put(project);
     await page().store.load();
     return project;
 }
@@ -76,7 +80,7 @@ export function keepOrder() {
  *  CCC connects the folder only when the user goes on in it, because a session needs that. `changed`: there is something else to draw. */
 export function createTalks(app: App, changed: () => void) {
     const open = new Set<string>();
-    let answer: Answer | undefined, failed = false, late = false, busy = false, reading = false, again = false, projects = "";
+    let answer: Answer | undefined, failed = false, late = false, reading = false, again = false, projects = "";
     setTimeout(() => { late = true; if (!answer && !failed) changed(); },patience);
 
     async function read() {
@@ -86,7 +90,7 @@ export function createTalks(app: App, changed: () => void) {
         reading = true;
         again = false;
         try {
-            answer = await app.request<Answer>("conversationFolders");
+            answer = await app.request("conversationFolders");
             failed = false;
         } catch { failed = true; } // the heading says so, and it is read again
         finally { reading = false; }
@@ -94,18 +98,22 @@ export function createTalks(app: App, changed: () => void) {
         if (again) void read();
     }
     onArchive(() => void read());
-    /** One thing at a time, and then the list as it is now. */
-    async function doing(work: () => Promise<unknown>) {
-        if (busy) return;
-        busy = true;
+    // After the server was away, what was read before or failed then says nothing.
+    app.onEvents([],(_events,gap) => { if (gap) void read(); });
+    const busy = new Set<string>();
+    /** Each thing once at a time, and then the list as it is now. Something is opened only after what was pressed before. */
+    async function doing(work: () => Promise<unknown>, what = "open") {
+        if (busy.has(what)) return;
+        busy.add(what);
         try { await work(); } catch (error) { app.failed(error); }
-        finally { busy = false; void read(); }
+        finally { busy.delete(what); void read(); }
     }
-    const archive = (talk: FoundTalk) => doing(async () => (await load(() => import("./talk-archive"))).archiveTalk(app,talk));
-    const go = (folder: TalkFolder, talk: FoundTalk) => doing(() => openTalk(app,folder,talk));
+    const archive = (talk: FoundTalk) => doing(async () => (await load(() => import("./talk-archive"))).archiveTalk(app,talk),talk.id);
+    const opened = new Set<string>();
+    const go = (folder: TalkFolder, talk: FoundTalk) => doing(() => { opened.add("t:" + talk.id); return openTalk(app,folder,talk); });
     function talkRow({folder,talk}: Placed, alone = false) {
         const name = talkName(talk), words = [name,placeIn(folder)?.text,toolName(talk.runtime),talk.app && "앱",talk.environment === "docker" && "Docker",talk.open && "다른 곳에서 실행 중"].filter(Boolean).join(" · ");
-        const line = h("button",{type:"button",class:"session talk",title:words + "\n" + folder.path,ariaLabel:words,data:{key:"t:" + talk.id},onclick:() => void go(folder,talk)},
+        const line = bare({class:"session talk",tip:words + "\n" + folder.path,ariaLabel:words,data:{key:"t:" + talk.id},onclick:() => void go(folder,talk)},
             toolIcon(talk.runtime),h("span",{class:"clip name"},name),placeMark(placeIn(folder)),
             talk.open ? h("small",{},openElsewhere(talk.runtime)) : h("small",{data:{since:String(talk.at)}},shortAgo(talk.at)));
         return contextMenu(h("div",{class:"session-row"},indented(line,0,alone ? -14 : 0),iconButton(talk.archived ? "undo" : "archive",talk.archived ? "보관 해제" : "보관",() => archive(talk),{data:{key:"a:" + talk.id}})),
@@ -113,7 +121,7 @@ export function createTalks(app: App, changed: () => void) {
     }
     const flip = (key: string) => { if (!open.delete(key)) open.add(key); changed(); };
     const placed = (folders: TalkFolder[]): Placed[] => folders.flatMap(folder => folder.talks.map(talk => ({folder,talk}))).sort((a,b) => b.talk.at - a.talk.at);
-    const matches = (query: string) => ({folder,talk}: Placed) => !query || talkName(talk).toLowerCase().includes(query) || !folder.loose && (folder.path + "\n" + (folder.branch ?? "")).toLowerCase().includes(query);
+    const matches = (query: string) => ({folder,talk}: Placed) => !query || holds(talkName(talk),query) || !folder.loose && holds(folder.path + "\n" + (folder.branch ?? ""),query);
     /** The newest of them, and the others when the user asks. `named`: the search found the project itself. */
     function rows(key: string, folders: TalkFolder[], query: string, {named = false,alone = false} = {}) {
         const all = placed(folders).filter(p => !p.talk.archived && (named || matches(query)(p))), more = "o:" + key, isAll = !!query || open.has(more);
@@ -134,6 +142,8 @@ export function createTalks(app: App, changed: () => void) {
         },
         read,
         every,
+        /** Whether the user went on in the conversation of this row, so that a session stands in its place. */
+        opened:(key: string) => opened.has(key),
         /** Below the sessions of a project, also those in other working trees of its repository. */
         of:(project: Project, all: Project[], query: string, named: boolean) => rows(project.id,folders().filter(f => !f.loose && keyOf(homeOfFolder(f,all)) === "p:" + project.id),query,{named}),
         /** Those that began without a project. */
@@ -147,11 +157,11 @@ export function createTalks(app: App, changed: () => void) {
             }
             const names = [...all.filter(p => !p.loose).map(p => p.name),...[...others.keys()].map(folderName)];
             const found = [...others].flatMap(([path,parts]) => {
-                const name = folderName(path), named = !!query && path.toLowerCase().includes(query), below = [...held.get(path) ?? [],...rows(path,parts,query,{named})];
+                const name = folderName(path), named = !!query && holds(path,query), below = [...held.get(path) ?? [],...rows(path,parts,query,{named})];
                 if (!below.length) return [];
                 const twice = names.filter(n => n === name).length > 1 && folderName(path.slice(0,-name.length)), open = () => connected(app,{path});
                 const show = () => void doing(async () => app.select({project:(await open()).id})), create = () => doing(async () => newSession((await open()).id));
-                return [{path,rows:[contextMenu(h("div",{class:"project"},h("button",{type:"button",title:path,data:{key:"f:" + path},onclick:show},
+                return [{path,rows:[contextMenu(h("div",{class:"project"},bare({tip:path,data:{key:"f:" + path},onclick:show},
                     icon("folder"),h("span",{class:"clip"},name),twice && h("small",{class:"clip"},twice)),
                     iconButton("plus",name + "에 새 스레드",create,{data:{key:"n:" + path}})),
                     async () => (await load(() => import("./menu"))).folderMenu(app,path,{open:show,create:() => void create()})),...(query ? below : [])]}];
@@ -160,7 +170,7 @@ export function createTalks(app: App, changed: () => void) {
             return {blocks:isAll ? found : found.slice(0,first),...(!query && left > 0 ? {more:foldLine("o:folders",isAll ? "프로젝트 접기" : "프로젝트 " + left + "개 더 보기",isAll,() => flip("folders"))} : {})};
         },
         /** Some are missing. */
-        warning:() => (failed || !!answer?.incomplete) && h("small",{class:"warn",title:"일부 기록을 읽지 못해 빠진 대화가 있을 수 있습니다."},"일부 대화 못 읽음"),
+        warning:() => (failed || !!answer?.incomplete) && h("small",{class:"warn",tip:"일부 기록을 읽지 못해 빠진 대화가 있을 수 있습니다."},"일부 대화 못 읽음"),
         /** Only a search shows them here. The settings list them all. */
         archived:(query: string): HTMLElement[] => query ? placed(folders()).filter(p => p.talk.archived && matches(query)(p)).map(p => talkRow(p,true)) : [],
     };

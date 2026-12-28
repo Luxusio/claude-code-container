@@ -28,6 +28,7 @@ export interface QemuCopyPlan {
         size: number;
     }[];
     totalBytes: number;
+    skipped?: { path: string; reason: string }[];
 }
 export interface QemuGuestTransport {
     action: "push" | "pull";
@@ -110,6 +111,11 @@ export interface QemuGuestTransferPorts {
     exists(path: string): boolean;
     removeDirectory(path: string): undefined;
     ensureDirectory(path: string): undefined;
+    /** A folder beside the destination, where nothing is yet. */
+    pullStage(destination: string): string;
+    /** Takes the place of the destination, which stays when that fails. */
+    publishDirectory(stage: string, destination: string): undefined;
+    removeSkipped(stage: string, path: string): undefined;
     writeLab(lab: QemuLab): undefined;
     clock(): unknown;
 }

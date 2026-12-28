@@ -1,4 +1,5 @@
 import { ownerContext, runOwnerContext } from "../providers/state/mutation-lock-context.mjs";
+import { thisMachine } from "../providers/state/this-machine.mjs";
 import { randomBytes } from "crypto";
 import { createStateFilePublication } from "../providers/application/state-file-publication.mjs";
 import { createSharedMutationLock } from "../providers/application/shared-mutation-lock.mjs";
@@ -12,10 +13,10 @@ import { setTimeout as delay } from "node:timers/promises";
 import {
     compareDeviceRuntimeProcess,
     inspectDeviceRuntimeProcessIdentity,
+    probeDeviceRuntimeProcessLiveness,
+    recordedDeviceRuntimeProcessEnded,
     readDeviceRuntimeProcessIdentity,
     readDeviceRuntimeProcessIdentityAsync,
-    withOwnFacts,
-    withOwnFactsAsync,
 } from "./device-lab-process-identity.js";
 import { DeviceLabStateFileError, readDeviceLabBinaryFile, withDeviceLabReadableFile } from "./device-lab-state-file.js";
 
@@ -135,27 +136,7 @@ export function copyFileAtomically(
     return publication.copy(source, destination, options);
 }
 
-function processIsAlive(pid: unknown): boolean {
-    if (!Number.isInteger(pid) || (pid as number) <= 0) return false;
-    if (process.platform === "linux") {
-        try {
-            const stat = readFileSync(`/proc/${pid}/stat`, "utf-8");
-            const close = stat.lastIndexOf(")");
-            const fields = stat.slice(close + 1).trim().split(/\s+/);
-            if (close >= 0 && /^[0-9]+ \(/.test(stat) && Number(stat.slice(0, stat.indexOf(" "))) === pid
-                && (fields[0] === "Z" || fields[0] === "X") && /^[0-9]+$/.test(fields[19] ?? "")
-                && fields.slice(1, 19).every((field) => /^-?[0-9]+$/.test(field))) return false;
-        } catch {
-            // An unavailable stat is not evidence of exit; retain the existing probe.
-        }
-    }
-    try {
-        process.kill(pid as number, 0);
-        return true;
-    } catch (error) {
-        return (error as NodeJS.ErrnoException).code !== "ESRCH";
-    }
-}
+const processIsAlive = (pid: number): boolean => Number.isInteger(pid) && pid > 0 && probeDeviceRuntimeProcessLiveness(pid) !== "exited";
 
 function currentBootId(): string {
     try {
@@ -308,6 +289,7 @@ const lockPorts: SharedMutationLockPorts<DirectoryIdentity[]> = {
     token: () => randomBytes(16).toString("hex"),
     pid: () => process.pid,
     host: hostname,
+    machine: thisMachine,
     boot: currentBootId,
     platform: () => process.platform,
     timestamp: () => new Date().toISOString(),
@@ -321,23 +303,27 @@ const lockPorts: SharedMutationLockPorts<DirectoryIdentity[]> = {
     readRaw: readRawLock,
     mtime: file => { try { return lstatSync(file).mtimeMs; } catch { return null; } },
     alive: processIsAlive,
-    identitySync: (pid, remainingMs) => withOwnFacts(readDeviceRuntimeProcessIdentity(pid, { remainingMs }), remainingMs),
-    identityAsync: async pid => withOwnFactsAsync(await readDeviceRuntimeProcessIdentityAsync(pid)),
-    observe: (identity, pid, remainingMs) => inspectDeviceRuntimeProcessIdentity(identity, pid, { remainingMs }).status,
+    identitySync: (pid, remainingMs) => readDeviceRuntimeProcessIdentity(pid, { remainingMs }),
+    identityAsync: pid => readDeviceRuntimeProcessIdentityAsync(pid),
+    observe: (identity, pid, remainingMs) => {
+        const observation = inspectDeviceRuntimeProcessIdentity(identity, pid, { remainingMs });
+        // The holder keeps its lock when it only changed its command line.
+        return observation.status === "mismatch" && !recordedDeviceRuntimeProcessEnded(identity, observation) ? "match" : observation.status;
+    },
     compare: compareDeviceRuntimeProcess,
     moveQualified: (file, token, suffix, fence) => moveIfTokenMatches(file, token, suffix, () => assertStateDirectoriesUnchanged(fence)),
     moveMalformed: (file, token, fence) => moveMalformedLock(file, token, () => assertStateDirectoriesUnchanged(fence)),
     archives: (file, fence) => lockArchives(file, () => assertStateDirectoriesUnchanged(fence)),
     removeArchive: (file, archive, token, fence) => removeLockArchive(file, archive, token, () => assertStateDirectoriesUnchanged(fence)),
     errorCode: nativeErrorCode,
-    timeout: file => Object.assign(new Error(`Timed out acquiring shared mutation lock: ${file}`), { code: "shared-mutation-lock-timeout" }),
+    timeout: (file, remedy) => Object.assign(new Error(`Timed out acquiring shared mutation lock: ${file}${remedy ? `. ${remedy}` : ""}`), { code: "shared-mutation-lock-timeout", ...(remedy ? { remedy } : {}) }),
 };
 const locks = createSharedMutationLock(lockPorts);
 
 export function withSharedMutationLock<T>(
     file: string,
     operation: () => T,
-    options: { reclaimStale?: boolean; waitMs?: number; staleMs?: number; waitBudget?: { remaining(): number } } = {},
+    options: { reclaimStale?: true; waitMs?: number; staleMs?: number; waitBudget?: { remaining(): number } } = {},
 ): T {
     return locks.withLock(file, operation, options);
 }

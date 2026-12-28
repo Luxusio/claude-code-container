@@ -25,6 +25,9 @@ const isFile = (path: string) => lstatSync(path,{throwIfNoEntry:false})?.isFile(
 /** Of Codex and Antigravity. `place`: "computer", "home" for the folder that profiles share, or the name of a profile. */
 export const placeIdentity = (tool: Exclude<Tool, "claude">, place: string) => digest(tool + " login of " + place);
 
+/** Of the logins that only this profile has. */
+export const loginPlaces = (profile: string) => (["codex","agy"] as const).map(tool => placeIdentity(tool,profile));
+
 /** The account that Claude recorded. The record holds no token. */
 function claudeAccount(record: {oauthAccount?: {accountUuid?: unknown; organizationUuid?: unknown; emailAddress?: unknown}} | undefined): OwnLogin | undefined {
     try { return {stable:true,identity:loginIdentity(record?.oauthAccount?.accountUuid,record?.oauthAccount?.organizationUuid),...shownEmail(record?.oauthAccount?.emailAddress)}; }
@@ -38,6 +41,13 @@ export function claudeLogin(profile: string): OwnLogin | undefined {
     if (!isFile(join(profileClaudeDir(profile),".credentials.json"))) return undefined;
     // The record can be missing before the first interactive run.
     return recordOf(() => readProfileJson(profileClaudeJsonFile(profile),2 ** 24)) ?? {stable:false,identity:digest("claude profile " + profile)};
+}
+/** The settings of this profile make its Claude work without a login: with a key, a program that gives one, or another service. */
+export function claudeWithoutLogin(profile: string): boolean {
+    try {
+        const {env,apiKeyHelper} = readProfileJson(join(profileClaudeDir(profile),"settings.json"),2 ** 24) as {env?: Record<string,unknown>; apiKeyHelper?: unknown};
+        return present(apiKeyHelper) || Object.entries(env ?? {}).some(([name,value]) => present(value) && name !== "CLAUDE_CONFIG_DIR" && redirected.claude.test(name));
+    } catch { return false; }
 }
 export const codexLogin = (profile: string): OwnLogin | undefined =>
     isFile(join(profileCodexDir(profile),"auth.json")) ? {stable:true,identity:placeIdentity("codex",profile)} : undefined;

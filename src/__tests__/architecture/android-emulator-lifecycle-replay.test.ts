@@ -126,6 +126,7 @@ describe("Android broker pending launch recovery replay", () => {
     it("an emulator that ended by itself counts as stopped although nothing answers", async () => {
         const f = brokerLifecyclePorts(device()), execute = f.ports.executePrepared;
         f.ports.executePrepared = async (effect, options) => ({ ...await execute(effect, options), ok: false });
+        f.ports.liveAvds = () => ({ ok: true, names: new Map() });
         const app = createBrokerAndroidEmulatorLifecycle(f.ports);
         expect(await app.start(f.input("device_start", { waitForBoot: false }))).toMatchObject({ kind: "provider-failed" });
         expect(await app.stop(f.input("device_stop"))).toMatchObject({ kind: "completed", device: { status: "stopped" } });

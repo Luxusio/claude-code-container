@@ -11,6 +11,9 @@ import { assignInput, commentInput, createdInput, issueMergeInput, mergeInput, r
 const version = "1.0.0";
 /** After these nobody knows yet what is true, neither at the service nor about open sessions (`in-use`). */
 const undecided: ReadonlySet<IntegrationCode> = new Set<IntegrationCode>([...silence,"failed","in-use"]);
+/** So long a step goes on asking a service that answers with something unusable. */
+const patience = 3600000;
+type Attempt = Pick<StepContext,"run" | "step">;
 const connection: Setting = {key:"connection",title:"연결 이름",type:"text",description:"비워 두면 하나뿐인 연결을 사용합니다. 주소와 토큰은 설정의 연동에서 관리합니다."};
 /** Every field has a title, because the editor shows it to the user. */
 const text = (title: string, more: object = {}) => ({type:"string",title,...more});
@@ -71,8 +74,9 @@ export function register(registry: Pick<ContributionService,"registerBuiltin">, 
         output:{type:"object",required:["issue","connection"],properties:{issue:issueSchema,connection:text("연결")}},
         async past(settings,limit,signal) {
             const {connection:name,query} = triggerInput.parse(settings), at = choose(name,tracks);
-            const {issues} = await open(at).search(query,wanted(at.id),limit,signal);
-            return issues.map(issue => ({id:at.id + ":" + issue.key,data:{issue,connection:at.id},...(issue.created === undefined ? {} : {at:issue.created})}));
+            const service = open(at), me = (await service.me?.(signal))?.id, {issues} = await service.search(query,wanted(at.id),limit,signal);
+            // The same ID as below, so that one that already came is not shown twice.
+            return issues.map(issue => ({id:assignmentId(at,issue,me),data:{issue,connection:at.id},...(issue.created === undefined ? {} : {at:issue.created})}));
         },
         watch(settings,emit,signal,told) {
             const given = triggerInput.safeParse(settings);
@@ -114,11 +118,23 @@ export function register(registry: Pick<ContributionService,"registerBuiltin">, 
                 told?.(error === undefined ? undefined : {message:error instanceof IntegrationError ? error.message : "새 이슈를 확인하지 못했습니다.",user:needsRepair(error)});
             }).catch(integration.report);
         }};
+    /** Answers that nobody can use, by step: since when they come, and the latest. */
+    const useless = new Map<string,{since: number; last: number}>();
+    /** One such answer may be a passing fault of the service. If they go on, waiting helps nobody, and the user has to see the message.
+     *  After an hour without one, for example because the run was paused, it counts anew. */
+    function isLasting({run,step}: Attempt) {
+        const now = integration.now(), key = run + "|" + step;
+        for (const [other,{last}] of useless) if (now - last > patience) useless.delete(other);
+        const since = useless.get(key)?.since ?? now;
+        useless.set(key,{since,last:now});
+        if (now - since < patience) return false;
+        return useless.delete(key);
+    }
     /** Without a clear answer of the service nothing is decided, and trying again adds nothing twice. So the run looks again instead of ending. */
-    function later(error: unknown, run: string, c: Connection) {
-        if (!(error instanceof IntegrationError) || !undecided.has(error.code)) throw error;
+    function later(error: unknown, at: Attempt, c?: Connection) {
+        if (!(error instanceof IntegrationError) || !undecided.has(error.code) || error.code === "failed" && isLasting(at)) throw error;
         // Only the user can end these, so they have to be told.
-        return repair("integration:" + run + ":" + c.id,error.message,repairOf(error.code),error.retryAt);
+        return repair("integration:" + at.run + (c ? ":" + c.id : ""),error.message,repairOf(error.code),error.retryAt);
     }
     const repair = (key: string, question: string, cause: Repair | undefined, until = 0) =>
         ({wait:{reason:cause ? "limit" as const : "time" as const,...(cause ? {cause} : {}),key,question,until:Math.max(until,integration.now() + 60000)}});
@@ -133,10 +149,10 @@ export function register(registry: Pick<ContributionService,"registerBuiltin">, 
             return integration.decide(await open(c).get(issueKey(c.kind,key),wanted(c.id)),c.id);
         },
         // Looks again on every attempt. The issue itself makes the repetition harmless.
-        async execute(input,{run,signal}) {
+        async execute(input,context) {
             const {issue:key,connection:name} = stepInput.parse(input), c = choose(name,tracks);
             let record: IssueRecord;
-            try { record = await integration.starter.start(c.id,key,"auto",undefined,signal); } catch (error) { return later(error,run,c); }
+            try { record = await integration.starter.start(c.id,key,"auto",undefined,context.signal); } catch (error) { return later(error,context,c); }
             if (record.state === "started") return {output:started(record)};
             // Another run that wanted the same issue was cancelled while both waited for it. This one asks again.
             if (record.withdrawn) return {wait:{reason:"time" as const,key:eventKey(record),question:"이슈를 다시 준비합니다.",until:integration.now() + 1000}};
@@ -171,26 +187,25 @@ export function register(registry: Pick<ContributionService,"registerBuiltin">, 
         if (!changes) throw new IntegrationError("unsupported",c.name + "의 이슈는 CCC에서 바꿀 수 없습니다.");
         return {c,key,changes};
     }
-    /** A service that asks for patience did nothing yet. */
-    async function patient(run: string, c: Connection, work: () => Promise<unknown>) {
-        try { return {output:await work()}; }
-        catch (error) { return error instanceof IntegrationError && (error.code === "limited" || error.code === "login" || error.code === "not-configured") ? later(error,run,c) : Promise.reject(error); }
+    /** A change whose answer was lost is `unconfirmed`, and that ends the wait. After everything that `later` accepts nothing was done yet. */
+    async function patient(at: Attempt, c: Connection, work: () => Promise<unknown>) {
+        try { return {output:await work()}; } catch (error) { return later(error,at,c); }
     }
     const longest = 20000;
     const read: AutomationStep = {id:"issue.read",title:"이슈 내용 읽기",effect:"read",
         input:{type:"object",additionalProperties:false,required:["issue"],properties:{issue:issueInput,connection:connectionInput}},
         output:{type:"object",required:["issue","text","shortened","untrusted"],properties:{issue:text("이슈 키"),text:text("이슈 내용 (이슈를 쓴 사람의 글, 확인되지 않음)"),shortened:{type:"boolean",title:"내용의 뒷부분이 잘림"},untrusted:{type:"boolean",title:"확인되지 않은 글"}}},
-        async execute(input,{run,signal}) {
-            const {c,key,changes} = changing(readInput.parse(input),signal);
-            return patient(run,c,async () => { const all = (await changes.text(key)).trim(); return {issue:key,text:all.slice(0,longest),shortened:all.length > longest,untrusted:true}; });
+        async execute(input,context) {
+            const {c,key,changes} = changing(readInput.parse(input),context.signal);
+            return patient(context,c,async () => { const all = (await changes.text(key)).trim(); return {issue:key,text:all.slice(0,longest),shortened:all.length > longest,untrusted:true}; });
         }};
     const setStatus: AutomationStep = {id:"issue.status",title:"이슈 상태 바꾸기",effect:"write",
         input:{type:"object",additionalProperties:false,required:["issue","status"],properties:{issue:issueInput,status:text("상태",{description:"진행 중은 progress, 완료는 done, 열림은 open입니다. 서비스에 있는 상태 이름도 쓸 수 있습니다. GitHub와 GitLab에서 다른 이름은 라벨이 됩니다."}),connection:connectionInput}},
         output:{type:"object",required:["issue","status"],properties:{issue:text("이슈 키"),status:text("바뀐 상태")}},
         async preview(input) { const {status,...given} = statusInput.parse(input); return {issue:changing(given).key,status}; },
-        async execute(input,{run,signal}) {
-            const {status,...given} = statusInput.parse(input), {c,key,changes} = changing(given,signal);
-            return patient(run,c,async () => ({issue:key,status:await changes.status(key,status)}));
+        async execute(input,context) {
+            const {status,...given} = statusInput.parse(input), {c,key,changes} = changing(given,context.signal);
+            return patient(context,c,async () => ({issue:key,status:await changes.status(key,status)}));
         },
         // It looks first and says the same thing twice at most.
         reconcile:async () => "not-done"};
@@ -198,9 +213,9 @@ export function register(registry: Pick<ContributionService,"registerBuiltin">, 
         input:{type:"object",additionalProperties:false,required:["issue"],properties:{issue:issueInput,person:text("담당자",{description:"비워 두면 연결한 계정입니다."}),connection:connectionInput}},
         output:{type:"object",required:["issue","person"],properties:{issue:text("이슈 키"),person:text("담당자")}},
         async preview(input) { const {person,...given} = assignInput.parse(input); return {issue:changing(given).key,person:person || "연결한 계정"}; },
-        async execute(input,{run,signal}) {
-            const {person,...given} = assignInput.parse(input), {c,key,changes} = changing(given,signal);
-            return patient(run,c,async () => ({issue:key,person:await changes.assign(key,person || undefined)}));
+        async execute(input,context) {
+            const {person,...given} = assignInput.parse(input), {c,key,changes} = changing(given,context.signal);
+            return patient(context,c,async () => ({issue:key,person:await changes.assign(key,person || undefined)}));
         },
         reconcile:async () => "not-done"};
     /** A clock of a service may be behind this one. */
@@ -209,9 +224,9 @@ export function register(registry: Pick<ContributionService,"registerBuiltin">, 
         input:{type:"object",additionalProperties:false,required:["issue","text"],properties:{issue:issueInput,text:text("댓글"),connection:connectionInput}},
         output:{type:"object",required:["issue"],properties:{issue:text("이슈 키")}},
         async preview(input) { const {text:body,...given} = commentInput.parse(input); return {issue:changing(given).key,text:body}; },
-        async execute(input,{run,signal}) {
-            const {text:body,...given} = commentInput.parse(input), {c,key,changes} = changing(given,signal);
-            return patient(run,c,async () => { await changes.comment(key,body); return {issue:key}; });
+        async execute(input,context) {
+            const {text:body,...given} = commentInput.parse(input), {c,key,changes} = changing(given,context.signal);
+            return patient(context,c,async () => { await changes.comment(key,body); return {issue:key}; });
         },
         /** Never sent again by itself: a second comment is worse than a question. */
         async reconcile(input,context) {
@@ -238,8 +253,12 @@ export function register(registry: Pick<ContributionService,"registerBuiltin">, 
     const merge: AutomationStep = {id:"merge-request.create",title:"병합 요청 만들기",effect:"write",
         input:{type:"object",required:["target","title"],properties:{checkout:text("작업 폴더",{description:"저장소와 작업 브랜치를 이 폴더에서 찾습니다."}),repository:text("저장소",{description:"작업 폴더가 없을 때 필요합니다. 예: 그룹/이름"}),source:text("작업 브랜치",{description:"작업 폴더가 없을 때 필요합니다."}),target:branches.target,...written,reviewers,connection:connectionInput}},output:mergeSchema,
         async execute(input,context) {
-            const {c,people,request} = await wantedMerge(input,context);
-            return {output:await finished(context,c,request.repository,await integration.mergeRequest(asker(context),c,request),people)};
+            const {signal} = context;
+            let wish: Awaited<ReturnType<typeof wantedMerge>>;
+            try { wish = await wantedMerge(input,context); } catch (error) { return later(error,context); }
+            const {c,people,request} = wish;
+            // An open request for the same branches is looked up first, so a repetition adds nothing.
+            return patient(context,c,async () => finished(context,c,request.repository,await creation.ensure(c,request,asker(context),beforeLook(signal),signal),people));
         },
         async reconcile(input,context) {
             const {c,people,request} = await wantedMerge(input,context);
@@ -270,11 +289,11 @@ export function register(registry: Pick<ContributionService,"registerBuiltin">, 
         preview:async input => ({repositories:(await proposed(input).all()).map(({checkout,...p}) => "note" in p ? {checkout,note:p.note} : {checkout,repository:p.repository,source:p.source,target:p.target})}),
         // An open request for the same branches is looked up first, so a repetition adds nothing.
         async execute(input,context) {
-            const {c,title,body,people,all} = proposed(input), {run,signal} = context, proposals = await all();
+            const {c,title,body,people,all} = proposed(input), {signal} = context, proposals = await all();
             const {held,off,requests,skipped}: Batch = await creation.createAll(asker(context),proposals,{title,body},beforeLook(signal),signal);
-            if (held) return later(held.error,run,held.at ?? c);
+            if (held) return later(held.error,context,held.at ?? c);
             // It may have nothing to do with this issue, so it is only waited for when nothing else could be done.
-            if (!requests.length && off) return later(off,run,c);
+            if (!requests.length && off) return later(off,context,c);
             if (!requests.length) throw new IntegrationError("refused","병합 요청을 만들지 못했습니다. " + [...new Set(skipped.map(s => s.note))].join(" "));
             return {output:{requests:await followed(context,proposals,requests,people),skipped}};
         },

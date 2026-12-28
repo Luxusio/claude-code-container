@@ -8,6 +8,9 @@ export const keys = (text: string) => text.normalize("NFC").toLowerCase().replac
     return initials[Math.floor(n / 588)] + vowels[Math.floor(n % 588 / 28)] + finals[n % 28];
 });
 
+/** Whether the user means this text with what is typed in a search field. */
+export const holds = (text: string, query: string) => keys(text).includes(keys(query));
+
 /** Items that contain every word of the query, those whose name begins with it first. The order stays otherwise. */
 export function search<T extends {label: string; hint: string}>(items: T[], query: string): T[] {
     const words = keys(query).split(/\s+/).filter(Boolean);

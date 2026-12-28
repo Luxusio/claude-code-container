@@ -165,19 +165,12 @@ describe("device-lab Linux VM foundation", () => {
         const snapshot = await client.callTool({ name: "snapshot", arguments: {
             action: "create", deviceId, snapshotName: "baseline", detail: true, implicitBroker: false,
         } });
-        expect(snapshot.isError, JSON.stringify(snapshot.content)).not.toBe(true);
-        expect(JSON.parse(((snapshot.content as Array<{ text?: string }>)[0].text ?? "{}"))).toMatchObject({
-            ok: true, action: "create", snapshotName: "baseline", disk: { diskSnapshot: false },
-        });
+        // There is no disk to take one of, and none is recorded.
+        expect(snapshot.isError).toBe(true);
+        expect(JSON.parse(((snapshot.content as Array<{ text?: string }>)[0].text ?? "{}"))).toMatchObject({ ok: false, hint: expect.any(String) });
         const snapshots = await client.callTool({ name: "snapshot", arguments: { action: "list", deviceId, detail: true, implicitBroker: false } });
         expect(snapshots.isError).not.toBe(true);
-        expect(JSON.parse(((snapshots.content as Array<{ text?: string }>)[0].text ?? "{}"))).toMatchObject({ ok: true, snapshots: [{ name: "baseline" }] });
-        const restored = await client.callTool({ name: "snapshot", arguments: { action: "restore", deviceId, snapshotName: "baseline", confirmDestructive: true, detail: true, implicitBroker: false } });
-        expect(restored.isError).not.toBe(true);
-        expect(JSON.parse(((restored.content as Array<{ text?: string }>)[0].text ?? "{}"))).toMatchObject({ ok: true, device: { activeSnapshot: "baseline" } });
-        const removedSnapshot = await client.callTool({ name: "snapshot", arguments: { action: "delete", deviceId, snapshotName: "baseline", confirmDestructive: true, detail: true, implicitBroker: false } });
-        expect(removedSnapshot.isError).not.toBe(true);
-        expect(JSON.parse(((removedSnapshot.content as Array<{ text?: string }>)[0].text ?? "{}"))).toMatchObject({ ok: true, device: { snapshots: [] } });
+        expect(JSON.parse(((snapshots.content as Array<{ text?: string }>)[0].text ?? "{}"))).toMatchObject({ ok: true, snapshots: [] });
         const stopped = await client.callTool({ name: "stop", arguments: { detail: true, deviceId, implicitBroker: false } });
         expect(stopped.isError).not.toBe(true);
         expect(JSON.parse(((stopped.content as Array<{ text?: string }>)[0].text ?? "{}"))).toEqual(

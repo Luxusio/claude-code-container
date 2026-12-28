@@ -58,20 +58,28 @@ export type Test = Comparison | {all: Test[]} | {any: Test[]} | {not: Test[]};
 export const isComparison = (test: Test): test is Comparison => "is" in test;
 /** Every comparison, however deep it is. */
 export const compared = (tests: Test[]): Comparison[] => tests.flatMap(t => isComparison(t) ? [t] : compared("all" in t ? t.all : "any" in t ? t.any : t.not));
+/** A number, or a text that says one. Nothing else has an order. */
+const numberOf = (value: Json) => typeof value === "number" ? value : typeof value === "string" && value.trim() ? Number(value) : NaN;
 /** All tests must hold. A missing value fails every comparison except `missing`. */
 export function holds(tests: Test[], lookup: Lookup): boolean {
+    /** Undefined if a value that it names is missing, alone or inside of a text. */
+    const found = (value: Json) => {
+        const whole = typeof value === "string" ? wholeReference(value) : undefined;
+        if (whole) return lookup(whole.split("."));
+        return references(value).some(name => validReference(name) && lookup(name.split(".")) === undefined) ? undefined : resolve(value,lookup);
+    };
     const one = (test: Test): boolean => {
         if ("all" in test) return test.all.every(one);
         if ("any" in test) return test.any.some(one);
         if ("not" in test) return !test.not.every(one);
         const {value,is,to} = test;
-        const whole = typeof value === "string" ? wholeReference(value) : undefined;
-        const left = whole ? lookup(whole.split(".")) : resolve(value,lookup);
+        const left = found(value);
         const present = left !== undefined && left !== null && left !== "";
         if (is === "exists") return present;
         if (is === "missing") return !present;
         if (left === undefined) return false;
-        const right = resolve(to ?? null,lookup);
+        const right = found(to ?? null);
+        if (right === undefined) return false;
         // A form field delivers text. Compare numbers and booleans by what they say.
         const same = (a: Json, b: Json) => canonical(a) === canonical(b) || !isObject(a) && !isObject(b) && String(a) === String(b);
         switch (is) {
@@ -80,7 +88,7 @@ export function holds(tests: Test[], lookup: Lookup): boolean {
             case "contains": return Array.isArray(left) ? left.some(v => same(v,right)) : typeof left === "string" && left.includes(String(right));
             case "one-of": return (Array.isArray(right) ? right : String(right).split(",").map(s => s.trim())).some(v => same(left,v));
             default: {
-                const [a,b] = [Number(left),Number(right)];
+                const [a,b] = [numberOf(left),numberOf(right)];
                 return is === "above" ? a > b : a < b;
             }
         }

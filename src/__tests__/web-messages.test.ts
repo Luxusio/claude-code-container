@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { App, ServerEvent } from "../../web/app/contract.js";
 import type { Page } from "../../web/app/page.js";
+import type { Select } from "../../web/ui/index.js";
 import { inPage, standInPage } from "./helpers/page-elements.js";
 
 beforeEach(() => {
@@ -84,7 +85,7 @@ it("names sessions of other projects with their project, and offers to link only
     const names = root.all.filter(e => e.className === "msgs-name").map(e => e.textContent);
     expect(names).toEqual(["규격 · api → 이 세션","규격 · api","지금 연결할 수 없는 프로젝트의 세션"]);
     expect(root.all.filter(e => e.tag === "button" && e.textContent === "해제")).toHaveLength(2);
-    const offered = root.all.filter(e => e.tag === "optgroup").map(e => e.all.filter(o => o.tag === "option").map(o => o.textContent));
-    expect(offered).toEqual([["검토"],["질문"]]);
+    const offered = (root.all.find(e => (e as unknown as HTMLElement).ariaLabel === "연결할 세션") as unknown as Select).offered.filter(o => o.group).map(o => [o.group,o.label]);
+    expect(offered).toEqual([["api","검토"],["프로젝트 없이 연 세션","질문"]]);
     panel.dispose();
 });

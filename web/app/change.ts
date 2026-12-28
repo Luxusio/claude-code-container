@@ -2,6 +2,65 @@ import type { NoticeContent } from "../ui/molecules/notice";
 import { RequestError, type App, type Change, type Send } from "./contract";
 import { markTold } from "./errors";
 
+/** Whether it may have been done although no answer says so. Asking again with the same id is safe then, and with another one it is not. */
+export const mayBeDone = (error: unknown) => !(error instanceof RequestError) || error.kind === "unsure" || error.uncertain || error.code === "unconfirmed" || error.code === "aborted";
+/** The page could not reach the server, so this attempt says nothing about an earlier one. */
+const notSent = (error: unknown) => error instanceof RequestError && error.code === "offline";
+
+/** One wish of the user, however often they have to press for it. */
+export interface Intent {
+    /** Gives the id for the server. It stays the same while nobody knows whether the wish came true, as long as `meaning`, which is everything
+     *  that is sent, is the same. After an answer, or for something else, there is a new one. */
+    run<T>(meaning: unknown, send: (requestId: string) => Promise<T>): Promise<T>;
+    /** Whether the last attempt left it open. */
+    open(): boolean;
+    /** The server shows that what it began with this id has ended, so pressing again is a new wish. */
+    ended(id: string): void;
+}
+/** `stays`: after which failures the same is asked for with the same id. The server says "uncertain" about an id whose first attempt nobody
+ *  can clear up any more. It has told the user, and would answer that for ever. */
+export function createIntent(stays = (error: unknown) => mayBeDone(error) && (error as {code?: string}).code !== "uncertain"): Intent {
+    let last: {id: string; key: string} | undefined;
+    return {
+        open:() => last !== undefined,
+        ended(id) { if (last?.id === id) last = undefined; },
+        async run(meaning,send) {
+            const key = JSON.stringify(meaning), known = last?.key === key ? last : undefined, mine = known ?? {id:crypto.randomUUID(),key};
+            last = mine;
+            const end = () => { if (last === mine) last = undefined; };
+            try {
+                const answer = await send(mine.id);
+                end();
+                return answer;
+            } catch (error) {
+                if (!stays(error) && !(notSent(error) && known)) end();
+                throw error;
+            }
+        },
+    };
+}
+/** What to say when something runs after a press. `again`: an earlier one was left open, and there is one run for both. */
+export const startedText = (again: boolean) => again ? "시작했습니다. 앞서 누른 것과 합쳐 한 번만 실행합니다. 더 실행하려면 다시 누르세요." : "시작했습니다.";
+/** The same for a list, in which every thing has wishes of its own. */
+export function createIntents() {
+    const all = new Map<string,Intent>();
+    return (thing: string) => {
+        const found = all.get(thing) ?? createIntent();
+        all.set(thing,found);
+        return found;
+    };
+}
+/** One step of a wish that needs several. What was done for the same meaning is not done again, so pressing again goes on with the step that failed. */
+export function createStep<T>() {
+    const intent = createIntent();
+    let done: {key: string; value: T} | undefined;
+    return async (meaning: unknown, send: (requestId: string) => Promise<T>) => {
+        const key = JSON.stringify(meaning);
+        if (done?.key !== key) done = {key,value:await intent.run(meaning,send)};
+        return done.value;
+    };
+}
+
 export interface ChangePorts extends Pick<App,"failed" | "say"> {
     send: Send;
     /** Automations may not work in a project yet. True: the user has just allowed it. */

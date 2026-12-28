@@ -18,7 +18,7 @@ export async function until(check, what, timeout = 15000) {
 const shell = `
 import { RequestError } from "./web/app/contract";
 import { explain } from "./web/app/errors";
-import "./web/app/tokens.css";
+import "./web/ui/tokens/tokens.css";
 window.RequestError = RequestError;
 const load = {dashboard:() => import("./web/dashboard/panel"),graph:() => import("./web/graph/panel"),inbox:() => import("./web/inbox/panel"),settings:() => import("./web/dashboard/review")};
 const calls = window.calls = []; const handlers = new Set(); window.said = []; window.opened = []; window.answerConfirm = true; window.intercept = undefined;
@@ -64,7 +64,7 @@ for (const f of result.outputFiles) files.set(f.path.split("/").at(-1),Buffer.fr
 export const home = realpathSync(mkdtempSync("/tmp/ccc-d-")), bin = join(home,"bin"), folder = join(home,"app");
 mkdirSync(bin); mkdirSync(folder);
 // CCC_PROFILE keeps the usage query away from the login of this computer.
-export const env = {HOME:home,PATH:bin + ":/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",CCC_AUTOMATION:process.env.CCC_AUTOMATION ?? "1",CCC_PROFILE:"default",CCC_DEVICE_BROKER_AUTO_START:"0",GIT_CONFIG_NOSYSTEM:"1",GIT_CONFIG_GLOBAL:"/dev/null"};
+export const env = {HOME:home,CCC_PROGRAM_FOLDERS:"given",PATH:bin + ":/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",CCC_AUTOMATION:process.env.CCC_AUTOMATION ?? "1",CCC_PROFILE:"default",CCC_DEVICE_BROKER_AUTO_START:"0",GIT_CONFIG_NOSYSTEM:"1",GIT_CONFIG_GLOBAL:"/dev/null"};
 execFileSync("git",["init","-q"],{cwd:folder,env});
 /** Stand-in for the CLI. As a job it reports a helper and fails. In a terminal it does what the check types. */
 writeFileSync(join(bin,"claude"),`#!${process.execPath}

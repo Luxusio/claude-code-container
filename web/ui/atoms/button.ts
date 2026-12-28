@@ -1,6 +1,6 @@
 import { h, mark, type Child } from "../element";
 import { icon } from "./icon";
-import { hideTip, showTip } from "./tip";
+import { described, hideTip, setTip, showTip } from "./tip";
 
 type Press = (event: MouseEvent) => unknown;
 export interface ButtonState {
@@ -16,10 +16,15 @@ export interface ButtonOptions extends ButtonState {
     /** One `main` button in a view. `quiet` has no border. */
     kind?: "main" | "plain" | "danger" | "quiet";
     icon?: string;
+    /** What the label does not say, see `setTip`. */
+    tip?: string;
     /** Sends the form around it. */
     submit?: boolean;
+    /** `key` names what it does and to what. Drawn anew while that runs, the button is still busy, wherever it stands then. */
     data?: Record<string,string>;
 }
+/** The buttons of what runs, by their `data.key`. */
+const runs = new Map<string,Set<HTMLButtonElement>>();
 const locked = (button: Element) => button.getAttribute("aria-disabled") === "true" || button.getAttribute("aria-busy") === "true";
 
 function build(name: string, content: Child[], onpress: Press | undefined, {submit,data}: ButtonOptions) {
@@ -33,12 +38,19 @@ function build(name: string, content: Child[], onpress: Press | undefined, {subm
         }
         const running = onpress?.(event);
         if (!(running instanceof Promise)) return;
+        const key = data?.key, all = new Set([button]);
+        if (key !== undefined) runs.set(key,all);
         setButton(button,{busy:true});
-        void running.finally(() => setButton(button,{busy:false}));
+        void running.finally(() => {
+            if (key !== undefined) runs.delete(key);
+            for (const each of all) setButton(each,{busy:false});
+        });
     }},...content);
     function explain() {
         const reason = button.getAttribute("aria-description");
-        if (reason) showTip(button,reason);
+        // A picture alone does not say what cannot be done.
+        const name = button.querySelector(".ui-label") ? "" : button.dataset.tip;
+        if (reason && locked(button)) showTip(button,(name ? name + "\n" : "") + reason);
     }
     button.addEventListener("pointerenter",explain);
     button.addEventListener("focus",() => { if (button.matches(":focus-visible")) explain(); });
@@ -46,17 +58,26 @@ function build(name: string, content: Child[], onpress: Press | undefined, {subm
     button.addEventListener("keydown",event => { if (event.key === "Escape") hideTip(button); });
     return button;
 }
+/** One of the same key may run already. */
+function join(button: HTMLButtonElement, {data}: ButtonOptions) {
+    const all = data?.key === undefined ? undefined : runs.get(data.key);
+    if (all) setButton(button,{busy:true});
+    all?.add(button);
+}
 export function button(label: string, onpress?: Press, options: ButtonOptions = {}) {
     const made = build("ui-button " + (options.kind ?? "plain"),[options.icon && icon(options.icon),h("span",{class:"ui-label"},label)],onpress,options);
+    if (options.tip) setTip(made,options.tip);
     setButton(made,options);
+    join(made,options);
     return made;
 }
 /** The label is for screen readers and shown beside the button. */
-export function iconButton(name: string, label: string, onpress?: Press, options: Omit<ButtonOptions,"label" | "kind" | "icon"> = {}) {
+export function iconButton(name: string, label: string, onpress?: Press, options: Omit<ButtonOptions,"label" | "kind" | "icon" | "tip"> = {}) {
     const made = build("ui-button icon",[icon(name)],onpress,options);
     made.setAttribute("aria-label",label);
-    made.title = label;
+    setTip(made,label);
     setButton(made,options);
+    join(made,options);
     return made;
 }
 /** Changes only what is named. An empty reason unblocks. */
@@ -64,11 +85,11 @@ export function setButton(button: HTMLButtonElement, state: ButtonState) {
     if (state.label !== undefined) {
         const label = button.querySelector(".ui-label");
         if (label) { if (label.textContent !== state.label) label.textContent = state.label; }
-        else button.title = button.ariaLabel = state.label;
+        else { button.ariaLabel = state.label; setTip(button,state.label); }
     }
     if ("blocked" in state) {
         mark(button,"aria-disabled",state.blocked ? "true" : undefined);
-        mark(button,"aria-description",state.blocked || undefined);
+        mark(button,"aria-description",state.blocked || described(button));
         if (!state.blocked) hideTip(button);
     }
     if (state.pressed !== undefined) mark(button,"aria-pressed",String(state.pressed));

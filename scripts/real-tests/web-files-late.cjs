@@ -2,6 +2,7 @@
 // files in a temporary HOME. Every part runs, also after another one failed.
 //   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/web-files-late.cjs
 // Env: SHOTS (folder for pictures), ONLY (a part of the names).
+const { pickFrom } = require("./pick.cjs");
 const assert = require("node:assert/strict");
 const { chmodSync, mkdirSync, readFileSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
@@ -194,7 +195,7 @@ sandbox(async t => {
             await select("three");
             if (!await page.locator(".file-list").isVisible()) await page.locator('[data-tool="files"]').click();
             const copies = page.locator('[data-panel="files"]').getByLabel("작업 사본"), {checkouts} = await project("three");
-            await copies.selectOption(checkouts.find(c => c.path === copy).id);
+            await pickFrom(copies,checkouts.find(c => c.path === copy).id);
             await page.locator('.file-list [data-path="y.txt"]').waitFor();
             const {arrived,release} = await hold(reading);
             await choose("y.txt");

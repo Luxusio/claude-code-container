@@ -6,7 +6,7 @@ import type { TalkEntry } from "../talk/model";
 export interface ShownThread extends Thread { /** Why it waits. */ why?: string; /** What its CLI wants to know now. */ asks?: Ask[] }
 export interface Read {
     /** `talk`: no session shows the main conversation now. The next words open it again. */
-    main?: {session?: string; talk?: Thread["talk"] & {id: string}; tool: string; runs: boolean};
+    main?: {session?: string; talk?: Thread["talk"] & {id: string; at: number}; tool: string; runs: boolean};
     turns: number;
     stopped: boolean;
     most: number;
@@ -17,21 +17,25 @@ export interface Read {
 }
 export type State = Thread["state"];
 /** The same words as for a session. */
-export const stateWords: Record<State,string> = {waiting:sessionWords({state:"running",activity:"waiting"}).label,working:sessionWords({state:"running",activity:"working"}).label,
+export const stateWords: Record<State | "elsewhere",string> = {elsewhere:"다른 곳에서 열림",waiting:sessionWords({state:"running",activity:"waiting"}).label,working:sessionWords({state:"running",activity:"working"}).label,
     resting:"이어갈 수 있음",done:sessionWords({state:"exited",job:true,phase:"completed"}).label};
+/** Another program has it open, so nothing can be said to it from here. */
+export const isElsewhere = ({open,runs}: Pick<ShownThread,"open" | "runs">) => !!open && !runs;
+/** What the user is told about a thread, the same wherever it stands. */
+export const placeOfThread = (t: ShownThread): State | "elsewhere" => isElsewhere(t) ? "elsewhere" : t.state;
+export const wordOf = (t: ShownThread) => stateWords[placeOfThread(t)];
 /** What needs the user comes first. A group without threads is left out. */
-export const groups = (threads: readonly ShownThread[]) => (["waiting","working","resting","done"] as const).flatMap(state => {
-    const own = threads.filter(t => t.state === state);
+export const groups = (threads: readonly ShownThread[]) => (["waiting","working","resting","elsewhere","done"] as const).flatMap(state => {
+    const own = threads.filter(t => placeOfThread(t) === state);
     return own.length ? [{state,threads:own}] : [];
 });
 /** One line below the title. */
-export function lineOf({state,text,why,asks,words,app,open,runs,failed}: ShownThread) {
+export function lineOf({state,text,why,asks,words,app,failed}: ShownThread) {
     if (state === "waiting") return text ?? (asks?.length ? asks[0].choices?.[0].question ?? "허락을 기다립니다" : why === "stuck" ? "막혔습니다" : "답을 기다립니다");
     if (state === "working") return text ?? "일하는 중";
     if (text) return text;
     if (failed) return "답하지 못했습니다. 터미널에서 이어가면 까닭을 볼 수 있습니다.";
     if (app) return "앱에서 나눈 대화";
-    if (open && !runs) return "다른 곳에서 열려 있음";
     return words?.answer ? "마지막 답: " + words.answer : words?.said ? "내 마지막 말: " + words.said : "";
 }
 /** Only these take what the user writes here. The others open in their terminal or their app. */

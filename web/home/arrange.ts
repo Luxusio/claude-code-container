@@ -1,8 +1,9 @@
 import { updateWidget, type DashboardDocument } from "../../src/dashboard/domain/index.js";
 import type { App } from "../app/contract";
 import { askWidget } from "../dashboard/widget-form";
+import { askWhose, theirsOf } from "../dashboard/conflict";
 import type { Catalog } from "../dashboard/widgets";
-import { button, h, iconButton } from "../ui";
+import { button, h, iconButton, bare } from "../ui";
 import { glide } from "../ui/motion";
 import { homes as shared, type Home } from "./homes";
 import { movedTo, withoutTile, withTiles, type Size } from "./order";
@@ -66,7 +67,7 @@ export async function editTiles({app,page,board,chosen,catalog,tiles,doc,change}
     function coverOf(tile: Shown) {
         const {id,title,kind,element} = tile;
         const sizes = h("div",{class:"tile-sizes",attrs:{role:"group","aria-label":title + " 크기"}},...(kind.sizes.length < 2 ? [] : kind.sizes).map(size => {
-            const made = h("button",{type:"button",title:names[size],ariaLabel:names[size],data:{resize:size},onclick() {
+            const made = bare({tip:names[size],ariaLabel:names[size],data:{resize:size},onclick() {
                 set(withTiles(doc(),listed().map(t => t.id === id ? {id,size} : t)));
                 live.textContent = title + ": " + names[size];
             }},h("i"));
@@ -112,16 +113,24 @@ export async function editTiles({app,page,board,chosen,catalog,tiles,doc,change}
     }
     let ended!: () => void;
     const end = new Promise<void>(resolve => { ended = resolve; });
-    async function finish(keep: boolean) {
+    /** `base`: what the arrangement goes on top of. */
+    async function finish(keep: boolean, base = chosen.revision): Promise<void> {
         if (keep && page.dataset.changed === "true") try {
             const of = {kind:"dashboard",id:doc().id};
             await app.change({about:"홈",done:() => "저장했습니다.",async run(send) {
-                await send("dashboardSave",{...of,base:chosen.revision,doc:doc()});
+                await send("dashboardSave",{...of,base,doc:doc()});
                 if (chosen.builtin) await send("dashboardSelect",of);
             }});
             await homes.load();
             homes.use(of.id);
-        } catch (error) { return app.failed(error); }
+        } catch (error) {
+            const theirs = theirsOf(error);
+            if (!theirs) return app.failed(error);
+            const choice = await askWhose(theirs);
+            if (choice === "mine") return finish(true,theirs.revision ?? 0);
+            if (!choice) return;
+            await homes.load().catch(app.failed);
+        }
         seen.disconnect();
         for (const [element,cover] of covers) { cover.remove(); for (const child of element.children) (child as HTMLElement).inert = false; }
         bar.remove();

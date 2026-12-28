@@ -88,6 +88,12 @@ function getVmSwitchRequest(): HyperVWindowsExecutionRequest {
     };
 }
 
+/** The program for the elevated child, from the file that the loader in the envelope reads. */
+function stagedChildSource(envelope: object): string {
+    const path = String(Reflect.get(envelope, "loaderArgument")).match(/\$CccStagePathData='([A-Za-z0-9+/=]+)'/)?.[1];
+    return readFileSync(Buffer.from(path ?? "", "base64").toString("utf16le"), "utf16le").replace(/^\uFEFF/, "");
+}
+
 function successEnvelope(operation: HyperVWindowsExecutionRequest["operation"]): string {
     return JSON.stringify({ schemaVersion: 1, operation, ok: true, items: [] });
 }
@@ -1197,11 +1203,8 @@ describe("callback-scoped elevated Hyper-V network session", () => {
                         if (!envelope || typeof envelope !== "object" || Array.isArray(envelope)) {
                             throw new Error("invalid launch envelope");
                         }
-                        const childEncoded = Reflect.get(envelope, "childEncoded");
-                        expect(typeof childEncoded).toBe("string");
-                        expect(childEncoded.length).toBeLessThanOrEqual(8_000);
+                        const childSource = stagedChildSource(envelope);
                         const duration = Reflect.get(envelope, "maximumDurationMilliseconds");
-                        const childSource = Buffer.from(childEncoded, "base64").toString("utf16le");
                         const childInitialDuration = Number(childSource.match(/\$U=\[long\]([0-9]+);/)?.[1]);
                         expect(Number.isSafeInteger(childInitialDuration)).toBe(true);
                         expect(childInitialDuration).toBeGreaterThan(0);
@@ -1593,7 +1596,8 @@ describe("callback-scoped elevated Hyper-V network session", () => {
             expect(stdinEndCalls).toBe(1);
             if (forceKillsRelay) expect(kill).toHaveBeenCalledTimes(1);
             else expect(kill).not.toHaveBeenCalled();
-            if (order === "bootstrap-failure-after-ready") {
+            if (order === "bootstrap-failure-after-ready" || usesInvalidProgress
+                || order === "protocol-failure-followed-by-control") {
                 // Not `protocol-invalid`, which is itself a proven-not-started code and would
                 // preserve the claim being rejected. `relay-failed` is indeterminate.
                 expect(result).toMatchObject({
@@ -1601,9 +1605,7 @@ describe("callback-scoped elevated Hyper-V network session", () => {
                     stdout: "",
                     error: "hyper-v-network-elevation-relay-failed",
                 });
-            } else if (usesInvalidProgress
-                || usesPrematureSessionOutput
-                || order === "protocol-failure-followed-by-control") {
+            } else if (usesPrematureSessionOutput) {
                 expect(result).toMatchObject({
                     status: null,
                     stdout: "",
@@ -3205,10 +3207,12 @@ describe("elevated network acquisition settlement", () => {
         const approvalDurations: Array<number | undefined> = [];
         const closeFrames: string[] = [];
         const envelopes: Record<string, unknown>[] = [];
+        const stagedChildSources: string[] = [];
         childProcessMocks.spawn.mockReset();
         childProcessMocks.spawn.mockReturnValueOnce(scriptedRelayChild("approve", {
             launch(envelope) {
                 envelopes.push(envelope);
+                stagedChildSources.push(stagedChildSource(envelope));
                 monotonic = 125;
                 clock.mockReturnValue(wall + wallJump);
             },
@@ -3235,8 +3239,7 @@ describe("elevated network acquisition settlement", () => {
             expect(envelopes[0]).not.toHaveProperty("monotonicNow");
             expect(approvalDurations).toEqual([875]);
             const envelope = envelopes[0]!;
-            const child = Buffer.from(String(envelope.childEncoded), "base64").toString("utf16le");
-            expect(String(envelope.childEncoded).length).toBeLessThanOrEqual(8_000);
+            const child = stagedChildSources[0]!;
             expect(child).toContain(String(envelope.pipeName));
             expect(child).toContain(String(envelope.nonce));
             expect(child).not.toContain(String(envelope.terminalToken));

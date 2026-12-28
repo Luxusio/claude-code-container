@@ -6,6 +6,8 @@ interface Ports {
     kept(project: string, path: string): ShownFile | undefined;
     /** Copies a file of this session. Throws why not. */
     take(project: string, session: string, path: string): Promise<ShownFile>;
+    /** Deletes such a copy again. */
+    drop(project: string, file: ShownFile): void;
     /** The conversation that a session shows. */
     conversation(session: string): string | undefined;
     /** It, and the projects of the other working trees of its repository. */
@@ -33,21 +35,28 @@ export function createShown(ports: Ports) {
         async show(project: string, session: string, paths: string[], caption: string | undefined, id = ports.id()) {
             const again = stateOf(project).shown.find(s => s.id === id);
             if (again) return again;
-            const files: ShownFile[] = [], origins = new Set<string>();
-            for (const path of paths) {
-                const have = ports.kept(project,path);
-                files.push(have ?? await ports.take(project,session,path));
-                const first = have && ports.family(project).flatMap(p => stateOf(p).shown).filter(s => s.files.some(f => f.id === have.id)).sort((a,b) => a.at - b.at)[0];
-                if (first && first.session !== session) origins.add(first.by ?? first.session);
+            const files: ShownFile[] = [], taken: ShownFile[] = [], origins = new Set<string>();
+            try {
+                for (const path of paths) {
+                    const have = ports.kept(project,path);
+                    if (have) files.push(have);
+                    else { const copy = await ports.take(project,session,path); taken.push(copy); files.push(copy); }
+                    const first = have && ports.family(project).flatMap(p => stateOf(p).shown).filter(s => s.files.some(f => f.id === have.id)).sort((a,b) => a.at - b.at)[0];
+                    if (first && first.session !== session) origins.add(first.by ?? first.session);
+                }
+                const conversation = ports.conversation(session);
+                const made: Shown = {id,at:ports.now(),session,...(conversation === undefined ? {} : {conversation}),...(caption ? {caption} : {}),files,...(origins.size === 1 ? {by:[...origins][0]} : {})};
+                update(project,s => {
+                    s.shown.push(made);
+                    s.shown.splice(0,Math.max(0,s.shown.length - shownLimits.kept));
+                });
+                ports.changed(project,session);
+                return made;
+            } catch (error) {
+                // Shown as a whole or not at all.
+                if (!stateOf(project).shown.some(s => s.id === id)) for (const file of taken) ports.drop(project,file);
+                throw error;
             }
-            const conversation = ports.conversation(session);
-            const made: Shown = {id,at:ports.now(),session,...(conversation === undefined ? {} : {conversation}),...(caption ? {caption} : {}),files,...(origins.size === 1 ? {by:[...origins][0]} : {})};
-            update(project,s => {
-                s.shown.push(made);
-                s.shown.splice(0,Math.max(0,s.shown.length - shownLimits.kept));
-            });
-            ports.changed(project,session);
-            return made;
         },
         /** Of one conversation, whichever sessions showed it. */
         of(project: string, {session,conversation}: {session?: string; conversation?: string}): ShownNow[] {

@@ -1,0 +1,135 @@
+// One panel of the page with a stand-in for the server.
+import { build } from "esbuild-wasm";
+import { resolve } from "node:path";
+import { pageStyles } from "../../lib/page-styles.mjs";
+
+/** Runs in the page. `held` has what the server was asked and has not answered. */
+const entry = `
+import { createChange } from "./web/app/change";
+import { RequestError } from "./web/app/contract";
+import { explain } from "./web/app/errors";
+import { createHost } from "./web/app/host";
+import { setPage } from "./web/app/page";
+import { mountPluginView } from "./web/plugins/view";
+import { connectFolder, createSession } from "./web/sessions/create";
+import { contextMenu } from "./web/ui/context";
+import { panels } from "./web/app/panels";
+import { openTerminal } from "./web/terminal/terminal";
+import { createTalk } from "./web/talk/view";
+import { createStore } from "./web/app/store";
+import { homes } from "./web/home/homes";
+import { createProjectTalk } from "./web/threads/view";
+import { h } from "./web/ui/element";
+
+const calls = [], said = [], failures = [], listeners = new Set(), rules = new Map(), opened = [], connected = new Set();
+let number = 0;
+const problem = ({code = "refused",text = "안 됩니다.",kind = "state",uncertain = false,details},action) => new RequestError(code,text,details,{kind,uncertain,action});
+function send(action,params = {},signal) {
+    const call = {number:++number,action,params:JSON.parse(JSON.stringify(params))};
+    calls.push(call);
+    return new Promise((done,failed) => {
+        Object.assign(call,{done,failed:how => failed(problem(how,action))});
+        signal?.addEventListener("abort",() => { call.gone = true; failed(new RequestError("aborted","요청을 취소했습니다.")); });
+        if (signal?.aborted) failed(new RequestError("aborted","요청을 취소했습니다."));
+        const rule = rules.get(action);
+        if (!rule || rule.held) { call.open = true; return; }
+        if (rule.failure) return failed(problem(rule.failure,action));
+        done(structuredClone(typeof rule.answer === "function" ? rule.answer(call.params) : rule.answer));
+    });
+}
+const say = text => { said.push(text); };
+const fail = (error,more = {}) => { const shown = explain(error); if (shown) failures.push(more.why ?? shown.text ?? String(error)); };
+const app = {request:send,say,failed:fail,confirm:async question => { said.push("? " + question.title); return globalThis.t.agrees; },select:scope => opened.push(["select",scope]),
+    open:(panel,scope) => opened.push([panel,scope]),onEvents(types,handle) { const one = {types,handle}; listeners.add(one); return () => listeners.delete(one); },
+    change:createChange({send,allow:async () => false,failed:fail,say,projectName:id => id,tell:content => said.push(content.text)})};
+const connection = {reachable:async () => true,online:() => true,onChange(listener) { connected.add(listener); return () => connected.delete(listener); },
+    file:(project,name,blob,signal) => send("file",{project,name},signal)};
+let state = {projects:[],sessions:[],options:{defaultTool:"claude",missing:[]}};
+let shownHome = {elsewhere:[]};
+const store = {home:() => shownHome,setHome(next) { shownHome = next; },rows:() => ({active:[],archived:[]}),projects:() => state.projects,project:id => state.projects.find(p => p.id === id),sessions:id => state.sessions.filter(s => s.project === id),
+    session:(project,id) => state.sessions.find(s => s.project === project && s.id === id),scope:() => state.scope ?? {},listed:() => "read",
+    load:async () => undefined,loadSessions:async () => undefined,loadOptions:async () => state.options,put() {},on:() => () => undefined,options:() => state.options};
+const shared = {app,connection,terminal:{client:"c"},newSession() {},open:panel => opened.push([panel]),failed:fail};
+setPage({...shared,store});
+let host, talk, real, dock;
+const root = document.getElementById("panel");
+globalThis.t = {calls,said,failures,opened,agrees:true,
+    state(next) { state = {...state,...next}; },
+    /** What it answers from now on. A text that begins with "=>" is a function of the question. */
+    on(action,rule) { rules.set(action,typeof rule.answer === "string" && rule.answer.startsWith("=>") ? {answer:new Function("asked","return " + rule.answer.slice(2))} : rule); },
+    answer(number,value) { const call = calls.find(c => c.number === number); call.open = false; call.done(value); },
+    fail(number,how) { const call = calls.find(c => c.number === number); call.open = false; call.failed(how); },
+    tell(type,event = {}) { for (const {types,handle} of [...listeners]) if (types.some(t => t === type || t.endsWith("*") && type.startsWith(t.slice(0,-1)))) handle([{sequence:1,at:Date.now(),type,...event}],false); },
+    async panel(id,scope) { host = createHost(panels.find(p => p.id === id),root,app,scope); host.setVisible(true); await host.ready; },
+    /** The menu of the page above the panel asks for this. */
+    edit:() => homes().edit(),
+    scope:scope => host.setScope(scope), visible:on => host.setVisible(on), close:() => host.dispose(), dirty:() => (host ?? talk).dirty(),
+    /** The list on the left, over the real store. */
+    async sidebar() {
+        const {createSidebar} = await import("./web/app/sidebar");
+        real = createStore({request:send,online:() => true},{on:app.onEvents},fail);
+        setPage({...shared,store:real});
+        root.append(createSidebar(app,real,{newProject() {},newSession() {}}).root);
+        await real.load();
+    },
+    go(view) { real.show(view); },
+    pluginView(plugin,scope) { host = mountPluginView(root,app,{plugin,view:"v",title:"화면"},scope); host.setVisible(true); },
+    /** One terminal on its own. */
+    terminal(session) {
+        const one = openTerminal({project:"p",id:session},{request:send,image:async () => ({path:""}),client:"c",ended() {}},true);
+        one.root.style.flex = "1";
+        root.append(one.root);
+        one.root.hidden = false;
+        one.setVisible(true);
+    },
+    newSession(id,like) { void createSession(app,id,like); },
+    relink(id,checkout) { void connectFolder(app,store.project(id),checkout); },
+    /** A button with a menu of its own, as in every list. */
+    row() { const own = h("button",{},"줄"); root.append(contextMenu(h("div",{},own),() => [{label:"이름 바꾸기",run() {}}])); own.focus(); },
+    /** The free arrangement, with panels that have nothing in them. */
+    async dock(ids) {
+        const {mountDock} = await import("./web/app/dock"), area = h("div",{class:"dock"}), empty = async () => ({mount:() => ({setVisible() {},dispose() {}})});
+        area.style.flex = "1";
+        root.append(area);
+        dock = mountDock(area,app,ids.map(id => ({id,title:id,place:"right",load:empty})),() => undefined);
+        await dock.restore();
+        dock.show({},false);
+    },
+    dockOpen(id) { dock.open(id); },
+    /** The conversation of a session is a part of the session screen and no panel. */
+    talk() { talk = createTalk(app,{terminal() {},changed() {}}); root.append(talk.root); },
+    /** The conversations of a project, also a part of it. */
+    threads(id) { if (!talk) { talk = createProjectTalk(app,() => h("div")); root.append(talk.root); talk.setVisible(true); } talk.show(store.project(id),true); },
+    talkOf(project,id) { talk.setVisible(true); talk.show(store.session(project,id),true); }};
+`;
+
+export async function openPanels(browser) {
+    const common = {bundle:true,write:false,target:"es2022",logLevel:"error"};
+    const [script,style] = await Promise.all([
+        build({...common,stdin:{contents:entry,resolveDir:resolve("."),loader:"ts"},platform:"browser",format:"iife",plugins:[pageStyles]}),
+        build({...common,entryPoints:["web/app/app.css"]}),
+    ]);
+    const html = `<!doctype html><html lang="ko"><meta charset="utf-8"><style>${style.outputFiles[0].text}</style><div id="panel" style="position:fixed;inset:0;display:flex;flex-direction:column"></div></html>`;
+    return async () => {
+        const page = await browser.newPage({viewport:{width:1200,height:800}}), errors = [];
+        page.setDefaultTimeout(5000);
+        page.on("pageerror",error => errors.push(error.message));
+        // A page of this computer, because ids are made only on a safe page.
+        await page.route("http://localhost/**",route => route.fulfill({contentType:"text/html",body:html}));
+        await page.goto("http://localhost/");
+        await page.addScriptTag({content:script.outputFiles[0].text});
+        const t = name => (...given) => page.evaluate(([to,all]) => globalThis.t[to](...all),[name,given]);
+        /** What was asked with this name, the earliest first. */
+        const calls = action => page.evaluate(wanted => globalThis.t.calls.filter(c => c.action === wanted).map(({number,params,open,gone}) => ({number,params,open:!!open,gone:!!gone})),action);
+        return {page,errors,calls,...Object.fromEntries(["state","on","answer","fail","tell","panel","edit","scope","visible","close","dirty","talk","talkOf","threads","sidebar","go","pluginView","terminal","newSession","relink","row","dock","dockOpen"].map(name => [name,t(name)])),
+            said:() => page.evaluate(() => globalThis.t.said), failures:() => page.evaluate(() => globalThis.t.failures), opened:() => page.evaluate(() => globalThis.t.opened),
+            agrees:yes => page.evaluate(value => { globalThis.t.agrees = value; },yes),
+            /** The next one that waits for its answer. */
+            async open(action,at = 0) {
+                await page.waitForFunction(([wanted,which]) => globalThis.t.calls.filter(c => c.action === wanted && c.open && !c.gone).length > which,[action,at]);
+                return (await calls(action)).filter(c => c.open && !c.gone)[at];
+            },
+            /** Until everything that was answered is drawn. */
+            settle:() => page.evaluate(() => new Promise(done => { setTimeout(() => requestAnimationFrame(() => done()),30); }))};
+    };
+}

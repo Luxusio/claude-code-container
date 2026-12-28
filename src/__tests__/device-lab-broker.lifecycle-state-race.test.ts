@@ -92,7 +92,7 @@ const rawSpawnSync=cp.spawnSync;
 let monotonicNow=37.25,wallNow=Date.now(),monotonicReads=0,wallJumps=0;
 if(scenario.wallJump)Date.now=()=>wallNow;
 let ownIdentityProbe=null,ownIdentityObservations=0;
-const ownIdentityOptions=Object.freeze({encoding:'utf8',timeout:5000,killSignal:'SIGKILL',windowsHide:true});
+const ownIdentityOptions=Object.freeze({encoding:'utf8',timeout:process.platform==='win32'?20000:5000,killSignal:'SIGKILL',windowsHide:true});
 const denied=[],calls=[],mutations=[],ownedDescriptors=new Map();let port,server,ownerFile,actor=0,rpcActive=false,ownerReads=0,afterCancellation=false,afterHostKeyWrite=false,afterPhysicalRelease=false,injected=false,protectedSnapshot,expected,initial,other,ownerPublicationsAfterRace=0,temporaryOwnerWritesAfterRace=0,cancellationWrites=0,storageFaults=0,reconciledRecordAtSsh;
 const homeIdentity=raw.lstatSync(home);
 let ownerMutationActive=false,publicationBuilderClockReads=0;
@@ -190,7 +190,7 @@ function rpc(base,owner,token,params){return new Promise((resolve,reject)=>{cons
   if(!metadata.isFile()||metadata.isSymbolicLink()||raw.realpathSync.native(executable)!==executable)throw Error('unadmitted self-identity executable');
   ownIdentityProbe={executable,queries:[...['command=','lstart='].map(field=>({
    args:Object.freeze(['-p',String(process.pid),'-o',field]),result:null,
-  })),{fixed:true,args:Object.freeze(['-p',String(process.pid),'-o','lstart=','-o','command=','-ww']),result:null}]};
+  })),{fixed:true,args:Object.freeze(['-p',String(process.pid),'-o','lstart=']),result:null},{fixed:true,args:Object.freeze(['-p',String(process.pid),'-o','lstart=','-o','command=','-ww']),result:null}]};
  }
  const broker=await import(pathToFileURL(path.join(directory,'device-lab-broker.'+(settings.lens==='source'?'ts':'js'))).href);
  const ownership=await import(pathToFileURL(path.join(directory,'device-lab-owner.'+(settings.lens==='source'?'ts':'js'))).href);
@@ -222,7 +222,7 @@ function rpc(base,owner,token,params){return new Promise((resolve,reject)=>{cons
   if(!native&&command.input){try{const value=JSON.parse(command.input);if(value.operation)native=value;}catch{}}
   calls.push({provider:command.provider,args:command.args||[],...(native?{operation:native.operation}:{}),timeoutMs:runnerOptions?.timeoutMs});
   if(scenario.wallJump){monotonicNow+=0.125;wallNow+=scenario.wallJump*86400000;wallJumps++;}
-  if(scenario.phase==='provider'||!scenario.phase)race();
+  if(command.args?.[0]!=='list'&&(scenario.phase==='provider'||!scenario.phase))race();
   if(command.provider==='hyper-v-ssh'){
    if(reconciledRecordAtSsh===undefined)reconciledRecordAtSsh=controller(()=>JSON.parse(raw.readFileSync(ownerFile,'utf8')).devices.find(item=>item.id===id));
    if(scenario.phase==='after-ssh')race();

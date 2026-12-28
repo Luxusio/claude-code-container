@@ -6,7 +6,7 @@ type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B 
 function contracts(ports: VersionFileScanningPorts, request: VersionFileScanRequest, entry: VersionScanEntry) {
     const scan = createVersionFileScanner(ports, new Set<string>());
     const proof: [
-        Equal<keyof VersionFileScanningPorts, "listDirectoryEntries" | "observeFileByteSize" | "readVersionFileText" | "childPath" | "sourcePath">,
+        Equal<keyof VersionFileScanningPorts, "listDirectoryEntries" | "readVersionFileText" | "childPath" | "sourcePath">,
         Equal<keyof VersionFileScanRequest, "baseDirectory" | "directory" | "depth" | "maxDepth">,
         Equal<ReturnType<typeof scan>, Map<string, string>>,
         Equal<ReturnType<typeof scanVersionFiles>, Map<string, string>>,
@@ -15,12 +15,10 @@ function contracts(ports: VersionFileScanningPorts, request: VersionFileScanRequ
         Equal<ReturnType<typeof detectMiseTools>, Map<string, string>>,
         Equal<ReturnType<typeof formatMiseConfig>, string>,
         Equal<ReturnType<typeof ports.listDirectoryEntries>, readonly VersionScanEntry[]>,
-        Equal<ReturnType<typeof ports.observeFileByteSize>, number>,
         Equal<ReturnType<typeof ports.readVersionFileText>, string>,
         Equal<ReturnType<typeof ports.childPath>, string>,
         Equal<ReturnType<typeof ports.sourcePath>, string>
     ] = [
-            true,
             true,
             true,
             true,
@@ -59,11 +57,6 @@ function contracts(ports: VersionFileScanningPorts, request: VersionFileScanRequ
         ...ports,
         // @ts-expect-error Listing is synchronous.
         listDirectoryEntries: async () => []
-    }, new Set());
-    createVersionFileScanner({
-        ...ports,
-        // @ts-expect-error Size is synchronous.
-        observeFileByteSize: async () => 0
     }, new Set());
     createVersionFileScanner({
         ...ports,
@@ -109,8 +102,6 @@ function contracts(ports: VersionFileScanningPorts, request: VersionFileScanRequ
     // @ts-expect-error Ports are readonly.
     ports.listDirectoryEntries = () => [];
     // @ts-expect-error Ports are readonly.
-    ports.observeFileByteSize = () => 0;
-    // @ts-expect-error Ports are readonly.
     ports.readVersionFileText = () => "";
     // @ts-expect-error Ports are readonly.
     ports.childPath = () => "";
@@ -142,7 +133,6 @@ describe("version scanning public type contracts", () => {
                     isFile: () => true
                 }
             ],
-            observeFileByteSize: () => 2,
             readVersionFileText: () => "22",
             childPath: (dir, name) => `${dir}/${name}`,
             sourcePath: (_base, file) => file

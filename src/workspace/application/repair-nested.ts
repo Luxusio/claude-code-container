@@ -20,12 +20,12 @@ export function createNestedWorkspaceRepair<A extends WorkspaceRepairAuthority>(
         }
         const primarySource = ports.primarySourceRepositoryForWorktree(resolved);
         if (ports.gitLinkKind(ports.join(resolved, ".git")) === "worktree") {
-            if (!primarySource) {
+            if (!primarySource && !ports.belongsToBareRepository(resolved)) {
                 throw new Error(
                     `Source worktree ownership could not be established: ${resolved}`,
                 );
             }
-            ports.assertWorkspaceOwnership(resolved, primarySource);
+            if (primarySource) ports.assertWorkspaceOwnership(resolved, primarySource);
         }
         ports.assertWorkspaceRootOwnership(wsPath, resolved);
 

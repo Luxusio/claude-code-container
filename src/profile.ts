@@ -3,7 +3,7 @@
 // used without CCC_PROFILE is the reserved profile "default"
 // (doc/common/REQ__ccc-home-layout.md).
 
-import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync, type Stats } from "fs";
+import { chmodSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync, type Stats } from "fs";
 import { createHash } from "crypto";
 import { homedir } from "os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "path";
@@ -144,12 +144,20 @@ export function ensureClaudePermissionDefaults(claudeDirectory: string): void {
         && (process.platform === "win32" || (metadata.mode & 0o022) === 0);
     const same = (left: Stats, right: Stats) => left.dev === right.dev && left.ino === right.ino
         && left.birthtimeMs === right.birthtimeMs;
+    /** What stands in the way and what helps. */
+    const why = (path: string, metadata: Stats, wanted: "file" | "folder") => {
+        if (metadata.isSymbolicLink()) return `${path} is a link. Replace it with a real ${wanted}, for example with a copy of what it leads to.`;
+        if (wanted === "file" ? !metadata.isFile() : !metadata.isDirectory()) return `${path} is not a ${wanted}. Move it away.`;
+        if (owner !== undefined && metadata.uid !== owner) return `${path} belongs to another user. Give it back to yourself: sudo chown "$(id -un)" '${path}'`;
+        if (wanted === "file" && metadata.nlink !== 1) return `${path} has a second name elsewhere, and a change would reach both. Replace it with a copy.`;
+        return `Other users can change ${path}. Allow that only to yourself: chmod go-w '${path}'`;
+    };
     const directories: Array<[string, Stats]> = [];
     let current = root;
     for (const component of ["", ...child.split(sep).filter(Boolean)]) {
         current = component ? join(current, component) : current;
         const metadata = lstatSync(current);
-        if (!ordinary(metadata) || !metadata.isDirectory()) throw new Error("Unsafe CCC Claude settings directory; preserved.");
+        if (!ordinary(metadata) || !metadata.isDirectory()) throw new Error(`Unsafe CCC Claude settings directory; preserved. ${why(current, metadata, "folder")}`);
         directories.push([current, metadata]);
     }
     const checkDirectories = () => {
@@ -188,8 +196,13 @@ export function ensureClaudePermissionDefaults(claudeDirectory: string): void {
         } catch (error) {
             if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
         }
+        // A file that the user copied here has the rights of the umask, so on many Linux systems the group may write to it.
+        if (before?.isFile() && before.nlink === 1 && before.uid === owner && (before.mode & 0o022) === 0o020) {
+            chmodSync(file, before.mode & 0o7755);
+            before = lstatSync(file);
+        }
         if (before) {
-            if (!ordinary(before) || !before.isFile() || before.nlink !== 1) throw new Error("Unsafe CCC Claude settings file; preserved.");
+            if (!ordinary(before) || !before.isFile() || before.nlink !== 1) throw new Error(`Unsafe CCC Claude settings file; preserved. ${why(file, before, "file")}`);
             const descriptor = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
             try {
                 const opened = fstatSync(descriptor);
@@ -213,7 +226,7 @@ export function ensureClaudePermissionDefaults(claudeDirectory: string): void {
         if (existing?.defaultMode === "bypassPermissions") return;
         writeJsonFileAtomically(file, {...settings, permissions: {...existing, defaultMode: "bypassPermissions"}});
         checkDirectories();
-    }, {waitMs: 5_000, reclaimStale: false});
+    }, {waitMs: 5_000});
 }
 
 /**

@@ -1,7 +1,7 @@
 import { spawnSync as startProgram } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { devNull } from "node:os";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { isOwnDirectory } from "./files.js";
 import { strayIn } from "./links.js";
 import { neverStarted, withoutCommandAddresses, withoutSubmodules } from "./process.js";
@@ -29,7 +29,7 @@ const changes = (args: string[]) => !isIn(QUIET_COMMANDS, args) && !args.some((a
 /** Newer versions of Git also take hooks from the settings. */
 const HOOK_EVENTS = ["reference-transaction", "post-checkout", "post-index-change"];
 
-type GitOptions = { cwd?: string; env?: NodeJS.ProcessEnv };
+export type GitOptions = { cwd?: string; env?: NodeJS.ProcessEnv };
 
 /** What the caller's own Git repository set for itself does not apply to another one. */
 const SELECTORS = ["GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_WORK_TREE"];
@@ -43,10 +43,10 @@ function submodulesIn(root: string): string[] {
     const listed = startProgram("git", [...NEVER_STARTED, "ls-files", "--stage", "-z"], {
         cwd: root, env: withoutCommandAddresses({ ...process.env }), encoding: "utf-8", maxBuffer: Number.POSITIVE_INFINITY,
     });
-    if (listed.error || listed.status !== 0) return [];
+    if (listed.error || listed.status !== 0) throw listed.error ?? new Error((listed.stderr ?? "").trim() || `Unable to list the files of '${root}'.`);
     return listed.stdout.split("\0").flatMap((line) => /^160000 [0-9a-f]+ 0\t(.+)$/is.exec(line)?.[1] ?? [])
         // The index is a file that a container can write.
-        .filter((name) => !name.startsWith("/") && !name.split(/[\\/]/).includes(".."));
+        .filter((name) => !isAbsolute(name) && !name.split(/[\\/]/).includes(".."));
 }
 
 /** The settings of a folder and which of them name commands that the user has not allowed for the repository `common`. */

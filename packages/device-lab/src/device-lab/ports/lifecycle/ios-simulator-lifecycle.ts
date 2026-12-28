@@ -6,6 +6,8 @@ export interface BrokerIosSimulatorLifecyclePorts<Effect> {
     readonly executeCreate: (effect: Effect, options: {timeoutMs: number; outputLimit: number}) => BrokerIosCreateResult;
     readonly executeShutdownIfCurrent: (ownerId: string, parsed: BrokerIosLifecycleRequest, expected: unknown, effect: Effect, options: {remainingMs: () => number; outputLimit: number}) => BrokerIosConditionalShutdownExecution;
     readonly observeShutdown: (effect: Effect, ownerId: string, device: unknown, options: {timeoutMs: number; outputLimit: number}) => BrokerIosShutdownObservation;
+    /** As `simctl list` names it; null when it could not be read. */
+    readonly observeState: (effect: Effect, ownerId: string, device: unknown, options: {timeoutMs: number; outputLimit: number}) => string | null;
     readonly prepareCreate: (input: {simulatorName: string; ownerPrefix: string; deviceType: unknown; runtime: unknown}) => BrokerIosPlannedCommand<Effect>;
     readonly prepareExisting: (input: {parsed: BrokerIosLifecycleRequest; target: string}) => BrokerIosPlannedCommand<Effect>;
     readonly prepareDelete: (effect: Effect, target: string) => Effect;
@@ -18,5 +20,5 @@ export interface BrokerIosSimulatorLifecyclePorts<Effect> {
     readonly outputLimit: number;
     readonly now: () => number;
     readonly sleep: (milliseconds: number) => Promise<void>;
-    readonly verifyOwnedTarget: (ownerId: string, device: unknown) => {ok: true; target: string} | {ok: false; error: string; missing: string[]};
+    readonly verifyOwnedTarget: (ownerId: string, device: unknown) => {ok: true; target: string} | {ok: false; error: string; missing: string[]; absent?: boolean};
 }

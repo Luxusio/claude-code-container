@@ -1,6 +1,7 @@
 // A list of issues on 홈: made with two choices, a start for each issue, and its progress in the same row.
 // Real server, page, terminal owner and Git. Jira and the Claude CLI are stand-ins.
 //   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/boards.mjs [screenshot folder]
+import { pickFrom } from "./pick.cjs";
 import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -42,7 +43,7 @@ await sandbox(async ({serve,home,root,env,stored}) => {
         await make.click();
         await box.getByLabel("보여 줄 이슈").waitFor();
         await shot("board-form");
-        assert.equal(await box.locator("select:visible").count(),2,"which issues, and what a press does");
+        assert.equal(await box.locator(".ui-select:visible").count(),2,"which issues, and what a press does");
         assert.equal(await box.locator("textarea:visible").count(),0,"no query and no prompt before the user asks for them");
         await box.getByRole("button",{name:"만들기"}).click();
         await row("AB-1").getByRole("button",{name:"개발 시작"}).waitFor();
@@ -95,8 +96,12 @@ await sandbox(async ({serve,home,root,env,stored}) => {
         await server.end("SIGTERM");
         server = await serve();
         await page.goto(server.url + "#v/home");
-        await page.locator(".tile .board summary").click();
-        await row("AB-1").getByText("완료 · 4/4 단계").waitFor();
+        // The tiles are made anew when the layout of the home arrives, and that can come after the click.
+        await until(async () => {
+            if (await row("AB-1").getByText("완료 · 4/4 단계").isVisible()) return true;
+            await page.locator(".tile .board summary").click();
+            await page.waitForTimeout(500);
+        },"the finished issue");
         await row("AB-1").getByRole("button",{name:"다시 시작"}).click();
         await box.getByRole("button",{name:"다시 시작"}).click();
         await until(async () => (await runs()).length === 3,"the second start");
@@ -105,7 +110,7 @@ await sandbox(async ({serve,home,root,env,stored}) => {
 
         await page.locator('.tile[data-part^="widget:"]').getByRole("button",{name:"목록 메뉴"}).click();
         await page.getByRole("menuitem",{name:"목록 설정"}).click();
-        await box.getByLabel("보여 줄 이슈").selectOption("own");
+        await pickFrom(box.getByLabel("보여 줄 이슈"),"own");
         await box.getByLabel("JQL").fill("broken");
         await shot("board-settings");
         await box.getByRole("button",{name:"저장"}).click();

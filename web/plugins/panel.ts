@@ -1,5 +1,6 @@
 import "./panel.css";
 import { RequestError, type App, type Panel, type PanelModule } from "../app/contract";
+import { createDrafts } from "../app/drafts";
 import { explain } from "../app/errors";
 import { hasAutomation } from "../app/offered";
 import {
@@ -23,7 +24,7 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
     let composing = false, later = false;
     const busy = new Set<string>();
     /** Typed but not saved, by `<plugin>/<key>`, with what it was typed for. Kept while the list is drawn again. */
-    const drafts = new Map<string,{value: string | boolean; meant: string}>();
+    const drafts = createDrafts<{value: string | boolean; meant: string} | undefined>({fresh:() => undefined,written:Boolean,join:a => a});
     /** Chosen for a plugin that is not on yet. */
     const wanted = new Map<string,Projects>();
     const cards = new Map<string,{key: string; element: HTMLElement}>();
@@ -48,7 +49,7 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
         list = next;
         unread.hidden = true;
         const known = meanings(next);
-        for (const [name,{meant}] of drafts) if (meant !== known.get(name)) drafts.delete(name);
+        drafts.keep((name,draft) => draft?.meant === known.get(name));
     }
     /** Every write answers with the new list. */
     async function change(about: string, action: string, params: object, done: (next: List) => string | undefined) {
@@ -110,9 +111,9 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
 
     function settingControl(id: string, setting: Setting, changed: () => void) {
         const name = id + "/" + setting.key, {type,title,choices = [],saved} = setting, original = type === "secret" ? "" : setting.value;
-        const value = drafts.get(name)?.value ?? original ?? "";
+        const value = drafts.known(name)?.value ?? original ?? "";
         const keep = (next: string | boolean) => {
-            if (next === (type === "boolean" ? !!original : String(original ?? ""))) drafts.delete(name);
+            if (next === (type === "boolean" ? !!original : String(original ?? ""))) drafts.forget(name);
             else drafts.set(name,{value:next,meant:meanings(list!).get(name)!});
             changed();
         };
@@ -135,18 +136,18 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
     }
     function settings(id: string, items: Setting[]) {
         const name = (s: Setting) => id + "/" + s.key;
-        const unchanged = () => items.some(s => drafts.has(name(s))) ? "" : "바꾼 설정이 없습니다.";
+        const unchanged = () => items.some(s => drafts.known(name(s))) ? "" : "바꾼 설정이 없습니다.";
         const save = button("설정 저장",undefined,{submit:true,blocked:unchanged(),busy:busy.has(id)});
         const controls = items.map(setting => ({setting,part:settingControl(id,setting,() => setButton(save,{blocked:unchanged()}))}));
         const forget = async (setting: Setting) => {
             const done = await act(id,"pluginSettings",{plugin:id,values:{},secrets:{[setting.key]:null}},"지웠습니다.");
-            if (done) settle(id,new Map([[name(setting),drafts.get(name(setting))?.value]]));
+            if (done) settle(id,new Map([[name(setting),drafts.known(name(setting))?.value]]));
         };
         async function send() {
             const values: Record<string,unknown> = {}, secrets: Record<string,string> = {}, sent = new Map<string,string | boolean>();
             let wrong = false;
             for (const {setting,part} of controls) {
-                const draft = drafts.get(name(setting))?.value;
+                const draft = drafts.known(name(setting))?.value;
                 part.error();
                 if (draft === undefined) continue;
                 sent.set(name(setting),draft);
@@ -169,7 +170,7 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
     }
     /** These drafts are stored now. What the user typed meanwhile stays one. */
     function settle(id: string, sent: Map<string,string | boolean | undefined>) {
-        for (const [name,value] of sent) if (drafts.get(name)?.value === value) drafts.delete(name);
+        for (const [name,value] of sent) if (drafts.known(name)?.value === value) drafts.forget(name);
         cards.delete(id);
         if (!disposed) draw();
     }
@@ -329,11 +330,11 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
             stopEvents = app.onEvents(["plugin.changed"],() => void refresh());
             void refresh();
         },
-        dirty:() => drafts.size > 0,
+        dirty:() => drafts.written(),
         dispose() {
             disposed = true;
             stopEvents?.();
-            drafts.clear();
+            drafts.end();
             root.replaceChildren();
         },
     };

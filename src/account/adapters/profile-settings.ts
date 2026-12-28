@@ -1,8 +1,9 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { CccError } from "../../failure/domain/index.js";
 import { DEFAULT_PROFILE_NAME, profileClaudeJsonFile, profilesDir } from "../../home-layout.js";
+import { readClaudeDocument, withClaudeDocument, writeClaudeDocument } from "../../mcp/adapters/claude-document.js";
 import { selectHostMcpServers } from "../../mcp/domain/mcp-forward.js";
 import { profileOf } from "../domain/index.js";
 import { connectionStore, copiedStore } from "./store.js";
@@ -28,9 +29,13 @@ export const homeMcpServers = () => Object.keys(serversIn(join(homedir(),".claud
 /** A server that the user has removed at home since is still a copy in the profile. */
 export function rememberCopied(names: string[], profile = DEFAULT_PROFILE_NAME) {
     try {
-        const known = copiedStore.read()[profile] ?? [];
+        const known = copiedStore.read()[profile];
         if (JSON.stringify(known) !== JSON.stringify(names)) copiedStore.update(all => { all[profile] = names; });
     } catch { /* A start does not fail for this. The preview of a separation lists every server that stays. */ }
+}
+/** The names of the last start, or undefined if none is known. */
+export function copiedInto(profile = DEFAULT_PROFILE_NAME): string[] | undefined {
+    try { return copiedStore.read()[profile]; } catch { return undefined; }
 }
 /** MCP servers of the profile that came from the home folder, and the others. Those that CCC manages are in neither list. */
 export function mcpServersOf(profile: string) {
@@ -43,10 +48,11 @@ export function mcpServersOf(profile: string) {
 export function dropHomeMcpServers(profile: string) {
     const file = profileClaudeJsonFile(profile);
     if (!existsSync(file)) return;
-    const state = JSON.parse(readFileSync(file,"utf8")) as {mcpServers?: Record<string, unknown>};
-    const names = mcpServersOf(profile).copied;
-    if (!state.mcpServers || !names.some(name => name in state.mcpServers!)) return;
-    state.mcpServers = Object.fromEntries(Object.entries(state.mcpServers).filter(([name]) => !names.includes(name)));
-    // In place: containers mount this very file.
-    writeFileSync(file,JSON.stringify(state,null,2),{mode:0o600,flush:true});
+    withClaudeDocument(file,() => {
+        const state = JSON.parse(readClaudeDocument(file)) as {mcpServers?: Record<string, unknown>};
+        const names = mcpServersOf(profile).copied;
+        if (!state.mcpServers || !names.some(name => name in state.mcpServers!)) return;
+        state.mcpServers = Object.fromEntries(Object.entries(state.mcpServers).filter(([name]) => !names.includes(name)));
+        writeClaudeDocument(file,JSON.stringify(state,null,2));
+    });
 }

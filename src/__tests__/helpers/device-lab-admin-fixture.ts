@@ -45,8 +45,8 @@ export function createDeviceLabAdminTestFixture() {
         const otherOwnerFile = join(otherOwnerDir, "devices.json");
         writeFileSync(androidFile, JSON.stringify({
             devices: [
-                { id: "android-owned", name: "Pixel", status: "stopped", platform: "android", serial: "emulator-5554" },
-                { id: "android-running", name: "Pixel Running", status: "running", platform: "android", serial: "emulator-5582", pid: 999999 },
+                { id: "android-owned", name: "Pixel", status: "stopped", platform: "android", avdName: "avd-emulator-5554", serial: "emulator-5554" },
+                { id: "android-running", name: "Pixel Running", status: "running", platform: "android", avdName: "avd-emulator-5582", serial: "emulator-5582", pid: 999999 },
             ],
         }));
         writeFileSync(androidDeviceFile, JSON.stringify({
@@ -76,7 +76,7 @@ export function createDeviceLabAdminTestFixture() {
             ],
         }));
         writeFileSync(otherOwnerFile, JSON.stringify({
-            devices: [{ id: "android-foreign", name: "Foreign", status: "running", platform: "android", serial: "emulator-5596" }],
+            devices: [{ id: "android-foreign", name: "Foreign", status: "running", platform: "android", avdName: "avd-emulator-5596", serial: "emulator-5596" }],
         }));
         for (const [stateKey, hardwareId, deviceId] of [
             ["android-device", "R5CREAL123", "android-real"],
@@ -120,6 +120,10 @@ export function createDeviceLabAdminTestFixture() {
                 if (lookup !== undefined) {
                     const path = nodeTools.get(lookup);
                     return { status: path ? 0 : 1, signal: null, pid: 0, stdout: path ? `${path}\n` : "", stderr: "", output: [null, path ? `${path}\n` : "", ""] };
+                }
+                // The emulator of the fixtures is the one of their records.
+                if (command === nodeTools.get("adb") && args[2] === "emu" && args[3]?.startsWith("avd")) {
+                    return { status: 0, signal: null, pid: 0, stdout: `avd-${args[1]}\r\nOK\r\n`, stderr: "", output: [null, "", ""] };
                 }
                 if ([...nodeTools.values()].includes(command)) {
                     return originalSpawn(process.execPath, [command, ...args], options);

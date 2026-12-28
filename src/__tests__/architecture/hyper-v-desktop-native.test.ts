@@ -187,6 +187,13 @@ describe("Hyper-V owned transfer stage lifetime", () => {
         expect(f.ports.input).not.toHaveBeenCalled();
         expect(f.ports.direct).not.toHaveBeenCalled();
     });
+    it("says that a Windows console cannot type other than ASCII before it types anything", async () => {
+        const f = fixture();
+        const refused = await f.invoke("device_type", { text: "ok 한글" });
+        expect(refused).toMatchObject({ kind: "failure", category: "invalid", facts: { error: "hyper-v-console-text-not-ascii" } });
+        expect(JSON.stringify(refused)).toContain("device_upload");
+        expect(f.ports.input).not.toHaveBeenCalled();
+    });
     it("refuses Linux guest typing when the observed VM ownership identity differs", async () => {
         const f = fixture("linux-vm");
         f.ports.vms.mockResolvedValueOnce([{ id: "12345678-1234-1234-1234-123456789abc", name: "owned-vm", notes: "foreign-owner", state: "Running" }]);

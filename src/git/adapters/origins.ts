@@ -2,7 +2,7 @@ import { readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { sameSpelling } from "../../real-path.js";
-import { iterateWorkspaceSourceBasenames } from "../../workspace/domain/workspace-naming.js";
+import { iterateWorkspaceSourceBasenames } from "../domain/copy-names.js";
 import { line, readLink, real } from "./files.js";
 
 /** Another working tree of a repository. `origin`: the folder it was made from. `branch`: missing if it is on none.

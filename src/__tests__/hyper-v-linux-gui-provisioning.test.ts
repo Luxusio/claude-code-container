@@ -1,6 +1,7 @@
+import { spawnSync } from "child_process";
 import { describe, expect, it } from "vitest";
 
-import { hyperVLinuxGuiPrepareCommand, hyperVLinuxGuiReadyCommand, hyperVLinuxGuiTypeGuestCommand, hyperVLinuxGuiScrollGuestCommand } from "@ccc/device-lab/host-control/hyper-v/index.js";
+import { hyperVLinuxGuiPrepareCommand, hyperVLinuxGuiReadyCommand, hyperVLinuxGuiTypeGuestCommand, hyperVLinuxGuiScrollGuestCommand, hyperVLinuxSshExecCommand } from "@ccc/device-lab/host-control/hyper-v/index.js";
 
 const ssh = {
     executable: "ssh.exe",
@@ -14,7 +15,7 @@ const ssh = {
 
 function guestScript(command: ReturnType<typeof hyperVLinuxGuiPrepareCommand>): string {
     const remoteCommand = command.args.at(-1) || "";
-    const encoded = remoteCommand.match(/^printf %s ([A-Za-z0-9+/=]+) \| base64 -d \| bash$/)?.[1];
+    const encoded = remoteCommand.match(/^bash -c "\$\(printf %s ([A-Za-z0-9+/=]+) \| base64 -d\)" <\/dev\/null$/)?.[1];
     expect(encoded).toBeTruthy();
     return Buffer.from(encoded || "", "base64").toString("utf8");
 }
@@ -55,6 +56,12 @@ describe("Hyper-V Linux graphical session preparation", () => {
     it("rejects guest usernames that could change shell command structure", () => {
         expect(() => hyperVLinuxGuiPrepareCommand({ ...ssh, guestUsername: "user; reboot" })).toThrow("hyper-v-linux-guest-username-invalid");
         expect(() => hyperVLinuxGuiReadyCommand({ ...ssh, guestUsername: "user$(id)" })).toThrow("hyper-v-linux-guest-username-invalid");
+    });
+
+    it.skipIf(process.platform === "win32")("runs every line of a command, also after one that reads its input", () => {
+        const remote = hyperVLinuxSshExecCommand({ ...ssh, guestCommand: "cat\necho \"done '한글'\"\nexit 3" }).args.at(-1) || "";
+        const result = spawnSync("bash", ["-c", remote], { encoding: "utf8", input: "not for the command" });
+        expect(result).toMatchObject({ status: 3, stdout: "done '한글'\n" });
     });
 
     it("types text through the desktop X11 session without shell interpolation", () => {

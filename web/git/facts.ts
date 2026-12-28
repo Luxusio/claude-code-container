@@ -19,7 +19,7 @@ function listed(title: string, items: string[], {total = items.length,open = fal
     if (tone) box.classList.add(tone);
     return box;
 }
-const pair = (name: string, value?: string) => value && h("div",{class:"git-fact"},h("span",{},name),h("b",{title:value},value));
+const pair = (name: string, value?: string) => value && h("div",{class:"git-fact"},h("span",{},name),h("b",{tip:value},value));
 
 /** The lines that identify what a request is about. */
 function subject(request: Request, f: Facts): Child[] {

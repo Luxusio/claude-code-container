@@ -8,9 +8,11 @@ interface Common {
     max?: number;
     /** Written so that neither the browser nor the keyboard corrects it: paths, names of branches, addresses. */
     code?: boolean;
+    /** Without a ground, for a field inside of something that already looks like one. */
+    bare?: boolean;
     oninput?(value: string): void;
 }
-const common = ({value = "",placeholder = "",label,max,code,oninput}: Common) => ({class:"ui-input" + (code ? " code" : ""),value,placeholder,
+const common = ({value = "",placeholder = "",label,max,code,bare,oninput}: Common) => ({class:bare ? "" : "ui-input" + (code ? " code" : ""),value,placeholder,
     oninput:(event: Event) => oninput?.((event.target as HTMLInputElement | HTMLTextAreaElement).value),...(label ? {ariaLabel:label} : {}),
     ...(max ? {maxLength:max} : {}),
     ...(code ? {spellcheck:false,autocapitalize:"off"} : {})});
@@ -22,6 +24,6 @@ export const input = (options: Common & {type?: "text" | "password" | "search" |
         ...(options.range ? {min:String(options.range[0]),max:String(options.range[1])} : {})});
 export function textarea({rows = 3,...options}: Common & {rows?: number} = {}) {
     const field = h("textarea",{rows,...common(options)});
-    field.style.minHeight = rows * 20 + 12 + "px";
+    if (!options.bare) field.style.minHeight = rows * 20 + 12 + "px";
     return field;
 }

@@ -3,8 +3,9 @@ import { addWidget, checkDashboard, checkLayout, difference, duplicate, formatDo
 import type { App, Panel, PanelModule, Scope } from "../app/contract";
 import { explain } from "../app/errors";
 import { createReading } from "../app/reading";
-import { button, dialog, empty, h, iconButton, input, menu, select, setButton, setOptions, textarea, type MenuItem, type Option } from "../ui";
+import { button, dialog, empty, h, iconButton, input, menu, select, setButton, setOptions, textarea, type MenuItem, type Option, type Select } from "../ui";
 import { issuesConnected } from "../integrations/model";
+import { askWhose, theirsOf } from "./conflict";
 import { refuse } from "./failure";
 import { createGrid, type Grid } from "./grid";
 import "./icons";
@@ -230,16 +231,13 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         } catch (error) {
             // The page has told it. The draft stays for when the user comes back.
             if (!explain(error)) return;
-            const {code,details} = error as {code?: string; details?: {revision?: number; doc?: Doc; changes?: Change[]; problems?: Problem[]}};
-            if (code !== "changed" || !details || draft !== d) {
-                const reasons = (details?.problems ?? []).filter(p => p.level === "error").map(p => p.message);
+            const theirs = theirsOf(error);
+            if (!theirs || draft !== d) {
+                const {problems = []} = ((error as {details?: unknown}).details ?? {}) as {problems?: Problem[]}, reasons = problems.filter(p => p.level === "error").map(p => p.message);
                 return reasons.length ? refuse(app,reasons.join(" ")) : app.failed(error,{check:lists.refresh});
             }
-            const text = details.doc ? "저장된 내용에서 내 내용으로 바뀌는 부분입니다." : "저장된 설정이 삭제됐습니다. 내 내용으로 새로 저장할 수 있습니다.";
-            const choice = await dialog<"theirs" | "mine">("다른 화면에서 먼저 저장했습니다",close => [h("p",{},text),changeList(details.changes ?? []),
-                h("div",{class:"ui-actions end"},button("계속 편집",() => close()),button("내 변경을 버리고 저장된 내용 열기",() => close("theirs")),
-                    button("내 내용으로 저장",() => close("mine"),{kind:"main"}))],{wide:true});
-            if (choice === "mine") return await store(d,details.revision ?? 0);
+            const choice = await askWhose(theirs);
+            if (choice === "mine") return await store(d,theirs.revision ?? 0);
             if (choice === "theirs") { saving = false; await leave(false); }
         } finally { saving = false; draw(); }
     }
@@ -317,7 +315,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             : "제목을 끌어 옮기고 오른쪽 아래를 끌어 크기를 바꿉니다. 편집 중에는 예시 데이터를 표시합니다.";
     }
     /** Changes a list only when it is different, because an open one would close. */
-    function offer(list: HTMLSelectElement, options: Option[], value: string) {
+    function offer(list: Select, options: Option[], value: string) {
         const key = JSON.stringify(options);
         if (list.dataset.offered !== key) setOptions(list,options,value);
         list.dataset.offered = key;

@@ -1,6 +1,7 @@
 // Dashboard, Graph, Inbox and the settings file inside the built page, before and after a Git panel was open there.
 // Every panel shares one document, so the style sheet of one area must not change another one.
 //   PW=<playwright-core> BIN=<chromium> [SHOTS=<folder>] node scripts/real-tests/dashboard-page.mjs   (after a build)
+import { pickFrom } from "./pick.cjs";
 import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -189,7 +190,7 @@ await sandbox(async t => {
     await t.until(async () => await seconds.inputValue() === "3","the imported value in the basic settings");
     // A change here applies at once. A file that is imported later wins, and nothing old is written back.
     const form = () => page.evaluate(() => ["새 세션에서 쓸 도구","확인한 알림도","목록을 새로 읽는","남은 사용량이"].map(name => {
-        const e = [...document.querySelectorAll(".general select,.general input")].find(e => e.labels[0].textContent.startsWith(name));
+        const e = [...document.querySelectorAll(".general .ui-select,.general input")].find(e => e.labels[0].textContent.startsWith(name));
         return e.type === "checkbox" ? e.checked : e.value;
     }));
     const values = (defaultTool,showRead,refreshSeconds,warningPercent) => ({version:1,defaultTool,inbox:{showRead,refreshSeconds},usage:{warningPercent}});
@@ -217,13 +218,13 @@ await sandbox(async t => {
     assert.deepEqual(await settings(),values("claude",true,26,50));
     await seconds.fill("26");
     // OpenCode is offered only while it is the stored tool, also if that changes somewhere else.
-    const offered = () => l(".general select:not([name=theme]) option").evaluateAll(all => all.map(o => o.value)), usual = ["claude","codex","agy"];
+    const offered = () => l(".general .ui-select:not([name=theme])").evaluate(e => e.offered.map(o => o.value)), usual = ["claude","codex","agy"];
     const elsewhere = async (from, to) => { await section(page,"settings-file"); await server.api("pageSettingsApply",{candidate:to,expected:from}); await section(page,"general"); };
     assert.deepEqual(await offered(),usual);
     await elsewhere(values("claude",true,26,50),values("opencode",true,26,50));
     await t.until(async () => (await form())[0] === "opencode","the stored OpenCode");
     assert.deepEqual(await offered(),[...usual,"opencode"]);
-    await l(".general select:not([name=theme])").selectOption("codex"); await says("OpenCode → Codex");
+    await pickFrom(l(".general .ui-select:not([name=theme])"),"codex"); await says("OpenCode → Codex");
     assert.deepEqual([await offered(),(await settings()).defaultTool],[usual,"codex"]);
     await l(".general").getByRole("button",{name:"되돌리기"}).click(); await says("되돌렸습니다.");
     assert.deepEqual([await offered(),(await form())[0]],[[...usual,"opencode"],"opencode"]);

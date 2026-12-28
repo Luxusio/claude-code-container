@@ -3,7 +3,7 @@ export interface ProcessIdentity {
     pid: number;
     startToken: string;
     commandHash: string;
-    /** The same facts in a fixed locale and time zone. Only in what a process records about itself. */
+    /** macOS only: one hash of both facts. Older versions recognise a process of another locale only by this. */
     stable?: string;
 }
 
@@ -19,7 +19,7 @@ export type ProcessObservation =
     | { status: "match"; current: ProcessIdentity; liveness: "alive" }
     | { status: "mismatch"; current: ProcessIdentity | null; liveness: "alive" }
     | { status: "exited"; current: null; liveness: "exited" }
-    | { status: "unavailable"; current: null; liveness: "alive" | "unknown" };
+    | { status: "unavailable"; current: ProcessIdentity | null; liveness: "alive" | "unknown" };
 
 /** Local monotonic time and a parent allowance that may only shorten this operation. */
 export interface ProcessIdentityBudgetOptions {
@@ -146,16 +146,23 @@ export type RefreshedRuntimeProcessRecord<Runtime> = Runtime extends object
 
 export function readProcessIdentity(pid: unknown, options?: ProcessIdentityBudgetOptions): ProcessIdentity | null;
 export function readProcessIdentityAsync(pid: unknown, options?: ProcessIdentityBudgetOptions): Promise<ProcessIdentity | null>;
-export function withOwnFacts(identity: ProcessIdentity | null, remainingMs?: () => number): ProcessIdentity | null;
-export function withOwnFactsAsync(identity: ProcessIdentity | null, remainingMs?: () => number): Promise<ProcessIdentity | null>;
 export function waitForProcessIdentity(pid: unknown, timeoutMs?: unknown): Promise<ProcessIdentity | null>;
 export function waitForProcessIdentity<Pid>(pid: Pid, timeoutMs?: unknown, options?: ProcessIdentityWaitOptions<Pid>): Promise<ProcessIdentity | null | undefined>;
 /** A child of this process whose launcher may still run the final program in its place. */
 export function rememberOwnChild(child: Pick<import("node:child_process").ChildProcess, "pid" | "exitCode" | "signalCode" | "once">, identity: ProcessIdentity): void;
-/** macOS still lists a process that exits or waits for its parent, with another command line than before. */
+/** Whether the holder of a number ended, also while its parent did not collect it yet. */
 export function processHasEnded(pid: number, remainingMs?: () => number): boolean;
 /** Same PID and start, whatever program runs: proof of neither the same process nor a different one. */
 export function sameProcessStart(expected: unknown, current: unknown): boolean;
+/** The start of a process alone. `like` is a recorded token to compare with. */
+export function readProcessStartToken(pid: unknown, options?: ProcessIdentityBudgetOptions & { platform?: NodeJS.Platform; like?: string | null }): string | null;
+/** Whether a token that somebody recorded names the start that was observed for this process now. */
+export function startTokenAgrees(pid: number, recorded: string | null | undefined, observed: string | null | undefined): boolean;
+export function recordedStartEnded(pid: unknown, startToken: unknown): boolean;
+/** Whether an observation proves that the recorded process ended. A mismatch alone does not. */
+export function recordedRuntimeProcessEnded(expected: unknown, observation: ProcessObservation): boolean;
+/** The one answer for a number alone. No permission to signal it means that it lives. */
+export function probeProcessLiveness(pid: unknown): ProcessLiveness;
 export function processIdentityMatches(expected: unknown, current: unknown): boolean;
 export function refreshOwnedRuntimeProcessIdentity<Runtime>(runtime: Runtime, options?: ProcessIdentityReadOptions): RefreshedRuntimeProcessRecord<Runtime>;
 export function inspectProcessIdentity(expected: unknown, pid: unknown, options?: ProcessObservationOptions): ProcessObservation;

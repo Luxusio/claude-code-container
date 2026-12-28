@@ -61,3 +61,13 @@ it("answers after a change with what is there after it, also while an earlier lo
     goOn();
     expect((await early).changes.map(row => row.layer)).toEqual(["unstaged"]);
 });
+
+it("does not guess the folder of a session that did not name one", async () => {
+    save("a","1\n"); box.git("branch","job");
+    box.running.push({id:"old",title:"older client",state:"running",refs:{}});
+    const warnings = async () => (await f.preview({kind:"switch",branch:"refs/heads/job"})).warnings;
+    expect(await warnings()).toEqual(["이 폴더에서 실행 중인 세션을 확인하지 못했습니다."]);
+    expect((await f.api<{repositories: {sessions: number}[]}>("gitRepositories")).repositories.map(r => r.sessions)).toEqual([0]);
+    box.running.push({id:"new",title:"here",state:"running",refs:{checkouts:[f.base.checkout],cwdRef:f.base.checkout}});
+    expect(await warnings()).toEqual([expect.stringContaining("세션 1개")]);
+});

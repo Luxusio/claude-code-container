@@ -61,6 +61,8 @@ if (args[0] === "delete") {
 }
 if (args[0] === "run" && args[1] === "--help") { console.log("Usage: tart run [--with-softnet] [--no-graphics] VM"); process.exit(0); }
 if (args[0] === "run" && env.FAKE_TART_RUN_EXIT_IMMEDIATELY !== "1") setTimeout(() => {}, 1000);
+if (args[0] === "list" && env.FAKE_TART_LIST) console.log(env.FAKE_TART_LIST);
+if (args[0] === "stop" && env.FAKE_TART_FAIL_STOP === "1") { console.error("VM is not running"); process.exit(2); }
 if (args[0] === "ip") {
     if (args.includes(env.FAKE_TART_ARP_INSTANCE)) {
         if (args.includes("--resolver=arp")) console.log("192.0.2.45");
@@ -76,7 +78,8 @@ require("node:fs").appendFileSync(process.env.FAKE_TART_LOG, "vz " + process.arg
     writeExecutable(join(binDir, "ssh"), `#!${process.execPath}
 const args = process.argv.slice(2), command = args.join(" ");
 require("node:fs").appendFileSync(process.env.FAKE_TART_LOG, "ssh " + command + "\\n");
-if (command.includes("screencapture") && command.includes("-v")) { setTimeout(() => {}, 20000); }
+if (command.includes("pgrep -f")) { console.log("recorder 1"); }
+else if (command.includes("screencapture") && command.includes("-v")) { setTimeout(() => {}, 20000); }
 else if (command.includes("screencapture") && command.includes("-x")) {}
 else if (command.includes("-guest-helper.sh'")) {
     const result = { ok: true, provider: "macos-helper" };

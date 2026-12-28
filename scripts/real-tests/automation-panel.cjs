@@ -1,5 +1,6 @@
 // The automation panel in Chromium against a real server from a built checkout, in a temporary HOME.
 // Stand-in: the page around the panel. Env: PW (playwright-core), BIN (Chromium), SHOTS (folder for pictures).
+const { offeredBy, pickFrom } = require("./pick.cjs");
 const { chromium } = require(process.env.PW || "playwright-core");
 const assert = require("node:assert/strict");
 const { spawn } = require("node:child_process");
@@ -9,7 +10,7 @@ const { join } = require("node:path");
 const { once } = require("node:events");
 
 const harness = `
-import "./web/app/tokens.css";
+import "./web/ui/tokens/tokens.css";
 import { mount } from "./web/automation/panel";
 import { RequestError } from "./web/app/contract";
 const request = async (action, params = {}) => { const r = await fetch("/api",{method:"POST",body:JSON.stringify({action,...params})}); const v = await r.json(); window.calls.push(action); if (!r.ok) throw new RequestError(v.code,v.message,v.details,{kind:v.kind,action,original:v.message}); return v; };
@@ -43,28 +44,28 @@ request("projectList").then(async ({projects}) => { await request("projectTrust"
         const shot = name => process.env.SHOTS ? page.screenshot({path:join(process.env.SHOTS,"automation-" + name + ".png")}) : undefined;
         const click = name => page.getByRole("button",{name,exact:true}).first().click();
         const tab = name => page.getByRole("tab",{name,exact:true}).click();
-        const addStep = type => page.getByLabel("단계 추가").selectOption(type);
+        const addStep = type => pickFrom(page.getByLabel("단계 추가"),type);
         await page.goto("http://127.0.0.1:" + web.address().port);
         // With no rules the page begins with the first question.
         await click("빈 자동화로 직접 만들기"); await click("고급");
         await page.getByLabel("자동화 이름").fill("셸 열기");
-        await page.getByLabel("시작 조건").selectOption("issue.assigned");
+        await pickFrom(page.getByLabel("시작 조건"),"issue.assigned");
         await addStep("ask");
         await page.getByLabel("질문 *",{exact:true}).fill("진행할까요? ");
-        await page.getByLabel("질문 * 연결").selectOption("issue.key");
+        await pickFrom(page.getByLabel("질문 * 연결"),"issue.key");
         assert.equal(await page.getByLabel("질문 *",{exact:true}).inputValue(),"진행할까요? 〔이슈 키〕");
         await addStep("session.start");
         // Applying an incomplete rule names the missing values and starts nothing.
         await click("적용하고 켜기");
         await page.getByText("도구: 값이 필요합니다.").waitFor();
-        await page.getByLabel("도구 *",{exact:true}).selectOption("shell");
-        await page.getByLabel("실행 환경 *",{exact:true}).selectOption("local");
+        await pickFrom(page.getByLabel("도구 *",{exact:true}),"shell");
+        await pickFrom(page.getByLabel("실행 환경 *",{exact:true}),"local");
         await page.getByText("함께 쓸 폴더",{exact:true}).first().scrollIntoViewIfNeeded();
         await shot("step");
         await addStep("session.wait");
-        const offered = await page.getByLabel("세션 * 연결").locator("option").allTextContents();
+        const offered = await offeredBy(page.getByLabel("세션 * 연결"));
         assert(offered.some(o => o.includes("session")) && !offered.some(o => o.includes("dirty")));
-        await page.getByLabel("세션 * 연결").selectOption("steps.session-start.session");
+        await pickFrom(page.getByLabel("세션 * 연결"),"steps.session-start.session");
         await page.getByText("← 2. 터미널 세션 열기 › session",{exact:true}).waitFor();
         await addStep("code");
         await page.locator(".cm-content").click();
@@ -110,24 +111,24 @@ request("projectList").then(async ({projects}) => { await request("projectTrust"
         await click("새 자동화"); await click("빈 자동화로 직접 만들기"); await click("고급");
         await page.waitForFunction(() => document.querySelector("[aria-label='자동화 이름']")?.value === "새 자동화");
         await page.getByLabel("자동화 이름").fill("모든 프로젝트용");
-        await page.getByLabel("프로젝트",{exact:true}).selectOption("");
-        await page.getByLabel("시작 조건").selectOption("webhook");
+        await pickFrom(page.getByLabel("프로젝트",{exact:true}),"");
+        await pickFrom(page.getByLabel("시작 조건"),"webhook");
         await addStep("session.start");
-        await page.getByLabel("도구 *",{exact:true}).selectOption("shell");
-        await page.getByLabel("실행 환경 *",{exact:true}).selectOption("local");
+        await pickFrom(page.getByLabel("도구 *",{exact:true}),"shell");
+        await pickFrom(page.getByLabel("실행 환경 *",{exact:true}),"local");
         await click("적용하고 켜기");
         await page.getByText("이 단계에는 프로젝트가 필요합니다.",{exact:false}).first().waitFor();
-        await page.getByLabel("시작 조건").selectOption("event");
-        await page.getByLabel("이벤트",{exact:true}).selectOption("git.changed");
+        await pickFrom(page.getByLabel("시작 조건"),"event");
+        await pickFrom(page.getByLabel("이벤트",{exact:true}),"git.changed");
         await page.getByText("30초마다 확인합니다",{exact:false}).waitFor();
-        await page.getByLabel("시작 조건").selectOption("manual");
+        await pickFrom(page.getByLabel("시작 조건"),"manual");
         await page.getByLabel("완료 알림").check();
         await click("적용하고 켜기");
         const place = page.getByLabel("시작할 프로젝트");
         await place.waitFor();
         await click("직접 시작");
         await page.getByText("시작할 프로젝트를 선택하세요.",{exact:true}).waitFor();
-        await place.selectOption({index:1});
+        await pickFrom(place,{index:1});
         await click("직접 시작");
         await page.locator(".auto-bar .ui-badge[data-state=done]").waitFor();
         await page.getByText("기록 · 시도 1회").first().click();

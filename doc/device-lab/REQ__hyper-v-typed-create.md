@@ -100,3 +100,11 @@ typed operations, dry run and idempotency, partial copy and each post-create
 failure, ambiguous `New-VM`, rollback independence, redacted MCP/CLI responses,
 and the packaged Device Lab MCP path. Mocked tests prove routing and contracts;
 real Windows-host creation and durability remain separate hardware evidence.
+
+## Interrupted creation
+
+Before a creation touches Hyper-V, its incarnation record says so, and the mark is
+removed only when the VM is published as a device. All creations run under one
+host-wide lock, so a mark found by a later start belongs to a creation that was cut
+off. That start removes its VM, network lease and files through the guarded
+orphan path before it creates anything new.

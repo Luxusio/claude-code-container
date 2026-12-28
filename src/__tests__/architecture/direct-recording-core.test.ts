@@ -13,9 +13,10 @@ import type { DirectRecordingNative, RecordingCommonPorts, RecordingProcessPorts
 const id = "owned-recording", destination = "/owned/final-video", remote = "/guest/owned-video";
 const timestamp = "2026-10-11T00:00:00.000Z";
 function unexpected(): never { throw new Error("Unallocated native effect"); }
-const settledAndroid = {
+const settledGuest = {
     budget: () => ({ remaining: () => 3000, requestTimeout: (maximum = 3000) => Math.min(3000, maximum), pause: async () => undefined }),
     observeGuest: () => ({ status: "absent" as const }),
+    recordedFile: () => ({ state: "unknown" as const }),
 };
 
 function repository(recording: RecordingRecord | null) {
@@ -43,7 +44,7 @@ const readIdentity = () => ({ pid: 17, startToken: "owned-start", commandHash: "
 const processLeaves: RecordingProcessPorts = {
     spawnRecorder: unexpected,
     observe: () => ({ status: "match" }), alive: () => true, signal: unexpected, waitExit: unexpected,
-    createStage: unexpected, commitStage: unexpected,
+    createStage: unexpected, stagedFile: () => ({ state: "present", bytes: 9 }), commitStage: unexpected,
     disposeStage(stage) { stage.cleanup(); return undefined; },
 };
 
@@ -53,7 +54,7 @@ describe("direct recording generation and artifact outcomes", () => {
         const successor = { active: true, runtimeId: "successor-runtime", pid: 29, remotePath: "/guest/successor-video" };
         let recorderAlive = true, notifyExit: () => undefined = unexpected;
         const ports: AndroidRecordingPorts = {
-            ...common, ...processLeaves, ...settledAndroid, kind: "android-emulator",
+            ...common, ...processLeaves, ...settledGuest, kind: "android-emulator",
             target: device => ({ kind: "ready", device, target: { kind: "adb", executable: "/allocated/adb", prefix: ["-s", "emulator-5582"] } }),
             spawnRecorder(_target, _paths, _limit, onExit) {
                 state.device = { ...state.device, recording: successor };
@@ -79,7 +80,7 @@ describe("direct recording generation and artifact outcomes", () => {
         const successor = { active: true, runtimeId: "successor-runtime", remotePath: "/guest/successor-video" };
         state.files.set(remote, "known video bytes");
         const ports: MacosRecordingPorts = {
-            ...common, ...processLeaves, kind: "macos-vm", prepareWorkspace: () => undefined,
+            ...common, ...processLeaves, ...settledGuest, kind: "macos-vm", prepareWorkspace: () => undefined,
             target: device => ({ kind: "ready", device, target: { kind: "ssh", executable: "/allocated/ssh", prefix: [], target: "owner@selected-guest", scp: "/allocated/scp", scpPrefix: [] } }),
             createStage: () => ({ ok: true, stage }), fallbackStop: unexpected,
             copyRecording(_target, source, output) {
@@ -116,7 +117,7 @@ describe("direct recording generation and artifact outcomes", () => {
         let copySucceeds = false, generation = 0, localExited = false;
         const output = { stdout: "copied", stderr: "copy warning", status: 91 };
         const ports: AndroidRecordingPorts = {
-            ...common, ...processLeaves, ...settledAndroid, kind: "android-emulator",
+            ...common, ...processLeaves, ...settledGuest, kind: "android-emulator",
             runtimeId: () => `finalization-${++generation}`,
             updateDevice(deviceId, update) {
                 return common.updateDevice(deviceId, current => {
@@ -342,6 +343,76 @@ describe("direct recording generation and artifact outcomes", () => {
     });
 });
 
+describe("a direct recording that went wrong", () => {
+    const ssh = (device: RecordingRecord) => ({ kind: "ready" as const, device, target: { kind: "ssh" as const, executable: "/allocated/ssh", prefix: [], target: "owner@guest", scp: "/allocated/scp", scpPrefix: [] } });
+    const previous = { active: false, runtimeId: "previous-runtime", remotePath: remote, localPath: destination };
+
+    it("lets a Mac write the end of its video before it is copied", async () => {
+        const { state, common, stage } = repository(previous), effects: string[] = [];
+        let left = 2;
+        const ports: MacosRecordingPorts = {
+            ...common, ...processLeaves, ...settledGuest, kind: "macos-vm", prepareWorkspace: () => undefined, target: ssh, fallbackStop: unexpected,
+            observeGuest: () => { effects.push("guest"); return { status: left-- > 0 ? "running" : "absent" }; },
+            createStage: () => ({ ok: true, stage }), commitStage: () => ({ ok: true }),
+            copyRecording: () => { effects.push("copy"); return { ok: true, detail: "", output: {} }; }, removeRecording: () => { effects.push("remove"); return undefined; },
+        };
+        expect(await createDirectRecordingApplication(ports).request("device_record_video_stop", { deviceId: id })).toMatchObject({ kind: "success" });
+        expect(effects).toEqual(["guest", "guest", "guest", "copy", "remove"]);
+        state.device.recording = previous; effects.length = 0;
+        ports.observeGuest = () => ({ status: "unavailable" });
+        expect(await createDirectRecordingApplication(ports).request("device_record_video_stop", { deviceId: id })).toMatchObject({ kind: "failure" });
+        expect(effects).toEqual([]); expect(state.device.recording).toBe(previous);
+    });
+
+    it.each(["android-emulator", "macos-vm"] as const)("gives up a %s video that is not there, and keeps one that may be", async kind => {
+        for (const file of ["unknown", "missing"] as const) {
+            const { state, common, stage } = repository(previous);
+            const shared = { ...common, ...processLeaves, ...settledGuest, createStage: () => ({ ok: true as const, stage }), recordedFile: () => ({ state: file }),
+                fallbackStop: unexpected, removeRecording: unexpected, copyRecording: () => ({ ok: false, detail: "does not exist", output: {} }) };
+            const ports: AndroidRecordingPorts | MacosRecordingPorts = kind === "macos-vm" ? { ...shared, kind, prepareWorkspace: () => undefined, target: ssh }
+                : { ...shared, kind, target: device => ({ kind: "ready", device, target: { kind: "adb", executable: "/allocated/adb", prefix: ["-s", "emulator-5582"] } }) };
+            const outcome = await createDirectRecordingApplication(ports).request("device_record_video_stop", { deviceId: id });
+            expect(outcome).toMatchObject({ kind: "failure", message: expect.stringContaining(file === "missing" ? "ended without a video" : "remains pending finalization") });
+            if (file === "missing") expect(state.device.recording).toBeNull();
+            else expect(state.device.recording).toMatchObject({ active: false, remotePath: remote });
+        }
+    });
+
+    it.each(["missing", "empty"] as const)("lets a Simulator record again after one whose file is %s", async file => {
+        const { state, common, stage } = repository({ ...previous, stagingPath: "/owned/output-stage/payload" });
+        const ports: SimulatorRecordingPorts = {
+            ...common, ...processLeaves, kind: "ios-simulator", target: unexpected, populateStage: unexpected,
+            stagedFile: () => file === "missing" ? { state: "missing" } : { state: "present", bytes: 0 },
+            restoreStage: () => file === "missing" ? { ok: false, message: "gone" } : { ok: true, stage },
+        };
+        expect(await createDirectRecordingApplication(ports).request("device_record_video_stop", { deviceId: id }))
+            .toMatchObject({ kind: "failure", message: expect.stringContaining("A new recording can be started") });
+        expect(state.device.recording).toBeNull();
+        expect(state.files.get(destination)).toBe("previous destination");
+    });
+
+    it("ends a new recorder whose record could not be written", async () => {
+        const { common, stage } = repository(null), signals: string[] = [];
+        const ports: SimulatorRecordingPorts = {
+            ...common, ...processLeaves, kind: "ios-simulator", populateStage: unexpected, restoreStage: unexpected,
+            target: device => ({ kind: "ready", device, target: { kind: "simulator", executable: "/allocated/xcrun", target: "OWNED" } }),
+            createStage: () => ({ ok: true, stage }), waitExit: async () => true,
+            updateDevice: () => { throw new Error("disk full"); },
+            spawnRecorder: () => ({ pid: 17, readIdentity, startup: async () => ({ kind: "ready" }), signal: signal => { signals.push(signal); return undefined; }, unref: () => undefined }),
+        };
+        expect(await createDirectRecordingApplication(ports).request("device_record_video_start", { deviceId: id }))
+            .toMatchObject({ kind: "failure", message: expect.stringContaining("disk full") });
+        expect(signals).toEqual(["SIGINT"]);
+    });
+
+    it("lives on when the end of a recorder could not be written", () => {
+        const { common } = repository(null);
+        const ports = { ...common, ...processLeaves, ...settledGuest, kind: "macos-vm" as const, prepareWorkspace: () => undefined, target: ssh, fallbackStop: unexpected,
+            copyRecording: unexpected, removeRecording: unexpected, updateDevice: () => { throw new Error("state locked"); } };
+        expect(() => createDirectRecordingApplication(ports).exited(id, previous)).not.toThrow();
+    });
+});
+
 describe("direct recording allocated-stage lifetime", () => {
     function simulator(recording: RecordingRecord | null) {
         const { state, common, stage } = repository(recording), effects: string[] = [], disposed: RecordingStage[] = [];
@@ -498,7 +569,7 @@ describe("direct recording allocated-stage lifetime", () => {
         const { state, common, stage } = repository({ active: false, runtimeId: "pending-runtime", remotePath: remote, localPath: destination });
         const primaryError = { code: "EIO" }, cleanupError = { code: "EACCES" }, disposed: RecordingStage[] = [];
         const ports: MacosRecordingPorts = {
-            ...common, ...processLeaves, kind: "macos-vm", prepareWorkspace: () => undefined,
+            ...common, ...processLeaves, ...settledGuest, kind: "macos-vm", prepareWorkspace: () => undefined,
             target: device => ({ kind: "ready", device, target: { kind: "ssh", executable: "/allocated/ssh", prefix: [], target: "owner@selected-guest", scp: "/allocated/scp", scpPrefix: [] } }),
             createStage: () => ({ ok: true, stage }), fallbackStop: unexpected,
             copyRecording: () => { throw primaryError; }, removeRecording: unexpected, commitStage: unexpected,
@@ -532,6 +603,8 @@ describe("direct recording native copy observations", () => {
                 expect(command.timeoutMs).toBeLessThanOrEqual(3000);
                 return { status: 1, stdout: "", stderr: "" };
             }
+            if (command.args.some(arg => arg.startsWith("pgrep -f '[s]creencapture"))) return { status: 0, stdout: "recorder 1\n", stderr: "" };
+            if (command.args.some(arg => arg.startsWith("if [ -e "))) return { status: 0, stdout: "17\n", stderr: "" };
             const copying = kind === "macos-vm" ? command.executable === "/allocated/scp" : command.args.includes("pull");
             if (copying) {
                 const stagedPath = command.args[command.args.length - 1];

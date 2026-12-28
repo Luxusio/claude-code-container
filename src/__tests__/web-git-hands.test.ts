@@ -3,6 +3,7 @@ import type { GraphRow, Outcome, Preview, Request, Status } from "../git/domain/
 import { labelsOf } from "../../web/git/labels.js";
 import { Undo, backOf } from "../../web/git/undo.js";
 import { Drag } from "../../web/git/drag.js";
+import { blocks } from "../../web/git/conflict.js";
 import { requestText } from "../../web/git/review.js";
 import { agreedTo, isAgreed } from "../../web/git/agreed.js";
 
@@ -34,6 +35,15 @@ describe("the comments of a review",() => {
         const text = requestText([{...place,words:"반올림하세요."},{...place,line:9,removed:true,code:"x".repeat(500),words:"왜 지웠나요?"}]);
         expect(text).toContain("1. 커밋 1234abcd \"합계\" — src/a b.ts 3행\n> return sum;\n반올림하세요.");
         expect(text).toContain("2. 커밋 1234abcd \"합계\" — src/a b.ts 9행 (지운 줄)\n> " + "x".repeat(200) + "\n왜 지웠나요?");
+    });
+});
+
+describe("the conflicts in a file",() => {
+    const marks = (ours: string, theirs: string) => `a\n<<<<<<< HEAD\n${ours}\n=======\n${theirs}\n>>>>>>> b\nz`;
+    it("have two sides, unless the line between them stands in the text as well",() => {
+        expect(blocks(marks("1","2"))).toEqual([{from:1,to:5,ours:["1"],theirs:["2"]}]);
+        expect(blocks(marks("License\n=======\nMIT","2"))).toMatchObject([{unclear:true}]);
+        expect(blocks(marks("1","License\n=======\nMIT") + "\n" + marks("1","2")).map(b => !!b.unclear)).toEqual([true,false]);
     });
 });
 

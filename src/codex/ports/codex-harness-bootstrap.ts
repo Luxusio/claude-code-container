@@ -15,7 +15,10 @@ class CodexBootstrapPorts:
     fetch_pinned_revision: object
     fetched_revision: object
     checkout_fetched_revision: object
+    installation_begun: object
+    begin_installation: object
     install_codex: object
+    finish_installation: object
     restore_interpreter: object
     installer_home: object
     report_installing: object

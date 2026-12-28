@@ -1,9 +1,9 @@
-import "../app/work-tokens.css";
+import "../ui/tokens/work-tokens.css";
 import "./panel.css";
 import type { DiffResult, Outcome, Preview, Request, Status } from "../../src/git/domain/model";
 import { RequestError, type App, type Panel, type PanelModule, type Scope } from "../app/contract";
 import { explain } from "../app/errors";
-import { button, h, iconButton, select, setButton, setOptions, tabs } from "../ui";
+import { button, h, iconButton, select, setButton, setOptions, tabs, setTip } from "../ui";
 import { BranchActions } from "./branch-actions";
 import { Branches } from "./branches";
 import { Changes } from "./changes";
@@ -13,7 +13,7 @@ import { Compare } from "./compare";
 import { Detail } from "./detail";
 import { Drag } from "./drag";
 import { PluginActions } from "./plugin-actions";
-import { Folder, type Step } from "./folder";
+import { Folder, maybeDone, type Step } from "./folder";
 import type { Git, Tab } from "./git";
 import { History } from "./history";
 import { createMenu } from "./menu";
@@ -31,6 +31,8 @@ import "./icons";
 /** Why a folder of the project cannot be read, as short as the list needs it. The message says more once it is chosen. */
 const problems: Record<string,string> = {"not-a-repository":"Git 저장소가 아님","folder-missing":"폴더 없음"};
 
+/** The repository further up that has this folder. */
+const insideOf = ({details}: RequestError) => (details as {inside?: string} | undefined)?.inside;
 /** How a change went, with what the user has to know besides. Nothing if the panel shows it anyway. */
 function resultOf({altered,indexKept,state,note = ""}: Outcome, said?: Said): Said & {kind: "info" | "state"} | undefined {
     if (altered) return {kind:"state",text:"커밋했지만 확인한 내용과 다릅니다. 훅이 바꾼 파일: " + altered.map(f => f.path).slice(0,20).join(", ")
@@ -116,10 +118,17 @@ class GitPanel implements Panel, Git {
             same:() => this.look(false),
             readable:() => this.message.done("state"),
             failed:error => {
-                if (error instanceof RequestError && error.code === "not-a-repository") this.message.say("이 폴더는 아직 변경을 기록하지 않습니다. 시작하면 무엇이 바뀌었는지 여기서 보고, 저장하고, 되돌릴 수 있습니다.",
-                    {kind:"state",next:{label:"변경 기록 시작",run:() => this.begin()}});
+                if (error instanceof RequestError && error.code === "not-a-repository" && insideOf(error)) this.message.say(`이 폴더의 변경은 위에 있는 저장소가 이미 기록합니다: ${insideOf(error)} 그 폴더를 프로젝트로 열면 여기서 볼 수 있습니다.`,
+                    {kind:"state",about:"state",next:{label:"이 폴더만 따로 기록",run:() => this.apart()}});
+                else if (error instanceof RequestError && error.code === "not-a-repository") this.message.say("이 폴더는 아직 변경을 기록하지 않습니다. 시작하면 무엇이 바뀌었는지 여기서 보고, 저장하고, 되돌릴 수 있습니다.",
+                    {kind:"state",about:"state",next:this.start});
                 else this.message.fail(error,{about:"state",again:() => this.folder.poll()});
                 this.history.stall();
+            },
+            gone:next => {
+                this.openFolder(next);
+                const name = this.folder.repositories.find(r => r.checkout === next)?.name;
+                this.message.say(`보던 폴더가 더 이상 연결되어 있지 않아 ‘${name}’ 저장소를 보여 줍니다.`);
             },
             attempt:(about,work,options) => this.attempt(about,work,options),
             none:why => {
@@ -133,7 +142,7 @@ class GitPanel implements Panel, Git {
         this.branch.classList.add("git-branch");
         this.branch.setAttribute("aria-haspopup","menu");
         this.tabs.root.classList.add("git-tabs");
-        this.pointButton.title = "이 대화의 현재 Git 상태를 기록합니다";
+        setTip(this.pointButton,"이 대화의 현재 Git 상태를 기록합니다");
         const work = h("section",{class:"git-work",ariaLabel:"변경"},this.changes.head,this.changes.body,this.commit.root);
         for (const part of [this.changes.head,this.changes.body,this.commit.root]) part.addEventListener("focusin",() => this.detail.leave());
         this.main.dataset.tab = this.home;
@@ -191,11 +200,27 @@ class GitPanel implements Panel, Git {
     }
     menu: Git["menu"] = (at,items) => this.rowMenu.open(at,items);
     failed(error: unknown) { this.message.fail(error); }
-    /** Git keeps the changes of this folder from now on. */
-    private async begin() {
+    private readonly start = {label:"변경 기록 시작",run:() => this.begin()};
+    /** A repository inside of another one hides the outer one from every command in this folder, also from those of the agents. */
+    private async apart() {
+        const here = this.choices.now("folder");
+        if (await this.app.confirm({title:"이 폴더만 따로 기록할까요?",text:"새 저장소를 만들면 이 폴더에서 실행하는 Git 명령은 위 저장소의 기록과 브랜치를 보지 못합니다. AI가 실행하는 명령도 같습니다.",action:"따로 기록"}) && here()) await this.begin(true);
+    }
+    /** Git keeps the changes of this folder from now on. `inside`: although a repository further up does already. */
+    private async begin(inside = false) {
         const {app,folder} = this, {checkout} = folder, {project} = folder.scope;
-        try { await app.request("gitInit",{project,checkout}); this.message.clear(); await folder.loadRepositories(); }
-        catch (error) { this.failed(error); }
+        const shown = () => folder.scope.project === project && folder.checkout === checkout;
+        try {
+            await app.change({about:"Git 시작",of:{project},shown,done:() => "이제 Git이 변경을 기록합니다.",run:send => send("gitInit",{project,checkout,...(inside ? {inside} : {})})});
+            if (!shown()) return;
+            this.message.clear();
+            await folder.loadRepositories();
+        } catch (error) {
+            if (!shown()) return;
+            // Nobody knows whether Git has begun. The next look says it, and offers it again if not.
+            if (maybeDone(error)) { this.message.done("state"); this.message.fail(error); }
+            else this.message.fail(error,{next:inside ? {label:"다시 시도",run:() => this.begin(true)} : this.start});
+        }
     }
     attempt: Git["attempt"] = async (about,work,{again,choice = this.choices.now("folder"),repeat} = {}) => {
         const {signal} = this.folder, turn = (this.turns.get(about) ?? 0) + 1;
@@ -260,7 +285,7 @@ class GitPanel implements Panel, Git {
             },
             agreed:preview => { if (folder.status) agreedTo(folder.status.common,preview); },
             allow:(request,wanted) => this.operation.trust(wanted,request),
-            author:(name,email) => app.request("gitAuthor",{project,checkout,name,email}),
+            author:(name,email) => app.change({about:"커밋에 쓸 이름",of:{project},done:() => "저장했습니다.",run:send => send("gitAuthor",{project,checkout,name,email})}),
             after:() => folder.poll(),
             failed:error => this.failed(error),
             async diff({id}) {
@@ -274,9 +299,15 @@ class GitPanel implements Panel, Git {
         }};
         if (options.quick) {
             const here = this.choices.now("folder"), known = (preview: Preview) => !!folder.status && isAgreed(folder.status.common,preview);
-            const open = await folder.hold(() => runDirectly(host,all,known));
-            // Another folder is shown by now, so nobody waits for the question any more.
-            if (!open || !here()) return;
+            const open = await folder.hold(async () => {
+                const asked = await runDirectly(host,all,known);
+                // Another folder is shown by now, so nobody waits for the question any more.
+                if (asked && here()) return asked;
+                // Until this is done as well, the way back would start from something half done.
+                await options.ended?.();
+                return undefined;
+            });
+            if (!open) return;
             all.shown = open.shown;
         }
         this.sheet = openSheet(host,all);
@@ -367,24 +398,24 @@ class GitPanel implements Panel, Git {
                 r.changes ? `변경 ${r.changes}${r.truncated ? "+" : ""}` : "",r.operation && operations[r.operation] + " 중",r.sessions ? `세션 ${r.sessions}` : "");
             return {value:r.checkout,label:r.name + " — " + state};
         }),folder.checkout);
-        this.folders.title = this.plainFolders.title = current?.path ?? "";
+        for (const list of [this.folders,this.plainFolders]) setTip(list,current?.path);
         setOptions(this.plainFolders,folder.repositories.map(r => ({value:r.checkout,label:r.name + (r.changes ? ` — 변경 ${r.changes}${r.truncated ? "+" : ""}` : "")})),folder.checkout);
         this.plainFolders.hidden = folder.repositories.length < 2;
         const name = status ? status.detached ? "분리된 HEAD " + short(status.head) : status.branch : "";
         setButton(this.branch,{label:name,blocked:folder.blocked || (folder.busy ? "다른 변경을 처리하는 중입니다." : "")});
-        this.branch.title = name;
+        setTip(this.branch,name);
         const {upstream,ahead,behind} = status ?? {};
         this.distance.textContent = !upstream ? "" : ahead === undefined ? upstream + " (원격에 없음)" : `↑${ahead} ↓${behind}`;
-        this.distance.title = upstream ?? "";
+        setTip(this.distance,upstream);
         this.remotes.draw();
         this.pointButton.hidden = !folder.scope.session;
         const stopped = folder.blocked || (folder.busy ? "다른 변경을 처리하는 중입니다." : ""), {label} = this.undo;
-        this.undoButton.title = label ?? "";
+        setTip(this.undoButton,label);
         const {plain} = this.undo;
         this.plainUndo.hidden = !plain;
         if (plain) setButton(this.plainUndo,{label:plain,blocked:stopped});
         this.plainBranch.textContent = name;
-        this.plainBranch.title = name && "저장하면 이 브랜치에 기록됩니다: " + name;
+        setTip(this.plainBranch,name && "저장하면 이 브랜치에 기록됩니다: " + name);
         setButton(this.undoButton,{blocked:stopped || (label ? "" : "되돌릴 작업이 없습니다. 이 화면에서 한 커밋, 브랜치 전환·생성·삭제, stash를 되돌릴 수 있습니다.")});
         setButton(this.branchButton,{blocked:stopped || (status?.head ? "" : "커밋이 아직 없습니다.")});
         setButton(this.stashButton,{blocked:stopped || (folder.changes ? "" : "넣을 변경이 없습니다.")});

@@ -1,5 +1,6 @@
+import type { Answers } from "./answers";
 import type { App } from "./contract";
-import { button, h, icon, iconButton, input, loading, setButton } from "../ui";
+import { button, h, icon, iconButton, input, loading, setButton, bare } from "../ui";
 import { newId } from "../ui/element";
 import { folderName, setText } from "./dom";
 import { failure } from "./failure";
@@ -11,7 +12,7 @@ import "./folders.css";
 interface Listing { path: string; parent?: string; entries: {name: string; repository: boolean; project?: string}[]; cut?: true }
 
 /** Folders in which the user worked with an AI tool, also without CCC. */
-interface Used { path: string; project?: string; origin?: string; loose?: true }
+type Used = Omit<Answers["conversationFolders"]["folders"][number],"talks">;
 /** The list does not wait longer for them. */
 const patience = 3000, most = 6;
 
@@ -69,9 +70,9 @@ export function createFolders(app: App, changed: () => void) {
     function draw({path:at,entries,cut}: Listing) {
         // The home folder is full of what programs put there. What the user works in stands above that.
         const known = at === home ? used : [];
-        const open = (name: string) => ({type:"button" as const,title:below(at,name),onclick:(event: MouseEvent) => void go(below(at,name),true,event.currentTarget as HTMLElement)});
-        list.replaceChildren(...(known.length ? [h("li",{class:"part"},"전에 쓴 폴더"),...known.map(({path,project}) => h("li",{},h("button",{type:"button",title:path,onclick:(event: MouseEvent) => void go(path,true,event.currentTarget as HTMLElement)},
-            icon("folder"),h("span",{class:"clip"},folderName(path)),h("small",{class:"ui-quiet clip"},project ? "연결됨" : path)))),h("li",{class:"part"},"홈 폴더")] : []),...entries.map(entry => h("li",{},h("button",open(entry.name),
+        const open = (name: string) => ({tip:below(at,name),onclick:(event: MouseEvent) => void go(below(at,name),true,event.currentTarget as HTMLElement)});
+        list.replaceChildren(...(known.length ? [h("li",{class:"part"},"전에 쓴 폴더"),...known.map(({path,project}) => h("li",{},bare({tip:path,onclick:(event: MouseEvent) => void go(path,true,event.currentTarget as HTMLElement)},
+            icon("folder"),h("span",{class:"clip"},folderName(path)),h("small",{class:"ui-quiet clip"},project ? "연결됨" : path)))),h("li",{class:"part"},"홈 폴더")] : []),...entries.map(entry => h("li",{},bare(open(entry.name),
             icon("folder"),h("span",{class:"clip"},entry.name),
             (entry.project || entry.repository) && h("small",{class:"ui-quiet"},entry.project ? "연결됨" : "Git")))));
         if (!entries.length) list.append(h("li",{},h("p",{},"안에 다른 폴더가 없습니다.")));
@@ -111,7 +112,7 @@ export function createFolders(app: App, changed: () => void) {
         if (chosen && to !== undefined) choose(to);
         try {
             const [next,before] = await Promise.all([app.request<Listing>("folderBrowse",to === undefined ? {} : {path:to}),to === undefined
-                ? Promise.race([app.request<{folders: Used[]}>("conversationFolders").catch(() => undefined),new Promise<undefined>(done => setTimeout(done,patience))]) : undefined]);
+                ? Promise.race([app.request("conversationFolders").catch(() => undefined),new Promise<undefined>(done => setTimeout(done,patience))]) : undefined]);
             if (to === undefined) [home,used] = [next.path,mainOnes(before?.folders ?? []).slice(0,most)];
             if (mine !== turn) return;
             const from = shown && next.path === shown.parent ? folderName(shown.path) : undefined;

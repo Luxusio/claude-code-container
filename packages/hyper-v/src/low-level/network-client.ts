@@ -36,6 +36,7 @@ import {
     type HyperVNatSelector,
     type HyperVNetIPAddress,
     type HyperVNetIPAddressSelector,
+    type HyperVHostNat,
     type HyperVNetNat,
     type HyperVNetNeighbor,
     type HyperVRemoveNetIPAddressRequest,
@@ -256,6 +257,16 @@ function decodeNetIPAddress(value: unknown): HyperVNetIPAddress | null {
         addressState: item.addressState,
         interfaceAlias: item.interfaceAlias,
     };
+}
+
+function decodeHostNat(value: unknown): HyperVHostNat | null {
+    const item = record(value);
+    if (!item || !hasExactKeys(item, ["instanceId", "name", "internalAddressPrefix"])) return null;
+    const rawInstanceId = item.instanceId;
+    const prefix = item.internalAddressPrefix;
+    const instanceId = typeof rawInstanceId === "string" ? parsed(() => parseHyperVNatInstanceId(rawInstanceId)) : null;
+    if (!instanceId || !boundedString(item.name) || !(prefix === null || boundedString(prefix))) return null;
+    return { instanceId, name: item.name, internalAddressPrefix: prefix || null };
 }
 
 function decodeNetNat(value: unknown): HyperVNetNat | null {
@@ -666,7 +677,7 @@ export function createHyperVWindowsNetworkClient(executor: HyperVWindowsExecutor
                 operation,
                 selector: normalizeNatSelector(operation, selector),
             }, options);
-            return decodeItems(operation, envelope, 256, decodeNetNat);
+            return decodeItems(operation, envelope, 256, decodeHostNat);
         },
         async createNetNat(request: HyperVCreateNetNatRequest, options?: HyperVWindowsCallOptions) {
             const operation = "New-NetNat";
