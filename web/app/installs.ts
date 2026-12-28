@@ -3,12 +3,20 @@ import type { Next } from "./errors";
 const windows = () => navigator.userAgent.includes("Windows");
 const script = (url: string, shell = "bash") => ({windows:`powershell -ExecutionPolicy ByPass -c "irm ${url}.ps1 | iex"`,other:`curl -fsSL ${url}.sh | ${shell}`});
 /** What each maker says how its command is installed. */
-export const installs: Record<string,{name: string; command: string; run: {windows: string; other: string}}> = {
+export interface Install { name: string; command: string; run: {windows: string; other: string}; /** What the user has to know before. */ note?: string;
+    /** CCC goes on with its conversations, but begins none. */ onlyPast?: true }
+const npm = (name: string) => "npm install -g " + name;
+export const installs: Record<string,Install> = {
     claude:{name:"Claude Code",command:"claude",run:script("https://claude.ai/install")},
     codex:{name:"Codex",command:"codex",run:script("https://chatgpt.com/codex/install","sh")},
     antigravity:{name:"Antigravity",command:"agy",run:script("https://antigravity.google/cli/install")},
+    gemini:{name:"Gemini CLI",command:"gemini",run:{windows:npm("@google/gemini-cli"),other:npm("@google/gemini-cli")},
+        note:"개인 Google 계정은 2026년 6월부터 Gemini CLI 대신 Antigravity를 씁니다. Gemini CLI는 회사의 Code Assist 계정이나 API 키가 있을 때 고르세요.",onlyPast:true},
+    opencode:{name:"OpenCode",command:"opencode",run:{windows:npm("@opencode/cli"),other:"curl -fsSL https://opencode.ai/v2/install | bash"},onlyPast:true},
 };
 export const commandOf = (tool: string) => installs[tool].run[windows() ? "windows" : "other"];
+/** Such a command needs Node.js, which brings npm. */
+export const needsNpm = (command: string) => command.startsWith("npm ");
 /** Finds a tool by its name in CCC or by its command. */
 const toolOf = (value: unknown) => Object.entries(installs).find(([id,{command}]) => id === value || command === value)?.[0];
 /** Why it cannot start here, and what helps. `value`: the tool, if somebody said which. */

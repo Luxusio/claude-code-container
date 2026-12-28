@@ -140,7 +140,7 @@ const newSession = (project?: string, like?: Session, back?: Element | null, che
 setPage({app,store,connection,terminal:{request:connection.request,image:connection.image,client,ended:() => { /* `session.ended` updates the list */ }},newSession,open:id => openTool(id),failed});
 
 const sidebar = createSidebar(app,store,{newProject,newSession});
-const setTitle = attend(app,store,sidebar.account);
+const setTitle = attend(app,store,sidebar.notices);
 const title = h("strong",{class:"clip"}), place = h("small",{class:"clip"});
 const tools: PanelEntry[] = [...panels.filter(p => p.entry === "session"),...workspacePanels];
 let toolbar: Toolbar | undefined, usage: Usage | undefined, homes: Switch | undefined, coming = false;
