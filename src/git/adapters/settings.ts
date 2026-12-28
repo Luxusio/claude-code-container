@@ -1,15 +1,16 @@
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { z } from "zod";
 import { probeDeviceRuntimeProcessLiveness } from "@ccc/device-lab/device-lab-process-identity.js";
 import { nativeFolders } from "../../project/adapters/folders.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import { featureDirectory, jsonStore } from "../../server/adapters/json-store.js";
 import { correctMarker, digest, fileState, line, readLink, text, within } from "./files.js";
-import { isHook } from "./hooks.js";
+import { apart, isHook } from "./hooks.js";
 import { read, text as answer } from "./run.js";
+import { bringBack } from "./stopped.js";
 
 /**
  * Anything that can write in a repository, for example a session in a container, can name programs in its settings, and
@@ -189,6 +190,25 @@ export async function allowedFilters(cwd: string, common: string): Promise<Setti
     return settings ? without(settings.own,notAllowed(common,commandsIn(settings))).filter(([key]) => /^(filter|lfs)\..*\./s.test(key)) : [];
 }
 
+/**
+ * Git gives its own variables to the programs that it starts, and here they lead to private folders. A program that also works in another
+ * repository, or writes a setting, would do that in the wrong place. Git LFS reads settings that name programs, so it keeps them: that
+ * way it only sees the ones that are allowed. A program without a shell is not here (frozen.ts).
+ */
+function alone(key: string, value: string) {
+    if (!value || /^filter\.lfs\.|^lfs\./.test(key) || /^\s*git[ -]lfs\b/.test(value)) return value;
+    if (/^(filter\..*\.(clean|smudge|process)|merge\..*\.driver)$/s.test(key)) return apart(value);
+    if (!/^credential\.(.*\.)?helper$/s.test(key)) return value;
+    return "!" + apart(value.startsWith("!") ? value.slice(1) : isAbsolute(value) || value.startsWith("~/") ? value : "git credential-" + value);
+}
+/** The programs that the user has set up for all repositories, for the same reason. */
+export function ownPrograms({user}: Settings, change: (setting: Setting) => Setting = setting => setting): Setting[] {
+    const all = [...user].map((entry): Setting => { const end = entry.indexOf("\n"); return [entry.slice(0,end),entry.slice(end + 1)]; });
+    const helpers = all.filter(([key]) => /^credential\.(.*\.)?helper$/s.test(key));
+    return [...(helpers.length ? [["credential.helper",""] as const,...helpers] : []),
+        ...all.filter(([key]) => /^(filter\..*\.(clean|smudge|process)|merge\..*\.driver|gpg\.(.*\.)?program)$/s.test(key)).map(change)];
+}
+
 /** Settings that name a list of patterns. Git gets a copy of the list. */
 const lists = ["core.excludesfile","core.attributesfile"];
 const escaped = (value: string) => '"' + value.replace(/[\\"]/g,"\\$&").replace(/\n/g,"\\n") + '"';
@@ -199,7 +219,7 @@ export function writeSettings(settings: Setting[], place: string, base: string):
     for (const [key,value] of settings) {
         const [,section,sub,name] = partsOf(key);
         if (!section) continue;
-        let used = value;
+        let used = programs.test(key) ? alone(key,value) : value;
         if (lists.includes(key)) {
             let patterns = "";
             // Git also goes on without a list that is not there.
@@ -244,15 +264,18 @@ export function noteAdded(place: string, args: readonly string[], common: string
     if (args[0] === "worktree" && args[1] === "add") writeFileSync(join(place,"adds"),JSON.stringify({path:args.at(-2),common}));
 }
 const isRunning = (pid: number) => probeDeviceRuntimeProcessLiveness(pid) !== "exited";
-/** Removes the settings that a killed process left behind: they can hold a login. */
+/** Removes the settings that a killed process left behind: they can hold a login. Answers false as long as its Git still works. */
 export function clearPlaces(folder: string) {
+    let isDone = true;
     for (const name of readdirSync(folder)) {
         const pid = Number(/^ccc-git-(?:view|copy|change|merge)-(\d+)-/.exec(name)?.[1]);
         if (!pid || isRunning(pid)) continue;
         // Git goes on without the server that started it.
         let git = 0;
         try { git = Number(text(join(folder,name,"pid"))); } catch { /* Git had not begun, or this is of another kind. */ }
-        if (git && isRunning(git)) continue;
+        if (git && isRunning(git)) { isDone = false; continue; }
+        // What Git has done since then is only in here.
+        try { bringBack(join(folder,name)); } catch { isDone = false; continue; }
         try {
             const {path,common} = z.object({path:z.string(),common:z.string()}).parse(JSON.parse(text(join(folder,name,"adds"))));
             // Only if it still names this place.
@@ -260,14 +283,15 @@ export function clearPlaces(folder: string) {
         } catch { /* It added no working copy, or that is gone. */ }
         try { rmSync(join(folder,name),{recursive:true,force:true}); } catch { /* It belongs to somebody else. */ }
     }
+    return isDone;
 }
 const cleared = new Set<string>();
+const clearOnce = (folder: string) => { if (!cleared.has(folder) && clearPlaces(folder)) cleared.add(folder); };
 /** A folder for copies of settings: a view stays while this process runs, a copy or the objects of a merge only for one piece of work, and a change for one
  *  run of Git. That one also holds programs, which some systems do not start from their folder for temporary files. */
 export function temporaryPlace(kind: "view" | "copy" | "change" | "merge") {
     const folder = kind === "change" ? featureDirectory("git-changes") : tmpdir();
-    if (!cleared.has(folder)) clearPlaces(folder);
-    cleared.add(folder);
+    clearOnce(folder);
     return mkdtempSync(join(folder,`ccc-git-${kind}-${process.pid}-`));
 }
 
@@ -284,6 +308,8 @@ let root: string | undefined;
  */
 export function viewOf({directory,common}: {directory: string; common: string}, cwd: string, own: Setting[], refused: Setting[]): NodeJS.ProcessEnv {
     const kept = visible(own,refused);
+    // Git of an earlier server may have gone on with a rebase. That has to be in its place before anybody looks.
+    clearOnce(featureDirectory("git-changes"));
     if (!root) {
         const made = root = temporaryPlace("view");
         process.once("exit",() => rmSync(made,{recursive:true,force:true}));

@@ -1,16 +1,14 @@
-import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { Outcome, Preview, Worktree } from "../domain/model.js";
-import { clear, text as fileText } from "./files.js";
 import { commits, compare } from "./history.js";
-import { aftermath, asking, blocked, branchName, contained, follow, headOf, listed, merged, must, names, plan, refused, sessionIds, sessionWarning, settle, unfinished, withNote, type Context, type Of, type Plan } from "./plan.js";
+import { aftermath, asking, blocked, branchName, contained, follow, headOf, listed, merged, must, names, plan, refusal, refused, sessionIds, sessionWarning, settle, unfinished, withNote, type Context, type Of, type Plan } from "./plan.js";
 import { withoutSubmodules } from "./process.js";
 import { aliases } from "./reading.js";
 import { commitOf, digest, fileState, identify, isAncestor, operation, published, repeated, series, snapshot, staged as stagedFiles, upcoming, type Repository, type Snapshot } from "./repository.js";
 import { maybe, text, write } from "./run.js";
-import { notAllowed, type Setting } from "./settings.js";
+import { restIn, strangeText, unasked } from "./stopped.js";
 import { absent, applied, displaced, hidden, protect, written as files } from "./unsaved.js";
 
 const short = (ref: string) => ref.replace(/^refs\/(heads|remotes)\//,"");
@@ -197,17 +195,10 @@ export async function createTag({repo}: Context, request: Of<"tag-create">): Pro
 }
 const unnamed = ({unlisted,unlistedNew}: Snapshot) => unlisted > unlistedNew ? [`이름을 표시할 수 없는 변경 ${unlisted - unlistedNew}개는 목록에 없습니다.`] : [];
 const stateOf = ({operation:o}: Snapshot) => o ? [o.kind,o.other ?? "",o.step ?? "",o.current?.sha ?? "",o.waiting ?? "",o.unsure ?? ""].join(" ") : "none";
-/** Commands that Git runs from the list of a stopped rebase. A session can write that list. Each is allowed on its own, because the list gets shorter. */
-function listedCommands(repo: Repository): Setting[] {
-    const file = join(repo.gitDir,"rebase-merge/git-rebase-todo");
-    if (!existsSync(file)) return [];
-    let list;
-    try { list = fileText(file,16 * 1024 * 1024); } catch { throw new ServerError("not-readable","rebase의 남은 작업 목록을 읽을 수 없습니다: " + file); }
-    const commands = list.split("\n").flatMap(entry => /^\s*(?:x|exec)\s+(.*)$/s.exec(entry)?.[1] ?? []);
-    return notAllowed(repo.commonDir,[...new Set(commands)].map((command): Setting => ["\0exec",clear(command),createHash("sha256").update(command).digest("hex")]));
-}
 export async function proceed({repo,now}: Context, {kind}: Of<"continue" | "skip" | "abort">): Promise<Plan> {
-    const active = now.operation, asks = active?.kind === "rebase" && kind !== "abort" ? listedCommands(repo) : [];
+    const active = now.operation, rest = active && active.kind !== "merge" && kind !== "abort" ? restIn(repo.gitDir) : undefined;
+    if (rest?.strange) return refusal({},{branch:active?.branch},blocked("strategy",strangeText(rest.strange)));
+    const asks = rest ? unasked(repo.commonDir,rest) : [];
     if (asks.length) return asking(repo.commonDir,asks,asks.map(([,shown]) => "rebase가 실행할 명령: " + shown),"이 rebase의 남은 작업에 이 컴퓨터에서 실행할 명령이 있습니다. 내용을 확인하고 허용한 뒤 계속하세요.");
     // Rebase puts back every tracked file. The others only touch what belongs to them, and Git keeps further edits.
     const all = active?.kind === "rebase" || active?.kind === "am", single = active?.kind === "cherry-pick" || active?.kind === "revert";
@@ -243,7 +234,7 @@ export async function proceed({repo,now}: Context, {kind}: Of<"continue" | "skip
         if (retry && written.code === 0 && await series(repo)) written = await goOn("--continue");
         if (kind !== "abort") return settle(repo,written,kind === "continue" && single ? now.head : undefined);
         // A list that an older series left behind does not belong to this operation.
-        const rest = await operation(repo,""), gone = !rest || (rest.waiting && !single);
+        const still = await operation(repo,""), gone = !still || (still.waiting && !single);
         if (!gone) throw refused("abort-failed","중단하지 못했습니다. 다른 작업은 하지 않았습니다.",written);
         return {state:"done",head:await headOf(repo)};
     },!active ? blocked("no-operation","진행 중인 Git 작업이 없습니다.") : kind === "continue" && now.conflicts ? blocked("conflicts","모든 충돌을 먼저 해결하세요.")

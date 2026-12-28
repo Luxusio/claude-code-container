@@ -63,8 +63,9 @@ async function begin(source: Source, args: Writing, options: WriteOptions, hooks
     try {
         const look = closed(source,stray => new ServerError("not-permitted",strayText(stray),{path:stray.path}));
         if (state) state.begun = true;
-        return await change(cwd,args,{...options,closed:look,started:frozen?.started,env:{...(frozen?.env ?? {GIT_DIR:source.gitDir,GIT_COMMON_DIR:commonDir}),...options.env},
+        const written = await change(cwd,args,{...options,closed:look,started:frozen?.started,env:{...(frozen?.env ?? {GIT_DIR:source.gitDir,GIT_COMMON_DIR:commonDir}),...options.env},
             config:[...(frozen ? [] : ["core.hooksPath=" + devNull]),...(options.config ?? [])]});
+        return frozen ? {...written,output:frozen.said(written.output)} : written;
     } finally { frozen?.done(); }
 }
 /** A change with what the user has allowed, as it was when the repository was opened. */

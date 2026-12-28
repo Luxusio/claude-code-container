@@ -95,7 +95,7 @@ export async function push({repo,now}: Context, request: Of<"push">): Promise<Pl
             }
         }
         const note = request.upstream ? await follow(repo,now.branch,remote,ref) : undefined;
-        return {state:"done",head:here,branch:target,...(note ? {note} : written.code === 0 ? {} : {note:"answer-lost"})};
+        return {state:"done",head:here,branch:target,...(written.code === 0 ? note ? {note} : {} : {note:note ? "연결이 끊겼지만 원격에 반영된 것을 확인했습니다. " + note : "answer-lost"})};
     },{...reason,...(lost ? {confirm:{field:"rewrite",message:`원격 ${remote}/${target}의 이력을 다시 씁니다. 원격에만 있는 커밋 ${lost.total}개가 그 브랜치에서 사라집니다.`}} : {})});
 }
 /** After a lost answer: does the remote have the commit? Sends nothing. */

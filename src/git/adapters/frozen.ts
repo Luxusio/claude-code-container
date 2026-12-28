@@ -1,10 +1,12 @@
 import { chmodSync, existsSync, mkdirSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { Args } from "./process.js";
 import { plantHooks } from "./hook-tree.js";
-import { alsoInside, contentWith, noHooks, starter, type Hooks } from "./hooks.js";
-import { fillPlace, noteAdded, temporaryPlace, visible, writeSettings, type Setting, type Settings } from "./settings.js";
+import { alsoInside, apart, contentWith, noHooks, quoted, slashes, starter, type Hooks } from "./hooks.js";
+import { fillPlace, noteAdded, ownPrograms, temporaryPlace, visible, writeSettings, type Setting, type Settings } from "./settings.js";
+import { bringBack, goesOn, holdState, withCommands } from "./stopped.js";
 
 /** A repository as somebody has looked at it. What a change runs comes from here and is never read again. */
 export interface Seen { cwd: string; gitDir: string; commonDir: string; settings: Settings; hooks: Hooks;
@@ -14,7 +16,11 @@ export interface Seen { cwd: string; gitDir: string; commonDir: string; settings
     submodules?: string[] }
 export interface Frozen { place: string; env: NodeJS.ProcessEnv;
     /** Git works with the settings as they are at that moment. */
-    isReal: boolean; started(pid: number): void; done(): void }
+    isReal: boolean; started(pid: number): void;
+    /** What Git said, with the names that the user knows. */
+    said(words: string): string;
+    /** Everything that Git has written is in its place after this. */
+    done(): void }
 
 const contents = new WeakMap<Hooks,Map<string,Buffer>>();
 /** The allowed content of every hook and of its neighbours, from before the first change. A hook may replace itself or another one after that. */
@@ -61,7 +67,7 @@ export function freeze({cwd,gitDir,commonDir,settings,hooks,refused,submodules =
     const place = temporaryPlace("change"), made: string[] = [];
     // Git would make these in the private folder, and they would be gone with it.
     const need = (name: string) => { const path = join(commonDir,name); if (!existsSync(path)) { mkdirSync(path); made.push(path); } };
-    const done = () => {
+    const clear = () => {
         rmSync(place,{recursive:true,force:true,maxRetries:3});
         for (const path of made) try { rmdirSync(path); } catch { /* It is in use now. */ }
     };
@@ -73,23 +79,42 @@ export function freeze({cwd,gitDir,commonDir,settings,hooks,refused,submodules =
         if (chosen(settings,"rerere.enabled")) need("rr-cache");
         const folder = join(place,"hooks");
         mkdirSync(folder,{mode:0o700});
+        // Git starts a program that signs by its path, without a shell.
+        let signers = 0;
+        const signer = ([key,value]: Setting): Setting => {
+            if (!/^gpg\.(.*\.)?program$/s.test(key)) return [key,value];
+            const at = join(place,"sign-" + signers++);
+            writeFileSync(at,`#!/bin/sh\n${apart("exec " + quoted(slashes(value.replace(/^~(?=\/)/,homedir()))) + ' "$@"')}\n`,{mode:0o700});
+            chmodSync(at,0o700);
+            return [key,slashes(at)];
+        };
         // Work in the background would go on when this folder is gone.
-        const kept: Setting[] = [...visible(own,refused).filter(([key]) => !/^submodule\..*\.ignore$/s.test(key)),
+        const kept: Setting[] = [...ownPrograms(settings,signer),...visible(own,refused).map(signer).filter(([key]) => !/^submodule\..*\.ignore$/s.test(key)),
             ["core.hookspath",folder],["gc.auto","0"],["maintenance.auto","false"],...untouched(settings,submodules)];
         const linked = fillPlace(place,commonDir,writeSettings(kept,place,cwd),["modules","rr-cache","remotes","branches","svn","annex"]);
         // Without the right to make links there are copies of these files, and what Git writes there would be lost. The same goes for the
-        // branch of the main folder when it gets another name in a working copy.
-        const isMoved = args[0] === "branch" && gitDir !== commonDir, real = (!linked && rewrites(args,commonDir,settings)) || isMoved;
+        // branch of the main folder when it gets another name: Git puts a file of its own in the place of the link.
+        const real = (!linked && rewrites(args,commonDir,settings)) || args[0] === "branch";
+        const state = goesOn(args) ? holdState(place,{cwd,gitDir,commonDir}) : undefined;
         const {base} = used, planted = used.folder !== undefined && base !== undefined ? plantHooks({...used,folder:used.folder,base},path => scripts.get(path)!,place) : undefined;
         for (const hook of used.list) {
             const at = join(folder,hook.name);
-            writeFileSync(at,starter(planted?.get(hook) ?? hook.path,{place,common:commonDir,directory:gitDir,cwd}),{mode:0o700});
+            writeFileSync(at,starter(planted?.programs.get(hook) ?? hook.path,{place,common:commonDir,directory:gitDir,cwd,...(state ? {state} : {})}),{mode:0o700});
             // The mask of this process may have taken the right to run it.
-            for (const path of [at,...(planted ? [planted.get(hook)!] : [])]) chmodSync(path,0o700);
+            for (const path of [at,...(planted ? [planted.programs.get(hook)!] : [])]) chmodSync(path,0o700);
         }
         noteAdded(place,args,commonDir);
-        return {place,env:{GIT_DIR:gitDir,GIT_COMMON_DIR:real ? commonDir : place,GIT_WORK_TREE:cwd,...alsoInside(folder)},isReal:real,
+        return {place,env:{GIT_DIR:state ?? gitDir,GIT_COMMON_DIR:real ? commonDir : place,GIT_WORK_TREE:cwd,...alsoInside(folder)},isReal:real,
             // A later server leaves this folder alone while Git still runs.
-            started:pid => { try { writeFileSync(join(place,"pid"),String(pid)); } catch { /* The disk is full. Git runs in any case. */ } },done};
-    } catch (error) { done(); throw error; }
+            started:pid => { try { writeFileSync(join(place,"pid"),String(pid)); } catch { /* The disk is full. Git runs in any case. */ } },
+            said:words => state ? withCommands(place,words) : words,
+            done() {
+                try { bringBack(place); }
+                // The folder stays, so that a later server can do it.
+                catch (error) { throw new ServerError("unconfirmed","Git은 끝났지만 결과를 .git 폴더에 옮기지 못했습니다. 디스크 공간과 폴더 권한을 확인한 뒤 CCC를 다시 시작하면 이어서 옮깁니다: " + gitDir,undefined,{cause:error}); }
+                try { planted?.keep(); }
+                catch (error) { throw new ServerError("unconfirmed","Git은 끝났지만 훅이 자기 폴더에서 바꾼 파일을 제자리에 옮기지 못했습니다. 훅 폴더의 권한과 디스크 공간을 확인하세요.",undefined,{cause:error}); }
+                finally { clear(); }
+            }};
+    } catch (error) { clear(); throw error; }
 }

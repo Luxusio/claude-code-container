@@ -138,6 +138,12 @@ it("reads the remote after a lost answer and never sends twice", async () => {
         const one = save("1"); line.mode = "cut";
         expect(await f.go(push)).toEqual({state:"done",head:one,branch:"main",note:"answer-lost"});
         expect([inBare("rev-parse","main"),line.writes]).toEqual([one,1]);
+        // What else the user has to know does not hide that the answer was lost.
+        const lock = join(box.root,".git/config.lock"), next = save("1b");
+        writeFileSync(lock,""); line.mode = "cut";
+        const {note} = await f.go({...push,upstream:true});
+        rmSync(lock);
+        expect([inBare("rev-parse","main"),note]).toEqual([next,expect.stringMatching(/^연결이 끊겼지만 .*연결하지 못했습니다/)]);
         // This time the remote cannot be asked either.
         const two = save("2"), {ids} = await f.preview(push), id = randomUUID();
         line.mode = "cut"; line.after = "closed";
@@ -146,7 +152,7 @@ it("reads the remote after a lost answer and never sends twice", async () => {
         expect(inBare("rev-parse","main")).toBe(two);
         line.mode = "open"; f = box.feature();
         expect(await f.run(push,ids,id)).toEqual({state:"done",head:two,branch:"main"});
-        expect([inBare("rev-parse","main"),line.writes]).toEqual([two,2]);
+        expect([inBare("rev-parse","main"),line.writes]).toEqual([two,3]);
         expect(await code(f.go(push))).toBe("up-to-date");
     } finally { line.stop(); }
 });

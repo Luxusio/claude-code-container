@@ -1,11 +1,12 @@
 import { chmodSync, existsSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { ServerError } from "../../server/adapters/errors.js";
 import { freeze, type Seen } from "./frozen.js";
 import { commandsOf, hooksOf, quoted, slashes } from "./hooks.js";
 import { askedLinks, closed, straysIn } from "./links.js";
 import { asking, type Plan } from "./plan.js";
+import { neverStarted } from "./process.js";
 import { shownHooks } from "./repository.js";
 import { read, strayText } from "./run.js";
 import { commandsIn, notAllowed, settingsOf } from "./settings.js";
@@ -54,17 +55,33 @@ export function objection(seen: Seen, unattended: boolean): Plan | undefined {
         "이 컴퓨터의 폴더로 보내는 원격입니다. 그 폴더의 저장소가 push를 받을 때 이 컴퓨터에서 실행하는 훅이나 명령이 있습니다. "
             + (unattended ? "보낸 것은 없습니다. Git 패널에서 이 원격으로 Push를 누르면 내용을 확인하고 허용할 수 있습니다." : "내용을 확인하고 허용하면 다음부터 묻지 않습니다."));
 }
+/** What Git itself does for `receive.denyCurrentBranch=updateInstead`, with the settings in `place`. Git starts it only for that. */
+function updating(place: string, common: string) {
+    const [at,real,top] = [place,common,dirname(common)].map(path => quoted(slashes(path)));
+    return ["#!/bin/sh",`case $GIT_DIR in ${at}) GIT_DIR=${real};; ${at}/*) GIT_DIR=${real}/\${GIT_DIR#${at}/};; esac`,
+        `case $GIT_WORK_TREE in ${at}) GIT_WORK_TREE=${top};; esac`,`GIT_COMMON_DIR=${at}`,"export GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR",
+        "cd \"$GIT_WORK_TREE\" || exit 1",`run() { git ${neverStarted.map(setting => "-c " + setting).join(" ")} "$@"; }`,"fail() { echo \"$1\" >&2; exit 1; }",
+        "run update-index -q --ignore-submodules --refresh || fail 'Up-to-date check failed'",
+        "run diff-files --quiet --ignore-submodules -- || fail 'Working directory has unstaged changes'",
+        "if run rev-parse --verify --quiet HEAD > /dev/null; then base=HEAD; else base=$(run hash-object -t tree --stdin < /dev/null); fi",
+        "run diff-index --quiet --cached --ignore-submodules \"$base\" -- || fail 'Working directory has staged changes'",
+        "run read-tree -u -m \"$1\" || fail 'Could not update working tree to new HEAD'",""].join("\n");
+}
 /** Receives with exactly what was looked at, and in no other folder. `option` belongs to `git push`. */
 export function receiving(seen: Seen) {
     const look = () => closed(seen,stray => new ServerError("not-permitted",strayText(stray),{path:stray.path}));
     // Without the right to make links on Windows, the private folder would only have copies of the files that a push writes.
     const {isReal:isDirect,done,place} = freeze(seen,["update-ref"],true), program = join(place,"receive-pack");
-    // To update the files of its working copy Git derives their folder from the place of the settings. Then only the hooks are private.
-    const isUpdated = seen.settings.own.some(([key,value]) => key === "receive.denycurrentbranch" && value.toLowerCase() === "updateinstead");
-    const isReal = isUpdated || isDirect;
-    const common = isReal ? "" : "GIT_COMMON_DIR=" + quoted(slashes(place)) + " ", options = isReal ? "-c " + quoted("core.hooksPath=" + slashes(join(place,"hooks"))) + " " : "";
+    const common = isDirect ? "" : "GIT_COMMON_DIR=" + quoted(slashes(place)) + " ", options = neverStarted.map(setting => "-c " + setting + " ").join("")
+        + (isDirect ? "-c " + quoted("core.hooksPath=" + slashes(join(place,"hooks"))) + " " : "");
+    // Git derives the folder whose files it updates from the place of the settings, and that is a private one. This hook does the same in the real one.
+    const update = join(place,"hooks","push-to-checkout");
     try {
         look();
+        if (!existsSync(update)) {
+            writeFileSync(update,updating(place,seen.commonDir),{mode:0o700});
+            chmodSync(update,0o700);
+        }
         writeFileSync(program,`#!/bin/sh\n${common}exec git ${options}receive-pack ${quoted(slashes(seen.gitDir))}\n`,{mode:0o700});
         chmodSync(program,0o700);
     } catch (error) { done(); throw error; }

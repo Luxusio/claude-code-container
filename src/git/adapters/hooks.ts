@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { closeSync, constants, fstatSync, openSync, readdirSync, readSync, realpathSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readdirSync, readSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { clear, within } from "./files.js";
@@ -87,16 +87,20 @@ function look(path: string, inside: (path: string) => boolean): HookFile | undef
         return seen;
     } finally { closeSync(found.file); }
 }
-/** Every file in this folder and below, from there. Undefined: more than can be looked at. */
-function filesIn(folder: string, below = ""): string[] | undefined {
+const isFolder = (path: string) => statSync(path,{throwIfNoEntry:false})?.isDirectory() === true;
+/** Every file in this folder and below, from there, also behind a link to a folder. Undefined: more than can be looked at. */
+function filesIn(folder: string, below = "", above = [realOf(folder)]): string[] | undefined {
     const found: string[] = [];
     let entries;
     try { entries = readdirSync(join(folder,below),{withFileTypes:true}); } catch { return found; }
     for (const entry of entries) {
         const way = below + entry.name;
         if (entry.name === ".git" || entry.name.endsWith(".sample")) continue;
-        if (entry.isDirectory()) {
-            const more = filesIn(folder,way + "/");
+        if (entry.isDirectory() || entry.isSymbolicLink() && isFolder(join(folder,way))) {
+            const real = realOf(join(folder,way));
+            // A link back up shows nothing new.
+            if (above.includes(real)) continue;
+            const more = filesIn(folder,way + "/",[...above,real]);
             if (!more) return undefined;
             found.push(...more);
         } else found.push(way);
@@ -140,18 +144,36 @@ export const quoted = (value: string) => "'" + value.replaceAll("'","'\\''") + "
 /** Git on Windows runs these lines with its own shell, which wants slashes. */
 export const slashes = (path: string) => windows ? path.replaceAll("\\","/") : path;
 /** The folders that a hook must not see, because they are gone after the change, and what stands in their place. */
-export interface Surroundings { place: string; common: string; directory: string; cwd: string }
+export interface Surroundings { place: string; common: string; directory: string; cwd: string;
+    /** Stands for `directory`, and Git keeps the branch and what it does there (stopped.ts). */
+    state?: string }
+/** What Git sets for the programs that it starts, and what leads to the private folders. Without them a program finds the repository by its folder. */
+const variables = ["GIT_DIR","GIT_WORK_TREE","GIT_COMMON_DIR"];
+/** A line for the shell that starts a program of the user, which may well work in another repository. */
+export const apart = (line: string) => "unset " + variables.join(" ") + "; " + line;
+/** What says where a repository is, besides the folders of its state. */
+export const pointers = ["HEAD","ORIG_HEAD","CHERRY_PICK_HEAD","REVERT_HEAD","REBASE_HEAD","MERGE_HEAD"];
 /** What Git starts instead of the hook: it runs `program` with the variables that Git itself would give. */
-export function starter(program: string, {place,common,directory,cwd}: Surroundings) {
-    const at = quoted(slashes(place)), to = quoted(slashes(common));
+export function starter(program: string, {place,common,directory,cwd,state}: Surroundings, shell?: string) {
+    const at = quoted(slashes(place)), to = quoted(slashes(common)), its = quoted(slashes(directory)), main = directory === common && basename(common) === ".git" ? quoted(slashes(dirname(common))) : undefined;
+    const line = [...(shell ? [shell] : []),quoted(slashes(program)),'"$@"'].join(" "), private_ = state && quoted(slashes(state));
     return ["#!/bin/sh","unset GIT_COMMON_DIR " + Object.keys(alsoInside("")).join(" "),
-        `case $GIT_DIR in ${at}/*) GIT_DIR=${to}/\${GIT_DIR#${at}/}; export GIT_DIR;;`,
+        ...(private_ ? [`case $GIT_DIR in ${private_}) GIT_DIR=${its};; esac`,`case $GIT_INDEX_FILE in ${private_}/index) GIT_INDEX_FILE=${its}/index;; esac`] : []),
+        // The path from the top of the working copy, as Git gives it there. In another repository it then names the one of that.
+        ...(main && dirname(common) === cwd ? [`case $GIT_INDEX_FILE in ${its}/index) GIT_INDEX_FILE=.git/index;; esac`] : []),
+        `case $GIT_DIR in ${at}) GIT_DIR=${to};; ${at}/*) GIT_DIR=${to}/\${GIT_DIR#${at}/}; export GIT_DIR;;`,
         // In the main folder Git names neither of the two, so that a hook can work in another repository.
         ...(directory === common ? [`${quoted(slashes(directory))}) unset GIT_DIR;;`] : []),"esac",
+        // The place of the settings, from which Git derives the working copy that a push updates.
+        ...(main ? [`case $GIT_WORK_TREE in ${at}) cd ${main} || exit 1; unset GIT_WORK_TREE;; esac`] : []),
         `case $GIT_WORK_TREE in .|${quoted(slashes(cwd))}) unset GIT_WORK_TREE;; esac`,
         // Before 2.48 Git writes the path of the settings into a new working copy.
         `if [ -f .git ]; then read -r word there < .git; case $there in ${at}/*) { printf 'gitdir: %s\\n' ${to}/"\${there#${at}/}" > .git; } 2>/dev/null;; esac; unset word there; fi`,
-        `exec ${quoted(slashes(program))} "$@"`,""].join("\n");
+        ...(private_ ? [
+            // The program sees the repository as it is by now, and Git goes on from where the program leaves it.
+            `for name in ${pointers.join(" ")}; do from=${private_}/$name; to=${its}/$name; next=$to.${basename(place)}`,
+            '    if [ ! -e "$from" ]; then rm -f "$to"; elif [ ! -L "$from" ]; then cp "$from" "$next" && mv -f "$next" "$to"; fi',
+            "done",line,"code=$?",`cp ${its}/HEAD ${private_}/HEAD.ccc && mv -f ${private_}/HEAD.ccc ${private_}/HEAD`,"exit $code"] : ["exec " + line]),""].join("\n");
 }
 /** For Git and for one that it starts inside of a submodule, whose own hooks nobody has looked at. */
 export const alsoInside = (folder: string) => ({GIT_CONFIG_COUNT:"1",GIT_CONFIG_KEY_0:"core.hooksPath",GIT_CONFIG_VALUE_0:folder});

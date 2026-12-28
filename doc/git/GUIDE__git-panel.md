@@ -269,7 +269,7 @@ connects follow the same rule, because Git on this computer would send the user'
   question shows the text of a hook in the repository and the path of any other one. Hooks in a folder that the user's own
   settings name, outside of the repository, need no question. The files next to a hook are asked about in the same way, and
   so are those one folder above for Husky (`.husky/_`). Other files of the project that a hook starts are not part of the
-  answer, and the question says so. More than 500 files in the folder of the hooks are too many to look at.
+  answer, and the question says so. Files behind a link to a folder count as well. More than 500 files are too many to look at.
 - What only one request needs is asked when it is previewed (`Preview.untrusted`, answered by `gitTrust` with that request): links
   that lead out of the Git directory, `exec` lines of a stopped rebase, and what a repository on this computer runs when it
   receives a push.
@@ -288,9 +288,16 @@ connects follow the same rule, because Git on this computer would send the user'
   directory: the allowed settings and the allowed content of the hooks are in there, everything else leads to the real
   directory. `core.worktree` is left out, so Git writes in the folder that the panel shows. Hooks and the
   files next to them run from a copy in which they find each other, with the project around them as links (`hook-tree.ts`), and
-  they get the variables that Git itself gives. Edits inside of submodules are not looked for, because Git would start itself
+  they get the variables that Git itself gives. What a hook writes next to itself is put into the real folder afterwards. Filters,
+  merge drivers, credential helpers and signature programs get no variables that lead to the private folders, so they can work in
+  another repository. Only Git LFS keeps them, because it reads settings that name programs. Edits inside of submodules are not looked for, because Git would start itself
   there with other settings. Automatic cleanup of Git does not start after a change of the panel. The next start of CCC removes the folders of
   a process that was killed, once its Git has ended too. Fetch and push do not enter submodules.
+- A stopped rebase, `am`, cherry-pick or revert goes on from a copy of its state that was looked at (`stopped.ts`), and what Git
+  has written is put into the real place afterwards, also by a later start of CCC. If its options name a way to merge that Git
+  does not bring itself, or options for patches that Git does not write there, the panel can only abort it and names the terminal.
+- A repository on this computer that receives a push follows the same rules, also if the push updates its files
+  (`receive.denyCurrentBranch=updateInstead`): a hook of CCC does there what Git would do, with the settings that were looked at.
 - Before every change CCC looks for links in the Git directory that lead out of it, and for pipes (`links.ts`). Git would write
   through them. A link is asked about once, for exactly this link and this place, and what is behind it follows the same rule.
   So a repository of `git-new-workdir` or `repo`, or `objects` on another disk, works after one answer. A pipe is refused. `hooks`
