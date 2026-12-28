@@ -32,7 +32,8 @@ export function workHead(ports: HeadPorts) {
         made.classList.add("auto-back");
         return made;
     };
-    const nameOf = (e: Element) => e.getAttribute("aria-label") ?? e.closest("button,label")?.textContent;
+    // The name of the only switch says whether it is on, so it changes with it.
+const nameOf = (e: Element) => e.getAttribute("role") === "switch" ? "switch" : e.getAttribute("aria-label") ?? e.closest("button,label")?.textContent;
     const naming = () => document.activeElement instanceof HTMLInputElement && names.contains(document.activeElement);
     /** Something to correct, beside the buttons that need it. */
     const tell = (message = "", next?: NoticeStep, kind: NoticeKind = "input") =>
