@@ -93,7 +93,9 @@ function standing<T>(target: string, fd: number, use: () => T): T {
     try { enter({target,fd}); return use(); }
     finally {
         entered.pop();
-        if (outer) enter(outer); else process.chdir(back);
+        if (outer) enter(outer);
+        // It may have been renamed or deleted meanwhile. That is no failure of the work, and nobody may stay in this folder.
+        else try { process.chdir(back); } catch { process.chdir("/"); }
     }
 }
 const stands = () => process.platform === "darwin" && isMainThread;
