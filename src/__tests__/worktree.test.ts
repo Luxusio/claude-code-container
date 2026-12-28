@@ -1115,7 +1115,8 @@ describe("createWorkspace", () => {
                 "#!/bin/sh",
                 `mv "${firstDestination}" "${movedFirstDestination}"`,
                 `mv "${foreignWorktree}" "${firstDestination}"`,
-                `git -C "${firstRepo}" worktree repair "${firstDestination}"`,
+                // Both, or Git still finds the moved one at its old place and gives it the replacement.
+                `git -C "${firstRepo}" worktree repair "${movedFirstDestination}" "${firstDestination}"`,
                 "exit 1",
                 "",
             ].join("\n"),
@@ -6724,7 +6725,7 @@ describe("isValidWorktree", () => {
                 const cli = spawnSync(process.execPath, [
                     "--import", import.meta.resolve("tsx"),
                     resolve("src/index.ts"),
-                    "codex", `@${branch}`, "resume",
+                    `@${branch}`, "codex", "resume",
                 ], {
                     cwd: tmpDir,
                     input: "y\n",

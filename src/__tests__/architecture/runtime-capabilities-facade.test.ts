@@ -24,6 +24,8 @@ function mockProbes() {
         if (args.at(-1) === "{{.OperatingSystem}}") return result(0, "Ubuntu");
         if (args.at(-1) === "{{json .SecurityOptions}}") return result(0, "[]");
         if (args.at(-1) === "{{.Host.Remote}}" || args.at(-1) === "{{.Host.Security.Rootless}}") return result(0, "false");
+        // On Windows the folders for programs are read from the registry, at most twice a minute.
+        if (command.endsWith("\\cmd.exe") && String(args.at(-1)).includes("reg.exe")) return result(0, "");
         throw Error(`Unexpected native command ${command}`);
     });
 }

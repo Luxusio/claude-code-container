@@ -835,6 +835,25 @@ describe("broker Appium application policies", () => {
         expect([probes, sleeps]).toEqual([2, 1]);
     });
 
+    it("starts a new server and session where the old server ended", async () => {
+        const { ports, device } = launchFixture();
+        device.appium = { ...serverMetadata, sessionId: "ended-session" };
+        const asked: unknown[] = [];
+        ports.serverEnded = appium => {
+            asked.push(appium);
+            return (appium as typeof serverMetadata).runtimeId === serverMetadata.runtimeId;
+        };
+        ports.terminateRuntime = async () => ({ attempted: false, ok: true, receipt: {} });
+        ports.verifyListener = appium => (appium as { runtimeId?: string }).runtimeId === serverMetadata.runtimeId ? { ok: false, error: "appium-listener-missing", receipt: {} }
+            : { ok: true, serverUrl: serverMetadata.serverUrl, port: 4723, receipt: {} };
+        ports.status = async () => ({ ok: true, ready: true, receipt: {} });
+        ports.createSession = async () => ({ ok: true, sessionId: "new-session", instrumentationInitializationFailed: false, receipt: {} });
+        const app = createBrokerAppiumApplication(ports);
+        expect(await app.ensureSession(owner, target)).toMatchObject({ kind: "session-created", created: true });
+        expect(asked.length).toBeGreaterThan(0);
+        expect(device.appium).toMatchObject({ sessionId: "new-session", runtimeId: "runtime-new", serverPid: 23456 });
+    });
+
     it("records the program that owns the port with the session, not its launcher", async () => {
         const { ports, device } = fixture();
         device.appium = serverMetadata;

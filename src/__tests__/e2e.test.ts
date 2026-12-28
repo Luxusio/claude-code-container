@@ -219,6 +219,8 @@ describe.skipIf(process.platform === 'win32' || !isDockerAvailable() || isInside
 
             expect(result.status).toBe(0)
             expect(result.stdout.trim().split(/\r?\n/).at(-1)).toBe('ccc-e2e@example.com')
+            // The next tests use the other home folder, and a container belongs to the one that made it.
+            expect(runCcc(['rm'], { cwd: testProjectDir, timeout: 30000, env: { HOME: gitHomeDir } }).status).toBe(0)
         })
 
         it('ccc stop stops the container', { timeout: 30000 }, () => {
