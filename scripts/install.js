@@ -554,7 +554,11 @@ function installerApplication() {
             ], { encoding: "utf-8", timeout: runtimeProbeTimeout, ...runtimeUser(runtime) });
             return result.status === 0 && result.stdout.trim() ? result.stdout.trim() : null;
         },
-        imageExists: runtime => spawnSync(runtime, ["inspect", "ccc"], { stdio: "ignore", timeout: runtimeProbeTimeout, ...runtimeUser(runtime) }).status === 0,
+        imageExists: runtime => {
+            // An engine that gives no answer in time may well have one, and a build would take its name.
+            const { status, error } = spawnSync(runtime, ["inspect", "ccc"], { stdio: "ignore", timeout: runtimeProbeTimeout, ...runtimeUser(runtime) });
+            return status === 0 || errorCode(error) === "ETIMEDOUT";
+        },
         buildContainer: (runtime, hash, includeGithubSecret) => {
             const args = ["build", "-t", "ccc", "--label", `content.hash=${hash}`];
             if (includeGithubSecret) args.push("--secret", "id=github_token,env=GITHUB_TOKEN");
