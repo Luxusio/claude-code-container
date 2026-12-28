@@ -15,7 +15,6 @@ const longestText = 200;
 const brief = (value: Scalar) => { const text = String(value); return text.length > longestText ? "sha256:" + hash(text) : text; };
 const schema = z.array(z.strictObject({id:z.string(),type:z.string(),at:z.number(),project:z.uuid().optional(),data:z.json().optional(),
     fields:z.record(z.string(),z.union([z.string(),z.number(),z.boolean(),z.null()])).optional(),partial:z.literal(true).optional()}));
-/** Version 1 kept nothing of a large event. */
 const store = (rule: string) => jsonStore<PastEvent[]>({file:"automation-events/" + z.uuid().parse(rule) + ".json",version:2,schema,initial:() => [],crowded:true,migrate:content => content});
 
 const single = (value: Json | undefined) => value === undefined || typeof value === "object" ? null : typeof value === "string" ? brief(value) : value;
@@ -40,6 +39,8 @@ function fieldsOf(data: Json, compared: string[]): Pick<PastEvent,"fields" | "pa
 }
 /** Whether an event had this value. Undefined: that was not kept. */
 export function had({data,fields,partial}: PastEvent, field: string, wanted: Scalar): boolean | undefined {
+    // Version 1 kept nothing of a large event.
+    if (data === undefined && !fields) return undefined;
     if (data === undefined && fields && !Object.hasOwn(fields,field)) return partial ? undefined : false;
     const found = data === undefined ? fields?.[field] : pick(data,field.split("."));
     return found !== undefined && found !== null && typeof found !== "object" && brief(found) === brief(wanted);

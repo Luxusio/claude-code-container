@@ -243,6 +243,16 @@ function isHyperVNetworkCleanupScript(script: string): boolean {
     return script.includes("$RemoveNat =") && script.includes("Remove-NetNat -InputObject");
 }
 
+const macosSshOptions = (ownerId: string, deviceId: string) => ["-F", "none", "-o", "IdentityAgent=none", "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no",
+    "-o", `UserKnownHostsFile=${join(backendRoot(ownerId, "macos"), deviceId, "known_hosts")}`, "-o", `HostKeyAlias=${deviceId}`, "--"];
+
+/** CCC asks Tart where a Mac is before it connects. */
+function writeFakeTartAddress(binDir: string, address: string) {
+    const tart = join(binDir, "tart");
+    writeFileSync(tart, `#!${process.execPath}\nif (process.argv[2] !== "ip") process.exit(1);\nconsole.log(${JSON.stringify(address)});\n`);
+    chmodSync(tart, 0o755);
+}
+
 describe("device-lab host broker lifecycle commands", () => {
     it.each([
         { label: "definition-only", create: {} },
@@ -5191,7 +5201,7 @@ describe("device-lab host broker lifecycle commands", () => {
                 args: command.args || [],
                 status: 2,
                 stdout: "",
-                stderr: "the specified VM \"ccc-missing\" does not exist\n",
+                stderr: `the specified VM "ccc-${ownerId}-missing" does not exist\n`,
             }),
         });
         const baseUrl = await listen(server);
@@ -5199,7 +5209,7 @@ describe("device-lab host broker lifecycle commands", () => {
         const headers = ownerRpcHeaders(ownerId);
         try {
             writeBrokerDevices(ownerId, "macos", [
-                { id: "mac-gone", provider: "tart", providerInstance: "ccc-missing", status: "stopped" },
+                { id: "mac-gone", provider: "tart", providerInstance: `ccc-${ownerId}-missing`, status: "stopped" },
             ]);
             const deleted = await fetch(endpoint, {
                 method: "POST",
@@ -5218,8 +5228,8 @@ describe("device-lab host broker lifecycle commands", () => {
                 stderr: expect.stringContaining("does not exist"),
             }));
             expect(body.result.execution.command).toEqual({
-                mode: "exec", provider: "tart", executable: "/fake/tart", args: ["delete", "ccc-missing"],
-                status: 2, stdout: "", stderr: 'the specified VM "ccc-missing" does not exist\n',
+                mode: "exec", provider: "tart", executable: "/fake/tart", args: ["delete", `ccc-${ownerId}-missing`],
+                status: 2, stdout: "", stderr: `the specified VM "ccc-${ownerId}-missing" does not exist\n`,
             });
             expect(readFileSync(join(backendRoot(ownerId, "macos"), "devices.json"), "utf8")).toContain("\"devices\": []");
         } finally {
@@ -6822,7 +6832,7 @@ describe("device-lab host broker lifecycle commands", () => {
                 expect(response.status).toBe(200);
                 const body = await response.json() as { ok: boolean; result: { deviceId: string; backend: string; provider: string; mcpResult: { isError?: boolean; content: Array<{ text: string }> } } };
                 expect(body).toMatchObject({ ok: true, result: { deviceId, backend: "windows-sandbox", provider: "device-lab-backend-child" } });
-                expect(body.result.mcpResult.isError).not.toBe(true);
+                expect(body.result.mcpResult.isError, JSON.stringify(body.result.mcpResult)).not.toBe(true);
                 return JSON.parse(body.result.mcpResult.content[0].text);
             };
             expect(await invoke("device_click", { x: 25, y: 40, button: "right" })).toMatchObject({ provider: "windows-helper", clicked: { x: 25, y: 40, button: "right" } });
@@ -6857,10 +6867,11 @@ describe("device-lab host broker lifecycle commands", () => {
         for (const directory of [project, binDir, stageParent]) mkdirSync(directory);
         writeFileSync(logPath, "");
         const ownerId = deviceLabOwnerId(project), deviceId = "macos-broker-desktop";
+        const sshOptions = macosSshOptions(ownerId, deviceId);
         const sshTarget = "fixture@192.0.2.44", remotePath = "/tmp/broker-report.txt";
         const remoteScriptPath = "/tmp/ccc-macos-broker-desktop-guest-helper.sh";
         writeBrokerDevices(ownerId, "macos", [{ id: deviceId, backend: "macos-vm", status: "running", provider: "tart", providerInstance: `ccc-${ownerId}-broker`, ssh: { host: "192.0.2.44", user: "fixture" }, helper: { remoteScriptPath } }]);
-        const sshArgv = ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no", "--", sshTarget, `'${remoteScriptPath}' click '22' '33' 'right'`];
+        const sshArgv = [...sshOptions, sshTarget, `'${remoteScriptPath}' click '22' '33' 'right'`];
         const ssh = join(binDir, "ssh"), scp = join(binDir, "scp");
         writeFileSync(ssh, `#!${process.execPath}
 const fs = require('node:fs'), args = process.argv.slice(2);
@@ -6870,17 +6881,18 @@ console.log(JSON.stringify({ok:true,clicked:{x:22,y:33,button:'right'}}));
 `);
         writeFileSync(scp, `#!${process.execPath}
 const fs = require('node:fs'), path = require('node:path'), args = process.argv.slice(2);
-if (args.length !== 7 || JSON.stringify(args.slice(0,5)) !== '["-o","BatchMode=yes","-o","StrictHostKeyChecking=no","--"]') throw new Error('Unexpected SCP options');
-const remote = ${JSON.stringify(`${sshTarget}:${remotePath}`)}, source = args[5], destination = args[6];
+if (args.length !== 17 || JSON.stringify(args.slice(0,15)) !== ${JSON.stringify(JSON.stringify(sshOptions))}) throw new Error('Unexpected SCP options');
+const remote = ${JSON.stringify(`${sshTarget}:${remotePath}`)}, source = args[15], destination = args[16];
 const upload = destination === remote, stage = upload ? source : destination;
 if ((!upload && source !== remote) || path.dirname(path.dirname(stage)) !== ${JSON.stringify(stageParent)} || path.basename(stage) !== 'payload') throw new Error('Unexpected SCP target or stage');
 fs.appendFileSync(${JSON.stringify(logPath)}, JSON.stringify({tool:'scp',args,stage}) + '\\n');
 fs.copyFileSync(upload ? stage : ${JSON.stringify(guestFile)}, upload ? ${JSON.stringify(guestFile)} : stage);
 `);
+        writeFakeTartAddress(binDir, "192.0.2.44");
         chmodSync(ssh, 0o755);
         chmodSync(scp, 0o755);
         const preload = join(fixtureHome!, "macos-node-routing.cjs");
-        writeFileSync(preload, nodeProviderFixturePreloadSource(binDir));
+        writeFileSync(preload, nodeProviderFixturePreloadSource(binDir) + "Object.defineProperty(process, 'platform', {value:'darwin'});\n");
         const environmentKeys = ["PATH", "NODE_OPTIONS", "TMPDIR", "TMP", "TEMP"] as const;
         const originalEnvironment = environmentKeys.map(key => process.env[key]);
         let restoreRouting: (() => void) | undefined;
@@ -6897,7 +6909,7 @@ fs.copyFileSync(upload ? stage : ${JSON.stringify(guestFile)}, upload ? ${JSON.s
                 expect(response.status).toBe(200);
                 const body = await response.json() as { ok: boolean; result: { deviceId: string; backend: string; provider: string; mcpResult: { isError?: boolean; content: Array<{ text: string }> } } };
                 expect(body).toMatchObject({ ok: true, result: { deviceId, backend: "macos-vm", provider: "device-lab-backend-child" } });
-                expect(body.result.mcpResult.isError).not.toBe(true);
+                expect(body.result.mcpResult.isError, JSON.stringify(body.result.mcpResult)).not.toBe(true);
                 return JSON.parse(body.result.mcpResult.content[0].text);
             };
             expect(await invoke("device_click", { x: 22, y: 33, button: "right" })).toMatchObject({ provider: "ssh-macos-helper", remoteScriptPath, clicked: { x: 22, y: 33, button: "right" }, status: 0 });
@@ -6913,8 +6925,8 @@ fs.copyFileSync(upload ? stage : ${JSON.stringify(guestFile)}, upload ? ${JSON.s
             const upload = calls.find(call => call.tool === "scp" && call.args.at(-1) === `${sshTarget}:${remotePath}`);
             const download = calls.find(call => call.tool === "scp" && call.args.at(-2) === `${sshTarget}:${remotePath}`);
             if (!upload?.stage || !download?.stage) throw new Error("SCP did not observe both allocated transfer stages");
-            expect(upload.args).toEqual(["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no", "--", upload.stage, `${sshTarget}:${remotePath}`]);
-            expect(download.args).toEqual(["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no", "--", `${sshTarget}:${remotePath}`, download.stage]);
+            expect(upload.args).toEqual([...sshOptions, upload.stage, `${sshTarget}:${remotePath}`]);
+            expect(download.args).toEqual([...sshOptions, `${sshTarget}:${remotePath}`, download.stage]);
             for (const stage of [upload.stage, download.stage]) {
                 expect(dirname(dirname(stage))).toBe(stageParent);
                 expect(existsSync(dirname(stage))).toBe(false);
@@ -7035,7 +7047,7 @@ fs.copyFileSync(upload ? stage : ${JSON.stringify(guestFile)}, upload ? ${JSON.s
             backend: "macos-vm",
             status: "running",
             provider: "tart",
-            providerInstance: "ccc-macos-child",
+            providerInstance: `ccc-${ownerId}-child`,
         }]);
         const { createDeviceBrokerServer: createIsolatedBrokerServer } = await isolatedDeviceLabPackage(fakeRoot);
         const server = createIsolatedBrokerServer({
@@ -7246,7 +7258,7 @@ require('node:module').syncBuiltinESMExports();
             const response = await pending, body = await response.json() as { result: { mcpResult: { isError?: boolean } } };
             expect(response.status, JSON.stringify(body)).toBe(200);
             expect(body).toMatchObject({ ok: true, result: { deviceId, backend: "android-emulator", provider: "device-lab-backend-child" } });
-            expect(body.result.mcpResult.isError).not.toBe(true);
+            expect(body.result.mcpResult.isError, JSON.stringify(body.result.mcpResult)).not.toBe(true);
             expect(readFileSync(logPath, "utf8").split(effect)).toHaveLength(2);
         } finally {
             try { await holder?.release(); }
@@ -7377,7 +7389,7 @@ if (process.argv[2] === '-s' && process.argv[4] === 'shell' && process.argv[5] =
                 expect(response.status).toBe(200);
                 const body = await response.json() as { result: { provider: string; mcpResult: { isError?: boolean; content: Array<{ text: string }> } } };
                 expect(body.result.provider).toBe("device-lab-backend-child");
-                expect(body.result.mcpResult.isError).not.toBe(true);
+                expect(body.result.mcpResult.isError, JSON.stringify(body.result.mcpResult)).not.toBe(true);
                 expect(JSON.parse(body.result.mcpResult.content[0].text)).toMatchObject({ ...expected, provider: "adb", status: 0 });
             }
             const appLog = readFileSync(logPath, "utf8");
@@ -7406,7 +7418,7 @@ if (process.argv[2] === '-s' && process.argv[4] === 'shell' && process.argv[5] =
                 expect(response.status).toBe(200);
                 const body = await response.json() as { result: { provider: string; mcpResult: { isError?: boolean; content: Array<{ text: string }> } } };
                 expect(body.result.provider).toBe("device-lab-backend-child");
-                expect(body.result.mcpResult.isError).not.toBe(true);
+                expect(body.result.mcpResult.isError, JSON.stringify(body.result.mcpResult)).not.toBe(true);
                 expect(JSON.parse(body.result.mcpResult.content[0].text)).toMatchObject(expected);
             }
             expect(readFileSync(clipboardPath, "utf8")).toBe(clipboardText);
@@ -7709,7 +7721,7 @@ if (process.argv[1] === ${JSON.stringify(join(context.binDir, "xcrun"))}
                 expect(response.status).toBe(200);
                 const body = await response.json() as { result: { provider: string; mcpResult: { isError?: boolean; content: Array<{ text: string }> } } };
                 expect(body.result.provider).toBe("device-lab-backend-child");
-                expect(body.result.mcpResult.isError).not.toBe(true);
+                expect(body.result.mcpResult.isError, JSON.stringify(body.result.mcpResult)).not.toBe(true);
                 expect(JSON.parse(body.result.mcpResult.content[0].text)).toMatchObject(expected);
             }
             expect(readFileSync(clipboardPath, "utf8")).toBe(clipboardText);
@@ -7738,7 +7750,7 @@ if (process.argv[1] === ${JSON.stringify(join(context.binDir, "xcrun"))}
                 expect(response.status).toBe(200);
                 const body = await response.json() as { result: { provider: string; mcpResult: { isError?: boolean; content: Array<{ text: string }> } } };
                 expect(body.result.provider).toBe("device-lab-backend-child");
-                expect(body.result.mcpResult.isError).not.toBe(true);
+                expect(body.result.mcpResult.isError, JSON.stringify(body.result.mcpResult)).not.toBe(true);
                 expect(JSON.parse(body.result.mcpResult.content[0].text)).toMatchObject(expected);
             }
             expect(existsSync(join(containerRoot, "Documents", "broker.txt"))).toBe(false);
@@ -7790,7 +7802,7 @@ if (process.argv[1] === ${JSON.stringify(join(context.binDir, "xcrun"))}
                 expect(response.status).toBe(200);
                 const body = await response.json() as { result: { provider: string; mcpResult: { isError?: boolean; content: Array<{ text: string }> } } };
                 expect(body.result.provider).toBe("device-lab-backend-child");
-                expect(body.result.mcpResult.isError).not.toBe(true);
+                expect(body.result.mcpResult.isError, JSON.stringify(body.result.mcpResult)).not.toBe(true);
                 expect(JSON.parse(body.result.mcpResult.content[0].text)).toMatchObject(expected);
             }
             expect(readFileSync(context.logPath, "utf8")).toContain(`xcrun devicectl device install app --device ${udid} ${appPath}\n`);
@@ -7853,7 +7865,7 @@ if (process.argv[1] === ${JSON.stringify(join(context.binDir, "xcrun"))}
             expect(status.status).toBe(200);
             const body = await status.json() as { ok: boolean; result: { ownerId: string; backend: string; provider: string; mcpResult: { isError?: boolean; content: Array<{ text: string }> } } };
             expect(body).toMatchObject({ ok: true, result: { ownerId, backend: "ios-device", provider: "device-lab-backend-child" } });
-            expect(body.result.mcpResult.isError).not.toBe(true);
+            expect(body.result.mcpResult.isError, JSON.stringify(body.result.mcpResult)).not.toBe(true);
             const payload = JSON.parse(body.result.mcpResult.content[0].text) as { inventory: { devices: Array<{ name: string }> } };
             expect(payload).toMatchObject({
                 ok: true, backend: "ios-device", provider: "xcrun-xctrace", udid, networkVisible: false,
@@ -8742,7 +8754,7 @@ if (process.argv[1] === ${JSON.stringify(join(context.binDir, "xcrun"))}
                 expect(response.status).toBe(200);
                 const body = await response.json() as { ok: boolean; result: { deviceId: string; backend: string; provider: string; mcpResult: { isError?: boolean; content: Array<{ text: string }> } } };
                 expect(body).toMatchObject({ ok: true, result: { deviceId, backend: "windows-sandbox", provider: "device-lab-backend-child" } });
-                expect(body.result.mcpResult.isError).not.toBe(true);
+                expect(body.result.mcpResult.isError, JSON.stringify(body.result.mcpResult)).not.toBe(true);
                 return JSON.parse(body.result.mcpResult.content[0].text);
             };
             const started = await invoke("device_record_video_start", { localPath: destination, timeLimitSec: 4 });
@@ -8781,14 +8793,15 @@ if (process.argv[1] === ${JSON.stringify(join(context.binDir, "xcrun"))}
         ]);
         writeFileSync(destination, "previous destination");
         writeFileSync(logPath, "");
+        const sshOptions = macosSshOptions(ownerId, deviceId);
         const startCommand = `rm -f '${remotePath}'; (screencapture -v '${remotePath}' &); wait`;
         const stopCommand = `pkill -INT -f 'screencapture.*${remotePath}' || true`, removeCommand = `rm -f '${remotePath}'`;
         const askCommand = `pgrep -f '[s]creencapture.*${remotePath.replace(".", "\\.")}' >/dev/null; echo "recorder $?"`;
         const ssh = join(binDir, "ssh"), scp = join(binDir, "scp");
         writeFileSync(ssh, `#!${process.execPath}
 const fs = require('node:fs'), args = process.argv.slice(2);
-if (JSON.stringify(args.slice(0,6)) !== ${JSON.stringify(JSON.stringify(["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no", "--", sshTarget]))} || args.length !== 7) throw new Error('Unexpected recording SSH target');
-const command = args[6];
+if (JSON.stringify(args.slice(0,16)) !== ${JSON.stringify(JSON.stringify([...sshOptions, sshTarget]))} || args.length !== 17) throw new Error('Unexpected recording SSH target');
+const command = args[16];
 fs.appendFileSync(${JSON.stringify(logPath)}, JSON.stringify({tool:'ssh',args,pid:process.pid}) + '\\n');
 if (command === ${JSON.stringify(startCommand)}) {
     fs.writeFileSync(${JSON.stringify(guestArtifact)}, ${JSON.stringify(videoBytes)});
@@ -8801,15 +8814,16 @@ else if (command !== ${JSON.stringify(stopCommand)}) throw new Error('Unexpected
 `);
         writeFileSync(scp, `#!${process.execPath}
 const fs = require('node:fs'), path = require('node:path'), args = process.argv.slice(2);
-if (args.length !== 7 || JSON.stringify(args.slice(0,5)) !== '["-o","BatchMode=yes","-o","StrictHostKeyChecking=no","--"]' || args[5] !== ${JSON.stringify(`${sshTarget}:${remotePath}`)}) throw new Error('Unexpected recording SCP target');
-const stage = args[6];
+if (args.length !== 17 || JSON.stringify(args.slice(0,15)) !== ${JSON.stringify(JSON.stringify(sshOptions))} || args[15] !== ${JSON.stringify(`${sshTarget}:${remotePath}`)}) throw new Error('Unexpected recording SCP target');
+const stage = args[16];
 if (path.dirname(path.dirname(stage)) !== ${JSON.stringify(stageParent)} || path.basename(stage) !== 'payload') throw new Error('Unexpected recording output stage');
 fs.appendFileSync(${JSON.stringify(logPath)}, JSON.stringify({tool:'scp',args,stage}) + '\\n');
 fs.copyFileSync(${JSON.stringify(guestArtifact)}, stage);
 `);
+        writeFakeTartAddress(binDir, "192.0.2.45");
         chmodSync(ssh, 0o755); chmodSync(scp, 0o755);
         const preload = join(fixtureHome!, "macos-recording-routing.cjs");
-        writeFileSync(preload, nodeProviderFixturePreloadSource(binDir));
+        writeFileSync(preload, nodeProviderFixturePreloadSource(binDir) + "Object.defineProperty(process, 'platform', {value:'darwin'});\n");
         const environmentKeys = ["PATH", "NODE_OPTIONS", "TMPDIR", "TMP", "TEMP"] as const;
         const originalEnvironment = environmentKeys.map(key => process.env[key]);
         let restoreRouting: (() => void) | undefined, server: ReturnType<typeof createRawDeviceBrokerServer> | undefined;
@@ -8826,14 +8840,14 @@ fs.copyFileSync(${JSON.stringify(guestArtifact)}, stage);
                 expect(response.status).toBe(200);
                 const body = await response.json() as { ok: boolean; result: { deviceId: string; backend: string; provider: string; mcpResult: { isError?: boolean; content: Array<{ text: string }> } } };
                 expect(body).toMatchObject({ ok: true, result: { deviceId, backend: "macos-vm", provider: "device-lab-backend-child" } });
-                expect(body.result.mcpResult.isError).not.toBe(true);
+                expect(body.result.mcpResult.isError, JSON.stringify(body.result.mcpResult)).not.toBe(true);
                 return JSON.parse(body.result.mcpResult.content[0].text);
             };
             const started = await invoke("device_record_video_start", { remotePath, localPath: destination });
             recorder = started.recording;
             expect(started.recording).toMatchObject({ active: true, provider: "ssh-screencapture-video", runtimeId: expect.any(String), remotePath, localPath: destination });
             expect(Number.isSafeInteger(recorder?.pid)).toBe(true);
-            expect(recorder!.processIdentity).toEqual(readDeviceRuntimeProcessIdentity(recorder!.pid));
+            expect(recorder!.processIdentity).toEqual(readDeviceRuntimeProcessIdentity(recorder!.pid, { platform: "darwin" }));
             await expect.poll(() => existsSync(guestArtifact)).toBe(true);
             expect(readFileSync(guestArtifact, "utf8")).toBe(videoBytes);
             expect((await invoke("device_record_video_status")).recording).toMatchObject({ active: true, runtimeId: started.recording.runtimeId, pid: recorder!.pid });
@@ -8844,8 +8858,8 @@ fs.copyFileSync(${JSON.stringify(guestArtifact)}, stage);
             expect(existsSync(guestArtifact)).toBe(false);
             const calls = readFileSync(logPath, "utf8").trim().split("\n").map(line => JSON.parse(line) as { tool: string; args: string[]; pid?: number; stage?: string });
             expect(calls).toEqual(expect.arrayContaining([
-                expect.objectContaining({ tool: "ssh", args: ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no", "--", sshTarget, startCommand], pid: recorder!.pid }),
-                expect.objectContaining({ tool: "ssh", args: ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no", "--", sshTarget, removeCommand] }),
+                expect.objectContaining({ tool: "ssh", args: [...sshOptions, sshTarget, startCommand], pid: recorder!.pid }),
+                expect.objectContaining({ tool: "ssh", args: [...sshOptions, sshTarget, removeCommand] }),
             ]));
             const copied = calls.find(call => call.tool === "scp");
             if (!copied?.stage) throw new Error("SCP did not observe the allocated recording stage");
@@ -8864,7 +8878,7 @@ fs.copyFileSync(${JSON.stringify(guestArtifact)}, stage);
                     // expires itself; wait for it without signaling an unadmitted PID.
                     const allocation = readFileSync(logPath, "utf8").trim().split("\n").filter(Boolean)
                         .map(line => JSON.parse(line) as { tool: string; args: string[]; pid: number })
-                        .find(call => call.tool === "ssh" && call.args[6] === startCommand);
+                        .find(call => call.tool === "ssh" && call.args[16] === startCommand);
                     if (allocation) await expect.poll(() => readDeviceRuntimeProcessIdentity(allocation.pid)).toBeNull();
                 }
             } finally {
@@ -11284,9 +11298,9 @@ esac
                 { id: "win-missing", status: "running", privateRoot: "private-sandbox-root", ssh: { password: "sandbox-private-password" } },
             ]);
             writeBrokerDevices(ownerId, "macos", [
-                { id: "mac", provider: "tart", providerInstance: "ccc-mac", privateRoot: "private-macos-root", ssh: { password: "macos-private-password" } },
+                { id: "mac", provider: "tart", providerInstance: `ccc-${ownerId}-mac`, privateRoot: "private-macos-root", ssh: { password: "macos-private-password" } },
                 { id: "mac-missing", provider: "tart" },
-                { id: "mac-unsafe", provider: "/tmp/unsafe-provider", providerInstance: "ccc-mac" },
+                { id: "mac-unsafe", provider: "/tmp/unsafe-provider", providerInstance: `ccc-${ownerId}-mac` },
             ]);
 
             const cases = [
@@ -11294,7 +11308,7 @@ esac
                 { backend: "ios-simulator", command: "device_stop", deviceId: "ios-sim", provider: "xcrun", args: ["simctl", "shutdown", "SIM-UDID"] },
                 { backend: "ios-device", command: "device_status", deviceId: "ios-real", provider: "xcrun", args: ["devicectl", "device", "info", "details", "--device", "REAL-UDID"] },
                 { backend: "windows-sandbox", command: "device_start", deviceId: "win", provider: "wsb", args: ["start", "--id", "12345678-1234-4234-9234-1234567890ab", "--config", "<Configuration><Networking>Disabled</Networking></Configuration>"] },
-                { backend: "macos-vm", command: "device_stop", deviceId: "mac", provider: "tart", args: ["stop", "ccc-mac"] },
+                { backend: "macos-vm", command: "device_stop", deviceId: "mac", provider: "tart", args: ["stop", `ccc-${ownerId}-mac`] },
             ];
             for (const item of cases) {
                 const response = await fetch(endpoint, {
@@ -12493,6 +12507,8 @@ os.freemem = () => 48 * 1024 ** 3;
 require('node:module').syncBuiltinESMExports();
 `);
         writeFileSync(preload, readFileSync(preload, 'utf8') + `
+// Both children of the broker look for Tart, which only a Mac has.
+if (process.execArgv.some(argument => argument.includes('backend.prepareMacosGuestHelper') || argument.includes('backend[handlerName]'))) Object.defineProperty(process, 'platform', {value: 'darwin'});
 // Only the actual helper subprocess receives this private scheduling pressure.
 // The emitted broker and backend modules themselves remain unmodified.
 if (process.execArgv.some(argument => argument.includes('backend.prepareMacosGuestHelper'))) {

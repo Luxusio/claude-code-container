@@ -129,9 +129,23 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         },
     };
     const code = sandbox(), runs = fileRuns(now,report,kept), aborter = () => new AbortController();
+    let unreadProjects = "";
+    /** Also the archived ones. Undefined: the list cannot be read now. It is read for every event, so one lasting problem is reported once. */
+    function allProjects() {
+        try {
+            const all = context.projects.list(true);
+            unreadProjects = "";
+            return all;
+        } catch (error) {
+            const {message} = error as Error;
+            if (message !== unreadProjects) report(error);
+            unreadProjects = message;
+            return undefined;
+        }
+    }
     const rules = createRules({store:ruleStore(),catalog,codeError:source => code.check(source),hash,uuid:stableUuid,now,maxQueued,
         untrusted(id) { const found = context.projects.list(true).find(p => p.id === id); return found && !found.trusted ? found.name : undefined; },
-        archived:() => new Set(context.projects.list(true).filter(p => p.archived).map(p => p.id))});
+        archived() { const all = allProjects(); return all && new Set(all.filter(p => p.archived).map(p => p.id)); }});
     const engine = createEngine({runs,code,operation,invalid,now,uuid:stableUuid,report,aborter,settings,limit:rules.limit,breathe:() => new Promise(setImmediate),
         raise(run,{id,key,...notice}) {
             try { services.inbox?.raise({key,...notice,...(run.project ? {project:run.project} : {}),source:{feature:"automation",id}}); return true; } catch (error) { report(error); return false; }
@@ -450,7 +464,8 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         if (endedMeanwhile) return;
         const over = endedMeanwhile = new Set<string>(), known = open.read();
         try {
-            const gone = new Set<string>(), running: OpenSession[] = [], projects = context.projects.list(true).map(p => p.id);
+            const gone = new Set<string>(), running: OpenSession[] = [], projects = allProjects()?.map(p => p.id);
+            if (!projects) { unsure = true; return; }
             let unknown = false;
             for (const project of projects) {
                 let list;
@@ -512,15 +527,15 @@ export function createAutomations(context: FeatureContext, now: () => number = D
             // A step or a session of a rule works here. Its commits must not start the rule again.
             () => unique([...causes,...workers(project),...open.read().filter(s => s.checkouts?.includes(checkout)).flatMap(s => origin(s.id)),...left.filter(l => l.checkouts.includes(checkout)).flatMap(l => l.chain)]));
     }
-    /** Folders that a rule follows, in one project or in all. */
-    const followed = (project?: string) => context.projects.list().filter(p => (!project || p.id === project) && follows(p.id)).flatMap(p => p.checkouts.map(c => ({project:p.id,checkout:c.id,ready:c.state === "ready"})));
-    async function lookAt(places: ReturnType<typeof followed>) {
+    /** Folders that a rule follows, in one project or in all. Undefined: nobody can tell now. */
+    const followed = (project?: string) => allProjects()?.filter(p => !p.archived && (!project || p.id === project) && follows(p.id)).flatMap(p => p.checkouts.map(c => ({project:p.id,checkout:c.id,ready:c.state === "ready"})));
+    async function lookAt(places: NonNullable<ReturnType<typeof followed>>) {
         for (const {project,checkout,ready} of places) if (ready && !stopped) try { await look(project,checkout); } catch (error) { report(error); }
     }
     /** Looks right before and right after a step that may change folders. Only what changed in between counts as the work of its rules. */
     async function watched<T>({run,project,signal}: StepCall, work: () => Promise<T>): Promise<T> {
         // A problem with the rules must not change what is known about the step.
-        const places = () => { try { return followed(project); } catch (error) { report(error); return []; } };
+        const places = () => { try { return followed(project) ?? []; } catch (error) { report(error); return []; } };
         await lookAt(places());
         signal.throwIfAborted();
         const entry = {project,chain:runs.read(run)?.chain ?? []};
@@ -538,6 +553,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         left = left.filter(l => now() - l.at < 3 * gitEvery);
         if (looking || !services.git) return;
         const places = followed();
+        if (!places) return;
         // Nobody noted what happened while no rule followed a folder.
         for (const id of states.keys()) if (!places.some(f => f.checkout === id)) states.delete(id);
         if (!places.length || now() - lookedAt < gitEvery) return;
@@ -546,7 +562,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         looking = false; lookedAt = now();
     }
     let unread = "";
-    /** Nobody waits for this. One lasting problem, such as a damaged project list, is reported once. */
+    /** Nobody waits for this. One lasting problem, such as a damaged list of rules, is reported once. */
     function lookAround() {
         void repositories().then(() => { unread = ""; },error => {
             const {message} = error as Error;

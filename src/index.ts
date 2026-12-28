@@ -416,7 +416,7 @@ const workspaceOpen = createWorkspaceOpen({
         });
         return { repaired, failure };
     }),
-    inspectWorkspace: path => { assertWorkspaceReady(path); return undefined; },
+    inspectWorkspace: path => { assertWorkspaceReady(path, spawnSync, undefined, { allowTrackedGitlinks: true }); return undefined; },
     assertWorkspace: (path, cwd, allowTrackedGitlinks) => {
         assertWorkspaceReady(path, spawnSync, cwd, { allowTrackedGitlinks });
         return undefined;

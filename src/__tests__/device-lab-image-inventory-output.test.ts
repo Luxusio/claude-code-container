@@ -128,7 +128,7 @@ describe("producer-shaped image and inventory presentation", () => {
             expect(await call("list_images", { detail: true })).toEqual({ ok: true, backend: "linux-vm", ownerId: detailed.ownerId, images: [detailed.image] });
             const compactImport = await call("import_image", { detail: false, name: "Base", sourcePath: "incoming/base.qcow2", force: true });
             // A replaced image gets a new file, so a machine that uses the old one keeps it.
-            expect(compactImport).toEqual({ backend: "linux-vm", image: { ...expectedImage, path: expect.stringMatching(/\/images\/base\/base-[0-9a-f-]+\.qcow2$/) } });
+            expect(compactImport).toEqual({ backend: "linux-vm", image: { ...expectedImage, path: expect.stringMatching(/[\\/]images[\\/]base[\\/]base-[0-9a-f-]+\.qcow2$/) } });
         } finally { await cleanupDeviceLabMcpTestContext(context); }
     });
 });

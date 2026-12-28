@@ -4,17 +4,32 @@ import { homedir } from "os";
 import { join } from "path";
 import { ownerId } from "../context.mjs";
 import { createOwnerDeviceRepository } from "../application/owner-device-repository.mjs";
-import { createFileOwnerDeviceRepositoryPorts } from "../adapters/state/owner-device-repository.mjs";
+import { createFileOwnerDeviceRepositoryPorts, ownDeviceFolder, recordedDevicesFile } from "../adapters/state/owner-device-repository.mjs";
+import { readOwnerDeviceStateFile } from "./owner-device-state.mjs";
 import { withSharedMutationLockAsync } from "./shared-mutation-lock.mjs";
 
 const ownerDeviceOperationContext = new AsyncLocalStorage();
 
-export function ownerStateDir(backend) {
+/** Only a container has this folder. What the host keeps is there to be read, and what the container keeps itself is here. */
+function containerStateDir(backend) {
+    return ownDeviceFolder(join(homedir(), ".ccc/own-devices"), backend);
+}
+
+function hostStateDir(backend) {
     return join(homedir(), ".ccc/devices/owners", ownerId(), backend);
+}
+
+export function ownerStateDir(backend) {
+    return containerStateDir(backend) ?? hostStateDir(backend);
 }
 
 export function ownerStateFile(backend) {
     return join(ownerStateDir(backend), "devices.json");
+}
+
+/** Until a container writes its own records it goes on from those the host keeps. */
+function recordedStateFile(backend) {
+    return recordedDevicesFile(ownerStateFile(backend), join(hostStateDir(backend), "devices.json"));
 }
 
 export function ownerStateMutationLockFile(backend) {
@@ -70,7 +85,7 @@ function ownerRepository(backend) {
         stateFile: ownerStateFile(backend), mutationLockFile: ownerStateMutationLockFile(backend),
     });
     return createOwnerDeviceRepository({
-        read: () => storage().read(),
+        read: () => storage() && readOwnerDeviceStateFile(recordedStateFile(backend)),
         exists: () => storage().exists(),
         validate: (devices) => storage().validate(devices),
         publish: (devices) => storage().publish(devices),
@@ -81,6 +96,13 @@ function ownerRepository(backend) {
 
 export function readOwnerDevices(backend) {
     return ownerRepository(backend).read();
+}
+
+/** The records of the container and those of the host. */
+export function knownOwnerDevices(backend) {
+    const own = readOwnerDevices(backend);
+    const host = containerStateDir(backend) ? readOwnerDeviceStateFile(join(hostStateDir(backend), "devices.json")) : [];
+    return [...own, ...host.filter(device => !own.some(known => known.id === device.id))];
 }
 
 export function writeOwnerDevices(backend, devices) {

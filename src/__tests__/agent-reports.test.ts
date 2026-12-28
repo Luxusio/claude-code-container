@@ -122,6 +122,32 @@ it("keeps a question that the CLI asked while its last request still waited", as
     } finally { host.shutdown(); }
 });
 
+it("keeps the question of a helper while the agent that started it rests, until the helper ends", async () => {
+    const {host,post} = await serve({}), {id,key} = host.open("claude"), gone = new AbortController(), next = () => post(key,"/link/next",{busy:false},gone.signal).catch(() => undefined);
+    const ask = (agent?: string) => { const own = randomUUID(); void post(key,"/asking",{id:own,tool:"Bash",about:{},agent},gone.signal).catch(() => undefined); return own; };
+    try {
+        await post(key,"/subagent",{event:"SubagentStart",id:"h1",type:"Explore"});
+        const helper = ask("h1"), own = ask(), left = ask("h0");
+        await vi.waitFor(() => { expect(host.asks.read(id)).toHaveLength(3); });
+        void next(); await vi.waitFor(() => { expect(host.asks.read(id).map(a => a.id)).toEqual([helper]); }); expect(own).not.toBe(left);
+        await post(key,"/subagent",{event:"SubagentStop",id:"h1",type:"Explore"}); expect(host.asks.read(id)).toEqual([]);
+    } finally { gone.abort(); host.shutdown(); }
+});
+
+it("wakes a session of an automation twice for the same messages, and again when there is a new one", async () => {
+    const {host,post} = await serve({}), {id,key} = host.open("claude",undefined,undefined,undefined,undefined,{origin:"automation"});
+    const woken = async () => { const gone = AbortSignal.timeout(150); return await post(key,"/link/next",{busy:false},gone).then(r => r.json()).then((o: {op: string}) => o.op === "prompt",() => false); };
+    try {
+        expect(await woken()).toBe(false); await vi.waitFor(() => { expect(host.said.read(id).listens).toBe(true); });
+        for (const text of ["하나","둘"]) {
+            // The server notices a little later that the last request is gone.
+            await new Promise(done => setTimeout(done,100));
+            host.registry.send(undefined,id,text);
+            expect([await woken(),await woken(),await woken(),await woken()]).toEqual([true,true,false,false]);
+        }
+    } finally { host.shutdown(); }
+});
+
 it("tells tasks and decisions each for itself, and notes only what went out", async () => {
     const heard: string[] = [], long = "일".repeat(9000);
     let tasks = long;

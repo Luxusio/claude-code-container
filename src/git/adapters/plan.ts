@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { WorkingCopies } from "../../repository/application/working-copies.js";
 import type { FileChange, Operation, Outcome, Preview, Request, Worktree } from "../domain/model.js";
+import { names } from "./files.js";
 import type { Args } from "./process.js";
 import { operation, snapshot, type Item, type Repository, type Snapshot } from "./repository.js";
 import { commandsId, temporaryPlace, trust, type Setting } from "./settings.js";
@@ -42,7 +43,7 @@ export const blocked = (code: string, message: string) => ({blocked:{code,messag
 export const unfinished = (now: Snapshot) => now.operation ? blocked("unfinished","진행 중인 " + now.operation.kind + "을(를) 먼저 끝내거나 중단하세요.") : undefined;
 const listLimit = 5000;
 export const listed = (rows: FileChange[]) => ({files:rows.slice(0,listLimit).map(({id,seen,path,from,code}) => ({id,seen,path,code,...(from ? {from} : {})})),fileCount:rows.length});
-export const names = (all: string[]) => all.slice(0,5).join(", ") + (all.length > 5 ? ` 외 ${all.length - 5}개` : "");
+export { names };
 /** What to say about the files after Git failed. Only a new look can tell. */
 export async function aftermath(repo: Repository, before: Snapshot, otherwise = "그 사이 저장소 상태가 바뀌었습니다.") {
     const now = await snapshot(repo);

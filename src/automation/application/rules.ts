@@ -14,8 +14,8 @@ export interface RulePorts {
     maxQueued: number;
     /** Name of the project if the user has not said that automations may work in it. */
     untrusted(project: string): string | undefined;
-    /** Archived projects. */
-    archived(): ReadonlySet<string>;
+    /** Archived projects. Undefined: nobody can tell now. */
+    archived(): ReadonlySet<string> | undefined;
 }
 export interface Incoming { id: string; type: string; project?: string; data: Json }
 const maxChain = 5, maxRules = 500;
@@ -42,6 +42,14 @@ export function createRules(ports: RulePorts) {
         const name = project && needsTrust(d) ? ports.untrusted(project) : undefined;
         if (name !== undefined) throw new AutomationError("trust-needed",trustText(name),{project});
     }
+    /** Whether its project is archived. While nobody can tell, what was noted last holds. */
+    const isResting = (rule: Rule, archived: () => ReadonlySet<string> | undefined) => {
+        if (rule.project === undefined) return false;
+        const known = archived();
+        return known ? known.has(rule.project) : !!rule.resting;
+    };
+    /** Asks at most once. */
+    const once = () => { let asked: {archived: ReadonlySet<string> | undefined} | undefined; return () => (asked ??= {archived:ports.archived()}).archived; };
     const list = () => store.read().filter(r => !r.deleted);
     const unread = (rule: Rule, d: Definition) => reviews(d,ports.catalog).map(({of,text}) => ({...of,hash:hash(text)})).filter(r => !rule.reviewed.includes(r.hash));
     /** Refused unless this content may run. `on`: whether the rule is on afterwards. */
@@ -145,10 +153,10 @@ export function createRules(ports: RulePorts) {
         /** CCC itself turns it off. Whoever turns it on again starts the count anew. */
         stop(id: string, why: string) { change(id,() => [{type:"stopped",why}]); },
         /** Its project is archived now, so only the user starts it. */
-        resting: (rule: Rule) => rule.project !== undefined && ports.archived().has(rule.project),
+        resting: (rule: Rule) => isResting(rule,ports.archived),
         /** Notes which rules have their project archived. True if that changed for one that is on. */
         rest() {
-            const archived = ports.archived(), differs = (r: Rule) => !r.deleted && !!r.resting !== (r.project !== undefined && archived.has(r.project));
+            const archived = once(), differs = (r: Rule) => !r.deleted && !!r.resting !== isResting(r,archived);
             const found = store.read().filter(differs);
             if (found.length) store.update(rules => rules.forEach((r,i) => { if (differs(r)) rules[i] = nextRule(r,{type:"rested",on:!r.resting},now()); }));
             return found.some(r => r.enabled);
@@ -169,7 +177,8 @@ export function createRules(ports: RulePorts) {
             /** Told about each rule that waits for such events, before its conditions are looked at. */
             heard: (rule: string, project: string | undefined) => void = () => undefined) {
             const matched: {rule: Rule; run: string; version: number; definition: Definition; project?: string}[] = [], full: Rule[] = [];
-            let chain: string[] | undefined, archived: ReadonlySet<string> | undefined;
+            const archived = once();
+            let chain: string[] | undefined;
             for (const rule of list()) {
                 const active = activeVersion(rule);
                 if (!rule.enabled && !off || !active || only !== undefined && rule.id !== only) continue;
@@ -177,7 +186,7 @@ export function createRules(ports: RulePorts) {
                 const wanted = only !== undefined || trigger.type === "event" && trigger.settings.event === event.type;
                 if (!wanted || rule.project && event.project && rule.project !== event.project) continue;
                 // Looked up only now, because most events concern no rule.
-                if (rule.project && event.type !== "manual" && (archived ??= ports.archived()).has(rule.project)) continue;
+                if (event.type !== "manual" && isResting(rule,archived)) continue;
                 chain ??= chainOf();
                 if (chain.includes(rule.id) || chain.length >= maxChain) continue;
                 const project = event.project ?? rule.project;

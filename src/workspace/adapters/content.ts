@@ -55,7 +55,8 @@ function isReadable(path: string): boolean {
 function leadsOut(path: string, root: string): boolean {
     if (basename(path) !== ".git" || !lstatSync(path).isFile()) return false;
     const recorded = gitFileRecordedDirectory(path);
-    return recorded !== null && relativePathEscapesRoot(relative(root, recorded));
+    // A full path leads to the original, even if that is in the same folder.
+    return recorded !== null && (isAbsolute(readFileSync(path, "utf-8").replace(/^gitdir:/, "").trim()) || relativePathEscapesRoot(relative(root, recorded)));
 }
 function noticeUnlinked(path: string): void {
     process.stderr.write(`[ccc] NOTE: ${terminalSafe(path)} is a working tree of a repository elsewhere. The workspace has a copy of its files, without Git.\n`);

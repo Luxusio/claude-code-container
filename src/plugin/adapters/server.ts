@@ -2,7 +2,7 @@ import { mkdir } from "node:fs/promises";
 import { delimiter, dirname, join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport, StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { ResourceUpdatedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
+import { ErrorCode, McpError, ResourceUpdatedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
 import { PluginError } from "../domain/index.js";
 import type { PluginServer } from "../domain/index.js";
 import { printed } from "./printed.js";
@@ -75,8 +75,12 @@ export function pluginServer(server: PluginServer, {root,data,env:saved = {},sec
         await prepare?.();
         if (isEnded) throw off();
         const client = new Client({name:"ccc",version:"0.1.0"}), way = await transport();
-        let isGone = false;
-        client.onerror = report;
+        let isGone = false, told: Error | undefined;
+        client.onerror = error => {
+            // It only tells that nobody reads any more.
+            if ((error as NodeJS.ErrnoException).code !== "EPIPE") told = error;
+            report(error);
+        };
         client.onclose = () => {
             isGone = true;
             if (!forget(client) || isEnded) return;
@@ -92,7 +96,9 @@ export function pluginServer(server: PluginServer, {root,data,env:saved = {},sec
         } catch (error) {
             failures.push(Date.now());
             await client.close().catch(report);
-            cause = output.mask(error instanceof Error ? error.message : String(error));
+            // Windows starts a program that it does not have all the same, and says only then that there is none.
+            const real = told && error instanceof McpError && error.code === (ErrorCode.ConnectionClosed as number) ? told : error;
+            cause = output.mask(real instanceof Error ? real.message : String(real));
             const last = output.text().trim().slice(-600);
             const failure = new PluginError("activation-failed","플러그인 서버를 시작하지 못했습니다: " + cause + (last ? "\n마지막 출력: " + last : ""));
             failed(failure);

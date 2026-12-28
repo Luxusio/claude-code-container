@@ -25,12 +25,12 @@ function lastCommit(worktreePath: string): string | null {
     return [after, before].find(commit => commit && !/^0+$/.test(commit)) ?? null;
 }
 
-/** Whether a ref has the commit that stays when the working tree goes. Those of a bisect, and `refs/worktree`, go with it. */
+/** Whether a branch, tag or stash has the commit. Other refs, such as those of a bisect, are gone sooner or later. */
 function isHeld(worktreePath: string, commit: string): boolean {
     const common = ask(worktreePath, "rev-parse", "--path-format=absolute", "--git-common-dir");
     if (common.error || common.status !== 0) return false;
     const directory = common.stdout.replace(/\r?\n$/, "");
-    const holders = ask(directory, `--git-dir=${directory}`, "for-each-ref", "--count=1", "--contains", commit);
+    const holders = ask(directory, `--git-dir=${directory}`, "for-each-ref", "--count=1", "--contains", commit, "refs/heads", "refs/tags", "refs/remotes", "refs/stash");
     return !holders.error && holders.status === 0 && holders.stdout.trim() !== "";
 }
 

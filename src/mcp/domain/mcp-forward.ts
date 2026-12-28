@@ -53,8 +53,8 @@ export function commandForLinux(server: McpServerConfig): McpServerConfig | unde
 }
 
 /** Servers of the profile that no start of CCC wrote there. */
-export function profileOwnServers(existing: unknown, hostServers: Record<string, McpServerConfig>, copied: readonly string[] | undefined): Record<string, McpServerConfig> {
-    const others = new Set([...managedServers, ...Object.keys(hostServers), ...copied ?? formerServers]);
+export function profileOwnServers(existing: unknown, forwarded: readonly string[], copied: readonly string[] | undefined): Record<string, McpServerConfig> {
+    const others = new Set([...managedServers, ...forwarded, ...copied ?? formerServers]);
     return Object.fromEntries(Object.entries(selectHostMcpServers({mcpServers: existing}))
         .filter(([name, server]) => !others.has(name) && server && typeof server === "object" && !usesRetiredX11Server(server)));
 }
