@@ -12,7 +12,7 @@ export const nativeStore = () => jsonStore<Records>({file:"repositories/records.
     repositories:z.array(z.object({id:z.uuid(),kind:z.enum(["folder","managed"]),name:text,common:text,key:text.optional(),url:text.optional(),defaultBranch:text.optional()})),
     copies:z.array(z.object({id:z.uuid(),request:text,project:z.uuid(),repository:z.uuid(),path:text,branch:text,start:text,base:z.object({ref:text,sha:text}),newBranch:z.boolean(),shared:z.boolean().optional(),
         upstream:text.optional(),state:z.enum(["planned","ready","removing"]),checkout:z.uuid().optional(),earlier:z.array(text).optional(),last:text.optional(),identity:identity.optional(),registration:identity.optional(),at:z.number()})),
-    members:z.record(z.string(),z.object({repository:z.uuid(),head:text.optional()})),
+    members:z.record(z.string(),z.object({repository:z.uuid(),head:text.optional(),root:text.optional()})),
 })});
 
 const waitMs = 35 * 60000;

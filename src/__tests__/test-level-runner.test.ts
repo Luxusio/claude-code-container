@@ -56,6 +56,13 @@ const OPT_IN_REAL_TEST_UTILITY_FILES = new Set([
     "installed-mcp-smoke.ts",
 ]);
 
+it.each([["3","--dryrun"],["--dry-run","3","--compact","-n"],["1","--fail-on-skip=true","--dry-run"]])("starts nothing with an unknown option: %s %s",(...args) => {
+    const result = spawnSync(process.execPath, [runner, ...args], { encoding: "utf8", windowsHide: true, timeout: 10_000 });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("Unknown option");
+    expect(result.stdout).toBe("");
+});
+
 function dryRun(level: string) {
     const result = spawnSync(process.execPath, [runner, level, "--dry-run"], {
         cwd: repoRoot,

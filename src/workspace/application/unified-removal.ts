@@ -256,7 +256,8 @@ export function createUnifiedWorkspaceRemoval<D, S extends object | symbol, F, R
         ports.assertRootOwnership(request);
         const branchResult = ports.inspectRootBranch(request);
         const observedBranch = branchResult.observedBranch;
-        if (branchResult.failed || observedBranch !== request.branch) {
+        // Deleting the folder deletes no branch.
+        if (branchResult.failed || (observedBranch !== request.branch && request.options?.force !== true)) {
             throw new Error(
                 observedBranch
                     ? `Workspace belongs to branch '${observedBranch}', not '${request.branch}'.`

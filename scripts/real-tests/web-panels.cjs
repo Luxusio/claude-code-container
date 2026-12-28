@@ -224,7 +224,7 @@ sandbox(async t => {
     assert.equal((await server.api("pageSettings")).inbox.refreshSeconds,20);
     await l(".general").getByRole("button",{name:"되돌리기"}).click();
     await t.until(async () => (await server.api("pageSettings")).inbox.refreshSeconds === 10,"the former setting");
-    assert.equal(await every.inputValue(),"10");
+    await t.until(async () => await every.inputValue() === "10","the field shows it");
 
     // Narrow window: one group of tabs, side bar as a drawer, nothing wider than the screen.
     await page.setViewportSize({width:390,height:780});

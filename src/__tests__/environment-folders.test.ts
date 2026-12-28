@@ -12,6 +12,7 @@ import type { LeavingFolder } from "../project/domain/index.js";
 import { nativeFolders } from "../project/adapters/folders.js";
 import { nativeProjects } from "../project/composition/native.js";
 import { createRepositoryFeature } from "../repository/presentation/feature.js";
+import { ServerError } from "../server/adapters/errors.js";
 import { createEvents } from "../server/application/events.js";
 import { nativeOperations } from "../server/composition/operations.js";
 import { createSessions } from "../server/composition/sessions.js";
@@ -20,6 +21,10 @@ import { askBeforeDisconnect, type Feature, type FeatureContext } from "../serve
 import type { OwnerClient } from "../terminal/adapters/owner-client.js";
 import { commandLimit, startsManyProcesses } from "./helpers/limits.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
+
+// The thread that asks Docker is built code. This computer has none for these tests.
+vi.mock("../server/adapters/containers.js",async original => ({...await original<typeof import("../server/adapters/containers.js")>(),
+    containerEngine:async () => { throw new ServerError("engine-missing","Docker is not installed."); }}));
 
 startsManyProcesses();
 

@@ -1,6 +1,6 @@
 import {afterEach, beforeEach, describe, expect, it} from "vitest";
 import {spawn, type ChildProcess} from "node:child_process";
-import {chmodSync, chownSync, closeSync, existsSync, fstatSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync} from "node:fs";
+import {chmodSync, chownSync, closeSync, existsSync, fstatSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync} from "node:fs";
 import {request} from "node:http";
 import {connect, type Socket} from "node:net";
 import {tmpdir} from "node:os";
@@ -56,6 +56,8 @@ const clipboard=await import(${JSON.stringify(product("clipboard-server.js"))});
 if(action==='stop')await clipboard.stopClipboardServerIfLast(false);
 else if(action==='retire')await clipboard.retireClipboardServerFromPortFile(process.argv[3]);
 else if(action==='ensure')console.log(JSON.stringify(await clipboard.ensureClipboardSelection()));
+else if(action==='exec'){const given=await clipboard.ensureExecClipboard();
+ const health=await(await fetch('http://127.0.0.1:'+given.port+'/health',{headers:{Authorization:'Bearer '+given.token}})).json();console.log(JSON.stringify({...given,display:health.display}));process.exit();}
 else if(action==='policy'){
  const token='private-state-policy-fixture',instance=clipboard.createClipboardServer(token,'unsupported');
  const port=await instance.start('127.0.0.1');
@@ -83,9 +85,9 @@ else if(action==='policy'){
         for (const descriptor of descriptors) closeSync(descriptor);
         children.length = descriptors.length = sockets.length = daemons.length = 0; childDiagnostics.clear(); rmSync(root, {recursive: true, force: true});
     });
-    function start(action: string) {
+    function start(action: string, more: NodeJS.ProcessEnv = {}) {
         const child = spawn(process.execPath, [driver, action, ...(action === "retire" ? [portFile] : [])], {cwd: root,
-            env: {...process.env, HOME: home, USERPROFILE: home, CCC_HOME: undefined, CCC_PROFILE: undefined, NODE_OPTIONS: undefined, VITEST: undefined},
+            env: {...process.env, HOME: home, USERPROFILE: home, CCC_HOME: undefined, CCC_PROFILE: undefined, NODE_OPTIONS: undefined, VITEST: undefined, DISPLAY: undefined, WAYLAND_DISPLAY: undefined, ...more},
             stdio: ["ignore", "pipe", "pipe", "ipc"]});
         children.push(child); let stdout = "", stderr = "";
         childDiagnostics.set(child, () => stderr.slice(-2048));
@@ -140,8 +142,32 @@ else if(action==='policy'){
         if (process.platform !== "win32") expect(after.mode & 0o777).toBe(0o600);
     });
 
-    it.each(["empty", "permissive"] as const)("refuses an existing %s unqualified publication without repairing its bytes or mode", async state => {
-        writeFileSync(portFile, "", {mode: state === "permissive" ? 0o644 : 0o600}); const before = statSync(portFile);
+    it.each([["nothing", ""], ["zeros", "\0".repeat(38)]])("writes into a file in which a full disk or a power cut left %s", async (_left, bytes) => {
+        writeFileSync(portFile, bytes, {mode: 0o600}); const {ino} = statSync(portFile);
+        start("serve"); await published();
+        expect(statSync(portFile).ino).toBe(ino);
+    });
+    it.runIf(process.platform === "linux")("runs outside of the folder in which the first session began", async () => {
+        start("serve"); await published();
+        expect(readlinkSync(`/proc/${daemons.at(-1)!.pid}/cwd`)).toBe(home);
+    });
+    it.runIf(process.platform === "linux")("gives a session the clipboard of its own screen, also if the shared server was started without one", async () => {
+        start("serve"); const shared = await published();
+        const ask = async (more: NodeJS.ProcessEnv) => { const {code, stdout, stderr} = await start("exec", more).exited; expect(code, stderr).toBe(0); return JSON.parse(stdout.trim()) as {port: number; display: string}; };
+        const [desktop, wayland, remote] = await Promise.all([ask({DISPLAY: ":7"}), ask({DISPLAY: ":7", WAYLAND_DISPLAY: "wayland-1"}), ask({})]);
+        expect([desktop.display, wayland.display]).toEqual(["x11::7", "wayland:wayland-1"]);
+        expect(desktop.port).not.toBe(shared.port);
+        // Without a screen there is nothing better than what is shared.
+        expect(remote).toMatchObject({port: shared.port, display: ""});
+    });
+    it.runIf(process.platform === "linux")("shares the server among the sessions of one screen", async () => {
+        start("serve", {DISPLAY: ":7"}); const shared = await published();
+        const {stdout} = await start("exec", {DISPLAY: ":7"}).exited;
+        expect(JSON.parse(stdout.trim())).toMatchObject({port: shared.port, display: "x11::7"});
+    });
+
+    it("refuses a publication that others can read without repairing its bytes or mode", async () => {
+        writeFileSync(portFile, "", {mode: 0o644}); const before = statSync(portFile);
         const result = await start("serve").exited; expect(result.code).toBe(1);
         expect(readFileSync(portFile, "utf8")).toBe("");
         expect(statSync(portFile)).toMatchObject({ino: before.ino, mode: before.mode, uid: before.uid, size: before.size});

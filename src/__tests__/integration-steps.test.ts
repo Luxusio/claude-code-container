@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { github, jira } from "../../scripts/real-tests/integration-standins.mjs";
 import { localRegistry } from "../automation/adapters/steps.js";
 import { createAutomationFeature } from "../automation/presentation/feature.js";
+import { roomStore } from "../integration/adapters/store.js";
 import { createIntegrationFeature } from "../integration/presentation/feature.js";
 import { nativeProjects } from "../project/composition/native.js";
 import { createEvents } from "../server/application/events.js";
@@ -79,6 +80,66 @@ it("takes an issue on: status, person and one comment, also when the answer to t
     t.issues.push({key:"AB-2",created:later()});
     await eventually(async () => expect((await runs()).find(r => r.subject.key === "AB-2")?.status).toBe("unconfirmed"));
     expect(t.requests.filter(r => r.method === "POST" && r.path.endsWith("AB-2/comment"))).toHaveLength(1);
+});
+
+it("waits with a merge request while the service gives no answer, and creates it afterwards", async () => {
+    const t = await tracker([]), g = await hub();
+    await rule([step("mr","merge-request.create",{repository:"team/app",source:"work/{{issue.key}}",target:"main",title:"{{issue.key}}",connection:"GitHub"})]);
+    g.faults.push({match:"GET /api/v3/repos/team/app/pulls",status:503});
+    t.issues.push({key:"AB-1",created:later()});
+    await eventually(async () => expect((await runs())[0]).toMatchObject({wait:{question:expect.stringContaining("503")}}));
+    const [{id}] = await runs();
+    await call("automationPause",{run:id}); await call("automationResume",{run:id});
+    await eventually(async () => expect((await runs())[0].status).toBe("done"));
+    expect(g.merges).toMatchObject([{source:"work/AB-1"}]);
+});
+
+it("waits to read and change an issue while its service gives no answer", async () => {
+    const t = await tracker([]);
+    await rule([step("status","issue.status",{issue:"{{issue.key}}",status:"progress"})]);
+    t.faults.push({match:"GET /rest/api/2/issue/AB-1",status:503});
+    t.issues.push({key:"AB-1",created:later()});
+    await eventually(async () => expect((await runs())[0]).toMatchObject({wait:{question:expect.stringContaining("503")}}));
+    const [{id}] = await runs();
+    await call("automationPause",{run:id}); await call("automationResume",{run:id});
+    await eventually(async () => expect((await runs())[0].status).toBe("done"));
+});
+
+it("stops waiting after an hour of answers that nobody can use, and says what is wrong", async () => {
+    const t = await tracker([]), start = Date.now(), at = (minutes: number) => vi.useFakeTimers({toFake:["Date"],now:start + minutes * 60000});
+    await rule([step("status","issue.status",{issue:"{{issue.key}}",status:"progress"})]);
+    for (let i = 0; i < 9; i++) t.faults.push({match:"GET /rest/api/2/issue/AB-1",status:500});
+    t.issues.push({key:"AB-1",created:later()});
+    const asked = () => t.requests.filter(r => r.method === "GET" && r.path.includes("/issue/AB-1")).length;
+    await eventually(async () => expect((await runs())[0]).toMatchObject({wait:{question:expect.any(String)}}));
+    const [{id}] = await runs();
+    try {
+        for (const [minutes,status] of [[40,"time"],[80,"failed"]] as const) {
+            const before = asked();
+            at(minutes);
+            await call("automationPause",{run:id}); await call("automationResume",{run:id});
+            await eventually(() => expect(asked()).toBeGreaterThan(before));
+            await eventually(async () => expect((await runs())[0].status).toBe(status));
+        }
+        expect((await runs())[0].steps[0].activity!.error!.message).toContain("500");
+    } finally { vi.useRealTimers(); }
+});
+
+it.each([true,false])("does not count merge requests of a connection that was removed (another one leads there: %s)", async heir => {
+    const t = await tracker([]), g = await hub(), old = (await call("integrationState")).connections.find((c: {name: string}) => c.name === "GitHub").id;
+    const next = heir ? await connect("github","둘째",g.url) : undefined;
+    await rule([step("room","merge-request.room",{most:1}),step("mr","merge-request.create",{repository:"team/app",source:"work/{{issue.key}}",target:"main",title:"{{issue.key}}",connection:next ?? "GitHub"})]);
+    const rooms = roomStore();
+    t.issues.push({key:"AB-1",created:later()});
+    await eventually(async () => expect((await runs()).map(r => r.status)).toEqual(["done"]));
+    rooms.update(places => { places[0].made[0].connection = old; });
+    await call("integrationConnectionRemove",{id:old});
+    expect(rooms.read()[0].made[0].connection).toBe(next ?? old);
+    if (!next) await connect("github","GitHub",g.url);
+    t.issues.push({key:"AB-2",created:later()});
+    const second = async () => (await runs()).find(r => r.subject.key === "AB-2");
+    if (next) await eventually(async () => expect(await second()).toMatchObject({wait:{question:expect.stringContaining("1개")}}));
+    else await eventually(async () => expect((await second())?.status).toBe("done"));
 });
 
 it("lets the next one go on only when a merge request was closed, and tells when nobody could be asked for a review", async () => {

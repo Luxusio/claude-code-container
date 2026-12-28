@@ -27,7 +27,8 @@ import { screenshotFileResult } from "../screenshot-file.mjs";
 import { claimIosDevice, findIosDevice, readIosDevices, transitionIosDevice, updateIosDevice } from "../state/ios-state.mjs";
 import { withOwnerDeviceOperation } from "../state/device-store.mjs";
 import { requiresOwnerDeviceOperation } from "../state/device-operation-policy.mjs";
-import { inspectProcessIdentity, refreshOwnedRuntimeProcessIdentity, signalOwnedRuntimeProcess, terminateOwnedRuntimeProcess, waitForProcessIdentity } from "../state/process-identity.mjs";
+import { refreshOwnedRuntimeProcessIdentity, signalOwnedRuntimeProcess, waitForProcessIdentity } from "../state/process-identity.mjs";
+import { inspectRecordedRuntime, processIsAlive, terminateRecordedRuntime, waitForProcessExit } from "../adapters/recorded-runtime.mjs";
 import { appiumGenerationMatches, transitionAppiumGeneration } from "../state/runtime-generation.mjs";
 import { withTargetStatus } from "../status.mjs";
 import { commitLocalOutputStage, copyStagedInputFile, createLocalOutputStage, discardLocalOutputStage, populateLocalOutputStage, stageLocalInputFile } from "../transfer-file.mjs";
@@ -139,27 +140,8 @@ async function sleep(ms) {
     await new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function processIsAlive(pid) {
-    if (!pid) return false;
-    try {
-        process.kill(pid, 0);
-        return true;
-    } catch {
-        return false;
-    }
-}
-
-async function waitForProcessExit(pid, timeoutMs = 3000) {
-    const deadline = Date.now() + Math.max(0, timeoutMs);
-    while (Date.now() <= deadline) {
-        if (!processIsAlive(pid)) return true;
-        await sleep(50);
-    }
-    return !processIsAlive(pid);
-}
-
 async function terminateOwnedAppiumProcess(appium, label, timeoutMs = 1000) {
-    return terminateOwnedRuntimeProcess({ ...appium, pid: appium?.serverPid }, label, { timeoutMs });
+    return terminateRecordedRuntime({ ...appium, pid: appium?.serverPid }, label, { timeoutMs });
 }
 
 async function deleteAppiumSession(appium) { return createObservationAccess().deleteSession(appium); }
@@ -418,7 +400,7 @@ const iosSimulatorLifecycle = createIosSimulatorLifecycle({
     transitionIosDevice: (...args) => transitionIosDevice(...args),
     signalOwnedRuntimeProcess: (...args) => signalOwnedRuntimeProcess(...args),
     waitForProcessExit: (...args) => waitForProcessExit(...args),
-    inspectProcessIdentity: (...args) => inspectProcessIdentity(...args),
+    inspectProcessIdentity: (...args) => inspectRecordedRuntime(...args),
     deleteAppiumSession: (...args) => deleteAppiumSession(...args),
     terminateOwnedAppiumProcess: (...args) => terminateOwnedAppiumProcess(...args),
     discardLocalOutputStage: (...args) => discardLocalOutputStage(...args),
@@ -585,7 +567,7 @@ const deviceObservation = createDeviceObservation({ kind: "ios-simulator", owner
         return resolved.error || !resolved.simulator ? { matched: false } : {
             matched: true, status: simulatorObservationState(resolved.simulator.state), name: resolved.simulator.name,
         };
-    }, publishObserved: (device, status, simulatorName) => updateIosDevice(device.id, item => item.updatedAt === device.updatedAt && item.status === device.status && item.udid === device.udid && item.simulatorName === device.simulatorName ? { ...item, simulatorName: simulatorName || item.simulatorName, status, updatedAt: now() } : item) });
+    }, publishObserved: (device, status, simulatorName) => updateIosDevice(device.id, item => !item.lifecycle && item.updatedAt === device.updatedAt && item.status === device.status && item.udid === device.udid && item.simulatorName === device.simulatorName ? { ...item, simulatorName: simulatorName || item.simulatorName, status, updatedAt: now() } : item) });
 
 /**
  * Project the shared native stage observation without changing its allocated
@@ -870,7 +852,7 @@ function createObservationAccess(initialXcrun = null) {
         waitBudget: (timeoutMs, intervalMs) => createWaitBudget(timeoutMs, intervalMs),
         appiumEffect: performIosAppiumEffect,
         spawnServer: port => spawnObservationAppium(appium, port),
-        inspectRuntime: runtime => inspectProcessIdentity(runtime?.processIdentity, runtime?.pid),
+        inspectRuntime: runtime => inspectRecordedRuntime(runtime?.processIdentity, runtime?.pid),
         waitIdentity: (pid, timeoutMs) => waitForProcessIdentity(pid, timeoutMs),
         refreshRuntime: runtime => refreshOwnedRuntimeProcessIdentity(runtime),
         terminateRuntime: (runtime, label) => terminateOwnedAppiumProcess(runtime, label),

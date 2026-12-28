@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync } from "node:fs";
-import type { Server } from "node:http";
+import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { join } from "node:path";
-import { probeDeviceRuntimeProcessLiveness } from "../../../../device-lab-process-identity.js";
+import { recordedDeviceRuntimeStartEnded } from "../../../../device-lab-process-identity.js";
 
 const UNUSED_CHECK_MS = 60_000;
 const UNUSED_AFTER_MS = 10 * 60_000;
@@ -13,23 +13,37 @@ export function sessionLockHeld(directory: string, except?: number): boolean {
     catch (error) { return (error as NodeJS.ErrnoException).code !== "ENOENT"; }
     return names.some(name => {
         try {
-            const owner = JSON.parse(readFileSync(join(directory, name), "utf8")) as { pid?: unknown } | number;
+            const owner = JSON.parse(readFileSync(join(directory, name), "utf8")) as { pid?: unknown; startToken?: unknown } | number;
             const pid = typeof owner === "number" ? owner : owner?.pid;
-            return pid !== except && probeDeviceRuntimeProcessLiveness(pid) !== "exited";
+            return pid !== except && !recordedDeviceRuntimeStartEnded(pid, typeof owner === "number" ? null : owner?.startToken);
         } catch (error) { return (error as NodeJS.ErrnoException).code !== "ENOENT"; }
     });
 }
 
-/** Ends a broker that nobody asked anything for a while and that no session can ask any more. */
+interface Work { running: number; last: number }
+const workOf = new WeakMap<Server, Work>();
+function work(server: Server): Work {
+    let entry = workOf.get(server);
+    if (!entry) workOf.set(server, entry = { running: 0, last: performance.now() });
+    return entry;
+}
+
+/** Counts a request as running until its work is done, which can be long after the one who asked hung up. */
+export function countedRequests(handle: (request: IncomingMessage, response: ServerResponse) => Promise<void>) {
+    return async function (this: Server, request: IncomingMessage, response: ServerResponse): Promise<void> {
+        const entry = work(this);
+        entry.running++;
+        try { await handle(request, response); }
+        finally { entry.running--; entry.last = performance.now(); }
+    };
+}
+
+/** Ends a broker that nobody asked anything for a while and that no session can ask any more. Its requests go through `countedRequests`. */
 export function endUnusedBroker(server: Server, sessionsDirectory: string, end: () => void,
     { checkMs = UNUSED_CHECK_MS, afterMs = UNUSED_AFTER_MS } = {}): void {
-    let running = 0, last = performance.now();
-    server.on("request", (_request, response) => {
-        running++;
-        response.once("close", () => { running--; last = performance.now(); });
-    });
+    const entry = work(server);
     const timer = setInterval(() => {
-        if (running > 0 || performance.now() - last < afterMs || sessionLockHeld(sessionsDirectory)) return;
+        if (entry.running > 0 || performance.now() - entry.last < afterMs || sessionLockHeld(sessionsDirectory)) return;
         clearInterval(timer);
         server.close(end);
         server.closeIdleConnections();

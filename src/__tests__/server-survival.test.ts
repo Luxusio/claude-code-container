@@ -1,0 +1,233 @@
+import { randomUUID } from "node:crypto";
+import { EventEmitter } from "node:events";
+import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import type { Worker } from "node:worker_threads";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { captureNativeRuntimeInvocation } from "../container-runtime.js";
+import { containerLookup, type Question } from "../server/adapters/containers.js";
+import { closedSessions, laterArchives, restoredSessions } from "../server/adapters/closed.js";
+import { delegatedJobs } from "../server/adapters/jobs.js";
+import { claimLiveness, runningCommands } from "../server/adapters/other-terminals.js";
+import { program } from "../server/adapters/program.js";
+import { agentCommand, fitting, windowsCommandLength } from "../server/composition/agent-start.js";
+import { sessionClosing } from "../server/composition/closing.js";
+import { restoreSessions } from "../server/composition/restoring.js";
+import { createSessions } from "../server/composition/sessions.js";
+import { bootedAt, lastWindowsStart } from "../system/adapters/booted.js";
+import { parentWatch, replaceServer } from "../system/adapters/supervisor.js";
+import type { OwnerClient } from "../terminal/adapters/owner-client.js";
+import { TerminalError } from "../terminal/domain/session.js";
+import { locksDir } from "../home-layout.js";
+import { getProjectId } from "../utils.js";
+import { temporaryHome } from "./helpers/terminal-owner.js";
+
+// What a server believes, and what it does after an answer that it did not get. Stand-ins that answer when the test says so.
+let home: string;
+const project = "10000000-0000-4000-8000-000000000001", client = randomUUID();
+beforeEach(() => {
+    home = temporaryHome();
+    vi.stubEnv("HOME",home);
+    vi.stubEnv("CCC_PROFILE","");
+});
+afterEach(() => { vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); });
+const ownerOf = (call: (method: string, params: any) => unknown) => ({leftovers:() => [],call:async (method: string, params: any) => call(method,params)}) as unknown as OwnerClient;
+const answer = JSON.stringify({type:"result",subtype:"success",is_error:false,result:"다 했습니다"}) + "\n";
+
+describe("a delegated job",() => {
+    /** `ends`: ends the process. */
+    function job(read: () => unknown, stop: () => unknown = () => ({})) {
+        let ends: (value: unknown) => void = () => undefined;
+        const end = new Promise(done => { ends = done; }), finish = vi.fn(), stops = vi.fn(stop);
+        const owner = ownerOf(method => method === "settled" ? end : method === "read" ? read() : method === "stop" ? stops() : {});
+        const cancel = delegatedJobs(owner,project,client,undefined,1).resume(randomUUID(),"claude",finish);
+        return {cancel,finish,stops,ends:() => ends({state:"exited",exitCode:0})};
+    }
+    it("can be cancelled again after a stop that failed",async () => {
+        let works = false;
+        const {cancel,stops,finish,ends} = job(() => ({data:"",cursor:0,exited:true}),() => { if (!works) throw new TerminalError("unconfirmed","x"); return {}; });
+        cancel();
+        await vi.waitFor(() => expect(stops).toHaveBeenCalledTimes(1));
+        await new Promise(next => setTimeout(next,5));
+        works = true;
+        cancel(); cancel();
+        await vi.waitFor(() => expect(stops).toHaveBeenCalledTimes(2));
+        ends();
+        await vi.waitFor(() => expect(finish).toHaveBeenCalledOnce());
+        expect(finish.mock.calls[0][0]).toBe(false);
+    });
+    it("keeps its result if one reading of it fails",async () => {
+        let failures = 3;
+        const {finish,ends} = job(() => { if (failures-- > 0) throw new TerminalError("internal","x"); return {data:answer,cursor:answer.length,exited:true}; });
+        ends();
+        await vi.waitFor(() => expect(finish).toHaveBeenCalledWith(true,"다 했습니다"));
+    });
+    it("is not called failed if nobody could read its answer, and is left to the next server if this one closes",async () => {
+        const lost = job(() => { throw new TerminalError("not-found","x"); });
+        lost.ends();
+        await vi.waitFor(() => expect(lost.finish).toHaveBeenCalledWith(undefined,expect.stringContaining("could not read its answer")));
+        const closing = job(() => { throw new TerminalError("closing","x"); });
+        closing.ends();
+        await new Promise(next => setTimeout(next,20));
+        expect(closing.finish).not.toHaveBeenCalled();
+    });
+});
+
+describe("closing a session",() => {
+    it.each(["unknown","running"])("ends one that is %s",async state => {
+        const id = randomUUID(), calls: string[] = [], changed = vi.fn(), report = vi.fn();
+        const owner = ownerOf(method => { if (method === "list") return {sessions:[{id,project,state}]}; calls.push(method); return {}; });
+        sessionClosing({owner,closed:closedSessions(),client,changed,report,time:0}).close(project,id);
+        await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(2));
+        expect([calls,report.mock.calls]).toEqual([["claim","stop"],[]]);
+    });
+});
+
+describe("opening again what ended with the computer",() => {
+    const lost = () => ({id:randomUUID(),project,source:"ccc",state:"lost",mode:"pty",createdAt:1,cols:80,rows:24,refs:{environment:"local",runtime:"shell",profile:"default",cwdRef:randomUUID(),checkouts:[]}});
+    function restoring(all: ReturnType<typeof lost>[], start: (request: {requestId: string}) => unknown, closing = () => false) {
+        const report = vi.fn(), sessions = {list:async () => ({sessions:all}),start:vi.fn(async (request: any) => start(request)),remove:async () => ({})};
+        return {report,sessions,run:() => restoreSessions({projects:() => [project],sessions:sessions as never,restored:restoredSessions(),client,enabled:() => true,closing,report,booted:async () => 0})};
+    }
+    it("gives the next server those that this one did not get to",async () => {
+        const all = [lost(),lost(),lost()];
+        await restoring([],() => ({})).run();
+        let opened = 0;
+        const first = restoring(all,() => { opened++; return {id:randomUUID()}; },() => opened === 1);
+        await first.run();
+        expect(opened).toBe(1);
+        const second = restoring(all,() => ({id:randomUUID()}));
+        await second.run();
+        expect(second.sessions.start.mock.calls.map(([r]) => r.requestId)).toEqual(all.slice(1).map(s => s.id));
+    });
+    it("tries each only once",async () => {
+        const all = [lost()];
+        await restoring([],() => ({})).run();
+        const first = restoring(all,() => { throw new Error("x"); }), second = restoring(all,() => ({id:randomUUID()}));
+        await first.run();
+        await second.run();
+        expect([first.report.mock.calls.length,second.sessions.start.mock.calls.length]).toEqual([1,0]);
+    });
+    it("counts as here before although it found nothing at its first start",async () => {
+        await restoring([],() => ({})).run();
+        expect(restoredSessions().fresh()).toBe(false);
+    });
+});
+
+describe("the last start of Windows",() => {
+    const event = (type: string, at: string) => `<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><EventID>27</EventID><TimeCreated SystemTime='${at}'/></System><EventData><Data Name='BootType'>${type}</Data></EventData></Event>`;
+    it("counts a fast start, and not a return from hibernation",async () => {
+        const [a,b,c] = ["2026-12-01T01:00:00.1234567Z","2026-12-02T01:00:00.0000000Z","2026-12-03T01:00:00.0000000Z"];
+        expect(lastWindowsStart(event("0x2",c) + event("0x1",b) + "\r\n" + event("0x0",a))).toBe(Date.parse(b));
+        expect(lastWindowsStart("")).toBeUndefined();
+        const soon = new Date(Date.now() - 1000).toISOString();
+        expect(await bootedAt(true,async () => event("0x1",soon))).toBe(Date.parse(soon));
+        expect(await bootedAt(true,async () => "")).toBeLessThanOrEqual(Date.now());
+    });
+});
+
+describe("the thread that asks Docker",() => {
+    const prepared = {invocation:JSON.parse(JSON.stringify(captureNativeRuntimeInvocation("docker"))) as unknown,containerId:"a".repeat(64),cwd:"/project/x"};
+    /** Each thread says what its answers are. */
+    function threads(...answers: object[]) {
+        const terminated: number[] = [];
+        let now = 0, made = 0;
+        const open = () => {
+            const own = made++, thread = Object.assign(new EventEmitter(),{unref() { /* it is no thread */ },terminate:async () => { terminated.push(own); return 0; },
+                postMessage({id}: Question) { queueMicrotask(() => thread.emit("message",{id,...answers[own]})); }});
+            return thread as unknown as Worker;
+        };
+        return {terminated,lookup:containerLookup(open,async () => undefined,() => now),made:() => made,later() { now += 60000; }};
+    }
+    it("looks for the engine again before a new session, and once more before it says that there is none",async () => {
+        const none = {refused:{code:"engine-missing",message:"x"}}, t = threads(none,{value:prepared},{value:{...prepared,cwd:"/project/y"}});
+        await expect(t.lookup.running("/a","/a")).rejects.toMatchObject({code:"engine-missing"});
+        await expect(t.lookup.running("/a","/a")).rejects.toMatchObject({code:"engine-missing"});
+        expect(t.made()).toBe(1);
+        t.later();
+        expect(await t.lookup.running("/a","/a")).toMatchObject({cwd:"/project/x"});
+        t.later();
+        // Looking goes on with the engine that works.
+        await t.lookup.running("/a","/a");
+        expect(t.made()).toBe(2);
+        expect(await t.lookup.prepared("/a","/a")).toMatchObject({cwd:"/project/y"});
+        expect(t.terminated).toEqual([0,1]);
+    });
+});
+
+describe("the parent of a server",() => {
+    it("on Windows is another process if its number came back",async () => {
+        const starts = ["a","b"], same = parentWatch(process.ppid,true,async () => "a",() => "running" as never);
+        expect(await same()).toBe(true);
+        expect(await parentWatch(process.ppid,true,async () => starts.shift()!,() => "running" as never)()).toBe(false);
+        expect(await parentWatch(process.ppid,true,async () => "a",() => "exited" as never)()).toBe(false);
+        expect(await parentWatch(process.ppid,true,async () => null,() => "running" as never)()).toBe(true);
+        expect(await parentWatch(process.ppid + 1,false)()).toBe(false);
+    });
+    it("no longer listens for signals itself once it only watches its successor",async () => {
+        const next = join(home,"next.mjs"), order: string[] = [];
+        writeFileSync(next,"process.exit(0);");
+        await replaceServer({stop:async () => void order.push("stop"),stopped:() => false,watching:() => void order.push("watching")},next,undefined,undefined,async () => false);
+        expect(order).toEqual(["stop","watching"]);
+        await replaceServer({stop:async () => void order.push("stop"),stopped:() => false,watching:() => void order.push("wrong")},next,1,undefined,async () => true);
+        expect(order).toEqual(["stop","watching","stop"]);
+    });
+});
+
+describe("a first input",() => {
+    const base = {provider:"claude" as const,profile:"default",port:4321,key:"k",entry:"/ccc/index.js",environment:"local"};
+    it("may begin with a dash without naming an option",() => {
+        mkdirSync(join(home,"bin"));
+        writeFileSync(join(home,"bin",process.platform === "win32" ? "claude.exe" : "claude"),"",{mode:0o755});
+        vi.stubEnv("PATH",join(home,"bin"));
+        const args = (text: string) => agentCommand({...base,cwd:home,prompt:{text,mode:"terminal"}}).args.at(-1);
+        expect([args("- 첫째\n- 둘째"),args("--help")]).toEqual(["\n- 첫째\n- 둘째","\n--help"]);
+    });
+    it("is refused with its reason if Windows takes no command of that length",() => {
+        const command = (text: string) => ({file:"C:\\claude.exe",args:[text],cwd:home,mode:"pty" as const,env:{}});
+        expect(windowsCommandLength({file:"a",args:['x"\\']})).toBe('"a" "x\\"\\\\" '.length);
+        expect(() => fitting(command("가".repeat(32000)),false,true)).not.toThrow();
+        expect(() => fitting(command("가".repeat(32000)),true,true)).toThrow(/자쯤 깁니다/);
+        expect(() => fitting(command('"'.repeat(20000)),false,true)).toThrow(expect.objectContaining({code:"unsupported"}));
+        expect(() => fitting(command("가".repeat(90000)),false,false)).not.toThrow();
+    });
+});
+
+it.skipIf(process.platform === "win32")("finds a CLI that was installed for the user after this server started",() => {
+    mkdirSync(join(home,".local/bin"),{recursive:true});
+    const file = join(home,".local/bin/claude");
+    writeFileSync(file,"#!/bin/sh\n");
+    chmodSync(file,0o755);
+    expect(program("claude",{PATH:"/nowhere",HOME:home}).file).toBe(file);
+});
+
+describe("ccc commands in other terminals",() => {
+    const lock = (startToken: string) => JSON.stringify({version:2,pid:process.pid,startToken});
+    it("are told apart from a later process with the same number, as the system answers",async () => {
+        const ask = vi.fn(async () => "win:1");
+        const here = await claimLiveness(lock("win:1"),"win32",ask), other = await claimLiveness(lock("win:2"),"win32",ask);
+        expect([here,other]).toEqual(["active","stale"]);
+        expect(await claimLiveness(lock("win:1"),"win32",async () => null)).toBe("unknown");
+    });
+    it("are not asked about again and again if the system gives no answer",async () => {
+        const root = join(home,"app"), id = getProjectId(root);
+        mkdirSync(locksDir(),{recursive:true});
+        writeFileSync(join(locksDir(),`${id}--${randomUUID()}.lock`),lock("x"));
+        let now = 0;
+        const look = vi.fn(async () => "unknown" as const), commands = runningCommands(look,() => now);
+        await Promise.all([commands(root),commands(root)]);
+        await commands(root);
+        expect(look).toHaveBeenCalledTimes(1);
+        now = 31000;
+        await commands(root);
+        expect(look).toHaveBeenCalledTimes(2);
+    });
+});
+
+it("notes what the user archived while it ran, and forgets what is no longer archived",async () => {
+    const id = randomUUID(), later = laterArchives();
+    later.add(project,id,1);
+    const sessions = createSessions({projects:{list:() => []} as never,owner:ownerOf(() => ({sessions:[]})),entry:"/ccc.js",hosted:() => undefined,host:async () => { throw new Error("none"); },later});
+    await sessions.archiveLeft();
+    expect(later.all()).toEqual({});
+});

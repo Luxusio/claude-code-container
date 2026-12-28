@@ -7,7 +7,7 @@ import { agentIdentity, guestUrl } from "../../agent/adapters/launch.js";
 import { isProvider } from "../../agent/domain/session.js";
 import { kindOf } from "../../failure/domain/index.js";
 import { nativeProjects } from "../../project/composition/native.js";
-import { openTerminal, ownerClient, fenceInput, type OwnerClient, type OwnerLauncher } from "../../terminal/adapters/owner-client.js";
+import { listSessions, openTerminal, ownerClient, fenceInput, type OwnerClient, type OwnerLauncher } from "../../terminal/adapters/owner-client.js";
 import { hasWindow, inWindow, windowSize } from "../../terminal/adapters/window.js";
 import { attached, type HeldSession } from "../../terminal/application/attached.js";
 import { Hold } from "../../terminal/application/hold.js";
@@ -43,9 +43,23 @@ function held(owner: OwnerClient, project: string, id: string, client: string): 
         input:(data,lease,sequence) => owner.call("input",{...mine,data,lease,sequence}),
         fence:(lease,sequence) => fenceInput(owner,{...mine,lease,sequence}),
         resize:(size,lease) => owner.call("resize",{...mine,...size,lease}),
-        result:() => owner.call("settled",{...target,wait:0}),
+        async result() {
+            try { return await owner.call("settled",{...target,wait:0}); }
+            catch (error) {
+                if (!(error instanceof TerminalError) || error.code !== "owner-absent") throw error;
+                const left = (await listSessions(owner,project)).find(s => s.id === id);
+                if (!left) throw new TerminalError("not-found","This session is no longer listed.");
+                return left;
+            }
+        },
     };
 }
+const farewell = {
+    stopped:"[ccc] This session was ended in CCC Web.",
+    lost:"[ccc] The process that held this terminal is gone, and the session with it.",
+    unknown:"[ccc] CCC could not confirm that this session ended, so it may still be running. Look for it in CCC Web, and end it there before you start the same work again.",
+    left:"[ccc] This window left the session.",
+};
 /** Only a server can show a session whose window was closed. */
 const isShown = async () => (await runningServer().catch(() => undefined)) !== undefined;
 
@@ -81,7 +95,7 @@ export async function openTyped(typed: Typed, launcher?: OwnerLauncher): Promise
         }));
         if (outcome.signal !== undefined) return 128 + outcome.signal;
         if (outcome.kind === "ended") return outcome.code;
-        console.error(outcome.kind === "stopped" ? "[ccc] This session was ended in CCC Web." : "[ccc] The process that held this terminal is gone, and the session with it.");
+        console.error(farewell[outcome.kind]);
         return 1;
     } finally { owner.close(); }
 }

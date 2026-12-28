@@ -116,7 +116,7 @@ export function createEnvironments(ports: EnvironmentPorts) {
             if (active(latest(at.container))) return not("busy");
             const {state,reason,socket} = await observe(at);
             // Every start and every preparation refuses such a container.
-            if (socket && !ports.socketAllowed()) return not("replace-needed");
+            if (socket && !ports.socketAllowed(at)) return not("replace-needed");
             if (state === "running") return {...choice,ready:true as const};
             return {...not(state),...(state === "unavailable" && reason ? {code:reason} : {})};
         },
@@ -149,6 +149,8 @@ export function createEnvironments(ports: EnvironmentPorts) {
             });
             return this.list(project);
         },
+        /** Whether a new container of this folder can control the Docker of this computer. */
+        socketAllowed:(target: Target) => ports.socketAllowed(place(target)),
         async state(target: Target) {
             const at = place(target);
             const now = await review(at);

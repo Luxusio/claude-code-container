@@ -12,6 +12,8 @@ import {
     processIdentityMatches,
     readProcessIdentity,
     readProcessIdentityAsync,
+    recordedRuntimeProcessEnded,
+    recordedStartEnded,
     refreshOwnedRuntimeProcessIdentity,
     rememberOwnChild,
     signalOwnedRuntimeProcess,
@@ -19,6 +21,7 @@ import {
     terminateOwnedRuntimeProcessTree,
     waitForProcessIdentity,
 } from "@ccc/device-lab/providers/state/process-identity.mjs";
+import { compareProcessRecords } from "@ccc/device-lab/providers/domain/process-identity.mjs";
 import { heldLauncher } from "./helpers/held-launcher.js";
 
 vi.mock("fs", async original => ({ ...await original<typeof import("fs")>() }));
@@ -81,6 +84,17 @@ describe("device runtime process identity", () => {
             await exited;
             rmSync(directory, { recursive: true, force: true });
         }
+    });
+
+    it("needs the fixed wording only for a record that was not written in it", () => {
+        const live = { pid: 42, startToken: "utc:Mon Dec 28 05:49:42 2026", commandHash: "a".repeat(64), stable: "b".repeat(64) };
+        expect(compareProcessRecords({ ...live }, live)).toBe("match");
+        expect(compareProcessRecords({ ...live, startToken: `${live.startToken}0` }, live)).toBe("mismatch");
+        expect(compareProcessRecords({ ...live, commandHash: "0".repeat(64) }, live)).toBe("mismatch");
+        const older = { ...live, startToken: "ps:Mo 28 Dez 06:49:42 2026", commandHash: "c".repeat(64) };
+        expect(compareProcessRecords(older, live)).toBe("match");
+        expect(compareProcessRecords({ ...older, stable: "d".repeat(64) }, live)).toBe("unavailable");
+        expect(compareProcessRecords({ ...older, startToken: "ps:Mo 28 Dez 06:49:41 2026" }, live)).toBe("mismatch");
     });
 
     it("reads the current process with a stable start token and hashed command", () => {
@@ -672,6 +686,20 @@ describe("device runtime process identity", () => {
             const spawnSync = vi.spyOn(nativeProcess, "spawnSync").mockImplementation(((_executable: unknown, args: string[]) => nativeOutput(args.includes("lstart=") ? "Wed Oct 15 12:00:00 2026 node appium" : "")) as any);
             expect(readProcessIdentity(42, { now: () => Number.MAX_SAFE_INTEGER, remainingMs: () => Number.MAX_SAFE_INTEGER })).toBeTruthy();
             expect(spawnSync.mock.calls.map(call => call[2]?.timeout)).toEqual([5000]);
+        });
+
+        it("gives a slow Windows 20 seconds to answer, and takes silence for no proof of anything", async () => {
+            platform("win32");
+            vi.spyOn(process, "kill").mockReturnValue(true);
+            const spawnSync = vi.spyOn(nativeProcess, "spawnSync").mockReturnValue({ ...nativeOutput(""), status: null, signal: "SIGKILL" } as any);
+            const execFile = vi.spyOn(nativeProcess, "execFile").mockImplementation(((_executable: unknown, _args: unknown, _options: unknown, callback: any) => { callback(new Error("ETIMEDOUT"), "", ""); }) as any);
+            const recorded = { pid: 42, startToken: "windows:2026-12-28T04:25:48.8209708Z", commandHash: "0".repeat(64) };
+            const observation = inspectProcessIdentity(recorded, 42);
+            expect(observation.status).toBe("unavailable");
+            expect(recordedRuntimeProcessEnded(recorded, observation)).toBe(false);
+            expect(recordedStartEnded(42, recorded.startToken)).toBe(false);
+            expect(await readProcessIdentityAsync(42)).toBeNull();
+            for (const call of [...spawnSync.mock.calls, ...execFile.mock.calls]) expect((call[2] as { timeout?: number }).timeout).toBeGreaterThan(19_000);
         });
 
         it("retains the native 10000ms taskkill cap under the finite Windows tree envelope", async () => {

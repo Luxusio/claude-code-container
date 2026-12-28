@@ -276,6 +276,9 @@ export function createDeviceRequest(ports) {
         }
         if (matches.length === 1) return { ok: true, backend: matches[0] };
         if (matches.length > 1) return { ok: false, error: "ambiguous-device-backend", matches };
+        // A kind whose record cannot be read may hold the device.
+        const unread = backends.find((entry) => entry?.error);
+        if (unread) return { ok: false, error: unread.error || "broker-inventory-invalid", stateKey: unread.stateKey };
         return { ok: false, error: "device-backend-not-found" };
     }
 
@@ -443,7 +446,7 @@ export function createDeviceRequest(ports) {
         const requestedBackend = typeof args?.backend === "string" && args.backend ? args.backend : "";
         const inventoryBackend = inferBrokerInventoryLifecycleBackend(inventory, deviceId);
         const explicitHyperVDeleteMiss = name === "device_delete"
-            && inventoryBackend.error === "device-backend-not-found"
+            && !inventoryBackend.ok && inventoryBackend.error !== "ambiguous-device-backend"
             && HYPER_V_LIFECYCLE_BACKENDS.has(requestedBackend);
         if (!inventoryBackend.ok) {
             if (inventoryBackend.error === "device-backend-not-found" && !explicitHyperVDeleteMiss) {
@@ -454,7 +457,7 @@ export function createDeviceRequest(ports) {
                     ok: false,
                     error: inventoryBackend.error,
                     deviceId,
-                    matches: inventoryBackend.matches || [],
+                    ...(inventoryBackend.stateKey ? { stateKey: inventoryBackend.stateKey } : { matches: inventoryBackend.matches || [] }),
                     routedBy: "device-lifecycle-broker-implicit",
                 });
             }
@@ -954,8 +957,10 @@ export function createDeviceRequest(ports) {
                 if (!inventory.ok || !Array.isArray(inventory.backends)) {
                     return ports.presentBrokerReceipt(inventory.receipt, {routedBy: "device-list-broker-implicit"});
                 }
-                const failedBackend = inventory.backends.find((entry) => entry?.error);
-                if (failedBackend) {
+                const failed = inventory.backends.filter((entry) => entry?.error
+                    && (!args.backend || LIFECYCLE_STATE_BACKENDS.get(entry.stateKey || "") === args.backend));
+                const [failedBackend] = failed;
+                if (failedBackend && args.backend) {
                     return ports.jsonResult({
                         ok: false,
                         error: failedBackend.error,
@@ -968,7 +973,10 @@ export function createDeviceRequest(ports) {
                     devices: [
                         ports.currentDisplayTarget(),
                         ...inventory.backends.flatMap((entry) => Array.isArray(entry?.devices) ? entry.devices : []),
+                        // These live in the container. The broker does not know them.
+                        ...ports.listLinuxVmDevices(),
                     ].filter((device) => !args.backend || device.backend === args.backend || (args.backend === CURRENT_DISPLAY_DEVICE_ID && device.id === CURRENT_DISPLAY_DEVICE_ID)),
+                    ...(failed.length > 0 ? { partial: true, errors: failed.map(({ stateKey, error }) => ({ stateKey, error })) } : {}),
                     routedBy: "device-list-broker-implicit",
                 });
             }
@@ -1118,16 +1126,9 @@ export function createDeviceRequest(ports) {
                 const routedBy = BROKER_LIFECYCLE_COMMANDS.has(name) ? "device-lifecycle-broker-implicit"
                     : BROKER_MUTATING_DEVICE_TOOLS.has(name) ? "device-mutating-broker-implicit" : "device-readonly-broker-implicit";
                 const inventory = await ports.observeBrokerInventory({ ...probe });
-                if (!inventory.ok) return ports.presentBrokerReceipt(inventory.receipt, {routedBy});
-                if (!Array.isArray(inventory.backends)) {
-                    return ports.jsonResult({ ok: false, error: "broker-inventory-invalid", routedBy });
-                }
-                const failedBackend = inventory.backends.find(entry => entry.error);
-                if (failedBackend) return ports.jsonResult({ ok: false, error: failedBackend.error, stateKey: failedBackend.stateKey, routedBy });
-                if (inventory.backends.some(entry => !Array.isArray(entry.devices))) {
-                    return ports.jsonResult({ ok: false, error: "broker-inventory-invalid", routedBy });
-                }
-                const unattributedTarget = inventory.backends.some(entry =>
+                // The machine is here and needs no broker. Only a second device of this name, really seen there, is in the way.
+                const entries = inventory.ok && Array.isArray(inventory.backends) ? inventory.backends : [];
+                const unattributedTarget = entries.some(entry =>
                     Array.isArray(entry.devices) && entry.devices.some(device => device?.id === args.deviceId)
                     && !LIFECYCLE_STATE_BACKENDS.has(entry.stateKey || ""));
                 if (unattributedTarget) {

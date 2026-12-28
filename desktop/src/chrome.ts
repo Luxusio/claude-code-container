@@ -1,4 +1,5 @@
 import type { BrowserWindow, BrowserWindowConstructorOptions } from "electron";
+import type { ShownPage } from "./page.js";
 
 /** The top row of the page is the top row of the window. The page itself does not know about it: this adds a style to it,
  *  which relies on `.brand` and `main>header`, the two parts of that row in web/app/app.css. test/app.mjs measures that
@@ -24,7 +25,7 @@ body.compact>main>header{padding-left:86px}
 `;
 const right = `body>main>header{padding-right:calc(100vw - env(titlebar-area-width,100vw) + 8px)}`;
 
-export function joinTitleBar(window: BrowserWindow) {
+export function joinTitleBar(window: BrowserWindow, {document}: Pick<ShownPage,"document">) {
     const {webContents:page} = window;
     let room: Promise<string> | undefined;
     const add = (css: string) => page.insertCSS(css).catch(() => "");
@@ -48,12 +49,12 @@ export function joinTitleBar(window: BrowserWindow) {
 
     /** Windows draws the buttons in one color, and the theme of the page can differ from the one of the system. */
     async function followTheme() {
-        const url = page.getURL();
-        for (let shown = ""; !window.isDestroyed() && page.getURL() === url;) {
+        const followed = document();
+        for (let shown = ""; !window.isDestroyed() && document() === followed;) {
             const now = await page.executeJavaScript(`new Promise(done => {
                 const root = document.documentElement, look = () => { const now = root.dataset.theme === "light" ? "light" : "dark"; if (now !== ${JSON.stringify(shown)}) { seen.disconnect(); done(now); } };
                 const seen = new MutationObserver(look); seen.observe(root,{attributeFilter:["data-theme"]}); look(); })`).catch(() => undefined) as keyof typeof symbols | undefined;
-            if (!now || window.isDestroyed()) return;
+            if (!now || window.isDestroyed() || document() !== followed) return;
             symbol = symbols[now];
             overlay();
             shown = now;

@@ -86,7 +86,7 @@ async function sandbox(run, {without = [],...extra} = {}) {
     mkdirSync(bin);
     // Without CCC_PROFILE the quota bar asks for the login of this Mac. That lookup ignores HOME, so it would
     // reach the user's keychain and the provider. The "default" profile lies in the temporary HOME and is empty.
-    const env = {HOME:home,CCC_PROFILE:"default",PATH:[bin,...without.length ? [others(home,without)] : system].join(":"),SHELL:"/bin/sh",LANG:"en_US.UTF-8",GIT_CONFIG_NOSYSTEM:"1",CCC_DEVICE_BROKER_AUTO_START:"0",
+    const env = {HOME:home,CCC_PROGRAM_FOLDERS:"given",CCC_PROFILE:"default",PATH:[bin,...without.length ? [others(home,without)] : system].join(":"),SHELL:"/bin/sh",LANG:"en_US.UTF-8",GIT_CONFIG_NOSYSTEM:"1",CCC_DEVICE_BROKER_AUTO_START:"0",
         // The checks cover automations too. With CCC_AUTOMATION=0 they run as released, without them.
         CCC_AUTOMATION:process.env.CCC_AUTOMATION ?? "1",...extra};
     const servers = new Set(), browsers = new Set();
@@ -215,7 +215,8 @@ async function sandbox(run, {without = [],...extra} = {}) {
                 async click() { await opener.click(); await entry.click(); },
                 async textContent() {
                     await opener.click();
-                    const text = await entry.textContent();
+                    // The menu is drawn when it opens, so one that opened too early never gets the entry.
+                    const text = await entry.textContent({timeout:1500}).catch(() => undefined);
                     await page.keyboard.press("Escape");
                     return text;
                 },

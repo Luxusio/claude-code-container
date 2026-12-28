@@ -5,8 +5,7 @@ import { agentIdentity, containerAgent, hostUrl } from "../../agent/adapters/lau
 import { nativeArguments, type Prompt } from "../../agent/adapters/native.js";
 import { longestAssigned } from "../../agent/domain/assignment.js";
 import { maximumPrompt } from "../../agent/domain/message.js";
-import { runtimeFacts } from "../../agent/domain/index.js";
-import type { TalkRuntime } from "../../agent/domain/conversation.js";
+import { runtimeFacts, type TalkRuntime } from "../../agent/domain/index.js";
 import type { Provider } from "../../agent/domain/session.js";
 import { accountEnvironment } from "../../credentials/domain/session-account.js";
 import { linkedCodexVariable, preparedContainerVariable } from "../../environment/domain/environment.js";
@@ -19,7 +18,8 @@ import type { Hold } from "../../terminal/application/hold.js";
 import type { Command } from "../../terminal/ports/host.js";
 import { preparedContainer } from "../adapters/containers.js";
 import { ServerError } from "../adapters/errors.js";
-import { program } from "../adapters/program.js";
+import { startOf } from "../../tool/adapters/local.js";
+import type { Program } from "../../tool/domain/index.js";
 import type { AccountAssignment, AccountService, PluginService } from "../presentation/services.js";
 import { referencesOf, type Folders } from "./session-place.js";
 
@@ -73,7 +73,7 @@ export async function toolCommand({entry,container}: Pick<AgentStartPorts,"entry
     {environment,profile,root,cwd}: {environment: string; profile: string; root: string; cwd: string}): Promise<Command> {
     const env = terminalEnvironment(cwd), words = resuming[runtime](id);
     if (environment === "local") {
-        const {file,args} = program(runtime,env);
+        const {file,args} = await startOf(runtime,cwd);
         return {file,args:[...args,...words],cwd,mode:"pty",env};
     }
     checkAgentFolder(root,cwd);
@@ -85,12 +85,26 @@ export async function toolCommand({entry,container}: Pick<AgentStartPorts,"entry
 /** Agents in Docker join a container that already runs, like shells. Starting one may replace it and lose its files, so the user does that explicitly. */
 export const agentContainer = async (cwd: string, profile: string, find: FindContainer = preparedContainer) =>
     (await find(cwd,cwd,profile === "default" ? undefined : profile)).containerId;
-function checkPrompt(provider: Provider, {text,mode,reports}: Prompt) {
+/** The first input as an argument that its CLI can only take for words. A list or a title may begin with a dash, which would name an option. */
+function firstInput(provider: Provider, {text,mode,reports}: Prompt): string {
     // Antigravity takes a first input only for work that ends with its answer.
     const refused = provider === "antigravity" && mode === "terminal";
-    const looksLikeOption = text.startsWith("-") || text.includes("\0");
-    if (refused || looksLikeOption || !text.trim() || text.length > maximumPrompt + (reports ? longestAssigned : 0))
+    if (refused || text.includes("\0") || !text.trim() || text.length > maximumPrompt + (reports ? longestAssigned : 0))
         throw new ServerError("unsupported","This CLI cannot start with this input.");
+    return text.startsWith("-") ? "\n" + text : text;
+}
+/** Windows accepts so many characters for a program and all its arguments, with the end of the text. */
+const longestWindowsCommand = 32766;
+/** `ccc` passes the arguments on to Docker, in a command line that also names the container and its settings. */
+const passedOn = 3000;
+/** How long the arguments are for Windows, which gets them as one text: in quotes, and with a backslash before each quote and before the backslashes in front of one. */
+export const windowsCommandLength = ({file,args}: Pick<Command,"file" | "args">) => [file,...args].reduce((sum,arg) =>
+    sum + arg.length + 3 + [...arg.matchAll(/(\\*)("|$)/g)].reduce((more,[,slashes,quote]) => more + slashes.length + (quote ? 1 : 0),0),0);
+/** Refuses what Windows would refuse without saying why. */
+export function fitting(command: Command, inside: boolean, windows = process.platform === "win32"): Command {
+    const over = windows ? windowsCommandLength(command) - (longestWindowsCommand - (inside ? passedOn : 0)) : 0;
+    if (over > 0) throw new ServerError("unsupported",`Windows에서 시작하기에는 첫 지시가 ${over.toLocaleString("ko-KR")}자쯤 깁니다. 지시를 줄이거나, 긴 내용을 프로젝트의 파일에 적고 그 파일을 읽으라고 지시하세요.`);
+    return command;
 }
 
 interface AgentCommand {
@@ -116,12 +130,14 @@ interface AgentCommand {
     entry: string;
     account?: AccountAssignment;
     container?: string;
+    /** What starts the CLI on this computer. */
+    program?: Program;
 }
 /** Turns the choice of environment and runtime into one command. The account was decided before. */
 export function agentCommand(request: AgentCommand): Command {
-    const {environment,provider,cwd,profile,port,key,task,prompt,resume,fork = false,folders = [],plugins = [],skills = [],main,readable,entry,account,container} = request;
+    const {environment,provider,cwd,profile,port,key,task,resume,fork = false,folders = [],plugins = [],skills = [],main,readable,entry,account,container,program} = request;
     if (main !== undefined && (environment !== "local" || provider !== "claude")) throw new ServerError("unsupported","The main agent runs as Claude on this computer.");
-    if (prompt) checkPrompt(provider,prompt);
+    const prompt = request.prompt && {...request.prompt,text:firstInput(provider,request.prompt)};
     const conversation = resume === undefined ? [] : resumeArguments(provider,resume,fork);
     // A container sees only the folder it was created with.
     if (environment !== "local" && folders.length) throw new ServerError("unsupported",oneFolder);
@@ -132,9 +148,10 @@ export function agentCommand(request: AgentCommand): Command {
         if (profile !== "default") throw new ServerError("unsupported","Agents on this computer use its own login. Select Docker for a CCC profile.");
         const url = hostUrl(port);
         const hooks = localHooks();
-        const [name,...args] = nativeArguments(provider,url,task,prompt,folders,{plugins,skills,main,readable,conversation,hooks});
-        const {file,args:before} = program(name,env), direct = {file,args:[...before,...args]};
-        return {...(provider === "codex" && mode === "pty" ? linkedCodex(before[0] ?? file,args) : direct),cwd,mode,env:{...env,...hooks.env,...agentIdentity(key,url)}};
+        if (!program) throw new Error("The program was not looked for.");
+        const [,...args] = nativeArguments(provider,url,task,prompt,folders,{plugins,skills,main,readable,conversation,hooks});
+        const {file,args:before} = program, direct = {file,args:[...before,...args]};
+        return fitting({...(provider === "codex" && mode === "pty" ? linkedCodex(before[0] ?? file,args) : direct),cwd,mode,env:{...env,...hooks.env,...agentIdentity(key,url)}},false);
     }
     const command = containerAgent(entry,provider,port,key,profile,task,prompt,{plugins,skills,readable,conversation});
     const own = withProfile(env,profile);
@@ -142,7 +159,7 @@ export function agentCommand(request: AgentCommand): Command {
     const login = account ? {...Object.fromEntries(accountEnvironment(Object.entries(own))),...account.env} : own;
     const joined: Record<string,string> = container === undefined ? {} : {[preparedContainerVariable]:container};
     const linked: Record<string,string> = provider === "codex" && mode === "pty" ? {[linkedCodexVariable]:codexLink(profile)} : {};
-    return {...command,cwd,mode,env:{...login,...command.env,...joined,...linked}};
+    return fitting({...command,cwd,mode,env:{...login,...command.env,...joined,...linked}},true);
 }
 
 interface AgentStartPorts {
@@ -180,6 +197,8 @@ interface AgentIdentity {
     /** The conversation to continue, and the session that had it. */
     resume?: string;
     resumeOf?: string;
+    /** Opens a copy of the conversation in `resume`. */
+    copy?: boolean;
     signIn?: boolean;
 }
 interface PreparedAgent {
@@ -193,7 +212,7 @@ export async function prepareAgent(ports: AgentStartPorts, work: AgentWork): Pro
     const {provider,environment,profile,checkout,cwd,others,forkOf,prompt,main,joins = true} = work;
     const docker = environment === "docker";
     if (work.account && !docker) throw new ServerError("unsupported","Agents on this computer use its own login. Select Docker to choose an account.");
-    if (prompt) checkPrompt(provider,prompt);
+    if (prompt) firstInput(provider,prompt);
     if (provider !== "antigravity") await requireHelper("link");
     if (docker) {
         checkAgentFolder(checkout.path,cwd);
@@ -202,25 +221,26 @@ export async function prepareAgent(ports: AgentStartPorts, work: AgentWork): Pro
     }
     // `ccc` would pull an image, create a container or replace a stopped one, which is the user's decision.
     const prepared = docker && joins ? await agentContainer(cwd,profile,ports.container) : undefined;
+    const program = docker ? undefined : await startOf(provider,cwd);
     // An agent works without its plugins, for example if nobody can read which ones are on. The plugin page tells why.
     let plugins: string[] = [];
     try { if (main === undefined && provider !== "antigravity") plugins = ports.plugins?.()?.names(work.project) ?? []; }
     catch (error) { noted("Plugins are left out of a session",error); }
     const refs = referencesOf(work,{...work,runtime:provider});
 
-    async function begin({session,key,port,task,resume,resumeOf = forkOf,signIn}: AgentIdentity, hold: Hold): Promise<Command> {
+    async function begin({session,key,port,task,resume,resumeOf = forkOf,copy = forkOf !== undefined,signIn}: AgentIdentity, hold: Hold): Promise<Command> {
         const accounts = ports.accounts?.();
         const account = docker ? await accounts?.assign({session,profile,runtime:provider,account:work.account,resumeOf,signIn}) : undefined;
         if (account) hold.take({never:() => account.failed()});
         // Until its CLI reports, the new session shows the conversation it was opened with. A copy is another conversation.
-        if (resume && !forkOf) accounts?.conversation?.(session,resume,{runtime:provider,...(docker ? {profile} : {})});
+        if (resume && !copy) accounts?.conversation?.(session,resume,{runtime:provider,...(docker ? {profile} : {})});
         const skills = provider === "antigravity" || main !== undefined ? [] : await ports.plugins?.()?.skills(work.project,session,{provider,environment:docker ? "docker" : "local",profile}) ?? [];
         if (skills.length) hold.take({never:() => ports.plugins?.()?.release(session)});
-        return agentCommand({environment,provider,cwd,profile,port,key,task,prompt,resume,fork:forkOf !== undefined,
+        return agentCommand({environment,provider,cwd,profile,port,key,task,prompt,resume,fork:copy,
             folders:others.map(o => o.cwd),plugins,main,
             ...(provider === "claude" && main === undefined ? {readable:docker ? attachedInContainer : attachmentFolder(work.project)} : {}),
             skills:provider === "claude" ? [...skills,claudeLink(docker ? profile : undefined)] : skills,
-            entry:ports.entry,account,container:prepared});
+            entry:ports.entry,account,container:prepared,program});
     }
     return {refs,begin};
 }

@@ -5,6 +5,7 @@ import { zstdCompressSync } from "node:zlib";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { windowsTicks } from "../agent/adapters/past-open.js";
 import { coordinator } from "../agent/adapters/server.js";
+import { _setRuntimeInfoForTest } from "../container-runtime.js";
 import { locksDir } from "../home-layout.js";
 import { createProfile } from "../profile.js";
 import { nativeProjects } from "../project/composition/native.js";
@@ -36,6 +37,8 @@ beforeEach(() => {
     root = join(home,"my.app"); mkdirSync(root); createProfile("work");
     for (const name of ["claude","codex"]) writeFileSync(join(home,name),"#!/bin/sh\n",{mode:0o755});
     vi.stubEnv("PATH",home);
+    // No container program is in that folder, and this computer may have none.
+    _setRuntimeInfoForTest({runtime:"docker"});
     const projects = nativeProjects(), found = projects.open(root);
     project = found.project.id; checkout = found.checkout.id;
     agents = coordinator(() => () => {},20000);
@@ -165,6 +168,29 @@ it("knows the folders that apps make for a conversation without a project", asyn
     nativeProjects().open(codexMade);
     expect((await loose()).get(codexMade)).toBeUndefined();
     expect(nativeProjects().open(codexMade,undefined,true).project.loose).toBeUndefined();
+});
+
+it("offers no folder that the system throws away, until the user connects it", async () => {
+    const temporary = join(home,"temp"), tried = join(temporary,"trial/shop"); mkdirSync(tried,{recursive:true});
+    claude(1,"시험",{cwd:tried}); claude(2,"내 일");
+    for (const name of ["TEMP","TMP","TMPDIR"]) vi.stubEnv(name,temporary);
+    expect((await folders()).folders.map(f => f.path)).toEqual([root]);
+    nativeProjects().open(tried);
+    expect((await folders()).folders.map(f => f.path)).toEqual([root,tried]);
+});
+
+it("opens a copy of one that is open elsewhere, and leaves the original to others", async () => {
+    const id = claude(1,"결제 오류");
+    await start({conversation:id,copy:true});
+    expect(open[0].args.slice(-3)).toEqual(["--resume",id,"--fork-session"]);
+    // Until its CLI reports, nobody knows which conversation the copy has. The original stays in the list.
+    expect(talks.size).toBe(0);
+    expect((await list()).map(t => t.id)).toEqual([id]);
+    await start({conversation:id});
+    expect(open).toHaveLength(2);
+    await start({conversation:id,copy:true});
+    expect(open).toHaveLength(3);
+    await expect(start({copy:true})).rejects.toMatchObject({code:"unsupported"});
 });
 
 it("leaves out what Codex copied from Claude, until somebody goes on with the copy", async () => {

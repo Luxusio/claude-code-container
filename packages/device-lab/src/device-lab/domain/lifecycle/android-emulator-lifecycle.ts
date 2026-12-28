@@ -1,3 +1,4 @@
+import { deviceNameSlug } from "../../../../providers/domain/device-name.mjs";
 /** The authenticated broker variant deliberately keeps its own lifecycle DTOs. */
 export interface BrokerAndroidLifecycleRequest {
     ok: true;
@@ -99,13 +100,19 @@ export function brokerAndroidSerial(device: unknown): string | null {
     return brokerAndroidField(device, "serial") || (brokerAndroidNumber(device, "port") ? `emulator-${brokerAndroidNumber(device, "port")}` : null);
 }
 
+/** The fields of a record that name the emulator at this serial. */
+export function brokerAndroidAddress(device: Record<string, unknown>, serial: string): Record<string, unknown> {
+    const port = Number(serial.slice("emulator-".length));
+    return { ...(Number.isInteger(port) ? { port } : {}), ...("serial" in device ? { serial } : {}) };
+}
+
 export function brokerAndroidCommandSucceeded(result: BrokerAndroidProviderResult<unknown>): boolean {
     return result.ok === true;
 }
 
 export function brokerAndroidAvdName(ownerId: string, create: Record<string, unknown>, fallbackName: string): string {
     return typeof create.avdName === "string" && create.avdName ? create.avdName
-        : `ccc-${ownerId}-${String(fallbackName || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48) || "device"}`;
+        : `ccc-${ownerId}-${deviceNameSlug(fallbackName, { fallback: "device" }) || "device"}`;
 }
 
 export function brokerAndroidRecord(ownerId: string, parsed: BrokerAndroidLifecycleRequest, create: Record<string, unknown>, name: string, avdName: string, avdRoot: string, now: string): Record<string, unknown> {

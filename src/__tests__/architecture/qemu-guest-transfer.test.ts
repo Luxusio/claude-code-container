@@ -19,6 +19,7 @@ function transferPorts(): QemuGuestTransferPorts {
         copyPlan: (_plan, destination) => ({ ok: true, destinationPath: destination, files: 1, bytes: 4 }),
         transportRunner: () => () => ({ ok: true }), preflightTransport: () => ({ ok: true }),
         exists: () => false, removeDirectory: () => undefined, ensureDirectory: () => undefined,
+        pullStage: destination => `${destination}.stage`, publishDirectory: () => undefined, removeSkipped: () => undefined,
         writeLab: () => undefined, clock: () => "completed",
     };
 }
@@ -32,7 +33,7 @@ describe("QEMU guest transfer policy", () => {
         expect(createQemuGuestTransferApplication(ports).pull({ labId: "lab", guestPath: "/artifacts/run", destinationPath: "current" })).toMatchObject({
             ok: false, error: "guest-transport-unavailable", cleanedDestination: true,
         });
-        expect(remove).toHaveBeenCalledWith("/lab/artifacts/current");
+        expect(remove).toHaveBeenCalledWith("/lab/artifacts/current.stage");
         expect(publish).not.toHaveBeenCalled();
     });
 
@@ -56,6 +57,19 @@ describe("QEMU guest transfer policy", () => {
         catch (error) { observed = error; }
         expect(observed).toBe(fault);
         expect(publish).not.toHaveBeenCalled();
+    });
+
+    it("puts what arrived in place only after it was checked, without what may not be copied", () => {
+        const ports = transferPorts(), steps: string[] = [];
+        ports.transportRunner = () => transport => { steps.push(`pull ${transport.destinationPath}`); return { ok: true, note: "wrote /artifacts/run from /home/someone/x, token=abc" }; };
+        ports.scanCopySource = path => { steps.push(`scan ${path}`); return { ok: true, sourceRoot: path, rootIsFile: false, files: [], totalBytes: 0, skipped: [{ path: ".env", reason: "copy-source-secret-looking-file" }] }; };
+        ports.removeSkipped = (stage, path) => { steps.push(`remove ${stage}/${path}`); return undefined; };
+        ports.publishDirectory = (stage, destination) => { steps.push(`publish ${stage} ${destination}`); return undefined; };
+        expect(createQemuGuestTransferApplication(ports).pull({ labId: "lab", guestPath: "/artifacts/run", destinationPath: "current" })).toMatchObject({
+            ok: true, skipped: [{ path: ".env" }], result: { note: "wrote /artifacts/run from <provider-internal>, token=<provider-internal>" },
+        });
+        const stage = "/lab/artifacts/current.stage";
+        expect(steps).toEqual([`pull ${stage}`, `scan ${stage}`, `remove ${stage}/.env`, `publish ${stage} /lab/artifacts/current`]);
     });
 
     it("retains a successful destination when recording completion throws", () => {

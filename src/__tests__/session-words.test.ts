@@ -111,6 +111,7 @@ const others: Record<string,string> = {
     "web/home/edit.ts":"the button that ends editing the home page",
     "web/inbox/parts/notice.ts":"kinds of notices, also of automations",
     "web/talk/view.ts":"steps of an agent in a conversation",
+    "web/talk/wrapped.ts":"jobs that an agent ran in the background",
     "web/integrations/issues.ts":"issues that wait",
     "web/integrations/mapping.ts":"issues that wait",
     "web/integrations/model.ts":"whether an issue still takes a place",

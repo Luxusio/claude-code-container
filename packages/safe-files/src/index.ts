@@ -211,15 +211,21 @@ export function readFileNow(path: string, most: number, root?: string): Buffer {
     } finally { closeSync(fd); }
 }
 
+/** What lies in a held folder. */
+export function listIn(held: Held): Dirent[] {
+    const found = readdirSync(held.at,{withFileTypes:true});
+    held.verify();
+    // Linux shows a folder that was deleted meanwhile as an empty one.
+    if (!found.length && statSync(held.at).nlink === 0) throw gone(held.path);
+    return found;
+}
 export interface Found { path: string; kind: "file" | "folder" | "other" }
 const kindOf = (e: Dirent): Found["kind"] => e.isDirectory() ? "folder" : e.isFile() ? "file" : "other";
 /** Reads all files below `folder`, one after the other. `take`: says how many bytes of a file are wanted at most, nothing to leave it out,
  *  and is asked about folders and links too. */
 export async function readTree(root: string, folder: string, take: (found: Found) => number | undefined, use: (path: string, bytes: Buffer) => void): Promise<void> {
     await withinSlowly(root,folder,async held => {
-        const entries = readdirSync(held.at,{withFileTypes:true});
-        held.verify();
-        for (const e of entries) {
+        for (const e of listIn(held)) {
             const path = folder ? folder + "/" + e.name : e.name, kind = kindOf(e), most = take({path,kind});
             if (most === undefined) continue;
             if (kind === "folder") { await readTree(root,path,take,use); continue; }
@@ -312,7 +318,7 @@ export function removeBelow(root: string, path: string) {
             const target = join(at,name);
             if (!lstatSync(target).isDirectory()) { verify(); unlinkSync(target); return; }
             within(root,path,inside => {
-                for (const e of readdirSync(inside.at,{withFileTypes:true})) {
+                for (const e of listIn(inside)) {
                     if (e.isDirectory()) removeBelow(root,path + "/" + e.name);
                     else { inside.verify(); try { unlinkSync(join(inside.at,e.name)); } catch (error) { if (!absent(error)) throw error; } }
                 }

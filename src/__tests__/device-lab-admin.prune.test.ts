@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
     DeviceLabProjectEnumerationError,
     cleanupOwnerDevices,
-    deleteOwnerDevice,
     devicesCli,
     devicesCliAsync,
     formatDevicesAllProjectsList,
@@ -76,6 +75,7 @@ function pruneTrace( initial: PruneRows, options: PruneOptions = {}) {
             }
             return decide();
         },
+        releaseWindowsClaim: () => undefined,
         removeRecord(owner, backend, expected) {
             trace.push(["remove", owner, backend.stateKey, structuredClone(expected)]);
             if (Object.hasOwn(options, "removeFault")) throw options.removeFault;
@@ -188,9 +188,9 @@ describe("device-lab admin delete, prune, and CLI commands", () => {
         expect(JSON.parse(readFileSync(f.aggregateFile, "utf8"))).toEqual({ leases: [f.lease] });
     });
 
-    it("cleanup rethrows raw publication failure after restoring both matching physical leases", () => {
+    it("cleanup reports a publication failure after restoring both matching physical leases", () => {
         const cwd = "/project/admin-cleanup-native-publication-compensation";
-        const f = matchingDetachedLease(cwd), fault = { native: "cleanup publication" };
+        const f = matchingDetachedLease(cwd), fault = new Error("cleanup publication");
         f.current.status = "attached";
         writeFileSync(f.androidDeviceFile, JSON.stringify({ devices: f.devices }));
         const actualWrite = sharedState.writeJsonFileAtomically, order: string[] = [];
@@ -200,16 +200,15 @@ describe("device-lab admin delete, prune, and CLI commands", () => {
             if (file === f.androidDeviceFile) { order.push("owner"); throw fault; }
             return actualWrite(file, value);
         });
-        let caught: unknown;
-        try { cleanupOwnerDevices(cwd, 37); } catch (error) { caught = error; }
-        expect(caught).toBe(fault);
-        expect(order).toEqual(["aggregate", "owner", "lease", "aggregate"]);
+        expect(cleanupOwnerDevices(cwd, 37).results.find(result => result.id === f.current.id)).toMatchObject({ status: "failed", reason: fault.message });
+        // The clean-up goes on with the other device.
+        expect(order.slice(0, 4)).toEqual(["aggregate", "owner", "lease", "aggregate"]);
         expect(fixture.readDevices(f.androidDeviceFile)).toEqual(f.devices);
         expect(JSON.parse(readFileSync(f.leaseFile, "utf8"))).toEqual(f.lease);
         expect(JSON.parse(readFileSync(f.aggregateFile, "utf8"))).toEqual({ leases: [f.lease] });
     });
 
-    it.each(["release", "publication"])("cleanup preserves exact ordered raw errors when %s compensation fails", kind => {
+    it.each(["release", "publication"])("cleanup reports the error and goes on when %s compensation fails", kind => {
         const cwd = "/project/admin-cleanup-native-rollback-errors";
         const f = matchingDetachedLease(cwd);
         f.current.status = "attached";
@@ -230,16 +229,10 @@ describe("device-lab admin delete, prune, and CLI commands", () => {
             if (file === f.leaseFile) { order.push("lease"); throw leaseRollback; }
             return actualWrite(file, value);
         });
-        let caught: unknown;
-        try { cleanupOwnerDevices(cwd, 37); } catch (error) { caught = error; }
-        expect(caught).toBeInstanceOf(AggregateError);
-        const failure = caught as AggregateError;
-        expect(failure.message).toBe(kind === "release" ? "physical-lease-aggregate-rollback-failed" : "physical-lease-owner-state-rollback-failed");
-        expect(failure.errors).toHaveLength(kind === "release" ? 2 : 3);
-        expect(failure.errors[0]).toBe(primary);
-        if (kind === "publication") expect(failure.errors[1]).toBe(leaseRollback);
-        expect(failure.errors.at(-1)).toBe(aggregateRollback);
-        expect(order).toEqual(kind === "release" ? ["aggregate", "unlink", "aggregate"] : ["aggregate", "owner", "lease", "aggregate"]);
+        expect(cleanupOwnerDevices(cwd, 37).results.find(result => result.id === f.current.id)).toMatchObject({
+            status: "failed", reason: kind === "release" ? "physical-lease-aggregate-rollback-failed" : "physical-lease-owner-state-rollback-failed",
+        });
+        expect(order.slice(0, kind === "release" ? 3 : 4)).toEqual(kind === "release" ? ["aggregate", "unlink", "aggregate"] : ["aggregate", "owner", "lease", "aggregate"]);
         expect(fixture.readDevices(f.androidDeviceFile)).toEqual(f.devices);
         expect(nativeFs.existsSync(f.leaseFile)).toBe(kind === "release");
         if (kind === "release") expect(JSON.parse(readFileSync(f.leaseFile, "utf8"))).toEqual(f.lease);
@@ -485,20 +478,6 @@ describe("device-lab admin delete, prune, and CLI commands", () => {
         expect(JSON.parse(readFileSync(f.aggregateFile, "utf8"))).toEqual({ leases: [] });
     });
 
-    it("deletes only owned stopped devices and refuses running definitions", () => {
-        const cwd = "/project/admin-delete-test";
-        const { androidFile, otherOwnerFile } = fixture.setupFixture(cwd);
-
-        const running = deleteOwnerDevice("android-running", cwd);
-        const stopped = deleteOwnerDevice("android-owned", cwd);
-
-        expect(running.ok).toBe(false);
-        expect(running.text).toContain("Refusing to delete android-running while status is running");
-        expect(stopped.ok).toBe(true);
-        expect(fixture.readDeviceIds(androidFile)).toEqual(["android-running:running"]);
-        expect(fixture.readDeviceIds(otherOwnerFile)).toEqual(["android-foreign:running"]);
-    });
-
     it("prunes current-owner stopped definitions while preserving running and foreign devices", () => {
         const cwd = "/project/admin-prune-test";
         const { androidFile, iosFile, otherOwnerFile } = fixture.setupFixture(cwd);
@@ -630,6 +609,7 @@ describe("device-admin prune current ordered policy", () => {
             sameRecord: () => { throw new Error("unexpected comparison"); },
             withRecordLock: () => { throw new Error("unexpected lock"); },
             removeRecord: () => { throw new Error("unexpected removal"); },
+            releaseWindowsClaim: () => { throw new Error("unexpected release"); },
         };
         const prune = createDeviceAdminPrune(ports);
         expect(trace).toEqual([]);

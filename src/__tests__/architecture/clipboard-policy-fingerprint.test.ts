@@ -53,6 +53,7 @@ vi.mock("../../clipboard-startup-lock.js", () => ({
 
 const files = [
     "clipboard-server.js",
+    "clipboard/adapters/host-programs.js",
     "clipboard/domain/snapshot.js",
     "clipboard/domain/text-write.js",
     "clipboard/domain/server-lifecycle.js",

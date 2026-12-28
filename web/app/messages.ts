@@ -64,6 +64,7 @@ Object.assign(common,{
     "folder-invalid":"폴더의 전체 경로를 입력하세요.",
     "folder-not-shown":"이 컴퓨터에서 폴더를 여는 프로그램을 찾지 못했습니다. 프로젝트 화면에 나온 경로를 직접 여세요.",
     "name-invalid":"이 이름으로는 폴더를 만들 수 없습니다. / \\ : * ? \" < > | 문자와 맨 앞이나 맨 뒤의 점을 빼세요. 이름이 길면 줄이세요.",
+    "folder-not-attached":"폴더를 컨테이너에 연결하지 못했습니다. 폴더가 그대로 있는지, Docker가 실행 중인지 확인한 뒤 다시 허락하세요.",
     "folder-unreadable":"이 폴더를 읽을 수 없습니다. 시스템 설정에서 접근 권한을 확인하세요.",
     elsewhere:"현재 브랜치에 없는 커밋입니다. 기록을 다시 읽고 고르세요.",
     moved:"그 사이 새 커밋이 생겨 마지막 커밋이 아닙니다. 기록을 확인하세요.",
@@ -82,6 +83,8 @@ Object.assign(common,{
     "agents-unavailable":"지금은 이 프로젝트에서 에이전트를 시작할 수 없습니다. 서버 출력에서 원인을 확인하세요.",
     "unknown-account":"선택한 계정이 이 프로필에 연결되어 있지 않습니다. 계정을 다시 고르세요.",
     "not-protected":"세션은 이미 실행 중입니다. 다만 다른 ccc 명령이 컨테이너를 멈추지 않도록 보호하지 못했습니다. 다시 시도하세요. 같은 세션의 보호만 다시 시도합니다. 취소해도 세션은 실행 중이며 왼쪽 목록에 있습니다.",
+    "tool-file-missing":"이 경로에 파일이 없습니다. 경로를 확인한 뒤 다시 입력하세요.",
+    "tool-file-broken":({why}: Record<string,unknown>) => "이 파일은 실행되지 않습니다. 다른 파일을 고르거나 도구를 다시 설치하세요." + (typeof why === "string" ? "\n" + why : ""),
     "runtime-missing":({tool}: Record<string,unknown>) => lacking(tool),
     "older-server":"이전 버전의 CCC 서버가 이 프로젝트를 맡고 있습니다. 그 서버를 종료한 뒤 다시 시도하세요.",
     limit:"열린 터미널이 너무 많습니다. 사용하지 않는 세션을 먼저 종료하세요.",
@@ -131,7 +134,7 @@ titlesByCode.push(["engine-","Docker를 사용할 수 없습니다"],["account-"
     ["login-","원격 저장소에 로그인하지 못했습니다"],["host-","서버를 확인하지 못했습니다"],["push-","원격 저장소가 받지 않았습니다"],["fetch-","원격 저장소에서 가져오지 못했습니다"],["disk","디스크에 저장하지 못했습니다"],["runtime-missing","필요한 도구가 없습니다"],["state-unreadable","저장한 상태를 읽지 못했습니다"],["not-responding","CCC 서버가 응답하지 않습니다"],
     ["terminals-exhausted","터미널을 더 열 수 없습니다"],["archive-refused","보관하지 못했습니다"],["folder-not-shown","폴더를 열지 못했습니다"],["attachment-","파일을 전달하지 못했습니다"],["image-undelivered","이미지를 전달하지 못했습니다"],
     ["environment-","실행 환경을 확인하지 못했습니다"],["prepare-","컨테이너를 준비하지 못했습니다"],["not-recreated","컨테이너를 다시 만들지 못했습니다"],["undelivered","터미널에 연결하지 못했습니다"],["time","시간 안에 끝나지 않았습니다"],
-    ["stage-","변경을 고르지 못했습니다"],["unstage-","변경을 빼지 못했습니다"],["commit-","커밋하지 못했습니다"],["branch-","브랜치를 바꾸지 못했습니다"],["job-","맡긴 일을 끝내지 못했습니다"],["login","로그인이 필요합니다"],["limited","요청이 잠시 제한되었습니다"],["unreachable","서비스에 연결하지 못했습니다"],["refused","서비스가 거부했습니다"],["not-saved","저장하지 못했습니다"],["not-readable","읽지 못했습니다"],["switch-","브랜치를 바꾸지 못했습니다"],["stash-partial","변경을 모두 되돌리지 못했습니다"],["stash-","변경을 치워 두지 못했습니다"],
+    ["stage-","변경을 고르지 못했습니다"],["unstage-","변경을 빼지 못했습니다"],["commit-","커밋하지 못했습니다"],["branch-","Git이 작업을 끝내지 못했습니다"],["job-","맡긴 일을 끝내지 못했습니다"],["login","로그인이 필요합니다"],["limited","요청이 잠시 제한되었습니다"],["unreachable","서비스에 연결하지 못했습니다"],["refused","서비스가 거부했습니다"],["not-saved","저장하지 못했습니다"],["not-readable","읽지 못했습니다"],["switch-","브랜치를 바꾸지 못했습니다"],["stash-partial","변경을 모두 되돌리지 못했습니다"],["stash-","Git이 작업을 끝내지 못했습니다"],
     ["tag-","태그를 만들지 못했습니다"],["worktree-","작업 사본을 바꾸지 못했습니다"],["resolve-","충돌을 해결하지 못했습니다"],["activation-","플러그인을 켜지 못했습니다"],["crashed","프로그램이 꺼졌습니다"],["hang","프로그램이 응답하지 않습니다"],["flood","프로그램이 멈췄습니다"],["protocol","응답을 이해하지 못했습니다"],["redirected","서비스의 주소가 바뀌었습니다"],["permission-denied","권한이 없습니다"],["unknown-operation","지원하지 않는 기능입니다"],["abort-","작업을 중단하지 못했습니다"],["cancel-ignored","취소되지 않았습니다"],["events-","일부 변화를 놓쳤습니다"],
     ["owner-","터미널 프로세스를 사용할 수 없습니다"],["provider-","저장소 서비스가 응답하지 않습니다"],["plugin-","플러그인이 요청을 끝내지 못했습니다"]);
 

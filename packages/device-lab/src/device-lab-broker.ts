@@ -1,4 +1,6 @@
+import { deviceNameSlug } from "@ccc/device-lab/providers/domain/device-name.mjs";
 import { waitForExpectedRuntimeExitSync, waitForExpectedRuntimeExitAsync } from "./device-lab/adapters/process/runtime-exit.js";
+import { recordedFileAnswer, recordedFileQuestion, type RecordedFile } from "../providers/domain/recorded-file.mjs";
 import { isUnfinishedMp4 } from "./device-lab/adapters/unfinished-mp4.js";
 import { batchInvocation, quoteBatchArgument } from "./windows-batch.js";
 import { readBrokerOwnerSecret } from "@ccc/device-lab/providers/state/broker-owner-secret.mjs";
@@ -71,6 +73,7 @@ import { desktopGuestCommand, desktopRemoteReadCommand, desktopRemoteReadOutputL
 import { spawn, spawnSync } from "child_process";
 import { accessSync, closeSync, constants as fsConstants, existsSync, fchmodSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, opendirSync, readFileSync, readlinkSync, readdirSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync, writeSync } from "fs";
 import { Agent as HttpAgent, createServer, request as httpRequest, type IncomingMessage, type Server, type ServerResponse } from "http";
+import { createServer as createTcpServer } from "net";
 import { constants as osConstants, homedir, hostname, uptime } from "os";
 import { basename, delimiter, dirname, isAbsolute, join, posix, relative, resolve, sep, win32 } from "path";
 import { fileURLToPath, pathToFileURL } from "url";
@@ -88,6 +91,7 @@ import { readPhysicalLeaseStateFile, readWindowsSandboxLockStateFile, validatePh
 import { deviceLabProjectEnumerationErrorCode, enumerateDeviceProjectIds } from "./device-lab-project-state.js";
 import { assertDeviceLabPathWithinRoot, deviceLabStateFileErrorCode, readDeviceLabBinaryFile, readDeviceLabBinaryFileWithinRoot, readDeviceLabStateFile, readDeviceLabTextFile, withDeviceLabReadableFile, writeDeviceLabBinaryFile } from "./device-lab-state-file.js";
 import { isBrokerServeCommand } from "../providers/domain/broker-command.mjs";
+import { isAndroidWifiSerial } from "../providers/domain/android-wireless.mjs";
 import { fixedPsArguments, fixedPsEnvironment, parseFixedPsFacts } from "../providers/domain/process-identity.mjs";
 import { deviceRuntimeProcessIdentityMatches, deviceRuntimeProcessHasEnded, deviceRuntimeStartTokenAgrees, inspectDeviceRuntimeProcessIdentity, inspectDeviceRuntimeProcessIdentityAsync, probeDeviceRuntimeProcessLiveness, readDeviceRuntimeProcessIdentity, readDeviceRuntimeProcessIdentityAsync, readDeviceRuntimeProcessStartToken, rememberOwnChild, sameDeviceRuntimeProcessStart, signalDeviceRuntimeProcess, signalDeviceRuntimeProcessAsync, type DeviceRuntimeProcessIdentity } from "./device-lab-process-identity.js";
 import { copyFileAtomically, withSharedMutationLock, withSharedMutationLockAsync, writeFileAtomically, writeJsonFileAtomically } from "./device-lab-shared-state.js";
@@ -170,10 +174,10 @@ import {
     repairDeviceLabHyperVSnapshotState,
     restoreDeviceLabHyperVSnapshot,
 } from "./device-lab/broker/hyper-v/snapshots.js";
-import { assertHyperVPrivateDeviceRoot, cleanupHyperVDeviceArtifacts, ensureHyperVPrivateDeviceRoot, hyperVDeviceIncarnationId, hyperVDeviceRoot, hyperVPrivateDeviceRoot, readHyperVIncarnationRecord, validHyperVIncarnationId, writeHyperVIncarnationRecord } from "./device-lab/broker/hyper-v/state.js";
+import { assertHyperVPrivateDeviceRoot, cleanupHyperVDeviceArtifacts, ensureHyperVPrivateDeviceRoot, hyperVDeviceIncarnationId, hyperVDeviceRoot, hyperVPrivateDeviceRoot, readHyperVIncarnationRecord, settleHyperVCreation, unsettledHyperVCreations, validHyperVIncarnationId, writeHyperVIncarnationRecord } from "./device-lab/broker/hyper-v/state.js";
 import { decodeHyperVLinuxSeedObservation, hyperVCreateCommand, hyperVCreateCompensationCommand, hyperVCreatePrologueCommand, hyperVDeleteCommand, hyperVGuestProvisionMediaCommand, hyperVLinuxGuiPrepareCommand, hyperVLinuxGuiReadyCommand, hyperVLinuxNetworkFinalizeCommand, hyperVLinuxScpUploadCommand, hyperVLinuxSeedCommand, hyperVLinuxSshExecCommand, hyperVLinuxSshReadyCommand, hyperVReadinessCommand, hyperVRebootCommand, hyperVSnapshotName, hyperVStartCommand, hyperVStatusCommand, hyperVStopCommand, hyperVVmName, parseHyperVCreatePrologueFailure, parseHyperVCreatePrologueObservation, parseHyperVDeleteObservation, parseHyperVReadiness, parseHyperVVmObservation, ownershipMarker } from "./host-control/hyper-v/index.js";
 import { iosSimulatorCreateCommand, iosSimulatorCreatedUdid, iosSimulatorDeleteCommand } from "@ccc/device-lab/device-lab/providers/ios-simulator.js";
-import { endUnusedBroker } from "./device-lab/broker/launch/adapters/unused-broker.js";
+import { countedRequests, endUnusedBroker } from "./device-lab/broker/launch/adapters/unused-broker.js";
 import { DEVICE_LAB_VERSION } from "./version.js";
 
 export const DEVICE_BROKER_DEFAULT_HOST = "127.0.0.1";
@@ -189,6 +193,8 @@ export const DEVICE_BROKER_ERROR_RESPONSE_LIMIT = 256 * 1024;
 export const DEVICE_BROKER_CONTROL_RESPONSE_LIMIT_BYTES = 1024 * 1024;
 export const DEVICE_BROKER_RPC_RESPONSE_LIMIT_BYTES = 64 * 1024 * 1024;
 const DEVICE_BROKER_STATUS_PROBE_TIMEOUT_MS = 5000;
+/** How much longer a broker of this CCC may leave a question unanswered before it counts as hung and is replaced. */
+const DEVICE_BROKER_SILENCE_MS = 10_000;
 const DEVICE_BROKER_INVALID_RESPONSE_RAW_LIMIT_BYTES = 32 * 1024;
 export const DEVICE_BROKER_INVENTORY_FILE_LIMIT = 256 * 1024;
 export const DEVICE_BROKER_INVENTORY_DEVICE_LIMIT = 200;
@@ -940,8 +946,16 @@ function readBrokerWindowsSandboxLock(): Record<string, unknown> | null {
     return readWindowsSandboxLockStateFile(brokerWindowsSandboxLockPath());
 }
 
-function staleBrokerWindowsSandboxLock(lock: Record<string, unknown> | null): boolean {
-    return Boolean(lock?.bootId && !sameBootIdentity(lock.bootId, currentBootId()));
+/** Longer than a sandbox can take from its claim until Windows lists it. */
+const WINDOWS_SANDBOX_START_MS = 5 * 60_000;
+
+/** The sandbox of a claim ended with a restart of Windows, or when somebody closed its window. */
+function staleBrokerWindowsSandboxLock(lock: Record<string, unknown> | null, running?: readonly string[]): boolean {
+    if (!lock) return false;
+    if (lock.bootId && !sameBootIdentity(lock.bootId, currentBootId())) return true;
+    const sandboxId = field(lock, "sandboxId"), age = Date.now() - Date.parse(String(lock.updatedAt));
+    return running !== undefined && isGuid(sandboxId) && age > WINDOWS_SANDBOX_START_MS
+        && !running.some(id => id.toLowerCase() === sandboxId.toLowerCase());
 }
 
 function sameBrokerWindowsSandboxLockOwner(lock: Record<string, unknown> | null, ownerId: string, device: unknown, sandboxId?: string): boolean {
@@ -968,14 +982,15 @@ function brokerWindowsSandboxIdForStop(ownerId: string, device: unknown): string
         : null;
 }
 
-function claimBrokerWindowsSandboxLock(ownerId: string, device: unknown, sandboxId?: string): { ok: true } | { ok: false; error: string; lock: Record<string, unknown> | null } {
+export function claimBrokerWindowsSandboxLock(ownerId: string, device: unknown, sandboxId?: string, running?: readonly string[]): { ok: true } | { ok: false; error: string; lock: Record<string, unknown> | null } {
     return withSharedMutationLock(brokerWindowsSandboxMutationLockPath(), () => {
         const lockPath = brokerWindowsSandboxLockPath();
         const existing = readBrokerWindowsSandboxLock();
-        if (staleBrokerWindowsSandboxLock(existing)) {
+        const stale = staleBrokerWindowsSandboxLock(existing, running);
+        if (stale) {
             try { unlinkSync(lockPath); } catch { /* retry handles persistent failure */ }
         }
-        const current = staleBrokerWindowsSandboxLock(existing) ? null : existing;
+        const current = stale ? null : existing;
         const sameOwner = sameBrokerWindowsSandboxLockOwner(current, ownerId, device, sandboxId);
         const lock = {
             provider: "windows-sandbox",
@@ -2292,11 +2307,12 @@ export function verifySpawnedHostBrokerListenerForTest(
         status?: string | null;
     } = {},
 ): boolean {
+    const sameStart = (other: string | null | undefined) => pid !== null && deviceRuntimeStartTokenAgrees(pid, startTokens.spawned, other);
     const tokenEvidenceProvided = Boolean(startTokens.spawned || startTokens.listener || startTokens.status);
     const startTokensVerified = !tokenEvidenceProvided || Boolean(
         startTokens.spawned
-        && startTokens.spawned === startTokens.listener
-        && startTokens.spawned === startTokens.status,
+        && sameStart(startTokens.listener)
+        && sameStart(startTokens.status),
     );
     const commandLineIdentityVerified = Boolean(
         pid
@@ -2313,8 +2329,8 @@ export function verifySpawnedHostBrokerListenerForTest(
         && !listener.commandLine?.trim()
         && (!spawnedIdentity || (listenerIdentity && deviceRuntimeProcessIdentityMatches(spawnedIdentity, listenerIdentity)))
         && startTokens.spawned
-        && startTokens.spawned === startTokens.listener
-        && startTokens.spawned === startTokens.status,
+        && sameStart(startTokens.listener)
+        && sameStart(startTokens.status),
     );
     return commandLineIdentityVerified || redactedStartTokenVerified;
 }
@@ -2326,10 +2342,11 @@ function retainRecentBrokerAttempt(attempts: unknown[], attempt: unknown) {
 
 export const retainRecentBrokerAttemptForTest = retainRecentBrokerAttempt;
 
-async function waitForHostBrokerReady(host: string, port: number, timeoutMs: number, cwd: string, expectedOwnerId: string, profile: string | undefined, statusTimeoutMs: number, healthTimeoutMs: number) {
+async function waitForHostBrokerReady(host: string, port: number, timeoutMs: number, cwd: string, expectedOwnerId: string, profile: string | undefined, statusTimeoutMs: number, healthTimeoutMs: number, ended: () => boolean) {
     const deadline = Date.now() + Math.max(1, timeoutMs);
     const attempts: unknown[] = [];
-    while (Date.now() < deadline) {
+    for (let last = false; Date.now() < deadline && !last;) {
+        last = ended();
         const remaining = Math.min(healthTimeoutMs, Math.max(1, deadline - Date.now()));
         const health = await probeHostBrokerHealth(host, port, remaining);
         retainRecentBrokerAttempt(attempts, health);
@@ -2369,10 +2386,9 @@ export async function ensureHostDeviceBroker(options: HostDeviceBrokerOptions = 
         env: {
             ...options.env,
             CCC_DEVICE_BROKER_PORT: String(port),
-            ...(options.sessionsDirectory ? { [DEVICE_BROKER_SESSIONS_VARIABLE]: options.sessionsDirectory } : {}),
         },
     });
-    const taken = (result: object) => "error" in result && result.error === "host-broker-incompatible";
+    const taken = (result: object) => "error" in result && (result.error === "host-broker-incompatible" || result.error === "host-broker-port-taken");
     const own = options.enabled === false || env.CCC_DEVICE_BROKER_AUTO_START === "0" ? undefined : ownSideBrokerPort(options);
     if (own !== undefined) {
         const result = await at(own);
@@ -2388,7 +2404,16 @@ export async function ensureHostDeviceBroker(options: HostDeviceBrokerOptions = 
     return usual;
 }
 
-async function ensureHostDeviceBrokerAt(options: HostDeviceBrokerOptions) {
+/** Whether a program has the port that a broker would listen at, or the system keeps it for something else. */
+function brokerPortTaken(host: string, port: number): Promise<boolean> {
+    return new Promise(resolve => {
+        const probe = createTcpServer();
+        probe.once("error", error => { resolve(["EADDRINUSE", "EACCES"].includes(String((error as NodeJS.ErrnoException).code))); });
+        probe.listen({ host, port, exclusive: true }, () => { probe.close(() => { resolve(false); }); });
+    });
+}
+
+async function ensureHostDeviceBrokerAt(options: HostDeviceBrokerOptions, again = false) {
     const bindHost = options.bindHost || options.host || DEVICE_BROKER_DEFAULT_HOST;
     const initial = normalizeBrokerOptions({ ...options, host: bindHost });
     const env = initial.env;
@@ -2437,6 +2462,12 @@ async function ensureHostDeviceBrokerAt(options: HostDeviceBrokerOptions) {
         // A broker that works for another session at this moment answers late. That does not make it broken.
         before = await probeHostBrokerHealth(probeHost, port, statusProbeTimeoutMs);
         prelaunchAttempts.push(before);
+        const patience = Date.now() + DEVICE_BROKER_SILENCE_MS;
+        while (!before.available && runtime?.pid === listener.pid && Date.now() < patience && options.mayReplace?.() !== false) {
+            await sleep(250);
+            before = await probeHostBrokerHealth(probeHost, port, Math.max(1, patience - Date.now()));
+            retainRecentBrokerAttempt(prelaunchAttempts, before);
+        }
     }
     const replace = (reason: unknown) => {
         const newer = typeof reason === "object" && (reason as { brokerNewerThanCli?: unknown } | null)?.brokerNewerThanCli === true;
@@ -2552,6 +2583,7 @@ async function ensureHostDeviceBrokerAt(options: HostDeviceBrokerOptions) {
     let logPath = join(brokerRoot(), "broker", "logs", "host-broker-pending.log");
     const spawnImpl = options.spawnImpl || spawn;
     if (options.profile && !env.CCC_PROFILE) env.CCC_PROFILE = options.profile;
+    if (options.sessionsDirectory) env[DEVICE_BROKER_SESSIONS_VARIABLE] = options.sessionsDirectory;
 
     let logFd: number | null = null;
     let discardUnspawned: (() => void) | undefined;
@@ -2594,15 +2626,21 @@ async function ensureHostDeviceBrokerAt(options: HostDeviceBrokerOptions) {
         const spawnedProcessStartToken = generation?.token ?? null;
         child.unref();
 
-        const ready = await waitForHostBrokerReady(probeHost, port, startupTimeoutMs, normalized.cwd, ownerId, options.profile, statusProbeTimeoutMs, probeTimeoutMs);
+        const ready = await waitForHostBrokerReady(probeHost, port, startupTimeoutMs, normalized.cwd, ownerId, options.profile, statusProbeTimeoutMs, probeTimeoutMs, () => exited);
         if (!ready.available) {
             const startupCleanup = startup.cleanup(generation);
+            if (exited && !again) {
+                // Its port was free a moment ago. Whoever has it now may be the broker of a start at the same time.
+                const now = await probeHostBrokerHealth(probeHost, port, statusProbeTimeoutMs);
+                if (now.available) return await ensureHostDeviceBrokerAt(options, true);
+            }
+            const portTaken = exited && await brokerPortTaken(bindHost, port);
             return {
                 ok: false,
                 ownerId,
                 launched: true,
                 reused: false,
-                error: "host-broker-health-timeout",
+                error: portTaken ? "host-broker-port-taken" : "host-broker-health-timeout",
                 host: bindHost,
                 probeHost,
                 port,
@@ -2636,6 +2674,8 @@ async function ensureHostDeviceBrokerAt(options: HostDeviceBrokerOptions) {
         );
         if (exited || !listenerVerified || !verifiedIdentity || verifiedIdentity.pid !== pid) {
             const startupCleanup = startup.cleanup(generation);
+            // The answer came from the broker of a start at the same time.
+            if (!again && (exited || (verifiedIdentity && verifiedIdentity.pid !== pid))) return await ensureHostDeviceBrokerAt(options, true);
             return {
                 ok: false,
                 ownerId,
@@ -3607,6 +3647,9 @@ function brokerRecordingApplication(normalized: NormalizedBrokerOptions) {
                 return refusedAdb(error instanceof Error ? error.message : String(error));
             } finally { rmSync(stage, { recursive: true, force: true }); }
         }),
+        recordedFile: (context, serial, remote) => recordingEffect<RecordedFile>(context, () => ({ state: "unknown" }), () =>
+            recordedFileAnswer(normalized.commandRunner({ mode: "exec", provider: "adb", executable: executableFor("adb", normalized), args: ["-s", serial, "shell", recordedFileQuestion(remote)] },
+                { timeoutMs: normalized.commandTimeoutMs, outputLimit: DEVICE_BROKER_COMMAND_OUTPUT_LIMIT }))),
         removeAndroidRecording: (context, serial, remote) => artifactEffect(context, serial, remote, () => adbEffect(serial, ["shell", "rm", "-f", remote])),
         signal: (recording, signal, context) => {
             const refuse = (error: string) => ({attempted: false, ok: false, reason: error});
@@ -4769,8 +4812,8 @@ async function liveAndroidEmulatorPortsForAllocation(normalized: NormalizedBroke
 }
 
 async function liveAndroidAvdNames(normalized: NormalizedBrokerOptions): Promise<
-    | { ok: true; names: Set<string> }
-    | { ok: false; status: number; error: string; detail: string }> {
+    | { ok: true; names: Map<string, string> }
+    | { ok: false; status: number; error: string; detail: string; names?: Map<string, string> }> {
     const adb = providerExecutable("adb", normalized);
     if (!adb) {
         return {
@@ -4797,28 +4840,20 @@ async function liveAndroidAvdNames(normalized: NormalizedBrokerOptions): Promise
             detail: inventory.stderr || inventory.stdout || inventory.error || `adb-exit-${inventory.status ?? "unknown"}`,
         };
     }
+    if (inventory.timedOut || inventory.outputLimitExceeded
+        || !String(inventory.stdout || "").split(/\r?\n/).some(line => line.trim() === "List of devices attached")) {
+        return { ok: false, status: 503, error: "android-emulator-runtime-inventory-unavailable", detail: "invalid-adb-inventory" };
+    }
     const emulatorLines = String(inventory.stdout || "").split(/\r?\n/)
         .map((line) => line.trim())
         .filter((line) => /^emulator-\d+\s+/.test(line));
-    const unavailable = emulatorLines.filter((line) => !/^emulator-\d+\s+device\b/.test(line));
-    if (unavailable.length > 0) {
-        return {
-            ok: false,
-            status: 503,
-            error: "android-emulator-runtime-target-unavailable",
-            detail: unavailable.join(", "),
-        };
-    }
-    const names = new Set<string>();
+    const names = new Map<string, string>();
+    let failure: { error: string; detail: string } | null = null;
     for (const line of emulatorLines) {
-        const serial = /^(emulator-\d+)/.exec(line)?.[1];
-        if (!serial) {
-            return {
-                ok: false,
-                status: 503,
-                error: "android-emulator-runtime-identity-unavailable",
-                detail: "invalid-emulator-serial",
-            };
+        const [serial, state] = line.split(/\s+/);
+        if (state !== "device") {
+            failure ??= { error: "android-emulator-runtime-target-unavailable", detail: line };
+            continue;
         }
         const identity = await readAndroidAvdIdentityAsync(serial, args => runBudgetedProviderCommand(normalized, {
             mode: "exec",
@@ -4829,17 +4864,10 @@ async function liveAndroidAvdNames(normalized: NormalizedBrokerOptions): Promise
             timeoutMs: 10000,
             outputLimit: DEVICE_BROKER_COMMAND_OUTPUT_LIMIT,
         }));
-        if (!identity.ok) {
-            return {
-                ok: false,
-                status: 503,
-                error: "android-emulator-runtime-identity-unavailable",
-                detail: identity.detail,
-            };
-        }
-        names.add(identity.name);
+        if (identity.ok) names.set(identity.name, serial);
+        else failure ??= { error: "android-emulator-runtime-identity-unavailable", detail: identity.detail };
     }
-    return { ok: true, names };
+    return failure ? { ok: false, status: 503, ...failure, names } : { ok: true, names };
 }
 
 function approvedAndroidAvdRoot(recordedRoot: unknown, platform: NodeJS.Platform): string | null {
@@ -5210,7 +5238,7 @@ function androidHostDeviceInventory(normalized: NormalizedBrokerOptions) {
     const devices = commandSucceeded(command)
         ? parseAdbDevices(command.stdout || "").map((device) => ({
             ...device,
-            connection: String(device.serial).includes(":") ? "wifi" : "usb",
+            connection: isAndroidWifiSerial(device.serial) ? "wifi" : "usb",
             emulator: String(device.serial).startsWith("emulator-"),
             attachable: device.state === "device" && !String(device.serial).startsWith("emulator-"),
             reason: device.state === "device"
@@ -5318,11 +5346,7 @@ const observePhysicalComposite = createPhysicalComposite({
 });
 
 function brokerSlug(value: unknown): string {
-    return String(value || "")
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-+|-+$/g, "")
-        .slice(0, 48) || "device";
+    return deviceNameSlug(value, { fallback: "device" }) || "device";
 }
 
 function defaultDeviceIdForBackend(backend: string, name: string): string {
@@ -6598,13 +6622,10 @@ function withOwnerPhysicalLeaseReleaseGuard<T>(
     const file = physicalLeaseLockFile(parsed.backend, parsed.hardwareId);
     return withSharedMutationLock(physicalLeaseMutationLockFile(parsed.backend, parsed.hardwareId), () => {
         const existing = readLeaseFile(file, parsed.backend, parsed.hardwareId);
-        return operation({
-            attempted: true,
-            parsed,
-            file,
-            existing,
-            preflight: physicalLeaseReleaseConflict(ownerId, parsed, existing),
-        });
+        const preflight = physicalLeaseReleaseConflict(ownerId, parsed, existing);
+        // A detached record holds no lease: that another project has the phone by now is no conflict.
+        if (preflight && record.status === "detached") return operation({ attempted: false, parsed: null, file: null, existing: null, preflight: null });
+        return operation({ attempted: true, parsed, file, existing, preflight });
     });
 }
 
@@ -6714,11 +6735,7 @@ function brokerPhysicalDevicesApplication(normalized: NormalizedBrokerOptions) {
             const directory = inspectPhysicalLeaseDirectory(releaseParams.backend);
             if (!directory.ok) return { kind: "scope-refused", failure: nativeLeaseFailure(directory.status, directory.payload) };
             if (!directory.exists) return operation(cleanupLeaseGuard({ attempted: true, parsed: null, file: null, existing: null, preflight: { status: 404, payload: { ok: false, error: "physical-lease-not-found" } } }));
-            const file = physicalLeaseLockFile(releaseParams.backend, releaseParams.hardwareId);
-            return withSharedMutationLock(physicalLeaseMutationLockFile(releaseParams.backend, releaseParams.hardwareId), () => {
-                const existing = readLeaseFile(file, releaseParams.backend, releaseParams.hardwareId);
-                return operation(cleanupLeaseGuard({ attempted: true, parsed: releaseParams, file, existing, preflight: physicalLeaseReleaseConflict(ownerId, releaseParams, existing) }));
-            });
+            return withOwnerPhysicalLeaseReleaseGuard(ownerId, parsed.stateKey, device, guard => operation(cleanupLeaseGuard(guard)));
         },
         withLeaseGuard: (ownerId, stateKey, record, operation) => withOwnerPhysicalLeaseReleaseGuard(ownerId, stateKey, record, guard => operation(cleanupLeaseGuard(guard))),
         releaseLease: releaseCleanupLease,
@@ -7323,7 +7340,7 @@ function brokerHyperVCreateStartApplication(normalized:NormalizedBrokerOptions) 
         readSnapshotJournal:readHyperVSnapshotJournal,repairSnapshots:(owner,backend,id,device,connection,deadline)=>observeHyperVSnapshotJournal(owner,backend,id,device,connection.executable,normalized,undefined,deadline),
         journalPath:hyperVOperationJournalPath,snapshotJournalPath:hyperVSnapshotJournalPath,
         forgetConsole:(owner,backend,id)=>{forgetHyperVConsoleFrame(hyperVConsoleFrameKey(owner,backend,id));return undefined;},
-        reconcileOperation:(owner,backend,id,deadline,preserve)=>brokerHyperVStopDeleteApplication(normalized).reconcile(owner,backend,id,deadline,preserve),
+        reconcileOperation:(owner,backend,id,deadline,preserve,superseded)=>brokerHyperVStopDeleteApplication(normalized).reconcile(owner,backend,id,deadline,preserve,superseded),
         planning: (owner, params, expected, admittedDeviceId) => nativeHyperVLifecyclePlanning(owner, params, normalized, expected, admittedDeviceId),
         parse: (params, admittedDeviceId) => {
             const parsed = validateCommandParams(params, admittedDeviceId);
@@ -7334,6 +7351,7 @@ function brokerHyperVCreateStartApplication(normalized:NormalizedBrokerOptions) 
         resolveImage:(owner,request,params,deadline)=>resolveHyperVImageForCreate(owner,request,params,normalized,deadline),
         allocateNetwork:(owner,id,incarnation,deadline)=>ensureHyperVNetworkAllocation(owner,id,incarnation,normalized,deadline),
         writeIncarnation:(owner,backend,id,incarnation)=>{writeHyperVIncarnationRecord(owner,backend,id,incarnation);return undefined;},
+        creationSettled:(owner,backend,id)=>{settleHyperVCreation(owner,backend,id);return undefined;},unsettledCreations:unsettledHyperVCreations,
         newIncarnation:()=>randomBytes(16).toString("hex"),deadlineError:error=>error instanceof HyperVOperationDeadlineError?error.code:null,
         imageProfile:hyperVImageProfile,imageVirtualSize:profile=>readHyperVImageManifestMetadata(profile).virtualSizeBytes,quota:DEVICE_BROKER_HYPER_V_OWNER_QUOTA,
         now:normalized.hyperVMonotonicNow,timestamp:()=>new Date().toISOString(),sleep,passwordEntropy:()=>randomBytes(24).toString("base64url"),
@@ -9929,6 +9947,7 @@ function brokerAndroidLifecyclePorts(normalized: NormalizedBrokerOptions): Broke
             return adb && serial ? { kind: "ready", effect: new NativeProviderLifecycleEffect({ mode: "exec", provider: "adb", executable: adb, args: ["-s", serial, "shell", "getprop", "sys.boot_completed"] }) }
                 : { kind: "unavailable", observation: nativeLifecycleObservation({ mode: "exec", provider: "adb", executable: adb || undefined, args: serial ? ["-s", serial, "shell", "getprop", "sys.boot_completed"] : [], status: null, stdout: "", stderr: "", error: serial ? "missing-executable: adb" : "missing-provider-metadata: serial or port" }) };
         },
+        prepareStopAt: serial => new NativeProviderLifecycleEffect({ mode: "exec", provider: "adb", executable: executableFor("adb", normalized), args: ["-s", serial, "emu", "kill"] }),
         now: () => performance.now(), sleep, timestamp: () => new Date().toISOString(), runtimeId: randomUUID, avdHome: androidAvdHome,
         validPort: validAndroidEmulatorPort,
         livePorts: async () => { const result = await liveAndroidEmulatorPortsForAllocation(normalized); if (result.ok)
@@ -10010,7 +10029,7 @@ function brokerWindowsLifecyclePorts(normalized: NormalizedBrokerOptions): Broke
         },
         isCanonicalConfig: (ownerId, deviceId, path) => resolve(path) === resolve(brokerWindowsConfigPath(ownerId, deviceId)),
         writeConfig: (ownerId, deviceId, device) => { writeBrokerWindowsConfig(ownerId, deviceId, device, normalized); return undefined; },
-        claimSingleton: (ownerId, device, id) => claimBrokerWindowsSandboxLock(ownerId, device, id),
+        claimSingleton: (ownerId, device, id, running) => claimBrokerWindowsSandboxLock(ownerId, device, id, running),
         releaseSingleton: (ownerId, device, id) => { releaseBrokerWindowsSandboxLock(ownerId, device, id, () => assertCleanupDeadline(normalized)); return undefined; },
         updateSingletonRuntimeId: (ownerId, device, claimed, runtime) => { updateBrokerWindowsSandboxLockRuntimeId(ownerId, device, claimed, runtime); return undefined; },
         helperPaths: (ownerId, deviceId) => brokerWindowsHelperPaths(ownerId, deviceId),
@@ -11235,7 +11254,8 @@ function brokerAppiumApplication(normalized: NormalizedBrokerOptions) {
         },
         deleteSession: async (endpoint, sessionId, timeoutMs) => {
             const response = await fetchAppiumJson(`${endpoint}/session/${encodeURIComponent(sessionId)}`, {method: "DELETE", timeoutMs});
-            return {ok: response.ok, receipt: new NativeAppiumResponseReceipt(response)};
+            // Appium answers 404 for a session that ended by itself. It is as good as deleted.
+            return {ok: response.ok || response.status === 404, receipt: new NativeAppiumResponseReceipt(response)};
         },
         sessionCommand: async (endpoint, sessionId, request, timeoutMs) => {
             const response = await fetchAppiumJson(`${endpoint}/session/${encodeURIComponent(sessionId)}${request.path}`, {
@@ -11471,7 +11491,7 @@ export function createDeviceBrokerServer(options: DeviceBrokerOptions = {}): Ser
     const normalized = normalizeBrokerOptions(options);
     const startedAt = normalized.startedAt;
     const launchOwner = registerDeviceBrokerOwner(normalized.cwd, normalized.profile, options.ownerId);
-    const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
+    const server = createServer(countedRequests(async (req: IncomingMessage, res: ServerResponse) => {
         try {
             const url = new URL(req.url || "/", `http://${req.headers.host || `${normalized.host}:${normalized.port}`}`);
             if (url.pathname === "/health") {
@@ -11586,7 +11606,7 @@ export function createDeviceBrokerServer(options: DeviceBrokerOptions = {}): Ser
                 res.destroy();
             }
         }
-    });
+    }));
     server.once("close", stopAllBrokerPhysicalLeaseHeartbeats);
     // A reused PowerShell session outliving its broker holds a loaded Hyper-V module and a host
     // handle, which is worse than paying startup again. Tied to the same close event, but reference
@@ -11729,7 +11749,7 @@ export function startDeviceBrokerServe(
     const { runtimeFile } = normalizeBrokerOptions({ cwd, profile, host, port, startedAt, cliPath });
     const server = factory({ cwd, profile, host, port, startedAt, cliPath });
     deviceBrokerOwnerToken(ownerId);
-    if (sessions && DEVICE_BROKER_SIDE_PORTS.includes(port)) {
+    if (sessions) {
         endUnusedBroker(server, sessions, () => {
             if (readHostBrokerRuntime(runtimeFile)?.pid === process.pid) removeHostBrokerRuntime(runtimeFile);
             process.exit(0);

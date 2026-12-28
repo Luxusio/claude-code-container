@@ -45,6 +45,8 @@ export function pluginServer(server: PluginServer, {root,data,env:saved = {},sec
     /** Resources whose changes somebody wants to hear about. */
     const followed = new Set<string>();
     const failures: number[] = [], output = printed(secrets);
+    /** Why it did not start the last time, in the words of the program or the system. */
+    let cause = "";
     /** `live`: the client of `current` once its start succeeded. */
     /** How many calls each client carries. */
     const busy = new Map<Client,number>();
@@ -69,7 +71,7 @@ export function pluginServer(server: PluginServer, {root,data,env:saved = {},sec
     }
     async function start(): Promise<Client> {
         const recent = failures.filter(at => Date.now() - at < within);
-        if (recent.length >= attempts) throw new PluginError("crashed","플러그인 서버가 10분 동안 " + attempts + "번 종료되어 다시 시작하지 않습니다.");
+        if (recent.length >= attempts) throw new PluginError("crashed","플러그인 서버가 10분 동안 " + attempts + "번 시작하지 못했거나 종료되어 다시 시작하지 않습니다." + (cause ? " 마지막 원인: " + cause.replace(/[.\s]+$/,"") + "." : "") + " 원인을 고친 뒤 설정의 플러그인에서 껐다가 켜면 바로 다시 시작합니다.");
         await prepare?.();
         if (isEnded) throw off();
         const client = new Client({name:"ccc",version:"0.1.0"}), way = await transport();
@@ -79,6 +81,7 @@ export function pluginServer(server: PluginServer, {root,data,env:saved = {},sec
             isGone = true;
             if (!forget(client) || isEnded) return;
             failures.push(Date.now());
+            cause = "";
             failed(new PluginError("crashed","플러그인 서버가 종료되었습니다. 다음에 쓸 때 다시 시작합니다."));
         };
         try {
@@ -89,8 +92,9 @@ export function pluginServer(server: PluginServer, {root,data,env:saved = {},sec
         } catch (error) {
             failures.push(Date.now());
             await client.close().catch(report);
+            cause = output.mask(error instanceof Error ? error.message : String(error));
             const last = output.text().trim().slice(-600);
-            const failure = new PluginError("activation-failed","플러그인 서버를 시작하지 못했습니다: " + output.mask(error instanceof Error ? error.message : String(error)) + (last ? "\n마지막 출력: " + last : ""));
+            const failure = new PluginError("activation-failed","플러그인 서버를 시작하지 못했습니다: " + cause + (last ? "\n마지막 출력: " + last : ""));
             failed(failure);
             throw failure;
         }

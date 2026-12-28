@@ -10,13 +10,13 @@ import { ProjectError } from "../../project/domain/registry.js";
 import { nativeProjects } from "../../project/composition/native.js";
 import { ownerClient, type OwnerReplies } from "../../terminal/adapters/owner-client.js";
 import { serverProcess } from "../../system/adapters/installation.js";
-import { replaceServer } from "../../system/adapters/supervisor.js";
+import { parentWatch, replaceServer } from "../../system/adapters/supervisor.js";
 import { preparePrivateDirectory } from "../../terminal/adapters/state.js";
 import { CLI_VERSION } from "../../utils.js";
 import { withSharedMutationLockAsync } from "@ccc/device-lab/device-lab-shared-state.js";
 import { agentsDirectory, openFolder, publishServer, republishServer, runningServer, serverDirectory, serverLock, withdrawServer } from "../adapters/state.js";
 import { removeOldBackups } from "../adapters/json-store.js";
-import { closedSessions, restoredSessions } from "../adapters/closed.js";
+import { closedSessions, laterArchives, restoredSessions } from "../adapters/closed.js";
 import { sessionNames } from "../adapters/names.js";
 import { sessionEnd } from "../adapters/jobs.js";
 import { createEvents } from "../application/events.js";
@@ -71,7 +71,7 @@ async function become(entry: string, folder?: string) {
         }).catch(report);
     }
     const services: FeatureContext["services"] = {};
-    const names = sessionNames({enabled:namesFromPrompt,report}), closed = closedSessions(), restored = restoredSessions();
+    const names = sessionNames({enabled:namesFromPrompt,report}), closed = closedSessions(), later = laterArchives(), restored = restoredSessions();
     /** Before that, a lost session is one that the start of this server may open again. */
     let running = false;
     const lost = (project: string, ids: string[]) => { if (running) restored.lost(project,ids,Date.now()); };
@@ -81,13 +81,13 @@ async function become(entry: string, folder?: string) {
         events.publish({type:"session.started",project,session:id,data:{runtime,checkouts,...(requestId ? {requestId} : {}),...(parent ? {parent} : {})}});
         observe(project,id,runtime);
     }
-    const accounts = () => services.accounts, plugins = () => services.plugins, tasks = () => services.tasks, assistant = () => services.assistant, threads = () => services.threads, talk = () => services.talk, automations = () => services.automations, applets = () => services.applets;
-    const work = delegation({projects,events,entry,client,sessions:() => sessions,accounts,plugins,tasks,assistant,threads,talk,automations,applets,started,report,names,commits:agentsCommit,
+    const accounts = () => services.accounts, plugins = () => services.plugins, tasks = () => services.tasks, assistant = () => services.assistant, threads = () => services.threads, talk = () => services.talk, environments = () => services.environments, automations = () => services.automations, applets = () => services.applets;
+    const work = delegation({projects,events,entry,client,sessions:() => sessions,accounts,plugins,tasks,assistant,threads,talk,environments,automations,applets,started,report,names,commits:agentsCommit,
         usualProfile:project => services.environments?.standard(project).profile});
     const hosts = agentHosts({projects,owner,client,sessions:() => sessions,inbox:() => services.inbox,coordinate:work.coordinate,report});
     const {refresh,hosted,hosting} = hosts;
     const past = pastTalks({projects,profiles:() => accounts()?.profiles().map(p => p.id) ?? ["default"],report,container:preparedContainer});
-    const sessions = createSessions({projects,owner,entry,report,past,elsewhere:runningCommands(),names,closed,restored,lost,hosted,host:hosting,foldersBeingRemoved,accounts,plugins,started,
+    const sessions = createSessions({projects,owner,entry,report,past,elsewhere:runningCommands(),names,closed,later,restored,lost,hosted,host:hosting,foldersBeingRemoved,accounts,plugins,started,
         archived:(project,session) => events.publish({type:"session.archived",project,session}),
         extended:(request,hold) => extendedCommand(services.contributions,request,hold)});
     services.delegation = work.service(hosted,hosting);
@@ -95,8 +95,9 @@ async function become(entry: string, folder?: string) {
     const page = await startPage({address:savedAddress(),automation:withAutomation()});
     let replace!: () => void;
     const replaced = new Promise<void>(done => { replace = done; });
+    const operations = nativeOperations();
     const context: FeatureContext = {server:{id,release:CLI_VERSION,startedAt,entry,replace,end},projects,owner,sessions,agents:hosts.agents,
-        events,operations:nativeOperations(),services,origin:() => page.origin,viewAddress:page.views.address,report,
+        events,operations,services,origin:() => page.origin,viewAddress:page.views.address,report,
         async beforeRemove(folder) {
             const at = projects.find(folder.path);
             if (at && sessions.isStarting(at.project.id,at.checkout.id)) throw new ProjectError("in-use","End the sessions in this folder first.");
@@ -118,7 +119,7 @@ async function become(entry: string, folder?: string) {
         await refresh();
         events.publish({type:"project.changed"});
     }
-    const api = sessionApi({projects,owner,sessions,events,closing:ends,features,agents:project => hosted(project)?.coordinator.registry,changed});
+    const api = sessionApi({projects,owner,sessions,events,closing:ends,features,operations,agents:project => hosted(project)?.coordinator.registry,changed});
     const outside = outsideRequests({server:{id,key,...buildOf(entry)},features,repair,report,async open(path) {
         projects.open(path);
         await changed();
@@ -178,6 +179,7 @@ async function become(entry: string, folder?: string) {
         // The page asks for them as soon as it opens, and the first look goes through all files.
         void past.everywhere();
         ends.resume();
+        void sessions.archiveLeft().catch(report);
         // The page is there meanwhile and shows them one by one.
         void restoreSessions({projects:() => projects.list().map(p => p.id),sessions,restored,names,client,enabled:restoresSessions,closing:() => closing,report,finished:() => { running = true; }}).catch(report);
     } catch (error) { await stop(); throw error; }
@@ -210,10 +212,14 @@ export async function serveUser(entry: string, folder?: string, parent?: number)
     // One fault must not end the page, the hooks and the messages of every project.
     process.on("uncaughtException",error => noted("Unexpected",error));
     process.on("unhandledRejection",error => noted("Unexpected",error));
-    for (const signal of ["SIGINT","SIGTERM","SIGHUP"] as const) process.once(signal,own.end);
+    const signals = ["SIGINT","SIGTERM","SIGHUP"] as const;
+    for (const signal of signals) process.once(signal,own.end);
+    // It ends as soon as its successor has, not some seconds after a signal.
+    const watching = () => { for (const signal of signals) process.off(signal,own.end); };
     // Whatever a feature has left open: nobody can reach this process any more, so it must not stay.
     void own.ended.then(() => { setTimeout(() => process.exit(),3000).unref(); });
-    void own.replaced.then(async () => process.exit(await replaceServer(own,serverProcess(entry),parent)));
+    const hasParent = parentWatch(parent);
+    void own.replaced.then(async () => process.exit(await replaceServer({...own,watching},serverProcess(entry),parent,undefined,hasParent)));
     // The link opens a host shell. Never write it to a log file.
     if (folder === undefined && !process.stdout.isTTY) return;
     console.log("CCC Web  " + own.url + "\nPrivate local link with host shell access. Do not share it. It changes when this server is started again. Pages that are open then reconnect by themselves.");

@@ -1,11 +1,11 @@
 import { spawnSync } from "child_process";
 import { hostProgram } from "@ccc/device-lab/program-search.js";
+import { containerGitConfig, writtenGitConfig } from "../../container/domain/git-config.js";
 import { gitSigningKeyRewriteShell } from "./ssh-material.js";
 
 export const stagedGitConfig = "/tmp/ccc-host-gitconfig";
-/** Both in the container. The settings of this computer as they were at the last start, and ~/.gitconfig as long as it holds only them. */
+/** In the container: the settings of this computer as they were at the last start. */
 const last = "/usr/local/lib/ccc/host-gitconfig";
-export const writtenGitConfig = "/usr/local/lib/ccc/gitconfig", containerGitConfig = "/home/ccc/.gitconfig";
 
 /** Brings ~/.gitconfig up to date. Only values that nobody changed in the container follow this computer. */
 const mergeProgram = String.raw`

@@ -19,7 +19,8 @@ export interface Reading {
 export interface HeldSession {
     read(after: number): Promise<Reading>;
     claim(): Promise<{lease: number}>;
-    input(data: string, lease: number, sequence: number): Promise<unknown>;
+    /** `duplicate`: something else was typed under this number, and this was not. */
+    input(data: string, lease: number, sequence: number): Promise<{duplicate?: boolean}>;
     /** What became of an input without an answer. See `fence` of the terminal owner. */
     fence(lease: number, sequence: number): Promise<{lease?: number; arrived?: boolean}>;
     resize(size: TerminalSize, lease: number): Promise<unknown>;
@@ -33,10 +34,13 @@ export interface Window {
     write(output: string): Promise<void>;
     pause(milliseconds: number): Promise<void>;
 }
-/** `ended`: by itself. `stopped`: somebody ended it elsewhere. `lost`: nobody holds its terminal any more. `left`: only this window went away. */
-export type Outcome = {kind: "ended"; code: number} | {kind: "stopped"} | {kind: "lost"; error?: unknown} | {kind: "left"};
+/** `ended`: by itself. `stopped`: somebody ended it elsewhere. `lost`: nobody holds its terminal any more, and its program is gone.
+ *  `unknown`: nobody can tell, so its program may still run. `left`: only this window went away. */
+export type Outcome = {kind: "ended"; code: number} | {kind: "stopped"} | {kind: "lost" | "unknown"; error?: unknown} | {kind: "left"};
 
 const largest = 16000, patience = 50, retryMs = 200;
+/** Brings a terminal to where a new one begins, except for its text. A picture tells only what differs from that. */
+const blank = "\x1b[?1049l\x1b[r" + [6,1,45,9,1000,1002,1003,1006,1016,1004,2004].map(mode => `\x1b[?${mode}l`).join("") + "\x1b>\x1b[4l\x1b[?7h\x1b[?25h\x0f\x1b(B\x1b[0m";
 const codeOf = (error: unknown) => (error as {code?: string} | undefined)?.code ?? "";
 /** The first part of a text, without cutting a character in two. */
 function partOf(text: string) {
@@ -48,6 +52,8 @@ function partOf(text: string) {
 export function attached(session: HeldSession, view: Window) {
     /** Input of this window counts while it has a lease. The start of the session gave it the first one. */
     let lease: number | undefined = 1, sequence = 0, waiting = "", over = false, sending = false;
+    /** Grows whenever something is sent. An answer to a question from before that knows less about the input than this window. */
+    let sent = 0;
     let leave!: () => void;
     const left = new Promise<Outcome>(done => { leave = () => done({kind:"left"}); });
 
@@ -59,8 +65,9 @@ export function attached(session: HeldSession, view: Window) {
     async function deliver(part: string) {
         const now = lease!;
         try {
-            await session.input(part,now,++sequence);
-            return true;
+            if (!(await session.input(part,now,++sequence)).duplicate) return true;
+            lease = undefined;
+            return false;
         } catch (error) {
             if (kindOf(codeOf(error)) === "unsure") {
                 const {lease:next,arrived} = await session.fence(now,sequence);
@@ -70,14 +77,15 @@ export function attached(session: HeldSession, view: Window) {
                 return next === undefined || arrived === true;
             }
             lease = undefined;
-            // Another window was faster. The user typed here, so it comes back.
-            if (["not-owner","stale-lease"].includes(codeOf(error))) return false;
+            // Another window was faster, or the count of the input was wrong. Nothing was typed and the user typed here, so the input comes back.
+            if (["not-owner","stale-lease","input-order"].includes(codeOf(error))) return false;
             throw error;
         }
     }
     async function send() {
         if (sending) return;
         sending = true;
+        sent++;
         try {
             while (waiting && !over) {
                 if (lease === undefined) {
@@ -91,33 +99,45 @@ export function attached(session: HeldSession, view: Window) {
         } catch {
             // The program ended, or its terminal is gone. The next reading says which.
             waiting = "";
-        } finally { sending = false; }
+        } finally {
+            sending = false;
+            sent++;
+        }
+    }
+    async function ending(): Promise<Outcome> {
+        try {
+            const {state,exitCode} = await session.result();
+            if (state === "exited") return exitCode === undefined ? {kind:"stopped"} : {kind:"ended",code:exitCode};
+            return {kind:state === "lost" ? "lost" : "unknown"};
+        } catch (error) { return {kind:codeOf(error) === "not-found" ? "lost" : "unknown",error}; }
     }
     async function follow(): Promise<Outcome> {
         for (let cursor = 0, failed = 0;;) {
             let reading: Reading;
+            const before = sent;
             try { reading = await session.read(cursor); }
             catch (error) {
                 // Reading again repeats nothing.
-                if (["owner-absent","not-found"].includes(codeOf(error)) || ++failed > patience) return {kind:"lost",error};
+                if (codeOf(error) === "not-found") return {kind:"lost",error};
+                // What that owner has left behind tells whether the program ended with it.
+                if (codeOf(error) === "owner-absent") return ending();
+                if (++failed > patience) return {kind:"unknown",error};
                 await view.pause(retryMs);
                 continue;
             }
             if (over) return {kind:"left"};
             failed = 0;
             ({cursor} = reading);
-            // While something is being sent, this answer may be older than the claim for it.
-            if (!sending) {
+            // If something was sent meanwhile, this answer may be older. The next one is not.
+            if (!sending && sent === before) {
                 lease = reading.owner ? reading.lease : undefined;
                 sequence = reading.sequence ?? 0;
             }
             const {picture,data,exited} = reading;
-            if (picture) await view.write("\x1b[0m\x1b[H\x1b[2J" + picture.output);
+            if (picture) await view.write(blank + "\x1b[H\x1b[2J" + picture.output);
             if (data) await view.write(data);
             if (!exited) continue;
-            const {state,exitCode} = await session.result().catch(() => ({state:"lost" as const,exitCode:undefined}));
-            if (state !== "exited") return {kind:"lost"};
-            return exitCode === undefined ? {kind:"stopped"} : {kind:"ended",code:exitCode};
+            return ending();
         }
     }
     return {

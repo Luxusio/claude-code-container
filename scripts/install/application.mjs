@@ -173,44 +173,48 @@ export function createInstallerApplication(ports) {
 
     /** @param {string} targetDir @param {() => void} operation @param {() => void} [prepareParent] */
     function withUnixDestinationGuard(targetDir, operation, prepareParent) {
-        const guard = `${targetDir}.install-lock`;
-        function acquire() {
-            try {
-                ports.createExclusiveDirectory(guard);
-            } catch (cause) {
-                if (errorCode(cause) === "EEXIST") {
-                    throw new Error(`Refusing concurrent Unix installation: guard exists at ${guard}. Inspect it before retrying.`, { cause });
-                }
-                throw cause;
-            }
+        const lock = `${targetDir}.install-lock.json`;
+        let entered = false;
+        function run() {
+            ports.withDestinationLock(lock, () => {
+                entered = true;
+                clearEarlierGuard(`${targetDir}.install-lock`);
+                recoverInterrupted(targetDir);
+                operation();
+                return undefined;
+            });
         }
         try {
-            acquire();
+            run();
         } catch (cause) {
-            if (errorCode(cause) !== "ENOENT") throw cause;
-            // Missing parents cannot contain an installation or its sibling guard.
+            if (entered || errorCode(cause) !== "ENOENT") throw cause;
+            // Missing parents cannot contain an installation or its sibling lock.
             if (prepareParent === undefined) return false;
             prepareParent();
-            acquire();
+            run();
         }
-        let failed = false;
-        /** @type {unknown} */
-        let failure;
-        try {
-            operation();
-        } catch (cause) {
-            failed = true;
-            failure = cause;
-        }
-        try {
-            ports.removeEmptyDirectory(guard);
-        } catch (cause) {
-            const detail = `Could not remove owned Unix installation guard ${guard}: ${failureDetail(cause)}`;
-            if (failed) throw new AggregateError([failure, cause], `${failureDetail(failure)}; ${detail}`, { cause: failure });
-            throw new Error(`Unix destination operation completed; ${detail}`, { cause });
-        }
-        if (failed) throw failure;
         return true;
+    }
+
+    /** Older versions held a folder without a note who made it. @param {string} guard */
+    function clearEarlierGuard(guard) {
+        if (ports.pathKind(guard) === "missing") return;
+        if (!ports.isLeftoverDirectory(guard)) {
+            throw new Error(`Refusing concurrent Unix installation: guard exists at ${guard}. Inspect it before retrying.`);
+        }
+        ports.removeEmptyDirectory(guard);
+    }
+
+    /** An installer that was ended between its two renames left the working version only in its stage. @param {string} targetDir */
+    function recoverInterrupted(targetDir) {
+        const parent = ports.parentPath(targetDir), prefix = `${ports.basePath(targetDir)}.install-stage-`;
+        for (const name of ports.listDirectory(parent)) {
+            const stage = ports.joinPath(parent, name);
+            if (!name.startsWith(prefix) || ports.pathKind(stage) !== "directory") continue;
+            const previous = ports.joinPath(stage, "previous-payload");
+            if (ports.pathKind(targetDir) === "missing" && ports.pathKind(previous) === "directory") ports.renamePath(previous, targetDir);
+            ports.removeDirectory(stage, false);
+        }
     }
 
     /** @param {string} sourceRoot @param {string} targetDir @param {string} [targetBin] @param {() => void} [afterPublication] */
@@ -344,6 +348,11 @@ export function createInstallerApplication(ports) {
 
     /** @param {{skipImage?:boolean}} [options] */
     function install({ skipImage = false } = {}) {
+        if (ports.platform() === "unix" && !ports.canWrite(ports.installDirectory())) {
+            // Said before the builds, which take many minutes.
+            ports.present({ kind: "permission-denied", operation: "install" });
+            ports.terminate(1);
+        }
         build();
         /** @type {ImageOutcome} */
         const image = skipImage ? { status: "skipped", reason: "--skip-image" } : buildImage();
@@ -375,6 +384,8 @@ export function createInstallerApplication(ports) {
             const cmdPath = ports.joinPath(installDir, "ccc.cmd");
             if (ports.exists(cmdPath)) {
                 ports.removeFile(cmdPath);
+                const entry = ports.joinPath(installDir, "ccc.mjs");
+                if (ports.exists(entry)) ports.removeFile(entry);
                 ports.present({ kind: "removed", path: cmdPath });
             } else {
                 ports.present({ kind: "not-installed" });
@@ -391,6 +402,9 @@ export function createInstallerApplication(ports) {
                 const launcherKind = launcherTargetKind(targetBin);
                 let removed = false;
                 if (launcherKind !== "missing") {
+                    for (const alias of ports.restoreUnixLauncherAliases(targetBin)) {
+                        ports.present({ kind: alias.target === null ? "unix-launcher-alias-removed" : "unix-launcher-alias-restored", path: alias.path });
+                    }
                     ports.removeFile(targetBin);
                     ports.present({ kind: "removed", path: targetBin });
                     removed = true;

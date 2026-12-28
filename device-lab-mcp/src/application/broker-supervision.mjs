@@ -1,12 +1,16 @@
 import { mayReplaceBrokerProtocol, brokerOwnerCleanupSucceeded, supervisionErrorDetail } from "../domain/broker-supervision.mjs";
 
+/** A broker that is busy may miss the first question. */
+const HOST_BROKER_SECOND_PROBE_MS = 2000;
+const HOST_BROKER_REMEDY = "The device broker on the computer that runs CCC does not answer, and nothing inside of the container can start it. Run `ccc devices broker` on that computer, then try again.";
+
 /** @param {import("../ports/broker-supervision.mjs").BrokerSupervisionPorts} ports */
 export function createBrokerSupervision(ports) {
     function cleanupOwnedBrokerChildrenOnExit() {
         for (const [pid, owned] of ports.ownedChildrenEntries()) {
             const child = owned?.child || owned;
             const expectedStartToken = owned?.processStartToken || null;
-            if (expectedStartToken && ports.readBrokerProcessStartToken(pid) === expectedStartToken) {
+            if (expectedStartToken && !ports.usedByOthers(owned.endpoint) && ports.readBrokerProcessStartToken(pid) === expectedStartToken) {
                 try { ports.signalChild(child, "SIGTERM"); } catch { /* preserve runtime evidence */ }
             }
             ports.deleteOwnedChild(pid);
@@ -20,6 +24,12 @@ export function createBrokerSupervision(ports) {
             const child = owned?.child || owned;
             const expectedStartToken = owned?.processStartToken || null;
             if (!expectedStartToken || ports.readBrokerProcessStartToken(pid) !== expectedStartToken) {
+                ports.deleteOwnedChild(pid);
+                continue;
+            }
+            if (ports.usedByOthers(owned.endpoint)) {
+                // It ends itself after the last of them.
+                if (owned.child) owned.child.unref?.();
                 ports.deleteOwnedChild(pid);
                 continue;
             }
@@ -72,6 +82,7 @@ export function createBrokerSupervision(ports) {
         if (setups?.has(key)) return /** @type {import("../domain/broker-supervision.mjs").BrokerSetupResult} */ (setups.get(key));
         try {
             const result = await ensureBrokerUncached(options);
+            if (result.ok && result.runtime?.managedBy === "device-lab-mcp") ports.joinUsers();
             if (result.ok && operation?.setups === setups) setups?.set(key, result);
             else if (!result.ok) ports.invalidateBrokerSetup();
             return result;
@@ -205,6 +216,18 @@ export function createBrokerSupervision(ports) {
             }
         }
 
+        if (ports.brokerBelongsToHost()) {
+            const late = await ports.probeBrokerHealth({ ...launch, timeoutMs: HOST_BROKER_SECOND_PROBE_MS });
+            if (late.available) return ensureBrokerUncached(options);
+            return {
+                ok: false,
+                ownerId: owner,
+                error: "host-broker-not-answering",
+                remedy: HOST_BROKER_REMEDY,
+                runtime: ports.readBrokerRuntime(),
+                attempts: [...before.attempts, ...late.attempts],
+            };
+        }
         const existing = ports.readBrokerRuntime();
         let expectedLaunchRuntime = existing;
         /** @type {import("../domain/broker-supervision.mjs").BrokerAttempt[]} */
@@ -212,7 +235,14 @@ export function createBrokerSupervision(ports) {
         if (existing) {
             const existingPort = Number(existing.port);
             const runtimeTargetsRequestedPort = Number.isInteger(existingPort) && existingPort === Number(launch.port);
-            if (existing.ownerId !== owner && runtimeTargetsRequestedPort) {
+            if (ports.brokerEnded(existing)) {
+                stale.push({ reason: "runtime-pid-not-alive", runtime: existing });
+                if (!ports.removeBrokerRuntime(existing)) return {
+                    ok: false, ownerId: owner, error: "broker-runtime-generation-changed", runtime: existing,
+                    attempts: [...before.attempts, ...stale],
+                };
+                expectedLaunchRuntime = null;
+            } else if (existing.ownerId !== owner && runtimeTargetsRequestedPort) {
                 return {
                     ok: false,
                     ownerId: owner,
@@ -222,13 +252,6 @@ export function createBrokerSupervision(ports) {
                 };
             } else if (existing.ownerId !== owner) {
                 stale.push({ reason: "runtime-ignored-for-different-owner-and-port", runtime: existing, requestedPort: launch.port });
-            } else if (!ports.pidAlive(existing.pid)) {
-                stale.push({ reason: "runtime-pid-not-alive", runtime: existing });
-                if (!ports.removeBrokerRuntime(existing)) return {
-                    ok: false, ownerId: owner, error: "broker-runtime-generation-changed", runtime: existing,
-                    attempts: [...before.attempts, ...stale],
-                };
-                expectedLaunchRuntime = null;
             } else {
                 const existingProbe = await ports.probeBrokerHealth({
                     hostCandidates: [existing.host || launch.host],
@@ -336,7 +359,7 @@ export function createBrokerSupervision(ports) {
                     const recoveryProbe = await ports.waitForBrokerHealth({
                         host: existing.host || launch.host,
                         port: existing.port || launch.port,
-                        timeoutMs: launch.launchTimeoutMs,
+                        timeoutMs: launch.silenceMs,
                     });
                     if (recoveryProbe.available) {
                         const compatibility = await ports.probeCccHostBrokerProtocol(recoveryProbe.selected.host, recoveryProbe.selected.port, launch.timeoutMs);
@@ -417,8 +440,19 @@ export function createBrokerSupervision(ports) {
                             }, recoveryProbe, ownerResolve);
                         }
                     }
+                    if (!recoveryStatusBroker && (ports.callsRunning() || ports.usedByOthers())) {
+                        return {
+                            ok: false,
+                            ownerId: owner,
+                            error: "broker-busy",
+                            remedy: "The device broker works for another request and does not answer yet. Try again when that has ended.",
+                            runtime: existing,
+                            attempts: [...before.attempts, ...stale, ...existingProbe.attempts, ...recoveryProbe.attempts],
+                        };
+                    }
                     const termination = await ports.terminateVerifiedBrokerRuntime(existing, 3000, {
                         statusBroker: recoveryStatusBroker,
+                        silent: !recoveryStatusBroker,
                     });
                     stale.push({
                         reason: "runtime-health-check-failed",
@@ -612,7 +646,7 @@ export function createBrokerSupervision(ports) {
             Number(runtime.port) || 17373,
             options.timeoutMs || 1500,
         );
-        const runtimeAlive = ports.pidAlive(runtime.pid);
+        const runtimeAlive = !ports.brokerEnded(runtime);
         if (!runtimeAlive) {
             ports.deleteOwnedChild(runtime.pid);
             ports.removeBrokerRuntime(runtime);

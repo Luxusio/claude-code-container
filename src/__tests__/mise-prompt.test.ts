@@ -1,5 +1,5 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from "vitest";
-import {existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from "fs";
+import {existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync} from "fs";
 import {tmpdir} from "os";
 import {join} from "path";
 
@@ -76,6 +76,20 @@ describe("mise creation prompt preference", () => {
         expect(prompt).not.toHaveBeenCalled();
         expect(scanVersionFiles).not.toHaveBeenCalled();
         expect(spawnSync).not.toHaveBeenCalled();
+    });
+
+    it.skipIf(process.platform === "win32")("never writes through a link that leads to no file yet", async () => {
+        const elsewhere = join(root, "elsewhere");
+        symlinkSync(elsewhere, join(project, "mise.toml"));
+        await ensureMiseConfig(project);
+        expect(prompt).not.toHaveBeenCalled();
+        expect(existsSync(elsewhere)).toBe(false);
+        // The same while the question is open.
+        rmSync(join(project, "mise.toml"));
+        vi.mocked(prompt).mockImplementation(async () => { symlinkSync(elsewhere, join(project, "mise.toml")); return "y"; });
+        await ensureMiseConfig(project);
+        expect(prompt).toHaveBeenCalledTimes(1);
+        expect(existsSync(elsewhere)).toBe(false);
     });
 
     it("does not offer or save a preference without version files", async () => {

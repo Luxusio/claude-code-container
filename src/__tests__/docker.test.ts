@@ -1,5 +1,8 @@
 
 /** This owner fakes native process leaves; captured transport compilation remains real. */
+// These containers are made with their folders. How folders are attached later has its own tests.
+vi.mock("../container/adapters/attached-folders.js", async original => ({ ...await original<typeof import("../container/adapters/attached-folders.js")>(), canAttachFolders: () => false, attachedBefore: () => false }));
+vi.mock("../folder-access.js", async original => ({ ...await original<typeof import("../folder-access.js")>(), allowedFolders: () => [] }));
 vi.mock("../container-runtime.js", async original => {
     const actual = await original<typeof import("../container-runtime.js")>();
     const { NATIVE_RUNTIME_SELECTOR_KEYS } = await import("../runtime/ports/container-runtime-invocation.js");

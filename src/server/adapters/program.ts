@@ -1,21 +1,21 @@
 import { accessSync, constants, readFileSync, statSync } from "node:fs";
 import { delimiter, dirname, extname, isAbsolute, join } from "node:path";
+import type { Program } from "../../tool/domain/index.js";
 import { ServerError } from "./errors.js";
 
-/** What starts a program. `args` come before those of the caller. */
-export interface Program { file: string; args: string[] }
+export type { Program } from "../../tool/domain/index.js";
 const isWindows = process.platform === "win32";
 
-/** The names under which a shell of this system looks for a program. Windows starts no file without one of these endings,
+/** The names under which a shell of this system looks for a program. PATHEXT can also name scripts, which only a shell starts,
  *  and npm puts a script for other shells under the bare name. */
-function namesOf(name: string, env: Record<string,string>, windows: boolean) {
+export function namesOf(name: string, env: Record<string,string>, windows: boolean) {
     if (!windows) return [name];
-    const endings = (env.PATHEXT || ".COM;.EXE;.BAT;.CMD").toLowerCase().split(";").filter(Boolean);
+    const endings = (env.PATHEXT || ".COM;.EXE;.BAT;.CMD").toLowerCase().split(";").filter(ending => [".com",".exe",".bat",".cmd"].includes(ending));
     return endings.includes(extname(name).toLowerCase()) ? [name] : endings.map(ending => name + ending);
 }
 /** npm and pnpm install a command file on Windows that only passes its arguments on to the real program. Windows starts it
  *  through cmd.exe, which would cut a prompt at its first line and carry out parts of it. So CCC starts the real program itself. */
-function behind(file: string): Program | undefined {
+function real(file: string): Program | undefined {
     const [,target] = /"%(?:~dp0|dp0%)\\?([^"%]+)"\s+%\*/.exec(readFileSync(file,"utf8")) ?? [];
     if (!target) return undefined;
     const path = join(dirname(file),...target.split("\\"));
@@ -23,21 +23,22 @@ function behind(file: string): Program | undefined {
     return /\.exe$/i.test(path) ? {file:path,args:[]} : undefined;
 }
 
-/** Finds a program the way a shell would, so a missing CLI is reported before a session exists. */
+/** What really runs behind a file. Undefined for a command file that CCC does not know. */
+export const behind = (file: string): Program | undefined => /\.(cmd|bat)$/i.test(file) ? real(file) : {file,args:[]};
+/** The files with this name in these folders that can run, in their order. */
+export function inFolders(name: string, env: Record<string,string>, windows: boolean, folders: string[]) {
+    return folders.filter(isAbsolute).flatMap(folder => namesOf(name,env,windows).map(candidate => join(folder,candidate))).filter(path => {
+        try {
+            accessSync(path,constants.X_OK);
+            return statSync(path).isFile();
+        } catch { return false; }
+    });
+}
+/** Finds a program that a plugin names the way a shell would. The AI tools are found by `src/tool`. */
 export function program(name: string, env: Record<string,string>, windows = isWindows): Program {
-    for (const directory of (env.PATH ?? "").split(windows ? ";" : delimiter)) {
-        if (!isAbsolute(directory)) continue;
-        for (const candidate of namesOf(name,env,windows)) {
-            const path = join(directory,candidate);
-            try {
-                accessSync(path,constants.X_OK);
-                if (!statSync(path).isFile()) continue;
-            } catch { continue; }
-            if (!windows || !/\.(cmd|bat)$/i.test(path)) return {file:path,args:[]};
-            const real = behind(path);
-            if (real) return real;
-            throw new ServerError("runtime-missing",path + " is a command file that CCC cannot start. Install " + name + " with its own installer or npm.",{tool:name});
-        }
-    }
-    throw new ServerError("runtime-missing",name + " is not installed on this computer.",{tool:name});
+    const [path] = inFolders(name,env,windows,(env.PATH ?? "").split(windows ? ";" : delimiter));
+    if (path === undefined) throw new ServerError("runtime-missing",name + " is not installed on this computer.",{tool:name});
+    const found = behind(path);
+    if (!found) throw new ServerError("runtime-missing",path + " is a command file that CCC cannot start. Install " + name + " with its own installer or npm.",{tool:name});
+    return found;
 }

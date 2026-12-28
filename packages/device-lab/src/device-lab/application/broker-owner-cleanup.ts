@@ -8,17 +8,20 @@ export function createBrokerOwnerCleanupApplication<Handle, Receipt>(ports: Brok
     function settledSignal(termination: CleanupTermination): CleanupSignal {
         return {...termination.receipt, ok: termination.ok && termination.ended};
     }
-    function pendingRecordingSignal(recording: PhysicalRecord): CleanupSignal | null {
-        return recordingCopyPending(recording)
-            ? {attempted: false, ok: false, reason: 'recording-artifact-copy-pending'} : null;
+    /** A video that is still on the device is fetched first. With force the device goes on without, and the record stays with it. */
+    function uncopied(signal: CleanupSignal, force: boolean | undefined): CleanupSignal {
+        return force ? {...signal, ok: true, kept: true, reason: 'recording-artifact-copy-pending'}
+            : {...signal, ok: false, reason: 'recording-artifact-copy-pending', remedy: 'Fetch the video with device_record_video_stop, or repeat with force to go on without it.'};
     }
-    function settledRecordingSignal(recording: PhysicalRecord, termination: CleanupTermination): CleanupSignal {
+    function pendingRecordingSignal(recording: PhysicalRecord, force: boolean | undefined): CleanupSignal | null {
+        return recordingCopyPending(recording) ? uncopied({attempted: false, ok: false}, force) : null;
+    }
+    function settledRecordingSignal(recording: PhysicalRecord, termination: CleanupTermination, force: boolean | undefined): CleanupSignal {
         const signal = settledSignal(termination);
-        return signal.ok && recordingCopyPending({...recording, active: false, stoppedAt: ports.timestamp()})
-            ? {...signal, ok: false, reason: 'recording-artifact-copy-pending'} : signal;
+        return signal.ok && recordingCopyPending({...recording, active: false, stoppedAt: ports.timestamp()}) ? uncopied(signal, force) : signal;
     }
-    function cleanupRecording(recording: PhysicalRecord, stillCurrent: () => boolean): CleanupSignal {
-        return pendingRecordingSignal(recording) || settledRecordingSignal(recording, ports.signalRecording(recording, stillCurrent));
+    function cleanupRecording(recording: PhysicalRecord, stillCurrent: () => boolean, force: boolean | undefined): CleanupSignal {
+        return pendingRecordingSignal(recording, force) || settledRecordingSignal(recording, ports.signalRecording(recording, stillCurrent), force);
     }
     function captureAuxiliary(ownerId: string, target: CleanupCommandTarget, expected: unknown) {
         let current = readCurrent(ownerId, target);
@@ -38,10 +41,11 @@ export function createBrokerOwnerCleanupApplication<Handle, Receipt>(ports: Brok
         const cancelWatchdog = () => minimizeWatchdogOwned && stillCurrent() ? ports.cancelWatchdog(ownerId, target.deviceId) : null;
         function finish(appiumSignal: CleanupSignal | null, recordingSignal: CleanupSignal | null, cancellation: CleanupSignal | null) {
             stillCurrent();
-            const appiumCleared = Boolean(appiumSignal?.ok), recordingCleared = Boolean(recordingSignal?.ok), watchdogCleared = Boolean(cancellation?.ok);
-            const changed = (appiumCleared || recordingCleared || watchdogCleared) && !stateConflict;
+            const appiumCleared = Boolean(appiumSignal?.ok), recordingKept = recordingSignal?.kept === true, recordingCleared = Boolean(recordingSignal?.ok) && !recordingKept, watchdogCleared = Boolean(cancellation?.ok);
+            const recordingEnded = recordingKept && recording?.active !== false;
+            const changed = (appiumCleared || recordingCleared || recordingEnded || watchdogCleared) && !stateConflict;
             const result: AuxiliaryCleanup = {
-                ok: (!appiumSignal || appiumCleared) && (!recordingSignal || recordingCleared) && (!cancellation || watchdogCleared) && !stateConflict,
+                ok: (!appiumSignal || appiumCleared) && (!recordingSignal || recordingSignal.ok) && (!cancellation || watchdogCleared) && !stateConflict,
                 changed,
                 ...(stateConflict ? {stateConflict: true} : {}),
                 appium: appiumSignal ? {cleared: appiumCleared, signal: appiumSignal} : {cleared: false},
@@ -54,6 +58,7 @@ export function createBrokerOwnerCleanupApplication<Handle, Receipt>(ports: Brok
                 ...record,
                 ...(appiumCleared ? {appium: null} : {}),
                 ...(recordingCleared ? {recording: null} : {}),
+                ...(recordingEnded ? {recording: {...recording, active: false, stoppedAt: ports.timestamp(), artifactCopyPending: true}} : {}),
                 ...(watchdogCleared ? {minimizeWatchdog: null} : {}),
                 updatedAt: ports.timestamp(),
             } : current;
@@ -66,7 +71,7 @@ export function createBrokerOwnerCleanupApplication<Handle, Receipt>(ports: Brok
         const appiumSignal = inspection.record?.appium != null && inspection.stillCurrent()
             ? settledSignal(ports.terminateAppium(inspection.record.appium, inspection.stillCurrent)) : null;
         const recordingSignal = inspection.recording && inspection.stillCurrent()
-            ? cleanupRecording(inspection.recording, inspection.stillCurrent) : null;
+            ? cleanupRecording(inspection.recording, inspection.stillCurrent, target.force) : null;
         return inspection.finish(appiumSignal, recordingSignal, inspection.cancelWatchdog());
     }
     function publishAuxiliary(ownerId: string, target: CleanupCommandTarget, expected: unknown, pending: {result: AuxiliaryCleanup; device: unknown; changed: boolean}): AuxiliaryOutcome {
@@ -92,11 +97,11 @@ export function createBrokerOwnerCleanupApplication<Handle, Receipt>(ports: Brok
         }
         let recordingSignal: CleanupSignal | null = null;
         if (inspection.recording && inspection.stillCurrent()) {
-            recordingSignal = pendingRecordingSignal(inspection.recording);
+            recordingSignal = pendingRecordingSignal(inspection.recording, target.force);
             if (!recordingSignal) {
                 const termination = await effects.signalRecording(inspection.recording, inspection.stillCurrent);
                 inspection.stillCurrent();
-                recordingSignal = settledRecordingSignal(inspection.recording, termination);
+                recordingSignal = settledRecordingSignal(inspection.recording, termination, target.force);
             }
         }
         return () => inspection.finish(appiumSignal, recordingSignal, inspection.cancelWatchdog());

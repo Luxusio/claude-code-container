@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync } from "fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync } from "fs";
 import { homedir } from "os";
 import { join, resolve } from "path";
 import { assertDeviceLabPathWithinRoot, readDeviceLabStateFile } from "../../../device-lab-state-file.js";
@@ -12,6 +12,8 @@ export type HyperVIncarnationRecord = {
     deviceId: string;
     incarnationId: string;
     createdAt: string;
+    /** Until the owner has a record of the device. What is left with this mark and without a record is an interrupted creation. */
+    creating?: true;
 };
 
 function isHyperVBackend(
@@ -123,7 +125,8 @@ export function readHyperVIncarnationRecord(
                 || value.deviceId !== deviceId
                 || !validHyperVIncarnationId(value.incarnationId)
                 || typeof value.createdAt !== "string"
-                || Number.isNaN(Date.parse(value.createdAt))) {
+                || Number.isNaN(Date.parse(value.createdAt))
+                || (value.creating !== undefined && value.creating !== true)) {
                 throw new Error("hyper-v-incarnation-record-invalid");
             }
             return value as HyperVIncarnationRecord;
@@ -150,12 +153,37 @@ export function writeHyperVIncarnationRecord(
         deviceId,
         incarnationId,
         createdAt: new Date().toISOString(),
+        creating: true,
     };
     writeJsonFileAtomically(
         hyperVIncarnationPath(ownerId, backend, deviceId),
         record,
     );
     return record;
+}
+
+/** The owner has a record of the device now, or always had one. */
+export function settleHyperVCreation(ownerId: string, backend: string, deviceId: string): void {
+    const record = readHyperVIncarnationRecord(ownerId, backend, deviceId);
+    if (!record?.creating) return;
+    const { creating: _creating, ...settled } = record;
+    writeJsonFileAtomically(hyperVIncarnationPath(ownerId, backend, deviceId), settled);
+}
+
+/** Creations that were not settled. An unreadable folder is left alone; its own ID stays refused. */
+export function unsettledHyperVCreations(ownerId: string): HyperVIncarnationRecord[] {
+    return (["windows-vm", "linux-vm"] as const).flatMap((backend) => {
+        const root = join(brokerPrivateRoot(), "owners", ownerId, backend);
+        if (!existsSync(root)) return [];
+        return readdirSync(root).flatMap((deviceId) => {
+            try {
+                const record = readHyperVIncarnationRecord(ownerId, backend, deviceId);
+                return record?.creating ? [record] : [];
+            } catch {
+                return [];
+            }
+        });
+    });
 }
 
 export function hyperVDeviceIncarnationId(

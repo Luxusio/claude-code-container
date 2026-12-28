@@ -8,8 +8,9 @@ import { fileURLToPath } from "node:url";
 
 const helperSource = fileURLToPath(new URL("../set-release-version.mjs", import.meta.url));
 const manifests = [
-    ["package.json", "", "claude-code-container", "devDependencies", ["@ccc/device-lab", "@ccc/hyper-v"]],
+    ["package.json", "", "claude-code-container", "devDependencies", ["@ccc/device-lab", "@ccc/hyper-v", "@ccc/new"]],
     ["packages/device-lab/package.json", "packages/device-lab", "@ccc/device-lab", "dependencies", ["@ccc/hyper-v"]],
+    ["packages/new/package.json", "packages/new", "@ccc/new", "peerDependencies", ["@ccc/hyper-v"]],
     ["packages/hyper-v/package.json", "packages/hyper-v", "@ccc/hyper-v", "dependencies", []],
     ["device-lab-mcp/package.json", "device-lab-mcp", "@ccc/device-lab-mcp", "dependencies", ["@ccc/device-lab"]],
 ];
@@ -25,6 +26,7 @@ function initialFiles() {
             name, version: "1.1.90", license: "MIT", privateMetadata: { keep: ["nested", 7] },
             [field]: { unrelated: "^9.0.0", ...Object.fromEntries(pins.map(pin => [pin, "1.1.90"])) },
         };
+        if (!directory) manifest.workspaces = ["packages/*", "device-lab-mcp"];
         files[path] = manifest;
         packages[directory] = structuredClone(manifest);
         if (directory) packages[`node_modules/${name}`] = { resolved: directory, link: true, keep: "link metadata" };

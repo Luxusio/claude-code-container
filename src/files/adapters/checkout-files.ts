@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { accessSync, constants, readdirSync } from "node:fs";
+import { accessSync, constants } from "node:fs";
 import { join } from "node:path";
-import { createBelow, exchangeIn, partsOf as plainParts, readIn, UnsafeFile, within as withinRoot, type Held, type Trouble } from "@ccc/safe-files";
+import { createBelow, exchangeIn, listIn, partsOf as plainParts, readIn, UnsafeFile, within as withinRoot, type Held, type Trouble } from "@ccc/safe-files";
 import { ServerError } from "../../server/adapters/errors.js";
 
 export const maxBytes = 2 * 1024 * 1024;
@@ -72,11 +72,7 @@ function open(root: string, path: string) {
 }
 
 export function listFolder(root: string, folder: string): {entries: Entry[]; truncated: boolean} {
-    const all = within(root,folder,({at,verify}) => {
-        const found = reach(() => readdirSync(at,{withFileTypes:true}));
-        verify();
-        return found;
-    }).filter(e => e.name.toLowerCase() !== ".git");
+    const all = within(root,folder,held => reach(() => listIn(held))).filter(e => e.name.toLowerCase() !== ".git");
     const entries = all.flatMap((e): Entry[] => {
         const kind = e.isDirectory() ? "folder" : e.isFile() ? "file" : e.isSymbolicLink() ? "link" : undefined;
         return kind ? [{name:e.name,kind}] : [];

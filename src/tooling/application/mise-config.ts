@@ -14,6 +14,8 @@ export function createMiseConfigSetup(ports: MiseConfigSetupPorts) {
         ports.report({kind: "missing-config"});
         const choice = await ports.chooseCreation();
         if (choice === "create") {
+            // Somebody else made one while the question was open.
+            if (ports.exists(configPath)) return undefined;
             ports.report({kind: "scanning"});
             const scannedFiles = ports.scanVersionFiles(projectPath);
             ports.runToolDetection(projectPath, configPath, scannedFiles);

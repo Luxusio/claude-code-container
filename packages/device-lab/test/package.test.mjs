@@ -12,7 +12,6 @@ process.env.USERPROFILE = temporary;
 const {deviceLabOwnerId} = await import("../dist/device-lab-owner.js");
 const {ownerId, PACKAGE_ROOT} = await import("../providers/context.mjs");
 const {createDeviceBrokerServer, ensureHostDeviceBroker} = await import("../dist/device-lab-broker.js");
-const {hyperVPowerShellAssetPath} = await import("../dist/host-control/hyper-v/powershell-assets.js");
 after(() => rmSync(temporary, {recursive:true,force:true}));
 
 test("core and providers agree on owner identity", () => {
@@ -20,11 +19,6 @@ test("core and providers agree on owner identity", () => {
         assert.equal(deviceLabOwnerId(project), ownerId({}, project));
     assert.ok(readFileSync(new URL("../package.json", import.meta.url), "utf8").includes('"@ccc/device-lab"'));
     assert.ok(readFileSync(`${PACKAGE_ROOT}/appium-runtime/package-lock.json`, "utf8").includes('"appium"'));
-});
-
-test("package-owned PowerShell assets retain integrity verification", () => {
-    for (const operation of ["guest-boot-diagnostic", "linux-bootstrap-network", "snapshot-repair", "windows-operation"])
-        assert.ok(readFileSync(hyperVPowerShellAssetPath(operation), "utf8").length > 0);
 });
 
 test("standalone core serves health without CCC or MCP", async () => {

@@ -78,7 +78,8 @@ require("node:fs").appendFileSync(process.env.FAKE_TART_LOG, "vz " + process.arg
     writeExecutable(join(binDir, "ssh"), `#!${process.execPath}
 const args = process.argv.slice(2), command = args.join(" ");
 require("node:fs").appendFileSync(process.env.FAKE_TART_LOG, "ssh " + command + "\\n");
-if (command.includes("screencapture") && command.includes("-v")) { setTimeout(() => {}, 20000); }
+if (command.includes("pgrep -f")) { console.log("recorder 1"); }
+else if (command.includes("screencapture") && command.includes("-v")) { setTimeout(() => {}, 20000); }
 else if (command.includes("screencapture") && command.includes("-x")) {}
 else if (command.includes("-guest-helper.sh'")) {
     const result = { ok: true, provider: "macos-helper" };

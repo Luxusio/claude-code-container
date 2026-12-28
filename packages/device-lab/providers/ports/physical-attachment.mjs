@@ -19,6 +19,7 @@
  * owner:()=>string,deriveId:(name:string)=>string,appiumPort:(id:string)=>number,now:()=>string,nonce:()=>string,
  * claimLease:(hardware:string,id:string,options:LeaseOptions)=>LeaseResult,
  * releaseLease:(hardware:string,id:string,options:LeaseOptions)=>boolean,
+ * renewLease:(hardware:string|null|undefined,id:string,options:LeaseOptions)=>LeaseResult,
  * startHeartbeat:(hardware:string,id:string,options:LeaseOptions)=>{ok:boolean},
  * releaseWithMutation:(hardware:string|null|undefined,id:string,options:LeaseOptions,mutation:()=>DetachMutation)=>DetachRelease,
  * stop:PhysicalStopPeer

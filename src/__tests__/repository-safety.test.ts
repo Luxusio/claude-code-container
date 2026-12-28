@@ -14,6 +14,11 @@ import { fileSymlinkIfAllowed, fileSymlinkOrSkip } from "./helpers/file-symlink-
 import { client } from "./helpers/repository-client.js";
 import { at, clones, git, home, id, other, real as realGit, refusal, repository, served, until, useRepositoryHome } from "./helpers/repository-home.js";
 import { gone } from "./helpers/terminal-owner.js";
+import { ServerError } from "../server/adapters/errors.js";
+
+// The thread that asks Docker is built code. This computer has none for these tests.
+vi.mock("../server/adapters/containers.js",async original => ({...await original<typeof import("../server/adapters/containers.js")>(),
+    containerEngine:async () => { throw new ServerError("engine-missing","Docker is not installed."); }}));
 
 useRepositoryHome();
 type Repositories = ReturnType<typeof client>["repositories"];
@@ -45,7 +50,11 @@ describe("which repository an address names", () => {
     it("clones the server and account that was asked for", async () => {
         for (const name of ["alice","bob","2222","2223"]) { const source = repository("src-" + name); commit(source,name); mkdirSync(at("remote",name,"team"),{recursive:true}); git(home,"clone","-q","--bare",source,at("remote",name,"team/app.git")); }
         // Stands for ssh: another account or port is another server.
-        writeFileSync(at("ssh"),`#!/bin/sh\nport=; while [ $# -gt 1 ]; do case "$1" in -p) port=$2; shift;; *@*) user=\${1%%@*};; esac; shift; done\ncd "${home}/remote/\${port:-$user}" && eval "exec \${1#* \\'/}" 2>/dev/null || { path=$(echo "$1" | sed "s/.* '//;s/'$//;s#^/##"); exec git-upload-pack "$path"; }\n`);
+        writeFileSync(at("ssh"),["#!/bin/sh","port= user=",
+            "while [ $# -gt 1 ]; do case $1 in -p) port=$2; shift;; *@*) user=${1%%@*};; esac; shift; done",
+            // The last word is: git-upload-pack 'team/app.git'
+            "path=${1#*\\'}; path=${path%\\'}",
+            `cd "${home}/remote/\${port:-$user}" && exec git upload-pack "./\${path#/}"`,""].join("\n"));
         chmodSync(at("ssh"),0o755);
         git(home,"config","--global","core.sshCommand",at("ssh").replaceAll("\\","/"));git(home,"config","--global","ssh.variant","ssh");
         const {projects,repositories} = client(), p = project(projects,"p");

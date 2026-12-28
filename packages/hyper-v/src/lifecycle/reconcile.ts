@@ -152,7 +152,8 @@ export function reconcileHyperVVirtualMachine(
     if (state === desiredState) {
         return { kind: "settled", intent, virtualMachine, inspection, drift };
     }
-    if (state === "running" || state === "off" || (intent === "start" && state === "saved")) {
+    // Hyper-V names a state "…Critical" while the storage of the machine cannot be reached.
+    if (["running", "off", "saved", "paused"].includes(state.replace(/critical$/, ""))) {
         return pending(
             intent,
             virtualMachine,
