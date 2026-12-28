@@ -8,6 +8,11 @@ import { archived } from "../app/tree";
 import { sessionState } from "./parts/state";
 import { forget, terminalFor } from "../terminal/pool";
 
+/** Every project calls its main conversation the same, so the project is named as well. */
+function nameOf({project,title}: Session) {
+    const of = page().store.project(project);
+    return (of && !of.loose ? of.name + " 프로젝트의 " : "") + "‘" + title + "’ 세션";
+}
 /** As long as the server lets a closed session go on, less the time that the click needs to arrive. */
 const closingTime = 28000;
 /** Whether 종료 can reach a program. An external session has no terminal here. */
@@ -44,12 +49,12 @@ const extraShells = (session: Session) => relations(page().store.sessions(sessio
 export const closes = (session: Session) => session.source === "ccc" && session.mode !== "pipe" && session.state !== "unknown" && !archived(session);
 export const reopens = (session: Session) => session.closed !== undefined && session.state === "running";
 export async function reopenSession(app: App, session: Session) {
-    const {project,id,title} = session;
+    const {project,id} = session;
     try {
         // Its shells were closed at the same moment.
         const now = page().store.sessions(project), at = now.find(s => s.id === id)?.closed ?? session.closed;
         const along = now.filter(s => s.parent === id && s.closed !== undefined && s.closed === at).map(s => s.id);
-        await app.change({about:"‘" + title + "’ 세션 되살리기",done:() => "되살렸습니다.",run:send => send("sessionReopen",{project,id,along})});
+        await app.change({about:nameOf(session) + " 되살리기",done:() => "되살렸습니다.",run:send => send("sessionReopen",{project,id,along})});
         await page().store.loadSessions(project);
         app.select({project,session:id});
     } catch (error) {
@@ -60,7 +65,7 @@ export async function reopenSession(app: App, session: Session) {
 }
 /** Asks only where something could be lost: it works, waits for an answer or has a result that nobody has seen. True if it was closed. */
 export async function closeSession(app: App, session: Session) {
-    const {project,id,title} = session, shells = extraShells(session);
+    const {project,id} = session, name = nameOf(session), shells = extraShells(session);
     const along = shells.length ? "터미널 " + shells.length + "개" : "";
     const busy = [session,...shells].find(s => s.state === "running" && ["working","waiting","ready"].includes(sessionState(s).mark));
     if (busy) {
@@ -68,13 +73,13 @@ export async function closeSession(app: App, session: Session) {
         if (!await app.confirm({title:"세션을 닫을까요?",text,action:"닫기",danger:true})) return false;
     }
     try {
-        await app.change({about:"‘" + title + "’ 세션 닫기",done:() => undefined,run:send => send("sessionClose",{project,id,along:shells.map(s => s.id)})});
+        await app.change({about:name + " 닫기",done:() => undefined,run:send => send("sessionClose",{project,id,along:shells.map(s => s.id)})});
     } catch (error) {
-        app.failed(error,{about:"‘" + title + "’ 세션 닫기:"});
+        app.failed(error,{about:name + " 닫기:"});
         return false;
     } finally { await page().store.loadSessions(project); }
     if (session.state !== "running" && !along) return true;
-    const close = toast(notice({kind:"info",text:"‘" + title + "’ 세션을 " + (along && along + "와 함께 ") + "닫았습니다."},
+    const close = toast(notice({kind:"info",text:name + "을 " + (along && along + "와 함께 ") + "닫았습니다."},
         {next:{label:"되살리기",data:{action:"reopen"},run() { close(); return reopenSession(app,session); }}}),{stay:true,key:"closed " + id});
     setTimeout(close,closingTime);
     return true;

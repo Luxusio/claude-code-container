@@ -1,4 +1,5 @@
 import { buildNpmToolInstallScript } from "../../tooling/domain/npm-tool-script.js";
+import { dockerInfoAnswer } from "../helpers/docker-info.js";
 import { normalizeNativeRuntimeCall, preloadNativeRuntimeFixture } from "../helpers/native-runtime-fixture.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CLAUDE_BIN_PATH } from "../../tooling/domain/tool-layout.js";
@@ -53,16 +54,14 @@ describe("shared tool launcher authority", () => {
         const invocation = preloadNativeRuntimeFixture(runtime, { runtime: "docker" });
         spawn.mockImplementation((_cli, args: string[]) => {
             if (args[0] === "--version") return { status: 0, stdout: "Docker version 27.0.0\n", stderr: "" };
-            if (args[0] === "info" && args[2] === "{{.OperatingSystem}}") return { status: 0, stdout: "Fixture Linux\n", stderr: "" };
-            if (args[0] === "info" && args[2] === "{{json .SecurityOptions}}") return { status: 0, stdout: "[]", stderr: "" };
+            if (args[0] === "info" && args[2] === "{{json .}}") return { status: 0, stdout: dockerInfoAnswer("Fixture Linux"), stderr: "" };
             throw new Error(`unexpected capability fixture command: ${JSON.stringify(args)}`);
         });
         expect(runtime.runWithNativeRuntimeInvocation(invocation, () => runtime.getRuntimeInfo())).toMatchObject({
             runtime: "docker", version: "27.0.0", dockerDesktop: false, rootless: false,
         });
         expect(spawn.mock.calls.map(call => call[1])).toEqual([
-            ["--version"], ["info", "--format", "{{.OperatingSystem}}"],
-            ...(process.platform === "linux" ? [["info", "--format", "{{json .SecurityOptions}}"]] : []),
+            ["info", "--format", "{{json .}}"], ["--version"],
         ]);
         spawn.mockClear();
         vi.spyOn(console, "log").mockImplementation(() => {});

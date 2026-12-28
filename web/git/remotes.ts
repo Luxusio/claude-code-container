@@ -145,6 +145,8 @@ export class Remotes {
             over:({ids}) => otherBranch(ids,status,"보내지","Push를"),
             request:() => target.value.trim() ? {kind:"push",remote:where.value,target:target.value.trim(),...(follow ? {upstream:true} : {})} : undefined,
             fields:refresh => {
+                // The remote is known already. The name is what the user came for, and Enter there sends.
+                (either ?? target).autofocus = true;
                 target.addEventListener("input",refresh);
                 where.addEventListener("change",refresh);
                 either?.addEventListener("change",() => {

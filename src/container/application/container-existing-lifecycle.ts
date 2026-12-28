@@ -1,217 +1,88 @@
+import { CccError } from "../../failure/domain/index.js";
+import { containerFitness, type ContainerFitness } from "../domain/container-fitness.js";
 import type {
     ContainerExistingLifecyclePorts,
     ContainerExistingLifecycleRequest,
     ContainerExistingLifecycleResult,
-    ContainerReplacementRequest,
 } from "../ports/container-existing-lifecycle.js";
-import { CccError } from "../../failure/domain/index.js";
 
+/** Carries out what `containerFitness` decided about the container of this project. */
 export function createContainerExistingLifecycle(ports: ContainerExistingLifecyclePorts) {
-    for (const name of [
-        "listContainer", "identity", "managedIdentity", "assertProjectSources",
-        "assertDeviceSources", "assertFilesystemSources", "inspectContract", "verifyBeforeSetup",
-        "safeToDefer", "isRunning", "canExec",
-        "deviceSourcesMatch", "syncMcp", "fixSsh", "syncGit", "start", "stop",
-        "remove", "reportContractMismatch", "reportContractMatch", "reportRestart",
-        "reportRecreation", "reportDeferred", "throwUnsafeDefer", "finish",
-    ] as const) {
-        if (typeof ports?.[name] !== "function") {
-            throw new TypeError(`Container existing lifecycle requires a callable ${name} port.`);
-        }
-    }
-
-    function replace(request: ContainerReplacementRequest): boolean {
-        const { containerName, reason, replacementGuard, onRecreate } = request;
-        const initialIdentity = ports.identity(containerName);
-        if (!initialIdentity) return false;
-        const pinnedContainerId = request.expectedContainerId ?? initialIdentity.containerId;
-        if (initialIdentity.containerId !== pinnedContainerId) return false;
-        let replacementConfirmed = false;
-        const guarded = replacementGuard(() => {
-            if (request.initiallyRunningContainerId === pinnedContainerId || initialIdentity.running) return;
-            const currentIdentity = ports.identity(pinnedContainerId);
-            if (!currentIdentity || currentIdentity.containerId !== pinnedContainerId || currentIdentity.running) return;
-            request.assertReplacementApproved({ containerId: pinnedContainerId, running: false, reason });
-            // Ordinary removal retains the stopped-path fence against an external start.
-            ports.reportRecreation(reason);
-            ports.remove(pinnedContainerId);
-            onRecreate?.();
-            replacementConfirmed = true;
-        });
-        return guarded && replacementConfirmed;
-    }
-
-    function repairRunningContract(request: ContainerReplacementRequest): boolean {
-        const { expectedContainerId, initiallyRunningContainerId, managedProjectPath,
-            replacementGuard, reason, onRecreate } = request;
-        if (!expectedContainerId || initiallyRunningContainerId !== expectedContainerId
-            || !managedProjectPath) return false;
-        let replacementConfirmed = false;
-        const guarded = replacementGuard(() => {
-            if (replacementConfirmed) return;
-            const current = ports.managedIdentity(expectedContainerId, managedProjectPath);
-            if (!current || current.containerId !== expectedContainerId || !current.running) return;
-            ports.assertProjectSources();
-            ports.assertDeviceSources();
-            ports.assertFilesystemSources();
-            request.assertReplacementApproved({ containerId: expectedContainerId, running: true, reason });
-            ports.reportRecreation(reason);
-            ports.stop(expectedContainerId);
-            const stopped = ports.managedIdentity(expectedContainerId, managedProjectPath);
-            if (!stopped || stopped.containerId !== expectedContainerId || stopped.running) return;
-            ports.assertProjectSources();
-            ports.assertDeviceSources();
-            ports.assertFilesystemSources();
-            // The ordinary removal boundary still refuses an external restart.
-            ports.remove(expectedContainerId);
-            onRecreate?.();
-            replacementConfirmed = true;
-        });
-        return guarded && replacementConfirmed;
-    }
-
     function run(request: ContainerExistingLifecycleRequest): ContainerExistingLifecycleResult {
-        const {
-            containerName, debug, managedProjectPath, initiallyRunningContainerId,
-            replacementGuard, assertReplacementApproved, onRecreate,
-        } = request;
-        const listedContainer = ports.listContainer(containerName);
-        let lifecycleContainerId = listedContainer.containerId;
-        const markRecreated = () => {
-            lifecycleContainerId = null;
-            onRecreate?.();
+        const { containerName, debug, initiallyRunningContainerId, replacementGuard } = request;
+        const listed = ports.listContainer(containerName);
+        if (!listed.known) throw new Error("Container identity inspection failed; the existing container was preserved.");
+        if (initiallyRunningContainerId && listed.containerId !== initiallyRunningContainerId) {
+            throw new CccError("container", "Container observed running at startup became unavailable or changed identity; "
+                + "refusing to create a replacement in the same invocation.");
+        }
+        const id = listed.containerId;
+        if (!id) return { kind: "continue-to-create" };
+
+        const look = (): ContainerFitness => {
+            ports.assertSources();
+            const fitness = ports.fitness(id);
+            ports.assertSources();
+            return fitness;
         };
-        const finish = (containerId: string): ContainerExistingLifecycleResult => {
-            ports.finish(containerId);
-            return { kind: "joined", containerId };
+        const now = () => ports.identity(id);
+        /** Stops it, if it runs and nothing but this start depends on it. Answers whether it stands still. */
+        const stopped = (): boolean => {
+            const current = now();
+            if (!current?.running) return current !== null;
+            // Somebody else started it meanwhile.
+            if (initiallyRunningContainerId !== id) return false;
+            ports.stop(id);
+            return now()?.running === false;
         };
-        const replaceCurrent = (reason: string, expectedContainerId: string) => replace({
-            containerName, reason, expectedContainerId, managedProjectPath,
-            initiallyRunningContainerId, replacementGuard, assertReplacementApproved, onRecreate: markRecreated,
-        });
+        const refuse = (reason: string): never => now()?.running === false ? ports.refuseStopped(reason) : ports.refuseRunning(reason);
+        const anew = (reason: string): ContainerExistingLifecycleResult => {
+            let removed = false;
+            replacementGuard(() => {
+                if (removed) return;
+                const current = ports.managedIdentity(id) ?? ports.leave(id, "nobody can prove that CCC made it for this folder");
+                if (current.running && initiallyRunningContainerId !== id) return;
+                // Before the question, too: nobody should agree to lose something for a container that cannot come.
+                ports.assertNewOneCanStart();
+                request.assertReplacementApproved({ containerId: id, running: current.running, reason });
+                ports.assertSources();
+                ports.report({ kind: "recreating", reason });
+                if (!stopped()) return;
+                ports.assertSources();
+                // The engine refuses this if somebody started the container meanwhile.
+                ports.remove(id);
+                removed = true;
+                request.onRecreate?.();
+            });
+            return removed ? { kind: "continue-to-create" } : refuse(reason);
+        };
 
-        if (!listedContainer.known) {
-            throw new Error("Container identity inspection failed; the existing container was preserved.");
+        let fitness = look();
+        if (fitness.kind === "restart") {
+            const { reason } = fitness;
+            let done = false;
+            replacementGuard(() => {
+                ports.report({ kind: "restarting", reason });
+                done = stopped();
+            });
+            if (!done) return refuse(reason);
+            fitness = look();
         }
-        if (initiallyRunningContainerId && listedContainer.containerId !== initiallyRunningContainerId) {
-            throw new CccError("container",
-                "Container observed running at startup became unavailable or changed identity; "
-                + "refusing to create a replacement in the same invocation.",
-            );
+        if (fitness.kind === "use" && debug) ports.report({ kind: "matches", name: containerName });
+        if (fitness.kind === "use" && !fitness.running) {
+            if (debug) ports.report({ kind: "starting", name: containerName });
+            ports.assertSources();
+            const startFailure = ports.start(id);
+            fitness = startFailure === undefined ? look() : containerFitness({ kind: "refused-start", startFailure });
+            if (fitness.kind === "use" && !fitness.running) fitness = containerFitness({ kind: "refused-start", startFailure: "it ended again at once" });
         }
-        if (listedContainer.containerId) {
-            ports.assertProjectSources();
-            ports.assertDeviceSources();
-            ports.assertFilesystemSources();
-            let contractMismatchReason = "container contract changed";
-            const contractMatches = ports.inspectContract(
-                listedContainer.containerId,
-                (reason) => { contractMismatchReason = reason; },
-            );
-            ports.assertProjectSources();
-            ports.assertDeviceSources();
-            ports.assertFilesystemSources();
-            if (contractMatches === null) {
-                throw new CccError("container",
-                    `Container contract verification is temporarily unavailable (${contractMismatchReason}); `
-                    + "the existing container was preserved without replacement or join.",
-                );
-            }
-            if (!contractMatches) {
-                if (debug) ports.reportContractMismatch(containerName);
-                const recreated = replaceCurrent(contractMismatchReason, listedContainer.containerId);
-                if (!recreated) {
-                    const preservedIdentity = ports.identity(listedContainer.containerId);
-                    if (preservedIdentity?.containerId === listedContainer.containerId && !preservedIdentity.running) {
-                        throw new CccError("container",
-                            `Stopped container requires replacement (${contractMismatchReason}), but replacement was not authorized; `
-                            + "the stopped container and its retained data were preserved. "
-                            + "Close the other CCC sessions of this project and run ccc again.",
-                        );
-                    }
-                    let unsafeDeferReason = "unknown safety mismatch";
-                    const deferred = ports.safeToDefer(
-                        listedContainer.containerId,
-                        (reason) => { unsafeDeferReason = reason; },
-                    );
-                    if (deferred !== true) {
-                        if (deferred !== false || !repairRunningContract({
-                            containerName, reason: contractMismatchReason,
-                            expectedContainerId: listedContainer.containerId, managedProjectPath,
-                            initiallyRunningContainerId, replacementGuard, assertReplacementApproved, onRecreate: markRecreated,
-                        })) ports.throwUnsafeDefer(unsafeDeferReason);
-                    } else {
-                        if (!ports.isRunning(containerName)) {
-                            throw new Error("Container contract update is required, but automatic replacement was not authorized.");
-                        }
-                        if (!ports.canExec(listedContainer.containerId)) {
-                            throw new Error("Running container is unavailable; automatic destructive recovery was refused.");
-                        }
-                        ports.reportDeferred(contractMismatchReason);
-                        ports.fixSsh(listedContainer.containerId);
-                        ports.syncGit(listedContainer.containerId);
-                        return finish(listedContainer.containerId);
-                    }
-                }
-            } else if (debug) {
-                ports.reportContractMatch(containerName);
-            }
-        }
-
-        const namedContainerIsRunning = ports.isRunning(containerName);
-        if (lifecycleContainerId && namedContainerIsRunning) {
-            if (ports.canExec(lifecycleContainerId)) {
-                if (!ports.deviceSourcesMatch()) {
-                    if (!replaceCurrent("device-lab mount source identity changed", lifecycleContainerId)) {
-                        throw new Error("Device-lab mount source changed during validation; preserving the existing running container without joining it.");
-                    }
-                } else {
-                    ports.verifyBeforeSetup(lifecycleContainerId);
-                    ports.syncMcp(lifecycleContainerId);
-                    ports.fixSsh(lifecycleContainerId);
-                    ports.syncGit(lifecycleContainerId);
-                    if (ports.deviceSourcesMatch()) return finish(lifecycleContainerId);
-                    if (!replaceCurrent("device-lab mount source identity changed", lifecycleContainerId)) {
-                        throw new Error("Device-lab mount source changed during synchronization; preserving the existing running container without joining it.");
-                    }
-                }
-            } else if (!replaceCurrent("container exec failed", lifecycleContainerId)) {
-                throw new Error("Running container is unavailable; automatic destructive recovery was refused.");
-            }
-        }
-
-        if (lifecycleContainerId) {
-            if (debug) ports.reportRestart(containerName);
-            ports.assertProjectSources();
-            if (!ports.deviceSourcesMatch()) {
-                if (!replaceCurrent("device-lab mount source identity changed", lifecycleContainerId)) {
-                    throw new Error("Device-lab mount source changed; automatic replacement was not authorized.");
-                }
-            } else {
-                const beforeStart = ports.identity(lifecycleContainerId);
-                if (!beforeStart || beforeStart.containerId !== lifecycleContainerId) {
-                    throw new Error("Container identity changed before restart; preserving it without start or replacement.");
-                }
-                ports.assertProjectSources();
-                ports.assertDeviceSources();
-                ports.assertFilesystemSources();
-                // An external start grants no own-start cleanup authority. Both paths
-                // must prove the full live contract before any setup helpers.
-                if (!beforeStart.running) ports.start(lifecycleContainerId);
-                if (!ports.canExec(lifecycleContainerId)) {
-                    throw new Error("Restarted container is unavailable; preserving it without automatic replacement.");
-                }
-                ports.verifyBeforeSetup(lifecycleContainerId);
-                ports.syncMcp(lifecycleContainerId);
-                ports.fixSsh(lifecycleContainerId);
-                ports.syncGit(lifecycleContainerId);
-                if (ports.deviceSourcesMatch()) return finish(lifecycleContainerId);
-                throw new Error("Device-lab mount source changed during restart; preserving the restarted container without replacement.");
-            }
-        }
-
-        return { kind: "continue-to-create" };
+        if (fitness.kind === "anew") return anew(fitness.reason);
+        if (fitness.kind !== "use") return ports.leave(id, fitness.reason);
+        ports.synchronize(id);
+        ports.assertSources();
+        ports.finish(id);
+        return { kind: "joined", containerId: id };
     }
 
-    return { run, replace };
+    return { run };
 }

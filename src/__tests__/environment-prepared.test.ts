@@ -90,8 +90,8 @@ it("lets an agent of the page join only the prepared container, without replacin
     const n = native(), ports = preparedContainerPorts(n.ports,id,() => true);
     expect(ports.containerStatus("ccc-app").containerId).toBe(id);
     // Its own image is good enough, so no newer one is downloaded for it.
-    ports.prepareContainer();
-    expect(n.prepareContainer).toHaveBeenLastCalledWith({joinedContainerId:id});
+    ports.prepareContainer(id);
+    expect(n.prepareContainer).toHaveBeenLastCalledWith(id);
     ports.prepareContainer().start("/app",() => undefined,{mounts:[],profile:"work",assertReplacementApproved() {},replacementGuard(recreate) { recreate(); return true; },onReady:() => undefined,onStarted:() => undefined});
     const options = n.start.mock.calls[0][2] as ContainerStartOptions, recreate = vi.fn();
     expect(options.profile).toBe("work");

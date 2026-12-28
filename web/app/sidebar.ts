@@ -67,12 +67,14 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
             if (!matches(row.session)) return;
             for (let i = index, depth = row.depth + 1; i >= 0 && depth > 0; i--) if (active[i].depth < depth) { kept.add(active[i]); depth = active[i].depth; }
         });
-        const rows = active.filter(row => kept.has(row)), done = archived.filter(row => matches(row.session)), old = done.filter(row => !isPut(row.session)), away = query ? done.filter(row => isPut(row.session)) : [];
+        const rows = active.filter(row => kept.has(row)), done = archived.filter(row => matches(row.session)), past = done.filter(row => !isPut(row.session)), away = query ? done.filter(row => isPut(row.session)) : [];
         if (query) {
             // The work of agents is not in the list, but whoever looks for it finds it.
             const {listed} = relations(store.sessions(p.id)), there = new Set([...active,...archived].map(row => row.id));
             for (const s of store.sessions(p.id)) if (!listed(s) && !there.has(s.id) && found(s,query)) rows.push({session:s,id:s.id,depth:0,work:{running:0,waiting:0}});
         }
+        // A conversation that was taken up again stands where it goes on, if the search leaves that one as well.
+        const shown = new Set([...rows,...past,...away].map(row => row.id)), old = past.filter(row => !row.session?.goesOnIn || !shown.has(row.session.goesOnIn));
         return {rows,old,away,named};
     }
     /** Sessions without a project, the newest first. Whatever waits for the user stays above. */

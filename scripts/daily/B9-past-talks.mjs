@@ -10,7 +10,9 @@ await task("B9","지난 대화 이어하기",async t => {
         terminal.enter(tool); const [prompt] = await terminal.sees(tool === "claude" ? /❯|Make auto mode your default/ : /›/); await page_(1500);
         // Claude offers its auto mode first.
         if (prompt.startsWith("Make")) { terminal.type("\x1b"); await page_(1000); }
-        terminal.type(words); await page_(500); terminal.enter(); await terminal.sees("답: " + words);
+        terminal.type(words); await page_(500); terminal.enter();
+        // Codex overlooks an Enter while it is still starting: people press it again.
+        try { await terminal.sees("답: " + words,10000); } catch { terminal.enter(); await terminal.sees("답: " + words); }
         await page_(500); terminal.interrupt(); await page_(300); terminal.interrupt(); await page_(1500); terminal.close();
     });
     const server = await t.serve(project), {open} = await t.browser(), page = await open(server.url);

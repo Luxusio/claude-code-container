@@ -1,6 +1,7 @@
 // A6: computers on which Git, Docker, Claude or Codex is missing, switched off, signed out, old or broken: `ccc` and the page say what is
 // missing and what to do, the rest works, and a tool that is installed meanwhile is found without starting CCC again.
 import { strict as assert } from "node:assert";
+import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { basename, delimiter, dirname, join } from "node:path";
@@ -126,7 +127,8 @@ await task("A6","도구가 없을 때",async t => {
                 await dialog.getByText("Docker가 설치되어 있지 않습니다.").waitFor();
             }
         }
-        if (process.platform === "linux" && docker) {
+        if (process.platform === "linux" && docker && spawnSync(docker,["info"],{timeout:10000}).status !== 0) t.skip("Docker is found once it is there","Docker does not run on this computer");
+        else if (process.platform === "linux" && docker) {
             computer.install("docker");
             await check.click();
             await until(() => start(dialog).isEnabled(),"Docker can be used");

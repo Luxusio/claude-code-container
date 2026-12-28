@@ -275,6 +275,16 @@ export class GraphView {
             this.going = {compare,keys};
             return this.redraw();
         }
+        this.select(sha,compare,keys);
+    }
+    /** A click. The history may have moved on while the user held the button, and its commits are on other lines then. */
+    private pick(sha: string, compare: boolean) {
+        const line = this.lines.get(sha);
+        if (line) this.list.at = line;
+        this.sought = false;
+        this.select(sha,compare);
+    }
+    private select(sha: string | undefined, compare: boolean, keys = false) {
         if (compare && sha && this.selected && this.selected !== sha) this.host.select(this.selected,sha,keys);
         else this.host.select(sha,undefined,keys);
     }
@@ -299,7 +309,7 @@ export class GraphView {
         more.tabIndex = -1;
         space.append(lanes(data,this.list.height,width,this.work === undefined || i - 1 > this.work ? "" : changes ? "work" : "empty"));
         return h("div",{class:refs.some(r => r.kind === "stash") ? "kept" : "",attrs:{role:"option","aria-selected":String(this.chosen.includes(data.sha))},
-            onclick:event => this.choose(i,event.metaKey || event.ctrlKey),
+            onclick:event => this.pick(data.sha,event.metaKey || event.ctrlKey),
             oncontextmenu:event => {
                 event.preventDefault();
                 this.host.menu(data,more);

@@ -19,7 +19,7 @@ describe.skipIf(process.platform === "win32")("guarded native runtime bounds (PO
 const fs = require('node:fs');
 const operation = process.argv[2];
 fs.appendFileSync(process.env.FIXTURE_TRACE, JSON.stringify({kind:'executed', operation})+'\\n');
-if (operation === 'info' && process.argv.includes('--format')) process.stdout.write('Linux');
+if (operation === 'info' && process.argv.includes('--format')) process.stdout.write(JSON.stringify({ ID: 'fixture-engine', OperatingSystem: 'Linux', SecurityOptions: [] }));
 if (operation === process.env.FIXTURE_HANG) {
   process.on('SIGTERM', () => {});
   fs.appendFileSync(process.env.FIXTURE_TRACE, JSON.stringify({kind:'stubborn', operation})+'\\n');

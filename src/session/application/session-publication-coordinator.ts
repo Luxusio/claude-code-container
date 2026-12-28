@@ -86,6 +86,9 @@ export function createSessionPublicationCoordinator(ports: SessionPublicationCoo
             sessionCleanupEnabled = false;
             ports.setCleanupEnabled(false);
         },
+        withdrawStartupInHeldLifecycleLock(owner: SessionOwnershipHandle): void {
+            owner.withdrawStartupInHeldLifecycleLock();
+        },
         recordOwnStartInHeldLifecycleLock(owner: SessionOwnershipHandle, containerId: string): void {
             // Durable compensation and local authority precede fallible transport preparation.
             owner.recordOwnStartInHeldLifecycleLock(containerId);

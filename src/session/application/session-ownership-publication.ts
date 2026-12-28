@@ -57,6 +57,13 @@ export function createSessionOwnershipPublication(
                 pending: { kind: "startup", generation: nextGeneration, sequence: previous.pending?.sequence
                     ?? previous.lastAcknowledged?.sequence ?? 0, containerId: null, cleanupEnabled: false }, ownStarted: null });
         },
+        withdrawStartup() {
+            const previous = current().observation;
+            if (previous.pending?.kind !== "startup" || previous.ownStarted) return;
+            const nextGeneration = String(++generation), acknowledged = previous.lastAcknowledged;
+            write({ ...previous, generation: nextGeneration, pending: null,
+                lastAcknowledged: acknowledged && { ...acknowledged, generation: nextGeneration } });
+        },
         recordOwnStart(containerId) {
             const previous = current().observation;
             const nextGeneration = String(++generation);

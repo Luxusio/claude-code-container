@@ -10,7 +10,7 @@ export interface SessionAcquisitionRequest {
 export type SessionContainerInspectionReason =
     | "container-list-timeout" | "container-list-failed" | "container-list-ambiguous"
     | "container-inspection-unavailable" | "container-id-invalid" | "container-id-changed"
-    | "container-state-unavailable" | "container-not-managed" | "project-path-mismatch"
+    | "container-state-unavailable" | "container-paused" | "container-not-managed" | "project-path-mismatch"
     | "project-identity-mismatch" | "project-identity-unavailable" | "project-bind-unverified";
 
 export interface SessionContainerInspection {

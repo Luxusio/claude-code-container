@@ -17,13 +17,8 @@ export class ContainerReplacementDeclinedError extends Error {
     }
 }
 
-/** How the check names a difference says little to the user. */
-const told = (reason: string) => reason.replace(/^unexpected mount (?=\/)/, "it still has a folder that CCC no longer shares, ")
-    .replace(/^mount access changed for .*/, "an older CCC made it, with other access to the folders of this computer")
-    .replace(/^image or user identity changed$/, "it was made with an older system image or for another user of this computer");
-
 export const replacementQuestion = ({ containerId, running, reason }: ContainerReplacement): string =>
-    `CCC has to make the container of this project anew (${containerId.slice(0, 12)}: ${told(reason)}).\n`
+    `CCC has to make the container of this project anew (${containerId.slice(0, 12)}: ${reason}).\n`
     + (running ? "  It is running. What still runs in it ends.\n" : "")
     + "  Lost: what was installed or saved outside of the project, such as programs from apt, /etc, /usr/local, /opt, /tmp, and most files in /home/ccc.\n"
     + "  Kept: the project, sign-ins and conversations of Claude and Codex, ~/.ssh, and the tools of mise.toml.\n"
@@ -36,7 +31,7 @@ export function replacementDeclined({ containerId, reason }: ContainerReplacemen
     const id = containerId.slice(0, 12);
     return [
         asked ? "The container was left as it is. Nothing was removed."
-            : `The container of this project has to be made anew (${told(reason)}), and files in it would be lost. Nobody could be asked here, so nothing was removed.`,
+            : `The container of this project has to be made anew (${reason}), and files in it would be lost. Nobody could be asked here, so nothing was removed.`,
         `To copy files out of it: ${runtime} cp ${id}:/path/in/the/container .`,
         `To make it anew, answer y after this command in ${command}`,
     ].join("\n");

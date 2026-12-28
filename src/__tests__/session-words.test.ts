@@ -1,3 +1,4 @@
+import { problems, whyFailed } from "../../web/environments/words.js";
 // One function gives a session its words. Every combination of facts is listed here, and no other file may write such words.
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -144,4 +145,10 @@ it("lets no other file write the words of a session",() => {
     const own = [...files("web"),...files("src")].filter(path => path !== "src/agent/domain/shown.ts" && !Object.hasOwn(others,path));
     const found = own.flatMap(path => texts(path).filter(text => says.test(text)).map(text => path + ": " + text));
     expect(found).toEqual([]);
+});
+
+it("tells where a preparation stopped and why, if its code alone does not", () => {
+    expect(whyFailed({code:"prepare-failed",phase:"image",message:"no space left on device"})).toBe("멈춘 단계: 이미지 준비 중. 이유: no space left on device");
+    expect(whyFailed({code:"folder-deep",phase:"checking",message:"A container cannot read it."})).toBeUndefined();
+    expect(problems["folder-deep"]).toMatch(/더 짧은 경로로 옮기거나.*이 컴퓨터에서 작업/);
 });

@@ -45,7 +45,7 @@ case "$1" in
   ps) echo ${id};;
   inspect) printf '{"Id":"${id}","State":{"Running":%s},"Config":{"Labels":${JSON.stringify(labels)}},"Mounts":[]}\\n' $running;;
   stop) [ "$host" != unix:///gone ] || exit 1; echo "$host" >> "${home}/stopped";;
-  info) [ ! -e "${home}/silent" ] || exit 1; echo Linux;;
+  info) [ ! -e "${home}/silent" ] || exit 1; echo '{"ID":"fixture","OperatingSystem":"Linux","SecurityOptions":[]}';;
 esac
 `,{mode:0o755});
     writeFileSync(join(home,"session.mts"),`

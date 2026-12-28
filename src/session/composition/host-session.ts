@@ -340,6 +340,11 @@ function composeSession(events: SessionEvents) {
         sessionPublication.beginStartupInHeldLifecycleLock(ownership);
     }
 
+    function withdrawSessionStartupInHeldLifecycleLock(): void {
+        if (!ownership || acquiringOwnership) throw new Error("Session startup requires an armed ownership guardian.");
+        sessionPublication.withdrawStartupInHeldLifecycleLock(ownership);
+    }
+
     function recordSessionOwnStartInHeldLifecycleLock(containerId: string): void {
         if (!ownership || acquiringOwnership) throw new Error("Session start requires an armed ownership guardian.");
         sessionPublication.recordOwnStartInHeldLifecycleLock(ownership, containerId);
@@ -558,6 +563,7 @@ function composeSession(events: SessionEvents) {
         setSession,
         setSessionCleanupEnabled,
         beginSessionStartupInHeldLifecycleLock,
+        withdrawSessionStartupInHeldLifecycleLock,
         recordSessionOwnStartInHeldLifecycleLock,
         publishSessionReadyInHeldLifecycleLock,
         setSessionContainerId,

@@ -51,7 +51,10 @@ await task("F10","일하는 중에 앱 창 닫기와 다시 열기",async t => {
         const left = () => t.running().filter(r => !r.command.includes("owner-process.js"));
         await until(() => !left().length,"nothing of CCC runs",20000).catch(error => { throw new Error(error.message + "\n" + left().map(r => r.pid + " " + r.command).join("\n")); });
         await again(log); await log().getByText("답: 메뉴판 만들기").waitFor(); await shown("ended");
-        await t.app.page.getByRole("button",{name:/이어가기/}).filter({visible:true}).first().click(); await field().waitFor(); await delay(1500); await shown("taken up again"); await draftIs("차도 넣어");
+        await t.app.page.getByRole("button",{name:/이어가기/}).filter({visible:true}).first().click(); await delay(1500); await shown("taken up again");
+        // Claude sometimes offers its auto mode first. That stands in its terminal, which has the keyboard then.
+        await until(async () => { if ((await t.screen(t.app.page).catch(() => "")).includes("Make auto mode your default")) { await t.app.page.keyboard.press("Escape"); await delay(1000); } return field().isVisible(); },"the field for words",30000);
+        await draftIs("차도 넣어");
         await field().press("Enter"); await log().getByText("답: 차도 넣어").waitFor(); assert.ok(await said("답: 메뉴판 만들기")); await shown("goes on");
     });
 });
