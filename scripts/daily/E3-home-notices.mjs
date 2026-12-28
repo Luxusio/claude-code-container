@@ -43,12 +43,11 @@ await task("E3","홈과 알림",async t => {
     const one = look(await user.open(server.url)), {page,l,part,menu,name,box,bar} = one;
     const picture = name => t.picture(page,name);
 
-    await t.step("the first look asks for a folder, and leads to a session in it",async () => {
+    await t.step("the first look asks for a folder, and leads to the main conversation of it",async () => {
         await page.getByRole("heading",{name:"어느 폴더에서 일할까요?"}).waitFor();
         await page.getByText("가게 shop",{exact:true}).click();
         await page.getByRole("button",{name:"가게 shop에서 시작"}).click();
-        await box.getByRole("heading",{name:"가게 shop에 새 세션"}).waitFor();
-        await page.keyboard.press("Escape");
+        await page.getByRole("textbox",{name:/가게 shop에 말하기/}).or(page.getByPlaceholder("가게 shop에 말하기")).first().waitFor();
         await one.project("가게 shop").waitFor();
     });
     await t.step("home without data says what is not there",async () => {
@@ -63,8 +62,7 @@ await task("E3","홈과 알림",async t => {
         await l("dialog input[name=path]").fill(blog);
         await l("dialog [data-action=use-folder]").click();
         await l("dialog button[type=submit]").click();
-        await box.getByRole("heading",{name:"블로그에 새 세션"}).waitFor();
-        await page.keyboard.press("Escape");
+        await page.getByRole("textbox",{name:/블로그에 말하기/}).or(page.getByPlaceholder("블로그에 말하기")).first().waitFor();
         await one.goHome();
         await part("todo").getByRole("button",{name:"할 일 추가"}).click();
         await box.getByLabel("할 일",{exact:true}).fill("겨울 신발 사진을 새로 찍어 상품 소개에 넣고 가격표도 함께 고치기");
