@@ -2,20 +2,22 @@
 //   DAILY_SMALL_DISK  folder on a small disk of its own that the user can write, for example a tmpfs of 300 MB
 import { strict as assert } from "node:assert";
 import { spawn } from "node:child_process";
-import { closeSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statfsSync, writeFileSync, writeSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { closeSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, truncateSync, writeFileSync, writeSync } from "node:fs";
 import { createServer } from "node:http";
-import { connect, createServer as tcp } from "node:net";
+import { createServer as tcp } from "node:net";
 import { join } from "node:path";
 import { gitPanel } from "./git-panel.mjs";
 import { delay, task, until } from "./kit.mjs";
 
 const small = process.env.DAILY_SMALL_DISK;
 await task("G3","주변이 잘못될 때",async t => {
-    const project = t.folder("가게 shop",{git:true,files:{"안내.md":"# 안내\n"}}), other = t.folder("메모",{git:true,files:{"메모.txt":"1\n"}});
+    let project = t.folder("가게 shop",{git:true,files:{"안내.md":"# 안내\n"}});
+    const other = t.folder("메모",{git:true,files:{"메모.txt":"1\n"}});
     const remote = join(t.home,"원격.git");
     t.git(t.home,"clone","-q","--bare",project,remote);
     t.git(remote,"config","http.receivepack","true");
-    t.settleClaude(project,other);
+    t.settleClaude(project,other,join(t.home,"가게 새이름"));
 
     let server = await t.serve(project), {open} = await t.browser(), page = await open(server.url), dialog = page.locator("dialog[open]");
     const log = page.getByRole("log",{name:"대화"}), field = page.locator(".term").getByLabel("세션에 할 말");
@@ -86,7 +88,7 @@ await task("G3","주변이 잘못될 때",async t => {
         await page.getByLabel("새 위치").fill(away); await page.keyboard.press("Enter"); await look("moved-connected",3000);
         assert.equal(await page.getByText("폴더 없음").count(),0);
         await t.session(page,"가게 shop","claude"); await field.waitFor(); await say("셋"); await log.getByText("답: 셋").waitFor();
-        renameSync(away,project); await delay(2000);
+        project = away;
     });
     await part("the project folder is deleted while a session runs",async () => {
         const gone = t.folder("지울 폴더",{files:{"글.md":"하나\n"}});
@@ -113,18 +115,34 @@ await task("G3","주변이 잘못될 때",async t => {
     if (!small) t.skip("the disk is full","no small disk (DAILY_SMALL_DISK)");
     else await part("the disk is full: nothing is lost, and it goes on when there is room",async () => {
         const full = join(small,"full"), state = join(t.home,".ccc/server/state");
+        let save;
         await t.session(page,"가게 shop","claude"); await field.waitFor(); await say("전에"); await log.getByText("답: 전에").waitFor();
         writeFileSync(join(project,"안내.md"),"# 안내\n\n11시\n");
-        fill(full); console.log("free",statfsSync(small).bavail);
+        fill(full); try {
         await say("가득 찬 동안"); await look("full-talk",6000);
-        git = await gitPanel(t,page,"가게 shop").catch(async error => { await look("full-new-session"); console.log("no session: " + error.message.split("\n")[0]); });
-        await look("full-git",2000); console.log(await page.locator("body").innerText());
-        if (git) { await git.work(); await git.write("가득 찬 커밋"); await git.panel.getByRole("button",{name:/변경 저장|커밋/}).last().click(); await look("full-commit",5000); }
-        await page.getByText("계정 및 설정").click(); await look("full-settings",2000);
-        rmSync(full);
+        git = await gitPanel(t,page,"가게 shop");
+        await look("full-git",2000);
+        save = git.panel.getByRole("button",{name:/변경 저장|커밋/}).last();
+        await git.work(); await git.write("가득 찬 커밋"); await save.click(); await look("full-commit",5000);
+        // Now CCC can write its own files, but Git has no room for this one.
+        writeFileSync(full,""); writeFileSync(join(project,"사진.bin"),randomBytes(6 << 20)); fill(full); truncateSync(full,statSync(full).size - (2 << 20));
+        const head = t.git(project,"rev-parse","HEAD");
+        await git.panel.getByText("사진.bin").first().waitFor({timeout:10000});
+        await save.click(); await look("tight-commit",5000);
+        assert.equal(t.git(project,"rev-parse","HEAD"),head);
+        fill(full);
+        await page.getByText("계정 및 설정").click(); await page.getByText("첫 입력으로 세션 이름 붙이기").click(); await look("full-settings",2000);
+        } finally { rmSync(full); }
         for (const name of readdirSync(state)) if (name.endsWith(".json")) JSON.parse(readFileSync(join(state,name),"utf8"));
-        await page.keyboard.press("Escape"); await look("room-again",3000); console.log(await page.locator("body").innerText());
-        console.log(t.git(project,"status","--short"),t.git(project,"fsck"));
+        await look("room-again",3000);
+        await page.getByText("첫 입력으로 세션 이름 붙이기").click(); await look("room-settings",1500);
+        await page.goBack(); await git.work(); await git.write("자리가 생긴 커밋"); await save.click();
+        await until(() => t.git(project,"log","-1","--format=%s") === "자리가 생긴 커밋","the commit"); await look("room-commit",1500);
+        assert.equal(t.git(project,"status","--short"),""); t.git(project,"fsck");
+        // Everything that was written before is still in the conversation.
+        await page.getByText("가게 shop").first().click(); await page.getByRole("button",{name:/전에/}).first().click();
+        await log.getByText("답: 전에").waitFor(); await look("room-talk",1000);
+        await page.getByRole("button",{name:"다시 보내기"}).click(); await log.getByText("답: 가득 찬 동안").waitFor(); await look("room-sent");
     });
     await part("the port is taken when the server starts again",async () => {
         const {port} = new URL(server.url);
@@ -150,7 +168,7 @@ async function gitServer(folder) {
     const own = {silent:false,beforeSending:false,port:0}, sockets = new Set();
     const server = createServer((request,answer) => {
         if (own.silent) return;
-        if (own.beforeSending && request.method === "POST") { own.silent = true; own.beforeSending = false; }
+        if (own.beforeSending && request.method === "POST" && request.url.includes("git-receive-pack")) { own.silent = true; own.beforeSending = false; }
         if (own.silent) return;
         const [path,query = ""] = request.url.split("?"), child = spawn("git",["http-backend"],{env:{...process.env,GIT_PROJECT_ROOT:folder,GIT_HTTP_EXPORT_ALL:"1",PATH_INFO:decodeURIComponent(path),QUERY_STRING:query,
             REQUEST_METHOD:request.method,CONTENT_TYPE:request.headers["content-type"] ?? "",HTTP_CONTENT_ENCODING:request.headers["content-encoding"] ?? "",REMOTE_USER:"x",GIT_PROTOCOL:request.headers["git-protocol"] ?? ""}});
