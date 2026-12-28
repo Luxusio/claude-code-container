@@ -211,11 +211,12 @@ export async function stash({repo,now}: Context, {message,untracked,files:chosen
     const ids = {...(picked ? tokens(chosen!,picked) : {head:now.head,index:now.index}),...tokens(rows.map(r => r.id),rows)};
     // Git finds a chosen file only by its name in the index, and gives up at one that `git add -N` has only announced.
     const entries = picked ? rows.flatMap(({layer,code,path,from,entry}) => layer === "staged" && (code === "D" || code === "R") ? [entry.modes[0] + " " + entry.hashes[0] + "\t" + (from ?? path) + "\0"] : []).join("") : "";
-    const added = rows.filter(row => row.layer === "unstaged" && ["A","R","C"].includes(row.code)).map(row => row.path + "\0").join("");
+    const announced = (row: Pick<Item,"layer" | "code">) => row.layer === "unstaged" && ["A","R","C"].includes(row.code);
+    const added = rows.filter(announced).map(row => row.path + "\0").join("");
     // The index has no room for a file and a folder of one name.
     const gone = picked ? rows.flatMap(row => row.layer === "staged" && ["D","R"].includes(row.code) ? [row.from ?? row.path] : []) : [];
     const under = (path: string, folder: string) => path.startsWith(folder + "/");
-    const clash = now.all.filter(row => row.layer === "staged" && row.code !== "D" && gone.some(path => under(path,row.path) || under(row.path,path))).map(row => row.path);
+    const clash = now.all.filter(row => (row.layer === "staged" ? row.code !== "D" : announced(row)) && gone.some(path => under(path,row.path) || under(row.path,path))).map(row => row.path);
     const run = async (undo?: () => Promise<unknown>): Promise<Outcome> => {
         const before = await maybe(repo,["rev-parse","--verify","--quiet","refs/stash"]);
         const written = await write(repo,["stash","push","--message",message || "CCC",...(untracked || (picked && loose.size) ? ["--include-untracked"] : []),
@@ -283,19 +284,25 @@ export async function stashApply({repo,now}: Context, request: Of<"stash-apply" 
 }
 
 const sideLimit = 512 * 1024, editLimit = 90000;
-const markers = /\n(<{7}|>{7})( |\r?\n)/, marked = (text: string) => markers.test("\n" + text + "\n");
+/** A project can choose longer marks for a file, for example because its text has lines like these. */
+async function markerSize(repo: Repository, path: string) {
+    const [,,value] = (await text(repo,["check-attr","-z","--stdin","conflict-marker-size"],{input:path + "\0"})).split("\0");
+    return /^[1-9]\d{0,2}$/.test(value) ? Number(value) : 7;
+}
+const markers = (size: number) => new RegExp(`\\n(<{${size}}|>{${size}})( |\\r?\\n)`);
 /** Looks through the whole file, however large it is. */
-async function markedFile(repo: Repository, path: string) {
+async function markedFile(repo: Repository, path: string, size: number) {
+    const mark = markers(size);
     const {full,stat} = await working(repo,path);
     if (!stat?.isFile()) return false;
     const file = await open(full,constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
     let tail = "\n";
     for await (const chunk of file.createReadStream({encoding:"latin1"})) {
         tail += chunk;
-        if (markers.test(tail)) return true;
-        tail = tail.slice(-10);
+        if (mark.test(tail)) return true;
+        tail = tail.slice(-size - 3);
     }
-    return markers.test(tail + "\n");
+    return mark.test(tail + "\n");
 }
 async function working(repo: Repository, path: string) {
     const full = join(repo.cwd,path), outside = () => new ServerError("outside","작업 폴더 안의 파일이 아닙니다.");
@@ -336,7 +343,8 @@ export async function conflict({repo,now}: {repo: Repository; now: Snapshot}, id
         : ["현재 브랜치 " + (now.branch || short(now.head)),active ? "가져오는 커밋 " + short(active.other) + " " + (active.current?.subject ?? "") : "가져온 내용"];
     const file = await workingBytes(repo,row.path), result = decode(file.data,"결과",file.exists);
     const crlf = (result.text?.match(/\r\n/g)?.length ?? 0), lf = (result.text?.match(/\n/g)?.length ?? 0);
-    return {id,seen:row.seen,path:row.path,kind:kinds[code] ?? "",base:await side(0,"공통 조상"),ours:await side(1,ours),theirs:await side(2,theirs),
+    const size = await markerSize(repo,row.path);
+    return {id,seen:row.seen,path:row.path,kind:kinds[code] ?? "",...(size === 7 ? {} : {markers:size}),base:await side(0,"공통 조상"),ours:await side(1,ours),theirs:await side(2,theirs),
         result:{...result,crlf:crlf > 0,editable:(file.regular || !file.exists) && !row.submodule && !result.binary && !result.tooLarge && (result.text?.length ?? 0) <= editLimit && (crlf === 0 || crlf === lf)
             // A text field makes a line end of a single CR.
             && !/\r(?!\n)/.test(result.text ?? "")}};
@@ -346,8 +354,12 @@ export async function resolve({repo,now}: Context, request: Of<"resolve">): Prom
     if (!row) return plan({[request.file]:"gone"},{},async () => ({state:"done"}));
     const {modes} = row.entry, absent = (n: number) => /^0*$/.test(modes[n]);
     const remove = choice === "delete" || (choice === "ours" && absent(1)) || (choice === "theirs" && absent(2));
-    const update = () => must(repo,["update-index","--add","--remove","-z","--stdin"],"stage-failed",busy(repo),{input:row.path + "\0"});
-    const open = !request.markers && (choice === "content" ? marked(request.content ?? "") : choice === "file" && await markedFile(repo,row.path));
+    // A disk without executable bits or links does not tell what the file is. Git then keeps what the index says, so that has to name one side first.
+    const side = choice === "ours" ? 1 : choice === "theirs" || absent(1) || (!absent(2) && modes[1] === modes[0]) ? 2 : 1;
+    const known = remove || row.submodule || absent(side) ? [] : ["--cacheinfo",[modes[side],row.entry.hashes[side],row.path].join(",")];
+    const update = () => must(repo,["update-index","--add","--remove",...known,"-z","--stdin"],"stage-failed",busy(repo),{input:row.path + "\0"});
+    const size = await markerSize(repo,row.path);
+    const open = !request.markers && (choice === "content" ? markers(size).test("\n" + (request.content ?? "") + "\n") : choice === "file" && await markedFile(repo,row.path,size));
     return plan({[row.id]:row.seen},{},async () => {
         const {full,stat} = await working(repo,row.path);
         // Git would delete a folder in this place with everything in it.

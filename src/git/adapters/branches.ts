@@ -23,7 +23,9 @@ const carried = (now: Snapshot) => now.all.length ? [`커밋하지 않은 변경
 const newborn = (now: Snapshot) => !now.head && now.all.some(row => row.layer === "staged") ? blocked("staged","아직 커밋이 없는 폴더라서 스테이징한 내용이 사라질 수 있습니다. 먼저 커밋하거나 스테이징을 해제하세요.") : undefined;
 /** The folder that is on this branch, although the branch has no commit yet. Git would show every file there as deleted once it has one. */
 export const awaited = <W extends Pick<Worktree,"branch" | "path">>(list: W[], ref: string) => {
-    const user = list.find(w => w.branch === ref);
+    // Their disks take "Main" and "main" for one file.
+    const exact = !["win32","darwin"].includes(process.platform), plain = (name?: string) => exact ? name : name?.toLowerCase();
+    const user = list.find(w => plain(w.branch) === plain(ref));
     return user && blocked("branch-in-use","아직 커밋이 없는 폴더가 이 이름의 브랜치에 있습니다. 그 폴더에서 Pull을 누르거나 첫 커밋을 만드세요: " + user.path);
 };
 /** Commits that only a HEAD without a branch leads to. After a switch nothing would show them any more. */

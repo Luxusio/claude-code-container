@@ -12,7 +12,7 @@ import { clear, digest, fileState, isOwnDirectory } from "./files.js";
 import { maybe, read, text, type Source, type Trusted } from "./run.js";
 import { commandsOf, hooksOf } from "./hooks.js";
 import { unaskedPlace } from "./links.js";
-import { commandsId, commandsIn, notAllowed, settingsOf, submoduleCommands, submoduleNames, trust, viewOf, type Setting } from "./settings.js";
+import { commandsId, commandsIn, lastValue, notAllowed, settingsOf, submoduleCommands, submoduleNames, trust, viewOf, type Setting } from "./settings.js";
 
 export { digest, fileState } from "./files.js";
 
@@ -201,6 +201,25 @@ export async function operation(repo: Repository, branch: string): Promise<Opera
     return {kind:left.kind,branch,waiting:true,...(unsure ? {unsure} : {}),...(next ? {other:next,current:await commit(next)} : {})};
 }
 
+/** Without the recorded commit in there nobody can have gone back from it on purpose. */
+async function isBehind(repo: Repository, {path,entry}: Unseen) {
+    const place = {cwd:join(repo.cwd,path)}, here = await maybe(place,["rev-parse","--verify","--quiet","HEAD"]);
+    return !!here && (await read(place,["merge-base","--is-ancestor",here,entry.hashes[1]],{codes:[0,1,128]})).code !== 1;
+}
+const submodulesLooked = 50;
+/** The submodules among these that wait for `git submodule update`, as after every Pull of an update. */
+async function waitingSubmodules(repo: Repository, rows: Unseen[]) {
+    const found = rows.filter(row => row.submodule && row.layer === "unstaged" && row.code === "M").slice(0,submodulesLooked);
+    const behind = await Promise.all(found.map(row => isBehind(repo,row).catch(() => false)));
+    return new Set(found.filter((_,i) => behind[i]).map(row => row.id));
+}
+/** Where the user has told Git to send a branch. An address in place of a name is nothing that the panel can show. */
+export function pushRemote({settings}: Repository, branch: string, names: string[]) {
+    const name = lastValue(settings,"branch." + branch + ".pushremote") ?? lastValue(settings,"remote.pushdefault");
+    return name !== undefined && names.includes(name) ? name : undefined;
+}
+export const remoteNames = async (repo: Repository) => (await text(repo,["remote"])).split("\n").filter(Boolean);
+
 /** Adds what identifies the present content of each row. */
 export const identify = (repo: Repository, rows: Unseen[]) => Promise.all(rows.map(async (row): Promise<Item> => {
     const {modes,hashes} = row.entry, file = row.layer === "staged" ? "" : await fileState(repo.cwd,row.path);
@@ -241,12 +260,13 @@ export async function snapshot(repo: Repository): Promise<Snapshot> {
             if (code[1] !== ".") add("unstaged",code[1],code[1] === "R" || code[1] === "C" ? from : undefined);
         }
     }
-    const changes = await identify(repo,rows), running = surviving(repo.commonDir)?.cwd === repo.cwd, {untrusted} = repo;
+    const waiting = await waitingSubmodules(repo,rows), sent = status.branch ? pushRemote(repo,status.branch,await remoteNames(repo)) : undefined;
+    const changes = (await identify(repo,rows)).map(row => waiting.has(row.id) ? {...row,behind:true} : row), running = surviving(repo.commonDir)?.cwd === repo.cwd, {untrusted} = repo;
     const active = await operation(repo,status.branch);
     const refsHash = digest(refs.out,config,status.head,status.branch);
-    return {repository:repo.name,common:repo.common,branch:status.branch,detached:status.detached,head:status.head,index,upstream:status.upstream,ahead:status.ahead,behind:status.behind,
+    return {repository:repo.name,common:repo.common,branch:status.branch,detached:status.detached,head:status.head,index,upstream:status.upstream,ahead:status.ahead,behind:status.behind,...(sent ? {pushRemote:sent} : {}),
         changes,all,unlisted:status.unlisted,unlistedNew:status.unlistedNew,conflicts,truncated,operation:active,...(running ? {running} : {}),...(untrusted ? {untrusted} : {}),refs:refsHash,
-        stamp:digest(refsHash,index,raw.out,JSON.stringify([active,running,untrusted]),...changes.map(c => c.seen))};
+        stamp:digest(refsHash,index,raw.out,JSON.stringify([active,running,untrusted,sent,...waiting]),...changes.map(c => c.seen))};
 }
 export const publicStatus = ({changes,all:_all,unlistedNew:_unlistedNew,...rest}: Snapshot): Status => ({...rest,changes:changes.map(({entry:_entry,...row}) => row)});
 

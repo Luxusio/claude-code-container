@@ -10,6 +10,8 @@ interface Entry { /** Of the real one, when it was last looked at. */ state?: st
 export interface Tree { root: string; base: string; folders: string[]; entries: Record<string,Entry>;
     /** Whatever is in here stays private: programs that the user has allowed start each other from there. */
     own?: string;
+    /** Links in there that lead to somewhere else than to the real place, by that. The hook has not made them. */
+    links?: Record<string,string>;
     /** What the user has to hear of moves before the last one. */
     told?: Told }
 /** Files, from the top of the project. `late`: they are in their place now, but were not yet while Git worked. `left`: somebody else has changed
@@ -86,6 +88,21 @@ function moveIn(tree: Tree, isLast: boolean, {late,left,stayed}: Kept) {
         symlinkSync(to,next);
         if (state !== undefined && stateOf(at) !== state) rmSync(next); else renameSync(next,at);
     };
+    /** Makes a link of the hook what it would be in the real folder. Answers false if there is nothing to take. */
+    const settleLink = (at: string, to: string) => {
+        const value = readlinkSync(at);
+        if (value === to || tree.links?.[to] === value) return false;
+        const next = join(dirname(root),"link-" + randomUUID());
+        // A program that copies links as they are has copied the one to the real file. There it would have copied that.
+        if (entries[value] || folders.includes(value)) {
+            if (!look(value)) return false;
+            cpSync(value,next,{recursive:true,verbatimSymlinks:true});
+        } else if (isWithin(root,value)) symlinkSync(join(base,relative(root,value)),next);
+        else return true;
+        rmSync(at);
+        renameSync(next,at);
+        return true;
+    };
     const told = tree.told ??= {left:[],stayed:[]};
     /** Answers false, and changes nothing, if the folder is one that the hook could not see. */
     const takeFolder = (at: string, to: string, state?: string) => {
@@ -120,38 +137,54 @@ function moveIn(tree: Tree, isLast: boolean, {late,left,stayed}: Kept) {
             if (isLast) late.push(shown(to));
         }
         for (const name of names) {
-            const to = join(folder,name), at = standing(to), was = entries[to], stat = look(at);
-            if (!stat || to === repository || folders.includes(to)) continue;
-            if (was?.hash || !was && own !== undefined && isWithin(own,to) && stat.isFile()) {
-                const hash = contentHash(at), real = look(to);
-                if (!hash || hash === was?.hash) continue;
-                if (was ? contentHash(to) !== was.hash : real) { if (isLast && !was) left.push(shown(to)); continue; }
-                write(to,readFileSync(at),real ? Number(real.mode & 0o777n) : stat.mode & 0o111n ? 0o755 : 0o644);
-                entries[to] = {hash};
-                if (isLast && !was) late.push(shown(to));
-            } else if (stat.isFile() || stat.isDirectory()) {
-                if (!isLast && own !== undefined && isWithin(own,to)) continue;
-                const isFile = stat.isFile();
-                if (!(isFile ? take : takeFolder)(at,to,was?.state)) { if (isLast) left.push(shown(to)); continue; }
-                entries[to] = {state:stateOf(to)};
-                // Another name for the file is a change of its state.
-                if (isFile) relink(at,to,stateOf(at));
-                if (isLast) late.push(shown(to));
+            const to = join(folder,name);
+            try {
+                const at = standing(to), was = entries[to];
+                if (to === repository || folders.includes(to) || look(at)?.isSymbolicLink() && !settleLink(at,to)) continue;
+                const stat = look(at);
+                if (!stat) continue;
+                if (was?.hash || !was && own !== undefined && isWithin(own,to) && stat.isFile()) {
+                    const hash = contentHash(at), real = look(to);
+                    if (!hash || hash === was?.hash) continue;
+                    if (was ? contentHash(to) !== was.hash : real) { if (isLast && !was) left.push(shown(to)); continue; }
+                    write(to,readFileSync(at),real ? Number(real.mode & 0o777n) : stat.mode & 0o111n ? 0o755 : 0o644);
+                    entries[to] = {hash};
+                    if (isLast && !was) late.push(shown(to));
+                } else if (stat.isFile() || stat.isDirectory() || stat.isSymbolicLink()) {
+                    if (!isLast && own !== undefined && isWithin(own,to)) continue;
+                    const isFolder = stat.isDirectory();
+                    if (!(isFolder ? takeFolder : take)(at,to,was?.state)) { if (isLast) left.push(shown(to)); continue; }
+                    entries[to] = {state:stateOf(to)};
+                    // Another name for the file is a change of its state.
+                    if (!isFolder) relink(at,to,stateOf(at));
+                    if (isLast) late.push(shown(to));
+                }
+            } catch (error) {
+                // One that cannot be moved, for example because a program on Windows holds it, must not keep the others here.
+                if (!isLast) throw error;
+                left.push(shown(to));
             }
         }
-        const gone = look(standing(folder))!.ctimeNs;
         for (const [to,{state,hash}] of Object.entries(entries)) if (dirname(to) === folder && !look(standing(to))) {
-            const old = look(to), isUnchanged = old && (hash ? contentHash(to) === hash : stateIn(old) === state || old.ctimeNs <= gone);
+            const old = look(to), isUnchanged = old && (hash ? contentHash(to) === hash : stateIn(old) === state);
             // `rm -r` takes only the link to a folder away here, and so does a program that clears links.
             if (old && (old.isDirectory() || !isUnchanged)) { if (isLast && !hash) left.push(shown(to)); continue; }
             rmSync(to,{force:true});
             delete entries[to];
         }
     }
+    // What the hook removes from now on is what it finds there now.
+    if (!isLast) for (const [to,entry] of Object.entries(entries)) if (!entry.hash && look(standing(to))?.isSymbolicLink()) entry.state = stateOf(to);
     if (isLast) { left.push(...told.left); stayed.push(...told.stayed); }
 }
 const file = (place: string) => join(place,"moves.json");
-export const begin = (place: string, trees: Tree[]) => writeFileSync(file(place),JSON.stringify(trees),{mode:0o600});
+export function begin(place: string, trees: Tree[]) {
+    for (const tree of trees) for (const folder of tree.folders) for (const {name} of readdirSync(join(tree.root,relative(tree.base,folder)),{withFileTypes:true}).filter(entry => entry.isSymbolicLink())) {
+        const to = join(folder,name), value = readlinkSync(join(tree.root,relative(tree.base,to)));
+        if (value !== to) (tree.links ??= {})[to] = value;
+    }
+    writeFileSync(file(place),JSON.stringify(trees),{mode:0o600});
+}
 /** Works for one program at a time. Undefined if another one is at it. */
 export function move(place: string, isLast: boolean): Kept | undefined {
     const lock = join(place,"moves.lock"), kept: Kept = {late:[],left:[],stayed:[]};

@@ -50,6 +50,11 @@ describe("the conflicts in a file",() => {
         expect(three("1")).toEqual({from:0,to:6,ours:["1"],base:["0"],theirs:["2"]});
         expect(three("License\n=======\nMIT")).toMatchObject({unclear:true});
     });
+    it("can have longer marks, beside which the usual ones are text",() => {
+        const text = marks("1","2"), longer = text.replace(/^([<=>])\1{6}/gm,"$&$1$1$1");
+        expect(blocks(longer,10)).toEqual([{from:1,to:5,ours:["1"],theirs:["2"]}]);
+        expect([blocks(longer),blocks(text,10)]).toEqual([[],[]]);
+    });
 });
 
 describe("what takes an action back",() => {
