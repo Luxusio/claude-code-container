@@ -2,6 +2,7 @@ import { attend } from "./attend";
 import { createChange } from "./change";
 import { tabClient } from "./client";
 import { takeLeft } from "./written";
+import { openRows } from "./written-rows";
 import { createConnection } from "./connection";
 import { RequestError, type App, type PanelEntry, type Scope } from "./contract";
 import { explain, placeOfNext, setBuild } from "./errors";
@@ -36,11 +37,12 @@ import { setTip } from "../ui/atoms/tip";
 startTheme();
 // Order of life: connection, then events, then state, then panels. Each part only knows the earlier ones.
 const client = await tabClient();
-// Before any part of the page shows a place to write.
-await takeLeft(client);
-window.addEventListener("focus",() => void takeLeft(client));
 const {key = "",build = ""} = document.documentElement.dataset;
 delete document.documentElement.dataset.key;
+const takeWritten = () => takeLeft(client,() => openRows(key));
+// Before any part of the page shows a place to write.
+await takeWritten();
+window.addEventListener("focus",() => void takeWritten());
 setBuild(build);
 const connection = createConnection({key,build});
 const events = createEvents(connection);
