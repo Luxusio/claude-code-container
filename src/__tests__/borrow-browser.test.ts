@@ -1,15 +1,14 @@
 // A real browser and a real page. Skipped where no Chrome is installed.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, readdirSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { chrome, program } from "../borrow/adapters/chrome.js";
 import type { Running, View } from "../borrow/ports/index.js";
 import { startsManyProcesses } from "./helpers/limits.js";
-import { temporaryHome } from "./helpers/terminal-owner.js";
+import { homeForChrome } from "./helpers/chrome-home.js";
 
 startsManyProcesses();
 const installed = (() => { try { return program(); } catch { return undefined; } })();
@@ -20,15 +19,7 @@ const page = (cookie = "") => `<!doctype html><title>가게</title><h1>${cookie.
 <script>console.error("망가짐");fetch("/missing?token=abc")</script>`;
 let home: string, server: Server, site: string, orders: string[], visits: string[], open: Running[];
 beforeEach(async () => {
-    // Chrome asks Windows and macOS for folders of the user, which have to be there in the other home too.
-    const real = homedir();
-    home = temporaryHome();
-    if (process.platform === "win32") mkdirSync(join(home,"AppData","Local"),{recursive:true});
-    if (process.platform === "darwin") { mkdirSync(join(home,"Library")); symlinkSync(join(real,"Library","Keychains"),join(home,"Library","Keychains")); }
-    vi.stubEnv("HOME",home);
-    vi.stubEnv("USERPROFILE",home);
-    vi.stubEnv("DISPLAY","");
-    vi.stubEnv("WAYLAND_DISPLAY","");
+    home = homeForChrome();
     orders = [];
     visits = [];
     open = [];

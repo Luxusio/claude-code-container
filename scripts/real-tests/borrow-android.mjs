@@ -39,7 +39,9 @@ await sandbox(async ({serve,home,root,env}) => {
     mkdirSync(folder);
     copyFileSync(build(folder),join(root,"shop.apk"));
     let server = await serve();
-    const current = () => server, project = (await server.api("projectList")).projects[0].id, all = terminals(current,project), one = await all.open("claude"), two = await all.open("codex");
+    /** Android takes its time. */
+    const patient = who => ({...who,tool:(name,input) => who.tool(name,input,120_000)});
+    const current = () => server, project = (await server.api("projectList")).projects[0].id, all = terminals(current,project), one = patient(await all.open("claude")), two = patient(await all.open("codex"));
     const running = () => execFileSync("ps",["-eo","args"],{encoding:"utf8"}).split("\n").filter(l => l.includes("qemu-system") && l.includes("ccc-clean")).length;
     const ref = ({text}, name) => { const found = new RegExp(name + "[^\\n]*ref=(\\w+)").exec(text); assert.ok(found,name + " is in " + text); return found[1]; };
     /** The first one takes longer than an agent waits. */

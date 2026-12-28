@@ -7,7 +7,7 @@ import { chrome, program } from "../borrow/adapters/chrome.js";
 import { createLoans } from "../borrow/application/loans.js";
 import type { LoanPorts, Running, View } from "../borrow/ports/index.js";
 import { startsManyProcesses } from "./helpers/limits.js";
-import { temporaryHome } from "./helpers/terminal-owner.js";
+import { homeForChrome } from "./helpers/chrome-home.js";
 
 startsManyProcesses();
 const installed = (() => { try { return program(); } catch { return undefined; } })();
@@ -24,7 +24,7 @@ const serve = async (tag: string) => {
     servers.push(s);
     return "http://127.0.0.1:" + (s.address() as AddressInfo).port;
 };
-beforeEach(() => { home = temporaryHome(); vi.stubEnv("HOME",home); vi.stubEnv("DISPLAY",""); vi.stubEnv("WAYLAND_DISPLAY",""); open = []; servers = []; hits = []; pages = {}; });
+beforeEach(() => { home = homeForChrome(); open = []; servers = []; hits = []; pages = {}; });
 afterEach(async () => { for (const o of open) await o.close().catch(() => undefined); for (const s of servers) { s.closeAllConnections(); s.close(); } vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true,maxRetries:5}); });
 const start = async () => { const own = await chrome.start("one",() => true,() => undefined); open.push(own); return own; };
 const refOf = ({text}: View, name: string) => new RegExp('"' + name + '"[^\\n]*\\[ref=(\\w+)\\]').exec(text)![1];
