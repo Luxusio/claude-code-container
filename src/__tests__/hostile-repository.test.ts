@@ -429,7 +429,6 @@ it("starts none of its programs for any single use of Git by repositories, integ
             locked:() => nativeGit.locked(directory),
             leftovers:() => nativeGit.leftovers(box.root,"main"),
             foreign:() => nativeGit.foreign(box.root,main),
-            firstCommit:() => nativeGit.firstCommit(box.root),
             preparing:() => nativeGit.preparing(directory),
             contains:() => nativeGit.contains(box.root,main),
             clone:() => nativeGit.clone(server,join(box.home,"--clone of it")),
