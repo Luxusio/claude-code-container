@@ -1080,6 +1080,46 @@ describe("device-lab Linux VM container-QEMU provider", () => {
         expect(reused).toEqual(expect.objectContaining({ ok: true, materialized: false, reused: true }));
     });
 
+    it("keeps the key and the guest commands of a machine whose first start makes its disk", () => {
+        const root = tempRoot(), env = { CCC_PROFILE: "first-start", CCC_LAB_RUNNER: "1", CCC_LAB_RUNNER_STATUS: "ready" };
+        const keyPath = join(root, "owners", ownerId(env), "keys", "id_ed25519");
+        mkdirSync(join(keyPath, ".."), { recursive: true });
+        mkdirSync(join(root, "images"), { recursive: true });
+        writeFileSync(keyPath, "private-key");
+        writeFileSync(join(root, "images", "base.qcow2"), "base");
+        const lab = createLab({ name: "First Start VM", sourceImage: "images/base.qcow2", guestSshHost: "127.0.0.1", guestSshUser: "ccc", guestSshKeyPath: keyPath,
+            guestAgentHealthCommand: "agent health", guestAgentProvisionCommand: "agent install", guestAgentAutoProvision: true }, { env, stateRoot: root }).lab;
+        assert.ok(lab);
+        const guestCommands: string[][] = [];
+        const started = startLab({ labId: lab.id }, { env, stateRoot: root, qemuImgPath: "/usr/bin/qemu-img", qemuPath: "/usr/bin/qemu-system-x86_64", kvmAvailable: true, sshPath: "/usr/bin/ssh",
+            commandRunner: (_command: string, args: string[]) => { if (args[0] === "create") writeFileSync(args[args.length - 1], "overlay"); return { ok: true, pid: 7981 }; },
+            sshCommandRunner: (_command: string, args: string[]) => { guestCommands.push(args); return { ok: true, status: 0 }; } });
+        expect(started).toMatchObject({ ok: true, materialized: { materialized: true } });
+        expect(guestCommands).toEqual([expect.arrayContaining([keyPath, "agent install"])]);
+        expect(JSON.parse(readFileSync(join(lab.paths.labDir, "lab.json"), "utf8"))).toMatchObject({
+            runtimeState: "running", image: { disk: { kind: "qcow2-overlay" } },
+            guest: { ssh: { keyPath, readinessCommand: "true" }, agent: { healthCommand: "agent health", provisionCommand: "agent install" } },
+        });
+        expect(JSON.stringify(started)).not.toContain(JSON.stringify(keyPath).slice(1, -1));
+    });
+
+    it.skipIf(process.platform === "win32")("brings back long output of a guest command, and says what to do when it is too long", () => {
+        const root = tempRoot(), env = { CCC_PROFILE: "long-output", CCC_LAB_RUNNER: "1", CCC_LAB_RUNNER_STATUS: "ready", PATH: process.env.PATH };
+        const sshPath = join(root, "ssh");
+        writeFileSync(sshPath, "#!/bin/sh\nfor bytes; do :; done\nhead -c \"$bytes\" /dev/zero | tr '\\0' a\n");
+        chmodSync(sshPath, 0o755);
+        const lab = createLab({ name: "Long Output VM", guestSshHost: "127.0.0.1", guestSshUser: "ccc" }, { env, stateRoot: root }).lab;
+        assert.ok(lab);
+        const file = join(lab.paths.labDir, "lab.json");
+        writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), runtimeState: "running", runtime: { pid: process.pid } }));
+        const run = (bytes: number) => guestExec({ labId: lab.id, command: String(bytes) }, { env, stateRoot: root, sshPath }) as unknown as { ok: boolean; result: { stdout: string; stderr: string } };
+        const long = run(3_000_000), tooLong = run(9_000_000);
+        expect(long.ok, JSON.stringify(long).slice(0, 300)).toBe(true);
+        expect(long.result.stdout).toHaveLength(3_000_000);
+        expect(tooLong.ok).toBe(false);
+        expect(tooLong.result.stderr).toContain("write to a file");
+    });
+
     it("recovers missing disk directories and keeps dry-run planning zero-config", () => {
         const root = tempRoot();
         const readyEnv = {

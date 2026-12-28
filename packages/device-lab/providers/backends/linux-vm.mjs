@@ -437,12 +437,13 @@ function copyPlanTo(plan, destinationRoot, replace = true) {
 }
 
 function defaultSyncCommandRunner(command, args, runOptions = {}) {
-    const result = spawnSync(command, args, { cwd: runOptions.cwd, env: runOptions.env, encoding: "utf8", timeout: runOptions.timeoutMs });
+    const result = spawnSync(command, args, { cwd: runOptions.cwd, env: runOptions.env, encoding: "utf8", timeout: runOptions.timeoutMs, maxBuffer: PROVIDER_COMMAND_MAX_BUFFER_BYTES });
+    const tooLong = result.error?.code === "ENOBUFS" && `The command was stopped: it wrote more than ${PROVIDER_COMMAND_MAX_BUFFER_BYTES / 1024 / 1024} MiB. Have it write to a file and download that file.`;
     return {
         ok: result.status === 0,
         status: result.status,
         stdout: result.stdout || "",
-        stderr: result.stderr || result.error?.message || "",
+        stderr: tooLong || result.stderr || result.error?.message || "",
         command,
         args,
     };

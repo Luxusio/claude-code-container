@@ -1,7 +1,7 @@
 import childProcess, { ChildProcess } from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
 import { fileSymlinkOrSkip } from "./helpers/file-symlink-fixture.js";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, writeSync } from "fs";
 import { join } from "path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { cleanupFakeMacosMcpContext, createFakeMacosMcpContext, type FakeMacosMcpContext } from "./helpers/fake-macos-mcp-fixture.js";
@@ -484,6 +484,7 @@ describe("macOS VM backend with fake Tart provider", () => {
                 return originalSpawn(command, args, options);
             }
             observedRun = true;
+            writeSync((options.stdio as number[])[2], "the disk is in use");
             const child = new ChildProcess();
             queueMicrotask(() => { child.exitCode = 0; child.emit("exit", 0, null); });
             return child;
@@ -493,7 +494,7 @@ describe("macOS VM backend with fake Tart provider", () => {
             const started = await handleMacosTool("device_start", { deviceId });
             expect(observedRun).toBe(true);
             expect(started?.isError).toBe(true);
-            expect((started?.content as Array<{ text?: string }>)[0].text).toContain("exited before it was ready: exit 0");
+            expect((started?.content as Array<{ text?: string }>)[0].text).toContain("exited before it was ready: exit 0\nthe disk is in use");
             const state = JSON.parse(readFileSync(macosStatePath(), "utf-8")) as {
                 devices: Array<{ id: string; status: string; lifecycle?: unknown; runtime?: unknown }>;
             };
