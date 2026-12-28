@@ -87,12 +87,15 @@ function restore(move: Noted<Move>, report: Report) {
     restored(move);
     if (move.checkout === undefined) report("Restored " + shown(move.original) + ", which an interrupted command had moved away.");
 }
-/** Git writes its note before the link in the folder, so a killed `git worktree add` can leave a note that blocks the place. */
+/** Git writes its note and the link in the folder before it says what is checked out, so a killed `git worktree add` can leave both without a use. */
 function forgetUnfinishedWorktree(commons: string[], checkout: string) {
-    if (there(join(checkout,".git"))) return;
+    const link = join(checkout,".git"), linked = there(link) !== undefined;
+    if (linked && readdirSync(checkout).length > 1) return;
     for (const root of commons.map(common => join(common,"worktrees"))) for (const name of there(root)?.isDirectory() ? readdirSync(root) : []) {
         const registration = join(root,name);
-        if (registeredFor(registration,checkout) && there(join(registration,"locked")) && !there(join(registration,"index"))) rmSync(registration,{recursive:true,force:true});
+        if (registeredFor(registration,checkout) && there(join(registration,"locked")) && !there(join(registration,"index")) && (!linked || /^0*$/.test(noted(join(registration,"HEAD")) ?? ""))) {
+            for (const path of [link,registration]) rmSync(path,{recursive:true,force:true});
+        }
     }
 }
 /** Both links lead to each other again, whichever of them the killed command had changed. */
@@ -129,8 +132,8 @@ function unregister({links,path}: Move) {
 }
 
 async function settleRegistration(move: Noted<Move>, checkout: string, commons: string[], report: Report) {
+    forgetUnfinishedWorktree(commons,checkout);
     if (!isWorktree(checkout)) {
-        forgetUnfinishedWorktree(commons,checkout);
         if (!there(move.original)) {
             mkdirSync(dirname(move.original),{recursive:true});
             return restore(move,report);
@@ -161,10 +164,8 @@ export async function settleMove(move: Noted<Move>, commons: string[], report: R
     }
     if (move.state === "deleting") return deleteMoved(move,report);
     if (move.checkout !== undefined) return settleRegistration(move,move.checkout,commons,report);
-    if (isEmptyFolder(move.original)) {
-        rmdirSync(move.original);
-        forgetUnfinishedWorktree(commons,move.original);
-    }
+    forgetUnfinishedWorktree(commons,move.original);
+    if (isEmptyFolder(move.original)) rmdirSync(move.original);
     if (!there(move.original) && there(dirname(move.original))?.isDirectory()) return restore(move,report);
     if (!isWorktree(move.original) || !there(move.path)?.isDirectory()) return expose(move,report);
     if (discard) {
@@ -209,8 +210,8 @@ export async function settleWork(work: Noted<Creation>, names: string[], commons
     if (there(workspace)?.isDirectory() && isOwn(work)) {
         if (purpose === "make") removeUnfinishedCopies(workspace);
         for (const path of places) if (there(path)?.isDirectory()) removeDrafts(path);
-        if (!discard) for (const path of new Set([...worktreesIn(workspace),...places.filter(isWorktree)])) await completeCheckout(path,report);
         for (const path of places) forgetUnfinishedWorktree(commons,path);
+        if (!discard) for (const path of new Set([...worktreesIn(workspace),...places.filter(isWorktree)])) await completeCheckout(path,report);
         if (purpose !== "repair") {
             // Git had not started with these.
             for (const path of [...places].reverse()) if (isEmptyFolder(path)) rmdirSync(path);

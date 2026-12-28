@@ -19,11 +19,12 @@ export function codexFiles(now = Date.now) {
         return found;
     }
     return {
-        /** All files of a conversation, the oldest first. A list that does not know it is made again, unless it is younger than `patience`. */
-        async of(folder: string, id: string, patience = 0): Promise<string[]> {
+        /** All files of a conversation, the oldest first. A list that does not know it is made again, unless it is younger than `patience`.
+         *  `age`: how old a list may be that knows it, because Codex can have begun a further file since then. */
+        async of(folder: string, id: string, patience = 0, age = walkMs): Promise<string[]> {
             for (;;) {
                 let walked = walks.get(folder);
-                const isNew = !walked || now() - walked.at > walkMs;
+                const isNew = !walked || now() - walked.at > age;
                 if (!walked || isNew) walks.set(folder,walked = {at:now(),files:walk(folder)});
                 const paths = (await walked.files).get(id) ?? [];
                 // While Codex compresses a file, both are there. Their names begin with the time.

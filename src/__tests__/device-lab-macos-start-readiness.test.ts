@@ -148,7 +148,7 @@ describe("broker relative macOS guest helper adapter", () => {
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
         const pacing = vi.spyOn(globalThis, "setTimeout");
         try {
-            const pending = prepareMacosGuestHelper({ id: "native-authentication-closed", ssh: { host: "192.0.2.4", user: "guest", password: "PRIVATE-PASSWORD" } }, 1000, true,
+            const pending = prepareMacosGuestHelper({ id: "native-authentication-closed", ssh: { host: "192.0.2.4", hostFound: true, user: "guest", password: "PRIVATE-PASSWORD" } }, 1000, true,
                 { onFirstFailure });
             // Advance the original budget before draining a mistakenly scheduled retry.
             // A permanent refusal must already have completed without using this timer.
@@ -177,7 +177,7 @@ describe("broker relative macOS guest helper adapter", () => {
             signal: null, stdout: "", stderr: executable.endsWith(`/${provider}`) ? stderr : "", pid: 0, output: [] }));
         const onFirstFailure = vi.fn(), pacing = vi.spyOn(globalThis, "setTimeout");
         try {
-            const result = await prepareMacosGuestHelper({ id: "filesystem-permission-denied", ssh: { host: "192.0.2.4", user: "guest" } }, 1000, true, { onFirstFailure });
+            const result = await prepareMacosGuestHelper({ id: "filesystem-permission-denied", ssh: { host: "192.0.2.4", hostFound: true, user: "guest" } }, 1000, true, { onFirstFailure });
             expect(result).toMatchObject({ ok: false, error: provider === "scp" ? "macos-helper-scp-failed" : "macos-helper-chmod-failed" });
             expect(native).toHaveBeenCalledTimes(provider === "scp" ? 1 : 2);
             expect(pacing).not.toHaveBeenCalled();
@@ -193,7 +193,7 @@ describe("broker relative macOS guest helper adapter", () => {
         const native = vi.spyOn(commands, "runWithTimeout").mockImplementation(() => { throw Error("expired native call"); });
         const onFirstFailure = vi.fn();
         try {
-            const result = await prepareMacosGuestHelper({ id: "expired-parent", ssh: { host: "192.0.2.4", user: "guest" } }, 1000, true,
+            const result = await prepareMacosGuestHelper({ id: "expired-parent", ssh: { host: "192.0.2.4", hostFound: true, user: "guest" } }, 1000, true,
                 { deadlineNs: deadlineNs as string, onFirstFailure });
             expect(result).toMatchObject({ ok: false, error: "macos-helper-readiness-timeout" });
             expect(discovery).not.toHaveBeenCalled();
@@ -213,7 +213,7 @@ describe("broker relative macOS guest helper adapter", () => {
             return { status: 0, signal: null, stdout: "PRIVATE-OUTPUT", stderr: "", pid: 0, output: [null, "PRIVATE-OUTPUT", ""] };
         });
         try {
-            const result = await prepareMacosGuestHelper({ id: "two-clocks", ssh: { host: "192.0.2.4", user: "guest" } }, allowanceMs, false,
+            const result = await prepareMacosGuestHelper({ id: "two-clocks", ssh: { host: "192.0.2.4", hostFound: true, user: "guest" } }, allowanceMs, false,
                 { deadlineNs: String(nanoseconds + 700_000_000n) });
             expect(result.ok).toBe(true);
             expect(native.mock.calls.map(call => call[2])).toEqual([Math.min(allowanceMs, 700), Math.min(allowanceMs - 100, 600)]);
@@ -240,7 +240,7 @@ describe("broker relative macOS guest helper adapter", () => {
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
         const pacing = vi.spyOn(globalThis, "setTimeout");
         try {
-            const pending = prepareMacosGuestHelper({ id: "retry-then-ready", ssh: { host: "192.0.2.4", user: "guest", password: "PRIVATE-PASSWORD" } }, 5000, true,
+            const pending = prepareMacosGuestHelper({ id: "retry-then-ready", ssh: { host: "192.0.2.4", hostFound: true, user: "guest", password: "PRIVATE-PASSWORD" } }, 5000, true,
                 { onFirstFailure });
             expect(events).toEqual(["native", "first-failure"]);
             expect(pacing).toHaveBeenCalledTimes(1);
@@ -269,7 +269,7 @@ describe("broker relative macOS guest helper adapter", () => {
         }));
         const onFirstFailure = vi.fn(() => { throw Error("PRIVATE-CALLBACK-ERROR"); });
         try {
-            const result = await prepareMacosGuestHelper({ id: "callback-error", ssh: { host: "192.0.2.4", user: "guest" } }, 1000, false, { onFirstFailure });
+            const result = await prepareMacosGuestHelper({ id: "callback-error", ssh: { host: "192.0.2.4", hostFound: true, user: "guest" } }, 1000, false, { onFirstFailure });
             expect(result).toMatchObject({ ok: false, error: provider === "scp" ? "macos-helper-scp-failed" : "macos-helper-chmod-failed" });
             expect(onFirstFailure.mock.calls).toEqual([[{ provider, execution: { status: 255, signal: null, timedOut: false }, connection }]]);
             expect(JSON.stringify(result) + JSON.stringify(onFirstFailure.mock.calls)).not.toContain("PRIVATE");
@@ -292,7 +292,7 @@ describe("broker relative macOS guest helper adapter", () => {
         const discovery = vi.spyOn(commands, "commandPath").mockImplementation(() => { throw Error("expired discovery"); });
         const native = vi.spyOn(commands, "runWithTimeout").mockImplementation(() => { throw Error("expired native call"); });
         try {
-            expect(await prepareMacosGuestHelper({ id: "expired", ssh: { host: "192.0.2.4", user: "guest" } }, allowanceMs))
+            expect(await prepareMacosGuestHelper({ id: "expired", ssh: { host: "192.0.2.4", hostFound: true, user: "guest" } }, allowanceMs))
                 .toMatchObject({ ok: false, error: "macos-helper-readiness-timeout", helper: { status: "failed" } });
             expect(discovery).not.toHaveBeenCalled();
             expect(native).not.toHaveBeenCalled();
@@ -310,7 +310,7 @@ describe("broker relative macOS guest helper adapter", () => {
                 stdout: "private-native-stdout", stderr: "private-native-stderr" };
         });
         try {
-            const result = await prepareMacosGuestHelper({ id: "relative", ssh: { host: "192.0.2.4", user: "guest", password: "private-password" } }, 700);
+            const result = await prepareMacosGuestHelper({ id: "relative", ssh: { host: "192.0.2.4", hostFound: true, user: "guest", password: "private-password" } }, 700);
             expect(result).toMatchObject({ ok: true, skipped: false, helper: { status: "provisioned", provisioning: { provider: "ssh-scp" } } });
             expect(native.mock.calls.map(call => [call[0], call[2]])).toEqual([["/owned/scp", 700], ["/owned/ssh", 575]]);
             expect(JSON.stringify(result)).not.toMatch(/private-native|private-password/);
@@ -323,7 +323,7 @@ describe("broker relative macOS guest helper adapter", () => {
         const native = vi.spyOn(commands, "runWithTimeout").mockReturnValue({ status: 255, signal: null, pid: 0, output: [null, "", "Connection refused"], stdout: "", stderr: "Connection refused" });
         const pacing = vi.spyOn(globalThis, "setTimeout");
         try {
-            expect(await prepareMacosGuestHelper({ id: "one-shot", ssh: { host: "192.0.2.4", user: "guest" } }, 1000, false))
+            expect(await prepareMacosGuestHelper({ id: "one-shot", ssh: { host: "192.0.2.4", hostFound: true, user: "guest" } }, 1000, false))
                 .toMatchObject({ ok: false, error: "macos-helper-scp-failed", execution: { status: 255, timedOut: false }, helper: { status: "failed" } });
             expect(native).toHaveBeenCalledTimes(1);
             expect(native.mock.calls[0][0]).toBe("/owned/scp");
@@ -349,7 +349,7 @@ describe("broker relative macOS guest helper adapter", () => {
         });
         const pacing = vi.spyOn(globalThis, "setTimeout");
         try {
-            const pending = prepareMacosGuestHelper({ id: "expires-after-retry", ssh: { host: "192.0.2.4", user: "guest", password: "PRIVATE-PASSWORD" } }, 700);
+            const pending = prepareMacosGuestHelper({ id: "expires-after-retry", ssh: { host: "192.0.2.4", hostFound: true, user: "guest", password: "PRIVATE-PASSWORD" } }, 700);
             expect(native).toHaveBeenCalledTimes(1);
             monotonic = 600;
             await vi.advanceTimersByTimeAsync(500);

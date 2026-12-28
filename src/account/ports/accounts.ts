@@ -28,7 +28,7 @@ export interface AccountPorts {
     logins: {
         /** The login of a profile, or without one that of this computer. Only looks. Undefined: there is none, or CCC cannot tell. */
         find(runtime: Runtime, profile?: string): FoundLogin | undefined;
-        /** Whether the settings of this profile say that its CLI needs no login, for example with an API key. */
+        /** Whether the CLI of this profile needs no login, for example with an API key or another service. */
         needsNone(runtime: Runtime, profile: string): boolean;
         /** What `find` calls the login of this profile, also while nobody is signed in there. Undefined for Claude, which names the account itself. */
         placeOf(runtime: Runtime, profile: string): string | undefined;

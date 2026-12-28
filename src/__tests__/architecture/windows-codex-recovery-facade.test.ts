@@ -97,10 +97,10 @@ beforeEach(() => {
             if (!observed) throw new Error("unexpected server probe: " + args[3]);
             return observed;
         }
-        if (args[0] === "exec" && args[1] === "-w" && args[2] === "/home/ccc" && args[3] === target && args[4] === "python3" && args[5] === "-c" && options.timeout === 300_000) {
+        if (args[0] === "exec" && args[1] === "-w" && args[2] === "/home/ccc" && args[3] === target && args[4] === "python3" && args[5] === "-I" && args[6] === "-c" && options.timeout === 300_000) {
             trace.push("access"); return scenario.access;
         }
-        if (args[0] === "exec" && args[1] === target && args[2] === "python3" && args[3] === "-c") {
+        if (args[0] === "exec" && args[1] === target && args[2] === "python3" && args[3] === "-I" && args[4] === "-c") {
             phase = "private"; trace.push("ownership"); return scenario.ownership;
         }
         throw new Error("unexpected native argv: " + JSON.stringify(args));
@@ -555,7 +555,7 @@ describe.skipIf(process.platform !== "win32")("actual Windows Codex recovery nat
         expect(trace.indexOf("access")).toBeGreaterThan(trace.indexOf("socket repair"));
         expect(trace.at(-1)).toBe("access");
         expect(spawnCalls().at(-1)).toEqual([
-            cli, ["exec", "-w", "/home/ccc", target, "python3", "-c", expect.any(String)],
+            cli, ["exec", "-w", "/home/ccc", target, "python3", "-I", "-c", expect.any(String)],
             { encoding: "utf-8", input: undefined, timeout: 300_000, maxBuffer: 4 * 1024 * 1024 },
         ]);
     });

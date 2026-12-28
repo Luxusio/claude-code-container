@@ -19,7 +19,7 @@ import { ownerId, slug } from "../context.mjs";
 import { validateGuestPath, validateLocalInputPath, validateLocalOutputPath } from "../policy/files.mjs";
 import { fail, jsonResult, textResult } from "../responses.mjs";
 import { claimWindowsDevice, findWindowsDevice, readWindowsDevices, transitionWindowsDevice, updateWindowsDevice } from "../state/windows-state.mjs";
-import { withOwnerDeviceOperation } from "../state/device-store.mjs";
+import { ownerStateDir, withOwnerDeviceOperation } from "../state/device-store.mjs";
 import { requiresOwnerDeviceOperation } from "../state/device-operation-policy.mjs";
 import { readWindowsSandboxLockStateFile, validateWindowsSandboxLock } from "../state/ownership-state.mjs";
 import { copyFileAtomically, withSharedMutationLock, writeFileAtomically, writeJsonFileAtomically } from "../state/shared-mutation-lock.mjs";
@@ -191,7 +191,7 @@ function windowsDeviceId(name) {
 }
 
 function windowsOwnerRoot() {
-    return join(homedir(), ".ccc/devices/owners", ownerId(), "windows");
+    return ownerStateDir("windows");
 }
 
 function windowsScratchDir(device) {

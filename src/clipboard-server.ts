@@ -1041,21 +1041,19 @@ async function readClipboardChangeMarker(plat: ClipboardPlatform): Promise<strin
     return null;
 }
 
-/** AppleScript also makes a file of a text. So the type itself has to be there, before and after: the clipboard may change in between. */
+/** All copied files, one on each line. A copied text is no such item, whatever it says. */
 function readDarwinClipboardFileReferenceData() {
-    return readHostProgram("osascript", ["-e", [
-        "on holdsFile()",
-        "repeat with oneKind in (clipboard info)",
-        "if item 1 of oneKind is «class furl» then return true",
-        "end repeat",
-        "return false",
-        "end holdsFile",
-        "try",
-        "if not holdsFile() then return \"\"",
-        "set f to the clipboard as «class furl»",
-        "if not holdsFile() then return \"\"",
-        "return POSIX path of f",
-        "end try",
+    return readHostProgram("osascript", ["-l", "JavaScript", "-e", [
+        'ObjC.import("AppKit")',
+        "const items = $.NSPasteboard.generalPasteboard.pasteboardItems, paths = []",
+        "for (let i = 0; i < Number(items.count); i++) {",
+        '    const address = items.objectAtIndex(i).stringForType("public.file-url")',
+        "    if (address.isNil()) continue",
+        // Finder names a file by its number.
+        "    const file = $.NSURL.URLWithString(address).filePathURL",
+        "    if (!file.isNil()) paths.push(ObjC.unwrap(file.path))",
+        "}",
+        'paths.join("\\n")',
     ].join("\n")]);
 }
 

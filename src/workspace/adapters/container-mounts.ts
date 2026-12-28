@@ -135,6 +135,8 @@ function workspaceWorktreeGitFiles(
             {
                 strict: required,
                 allowRegisteredWorktrees: true,
+                // In a source, each of them gets its mount. In a workspace only its own ones do.
+                everyWorktree: lstatSync(rootGit).isDirectory(),
                 // Mounts are computed for a workspace that already exists, so this is the open
                 // side of the create/open split like the two scans in branchRepositories and
                 // assertWorkspaceOwnership.

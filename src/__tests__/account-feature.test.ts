@@ -1,7 +1,7 @@
 // Real state files, locks and requests. The login files are stand-ins that nobody may open.
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { forgetProfile } from "../account/adapters/forget.js";
 import { connectionStore } from "../account/adapters/store.js";
@@ -262,7 +262,12 @@ it("creates a separate profile also where one was removed that had nothing set a
 
 it("forgets what Codex told once its login goes, a sign-in begins or the profile is removed", async () => {
     createProfile("work"); logins.codex("work");
-    const told = () => { service.reported!({profile:"work",runtime:"codex"},[{label:"주간",remaining:0,reset:Date.now() + hour}],"old@example.com"); };
+    const told = () => {
+        // The clock of the files on Windows can be a little ahead, and then the login would be newer than the report.
+        const before = new Date(Date.now() - 5000);
+        utimesSync(join(home,".ccc/profiles/work/codex/auth.json"),before,before);
+        service.reported!({profile:"work",runtime:"codex"},[{label:"주간",remaining:0,reset:Date.now() + hour}],"old@example.com");
+    };
     const free = {available:true};
     told();
     expect(await service.capacity("work","codex")).toMatchObject({reason:"limit"});
@@ -289,6 +294,26 @@ it("does not wait for a login of Claude where the settings of the profile give i
     await apply(connect("office","claude"));
     rmSync(join(home,".ccc/profiles/work/claude/.credentials.json"));
     expect(await service.capacity("work","claude")).toEqual({available:false,reason:"login"});
+});
+
+it("does not wait for a login that the session does not need", async () => {
+    createProfile("work");
+    vi.stubEnv("ANTHROPIC_AUTH_TOKEN","stand-in");
+    expect(await service.capacity("work","claude")).toEqual({available:true});
+    vi.stubEnv("ANTHROPIC_AUTH_TOKEN","");
+    expect(await service.capacity("work","claude")).toEqual({available:false,reason:"login"});
+    // Codex asks for its login in spite of a key in the environment.
+    vi.stubEnv("OPENAI_API_KEY","stand-in");
+    const settings = join(home,".ccc/profiles/work/codex/config.toml");
+    mkdirSync(dirname(settings),{recursive:true});
+    for (const [text,available] of [["",false],['model_provider = "openai"',false],['model_provider = "ollama"',true],
+        ['model_provider = "own" # ours\n[model_providers.own]\nbase_url = "https://example.org"\nenv_key = "KEY"',true],
+        ['model_provider = "own"\n[model_providers.own]\nbase_url = "https://example.org"\nrequires_openai_auth = true',false],
+        ['model_provider = "own"\n[model_providers]\nown = { base_url = "https://example.org", requires_openai_auth = true }',false],
+        ['[profiles.x]\nmodel_provider = "ollama"',false]] as const) {
+        writeFileSync(settings,text,{mode:0o600});
+        expect((await service.capacity("work","codex")).available,text).toBe(available);
+    }
 });
 
 it("leaves the account of a shared login with the profile that keeps it", async () => {

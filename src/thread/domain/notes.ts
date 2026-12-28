@@ -69,7 +69,7 @@ export const mark = (state: Notes, keys: readonly string[], done: NonNullable<No
 export interface Place { keys: string[]; session: string }
 /** Whether the session that has the work gave way to this one. What the main session knows the end of stays where it was. */
 const isPassed = (work: Work | undefined, {keys,session}: Place, listed: ReadonlySet<string>) =>
-    work !== undefined && !work.old && work.session !== session && !isOver(work) && (keys.includes(work.session) || !listed.has(work.session));
+    work !== undefined && work.session !== session && !isOver(work) && (keys.includes(work.session) || !listed.has(work.session));
 /** Whether the note stands under an old name, or its work in a session that another one took the place of. `listed`: every session there is. */
 export function isBehind(state: Notes, place: Place, listed: ReadonlySet<string>) {
     const {keys} = place, own = noteOf(state,keys);

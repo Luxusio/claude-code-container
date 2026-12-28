@@ -8,6 +8,7 @@ import { performIosAppiumEffect } from "../../packages/device-lab/providers/back
 import { iosControlRequest } from "../../packages/device-lab/providers/domain/ios-control-transfer.mjs";
 import { iosKeyText } from "../../packages/device-lab/providers/domain/ios-key.mjs";
 import { validateAppiumRequestBody } from "../../packages/device-lab/src/device-lab/domain/broker-appium.js";
+import { iosSessionPreparationMs, opensIosSession } from "../../packages/device-lab/src/device-lab/domain/ios-session-time.js";
 import { isolateDeviceLabTestEnvironment } from "./helpers/device-lab-test-environment.js";
 
 describe("a key on an iPhone", () => {
@@ -65,5 +66,18 @@ describe("Appium for an iPhone", () => {
         await expect(look()).rejects.toThrow("HTTP 404");
         vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("fetch failed"); }));
         await expect(look()).rejects.toThrow("fetch failed");
+    });
+});
+
+describe("a tool that opens an Appium session", () => {
+    const either = ["mobile_dump_ui", "mobile_wait_for_text", "mobile_tap", "mobile_key", "mobile_type_text", "mobile_home", "mobile_set_orientation"];
+    const phone = ["device_screenshot", "mobile_screenshot", "mobile_wait_for_app", "mobile_stop_app"];
+    const neither = ["mobile_session_status", "mobile_open_url", "mobile_install_app", "mobile_launch_app", "mobile_grant_permission", "mobile_get_clipboard", "mobile_set_location", "device_status"];
+    it("is told from one that simctl or devicectl does", () => {
+        for (const tool of either) for (const backend of ["ios-simulator", "ios-device"]) expect(opensIosSession(tool, backend), tool).toBe(true);
+        for (const tool of phone) expect([opensIosSession(tool, "ios-device"), opensIosSession(tool, "ios-simulator")], tool).toEqual([true, false]);
+        for (const tool of neither) for (const backend of ["ios-simulator", "ios-device"]) expect(opensIosSession(tool, backend), tool).toBe(false);
+        for (const tool of either) expect(opensIosSession(tool, "android-device"), tool).toBe(false);
+        for (const tool of [...either, ...phone]) expect(iosSessionPreparationMs(tool, "ios-device"), tool).toBeGreaterThan(0);
     });
 });

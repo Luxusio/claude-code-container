@@ -143,7 +143,12 @@ async function connect(address, linked) {
             data.choices = params.questions.map(q => ({question:q.question,header:q.header,options:(q.options ?? []).map(o => ({label:o.label,description:o.description}))}));
         } else {
             data.tool = method === "item/fileChange/requestApproval" ? "apply_patch" : "exec_command";
-            for (const [name,value] of [["description",params.reason],["command",params.command],["cwd",params.cwd !== process.cwd() && params.cwd],["folder",params.grantRoot]]) if (value) data.about[name] = text(value);
+            for (const [name,value] of [["description",params.reason],["command",params.command],["cwd",params.cwd !== process.cwd() && params.cwd],["folder",params.grantRoot]]) if (value) {
+                data.about[name] = text(value);
+                if (data.about[name] !== text(value,Infinity)) data.cut = true;
+            }
+            // Codex does not say here what it wants to change in the files. Its own screen shows it.
+            if (data.tool === "apply_patch") data.cut = true;
         }
         const gone = new AbortController();
         open.set(id,gone);

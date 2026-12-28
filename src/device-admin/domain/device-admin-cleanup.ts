@@ -12,9 +12,9 @@ export type CleanupStopEffect =
     | { kind: "android-recording-stop"; emulator: true; device: CleanupRecord }
     | { kind: "android-recording-stop"; emulator: false; ownerId: string; device: CleanupRecord }
     | { kind: "android-emulator-stop"; emulator: true; device: CleanupRecord }
-    | { kind: "ios-simulator-stop"; device: CleanupRecord }
+    | { kind: "ios-simulator-stop"; ownerId: string; device: CleanupRecord }
     | { kind: "windows-sandbox-stop"; ownerId: string; device: CleanupRecord }
-    | { kind: "macos-instance-stop"; device: CleanupRecord };
+    | { kind: "macos-instance-stop"; ownerId: string; device: CleanupRecord };
 export type CleanupStopEffectsResult = { ok: boolean; commands: CleanupCommandResult[]; reason?: string };
 export type CleanupAllProjectsResult = { ok: boolean; projects: { ownerId: string; results: CleanupDeviceResult[] }[] };
 

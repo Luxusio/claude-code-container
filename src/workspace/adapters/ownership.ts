@@ -14,7 +14,7 @@ import {
 } from "./repository-identity.js";
 import { commitWithoutRef } from "./lost-commits.js";
 import { formerRepository, repositoryAroundWorkspace } from "./repository-notices.js";
-import { scanDirectory, scanSourceDirectory, scanUnifiedNestedRepositories } from "./repository-scan.js";
+import { scanSourceDirectory, scanUnifiedNestedRepositories } from "./repository-scan.js";
 import { isNestedTrackedGitlink, isOwnedTrackedWorkspaceRepository, isUntrackedNestedRepository } from "./submodules.js";
 import { pasteableArgument, terminalSafe } from "./terminal-text.js";
 
@@ -41,6 +41,7 @@ export function assertWorkspaceBranch(
     if (repositories.length === 0 && !options.allowMissingRepositories) {
         throw new Error(`Unable to verify workspace branch '${expectedBranch}': no worktree repositories found.`);
     }
+    const branches = new Set<string>();
     for (const repository of repositories) {
         const identity = captureNestedRepositoryIdentity(repository.path);
         const result = git(
@@ -60,11 +61,7 @@ export function assertWorkspaceBranch(
         }
         // The commits stay on that branch, whatever happens to the folder.
         const found = options.allowMissingRepositories && actualBranch !== "HEAD" ? commitWithoutRef(repository.path) : undefined;
-        const folderOf = (branch: string) => formatWorkspaceSiblingBasename("", branch);
-        if (options.allowAnyBranch && actualBranch !== expectedBranch && folderOf(actualBranch) === folderOf(expectedBranch)) {
-            throw new Error(`This workspace belongs to the branch '${actualBranch}', which has the same folder as '${expectedBranch}'.`
-                + ` To delete it: ccc ${pasteableArgument("@" + actualBranch)} rm -f`);
-        }
+        branches.add(actualBranch);
         if (options.allowAnyBranch) {
             if (found?.kind !== "unknown") continue;
             throw new Error(`Workspace repository '${repository.name}' is on the branch '${actualBranch}', which has no commit, and Git does not say what it had before.`
@@ -94,6 +91,12 @@ export function assertWorkspaceBranch(
                 + ` or use \`ccc @${expectedBranch} rm -f\` to delete the workspace. The branch stays.`,
             );
         }
+    }
+    const folderOf = (branch: string) => formatWorkspaceSiblingBasename("", branch);
+    const other = [...branches].find(branch => folderOf(branch) === folderOf(expectedBranch));
+    if (options.allowAnyBranch && other !== undefined && !branches.has(expectedBranch)) {
+        throw new Error(`This workspace belongs to the branch '${other}', which has the same folder as '${expectedBranch}'.`
+            + ` To delete it: ccc ${pasteableArgument("@" + other)} rm -f`);
     }
 }
 
@@ -222,7 +225,7 @@ export function branchRepositories(
         }
         return repositories;
     }
-    const repositories = scanDirectory(workspacePath, { strict: true }).filter((entry) => entry.isGitRepo);
+    const repositories = scanSourceDirectory(workspacePath).filter((entry) => entry.isGitRepo);
     // One that somebody put beside the worktrees may be on any branch.
     const worktrees = repositories.filter(({ path }) => lstatSync(join(path, ".git")).isFile());
     return (worktrees.length > 0 ? worktrees : repositories).map(({ name, path }) => ({ name, path }));
@@ -352,7 +355,7 @@ export function assertWorkspaceOwnership(
         }
     }
     const sourceNames = new Set(sourceRepositories.map(({ name }) => name));
-    for (const destination of scanDirectory(workspacePath, { strict: true }).filter((entry) => entry.isGitRepo)) {
+    for (const destination of scanSourceDirectory(workspacePath).filter((entry) => entry.isGitRepo)) {
         if (!sourceNames.has(destination.name)) {
             const former = formerRepository(destination);
             // Somebody works with a repository of their own in there.

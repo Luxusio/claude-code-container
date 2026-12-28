@@ -1,8 +1,9 @@
 import { AgentError } from "../domain/session.js";
 
 export interface Choice { question: string; header?: string; many?: boolean; options: {label: string; description?: string}[] }
-/** What a CLI wants to know before it goes on. `use`: the step of the conversation that waits for it. `about`: the arguments of the tool, by name. `choices`: questions of the agent to the user. */
-export interface Ask { id: string; use?: string; tool: string; about: Record<string,string>; choices?: Choice[] }
+/** What a CLI wants to know before it goes on. `use`: the step of the conversation that waits for it. `about`: the arguments of the tool, by name. `cut`: these are not all of them, or not whole.
+ *  `agent`: the helper that asks. `choices`: questions of the agent to the user. */
+export interface Ask { id: string; use?: string; tool: string; about: Record<string,string>; cut?: boolean; agent?: string; choices?: Choice[] }
 /** `answers`: by the text of the question. */
 export interface Decision { allow: boolean; answers?: Record<string,string> }
 interface Open { ask: Ask; at: number; heard: number; holding: number; decision?: Decision; /** Answered in the terminal. */ over?: true; wake?: () => void; /** CCC itself asks, and no hook waits for it. */ decided?: (decision: Decision) => Promise<void> | void }

@@ -8,7 +8,7 @@ import type { Tone } from "../ui/atoms/badge";
 export type { Entry };
 /** `notice`: the entry that waits for the user to go on or to try again. */
 export type Status = Running & {notice?: string};
-export type Going = Omit<Progress,"why"> & {why?: Progress["why"] | "setup"; evidence?: string[]};
+export type Going = Omit<Progress,"why"> & {why?: Progress["why"] | "setup" | "quiet"; evidence?: string[]};
 export interface Page { entries: Entry[]; work: Record<string,Going>; /** Whether each automation is on. A deleted one is missing. */ rules: Record<string,boolean>; more: boolean }
 export interface Conversation extends Page {
     agreed: boolean; status: Status; working: number; seen?: string; missed: {done: number; attention: number; questions: number; answers: number};
@@ -33,6 +33,7 @@ export function statusText({status,working,entries}: Pick<Conversation,"status" 
 export const reasons: Record<NonNullable<Going["why"]>,string> = {
     failed:"자동화가 실패했습니다",asks:"승인이나 확인을 기다립니다",blocked:"더 진행할 수 없습니다",question:"답하지 않은 질문이 있습니다",
     waiting:"답변을 기다립니다",ended:"세션이 끝났지만 완료 보고가 없습니다",setup:"시작 화면에서 확인을 기다립니다. 세션을 열어 확인하세요",
+    quiet:"보고 없이 멈춰 있습니다. 세션을 열어 확인하세요",
 };
 export const goings: Record<Going["state"],{label: string; tone: Tone}> = {
     attention:{label:"확인 필요",tone:"wait"},doing:{label:"진행 중",tone:"good"},done:{label:"완료",tone:"good"},ended:{label:"보고 없이 끝남",tone:"off"},
