@@ -10,6 +10,8 @@ import { automaticTurns, briefing, catchUp, contradicted, drop, dropGone, give, 
 export class ThreadError extends CccError {
     constructor(code: "not-permitted" | "invalid" | "not-found" | "limit" | "conflict" | "unsupported" | "conversation-open", message: string) { super(code,message); this.name = "ThreadError"; }
 }
+/** The tools that take a new task from outside. Antigravity does so as a run that ends with its answer. */
+export type GivenTool = "claude" | "codex" | "antigravity";
 /** Where a new thread works. */
 export interface Place { environment: string; profile: string }
 /** What this needs to know about a session of the list. */
@@ -51,7 +53,7 @@ interface Ports {
     /** Shows a question of CCC in a session. False: nobody can be asked there now. */
     question(project: string, session: string, ask: Ask, decided: (answer: Answer) => Promise<void>): boolean;
     /** Opens a session with a new task, and one that goes on with an earlier conversation. */
-    begin(request: {project: string; place: Place; title: string; text: string; tool: "claude" | "codex"; requestId: string}): Promise<string>;
+    begin(request: {project: string; place: Place; title: string; text: string; tool: GivenTool; requestId: string}): Promise<string>;
     resume(project: string, from: {session?: ListedSession; talk?: PastTalk}, requestId: string): Promise<string>;
     /** Puts the files that a text names where its thread can read them, and gives the text with the paths there. A `Place`: a new thread. */
     hand(project: string, from: {session?: ListedSession; talk?: PastTalk} | Place, text: string): Promise<string>;
@@ -105,11 +107,13 @@ export function createThreads(ports: Ports) {
     /** All threads as they are now, the newest first. Nothing of it is stored. */
     async function look(project: string): Promise<Look> {
         // In this order: a conversation that is opened meanwhile is in both, and never in neither.
-        const past = await ports.past(project), all = await ports.list(project), talks = ports.conversations(all.map(s => s.id)), open = new Set(talks.values());
+        const past = await ports.past(project), all = await ports.list(project), talks = ports.conversations(all.map(s => s.id)), isOwn = (s: ListedSession) => s.origin !== "agent", open = new Set(all.filter(isOwn).flatMap(s => talks.get(s.id) ?? []));
         // While a session starts, its claim is listed before its terminal is, like one of another program. But CCC knows its conversation.
-        const listed = all.filter(s => (s.source === "ccc" || talks.has(s.id)) && isTalk(s.refs.runtime) && s.origin !== "agent");
-        const sessions = listed.filter(s => s.mode !== "pipe" || isRun(s) && talks.has(s.id));
+        const listed = all.filter(s => (s.source === "ccc" || talks.has(s.id)) && isTalk(s.refs.runtime) && isOwn(s));
         let state = store(project).read();
+        // The conversation of a new one is known once it has answered.
+        const given = new Set(state.notes.flatMap(n => n.work ? [n.work.session] : []));
+        const sessions = listed.filter(s => s.mode !== "pipe" || isRun(s) && (talks.has(s.id) || given.has(s.id)));
         const main = mainOf(state,sessions,talks), conversation = main && talks.get(main.id);
         if (main && state.main && (main.id !== state.main.session || conversation !== undefined && conversation !== state.main.conversation)) {
             store(project).update(s => { if (s.main) Object.assign(s.main,{session:main.id,...(conversation === undefined ? {} : {conversation})}); });
@@ -338,7 +342,7 @@ export function createThreads(ports: Ports) {
             return {id:thread.id,title:thread.title,...page,said:page.said.map(s => ({...s,at:ports.time(s.at)})),...(page.before === undefined && talk.more ? {earlier:"There is more before this that CCC does not read."} : {})};
         },
         /** The main session gives a new thread its task. It works where the main one does. `by`: the session that asks. The same request never starts a second one. */
-        start(project: string, by: string, {title,task,tool,requestId}: {title: string; task: string; tool: "claude" | "codex"; requestId: string}): Promise<{thread: string}> {
+        start(project: string, by: string, {title,task,tool,requestId}: {title: string; task: string; tool: GivenTool; requestId: string}): Promise<{thread: string}> {
             const known = starting.get(requestId), noted = store(project).read().notes.find(n => n.request === requestId);
             if (known) return known;
             if (noted) return Promise.resolve({thread:noted.work?.session ?? noted.key});

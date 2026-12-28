@@ -28,6 +28,13 @@ export interface Services {
     applets?: AppletService;
     threads?: ThreadService;
     talk?: TalkService;
+    several?: SeveralService;
+}
+
+/** src/several. Questions that the user asked several AIs at once. */
+export interface SeveralService {
+    /** Conversations with one of them that the user goes on with alone. */
+    opened(project: string): {id: string; at: number; title: string; runtime: "claude" | "codex" | "antigravity"; environment: "local" | "docker"; profile: string}[];
 }
 
 /** src/applet. The small apps on 홈. */
@@ -71,6 +78,8 @@ export interface ThreadService {
     briefing(project: string, session: string, first: boolean, fits?: (text: string) => boolean): string | undefined;
     /** Whether CCC may begin a turn of this idle session for the messages that wait there. */
     wakes(project: string, session: string, waiting: {id: string; from: string}[]): boolean;
+    /** Where the main conversation works, or where a new one would. `home`: the project that it belongs to. */
+    place(project: string): Promise<{home: string; environment: string; profile: string}>;
 }
 /** src/integration. Issues of the connected services. `connection`: its name or ID, or "" if there is only one. */
 export interface IssueService {

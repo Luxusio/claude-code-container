@@ -171,6 +171,25 @@ it("asks a conversation of Antigravity one thing at a time, and tells the main c
     expect((await t.read(project)).threads[0].failed).toBe(true);
 });
 
+it("starts a new thread with Antigravity, whose conversation is known once it has answered", async () => {
+    const t = withMain(); await t.start(project,"main",{title:"검토",task:"살펴봐 줘",tool:"antigravity",requestId:"r1"});
+    Object.assign(sessions[1],{mode:"pipe",refs:{runtime:"antigravity",environment:"local",profile:"default"}});
+    expect(await shown(t)).toEqual([["new1","working"]]);
+    Object.assign(sessions[1],{state:"exited",exitCode:0}); talks.set("new1","agy"); read.mockResolvedValue({entries:[said("answer","괜찮습니다")],more:false});
+    now += 5000; await news(t); await news(t);
+    expect(told).toHaveBeenCalledTimes(1);
+    expect(told.mock.calls[0][1]).toMatch(/id agy\).*answered: "괜찮습니다"/);
+    await t.message(project,"main","agy","하나 더","m1");
+    expect(begun).toHaveBeenLastCalledWith("하나 더");
+});
+
+it("says so when a new thread with Antigravity ended without an answer", async () => {
+    const t = withMain(); await t.start(project,"main",{title:"검토",task:"살펴봐 줘",tool:"antigravity",requestId:"r1"});
+    Object.assign(sessions[1],{mode:"pipe",refs:{runtime:"antigravity"},state:"exited",exitCode:1}); now += 5000; await news(t);
+    expect(told.mock.calls[0][1]).toContain("could not answer");
+    expect((await t.read(project)).threads).toMatchObject([{id:"new1",failed:true}]);
+});
+
 it("tells a question to Antigravity from its terminal, which takes nothing from here", async () => {
     const t = withMain(); session("asks",{mode:"pipe",refs:{runtime:"antigravity"}}); talks.set("asks","one"); session("open",{mode:"pty",refs:{runtime:"antigravity"}}); talks.set("open","two");
     const {threads} = await t.read(project);

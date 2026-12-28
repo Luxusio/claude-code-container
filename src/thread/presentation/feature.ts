@@ -48,8 +48,10 @@ export const createThreadFeature: FeatureFactory = context => {
         async past(project) {
             const {folders,incomplete} = await sessions.pastFolders(), all = known();
             const own = folders.filter(f => { const at = f.loose ? undefined : homeOfFolder(f,all); return f.loose ? f.project === project : at && "project" in at && at.project.id === project; });
-            return {incomplete,older:own.some(f => f.older),talks:own.flatMap(({talks,loose:_loose,older:_older,checkout,...folder}) => talks.map((talk): PastTalk => ({...talk,...(checkout === undefined ? {} : {checkout}),
-                ...(folder.project === undefined || folder.project === project ? {} : {project:folder.project}),...(folder.origin === undefined ? {} : {folder})})))};
+            // Its run ended with the answer, and the user has opened it as a thread.
+            const opened = (services.several?.opened(project) ?? []).map((talk): PastTalk => ({...talk,checkout:projects.resolve(project).checkout.id}));
+            return {incomplete,older:own.some(f => f.older),talks:[...opened,...own.flatMap(({talks,loose:_loose,older:_older,checkout,...folder}) => talks.map((talk): PastTalk => ({...talk,...(checkout === undefined ? {} : {checkout}),
+                ...(folder.project === undefined || folder.project === project ? {} : {project:folder.project}),...(folder.origin === undefined ? {} : {folder})})))].filter((t,i,all) => all.findIndex(o => o.id === t.id) === i)};
         },
         conversations:ids => services.accounts?.conversationsOf?.(ids) ?? new Map<string,string>(),
         async work(project,all) {
@@ -82,6 +84,10 @@ export const createThreadFeature: FeatureFactory = context => {
         },
         briefing:(project,session,first,fits) => threads.briefing(home(project),session,first,fits,registry(project)?.confined(session) ?? false),
         wakes:(project,session,waiting) => threads.wakes(home(project),session,waiting),
+        async place(own) {
+            const project = home(own), main = await threads.earlier(project), {environment,profile} = main?.session?.refs ?? main?.talk ?? usual(project);
+            return {home:project,environment:environment ?? "local",profile:profile ?? "default"};
+        },
     };
     const hasMain = (project: string) => store(project).read().main !== undefined;
     const usual = (project: string) => services.environments?.standard(project) ?? {environment:"docker",profile:"default"};
