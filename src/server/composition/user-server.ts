@@ -45,7 +45,7 @@ import { lossesWhileRunning, restoreSessions } from "./restoring.js";
 import { pastTalks } from "./past-talks.js";
 import { preparedContainer } from "../adapters/containers.js";
 import { runningCommands } from "../adapters/other-terminals.js";
-import { createSessions } from "./sessions.js";
+import { createSessions, openedByServer } from "./sessions.js";
 
 /** The app notes beside its copy of CCC which one that is, see desktop/build/build.mjs. Two copies can have the same version. */
 function buildOf(entry: string): {build?: string} {
@@ -106,7 +106,7 @@ async function become(entry: string, folder?: string) {
     let replace!: () => void;
     const replaced = new Promise<void>(done => { replace = done; });
     const operations = nativeOperations();
-    const context: FeatureContext = {server:{id,release:CLI_VERSION,startedAt,entry,replace,end},projects,owner,sessions,agents:hosts.agents,
+    const context: FeatureContext = {server:{id,release:CLI_VERSION,startedAt,entry,replace,end},projects,owner,sessions:openedByServer(sessions,client),agents:hosts.agents,
         events,operations,services,origin:() => page.origin,origins:() => page.origins,viewAddress:page.views.address,report,
         async beforeRemove(folder) {
             const at = projects.find(folder.path);
