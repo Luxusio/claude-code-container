@@ -1,5 +1,4 @@
 import { addWidget, updateWidget, type WidgetEntry } from "../../src/dashboard/domain/index.js";
-import { createStep } from "../app/change";
 import { RequestError, type App, type Send } from "../app/contract";
 import { failure } from "../app/failure";
 import type { Catalog } from "../dashboard/widgets";
@@ -8,6 +7,7 @@ import { settingsOf } from "../home/order";
 import { queryHelp, trackers, type Tracker } from "../integrations/model";
 import { checkbox, details, field, form, h, select, setOptions, textarea } from "../ui";
 import { connectionOf } from "./source";
+import { createRuleMaker } from "./making";
 import { firstPrompt, runtimeNames, startRule } from "./rule";
 
 interface Offers { connections: Tracker[]; automations: Catalog["automations"]; projects: Catalog["projects"] }
@@ -58,23 +58,15 @@ export async function editBoard(app: App, entry?: WidgetEntry): Promise<void> {
     drawIssues();
     drawAction();
 
-    const making = createStep<{id: string}>();
+    const making = createRuleMaker();
     async function made(send: Send) {
         const at = projects.find(p => p.id === project.value)!, [{effective},{repositories}] = await Promise.all([
             app.request("environmentList",{project:at.id}),app.request<{repositories: {id: string}[]}>("repositoryList",{project:at.id})]);
         const rule = startRule({project:at,runtime:action.value.slice(newWork.length) as "claude" | "codex",environment:effective.environment,prompt:prompt.value.trim()},repositories.map(r => r.id));
-        const {id} = await making(rule,requestId => send("automationCreate",{requestId,...rule}));
-        // It may be further than its creation, if something after that failed the last time.
-        let now = await send<{id: string; revision: number; active?: number; problems: {message: string; warning?: boolean}[]; unread: {hash: string}[]}>("automationRead",{rule:id});
-        const wrong = now.problems.find(p => !p.warning);
-        if (wrong) throw new RequestError("invalid",wrong.message,undefined,{kind:"input"});
-        // The user has seen the text that is sent and pressed the button for it.
-        if (now.unread.length) now = await send("automationReview",{rule:now.id,hashes:now.unread.map(u => u.hash)});
-        if (now.active === undefined) await send("automationActivate",{rule:now.id,revision:now.revision});
-        return now.id;
+        return making.make(send,rule);
     }
     const heading = entry ? "이슈 목록 설정" : "이슈 목록 만들기", noProject = !projects.length;
-    await form({title:heading,action:entry ? "저장" : "만들기",body:[
+    const saved = await form({title:heading,action:entry ? "저장" : "만들기",body:[
         ...(connections.length > 1 || settings.connection && !used ? [field("서비스",service).root] : []),
         field("보여 줄 이슈",which).root,asked.root,field("‘개발 시작’을 누르면",action).root,place],
         prepare() {
@@ -87,16 +79,17 @@ export async function editBoard(app: App, entry?: WidgetEntry): Promise<void> {
             await app.change({about:"이슈 목록",done:() => entry ? "저장했습니다." : "홈에 이슈 목록을 추가했습니다.",async run(send) {
                 const automationId = makes() ? await made(send) : action.value;
                 const change = {automationId,settings:{...entry?.settings as object | undefined,connection:connection.id,connectionName:connection.name,query:which.value === "own" ? own.trim() : mine()}};
-                await homes().save(send,doc => {
+                await making.use(automationId,() => homes().save(send,doc => {
                     if (entry && doc.widgets.some(w => w.id === entry.id)) return updateWidget(doc,entry.id,change);
                     const next = addWidget(doc,"ccc.issues",[Math.min(12,doc.columns),5]);
                     const id = next.widgets.at(-1)!.id, made = updateWidget(next,id,{...change,title:"이슈"});
                     // The user works through the first one, so it comes first. Another one comes last.
                     return doc.widgets.some(w => w.type === "ccc.issues") ? made : {...made,home:{...doc.home as object | undefined,main:"widget:" + id}};
-                });
+                }));
             }});
         },
         failed:error => error === silent ? undefined : failure(app,error)});
+    if (!saved && making.left()) await app.change({about:"이슈 목록",done:() => undefined,run:send => making.drop(send)});
 }
 /** The field itself says what is wrong. */
 const silent = new Error("The field says it.");

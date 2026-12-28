@@ -2,7 +2,7 @@ import { filtersOf, IntegrationError, isStatusKind, issueKey, issueUrl, sameText
 import { httpClient, maxPages, plain, readable, timeOf, wherever, type Call, type HttpOptions } from "./http.js";
 import type { Service } from "./service.js";
 
-interface RawIssue { description?: unknown; id?: unknown; moved_to_id?: unknown; iid?: unknown; title?: unknown; state?: unknown; references?: {full?: unknown}; labels?: unknown; milestone?: {title?: unknown} | null; created_at?: unknown; author?: {username?: unknown} | null; assignees?: {username?: unknown}[] }
+interface RawIssue { description?: unknown; id?: unknown; moved_to_id?: unknown; iid?: unknown; title?: unknown; state?: unknown; references?: {full?: unknown}; labels?: unknown; milestone?: {title?: unknown} | null; created_at?: unknown; author?: {username?: unknown} | null; assignees?: {id?: unknown; username?: unknown}[] }
 interface RawMerge { title?: unknown; author?: {name?: unknown; username?: unknown} | null; references?: {full?: unknown}; changes_count?: unknown; iid?: unknown; state?: unknown; source_branch?: unknown; target_branch?: unknown }
 interface RawProject { id?: unknown; path_with_namespace?: unknown; default_branch?: unknown }
 const list = <T>(value: unknown) => (Array.isArray(value) ? value : []) as T[];
@@ -73,7 +73,11 @@ export function gitlab(connection: Connection, token: () => string, options?: Ht
                 },
                 async assign(key, person) {
                     const login = person?.trim() || (await me(signal)).id;
-                    await change(key,{assignee_ids:[await personOf(login,signal)]});
+                    const id = await personOf(login,signal), assigned = (raw: unknown) => list<{id?: unknown}>((raw as RawIssue)?.assignees).map(a => a?.id), now = assigned((await ask(key)).value);
+                    if (now.includes(id)) return login;
+                    // GitLab replaces the whole list. An edition that allows only one person takes the first.
+                    if (!assigned((await change(key,{assignee_ids:[id,...now]})).value).includes(id))
+                        throw new IntegrationError("refused","GitLab에서 이 이슈의 담당자가 될 수 없는 사람입니다: " + plain(login,100));
                     return login;
                 },
                 async text(key) { const text = ((await ask(key)).value as RawIssue)?.description; return typeof text === "string" ? text : ""; },

@@ -24,6 +24,8 @@ export function useRepositoryHome() {
         home = temporaryHome();
         vi.stubEnv("HOME",home);
         vi.stubEnv("GIT_CONFIG_NOSYSTEM","1");
+        // On Windows the shell of the stand-in below changes how HOME is written.
+        vi.stubEnv("GIT_CONFIG_GLOBAL",at(".gitconfig"));
         writeFileSync(at(".gitconfig"),"[user]\n name = T\n email = t@example.invalid\n[init]\n defaultBranch = main\n[commit]\n gpgSign = false\n");
         // The real Git behind a log. A file named after a command makes that command slow.
         mkdirSync(at("bin"));
