@@ -33,6 +33,17 @@ export function createDirectRecordingApplication(ports) {
         facts.recordingStateCleared = true;
         return failure(`${label} recording for ${id} ended without a video: ${path} is missing or empty. A new recording can be started.`);
     }
+    /** With force, a video that cannot be fetched no longer keeps the device from recording.
+     * @param {Record} device @param {Record} pending @param {string} remote @param {{recordingStateCleared?:true}} facts
+     * @returns {import('../domain/direct-recording.mjs').RecordingResult} */
+    function leftBehind(device, pending, remote, facts) {
+        const id = String(device.id), cleared = generation.transitionRecordingGeneration(id, pending, null, ports.timestamp());
+        if (!cleared.committed) return failure(`${label} recording state changed while stopping for ${id}; successor state and remote artifact were preserved.`);
+        facts.recordingStateCleared = true;
+        return { kind: 'success', value: { deviceId: id, stopped: true, provider, recording: { ...pending, active: false, localPath: null, stoppedAt: ports.timestamp() },
+            ...(ports.kind === 'android-device' ? {} : { device: cleared.device }), warning: 'recording-file-left-on-device',
+            detail: `The video could not be fetched and stays on the device as ${remote}. A new recording can be started.` } };
+    }
     /** @param {unknown} id @param {Record} recording @returns {undefined} */
     function exited(id, recording) {
         // Called when the recorder exits, where nobody could catch it. The next status sees that the process is gone.
@@ -131,6 +142,11 @@ export function createDirectRecordingApplication(ports) {
             await budget.pause();
         }
     }
+    /** The helper answers and knows nothing of the recording: neither it nor its pictures exist any more.
+     * @param {Record} device @param {Record} recording @param {{recordingStateCleared?:true}} [facts] */
+    function helperLost(device, recording, facts = {}) {
+        return lost(String(device.id), recording, `${recording.sessionId}.zip`, facts);
+    }
     /** @param {import('../ports/direct-recording.mjs').SandboxRecordingPorts} effects @param {Record} device @param {number} timeout */
     async function reconcileHelper(effects, device, timeout) {
         const current = recordingOf(device);
@@ -138,7 +154,12 @@ export function createDirectRecordingApplication(ports) {
         const result = await effects.helper(device, 'record_status', { sessionId: current.sessionId }, timeout);
         if (result.error !== undefined) return { device, statusCheck: result.error };
         if (!result.response.ok) return { device, statusCheck: result.response.error || 'Windows helper recording status failed' };
-        if (!result.response.recording?.active) {
+        if (!result.response.recording) {
+            /** @type {{recordingStateCleared?:true}} */
+            const facts = {}, gone = helperLost(device, current, facts);
+            return { device: effects.findDevice(String(device.id)) || device, statusCheck: gone.kind === 'failure' ? gone.message : null };
+        }
+        if (!result.response.recording.active) {
             if (current.localPath) {
                 const archive = effects.archivePath(result.helper, result.response.recording?.archivePath || result.response.recording?.hostArchivePath, `${current.sessionId}.zip`);
                 if (!archive) return { device, statusCheck: 'Windows helper recording output is missing or unsafe' };
@@ -344,10 +365,15 @@ export function createDirectRecordingApplication(ports) {
         if (ports.kind === 'macos-vm' && target?.kind === 'ssh') {
             // The recorder of the guest writes the end of the video after it was told to stop.
             const budget = ports.budget(10000, 250);
+            let told = previous.active === true;
             for (;;) {
                 const guest = ports.observeGuest(target, String(previous.remotePath), Math.max(1, budget.requestTimeout(args.helperTimeoutMs)));
                 if (guest.status === 'absent') break;
-                if (guest.status === 'unavailable' || !(budget.remaining() >= 1)) return failure(`${label} recording could not be confirmed finished in the guest for ${args.deviceId}; recording state and the video in the guest were preserved for retry.`);
+                if (guest.status === 'unavailable' || !(budget.remaining() >= 1)) return args.force === true ? leftBehind(device, previous, String(previous.remotePath), {})
+                    : failure(`${label} recording could not be confirmed finished in the guest for ${args.deviceId}; recording state and the video in the guest were preserved for retry. ${RETRY}`);
+                // After a lost connection the recorder of the guest goes on, although the one on this side has ended.
+                // One that is only writing the end of its video is left alone at first.
+                if (!told && budget.remaining() < 7000) { told = true; ports.fallbackStop(target, String(previous.remotePath), args.helperTimeoutMs); }
                 await budget.pause();
             }
         }
@@ -367,16 +393,8 @@ export function createDirectRecordingApplication(ports) {
         const stage = created.stage;
         /** @type {{outputPublished?:true,recordingStateCleared?:true}} */
         const facts = {};
-        /** With force, a video that cannot be fetched no longer keeps the device from recording.
-         * @param {string} remote @returns {import('../domain/direct-recording.mjs').RecordingResult} */
-        const left = remote => {
-            const cleared = generation.transitionRecordingGeneration(args.deviceId, pending, null, ports.timestamp());
-            if (!cleared.committed) return failure(`${label} recording state changed while stopping for ${args.deviceId}; successor state and remote artifact were preserved.`);
-            facts.recordingStateCleared = true;
-            return { kind: 'success', value: { deviceId: args.deviceId, stopped: true, provider, recording: { ...pending, active: false, localPath: null, stoppedAt: ports.timestamp() },
-                ...(ports.kind === 'android-device' ? {} : { device: cleared.device }), warning: 'recording-file-left-on-device',
-                detail: `The video could not be fetched and stays on the device as ${remote}. A new recording can be started.` } };
-        };
+        /** @param {string} remote */
+        const left = remote => leftBehind(device, pending, remote, facts);
         /** @returns {import('../domain/direct-recording.mjs').RecordingResult} */
         const complete = () => {
             refused = guard ? guard(pending) : null;
@@ -454,15 +472,21 @@ export function createDirectRecordingApplication(ports) {
         if (!previous?.active) return failure(`No ${label} recording active for ${args.deviceId}`);
         const policy = effects.validatePath(args.localPath || recordingString(previous, 'localPath') || effects.localPath(device));
         if (!policy.ok) return failure(policy.message);
+        /** @param {string} reason @returns {Outcome} */
+        const unfetched = reason => args.force === true ? leftBehind(device, previous, `${previous.sessionId}.zip`, {})
+            : failure(`${reason}. ${label} recording state preserved for retry for ${args.deviceId}. ${RETRY}`);
         const result = await effects.helper(device, 'record_stop', { sessionId: previous.sessionId }, args.helperTimeoutMs || SANDBOX_ARCHIVE_TIMEOUT_MS);
-        if (result.error !== undefined) return failure(`${result.error}. ${label} recording state preserved for retry for ${args.deviceId}.`);
-        const error = !result.response.ok ? result.response.error || 'Windows helper recording stop failed' : null;
-        if (error) return failure(`${error}. ${label} recording state preserved for retry for ${args.deviceId}.`);
+        if (result.error !== undefined) return unfetched(result.error);
+        if (!result.response.ok) {
+            const known = await effects.helper(device, 'record_status', { sessionId: previous.sessionId }, args.helperTimeoutMs || SANDBOX_ARCHIVE_TIMEOUT_MS);
+            if (known.error === undefined && known.response.ok && !known.response.recording) return helperLost(device, previous);
+            return unfetched(result.response.error || 'Windows helper recording stop failed');
+        }
         const archive = effects.archivePath(result.helper, result.response.recording?.archivePath || result.response.recording?.hostArchivePath, `${previous.sessionId}.zip`);
-        if (!archive) return failure(`Windows helper recording output is missing or unsafe. ${label} recording state preserved for retry for ${args.deviceId}.`);
+        if (!archive) return unfetched('Windows helper recording output is missing or unsafe');
         effects.prepareOutput(device, policy.path);
         const copied = effects.copyArchive(archive, policy.path);
-        if (!copied.ok) return failure(`Windows helper recording output copy failed: ${copied.error}. ${label} recording state preserved for retry for ${args.deviceId}.`);
+        if (!copied.ok) return unfetched(`Windows helper recording output copy failed: ${copied.error}`);
         const cleared = generation.transitionRecordingGeneration(args.deviceId, previous, null, effects.timestamp());
         if (!cleared.committed && cleared.device && recordingOf(cleared.device)) return failure(`${label} recording state changed while stopping for ${args.deviceId}; successor state was preserved.`);
         return { kind: 'success', value: { deviceId: args.deviceId, stopped: true, provider, recording: { ...previous, active: false, localPath: policy.path, stoppedAt: effects.timestamp() }, device: cleared.device, helper: result.response.recording || null } };

@@ -7996,6 +7996,8 @@ if (process.argv[1] === ${JSON.stringify(join(context.binDir, "xcrun"))}
             cliPath: join(fakeRoot, "dist", "index.js"),
             host: "127.0.0.1",
             port: 0,
+            // On a Mac the broker would first install the Appium that these handlers do not use.
+            platform: "linux",
             commandTimeoutMs: 1,
         });
         const baseUrl = await listen(server);
@@ -8011,7 +8013,7 @@ if (process.argv[1] === ${JSON.stringify(join(context.binDir, "xcrun"))}
                         params: { tool, backend, deviceId, ...extra },
                     }),
                 });
-                expect(response.status).toBe(200);
+                expect(response.status, await response.clone().text()).toBe(200);
                 const body = await response.json() as { result: { mcpResult: { content: Array<{ text: string }> } } };
                 expect(JSON.parse(body.result.mcpResult.content[0].text)).toEqual({
                     handler,
@@ -8645,8 +8647,9 @@ if (process.argv[1] === ${JSON.stringify(join(context.binDir, "xcrun"))}
                 "",
             ].join("\n"));
             if (process.platform === "win32") {
-                // Exercise the production .cmd provider launcher with the real Node executable.
-                writeFileSync(fakeAdb, `@echo off\r\n"${process.execPath}" "${adbProgram}" %*\r\nexit /b %errorlevel%\r\n`);
+                // Exercise the production .cmd provider launcher with the real Node executable. Windows reads the file in the
+                // letters of the computer's language, so it doesn't name the folder.
+                writeFileSync(fakeAdb, `@echo off\r\n"${process.execPath}" "%~dp0adb.cjs" %*\r\nexit /b %errorlevel%\r\n`);
             } else chmodSync(fakeAdb, 0o755);
             recorder = spawn(process.execPath, ["-e", `const fs=require('node:fs');fs.writeFileSync(${JSON.stringify(ready)},'ready');setInterval(()=>{if(fs.existsSync(${JSON.stringify(stopFile)}))process.exit(0);},25);`], { detached: process.platform !== "win32", windowsHide: true, stdio: "ignore" });
             const ownedRecorder = recorder;
@@ -10726,6 +10729,11 @@ esac
         writeBrokerDevices(ownerId, "windows", [
             { id: "win-registered", backend: "windows-sandbox", status: "stopped", configPath, sandboxId },
         ]);
+        // What the helper of the last run left behind would speak for the new one.
+        const downloads = join(windowsRoot, "win-registered", "downloads"), left = ["ccc-guest-helper.ready.txt", "ccc-guest-helper.heartbeat.txt", "ccc-guest-helper-bootstrap.ready.txt"];
+        mkdirSync(downloads, { recursive: true });
+        for (const name of [...left, "report.txt"]) writeFileSync(join(downloads, name), "last run");
+        let foundAtLaunch: string[] | null = null;
         let listCalls = 0;
         const commandRunner = vi.fn((command) => {
             if (command.provider === "wsb" && command.args?.[0] === "list") {
@@ -10736,6 +10744,7 @@ esac
             if (command.provider === "powershell" && command.mode === "exec") {
                 return { mode: command.mode, provider: command.provider, status: 0, stdout: "[101,202]", stderr: "" };
             }
+            if (command.provider === "wsb" && command.args?.[0] === "start") foundAtLaunch = readdirSync(downloads);
             if (command.provider === "powershell") {
                 mkdirSync(join(windowsRoot, "win-registered", "downloads"), { recursive: true });
                 writeFileSync(join(windowsRoot, "win-registered", "downloads", "ccc-minimize-watchdog.result.txt"), "minimized");
@@ -10765,6 +10774,7 @@ esac
             });
             expect(started.status).toBe(200);
             const startedBody = await started.json();
+            expect(foundAtLaunch).toEqual(["report.txt"]);
             expect(startedBody.result.execution.command).toEqual({ mode: "exec", provider: "wsb", status: 0, stdout: "", stderr: "" });
             expect(startedBody.result.minimizeWatchdog).toEqual({ mode: "detached", provider: "powershell", status: 0, pid: 99999995, stdout: "", stderr: "" });
             expect(startedBody.result.minimizeConfirmation).toEqual({ mode: "exec", provider: "windows-sandbox-window", status: 0, stdout: "minimized", stderr: "" });
@@ -12780,10 +12790,12 @@ describe('emitted default-runner Android HTTP responsiveness', () => {
                 expect(initialCalls).toEqual([expect.objectContaining({status: 0, elapsedMs: expect.any(Number), timeoutMs: expect.any(Number)})]);
                 expect(initialCalls[0].elapsedMs).toBeGreaterThanOrEqual(0);
                 expect(initialCalls[0].timeoutMs).toBeGreaterThan(0);
-                expect(initialCalls[0].timeoutMs).toBeLessThanOrEqual(2000);
                 expect(initialCalls[0].admissionCommandMs).toBeGreaterThan(0);
+                expect(initialCalls[0].admissionCommandMs).toBeLessThanOrEqual(2000);
                 expect(initialCalls[0].admissionCompletionMs).toBeGreaterThan(initialCalls[0].admissionCommandMs);
-                expect(initialCalls[0].admissionCompletionMs).toBeLessThanOrEqual(2000);
+                // The command's own two seconds, and what ending it may take.
+                expect(initialCalls[0].admissionCompletionMs).toBeLessThanOrEqual(2000 + 15000 + 1000);
+                expect(initialCalls[0].timeoutMs).toBeLessThanOrEqual(initialCalls[0].admissionCompletionMs);
                 expect(initialCalls[0].queryStartedAt).toBeLessThan(initialCalls[0].commandDeadlineAt);
                 expect(initialCalls[0].callbackDeliveredAt).toBeGreaterThan(initialCalls[0].commandDeadlineAt);
                 expect(initialCalls[0].callbackDeliveredAt).toBeLessThan(initialCalls[0].completionDeadlineAt);
@@ -12793,7 +12805,6 @@ describe('emitted default-runner Android HTTP responsiveness', () => {
                     commandHash: expect.stringMatching(/^[a-f0-9]{64}$/), timeoutMs: expect.any(Number),
                 })]);
                 expect(ownedCleanupCalls[0].timeoutMs).toBeGreaterThan(0);
-                expect(ownedCleanupCalls[0].timeoutMs).toBeLessThanOrEqual(2000);
                 expect(ownedCleanupCalls[0].timeoutMs).toBeLessThanOrEqual(Math.ceil(initialCalls[0].completionDeadlineAt - initialCalls[0].callbackDeliveredAt));
                 expect(execution.cleanup).toMatchObject({pid: nativePid});
                 expect(execution.error).toContain('timed out');

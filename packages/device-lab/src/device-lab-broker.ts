@@ -1,5 +1,6 @@
 import { deviceNameSlug, newDeviceIdFault } from "@ccc/device-lab/providers/domain/device-name.mjs";
 import { waitForExpectedRuntimeExitSync, waitForExpectedRuntimeExitAsync } from "./device-lab/adapters/process/runtime-exit.js";
+import { WINDOWS_HELPER_RUN_MARKERS } from "../providers/domain/windows-helper-markers.mjs";
 import { recordedFileAnswer, recordedFileQuestion, type RecordedFile } from "../providers/domain/recorded-file.mjs";
 import { isUnfinishedMp4 } from "./device-lab/adapters/unfinished-mp4.js";
 import { batchInvocation, quoteBatchArgument } from "./windows-batch.js";
@@ -13,7 +14,7 @@ import {planBrokerMacosCreateCommand as semanticMacosCreate, planBrokerMacosExis
 import type {BrokerAndroidPreparationPorts} from "./device-lab/ports/lifecycle/android-emulator-lifecycle.js";
 import {NativeProviderLifecycleEffect, renderBrokerAndroidLifecycle, renderBrokerIosMacosLifecycle, renderBrokerSandboxLifecycle, renderBrokerProviderRollback} from "./device-lab/broker/broker-outcomes-codec.js";
 import {renderBrokerOwnerResolution, renderBrokerDeviceStatus, renderBrokerRecording, renderBrokerAppium, NativeBrokerExecutionReceipt, NativeRecordingSignalReceipt, NativeAppiumResponseReceipt, NativeAppiumTerminationReceipt, NativeAppiumVerificationReceipt, NativeAppiumRuntimeReceipt, NativeAppiumInstrumentationReceipt, type NativeStatusConnection} from "./device-lab/broker/broker-outcomes-codec.js";
-import { recordingRuntimeMatches, recordingTargetMatches, recordingSerial, type BrokerRecordingRefusal, type BrokerRecordingRequest, type BrokerRecordingTarget } from "./device-lab/domain/broker-recording.js";
+import { recorderRunsOnHost, recordingRuntimeMatches, recordingTargetMatches, recordingSerial, type BrokerRecordingRefusal, type BrokerRecordingRequest, type BrokerRecordingTarget } from "./device-lab/domain/broker-recording.js";
 import type {BrokerRecordingArtifactContext, BrokerRecordingProcess} from "./device-lab/ports/broker-recording.js";
 import type {BrokerAppiumRefusal} from "./device-lab/domain/broker-appium.js";
 import type {BrokerAppiumInstrumentationStep} from "./device-lab/ports/broker-appium.js";
@@ -6370,8 +6371,7 @@ async function cleanupRecordingTerminationAsync(recording: Record<string, unknow
     const authorized = () => cleanupExitBudget(normalized, 1) > 0 && stillCurrent();
     if (cleanupExitBudget(normalized, 1) <= 0) return { ok: false, ended: false, receipt: { attempted: false, ok: false, reason: "cleanup-operation-deadline-exceeded" } };
     if (!stillCurrent()) return { ok: false, ended: false, receipt: { attempted: false, ok: false, reason: "owner-device-state-conflict" } };
-    const owned = recording.authority === "host-broker" && recording.processOwner === "host-broker"
-        && recording.startedBy === "broker.device.recording.start";
+    const owned = recorderRunsOnHost(recording);
     const receipt = !owned ? { attempted: false, ok: false, reason: "recording-process-not-broker-owned" }
         : !normalized.usesDefaultCommandRunner ? { attempted: false, ok: true, simulated: true, reason: "injected-command-runner" }
             : await signalDeviceRuntimeProcessAsync(recording, "SIGINT", {
@@ -6523,10 +6523,7 @@ async function terminateBrokerOwnedAppiumAndWait(appium: unknown, normalized: No
 }
 
 function signalBrokerOwnedRecording(recording: Record<string, unknown>, normalized: NormalizedBrokerOptions, signal: NodeJS.Signals, authorize: () => boolean = () => true) {
-    const owned = recording.authority === "host-broker"
-        && recording.processOwner === "host-broker"
-        && recording.startedBy === "broker.device.recording.start";
-    if (!owned) return { attempted: false, ok: false, reason: "recording-process-not-broker-owned" };
+    if (!recorderRunsOnHost(recording)) return { attempted: false, ok: false, reason: "recording-process-not-broker-owned" };
     if (!normalized.usesDefaultCommandRunner) {
         return { attempted: false, ok: true, simulated: true, reason: "injected-command-runner" };
     }
@@ -9925,7 +9922,11 @@ function brokerWindowsLifecyclePorts(normalized: NormalizedBrokerOptions): Broke
         releaseSingleton: (ownerId, device, id) => { releaseBrokerWindowsSandboxLock(ownerId, device, id, () => assertCleanupDeadline(normalized)); return undefined; },
         updateSingletonRuntimeId: (ownerId, device, claimed, runtime) => { updateBrokerWindowsSandboxLockRuntimeId(ownerId, device, claimed, runtime); return undefined; },
         helperPaths: (ownerId, deviceId) => brokerWindowsHelperPaths(ownerId, deviceId),
-        removeMarker: path => { rmSync(path, { force: true }); return undefined; },
+        resetHelperMarkers: (ownerId, deviceId) => {
+            const { downloads } = brokerWindowsHelperPaths(ownerId, deviceId);
+            for (const name of WINDOWS_HELPER_RUN_MARKERS) rmSync(join(downloads, name), { force: true });
+            return undefined;
+        },
         snapshotWindows: async options => {
             const receipt = await runBudgetedProviderCommand(normalized, { mode: "exec", provider: "powershell", executable: "powershell.exe", args: windowsSandboxWindowHandleSnapshotArgs() }, options);
             const observed = nativeLifecycleObservation(receipt);
