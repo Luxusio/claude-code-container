@@ -25,8 +25,8 @@ export class Operation {
         if (status.running) return this.show("Git 실행 중",
             (o ? operations[o.kind] + " 작업이" : "이 폴더의 Git 작업이") + " 아직 끝나지 않았습니다. 끝나면 자동으로 다시 표시합니다.");
         const {kept} = status;
-        if (kept) return this.show("적용하지 않은 결과",
-            "CCC가 갑자기 꺼진 뒤에도 Git은 하던 작업을 계속했습니다. 그 사이 저장소가 바뀌어서 그 결과를 적용하지 않고 지금 상태를 그대로 두었습니다. "
+        if (kept && !o && !status.conflicts) return this.show("적용하지 않은 결과",
+            "CCC가 꺼진 동안 저장소가 바뀌어서 Git이 하던 작업의 결과를 적용하지 않았습니다. "
                 + (kept.commit ? "그때 만든 커밋: " + kept.commit.slice(0,8) : "그때 만든 커밋이 필요하면 터미널에서 git reflog로 찾으세요."),
             [...(kept.commit ? [button("브랜치로 남기기…",() => this.git.branchActions.create(kept.commit!))] : []),button("알림 지우기",() => void this.forget(kept.id))]);
         const conflicts = status.conflicts ? `충돌 ${status.conflicts}개` : "충돌 없음";
