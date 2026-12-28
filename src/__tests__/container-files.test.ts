@@ -19,7 +19,7 @@ import { createFileFeature } from "../files/presentation/feature.js";
 import { nativeProjects } from "../project/composition/native.js";
 import { createTalkFeature } from "../talk/presentation/feature.js";
 import { nativeFolders } from "../project/adapters/folders.js";
-import { seenFrom } from "../talk/adapters/find.js";
+import { seenFrom } from "../talk/adapters/seen-from.js";
 import { talkFiles } from "../talk/adapters/files.js";
 import { keptTalks } from "../talk/adapters/kept.js";
 import { readShown } from "../talk/adapters/shown.js";

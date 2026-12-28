@@ -21,7 +21,7 @@ import * as workspaceCliRemoval from "./workspace/application/cli-removal.js";
 import * as workspaceRemovalPresentation from "./workspace/presentation/workspace-removal-presentation.js";
 import { createNativeWorkspaceCliContainerRuntime } from "./workspace/adapters/workspace-cli-container-runtime.js";
 import { createWorkspaceContentRepairAdmission } from "./workspace/application/content-repair-admission.js";
-import { existsSync, mkdirSync, realpathSync, writeFileSync } from "fs";
+import { mkdirSync, realpathSync, writeFileSync } from "fs";
 import { basename, dirname, join, relative, resolve } from "path";
 import { fileURLToPath, pathToFileURL } from "url";
 import {
@@ -29,6 +29,7 @@ import {
     detectMiseTools,
     formatMiseConfig,
 } from "./scanner.js";
+import { isThere, writeMiseConfig } from "./tooling/adapters/mise-config.js";
 import { getProjectId, CONTAINER_ENV_KEY, CONTAINER_ENV_VALUE, prompt, DATA_DIR, CLI_VERSION, LAB_RUNNER_PROFILE_NAME } from "./utils.js";
 
 import { hasAnyActiveSessionsExcept, retireClipboardServerFromPortFile } from "./clipboard-server.js";
@@ -198,7 +199,7 @@ const DEFAULT_MISE_CONFIG_CONTENT = `[tools]
 function runProjectToolDetection(miseConfigPath: string, scannedFiles: Map<string, string>): undefined {
     const tools = detectMiseTools(scannedFiles);
     console.log(`Found ${scannedFiles.size} version file(s), ${tools.size} tool(s).`);
-    if (tools.size > 0) writeFileSync(miseConfigPath, formatMiseConfig(tools));
+    if (tools.size > 0) writeMiseConfig(miseConfigPath, formatMiseConfig(tools));
     return undefined;
 }
 
@@ -246,7 +247,7 @@ export async function maybeAttachCodexClipboardImageForCommand(
 const miseConfigSetup = createMiseConfigSetup({
     configPath: (projectPath, kind) => join(projectPath, kind === "primary" ? "mise.toml" : ".mise.toml"),
     skipMarkerPath: projectPath => join(DATA_DIR, "mise-prompt-skipped", getProjectId(projectPath)),
-    exists: existsSync,
+    exists: isThere,
     scanVersionFiles,
     chooseCreation: async () => {
         const answer = await prompt(
@@ -257,10 +258,7 @@ const miseConfigSetup = createMiseConfigSetup({
         return answer === "n" || answer === "no" ? "remember-skip" : "skip-once";
     },
     runToolDetection: (_projectPath, configPath, files) => runProjectToolDetection(configPath, files),
-    writeDefaultConfig: path => {
-        writeFileSync(path, DEFAULT_MISE_CONFIG_CONTENT);
-        return undefined;
-    },
+    writeDefaultConfig: path => writeMiseConfig(path, DEFAULT_MISE_CONFIG_CONTENT),
     rememberSkip: path => {
         mkdirSync(dirname(path), {recursive: true});
         writeFileSync(path, "");

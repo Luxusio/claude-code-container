@@ -125,9 +125,6 @@
   "src/clipboard-startup-lock.ts": {
     "fs": 1
   },
-  "src/codex-clipboard-image.ts": {
-    "fs": 1
-  },
   "src/codex-state-ownership.ts": {
     "fs": 1
   },
@@ -186,9 +183,6 @@
     "fs": 1
   },
   "src/real-path.ts": {
-    "fs": 1
-  },
-  "src/scanner.ts": {
     "fs": 1
   },
   "src/server/composition/user-server.ts": {
