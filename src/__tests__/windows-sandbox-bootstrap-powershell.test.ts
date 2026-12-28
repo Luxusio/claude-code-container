@@ -7,6 +7,8 @@ import { windowsHelperBootstrapScript, windowsHelperScript } from "@ccc/device-l
 
 const powershell = process.platform === "win32" ? "powershell.exe" : "pwsh";
 const available = spawnSync(powershell, ["-NoProfile", "-NonInteractive", "-Command", "exit 0"], { timeout: 120000, windowsHide: true }).status === 0;
+/** Windows PowerShell reads a file without it in the letters of the computer's language. */
+const mark = "\ufeff";
 const ps = (value: string) => `'${value.replaceAll("'", "''")}'`;
 function fixture() {
     const root = mkdtempSync(join(tmpdir(), "ccc-bootstrap-"));
@@ -23,9 +25,9 @@ function execute(path: string, extra: string[] = []) {
 function bootstrapFixture(mode: string) {
     const f = fixture();
     const bootstrap = join(f.root, "bootstrap.ps1");
-    writeFileSync(bootstrap, windowsHelperBootstrapScript({ guestToolsDir: f.tools, guestHelperScript: f.script, guestDownloadsDir: f.downloads }));
+    writeFileSync(bootstrap, mark + windowsHelperBootstrapScript({ guestToolsDir: f.tools, guestHelperScript: f.script, guestDownloadsDir: f.downloads }));
     const harness = join(f.root, "harness.ps1");
-    writeFileSync(harness, `
+    writeFileSync(harness, mark + `
 $ErrorActionPreference='Stop'
 $global:Mode=${ps(mode)}
 $global:State=${ps(join(f.root, "live"))}

@@ -14,7 +14,8 @@ permissions:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+  # Where others build on, a run is finished, and only the newest commit waits. Otherwise nobody would ever see a whole one.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' && github.ref != 'refs/heads/claude/cause-together' }}
 
 jobs:
   # Everything takes a long time on many machines, and only a few run at once for all branches together. It runs for requests,
@@ -49,13 +50,13 @@ jobs:
               count=$(git rev-list --count "$found..HEAD")
               if [ -z "$least" ] || [ "$count" -lt "$least" ]; then least=$count base=$found; fi
             done
-            # Without one nobody knows what changed.
-            [ -n "$base" ] || full=true
+            # Without one nobody knows what changed, nor if a shared branch already has this commit.
+            if [ -z "$base" ] || [ "$least" = 0 ]; then full=true base=; fi
           fi
           os='["ubuntu-latest","windows-latest"]' parts='[1,2,3,4]' hyper_v=true
           if [ "$EVENT" != push ] || [[ "$REF" != refs/heads/* ]]; then os='["ubuntu-latest","windows-latest","macos-latest"]'; fi
-          # Only for trying the other systems. Linux runs in the branch that this one comes from.
-          case "$REF" in */claude/cause-checks-systems) os='["windows-latest","macos-latest"]';; esac
+          # Only for trying macOS. The others run in the branch that this one comes from.
+          case "$REF" in */claude/cause-checks-systems) os='["macos-latest"]';; esac
           if [ "$full" = false ]; then
             os='["ubuntu-latest"]' parts='[1,2]'
             git diff --name-only "$base" HEAD | grep -qiE 'hyper-v|\.psm?1$|^\.github/' || hyper_v=false
@@ -167,6 +168,17 @@ jobs:
       - name: Test the rules of the structure
         if: needs.scope.outputs.full != 'true' && matrix.part == 1
         run: npx vitest run src/__tests__/architecture
+
+      # One of the two parts may have nothing to do, but a change of the program that reaches no test at all is a mistake here.
+      - name: See that the changes reach a test
+        if: needs.scope.outputs.full != 'true' && matrix.part == 1 && !cancelled()
+        env:
+          BASE: ${{ needs.scope.outputs.base }}
+        run: |
+          if git diff --name-only --diff-filter=d "$BASE" HEAD | grep -qE '^(src|packages)/.*\.(ts|tsx|mjs|js)$'; then
+            npx vitest list --filesOnly --changed "$BASE" | tee "$RUNNER_TEMP/reached.txt"
+            test -s "$RUNNER_TEMP/reached.txt"
+          fi
 
       - name: Test what the changes reach
         if: needs.scope.outputs.full != 'true' && !cancelled()

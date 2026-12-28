@@ -21,7 +21,7 @@ const hook = (name: string, body: string) => { const file = join(box.root,".git/
 /** Another program that acts directly before CCC's own Git command, once. */
 function before(command: string, script: string) {
     const bin = join(box.home,"bin"), real = realProgram("git");
-    mkdirSync(bin); writeFileSync(join(bin,"git"),`#!/bin/sh\ncase " $* " in *" ${command} "*) if mkdir ${box.home}/once 2>/dev/null; then (unset GIT_INDEX_FILE GIT_REFLOG_ACTION; PATH=$(dirname ${real}):$PATH; ${script}) >/dev/null 2>&1; fi;; esac\nexec ${real} "$@"\n`);
+    mkdirSync(bin); writeFileSync(join(bin,"git"),`#!/bin/sh\ncase " $* " in *" ${command} "*) if mkdir "${box.home}/once" 2>/dev/null; then (unset GIT_INDEX_FILE GIT_REFLOG_ACTION; PATH="$(dirname "${real}"):$PATH"; ${script}) >/dev/null 2>&1; fi;; esac\nexec "${real}" "$@"\n`);
     chmodSync(join(bin,"git"),0o755); process.env.PATH = bin + delimiter + path;
 }
 const blockedBy = async (request: Request) => (await f.preview(request)).blocked?.code;
@@ -269,19 +269,19 @@ it("removes a working copy only after naming what would be lost with it", async 
 });
 
 it("runs no command from the configuration of the repository until the user allows it", async () => {
-    save("a","1\n"); save("b","1\n"); const proof = join(box.home,"PWNED").replaceAll("\\","/");
-    box.git("config","filter.x=y.clean","touch " + proof + "; cat"); box.git("config","merge.z.driver","touch " + proof); box.put(".git/info/attributes","a filter=x=y\nb merge=z\n"); box.put("a","2\n");
-    const now = await f.status(); expect(now.changes.map(r => r.path)).toEqual(["a"]); expect(now.untrusted?.commands).toEqual(["filter.x=y.clean = touch " + proof + "; cat","merge.z.driver = touch " + proof]);
+    save("a","1\n"); save("b","1\n"); const proof = join(box.home,"PWNED").replaceAll("\\","/"), touch = `touch "${proof}"`;
+    box.git("config","filter.x=y.clean",touch + "; cat"); box.git("config","merge.z.driver",touch); box.put(".git/info/attributes","a filter=x=y\nb merge=z\n"); box.put("a","2\n");
+    const now = await f.status(); expect(now.changes.map(r => r.path)).toEqual(["a"]); expect(now.untrusted?.commands).toEqual(["filter.x=y.clean = " + touch + "; cat","merge.z.driver = " + touch]);
     await f.api("gitDiff",{id:now.changes[0].id}); await f.api("gitRepositories"); expect(await blockedBy({kind:"commit",message:"x"})).toBe("untrusted"); expect(await code(f.stage(now.changes))).toBe("untrusted");
     expect(existsSync(proof)).toBe(false);
     expect(await code(f.api("gitTrust",{id:"0".repeat(24)}))).toBe("changed"); await f.api("gitTrust",{id:now.untrusted!.id});
     const allowed = await f.status(); expect(allowed.untrusted).toBeUndefined(); expect(existsSync(proof)).toBe(true); await f.stage(allowed.changes);
     // Another command needs another answer.
-    rmSync(proof); box.git("config","filter.x=y.clean","touch " + proof + "; cat #"); box.put("a","3\n"); expect((await f.status()).untrusted).toBeDefined(); expect(existsSync(proof)).toBe(false);
+    rmSync(proof); box.git("config","filter.x=y.clean",touch + "; cat #"); box.put("a","3\n"); expect((await f.status()).untrusted).toBeDefined(); expect(existsSync(proof)).toBe(false);
     // What the user has set up for all repositories is not asked about.
     box.git("config","--unset","filter.x=y.clean"); box.git("config","--unset","merge.z.driver"); box.git("config","--global","filter.x=y.clean","cat"); box.git("config","filter.x=y.clean","cat"); expect((await f.status()).untrusted).toBeUndefined();
     // One working copy can have a configuration of its own, and Git asks for its status before it removes it.
-    const copy = join(box.home,"copy"); box.git("worktree","add","-q","--detach",copy); box.git("config","extensions.worktreeConfig","true"); at(copy)("config","--worktree","filter.w.clean","touch " + proof);
+    const copy = join(box.home,"copy"); box.git("worktree","add","-q","--detach",copy); box.git("config","extensions.worktreeConfig","true"); at(copy)("config","--worktree","filter.w.clean",touch);
     expect(await blockedBy({kind:"worktree-remove",worktree:(await list())[1].id})).toBe("untrusted");
 });
 
@@ -331,10 +331,10 @@ function deaf(command: string, question: string, answer = 3) {
     mkdirSync(bin);
     writeFileSync(join(bin,"git"),`#!/bin/sh
 case " $* " in
-    *" ${command} "*) ${real} "$@"; code=$?; mkdir ${box.home}/ran; exit $code;;
-    *" ${question} "*) if [ -d ${box.home}/ran ] && mkdir ${box.home}/once 2>/dev/null; then exit ${answer}; fi;;
+    *" ${command} "*) "${real}" "$@"; code=$?; mkdir "${box.home}/ran"; exit $code;;
+    *" ${question} "*) if [ -d "${box.home}/ran" ] && mkdir "${box.home}/once" 2>/dev/null; then exit ${answer}; fi;;
 esac
-exec ${real} "$@"
+exec "${real}" "$@"
 `);
     chmodSync(join(bin,"git"),0o755);
     process.env.PATH = bin + delimiter + path;

@@ -416,7 +416,7 @@ function hookWithTools(body: string) {
     inTools("branch","stable");
     // The guard ends a hook that starts itself again.
     const guard = `echo "GIT_DIR=$GIT_DIR GIT_WORK_TREE=$GIT_WORK_TREE" >> "${count}"\n[ $(wc -l < "${count}") -gt 5 ] && exit 0\n`;
-    box.put(".git/hooks/post-checkout","#!/bin/sh\n" + guard + body.replace("TOOLS",tools) + "\n");
+    box.put(".git/hooks/post-checkout","#!/bin/sh\n" + guard + body.replace("TOOLS",'"' + tools.replaceAll("\\","/") + '"') + "\n");
     chmodSync(join(box.root,".git/hooks/post-checkout"),0o755);
     return {inTools,runs:() => readFileSync(count,"utf8")};
 }

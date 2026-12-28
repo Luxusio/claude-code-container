@@ -4,7 +4,6 @@ import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import type { Worker } from "node:worker_threads";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { captureNativeRuntimeInvocation } from "../container-runtime.js";
 import { containerLookup, type Question } from "../server/adapters/containers.js";
 import { closedSessions, laterArchives, restoredSessions } from "../server/adapters/closed.js";
 import { delegatedJobs } from "../server/adapters/jobs.js";
@@ -21,6 +20,7 @@ import { TerminalError } from "../terminal/domain/session.js";
 import { locksDir } from "../home-layout.js";
 import { getProjectId } from "../utils.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
+import { dockerInvocation } from "./helpers/docker-invocation.js";
 
 // What a server believes, and what it does after an answer that it did not get. Stand-ins that answer when the test says so.
 let home: string;
@@ -127,7 +127,7 @@ describe("the last start of Windows",() => {
 });
 
 describe("the thread that asks Docker",() => {
-    const prepared = {invocation:JSON.parse(JSON.stringify(captureNativeRuntimeInvocation("docker"))) as unknown,containerId:"a".repeat(64),cwd:"/project/x"};
+    const prepared = {invocation:JSON.parse(JSON.stringify(dockerInvocation())) as unknown,containerId:"a".repeat(64),cwd:"/project/x"};
     /** Each thread says what its answers are. */
     function threads(...answers: object[]) {
         const terminated: number[] = [];

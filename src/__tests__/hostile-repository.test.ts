@@ -69,6 +69,10 @@ function trap(name: string, then = "cat") {
     // Git hands it to a shell, which would drop every backslash. Then nothing could run, and these tests would prove nothing.
     return file.replaceAll("\\","/");
 }
+/** The same for a setting that Git hands to a shell. The folder of a user can have a space in its name. */
+const shell = (name: string, then?: string) => '"' + trap(name,then) + '"';
+/** And for one in the place of an address. */
+const ext = (name: string, then?: string) => trap(name,then).replaceAll(" ","% ");
 /** What was started since the last call. */
 function ran() {
     const file = join(box.home,"ran"), names = existsSync(file) ? readFileSync(file,"utf8").split("\n").filter(Boolean) : [];
@@ -92,24 +96,24 @@ function hooks(folder: string, prefix: string) {
 }
 type Settings = [key: string, value: string][];
 /** CCC never uses these, so it does not ask about them. */
-const silent = (): Settings => [["core.fsmonitor",trap("fsmonitor","exit 1")],["core.pager",trap("pager")],["pager.log",trap("pager")],["pager.status",trap("pager")],
-    ["pager.diff",trap("pager")],["pager.branch",trap("pager")],["core.editor",trap("editor","exit 0")],["sequence.editor",trap("editor","exit 0")],
-    ["alias.status","!" + trap("alias")],["alias.lost","!" + trap("alias")],["interactive.diffFilter",trap("diff-filter")],["difftool.x.cmd",trap("tool")],
-    ["mergetool.x.cmd",trap("tool")],["diff.tool","x"],["merge.tool","x"],["protocol.ext.allow","always"],["remote.ext.url","ext::" + trap("ext","exit 1")],
+const silent = (): Settings => [["core.fsmonitor",shell("fsmonitor","exit 1")],["core.pager",shell("pager")],["pager.log",shell("pager")],["pager.status",shell("pager")],
+    ["pager.diff",shell("pager")],["pager.branch",shell("pager")],["core.editor",shell("editor","exit 0")],["sequence.editor",shell("editor","exit 0")],
+    ["alias.status","!" + shell("alias")],["alias.lost","!" + shell("alias")],["interactive.diffFilter",shell("diff-filter")],["difftool.x.cmd",shell("tool")],
+    ["mergetool.x.cmd",shell("tool")],["diff.tool","x"],["merge.tool","x"],["protocol.ext.allow","always"],["remote.ext.url","ext::" + ext("ext","exit 1")],
     ["remote.-u.url",box.home + "/server.git"],["remote.short.url","short:x"],["http.postBuffer","1048576"],["log.showSignature","true"],
     ["status.submoduleSummary","true"],["diff.submodule","log"],["submodule.recurse","true"],["fetch.recurseSubmodules","true"],["push.recurseSubmodules","check"]];
 /** CCC asks before it uses these. */
-const named = (): Settings => [["filter.evil.clean",trap("clean")],["filter.evil.smudge",trap("smudge")],["filter.evil.required","true"],["filter.long.process",trap("process")],
-    ["diff.evil.textconv",trap("textconv")],["diff.evil.command",trap("diff-command")],["diff.external",trap("external")],["merge.evil.driver",trap("driver","exit 1")],
-    ["core.hooksPath",hooks(join(box.home,"hooks"),"path-")],["hook.evil.command",trap("config-hook","exit 0")],["hook.evil.event","pre-commit"],
-    ["core.sshCommand",trap("ssh","exit 1")],["core.askPass",trap("askpass")],["core.gitProxy",trap("proxy","exit 1")],["core.alternateRefsCommand",trap("alternate","exit 0")],
-    ["credential.helper","!" + trap("helper")],["credential.https://example.invalid.helper","!" + trap("helper")],["gpg.program",trap("gpg","exit 1")],
-    ["gpg.ssh.program",trap("gpg","exit 1")],["gpg.ssh.defaultKeyCommand",trap("gpg-key")],["remote.origin.uploadpack",trap("uploadpack","exit 1")],
-    ["remote.origin.receivepack",trap("receivepack","exit 1")],["remote.vcs.vcs","evil"],["submodule.sub module.update","!" + trap("update")],
-    ["trailer.x.command",trap("trailer")],["trailer.x.cmd",trap("trailer")],["gc.recentObjectsHook",trap("recent","exit 0")],["lfs.extension.x.clean",trap("lfs")]];
+const named = (): Settings => [["filter.evil.clean",shell("clean")],["filter.evil.smudge",shell("smudge")],["filter.evil.required","true"],["filter.long.process",shell("process")],
+    ["diff.evil.textconv",shell("textconv")],["diff.evil.command",shell("diff-command")],["diff.external",shell("external")],["merge.evil.driver",shell("driver","exit 1")],
+    ["core.hooksPath",hooks(join(box.home,"hooks"),"path-")],["hook.evil.command",shell("config-hook","exit 0")],["hook.evil.event","pre-commit"],
+    ["core.sshCommand",shell("ssh","exit 1")],["core.askPass",trap("askpass")],["core.gitProxy",trap("proxy","exit 1")],["core.alternateRefsCommand",shell("alternate","exit 0")],
+    ["credential.helper","!" + shell("helper")],["credential.https://example.invalid.helper","!" + shell("helper")],["gpg.program",trap("gpg","exit 1")],
+    ["gpg.ssh.program",trap("gpg","exit 1")],["gpg.ssh.defaultKeyCommand",shell("gpg-key")],["remote.origin.uploadpack",shell("uploadpack","exit 1")],
+    ["remote.origin.receivepack",shell("receivepack","exit 1")],["remote.vcs.vcs","evil"],["submodule.sub module.update","!" + shell("update")],
+    ["trailer.x.command",shell("trailer")],["trailer.x.cmd",shell("trailer")],["gc.recentObjectsHook",shell("recent","exit 0")],["lfs.extension.x.clean",shell("lfs")]];
 /** CCC also asks before Git connects elsewhere or in another way because of these. `servers` are addresses that are really used. */
 const connecting = (...servers: string[]): Settings => [...servers.map((server): Settings[number] => ["url." + address + "/.insteadOf",server]),
-    ["url." + address + "/push/.pushInsteadOf",box.home],["url.ext::" + trap("ext","exit 1") + " .insteadOf","short:"],
+    ["url." + address + "/push/.pushInsteadOf",box.home],["url.ext::" + ext("ext","exit 1") + " .insteadOf","short:"],
     ["http.proxy",address],["http.http://127.0.0.1.proxy",address],["http.https://example.invalid.sslVerify","false"],["http.extraHeader","X-Login: secret"],
     ["http.cookieFile",join(box.home,"cookies")],["credential.useHttpPath","true"],["credential.https://example.invalid.username","somebody"],
     ["remote.origin.proxy",address],["remote.origin.proxyAuthMethod","basic"],["remote.origin.lfsurl",address],["lfs.url",address],["lfs.pushurl",address],
@@ -305,8 +309,8 @@ it("starts none of its programs for any request of the page before the user has 
     plant(programs);
     const onlyPrograms = readFileSync(own);
     plant(connections);
-    writeFileSync(join(box.home,"more"),`[filter "plain"]\n\tclean = ${trap("include").replaceAll("\\","/")}\n`);
-    writeFileSync(join(box.home,"some"),`[filter "if"]\n\tclean = ${trap("include-if").replaceAll("\\","/")}\n`);
+    writeFileSync(join(box.home,"more"),`[filter "plain"]\n\tclean = ${JSON.stringify(shell("include"))}\n`);
+    writeFileSync(join(box.home,"some"),`[filter "if"]\n\tclean = ${JSON.stringify(shell("include-if"))}\n`);
     set(own,[["include.path",join(box.home,"more")],["includeIf.gitdir:**.path",join(box.home,"some")]]);
     change();
     ran();
@@ -492,7 +496,7 @@ it.each(["by its settings","by the environment"])("fetches nothing through a com
     const blob = box.git("rev-parse","HEAD:big");
     rmSync(join(box.root,".git/objects",blob.slice(0,2),blob.slice(2)));
     set(join(box.root,".git/config"),[["core.repositoryFormatVersion","1"],["extensions.partialClone","origin"],["remote.origin.promisor","true"],
-        ["remote.origin.url","ext::" + trap("ext","exit 1")],["protocol.ext.allow","always"]]);
+        ["remote.origin.url","ext::" + ext("ext","exit 1")],["protocol.ext.allow","always"]]);
     if (way === "by the environment") vi.stubEnv("GIT_ALLOW_PROTOCOL","ext:https");
     // Without protection it does run, so this proves something.
     try { at(box.root)("fetch","origin"); } catch { /* the program gives no answer */ }
@@ -507,7 +511,7 @@ it("starts no alias in the place of a program for a made-up kind of address",asy
     const lose = (object: string) => { const id = box.git("rev-parse",object); rmSync(join(box.root,".git/objects",id.slice(0,2),id.slice(2))); };
     lose("HEAD:big");
     set(join(box.root,".git/config"),[["core.repositoryFormatVersion","1"],["extensions.partialClone","origin"],["remote.origin.promisor","true"],
-        ["remote.origin.url","zz::x"],["protocol.zz.allow","always"],["alias.remote-zz","!" + trap("alias","exit 1")]]);
+        ["remote.origin.url","zz::x"],["protocol.zz.allow","always"],["alias.remote-zz","!" + shell("alias","exit 1")]]);
     try { at(box.root)("fetch","origin"); } catch { /* the program gives no answer */ }
     // Git does not wait for the end of the alias.
     const started = async () => { await new Promise(done => setTimeout(done,400)); return ran(); };

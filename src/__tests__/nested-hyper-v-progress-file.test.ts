@@ -13,7 +13,8 @@ it.skipIf(!available)("publishes and atomically replaces every guest stage using
         const job = readFileSync("scripts/real-tests/nested-hyper-v-job.ps1", "utf8");
         const helper = job.slice(job.indexOf("function Write-JobProgress"), job.indexOf("function Clear-NestedCheckout"));
         const script = join(root, "test.ps1");
-        writeFileSync(script, [
+        // Windows PowerShell reads a file without this mark in the letters of the computer's language.
+        writeFileSync(script, "\ufeff" + [
             "$ErrorActionPreference='Stop'",
             `$Run='${root.replaceAll("'", "''")}';$RunId='${"a".repeat(32)}'`,
             helper,

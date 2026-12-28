@@ -24,6 +24,8 @@ function trap(name: string, file = join(box.home,name), then = "sed s/plain/chan
     chmodSync(file,0o755);
     return file.replaceAll("\\","/");
 }
+/** The same for a filter, which Git hands to a shell. The folder of a user can have a space in its name. */
+const shell = (name: string, then?: string) => '"' + trap(name,undefined,then) + '"';
 const ran = () => existsSync(join(box.home,"ran")) ? readFileSync(join(box.home,"ran"),"utf8").split("\n").filter(Boolean) : [];
 const made = (branch: string) => {
     createWorkspace(box.root,branch);
@@ -33,9 +35,9 @@ const made = (branch: string) => {
 it("starts no hook and no filter that the repository names when it creates and removes a workspace", () => {
     for (const hook of ["post-checkout","reference-transaction","post-index-change"]) trap(hook,join(box.root,".git/hooks",hook));
     box.git("config","core.hooksPath",dirname(trap("post-checkout",join(box.home,"hooks/post-checkout"))));
-    for (const kind of ["smudge","clean"]) box.git("config","filter.x." + kind,trap(kind));
+    for (const kind of ["smudge","clean"]) box.git("config","filter.x." + kind,shell(kind));
     // Git would wait for the answer of a program that knows nothing of this protocol.
-    box.git("config","filter.y.process",trap("process",undefined,"exit 1"));
+    box.git("config","filter.y.process",shell("process","exit 1"));
     box.git("config","filter.x.required","true");
     rmSync(join(box.home,"ran"),{force:true});
 
@@ -55,7 +57,7 @@ it("starts no filter that a repository inside names when it becomes a submodule"
     writeFileSync(join(inner,".gitattributes"),"a.txt filter=x=y\n");
     box.git("-C",inner,"add","-A");
     box.git("-C",inner,"commit","-qm","inner");
-    box.git("-C",inner,"config","filter.x=y.clean",trap("clean"));
+    box.git("-C",inner,"config","filter.x=y.clean",shell("clean"));
     writeFileSync(join(inner,"a.txt"),"other\n");
     initWithSubmodules(parent);
     expect(box.git("-C",parent,"ls-files")).toContain("inner");
@@ -76,7 +78,7 @@ it("starts no filter that a submodule in the workspace names when the workspace 
     box.git("commit","-qm","lib");
     box.git("-C",workspace,"merge","-q",box.git("rev-parse","HEAD").trim());
     box.git("-C",workspace,"-c","protocol.file.allow=always","submodule","update","--init");
-    box.git("-C",submodule,"config","filter.x.clean",trap("clean"));
+    box.git("-C",submodule,"config","filter.x.clean",shell("clean"));
     // Git compares a file with a new time through the filter.
     writeFileSync(join(submodule,"a.txt"),"plain\n");
     expect(removeWorkspace(box.root,"side").errors).toEqual([]);
@@ -94,16 +96,16 @@ it("removes one workspace after the other", () => {
 });
 
 it("runs a filter from the settings of the user", () => {
-    box.git("config","--global","filter.x.smudge",trap("smudge"));
+    box.git("config","--global","filter.x.smudge",shell("smudge"));
     box.git("config","--global","filter.x.required","true");
     // As `git lfs install --local` repeats what is already there.
-    box.git("config","filter.x.smudge",join(box.home,"smudge").replaceAll("\\","/"));
+    box.git("config","filter.x.smudge",box.git("config","--global","filter.x.smudge").trim());
     expect(made("side")).toBe("changed\n");
     expect(warned).not.toHaveBeenCalled();
 });
 
 it("runs a filter of the repository once the user has allowed it", async () => {
-    box.git("config","filter.x.smudge",trap("smudge"));
+    box.git("config","filter.x.smudge",shell("smudge"));
     expect(made("before")).toBe("plain\n");
     trust(join(box.root,".git"),commandsIn((await settingsOf(box.root))!));
     expect(made("after")).toBe("changed\n");
