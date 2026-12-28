@@ -134,8 +134,12 @@ export function createContainer(app: App, name: string, target: () => {project: 
                 show({state:"working",label:"준비 중",text},...instead());
                 timer = setTimeout(follow,1000);
             } else if (operation?.code === "replace-needed") outdated(unusable(problems["replace-needed"]));
-            else if (operation?.action === "prepare" && operation.state !== "done")
-                refuse({...unusable([problems[operation.code ?? ""] ?? problems["prepare-failed"],whyFailed(operation)].filter(Boolean).join(" ")),label:"준비 필요"});
+            else if (operation?.action === "prepare" && operation.state !== "done") {
+                const why = whyFailed(operation);
+                refuse({...unusable([problems[operation.code ?? ""] ?? problems["prepare-failed"],why].filter(Boolean).join(" ")),label:"준비 필요",
+                    // What Docker or CCC said, as in the execution environments.
+                    ...(!why && operation.message ? {trouble:details("자세히",[h("p",{class:"ui-quiet"},operation.message)])} : {})});
+            }
             else look();
         });
     }
