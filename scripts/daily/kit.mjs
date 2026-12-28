@@ -70,7 +70,10 @@ export async function task(id, title, run, options = {}) {
         const text = hide(error.stack ?? error);
         steps.push({name,ok:false,text});
         console.log("FAIL " + name + "\n" + text);
-        for (const page of pages) if (!page.isClosed()) await picture(page,"failed-" + ++count);
+        for (const page of pages) if (!page.isClosed()) {
+            await picture(page,"failed-" + ++count);
+            console.log("page:\n" + hide(await page.evaluate(() => document.body.innerText.replace(/\n{2,}/g,"\n").slice(0,1500)).catch(String)));
+        }
         for (const terminal of terminals) if (terminal.screen().trim()) console.log("terminal:\n" + hide(terminal.screen()));
         const log = join(home,".ccc/server/server.log");
         if (existsSync(log)) console.log("server log:\n" + hide(readFileSync(log,"utf8").slice(-3000)));
