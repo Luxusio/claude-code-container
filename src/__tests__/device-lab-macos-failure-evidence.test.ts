@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as commands from "@ccc/device-lab/providers/commands.mjs";
 import { handleMacosTool } from "@ccc/device-lab/providers/backends/macos-vm.mjs";
 import { writeMacosDevices } from "@ccc/device-lab/providers/state/macos-state.mjs";
+import { ownerId } from "@ccc/device-lab/providers/context.mjs";
 import { jsonResult } from "@ccc/device-lab/providers/responses.mjs";
 import { actionResult } from "../../device-lab-mcp/src/action-output.mjs";
 import { presentBrokerTool } from "../../device-lab-mcp/src/device-request-presenter.mjs";
@@ -26,6 +27,7 @@ const failure = (extra: Partial<NativeReceipt> = {}): NativeReceipt => ({
 });
 const device = { id: "macos-failure-evidence", name: "Private Evidence Fixture", provider: "tart", status: "running",
     ssh: { host: "PRIVATE-HOST", user: "PRIVATE-USER" }, helper: { remoteScriptPath: "/tmp/PRIVATE-HELPER.sh" } };
+const ownKnownHosts = (home: string) => ["-o", `UserKnownHostsFile=${join(home, ".ccc/devices/owners", ownerId(), "macos", device.id, "known_hosts")}`, "-o", `HostKeyAlias=${device.id}`];
 const start = () => jsonResult({ device: { id: device.id, backend: "macos-vm" } });
 
 describe("Mac desktop native failures through public presentation and readiness", () => {
@@ -40,8 +42,9 @@ describe("Mac desktop native failures through public presentation and readiness"
         restoreEnvironment = isolateDeviceLabTestEnvironment(home);
         writeMacosDevices([device]);
         receipt = failure();
+        vi.spyOn(process, "platform", "get").mockReturnValue("darwin");
         vi.spyOn(commands, "commandPath").mockImplementation(name => `/PRIVATE-NATIVE/${name}`);
-        native = vi.spyOn(commands, "runWithTimeout").mockImplementation(() => receipt as ReturnType<typeof commands.runWithTimeout>);
+        native = vi.spyOn(commands, "runWithTimeout").mockImplementation((_command, args) => (args[0] === "ip" ? { status: 0, stdout: "192.0.2.77\n" } : receipt) as ReturnType<typeof commands.runWithTimeout>);
     });
     afterEach(() => {
         vi.restoreAllMocks();
@@ -64,9 +67,9 @@ describe("Mac desktop native failures through public presentation and readiness"
     ])("retains $name and original failure content through detail and compact modes", async ({ receipt: observed, execution }) => {
         receipt = observed;
         const raw = await handleMacosTool("device_cursor_position", { deviceId: device.id, helperTimeoutMs: 700 });
-        expect(native).toHaveBeenCalledTimes(1);
-        expect(native.mock.calls[0].slice(0, 3)).toEqual(["/PRIVATE-NATIVE/ssh", [
-            "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no", "--", "PRIVATE-USER@PRIVATE-HOST", "'/tmp/PRIVATE-HELPER.sh' cursor_position",
+        expect(native).toHaveBeenCalledTimes(2);
+        expect(native.mock.calls[1].slice(0, 3)).toEqual(["/PRIVATE-NATIVE/ssh", [
+            "-F", "none", "-o", "IdentityAgent=none", "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no", ...ownKnownHosts(home), "--", "PRIVATE-USER@192.0.2.77", "'/tmp/PRIVATE-HELPER.sh' cursor_position",
         ], 700]);
         expect(raw).toMatchObject({ isError: true, content: [{ type: "text", text: "Error: original SSH refusal" }] });
         expect(raw?.structuredContent).toEqual({ ok: false, error: "provider-command-failed", execution });
@@ -89,7 +92,7 @@ describe("Mac desktop native failures through public presentation and readiness"
             expect(brokerToolFailureEvidence(value).readiness).toEqual(expectedReadiness);
             expect(JSON.stringify([raw?.structuredContent, value.readiness, brokerToolFailureEvidence(value).readiness])).not.toContain("PRIVATE");
         }
-        expect(native).toHaveBeenCalledTimes(1);
+        expect(native).toHaveBeenCalledTimes(2);
     });
 
     it("omits unrecognized native fields while retaining the original failure text", async () => {
@@ -111,9 +114,9 @@ describe("Mac desktop native failures through public presentation and readiness"
         receipt = failure({ status: 1 });
         const raw = await handleMacosTool("device_download", { deviceId: device.id, remotePath: "/tmp/PRIVATE-REMOTE.bin",
             localPath: destination, helperTimeoutMs: 700 });
-        expect(native).toHaveBeenCalledTimes(1);
-        expect(native.mock.calls[0][0]).toBe("/PRIVATE-NATIVE/scp");
-        expect(native.mock.calls[0][2]).toBe(700);
+        expect(native).toHaveBeenCalledTimes(2);
+        expect(native.mock.calls[1][0]).toBe("/PRIVATE-NATIVE/scp");
+        expect(native.mock.calls[1][2]).toBe(700);
         expect(raw?.content).toEqual([{ type: "text", text: "Error: original SSH refusal" }]);
         expect(raw?.structuredContent).toEqual({ ok: false, error: "provider-command-failed", execution: {
             status: 1, signal: null, timedOut: false, errorCode: null, diagnosticCode: "native-nonzero-exit",
@@ -159,6 +162,6 @@ describe("Mac desktop native failures through public presentation and readiness"
             })).toBe(original);
             expect(invoke).toHaveBeenCalledTimes(1);
         }
-        expect(native).toHaveBeenCalledTimes(1);
+        expect(native).toHaveBeenCalledTimes(2);
     });
 });

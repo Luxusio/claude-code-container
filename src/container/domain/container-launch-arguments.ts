@@ -1,3 +1,6 @@
+/** Where the programs of a container keep what they know about devices of their own. The host never has this folder. */
+export const CONTAINER_DEVICES_CONTAINER_DIR = "/home/ccc/.ccc/own-devices";
+
 export interface BindMountArgumentOptions {
     readonly?: boolean;
     sourceNamespace?: "client" | "daemon";
@@ -45,6 +48,7 @@ export interface ContainerLaunchOptions<Identity> {
     labRunner?: ContainerLaunchLabConfig | null;
     deviceLabStateHostDir?: string;
     deviceLabOwnerId?: string;
+    containerDevicesHostDir?: string;
     deviceLabOwnerAuthFile?: string;
     deviceLabMountIdentity?: string;
     /**

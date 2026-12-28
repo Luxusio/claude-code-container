@@ -33,7 +33,7 @@ import { androidAvdHome, listOwnedAndroidAvdArtifacts, removeOwnedAndroidAvdArti
 import { readAndroidAvdIdentity } from "../state/android-avd-identity.mjs";
 import { canonicalWindowsPowerShellPath, canonicalWindowsSystemExecutablePath } from "../state/windows-system-powershell.mjs";
 import { claimAndroidDevice, findAndroidDevice, mutateAndroidDevices, readAndroidDevices, transitionAndroidDevice, updateAndroidDevice } from "../state/android-state.mjs";
-import { withOwnerDeviceOperation } from "../state/device-store.mjs";
+import { ownerStateDir, withOwnerDeviceOperation } from "../state/device-store.mjs";
 import { forgetDeviceCreation, noteDeviceCreation, withDeviceCreation } from "../state/device-creation.mjs";
 import { requiresOwnerDeviceOperation } from "../state/device-operation-policy.mjs";
 import { windowsSystemModulesOnly } from "../domain/process-identity.mjs";
@@ -294,14 +294,14 @@ function runGuardedAndroidStopCommand(discovery, device, command, budget = creat
 }
 
 function androidRecordingDir(device) {
-    return join(homedir(), ".ccc/devices/owners", ownerId(), "android", device.id, "recordings");
+    return join(ownerStateDir("android"), device.id, "recordings");
 }
 
 function androidLauncherDir(device) {
     if (typeof device?.id !== "string" || !/^[A-Za-z0-9._-]{1,128}$/.test(device.id)) {
         throw new Error("android-launcher-device-id-invalid");
     }
-    return join(homedir(), ".ccc/devices/owners", ownerId(), "android", device.id, "tools");
+    return join(ownerStateDir("android"), device.id, "tools");
 }
 
 function ensureAndroidLauncherDirectory(directory) {

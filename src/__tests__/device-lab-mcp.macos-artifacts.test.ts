@@ -35,7 +35,7 @@ describe("device-lab MCP direct macOS executable artifacts", () => {
 
     it("installs exact single-link executable artifacts", () => {
         const device = { id: "macos-test" };
-        const askpass = materializeMacosSshAskpass(device);
+        const askpass = materializeMacosSshAskpass();
         const helper = writeMacosGuestHelper(device);
 
         expect(readFileSync(askpass, "utf8")).toBe("#!/bin/sh\nprintf '%s\\n' \"$CCC_MACOS_SSH_PASSWORD\"\n");
@@ -51,13 +51,13 @@ describe("device-lab MCP direct macOS executable artifacts", () => {
 
     it.runIf(process.platform !== "win32")("replaces final artifact symlinks without mutating their targets", () => {
         const device = { id: "macos-test" };
-        const askpass = materializeMacosSshAskpass(device);
+        const askpass = materializeMacosSshAskpass();
         const external = join(home, "external-script.sh");
         writeFileSync(external, "preserve");
         rmSync(askpass);
         symlinkSync(external, askpass);
 
-        materializeMacosSshAskpass(device);
+        materializeMacosSshAskpass();
 
         expect(readFileSync(external, "utf8")).toBe("preserve");
         expect(lstatSync(askpass).isSymbolicLink()).toBe(false);
@@ -71,23 +71,22 @@ describe("device-lab MCP direct macOS executable artifacts", () => {
         writeFileSync(marker, "preserve");
         directorySymlink(external, join(home, ".ccc"));
 
-        expect(() => materializeMacosSshAskpass({ id: "macos-test" })).toThrow("macos-workspace-directory-invalid");
+        expect(() => materializeMacosSshAskpass()).toThrow("macos-workspace-directory-invalid");
         expect(readdirSync(external)).toEqual(["preserve.txt"]);
         expect(readFileSync(marker, "utf8")).toBe("preserve");
     });
 
     it("rejects device ids that escape the owner workspace namespace", () => {
-        expect(() => materializeMacosSshAskpass({ id: "../../outside" })).toThrow("macos-workspace-device-id-invalid");
+        expect(() => writeMacosGuestHelper({ id: "../../outside" })).toThrow("macos-workspace-device-id-invalid");
     });
 
     it("preserves a colliding temporary artifact owned by another process", () => {
         const randomId = "a".repeat(32);
-        const askpass = materializeMacosSshAskpass({ id: "macos-test" });
+        const askpass = materializeMacosSshAskpass();
         const collision = join(dirname(askpass), `.ssh-askpass.sh.${randomId}.tmp`);
         writeFileSync(collision, "preserve");
 
         expect(() => materializeMacosSshAskpass(
-            { id: "macos-test" },
             { randomId: () => randomId },
         )).toThrow("macos-artifact-create-failed");
         expect(readFileSync(collision, "utf8")).toBe("preserve");

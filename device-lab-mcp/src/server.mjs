@@ -21,7 +21,7 @@ import { evaluateDestructivePolicy } from "./policy/destructive.mjs";
 import { flowJsonResult, jsonResult, textResult } from "@ccc/device-lab/providers/responses.mjs";
 import { compactToolValue } from "./public-output.mjs";
 import { OWNER_DEVICE_ID_PATTERN } from "@ccc/device-lab/providers/state/owner-device-state.mjs";
-import { readOwnerDevices } from "@ccc/device-lab/providers/state/device-store.mjs";
+import { knownOwnerDevices } from "@ccc/device-lab/providers/state/device-store.mjs";
 import { DEVICE_FLOW_TOOL_NAMES, TOOLS, toolOperation, flowOperationAllowed } from "./tools.mjs";
 import { TOOLS as OPERATION_TOOLS } from "./operation-tools.mjs";
 import { actionResult } from "./action-output.mjs";
@@ -110,7 +110,7 @@ const deviceRequest = createDeviceRequest({
     textResult,
     compactToolValue,
     OWNER_DEVICE_ID_PATTERN,
-    readOwnerDevices,
+    readOwnerDevices: knownOwnerDevices,
     toolOperation,
     flowOperationAllowed,
     actionResult,

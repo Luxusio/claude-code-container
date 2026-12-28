@@ -1,3 +1,4 @@
+import { CONTAINER_DEVICES_CONTAINER_DIR } from "../domain/container-launch-arguments.js";
 import type { ContainerLaunchOptions, ContainerLaunchOperation, ContainerLaunchPlan } from "../domain/container-launch-arguments.js";
 import type { ContainerLaunchArgumentPorts } from "../ports/container-launch-arguments.js";
 
@@ -25,8 +26,9 @@ export function createContainerLaunchArguments<Identity>(ports: ContainerLaunchA
             bind(opts.deviceLabStateHostDir, "/home/ccc/.ccc/devices", true);
             tmpfs("/home/ccc/.ccc/devices/owners");
             if (opts.deviceLabOwnerId && facts.ownerDirectory) {
-                bind(facts.ownerDirectory, `/home/ccc/.ccc/devices/owners/${opts.deviceLabOwnerId}`);
+                bind(facts.ownerDirectory, `/home/ccc/.ccc/devices/owners/${opts.deviceLabOwnerId}`, true);
             }
+            if (opts.containerDevicesHostDir) bind(opts.containerDevicesHostDir, CONTAINER_DEVICES_CONTAINER_DIR);
             tmpfs("/home/ccc/.ccc/devices/broker/auth");
             if (opts.deviceLabOwnerAuthFile) {
                 bind(opts.deviceLabOwnerAuthFile, ports.readBrokerAuthContainerFile(), true);

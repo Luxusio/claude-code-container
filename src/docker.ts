@@ -27,6 +27,7 @@ import { MANAGED_CONTAINER_NAME_PATTERN, labStateVolumeName } from "./container/
 import { keepEarlierAgentPath, pointSshAgentLink } from "./container/adapters/ssh-agent-link.js";
 import { ContainerSilentError } from "./container/domain/container-silent.js";
 import { createContainerSessionHandoff } from "./container/application/container-session-handoff.js";
+import { CONTAINER_DEVICES_CONTAINER_DIR } from "./container/domain/container-launch-arguments.js";
 import { createContainerLaunchArguments } from "./container/application/container-launch-arguments.js";
 import { createContainerRuntimeReadiness } from "./runtime/application/container-runtime-readiness.js";
 import type { ContainerRuntimeRepairCategory } from "./runtime/ports/container-runtime-readiness.js";
@@ -142,7 +143,7 @@ const DEVICE_BROKER_AUTH_CONTAINER_FILE = "/run/ccc-device-broker-auth/owner.jso
 const DEVICE_LAB_MOUNT_IDENTITY_LABEL = "ccc.device-lab.mount-identity";
 const PROJECT_MOUNT_IDENTITY_LABEL = "ccc.project.mount-identity";
 
-const DEVICE_LAB_MOUNT_CONTRACT_VERSION = "2";
+const DEVICE_LAB_MOUNT_CONTRACT_VERSION = "3";
 const VERIFICATION_RETRY_DELAYS_MS = [100, 200, 400, 800] as const;
 export const CODEX_CONFIG_PREPARE_TIMEOUT_MS = 15_000;
 const CODEX_CONFIG_MUTATION_INNER_TIMEOUT_SECONDS = 10;
@@ -175,6 +176,7 @@ type MountSourceIdentity = {
 type PreparedDeviceLabMountSources = {
     stateRoot: MountSourceIdentity;
     ownerRoot: MountSourceIdentity;
+    containerRoot: MountSourceIdentity;
     ownerAuthPath: string;
     ownerAuthFile?: MountSourceIdentity;
     contractIdentity: string;
@@ -265,9 +267,10 @@ function stableRegularFile(path: string, label: string): MountSourceIdentity | u
 function deviceLabMountContractIdentity(
     stateRoot: MountSourceIdentity,
     ownerRoot: MountSourceIdentity,
+    containerRoot: MountSourceIdentity,
     ownerAuthFile?: MountSourceIdentity,
 ): string {
-    const sourceIdentity = [stateRoot, ownerRoot, ownerAuthFile ?? null]
+    const sourceIdentity = [stateRoot, ownerRoot, containerRoot, ownerAuthFile ?? null]
         .map((identity) => identity
             ? `${identity.kind}:${identity.dev}:${identity.ino}`
             : "absent")
@@ -283,6 +286,8 @@ function prepareDeviceLabMountSources(stateRoot: string, ownerId: string): Prepa
     const stableStateRoot = ensureStableDirectory(join(cccRoot.path, "devices"), "device-lab state root");
     const ownersRoot = ensureStableDirectory(join(stableStateRoot.path, "owners"), "device-lab owners root");
     const ownerRoot = ensureStableDirectory(join(ownersRoot.path, ownerId), "device-lab owner root");
+    // What a container writes about devices of its own. Nothing on the host acts on it.
+    const containerRoot = ensureStableDirectory(join(ensureStableDirectory(join(cccRoot.path, "container-devices"), "container devices root").path, ownerId), "container devices owner root");
     const brokerRoot = ensureStableDirectory(join(stableStateRoot.path, "broker"), "device broker root");
     const authRoot = ensureStableDirectory(join(brokerRoot.path, "auth"), "device broker auth root");
     const ownerAuthPath = join(authRoot.path, `${ownerId}.json`);
@@ -290,18 +295,21 @@ function prepareDeviceLabMountSources(stateRoot: string, ownerId: string): Prepa
     return {
         stateRoot: stableStateRoot,
         ownerRoot,
+        containerRoot,
         ownerAuthPath,
         ownerAuthFile,
-        contractIdentity: deviceLabMountContractIdentity(stableStateRoot, ownerRoot, ownerAuthFile),
+        contractIdentity: deviceLabMountContractIdentity(stableStateRoot, ownerRoot, containerRoot, ownerAuthFile),
     };
 }
 
 function assertPreparedDeviceLabMountSources(prepared: PreparedDeviceLabMountSources): void {
     const stateRoot = assertStableDirectory(prepared.stateRoot.path, "device-lab state root");
     const ownerRoot = assertStableDirectory(prepared.ownerRoot.path, "device-lab owner root");
+    const containerRoot = assertStableDirectory(prepared.containerRoot.path, "container devices owner root");
     const ownerAuthFile = stableRegularFile(prepared.ownerAuthPath, "device broker owner auth file");
     if (!sameMountSourceIdentity(stateRoot, prepared.stateRoot)
         || !sameMountSourceIdentity(ownerRoot, prepared.ownerRoot)
+        || !sameMountSourceIdentity(containerRoot, prepared.containerRoot)
         || Boolean(ownerAuthFile) !== Boolean(prepared.ownerAuthFile)
         || (ownerAuthFile && prepared.ownerAuthFile
             && !sameMountSourceIdentity(ownerAuthFile, prepared.ownerAuthFile))) {
@@ -353,6 +361,7 @@ export interface DockerRunArgsOptions {
      */
     labRunner?: LabRunnerRunConfig | null;
     deviceLabStateHostDir?: string;
+    containerDevicesHostDir?: string;
     deviceLabOwnerId?: string;
     deviceLabOwnerAuthFile?: string;
     deviceLabMountIdentity?: string;
@@ -1795,8 +1804,9 @@ function startProjectContainerLocked(
         filesystemBind(
             currentDeviceLabOwnerRoot,
             `/home/ccc/.ccc/devices/owners/${currentDeviceLabOwnerId}`,
-            false,
+            true,
         ),
+        filesystemBind(preparedDeviceLabSources.containerRoot.path, CONTAINER_DEVICES_CONTAINER_DIR, false),
         {
             hostPath: "tmpfs",
             containerPath: "/home/ccc/.ccc/devices/broker/auth",
@@ -2142,6 +2152,7 @@ function startProjectContainerLocked(
                 projectMountIdentity,
                 labRunner,
                 deviceLabStateHostDir,
+                containerDevicesHostDir: preparedDeviceLabSources.containerRoot.path,
                 deviceLabOwnerId: currentDeviceLabOwnerId,
                 deviceLabOwnerAuthFile: currentDeviceLabOwnerAuthFile,
                 deviceLabMountIdentity: preparedDeviceLabSources.contractIdentity,
