@@ -25,7 +25,7 @@ function nativeLeaves(platform: "unix" | "windows" = "unix") {
         installDirectory: () => installDirectory,
         runtimeOverride: () => undefined, githubTokenConfigured: () => false,
         sourceBuild: () => undefined, contentHash: () => "current-content",
-        runtimeAvailable: () => false, imageLabel: () => null,
+        runtimeAvailable: () => false, imageExists: () => false, imageLabel: () => null,
         buildContainer: () => ({ status: "ready" }),
         resolvePath: value => paths.resolve(value), joinPath: (...parts) => paths.join(...parts),
         parentPath: value => paths.dirname(value), basePath: value => paths.basename(value),
@@ -70,6 +70,8 @@ function nativeLeaves(platform: "unix" | "windows" = "unix") {
         observeUnixLauncherAliases: () => [], restoreUnixLauncherAliases: () => [],
         publishUnixLauncherAlias: () => undefined,
         writeWindowsLauncher: value => { mutations.push(`windows-launcher:${value}`); files.set(value, "native Windows launcher bytes"); },
+        publishDirectory: (source, destination) => { ports.renamePath(source, destination); },
+        windowsReleaseName: () => "release-1.0.0-1-00000000000001", currentWindowsRelease: () => null, windowsUsers: () => [],
         readUserPath: () => userPath, writeUserPath: value => { mutations.push("write-user-path"); userPath = value; },
         present: event => { events.push(event); },
         terminate: code => { throw new Error(`terminated ${code}`); },
@@ -237,6 +239,29 @@ describe("installer application decisions", () => {
         f.ports.buildContainer = () => { throw new Error("matching cached image must not rebuild"); };
         expect(createInstallerApplication(f.ports).buildImage()).toEqual({ status: "ready" });
         expect(f.events).toContainEqual({ kind: "image-current", hash: "current-content" });
+    });
+
+    it("leaves another image alone unless a new one is asked for", () => {
+        const f = nativeLeaves();
+        let builds = 0;
+        f.ports.runtimeOverride = () => "docker";
+        f.ports.imageExists = () => true;
+        f.ports.buildContainer = () => { builds++; return { status: "ready" }; };
+        createInstallerApplication(f.ports).install();
+        expect(builds).toBe(0);
+        expect(f.events).toContainEqual({ kind: "image-kept" });
+        createInstallerApplication(f.ports).install({ image: true });
+        expect(builds).toBe(1);
+    });
+
+    it.each(["copy", "publish"])("leaves the Windows command as it is when the %s of a new version fails", step => {
+        const f = nativeLeaves("windows"), failure = new Error("disk full");
+        f.files.set("C:\\CCC\\ccc.cmd", "previous command");
+        if (step === "copy") f.ports.copy = () => { throw failure; };
+        else f.ports.publishDirectory = () => { throw failure; };
+        expect(() => { createInstallerApplication(f.ports).install({ skipImage: true }); }).toThrow(failure);
+        expect(f.files.get("C:\\CCC\\ccc.cmd")).toBe("previous command");
+        expect([...f.directories].filter(path => path.startsWith("C:\\CCC\\releases\\"))).toEqual([]);
     });
 
     it("falls back from an invalid override and passes only the secret-presence decision to the build", () => {
