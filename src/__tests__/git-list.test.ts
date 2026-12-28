@@ -3,6 +3,7 @@ import { h } from "../../web/ui/element.js";
 import { Changes } from "../../web/git/changes.js";
 import { Conflicts } from "../../web/git/conflicts.js";
 import { DiffView } from "../../web/git/diff.js";
+import { GraphView } from "../../web/git/graph.js";
 import { VirtualList } from "../../web/git/list.js";
 import type { Conflict, DiffResult, Row } from "../git/domain/model.js";
 import { inPage, standInPage } from "./helpers/page-elements.js";
@@ -158,4 +159,15 @@ it("writes out signs that turn the direction of code", () => {
     roomy(view.body);
     view.show({lines:["@@ -0,0 +1 @@","+a\u202eb\u2066c"]} as DiffResult);
     expect(inPage(view.body).textContent).toContain("aU+202EbU+2066c");
+});
+
+it("says in the graph that there are more changes than the list has", async () => {
+    async function line(more: boolean) {
+        const graph = new GraphView({changes:() => ({edited:1000,added:500,removed:0,more}),working:() => true,choices:{change() { /* nothing is chosen */ }},load:async () => ({graph:"g",total:0,rows:[]})} as never);
+        roomy(graph.body);
+        await graph.reload(() => true);
+        return inPage(graph.body).textContent;
+    }
+    expect(await line(true)).toBe("작업 중인 변경 1500+개1000+500+");
+    expect(await line(false)).toBe("작업 중인 변경 1500개1000500");
 });
