@@ -193,7 +193,7 @@ export function userServer({programs,release,build,mayReplace,kept,log,note}: Op
         },
         state:(address: Address) => request<State>(address,"systemState"),
         /** Only a server that this app started is stopped with it, unless the user wants it to run from login on. */
-        mayStop:(address: Address, state: State) => address.id === own && state.login !== "on",
+        mayStop:(address: Address, state: State) => address.id === own && state.login !== "on" && state.login !== "outdated",
         stop,
         /** Ends a server that is still starting. Nobody uses it yet, and later nobody would know that it is of this app. */
         giveUp() { if (starting && running()) child!.kill(); },

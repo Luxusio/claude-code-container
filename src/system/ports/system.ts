@@ -24,7 +24,8 @@ export interface UpdatePorts {
 /** Start at login, one implementation for each operating system. */
 export interface LoginItem {
     /** `other`: it starts a different installation of CCC. `blocked`: the user turned it off in the system settings.
-     *  `stale`: the Node.js it would start no longer exists. */
-    state(): Promise<"off" | "on" | "other" | "blocked" | "stale">;
+     *  `stale`: the Node.js it would start no longer exists.
+     *  `outdated`: it starts, but does not know a place that this server knows, such as that of Docker. */
+    state(): Promise<"off" | "on" | "other" | "blocked" | "stale" | "outdated">;
     set(on: boolean): Promise<void>;
 }

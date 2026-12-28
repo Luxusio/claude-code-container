@@ -1,3 +1,4 @@
+import { workspaceMark } from "./workspace-command.js";
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { hostGit } from "../../git/adapters/host-git.js";
@@ -93,7 +94,7 @@ export function assertWorkspaceBranch(
             throw new Error(
                 `Workspace repository '${repository.name}' belongs to branch '${actualBranch}', not '${expectedBranch}'.`
                 + ` ${known ? "Go back" : "Give it its old name again"} with \`git -C ${pasteableArgument(repository.path)} ${way}\`,`
-                + ` or use \`ccc @${expectedBranch} rm -f\` to delete the workspace. The branch stays.`,
+                + ` or use \`ccc ${workspaceMark(expectedBranch)} rm -f\` to delete the workspace. The branch stays.`,
             );
         }
     }
@@ -355,10 +356,13 @@ export function assertWorkspaceOwnership(
         const destination = join(workspacePath, source.name);
         if (!pathExistsStrict(destination) || !options.allowMissingRepositories && isMissingOrEmpty(destination)) {
             if (options.allowMissingRepositories) continue;
+            const places = sourceRepositories.map(({ name }) => join(workspacePath, name)), isLeft = places.some(place => !isMissingOrEmpty(place));
+            // `ccc rm` takes a folder without Git data for one that somebody made, also an empty one.
+            const emptied = places.filter(place => pathExistsStrict(place) && isMissingOrEmpty(place)).map(terminalSafe).join(", ");
             throw new Error(
                 `Workspace repository '${source.name}' is missing: ${terminalSafe(destination)}`
-                + `\nTo add it: git -C ${pasteableArgument(source.path)} worktree add ${additionArguments(source.path, destination, sourceRepositories.map(({ name }) => join(workspacePath, name)))}`
-                + (hasWorktree ? "\nTo delete the rest of the workspace: ccc rm @<branch>"
+                + `\nTo add it: git -C ${pasteableArgument(source.path)} worktree add ${additionArguments(source.path, destination, places)}`
+                + (isLeft ? `\nTo delete the rest of the workspace${emptied && `, first delete what is empty (${emptied}), then run`}: ccc rm @<branch>`
                     : "\nIt has no worktree left. If you do not need what is in the folder, delete its content yourself and run: ccc rm @<branch>"),
             );
         }

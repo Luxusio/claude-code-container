@@ -11,7 +11,7 @@ interface Named { id: string; name: string }
 const order = ["attention","doing","todo"] as const, keptOpen = 10;
 
 /** What agents and the user do in all projects. Agents report it themselves; CCC only adds what it knows about their sessions. */
-function mountList(root: HTMLElement, app: App): Panel {
+function mountList(root: HTMLElement, app: App, tell: (tasks: ReadonlySet<string>, projects: ReadonlySet<string>) => void): Panel {
     const problem = h("div"), list = h("div"), reading = createReading(app);
     let allDone = false;
     const add = button("작업 추가",() => void create(),{icon:"plus",kind:"quiet"});
@@ -45,6 +45,7 @@ function mountList(root: HTMLElement, app: App): Panel {
     function draw(now: {tasks: TaskRow[]; projects: Named[]} | undefined) {
         const focused = list.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.key : undefined;
         if (!now) return list.replaceChildren();
+        tell(new Set(now.tasks.map(t => t.id)),new Set(now.projects.map(p => p.id)));
         const names = new Map(now.projects.map(p => [p.id,p.name])), group = (state: string) => now.tasks.filter(t => t.shown.state === state).sort((a,b) => b.changed - a.changed);
         const parts: HTMLElement[] = order.flatMap(state => {
             const own = group(state);
@@ -60,7 +61,7 @@ function mountList(root: HTMLElement, app: App): Panel {
 }
 /** The list of all tasks, or the page of the one that the scope names. */
 export const mount: PanelModule["mount"] = (root,app,scope) => {
-    const places = [h("div"),h("div")], list = mountList(places[0],app), item = mountItem(places[1],app,() => app.open("tasks",{}));
+    const places = [h("div"),h("div")], item = mountItem(places[1],app,() => app.open("tasks",{})), list = mountList(places[0],app,item.listed);
     let task = scope.task, visible = false;
     root.replaceChildren(...places);
     function draw() {
