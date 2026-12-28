@@ -23,7 +23,7 @@ function shown(more: Partial<Session>, talk?: object) {
     setPage({store,terminal:{},connection:{reachable:() => new Promise(() => undefined)}} as never);
     const failed = vi.fn();
     let read = 0;
-    const request = async (action?: string) => { if (action === "talkRead") return talk && !read++ ? talk : new Promise<never>(() => undefined); throw Object.assign(new Error("no"),{code:"invalid"}); };
+    const request = async (action?: string) => { if (action === "talkRead") return talk && !read++ ? talk as never : new Promise<never>(() => undefined); throw Object.assign(new Error("no"),{code:"invalid"}); };
     const change = async ({run}: Change<unknown>) => ({value:await run(request),told:false});
     const app = {failed,confirm:async () => true,request,change,onEvents:() => () => undefined};
     const root = new StandInElement("div");
