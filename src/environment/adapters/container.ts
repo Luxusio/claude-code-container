@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
@@ -90,6 +91,7 @@ function isKept(claims: ReadClaim[]) {
     return claims.some(c => c.unread) ? undefined : false;
 }
 
+export const isThere = (folder: string) => existsSync(folder);
 /** The container of a folder that is gone or no longer connected. Only the labels CCC gave it can still prove whose it is. */
 export const leftContainer = (root: string, profile: string) => leftWithName(root,getContainerName(root,normalizeProfile(profile)));
 export function leftWithName(root: string, name: string): {containerId: string; running: boolean} | null | undefined {

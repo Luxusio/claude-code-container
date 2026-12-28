@@ -7,8 +7,7 @@ import { cccHome } from "../../home-layout.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import { requireHelper } from "../../system/adapters/helpers.js";
 import { terminalEnvironment } from "../../terminal/adapters/shell.js";
-import type { LeftContainer } from "../../repository/domain/index.js";
-import type { Files, FolderChange, Job, Observation, Operation } from "../domain/environment.js";
+import type { Files, FolderChange, Job, Observation, Operation, Undeleted } from "../domain/environment.js";
 
 const run = promisify(execFile);
 /** How to start the process. Tests that run from TypeScript sources add a loader. */
@@ -21,7 +20,7 @@ const observation: z.ZodType<Observation> = z.object({state:z.enum(["none","stop
     claims:z.array(z.object({key:z.string(),pid:z.int().optional(),tool:z.string().optional(),session:z.string().optional()}))});
 const files: z.ZodType<Files | null> = z.object({total:count,moved:z.boolean(),groups:z.array(z.object({path:z.string(),count}))}).nullable();
 
-const left: z.ZodType<LeftContainer[]> = z.array(z.object({name:z.string(),why:z.enum(["used","runs","work","unverified","failed","unknown"])}));
+const left: z.ZodType<Undeleted[]> = z.array(z.object({name:z.string(),why:z.enum(["used","runs","work","unverified","failed","unknown"])}));
 
 /** The container code of CCC waits synchronously, so it never runs inside the server. */
 export function worker(launcher = defaultLauncher()) {

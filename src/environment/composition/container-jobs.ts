@@ -1,5 +1,4 @@
 import { CccError } from "../../failure/domain/index.js";
-import { existsSync } from "node:fs";
 import { dirname } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -13,15 +12,14 @@ import { cleanupOwnerDevices } from "../../device-lab-cleanup.js";
 import { ensureDockerRunning, getContainerName, inspectSessionContainerOwnership, prepareProjectContainerStartup } from "../../docker.js";
 import { hostSocketAllowed } from "../../docker-access.js";
 import { normalizeProfile } from "../../home-layout.js";
-import type { LeftContainer } from "../../repository/domain/index.js";
 import { getSessionLockClaimsForContainer, observeActiveSessionsForContainer, withContainerLifecycleLock, withProjectFamilyLifecycleLock } from "../../session.js";
 import { getProjectId } from "../../utils.js";
 import { runWorktreeLifecycleOperation } from "../../workspace/composition/worktree-lifecycle.js";
 import { createNativeWorkspaceCliContainerRuntime } from "../../workspace/adapters/workspace-cli-container-runtime.js";
 import { isWorktreeWorkspace } from "../../worktree.js";
-import { claimKey, containerPrefix, containerRunning, internal, keeper, leftContainer, leftWithName, observeContainer, readClaim } from "../adapters/container.js";
+import { claimKey, containerPrefix, containerRunning, internal, isThere, keeper, leftContainer, leftWithName, observeContainer, readClaim } from "../adapters/container.js";
 import { untilEnded } from "../application/keeper.js";
-import type { Job, Phase } from "../domain/environment.js";
+import type { Job, Phase, Undeleted } from "../domain/environment.js";
 
 export class JobError extends CccError {}
 type Progress = (phase: Phase) => void;
@@ -170,12 +168,12 @@ export async function replace(job: Job, progress: Progress, ready: () => void) {
 }
 
 /** Deletes these containers of a folder that is gone, as `ccc @branch rm` does. Answers those that stay. */
-export function discard(root: string, names: string[]): LeftContainer[] {
+export function discard(root: string, names: string[]): Undeleted[] {
     const runtime = createNativeWorkspaceCliContainerRuntime(), own = getContainerName(root);
     /** Why it stays, if it does. */
-    function why(name: string): LeftContainer["why"] | undefined {
+    function why(name: string): Undeleted["why"] | undefined {
         // Somebody made a new folder there, and may have agreed to nothing.
-        if (existsSync(root)) return "used";
+        if (isThere(root)) return "used";
         const found = name === own || name.startsWith(own + "--p--") ? leftWithName(root,name) : undefined;
         if (found === null) return undefined;
         if (!found) return "unverified";
