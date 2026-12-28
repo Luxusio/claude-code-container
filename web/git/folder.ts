@@ -43,8 +43,8 @@ export class Folder {
     refs: References | undefined;
     actions: PluginAction[] = [];
     visible = false;
-    /** Running fetches of all folders, by request ID. */
-    private readonly fetching = new Map<string,{checkout?: string; remote: string}>();
+    /** What waits for a remote, in all folders, by request ID. A remote may never answer, so the user can end these. */
+    private readonly waiting = new Map<string,{checkout?: string; kind: "fetch" | "push"; remote: string}>();
     /** The branches could not be read. */
     missed = false;
     private stale = true;
@@ -62,10 +62,10 @@ export class Folder {
     /** Aborted as soon as the panel is hidden or shows another folder. */
     get signal() { return this.reads.signal; }
     get busy() { return this.working.has(this.checkout); }
-    /** Running fetches of the shown folder: request ID and remote. */
-    get fetches() { return new Map([...this.fetching].flatMap(([id,{checkout,remote}]) => checkout === this.checkout ? [[id,remote] as const] : [])); }
-    /** Whether this fetch still runs, whichever folder is shown by now. */
-    isFetching(requestId: string) { return this.fetching.has(requestId); }
+    /** Running ones of the shown folder: request ID and remote. */
+    waits(kind: "fetch" | "push") { return new Map([...this.waiting].flatMap(([id,one]) => one.checkout === this.checkout && one.kind === kind ? [[id,one.remote] as const] : [])); }
+    /** Whether this one still runs, whichever folder is shown by now. */
+    isWaiting(requestId: string) { return this.waiting.has(requestId); }
     /** Answers the end of the work. */
     private work() {
         const {checkout} = this, count = (by: number) => {
@@ -127,10 +127,10 @@ export class Folder {
     /** Never sent twice: every press is a new request ID, and a lost answer leads to a new look instead. */
     private step({request,seen}: Step, send: Send, at: {checkout: string}) {
         return createIntent().run("",async requestId => {
-            if (request.kind === "fetch") this.fetching.set(requestId,{checkout:at.checkout,remote:request.remote});
+            if (request.kind === "fetch" || request.kind === "push") this.waiting.set(requestId,{checkout:at.checkout,kind:request.kind,remote:request.remote});
             this.host.draw();
             try { return await send<Outcome>("gitRun",{...at,requestId,request,seen}); }
-            finally { this.fetching.delete(requestId); }
+            finally { this.waiting.delete(requestId); }
         });
     }
 

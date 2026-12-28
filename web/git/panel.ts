@@ -271,7 +271,7 @@ class GitPanel implements Panel, Git {
         const host: SheetHost = {
             about:project + " " + checkout,
             // Not bound to what the panel reads: the dialog stays open while the panel is hidden.
-            preview:request => app.request<Preview>("gitPreview",{project,checkout,request}),
+            preview:(request,signal) => app.request<Preview>("gitPreview",{project,checkout,request},signal),
             run:async (request,seen) => {
                 // The folder that was looked at is not connected any more, and the panel went on to another one.
                 if (folder.checkout !== checkout) throw new RequestError("changed","확인한 폴더가 더 이상 연결되어 있지 않습니다. 저장소를 다시 선택하세요.");

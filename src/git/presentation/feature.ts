@@ -199,7 +199,7 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
         // Only a hash is stored: messages and file contents do not belong into the record of requests.
         const meaning = "git " + request.kind + " " + createHash("sha256").update(JSON.stringify([project,id,request,seen])).digest("hex");
         const stop = new AbortController();
-        if (request.kind === "fetch" && !stops.has(requestId)) stops.set(requestId,stop);
+        if (["fetch","push"].includes(request.kind) && !stops.has(requestId)) stops.set(requestId,stop);
         return operations.run(requestId,meaning,() => inTurn(serial,repo,request,async () => {
             // Until the plan runs nothing is changed.
             const plan = await asked(input,async () => planned(input,await openRepository(repo.cwd),id,request,stop.signal)), {preview} = plan;

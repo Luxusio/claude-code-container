@@ -73,7 +73,7 @@ it("sends every step of a change for the folder where it began, and none without
     app.change = async change => ({value:await change.run(send as never),told:false});
     const steps = ["ra","rb"].map(remote => ({request:{kind:"fetch" as const,remote},seen:{}}));
     await expect(folder.write(steps,{done:() => undefined})).rejects.toMatchObject({code:"unknown-checkout"});
-    expect([sent,folder.busy,folder.fetches.size]).toEqual([[],false,0]);
+    expect([sent,folder.busy,folder.waits("fetch").size]).toEqual([[],false,0]);
     folder.checkout = "c";
     const written = folder.write(steps,{done:() => undefined,went});
     await vi.waitFor(() => expect(sent).toHaveLength(1));
@@ -83,7 +83,7 @@ it("sends every step of a change for the folder where it began, and none without
     await vi.waitFor(() => expect(sent).toHaveLength(2));
     answer!();
     await written;
-    expect([sent,went.mock.calls.length,folder.fetches.size]).toEqual([[["p","c","ra"],["p","c","rb"]],2,0]);
+    expect([sent,went.mock.calls.length,folder.waits("fetch").size]).toEqual([[["p","c","ra"],["p","c","rb"]],2,0]);
 });
 
 it("says why nothing can be changed", () => {
