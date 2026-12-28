@@ -12,7 +12,7 @@ import {
     relativePathEscapesRoot,
 } from "./file-identity.js";
 import { isValidWorktree } from "./git-links.js";
-import { branchExistsInRepo, registeredWorktreePath, worktreeRegistryEntryMatches } from "./git-queries.js";
+import { branchExistsInRepo, registeredWorktreePath, remoteWithBranch, worktreeRegistryEntryMatches } from "./git-queries.js";
 import { removeDirectoryByQuarantine } from "./quarantine.js";
 import {
     captureExistingWorktreeRegistrationFence, refreshMissingWorktreeRegistrationFenceFileIdentities,
@@ -359,11 +359,13 @@ export function prepareWorktreeCreation(
     destinationIdentity: DirectoryIdentity;
     expectedBranchOid: BranchCreationFence;
 } {
+    const remote = action === "worktree-remote" ? remoteWithBranch(repositoryPath, branch) : null;
+    if (action === "worktree-remote" && remote === null) throw new Error(`No remote has the branch '${branch}' any more. Run this command again.`);
     const sourceOid = expectedFailedCreationBranchOid(
         repositoryPath,
         branch,
         action,
-        start,
+        remote === null ? start : `refs/remotes/${remote}/${branch}`,
     );
     const configBefore = readBranchTrackingConfig(repositoryPath, branch);
     const destinationIdentity = reserveWorktreeDestination(
@@ -387,7 +389,7 @@ export function prepareWorktreeCreation(
     };
     // The settings go first. A branch without them would pass for one that follows nothing.
     let configAfter = configBefore;
-    if (action === "worktree-remote") {
+    if (remote !== null) {
         const autoRebase = hostGit(
             "git",
             ["config", "--get", "branch.autoSetupRebase"],
@@ -397,7 +399,7 @@ export function prepareWorktreeCreation(
             ? (autoRebase.stdout ?? "").trim().toLowerCase()
             : "";
         configAfter = {
-            remote: ["origin"],
+            remote: [remote],
             merge: [`refs/heads/${branch}`],
             rebase: autoRebaseValue === "always" || autoRebaseValue === "remote"
                 ? ["true"]

@@ -816,12 +816,12 @@ describe("branchExistsInRepo", () => {
     });
 
     it("uses the documented exact-ref missing status for an absent branch", () => {
-        const runner = vi.fn(() => ({
+        const runner = vi.fn((_command: string, args: string[]) => ({
             pid: 1,
             output: [null, "", ""],
             stdout: "",
             stderr: "",
-            status: 1,
+            status: args[0] === "remote" ? 0 : 1,
             signal: null,
         })) as unknown as typeof spawnSync;
 
@@ -882,7 +882,8 @@ describe("branchExistsInRepo", () => {
     it("does not treat a missing exact ref as a prefix descendant", () => {
         const runner = (vi.fn()
             .mockReturnValueOnce({ pid: 1, output: [null, "", ""], stdout: "", stderr: "", status: 1, signal: null })
-            .mockReturnValueOnce({ pid: 1, output: [null, "", ""], stdout: "", stderr: "", status: 1, signal: null })) as unknown as typeof spawnSync;
+            .mockReturnValueOnce({ pid: 1, output: [null, "", ""], stdout: "", stderr: "", status: 1, signal: null })
+            .mockReturnValueOnce({ pid: 1, output: [null, "", ""], stdout: "", stderr: "", status: 0, signal: null })) as unknown as typeof spawnSync;
 
         expect(branchExistsInRepo(repoPath, "feature", runner)).toBe("none");
     });

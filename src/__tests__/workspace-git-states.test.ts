@@ -184,6 +184,41 @@ describe.each(["one","several"])("a workspace folder that somebody deleted (%s)"
     });
 });
 
+describe("a branch that only a remote has", () => {
+    /** A clone whose remotes each have a branch `topic` with a commit of its own. */
+    function clone(...remotes: string[]) {
+        const source = repository(join(folder,"work")), commits: Record<string,string> = {};
+        for (const remote of remotes) {
+            const server = repository(join(folder,"server-" + remote.replace("/","-")));
+            git(server,"checkout","--quiet","-b","topic"); git(server,"commit","--quiet","--allow-empty","-m",remote);
+            commits[remote] = commit(server);
+            git(source,"remote","add",remote,server); git(source,"fetch","--quiet",remote);
+        }
+        return {source,commits,path:getWorkspacePath(source,"topic")};
+    }
+    it.each([[["upstream"],"upstream"],[["team/fork"],"team/fork"],[["upstream","origin"],"origin"]])("is followed on %j", async (remotes,followed) => {
+        const {source,commits,path} = clone(...remotes);
+        await open(source,"topic");
+        expect(commit(path)).toBe(commits[followed]);
+        expect(git(path,"rev-parse","--symbolic-full-name","@{upstream}")).toBe(`refs/remotes/${followed}/topic`);
+    });
+    it("is chosen by the user if several have it", async () => {
+        const {source,commits,path} = clone("first","second");
+        const refused = await open(source,"topic").then(() => "",(error: Error) => error.message);
+        expect(refused).toContain(`git -C ${pasted(source)} branch --track topic refs/remotes/first/topic`);
+        expect([existsSync(path),git(source,"branch","--list","topic")]).toEqual([false,""]);
+        git(source,"branch","--quiet","--track","topic","refs/remotes/second/topic");
+        await open(source,"topic");
+        expect(commit(path)).toBe(commits.second);
+    });
+    it("is that of the remote which Git is told to prefer", async () => {
+        const {source,commits,path} = clone("first","second");
+        git(source,"config","checkout.defaultRemote","second");
+        await open(source,"topic");
+        expect(commit(path)).toBe(commits.second);
+    });
+});
+
 describe("the branch of a workspace", () => {
     it.each(["one","several"])("is found beside a tag of the same name (%s)", async kind => {
         const source = kind === "one" ? repository(join(folder,"one")) : several();

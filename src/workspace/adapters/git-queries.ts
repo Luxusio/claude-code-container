@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { type GitOptions, hostGit } from "../../git/adapters/host-git.js";
 import { parseWorktrees, type WorktreeRecord } from "../../git/domain/porcelain.js";
 import { sameObservedPath } from "./file-identity.js";
-import { gitFailureReason, terminalSafe } from "./terminal-text.js";
+import { gitFailureReason, pasteableArgument, terminalSafe } from "./terminal-text.js";
 
 /** Every working tree that Git lists for a repository, the main one first. Undefined if Git cannot say. */
 export function listWorktrees(options: GitOptions, ...directory: string[]): WorktreeRecord[] | undefined {
@@ -65,8 +65,8 @@ export function hasGitMetadata(repositoryPath: string): boolean {
 }
 
 /**
- * Check if a branch exists locally or on remote in a git repo.
- * Uses refs/heads/ and refs/remotes/origin/ to match only branches (not tags/commits).
+ * Check if a branch exists locally or on a remote in a git repo.
+ * Uses refs/heads/ and refs/remotes/<remote>/ to match only branches (not tags/commits).
  * Returns "local" | "remote" | "none"
  */
 export function branchExistsInRepo(
@@ -74,31 +74,42 @@ export function branchExistsInRepo(
     branch: string,
     git: typeof hostGit = hostGit,
 ): "local" | "remote" | "none" {
-    const exactRefExists = (ref: string, description: string): boolean => {
-        const result = git(
-            "git",
-            ["show-ref", "--quiet", "--verify", "--", ref],
-            { cwd: repoPath, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] },
-        );
-        if (!result.error && result.status === 0) return true;
-        if (!result.error && result.status === 1) return false;
-        const failure = result.error
-            ? `spawn-${(result.error as NodeJS.ErrnoException).code || "error"}`
-            : `exit-${String(result.status)}`;
-        throw new Error(`Unable to inspect ${description} branch '${branch}' (${failure}).`);
-    };
+    if (exactRefExists(repoPath, branch, `refs/heads/${branch}`, "local", git)) return "local";
+    return remoteWithBranch(repoPath, branch, git) === null ? "none" : "remote";
+}
 
+function exactRefExists(repoPath: string, branch: string, ref: string, description: string, git: typeof hostGit): boolean {
     // show-ref --verify uses a full ref and reports an absent ref as status 1
     // on every supported Git version, including Git for Windows.
-    if (exactRefExists(`refs/heads/${branch}`, "local")) {
-        return "local";
-    }
+    const result = git(
+        "git",
+        ["show-ref", "--quiet", "--verify", "--", ref],
+        { cwd: repoPath, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] },
+    );
+    if (!result.error && result.status === 0) return true;
+    if (!result.error && result.status === 1) return false;
+    throw new Error(`Unable to inspect ${description} branch '${branch}' (${queryFailure(result)}).`);
+}
 
-    if (exactRefExists(`refs/remotes/origin/${branch}`, "remote")) {
-        return "remote";
-    }
+const queryFailure = ({ error, status }: { error?: Error; status: number | null }) => error
+    ? `spawn-${(error as NodeJS.ErrnoException).code || "error"}` : `exit-${String(status)}`;
 
-    return "none";
+/**
+ * The remote whose branch a new local one of this name follows: origin, or else the only one that has it.
+ * Of several others Git takes the one in `checkout.defaultRemote`, and so does this. Null if none has it.
+ */
+export function remoteWithBranch(repoPath: string, branch: string, git: typeof hostGit = hostGit): string | null {
+    const has = (remote: string) => exactRefExists(repoPath, branch, `refs/remotes/${remote}/${branch}`, "remote", git);
+    if (has("origin")) return "origin";
+    const ask = (...args: string[]) => git("git", args, { cwd: repoPath, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] });
+    const listed = ask("remote");
+    if (listed.error || listed.status !== 0) throw new Error(`Unable to list the remotes of ${terminalSafe(repoPath)} (${queryFailure(listed)}).`);
+    const found = listed.stdout.split(/\r?\n/).filter(remote => remote && remote !== "origin" && has(remote));
+    if (found.length < 2) return found[0] ?? null;
+    const preferred = (ask("config", "--get", "checkout.defaultRemote").stdout ?? "").trim();
+    if (found.includes(preferred)) return preferred;
+    throw new Error(`Several remotes of ${terminalSafe(repoPath)} have a branch '${branch}'. Choose the one to follow with one of these, then run this command again:\n`
+        + found.map(remote => `  git -C ${pasteableArgument(repoPath)} branch --track ${pasteableArgument(branch)} ${pasteableArgument(`refs/remotes/${remote}/${branch}`)}`).join("\n"));
 }
 
 export function registeredWorktreePath(
