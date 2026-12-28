@@ -35,7 +35,7 @@ const problems: Record<string,string> = {"not-a-repository":"Git 저장소가 �
 const insideOf = ({details}: RequestError) => (details as {inside?: string} | undefined)?.inside;
 /** How a change went, with what the user has to know besides. Nothing if the panel shows it anyway. */
 function resultOf({altered,state,note = ""}: Outcome, said?: Said): Said & {kind: "info" | "state"} | undefined {
-    if (altered) return {kind:"state",text:"커밋했지만 확인한 내용과 다릅니다. 훅이나 다른 프로그램이 그 사이 바꾼 파일: " + altered.map(f => f.path).slice(0,20).join(", ")};
+    if (altered) return {kind:"state",text:(said?.text ?? "커밋했습니다.") + " 그 사이 훅이나 다른 프로그램이 고친 파일이 있으니 내용을 확인하세요: " + altered.map(f => f.path).slice(0,20).join(", ") + (note ? " " + note : "")};
     if (state === "conflict") return {kind:"state",text:"충돌이 있습니다. 파일을 하나씩 해결하세요." + (note ? " " + note : "")};
     if (note === "answer-lost") return {kind:"info",text:"연결이 끊겼지만 원격에 반영된 것을 확인했습니다. 다시 보내지 않았습니다."};
     if (note && !/^[0-9a-f]{40,64}$/.test(note)) return {kind:"info",text:note};

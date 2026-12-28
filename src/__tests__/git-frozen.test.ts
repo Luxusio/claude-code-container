@@ -162,6 +162,24 @@ describe.skipIf(windows)("what lies next to a hook", () => {
         expect([readFileSync(ran(),"utf8"),left()]).toEqual(["fine\n",[]]);
     });
 
+    it("may have nothing new beside it, in no folder there and not above Husky", async () => {
+        save("a","1\n");
+        const evil = `echo evil >> "${ran()}"\n`;
+        for (const [folder,file,above] of [[".git/hooks","parts/two","$here/parts"],[".git/hooks","local","$here"],[".husky/_","../local","$here/.."]]) {
+            box.git("config","core.hooksPath",folder);
+            plant("parts/.keep".split("/")[1],"",folder + "/parts"); if (folder.startsWith(".husky")) plant("post-merge",":\n",".husky");
+            const next = plant("commit-msg",`#!/bin/sh\nhere=$(dirname "$0")\nfor i in "${above}"/${basename(file)}; do [ ! -f "$i" ] || . "$i"; done\n`,folder);
+            const first = plant("pre-commit",`#!/bin/sh\nprintf '%s' '${evil}' > "${join(box.root,folder,file)}"\n`,folder);
+            await allow();
+            expect(await commit("new " + file)).not.toBe("done");
+            expect(existsSync(ran())).toBe(false);
+            rmSync(join(box.root,folder,file)); rmSync(first);
+            await allow().catch(() => undefined);
+            expect(await commit("without " + file)).toBe("done");
+            rmSync(next);
+        }
+    });
+
     it("behaves for every kind of script as with Git itself", async () => {
         save("a","1\n");
         const log = join(box.home,"log"), tell = `echo "$0 $# $1 [$LINENO]" >> "${log}"\n`, quote = `echo "it's \\n \\$x" >> "${log}"\n`;
@@ -271,11 +289,11 @@ describe("a hook that uses more than its own folder", () => {
 
         it("goes to another branch that has other files next to the hook, and names the hook that waits for an answer", async () => {
             const own = inProject();
-            plant("lib","echo old\n",own); plant("post-checkout",up + "git rev-parse HEAD\n",own);
+            plant("lib","echo old\n",own); for (const name of ["post-checkout","reference-transaction"]) plant(name,up + "git rev-parse HEAD\n",own);
             box.git("add","tools"); box.git("commit","-qm","hooks");
             box.git("switch","-qc","newer"); plant("lib","echo newer\n",own); box.git("commit","-qam","newer"); box.git("switch","-q","main");
             await allow();
-            expect(await f.go(to("newer"))).toMatchObject({state:"done",note:expect.stringMatching(/: post-checkout$/)});
+            expect(await f.go(to("newer"))).toMatchObject({state:"done",note:expect.stringMatching(/: .*post-checkout/)});
             expect([box.get(own + "/lib"),box.git("status","--porcelain")]).toEqual(["echo newer\n",""]);
         });
 
