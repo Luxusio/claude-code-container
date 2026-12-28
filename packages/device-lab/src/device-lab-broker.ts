@@ -82,6 +82,8 @@ import { isDeepStrictEqual } from "util";
 import { Worker } from "worker_threads";
 import { androidAvdHome, listOwnedAndroidAvdArtifactsAsync, ownedAndroidAvdName, removeOwnedAndroidAvdArtifactsAsync } from "@ccc/device-lab/providers/state/android-avd-storage.mjs";
 import { readAndroidAvdIdentityAsync } from "@ccc/device-lab/providers/state/android-avd-identity.mjs";
+import { forgetRecordedCreations, noteCreation, settleCreations } from "@ccc/device-lab/providers/adapters/state/unfinished-creations.mjs";
+import { simulatorOfCreation, type CreationNote } from "@ccc/device-lab/providers/domain/lifecycle/unfinished-creation.mjs";
 import { androidCreationChoices } from "@ccc/device-lab/providers/backends/android-sdk-inventory.mjs";
 import { DEVICE_BROKER_PROTOCOL_VERSION, isCompatibleBrokerProtocol } from "@ccc/device-lab/providers/contracts/broker-protocol.mjs";
 import { configuredDeviceBrokerPort, deviceBrokerRuntimeFilename } from "@ccc/device-lab/providers/contracts/broker-endpoint.mjs";
@@ -7606,38 +7608,43 @@ function brokerIosSimulatorPrefix(ownerId: string): string {
     return `ccc-${ownerId}-`;
 }
 
+function brokerIosSimulatorInventory(normalized: NormalizedBrokerOptions, options?: {timeoutMs: number; outputLimit: number}) {
+    return normalized.commandRunner({
+        mode: "exec",
+        provider: "xcrun",
+        executable: executableFor("xcrun", normalized),
+        args: ["simctl", "list", "devices", "-j"],
+    }, {
+        timeoutMs: Math.min(normalized.commandTimeoutMs, 30000, options?.timeoutMs ?? Infinity),
+        outputLimit: Math.min(DEVICE_BROKER_COMMAND_OUTPUT_LIMIT, options?.outputLimit ?? Infinity),
+    });
+}
+
+function iosSimulatorsOfInventory(inventory: ProviderCommandResult): { groups: unknown[]; simulators: Record<string, unknown>[] } | null {
+    let parsed: unknown;
+    try {
+        parsed = JSON.parse(inventory.stdout || "{}");
+    } catch {
+        return null;
+    }
+    const devices = cleanupRecord(parsed) && cleanupRecord(parsed.devices) ? parsed.devices : {};
+    const groups = Object.values(devices);
+    return { groups, simulators: groups.flatMap(group => Array.isArray(group) ? group : []).filter(cleanupRecord) };
+}
+
 function resolveBrokerOwnedIosSimulatorTarget(ownerId: string, device: unknown, normalized: NormalizedBrokerOptions, options?: {timeoutMs: number; outputLimit: number}) {
     const simulatorName = field(device, "simulatorName");
     const recordedUdid = field(device, "udid");
     if (!simulatorName || !simulatorName.startsWith(brokerIosSimulatorPrefix(ownerId))) {
         return { ok: false as const, error: "ios-simulator-not-owner-scoped", missing: ["owner-prefixed simulatorName"] };
     }
-    const executable = executableFor("xcrun", normalized);
-    const inventory = normalized.commandRunner({
-        mode: "exec",
-        provider: "xcrun",
-        executable,
-        args: ["simctl", "list", "devices", "-j"],
-    }, {
-        timeoutMs: Math.min(normalized.commandTimeoutMs, 30000, options?.timeoutMs ?? Infinity),
-        outputLimit: Math.min(DEVICE_BROKER_COMMAND_OUTPUT_LIMIT, options?.outputLimit ?? Infinity),
-    });
+    const inventory = brokerIosSimulatorInventory(normalized, options);
     if (!commandSucceeded(inventory)) {
         return { ok: false as const, error: "ios-simulator-owner-inventory-unavailable", missing: ["readable simctl device inventory"], inventory };
     }
-    let parsed: unknown;
-    try {
-        parsed = JSON.parse(inventory.stdout || "{}");
-    } catch {
-        return { ok: false as const, error: "ios-simulator-owner-inventory-invalid", missing: ["valid simctl JSON device inventory"], inventory };
-    }
-    const groups = parsed && typeof parsed === "object" && !Array.isArray(parsed)
-        && (parsed as { devices?: unknown }).devices && typeof (parsed as { devices?: unknown }).devices === "object"
-        && !Array.isArray((parsed as { devices?: unknown }).devices)
-        ? Object.values((parsed as { devices: Record<string, unknown> }).devices)
-        : [];
-    const simulators = groups.flatMap((group) => Array.isArray(group) ? group : [])
-        .filter((candidate): candidate is Record<string, unknown> => Boolean(candidate && typeof candidate === "object" && !Array.isArray(candidate)));
+    const listed = iosSimulatorsOfInventory(inventory);
+    if (!listed) return { ok: false as const, error: "ios-simulator-owner-inventory-invalid", missing: ["valid simctl JSON device inventory"], inventory };
+    const { groups, simulators } = listed;
     const matches = recordedUdid
         ? simulators.filter((candidate) => field(candidate, "udid") === recordedUdid)
         : simulators.filter((candidate) => field(candidate, "name") === simulatorName);
@@ -10415,6 +10422,74 @@ function brokerDeviceStatusApplication(normalized: NormalizedBrokerOptions) {
     });
 }
 
+/** The AVD, simulator or VM of a creation that was interrupted before its record was written. */
+async function removeUnfinishedBrokerDevice(ownerId: string, stateKey: string, { deviceId, made }: CreationNote, records: readonly unknown[], normalized: NormalizedBrokerOptions): Promise<boolean> {
+    if (stateKey === "android") {
+        const ports = brokerAndroidLifecyclePorts(normalized), root = ports.approvedAvdRoot(made.root);
+        if (!root || !ports.ownedAvdName(made.name, ownerId)) return false;
+        if (!(await ports.avdArtifacts(ownerId, root)).some(artifact => artifact.name === made.name)) return true;
+        const inactive = async () => {
+            const live = await ports.liveAvds();
+            if (!live.ok || live.names.has(made.name)) return false;
+            const processes = await ports.avdProcesses(made.name);
+            return processes.ok && !processes.active;
+        };
+        if (!await inactive()) return false;
+        await ports.removeAvdArtifacts(made.name, ownerId, root, inactive);
+        return true;
+    }
+    const run = async (provider: string, args: string[]) => runBudgetedProviderCommand(normalized,
+        { mode: "exec", provider, executable: executableFor(provider, normalized), args }, { timeoutMs: normalized.commandTimeoutMs, outputLimit: DEVICE_BROKER_COMMAND_OUTPUT_LIMIT });
+    if (stateKey === "ios") {
+        const inventory = brokerIosSimulatorInventory(normalized), listed = commandSucceeded(inventory) ? iosSimulatorsOfInventory(inventory) : null;
+        if (!listed || !made.name.startsWith(brokerIosSimulatorPrefix(ownerId))) return false;
+        const found = simulatorOfCreation({ deviceId, made }, listed.simulators, records);
+        return found.kind === "absent" || found.kind === "made" && commandSucceeded(await run("xcrun", ["simctl", "delete", found.udid]));
+    }
+    const listed = await run("tart", tartListArguments());
+    const state = tartMachineState(commandSucceeded(listed) ? listed.stdout ?? null : null, made.name);
+    return state === "absent" || state === "stopped" && made.nameWasFree && made.name.startsWith(`ccc-${ownerId}-`)
+        && commandSucceeded(await run("tart", ["delete", made.name]));
+}
+
+/** What the creation is about to make, or null when something with that name is there already and will refuse it. */
+async function brokerCreationTarget(stateKey: string, device: unknown, normalized: NormalizedBrokerOptions, avdRoot: string | null): Promise<CreationNote["made"] | null> {
+    if (stateKey === "android") {
+        const name = field(device, "avdName");
+        return name && avdRoot ? { name, nameWasFree: true, root: avdRoot } : null;
+    }
+    if (stateKey === "ios") {
+        const name = field(device, "simulatorName");
+        if (!name) return null;
+        const inventory = brokerIosSimulatorInventory(normalized), listed = commandSucceeded(inventory) ? iosSimulatorsOfInventory(inventory) : null;
+        const before = listed?.simulators.filter(simulator => simulator.name === name).map(simulator => String(simulator.udid));
+        return { name, nameWasFree: before?.length === 0, ...(before ? { before } : {}) };
+    }
+    const name = field(device, "providerInstance");
+    if (!name) return null;
+    const listed = await runBudgetedProviderCommand(normalized, { mode: "exec", provider: "tart", executable: executableFor("tart", normalized), args: tartListArguments() },
+        { timeoutMs: Math.min(normalized.commandTimeoutMs, 10000), outputLimit: DEVICE_BROKER_COMMAND_OUTPUT_LIMIT }).catch(() => null);
+    const state = tartMachineState(listed && commandSucceeded(listed) ? listed.stdout ?? null : null, name);
+    return state === "absent" || state === "unknown" ? { name, nameWasFree: state === "absent" } : null;
+}
+
+/** `note` is called by the ports right before the native tool makes the device. */
+async function withBrokerDeviceCreation<T>(ownerId: string, parsed: CommandParamSuccess, device: unknown, normalized: NormalizedBrokerOptions, avdRoot: string | null, create: (note: () => Promise<undefined>) => Promise<T>): Promise<T> {
+    const { stateKey, deviceId } = parsed;
+    const directory = dirname(ownerDeviceOperationLockFile(ownerId, stateKey, deviceId));
+    const records = () => readOwnerDevices(ownerId, stateKey);
+    await settleCreations({ directory, deviceId, records,
+        whenFree: (id, settle) => withSharedMutationLockAsync(ownerDeviceOperationLockFile(ownerId, stateKey, id), settle, { waitMs: 0, staleMs: 15 * 60 * 1000 }),
+        remove: (note, recorded) => removeUnfinishedBrokerDevice(ownerId, stateKey, note, recorded, normalized) });
+    const result = await create(async () => {
+        const made = await brokerCreationTarget(stateKey, device, normalized, avdRoot);
+        if (made) noteCreation(directory, deviceId, made);
+        return undefined;
+    });
+    forgetRecordedCreations(directory, deviceId, records);
+    return result;
+}
+
 async function lifecycleCommandInvokeUnlocked(ownerId: string, params: unknown, normalized: NormalizedBrokerOptions, physicalLeaseGuard?: PhysicalLeaseReleaseGuard, hyperVDeadlineAt = Number.POSITIVE_INFINITY, hyperVCleanupDeadlineAt = hyperVDeadlineAt, admittedDeviceId?: string): Promise<BrokerRpcResult> {
     const parsed = validateCommandParams(params, admittedDeviceId);
     if (!parsed.ok)
@@ -10495,22 +10570,28 @@ async function lifecycleCommandInvokeUnlocked(ownerId: string, params: unknown, 
     }
     const publicContext = {ownerId, backend: parsed.backend, stateKey: parsed.stateKey, deviceId: parsed.deviceId, command: parsed.command, deleteAvd: parsed.deleteAvd, plan: payload.result};
     if (parsed.backend === "android-emulator" && ["device_create", "device_start", "device_stop", "device_delete"].includes(parsed.command)) {
-        const lifecycle = createBrokerAndroidEmulatorLifecycle(brokerAndroidLifecyclePorts(normalized));
+        const ports = brokerAndroidLifecyclePorts(normalized), lifecycle = createBrokerAndroidEmulatorLifecycle(ports);
         const {providerCommand, execution: _publicExecution, ...facts} = payload.result || {};
         const input = {ownerId, parsed, plan: payload.result ? {...facts, create: parsed.create, preparation: nativeLifecyclePreparation(providerCommand)} : undefined, expectedDevice, createAvdRoot: androidCreateAvdRoot};
-        const result = parsed.command === "device_create" ? await lifecycle.create(input) : parsed.command === "device_start" ? await lifecycle.start(input) : parsed.command === "device_stop" ? await lifecycle.stop(input) : await lifecycle.delete(input);
+        const create = () => withBrokerDeviceCreation(ownerId, parsed, payload.result?.device, normalized, androidCreateAvdRoot, note => createBrokerAndroidEmulatorLifecycle({ ...ports,
+            executePrepared: async (effect, options) => { await note(); return ports.executePrepared(effect, options); } }).create(input));
+        const result = parsed.command === "device_create" ? await create() : parsed.command === "device_start" ? await lifecycle.start(input) : parsed.command === "device_stop" ? await lifecycle.stop(input) : await lifecycle.delete(input);
         return renderBrokerAndroidLifecycle(result, publicContext, redactBrokerDeviceSecrets, ownerDeviceStateFailure, providerFailureDetail);
     }
     if ((parsed.backend === "ios-simulator" || parsed.backend === "macos-vm") && ["device_create", "device_start", "device_stop", "device_delete"].includes(parsed.command)) {
         const {providerCommand, execution: _publicExecution, ...facts} = payload.result || {};
         const input = {ownerId, parsed, plan: payload.result ? {...facts, create: parsed.create, providerCommand: nativeLifecyclePreparation(providerCommand)} : undefined, expectedDevice};
+        const created = <T>(create: () => Promise<T>) => withBrokerDeviceCreation(ownerId, parsed, payload.result?.device, normalized, null, async note => {
+            if (input.plan?.providerCommand?.kind === "ready") await note();
+            return create();
+        });
         if (parsed.backend === "ios-simulator") {
             const lifecycle = createBrokerIosSimulatorLifecycle(brokerIosLifecyclePorts(normalized));
-            const result = parsed.command === "device_create" ? await lifecycle.create(input) : parsed.command === "device_start" ? await lifecycle.start(input) : parsed.command === "device_stop" ? await lifecycle.stop(input) : await lifecycle.delete(input);
+            const result = parsed.command === "device_create" ? await created(() => lifecycle.create(input)) : parsed.command === "device_start" ? await lifecycle.start(input) : parsed.command === "device_stop" ? await lifecycle.stop(input) : await lifecycle.delete(input);
             return renderBrokerIosMacosLifecycle(result, publicContext, redactBrokerDeviceSecrets, ownerDeviceStateFailure, providerFailureDetail);
         }
         const lifecycle = createBrokerMacosVmLifecycle(brokerMacosLifecyclePorts(normalized));
-        const result = parsed.command === "device_create" ? await lifecycle.create(input) : parsed.command === "device_start" ? await lifecycle.start(input) : parsed.command === "device_stop" ? await lifecycle.stop(input) : await lifecycle.delete(input);
+        const result = parsed.command === "device_create" ? await created(() => lifecycle.create(input)) : parsed.command === "device_start" ? await lifecycle.start(input) : parsed.command === "device_stop" ? await lifecycle.stop(input) : await lifecycle.delete(input);
         return renderBrokerIosMacosLifecycle(result, publicContext, redactBrokerDeviceSecrets, ownerDeviceStateFailure, providerFailureDetail);
     }
     if (parsed.backend === "windows-sandbox" && ["device_start", "device_stop", "device_delete"].includes(parsed.command)) {

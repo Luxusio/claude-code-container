@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -71,6 +71,37 @@ describe("Android emulator lifecycle current public MCP lifecycle", () => {
             } catch (error) { failures.push(error); }
             finally { try { await emitted.close(); } catch (error) { failures.push(error); } }
             if (failures.length) throw new AggregateError(failures, "emitted lifecycle assertion precedes cleanup failures");
+        });
+    });
+
+    it("makes a device again after CCC was killed between its AVD and its record, and keeps an AVD of nobody knows whom", async () => {
+        assertCurrentAndroidLifecycleEmission();
+        await withAndroidLifecycleFixture("killed-create", async (c, ownerId) => {
+            const doomed = new Client({ name: "android-lifecycle-killed", version: "1" }, { capabilities: {} });
+            await doomed.connect(new StdioClientTransport({ command: process.execPath,
+                args: [join(project, "dist/device-lab-mcp/server.mjs")], cwd: project,
+                env: { ...deviceLabTestHomeEnvironment(c.homeDir), PATH: c.binDir, NODE_ENV: "test", FAKE_ANDROID_LOG: c.logPath,
+                    NODE_OPTIONS: "--require=" + JSON.stringify(join(c.homeDir, "node-provider-routing.cjs")) },
+            }));
+            const args = { name: "Killed", deviceId: "android-killed", port: 5676, systemImage: ANDROID_SYSTEM_IMAGE, implicitBroker: false, detail: true };
+            const avd = join(c.homeDir, ".android", "avd", `ccc-${ownerId}-killed.avd`), half = join(avd, "half-made");
+            writeFileSync(join(c.homeDir, "fake-android-create-killed"), "");
+            await expect(doomed.callTool({ name: "create_android_emulator", arguments: args })).rejects.toThrow();
+            await doomed.close();
+            expect(existsSync(avd)).toBe(true);
+            expect(androidRawState(c.homeDir, ownerId).devices).toEqual([]);
+            writeFileSync(half, "");
+
+            const created = await c.client.callTool({ name: "create_android_emulator", arguments: args });
+            expect(created.isError, toolText(created)).not.toBe(true);
+            expect(existsSync(avd)).toBe(true);
+            expect(existsSync(half)).toBe(false);
+
+            const foreign = join(c.homeDir, ".android", "avd", `ccc-${ownerId}-kept`);
+            mkdirSync(`${foreign}.avd`); writeFileSync(`${foreign}.ini`, `path=${foreign}.avd\n`);
+            const refused = await c.client.callTool({ name: "create_android_emulator", arguments: { ...args, name: "Kept", deviceId: "android-kept", port: 5678 } });
+            expect(toolText(refused)).toContain("artifacts already exist");
+            expect(existsSync(`${foreign}.avd`)).toBe(true);
         });
     });
 

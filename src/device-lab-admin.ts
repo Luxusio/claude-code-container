@@ -38,7 +38,7 @@ export type DeviceLabWiringDiagnostic = {
 
 export type HyperVSetupHostResult = { ok: boolean; text: string };
 import { createDeviceAdminAllProjectCleanup } from "./device-admin/application/device-admin-cleanup.js";
-import type { CleanupAllProjectsResult } from "./device-admin/domain/device-admin-cleanup.js";
+import { VIRTUAL_MACHINE_LEFT_RUNNING, type CleanupAllProjectsResult } from "./device-admin/domain/device-admin-cleanup.js";
 import { createDeviceAdminPrune } from "./device-admin/application/device-admin-prune.js";
 import { admitDeviceAdminInventoryCommand } from "./device-admin/domain/device-admin-inventory.js";
 import { createDeviceAdminInventory } from "./device-admin/application/device-admin-inventory.js";
@@ -633,6 +633,8 @@ function formatAllProjectCleanup(result: CleanupAllProjectsResult): string {
     }
     if (stopped === 0) lines.push("stopped: 0");
     if (failed > 0) lines.push(`failed: ${failed}`);
+    const running = result.projects.flatMap(({ results }) => results).filter(device => device.reason === VIRTUAL_MACHINE_LEFT_RUNNING).length;
+    if (running > 0) lines.push(`still running: ${running}`);
     lines.push(`skipped: ${skipped}`);
     return `${lines.join("\n")}\n`;
 }
