@@ -154,7 +154,8 @@ export async function createSession(app: App, projectId: string, like?: Session,
 
 /** Everything that is chosen for a new session, and its start. */
 function sessionChoice(app: App, project: Project, offered: Offers, like: Session | undefined, update: () => void, at?: string) {
-    const {profiles,defaultTool,missing = [],usual,extended} = offered;
+    const {profiles,defaultTool,usual,extended} = offered;
+    let {missing = []} = offered;
     const more = (list: Choice[]) => list.map(c => ({value:c.id,label:c.title}));
     const usualTool = defaultTool === "agy" ? "antigravity" : defaultTool, base = {tool:usualTool,...usual};
     const toolOptions = [...[...agents,"shell"].map(id => [id,runtimes[id]]).map(([value,label]) => ({value,label,logo:value})),...more(extended.runtimes).map(o => ({...o,logo:"plugin"}))];
@@ -300,6 +301,8 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
         container.show(docker);
         update();
     }
+    // A tool was installed or removed while the dialog is open.
+    const offTools = app.onEvents(["tools.changed"],() => void page().store.loadOptions().then(now => { ({missing} = now); draw(); },() => undefined));
     let start: (() => Promise<Session>) | undefined, session: Session | undefined, asked: Promise<Session> | undefined;
     runtime.root.addEventListener("change",() => { named = true; tool = runtime.value; });
     environment.addEventListener("change",() => { open = replaced = false; why.hidden = true; wanted.environment = environment.value; });
@@ -338,6 +341,6 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
         },
         started:() => ({session,asked}),
         /** The dialog was closed. */
-        end() { container.end(); },
+        end() { container.end(); offTools(); },
     };
 }

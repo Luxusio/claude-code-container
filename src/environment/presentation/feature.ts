@@ -6,7 +6,7 @@ import { listProfiles } from "../../profile.js";
 import { hostSocketAllowed } from "../../container-restart-guidance.js";
 import { ProjectError } from "../../project/domain/registry.js";
 import { portableSettings } from "../../home/presentation/settings.js";
-import { missingAgents } from "../../server/adapters/environments.js";
+import { localTools } from "../../tool/adapters/local.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import { action, reading, type FeatureFactory } from "../../server/presentation/feature.js";
 import { inside } from "../../server/adapters/session-folders.js";
@@ -81,7 +81,7 @@ export const environmentFeature = (launcher?: WorkerLauncher): FeatureFactory =>
                 const {container:{state,reason}} = await environments.state({project});
                 const problem = state !== "unavailable" ? undefined : reason === "engine-missing" ? reason : reason === "engine-unsupported" ? undefined : "engine-unavailable";
                 if (!problem) throw new ServerError("changed","Docker does not need this. Look at the container again.");
-                const missing = new Set<string>(missingAgents()), usual = portableSettings().defaultTool;
+                const missing = new Set<string>((await localTools.all()).all.filter(t => !t.found).map(t => t.tool)), usual = portableSettings().defaultTool;
                 const runtime = ([usual,"claude","codex"] as const).find(tool => (tool === "claude" || tool === "codex") && !missing.has(tool)) as "claude" | "codex" | undefined;
                 if (!runtime) throw new ServerError("no-agent","Claude and Codex are not installed on this computer.");
                 const {id} = await sessions.start({project,environment:"local",runtime,origin:"user",client,cols:120,rows:32,requestId,title:"Docker 해결",

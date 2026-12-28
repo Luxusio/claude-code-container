@@ -1,0 +1,69 @@
+import { execFile } from "node:child_process";
+import { existsSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { delimiter, extname, join } from "node:path";
+import { z } from "zod";
+import { ServerError } from "../../server/adapters/errors.js";
+import { jsonStore } from "../../server/adapters/json-store.js";
+import { behind, inFolders, namesOf } from "../../server/adapters/program.js";
+import { terminalEnvironment } from "../../terminal/adapters/shell.js";
+import { createFinder, type Ports } from "../application/finder.js";
+import { officialFolder } from "./official.js";
+import { commandOf, tools, versionIn, type Program, type Search, type Tool } from "../domain/index.js";
+
+const windows = process.platform === "win32";
+/** Belongs to this computer, so it is not in the settings that the user takes to another one. */
+const choices = jsonStore<{files: Partial<Record<Tool,string>>}>({file:"tools/chosen.json",version:1,initial:() => ({files:{}}),
+    schema:z.strictObject({files:z.partialRecord(z.enum(tools),z.string().min(1).max(4096))})});
+export function choose(tool: Tool, file: string | undefined) {
+    choices.update(content => { if (file === undefined) delete content.files[tool]; else content.files[tool] = file; });
+}
+
+/** Runs to its end and gives what it wrote. */
+function output({file,args}: Program, more: string[], folder: string, patience: number) {
+    return new Promise<string>((done,failed) => {
+        const cwd = existsSync(folder) ? folder : homedir();
+        const child = execFile(file,[...args,...more],{cwd,env:terminalEnvironment(cwd),timeout:patience,killSignal:"SIGKILL",windowsHide:true,maxBuffer:1024 * 1024},(error,out,wrong) => {
+            if (!error) return void done(out);
+            const said = wrong.trim().split("\n")[0].slice(0,300);
+            failed(new Error(error.killed ? "It did not answer in " + patience / 1000 + " seconds." : said || (typeof error.code === "number" ? "It ended with code " + error.code + "." : error.message.split("\n")[0].slice(0,300))));
+        });
+        // Whoever waits for an input gets none.
+        child.stdin?.end();
+    });
+}
+const inPath = (command: string, env: Record<string,string>) => inFolders(command,env,windows,(env.PATH ?? "").split(windows ? ";" : delimiter));
+
+/** Version managers put their programs into PATH only in a shell that loads their profile, and choose by folder. Each is asked by its own command. */
+const managers: {command: string; ask(command: string): string[]}[] = [{command:"mise",ask:command => ["which",command]}];
+const places: Ports["places"] = [
+    {source:"path",ask:async (tool,folder) => ({where:"PATH",files:inPath(commandOf(tool),terminalEnvironment(folder))})},
+    ...managers.map(({command,ask}): Ports["places"][number] => ({source:"manager",async ask(tool,folder) {
+        const env = terminalEnvironment(folder), [manager] = inPath(command,env), program = manager === undefined ? undefined : behind(manager);
+        if (!program) return {where:"",files:[]};
+        const where = [command,...ask(commandOf(tool))].join(" ");
+        try {
+            const named = (await output(program,ask(commandOf(tool)),folder,10_000)).trim().split(/\r?\n/)[0];
+            // On Windows it names the file without its ending.
+            return {where,files:named ? extname(named) || !windows ? [named] : namesOf(named,env,true).filter(f => existsSync(f)) : []};
+        } catch (error) { return {where,files:[],why:(error as Error).message}; }
+    }})),
+    {source:"official",async ask(tool,folder) {
+        const env = terminalEnvironment(folder), at = officialFolder(tool,homedir(),env,windows);
+        return at === undefined ? {where:"",files:[]} : {where:join(at,commandOf(tool)),files:inFolders(commandOf(tool),env,windows,[at])};
+    }},
+];
+
+export const localTools = createFinder({places,behind,home:homedir(),
+    chosen(tool) { try { return choices.read().files[tool]; } catch { return undefined; } },
+    identity(file) { try { const s = statSync(file); return s.isFile() ? [s.dev,s.ino,s.size,s.mtimeMs].join() : undefined; } catch { return undefined; } },
+    // The stand-ins of tests are no real tools, and note every start.
+    version:async (program,folder) => process.env.CCC_PROGRAM_FOLDERS === "given" ? undefined : versionIn(await output(program,["--version"],folder,15_000))});
+
+/** What starts a tool in a folder. Refuses before a session exists, and says where CCC looked. */
+export async function startOf(tool: Tool, folder: string): Promise<Program> {
+    const {found,looked} = await localTools.find(tool,folder);
+    if (!found) throw notFound({tool,looked});
+    return {file:found.file,args:found.args};
+}
+export const notFound = ({tool,looked}: Search) => new ServerError("runtime-missing",commandOf(tool) + (looked.some(l => l.problem === "broken") ? " does not run on this computer." : " is not installed on this computer."),{tool,looked});

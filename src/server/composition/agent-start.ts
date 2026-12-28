@@ -19,7 +19,8 @@ import type { Hold } from "../../terminal/application/hold.js";
 import type { Command } from "../../terminal/ports/host.js";
 import { preparedContainer } from "../adapters/containers.js";
 import { ServerError } from "../adapters/errors.js";
-import { program } from "../adapters/program.js";
+import { startOf } from "../../tool/adapters/local.js";
+import type { Program } from "../../tool/domain/index.js";
 import type { AccountAssignment, AccountService, PluginService } from "../presentation/services.js";
 import { referencesOf, type Folders } from "./session-place.js";
 
@@ -73,7 +74,7 @@ export async function toolCommand({entry,container}: Pick<AgentStartPorts,"entry
     {environment,profile,root,cwd}: {environment: string; profile: string; root: string; cwd: string}): Promise<Command> {
     const env = terminalEnvironment(cwd), words = resuming[runtime](id);
     if (environment === "local") {
-        const {file,args} = program(runtime,env);
+        const {file,args} = await startOf(runtime,cwd);
         return {file,args:[...args,...words],cwd,mode:"pty",env};
     }
     checkAgentFolder(root,cwd);
@@ -116,10 +117,12 @@ interface AgentCommand {
     entry: string;
     account?: AccountAssignment;
     container?: string;
+    /** What starts the CLI on this computer. */
+    program?: Program;
 }
 /** Turns the choice of environment and runtime into one command. The account was decided before. */
 export function agentCommand(request: AgentCommand): Command {
-    const {environment,provider,cwd,profile,port,key,task,prompt,resume,fork = false,folders = [],plugins = [],skills = [],main,readable,entry,account,container} = request;
+    const {environment,provider,cwd,profile,port,key,task,prompt,resume,fork = false,folders = [],plugins = [],skills = [],main,readable,entry,account,container,program} = request;
     if (main !== undefined && (environment !== "local" || provider !== "claude")) throw new ServerError("unsupported","The main agent runs as Claude on this computer.");
     if (prompt) checkPrompt(provider,prompt);
     const conversation = resume === undefined ? [] : resumeArguments(provider,resume,fork);
@@ -132,8 +135,9 @@ export function agentCommand(request: AgentCommand): Command {
         if (profile !== "default") throw new ServerError("unsupported","Agents on this computer use its own login. Select Docker for a CCC profile.");
         const url = hostUrl(port);
         const hooks = localHooks();
-        const [name,...args] = nativeArguments(provider,url,task,prompt,folders,{plugins,skills,main,readable,conversation,hooks});
-        const {file,args:before} = program(name,env), direct = {file,args:[...before,...args]};
+        if (!program) throw new Error("The program was not looked for.");
+        const [,...args] = nativeArguments(provider,url,task,prompt,folders,{plugins,skills,main,readable,conversation,hooks});
+        const {file,args:before} = program, direct = {file,args:[...before,...args]};
         return {...(provider === "codex" && mode === "pty" ? linkedCodex(before[0] ?? file,args) : direct),cwd,mode,env:{...env,...hooks.env,...agentIdentity(key,url)}};
     }
     const command = containerAgent(entry,provider,port,key,profile,task,prompt,{plugins,skills,readable,conversation});
@@ -204,6 +208,7 @@ export async function prepareAgent(ports: AgentStartPorts, work: AgentWork): Pro
     }
     // `ccc` would pull an image, create a container or replace a stopped one, which is the user's decision.
     const prepared = docker && joins ? await agentContainer(cwd,profile,ports.container) : undefined;
+    const program = docker ? undefined : await startOf(provider,cwd);
     // An agent works without its plugins, for example if nobody can read which ones are on. The plugin page tells why.
     let plugins: string[] = [];
     try { if (main === undefined && provider !== "antigravity") plugins = ports.plugins?.()?.names(work.project) ?? []; }
@@ -222,7 +227,7 @@ export async function prepareAgent(ports: AgentStartPorts, work: AgentWork): Pro
             folders:others.map(o => o.cwd),plugins,main,
             ...(provider === "claude" && main === undefined ? {readable:docker ? attachedInContainer : attachmentFolder(work.project)} : {}),
             skills:provider === "claude" ? [...skills,claudeLink(docker ? profile : undefined)] : skills,
-            entry:ports.entry,account,container:prepared});
+            entry:ports.entry,account,container:prepared,program});
     }
     return {refs,begin};
 }
