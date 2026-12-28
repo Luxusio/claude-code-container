@@ -1,380 +1,53 @@
+# Replaces .github/workflows/ci.yml on a throwaway branch claude/try-daily-<topic> only. Put the wanted tasks into IDS and the wanted systems into os.
 name: CI
-
 on:
   push:
-    branches: [master, "claude/**", feature/device-mcp-squashed, "fix/post-merge-ci-*"]
-  pull_request:
-    branches: [master, "claude/**", feature/device-mcp-squashed]
-
-  # A release runs all of this first.
-  workflow_call:
-
+    branches: ["claude/try-daily-**"]
 permissions:
   contents: read
-
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  # Where others build on, a run is finished, and only the newest commit waits. Otherwise nobody would ever see a whole one.
-  cancel-in-progress: ${{ github.ref != 'refs/heads/master' && github.ref != 'refs/heads/claude/cause-together' }}
-
+  group: ${{ github.ref }}
+  cancel-in-progress: true
 jobs:
-  # Everything takes a long time on many machines, and only a few run at once for all branches together. It runs for requests,
-  # releases and the branches that others build on. A branch with work in progress gets the static checks, the rules of the
-  # structure and the tests that its changes reach. macOS has the fewest machines, so it is only tried before a release.
-  scope:
-    runs-on: ubuntu-latest
-    outputs:
-      full: ${{ steps.scope.outputs.full }}
-      base: ${{ steps.scope.outputs.base }}
-      os: ${{ steps.scope.outputs.os }}
-      parts: ${{ steps.scope.outputs.parts }}
-      hyper-v: ${{ steps.scope.outputs.hyper-v }}
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-
-      - name: Choose the checks
-        id: scope
-        env:
-          EVENT: ${{ github.event_name }}
-          REF: ${{ github.ref }}
-          SHARED: master claude/project-thread-qr82k3 claude/cause-together claude/cause-checks claude/cause-checks-systems
-        run: |
-          full=true base=
-          if [ "$EVENT" = push ] && [[ "$REF" = refs/heads/* ]] && [[ " $SHARED " != *" ${REF#refs/heads/} "* ]]; then
-            full=false least=
-            # The shared branch that this one is closest to.
-            for branch in $SHARED; do
-              found=$(git merge-base HEAD "origin/$branch" 2>/dev/null) || continue
-              count=$(git rev-list --count "$found..HEAD")
-              if [ -z "$least" ] || [ "$count" -lt "$least" ]; then least=$count base=$found; fi
-            done
-            # Without one nobody knows what changed, nor if a shared branch already has this commit.
-            if [ -z "$base" ] || [ "$least" = 0 ]; then full=true base=; fi
-          fi
-          os='["ubuntu-latest","windows-latest"]' parts='[1,2,3,4]' hyper_v=true
-          if [ "$EVENT" != push ] || [[ "$REF" != refs/heads/* ]]; then os='["ubuntu-latest","windows-latest","macos-latest"]'; fi
-          # Only for trying macOS. The others run in the branch that this one comes from.
-          case "$REF" in */claude/cause-checks-systems) os='["macos-latest"]';; esac
-          if [ "$full" = false ]; then
-            os='["ubuntu-latest"]' parts='[1,2]'
-            git diff --name-only "$base" HEAD | grep -qiE 'hyper-v|\.psm?1$|^\.github/' || hyper_v=false
-          fi
-          printf '%s\n' "full=$full" "base=$base" "os=$os" "parts=$parts" "hyper-v=$hyper_v" | tee -a "$GITHUB_OUTPUT"
-
-  static:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          # The lists of exceptions are compared with an older commit.
-          fetch-depth: 0
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v5
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: |
-            package-lock.json
-            desktop/package-lock.json
-
-      - name: Install dependencies
-        run: npm ci && npm ci --prefix desktop --ignore-scripts
-
-      - name: Lists of exceptions only shrink
-        env:
-          BASE: ${{ github.base_ref }}
-        run: |
-          for branch in "$BASE" claude/project-thread-qr82k3 master; do
-            if [ -n "$branch" ] && git rev-parse --verify --quiet "origin/$branch" >/dev/null; then
-              node scripts/check-guards.mjs "$(git merge-base HEAD "origin/$branch")"
-              exit
-            fi
-          done
-
-      - name: Type checks
-        run: npm run typecheck
-
-      - name: Verify packaged Hyper-V assets
-        run: npm run test:hyper-v:package
-
-      - name: Type check the desktop app
-        run: npm run typecheck --prefix desktop
-
-      # The desktop app on its own, because only with its packages the types of Electron are known.
-      - name: Lint
-        run: npm run lint && npx eslint desktop/src/
-
-      - name: Test scripts
-        run: npm run test:scripts
-
-      - name: Test packages
-        run: npm run test:packages
-
-      - name: Test localhost proxy
-        run: npm run test:go
-
-  unit:
-    needs: scope
+  daily:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(needs.scope.outputs.os) }}
-        part: ${{ fromJSON(needs.scope.outputs.parts) }}
+        os: [windows-latest, macos-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-    env:
-      LANG: ko_KR.UTF-8
-      TZ: Asia/Seoul
+    timeout-minutes: 40
     defaults:
       run:
         shell: bash
-        working-directory: "홍길동 test/ccc"
+    env:
+      IDS: A5 A6 B1
     steps:
       - uses: actions/checkout@v5
-        with:
-          path: "홍길동 test/ccc"
-          fetch-depth: 0
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v5
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: "홍길동 test/ccc/package-lock.json"
-
-      - name: Install dependencies and build
-        run: npm ci
-
-      # The name of the user is also in the path of the temporary folder. Windows PowerShell 5.1 and tar know only the letters of the
-      # system's code page. That is a western one here, so an é is for this computer what 홍 is for a Korean one.
-      - name: Temporary folder with such a name
-        if: runner.os == 'Windows'
-        run: |
-          mkdir -p "$RUNNER_TEMP/José test"
-          echo "TEMP=$(cygpath -w "$RUNNER_TEMP/José test")" >> "$GITHUB_ENV"
-          echo "TMP=$(cygpath -w "$RUNNER_TEMP/José test")" >> "$GITHUB_ENV"
-
-      # What the container has for pictures and windows. Without them the tests of the clipboard skip themselves.
-      - name: X server and picture programs
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb xclip scrot
-
-      - name: Test
-        if: needs.scope.outputs.full == 'true'
-        run: npx vitest run --shard ${{ matrix.part }}/4 --exclude src/__tests__/e2e.test.ts --exclude src/__tests__/e2e-podman.test.ts --exclude src/__tests__/chrome-devtools-integration.test.ts
-
-      - name: Test the rules of the structure
-        if: needs.scope.outputs.full != 'true' && matrix.part == 1
-        run: npx vitest run src/__tests__/architecture
-
-      # One of the two parts may have nothing to do, but a change of the program that reaches no test at all is a mistake here.
-      - name: See that the changes reach a test
-        if: needs.scope.outputs.full != 'true' && matrix.part == 1 && !cancelled()
-        env:
-          BASE: ${{ needs.scope.outputs.base }}
-        run: |
-          if git diff --name-only --diff-filter=d "$BASE" HEAD | grep -qE '^(src|packages)/.*\.(ts|tsx|mjs|js)$'; then
-            npx vitest list --filesOnly --changed "$BASE" | tee "$RUNNER_TEMP/reached.txt"
-            test -s "$RUNNER_TEMP/reached.txt"
-          fi
-
-      - name: Test what the changes reach
-        if: needs.scope.outputs.full != 'true' && !cancelled()
-        run: npx vitest run --changed ${{ needs.scope.outputs.base }} --passWithNoTests --shard ${{ matrix.part }}/2 --exclude "src/__tests__/architecture/**" --exclude src/__tests__/e2e.test.ts --exclude src/__tests__/e2e-podman.test.ts --exclude src/__tests__/chrome-devtools-integration.test.ts
-
-      - name: Test scripts and packages
-        if: matrix.part == 1 && runner.os != 'Linux' && !cancelled()
-        run: npm run test:scripts && npm run test:packages
-
-  page:
-    needs: scope
-    if: needs.scope.outputs.full == 'true' && github.ref != 'refs/heads/claude/cause-checks-systems'
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [1, 2, 3, 4, 5, 6]
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v5
-
       - uses: actions/setup-node@v5
         with:
           node-version: 24
           cache: npm
-
-      - name: Install dependencies and build
-        run: npm ci
-
-      - name: Playwright and Chromium, beside the repository
+      - run: npm ci
+      - name: Real Claude Code, Codex and Chromium
         run: |
-          mkdir -p "$RUNNER_TEMP/pw" && cd "$RUNNER_TEMP/pw"
-          npm init -y > /dev/null
-          npm install playwright-core
-          npx playwright-core install --with-deps chromium
-          echo "PW=$RUNNER_TEMP/pw/node_modules/playwright-core" >> "$GITHUB_ENV"
-          echo "BIN=$(node -p "require('playwright-core').chromium.executablePath()")" >> "$GITHUB_ENV"
-
-      - name: Look at the pages
-        run: node scripts/page-checks.mjs --part ${{ matrix.part }}/6
-
-  e2e-docker:
-    needs: scope
-    if: needs.scope.outputs.full == 'true' && github.ref != 'refs/heads/claude/cause-checks-systems'
-    # The real lifecycle with a real Docker, and the image that users of the npm package build.
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v5
+          mkdir -p "$RUNNER_TEMP/tools" && cd "$RUNNER_TEMP/tools" && npm init -y > /dev/null
+          npm install @anthropic-ai/claude-code @openai/codex playwright-core
+          node node_modules/@anthropic-ai/claude-code/install.cjs
+          npx playwright-core install chromium
+          node -e 'console.log("DAILY_TOOLS=" + process.cwd())' >> "$GITHUB_ENV"
+      - run: node scripts/daily/run.mjs $IDS
+        timeout-minutes: 12
+      - name: A Mac without the tools of Apple
+        if: always() && runner.os == 'macOS'
+        run: |
+          sudo mkdir /away
+          for d in /Applications/Xcode*.app /Library/Developer/CommandLineTools; do sudo mv "$d" /away/ || true; done 2>/dev/null || true
+          ls -d /Applications/Xcode* /Library/Developer/CommandLineTools || true
+          for g in /opt/homebrew/bin/git /usr/local/bin/git; do sudo rm -f $g; done
+          which git; git --version || true; xcode-select -p || true
+          DAILY_GIT=offer DAILY_OUT=$PWD/results/daily/offer node scripts/daily/run.mjs A6
+      - if: always()
+        uses: actions/upload-artifact@v5
         with:
-          node-version: 24
-          cache: npm
-
-      - name: Install dependencies and build
-        run: npm ci
-
-      - name: Real Docker
-        run: node scripts/run-every-test.mjs src/__tests__/e2e.test.ts
-        env:
-          CCC_E2E_SKIP_BUILD: "1"
-
-      - name: Image of the npm package
-        run: node scripts/build-distribution-image.mjs --runtime docker
-
-      - name: Start that image
-        run: docker run --rm ccc bash -lc 'claude --version; node --version; git --version'
-
-      - name: Folders of a running container
-        run: node scripts/run-every-test.mjs src/__tests__/attached-folders.docker.test.ts
-        env:
-          # The runner has Podman too, which CCC would prefer.
-          CCC_RUNTIME: docker
-
-  podman:
-    needs: scope
-    if: needs.scope.outputs.full == 'true' && github.ref != 'refs/heads/claude/cause-checks-systems'
-    # Verifies the Podman runtime path: build + tests on a host where podman
-    # is the only runtime available. Uses CCC_RUNTIME=podman to force selection
-    # even if docker ends up on PATH on the runner.
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v5
-        with:
-          node-version: 24
-          cache: npm
-
-      - name: Install Podman
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y podman uidmap slirp4netns fuse-overlayfs
-          podman --version
-          podman info >/dev/null
-
-      - name: Verify Containerfile exists and matches Dockerfile
-        run: |
-          test -f Containerfile
-          diff Dockerfile Containerfile
-
-      - name: Install dependencies and build
-        run: npm ci
-
-      - name: Test (podman-forced runtime)
-        run: npx vitest run runtime container docker podman --exclude src/__tests__/e2e.test.ts --exclude src/__tests__/e2e-podman.test.ts
-        env:
-          CCC_RUNTIME: podman
-
-      - name: Smoke — ccc runtime subcommand
-        run: |
-          node dist/index.js runtime
-        env:
-          CCC_RUNTIME: podman
-
-      # Builds the image with `podman build` and runs the lifecycle against a live rootless Podman.
-      - name: E2E — podman lifecycle
-        run: node scripts/run-every-test.mjs src/__tests__/e2e-podman.test.ts
-        env:
-          CCC_RUNTIME: podman
-
-  image:
-    needs: scope
-    if: needs.scope.outputs.full == 'true' && github.ref != 'refs/heads/claude/cause-checks-systems'
-    # The image that a release publishes, and the browser tests inside of it.
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-
-      - name: Build image
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: docker build --secret id=github_token,env=GITHUB_TOKEN -t ccc-image-test .
-
-      # The user of the image is not the one who owns the checkout, so it works on a copy of its own.
-      # The image has no compiler, so node-pty is only unpacked. These tests do not use it.
-      - name: Integration tests inside
-        run: |
-          git archive --format=tar --prefix=ccc/ -o "$RUNNER_TEMP/source.tar" HEAD
-          docker run --rm -v "$RUNNER_TEMP/source.tar:/source.tar:ro" -e CI=true ccc-image-test \
-            bash -lc 'set -e; id; tar -xf /source.tar -C /tmp; cd /tmp/ccc; rm mise.toml; node --version; npm ci --ignore-scripts; npm run build; node scripts/run-every-test.mjs src/__tests__/chrome-devtools-integration.test.ts'
-
-  chrome-devtools-test:
-    needs: scope
-    if: needs.scope.outputs.full == 'true' && github.ref != 'refs/heads/claude/cause-checks-systems'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v5
-        with:
-          node-version: 24
-          cache: npm
-
-      - name: Install dependencies and build
-        run: npm ci
-
-      - name: Install Playwright Chromium
-        run: npx playwright install --with-deps chromium
-
-      - name: Run chrome-devtools integration tests
-        run: node scripts/run-every-test.mjs src/__tests__/chrome-devtools-integration.test.ts
-        env:
-          CI: true
-
-  hyper-v-powershell-static:
-    needs: scope
-    if: needs.scope.outputs.hyper-v == 'true'
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v5
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v5
-        with:
-          node-version: 24
-          cache: npm
-
-      - name: Install dependencies
-        run: npm ci
-
-      # Build first. The parser check reads the session bootstrap out of dist/, because that
-      # bootstrap is PowerShell assembled from a TypeScript string array and exists on no source
-      # path. Running the check on a tree without dist/ silently dropped it from the file list, so
-      # the one job with a real PowerShell parser was not parsing the one file nothing else can.
-      - name: Build
-        run: npm run build
-
-      - name: Parse and analyze Hyper-V PowerShell
-        run: npm run test:hyper-v:pester
-
-      - name: Verify packaged Hyper-V assets without host mutation
-        run: npm run test:hyper-v:package
+          name: daily-${{ matrix.os }}
+          path: results/daily
