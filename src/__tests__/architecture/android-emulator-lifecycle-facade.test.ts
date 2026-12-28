@@ -187,7 +187,7 @@ describe.each(["source", "emitted"] as const)("direct Android stop completion th
             }
             const stopped = await c.client.callTool({ name: "stop", arguments: { deviceId } });
             expect(stopped.isError, toolText(stopped)).not.toBe(true);
-            expect(androidRawState(c.homeDir, ownerId).devices[0]).toMatchObject({ status: "stopped", runtime: null, appium: null, recording: null });
+            expect(androidRawState(c.homeDir, ownerId).devices[0]).toMatchObject({ status: "stopped", runtime: null, appium: null, recording: original.recording });
             const deleted = await c.client.callTool({ name: "delete", arguments: { deviceId, deleteAvd: true, confirmDestructive: true } });
             expect(deleted.isError, toolText(deleted)).not.toBe(true); expect(androidRawState(c.homeDir, ownerId).devices).toEqual([]);
         }, options);
@@ -270,7 +270,7 @@ describe.each(["source", "emitted"] as const)("direct Android stop completion th
             const before = readFileSync(c.logPath, "utf8");
             const stopped = await c.client.callTool({ name: "stop", arguments: { deviceId } });
             expect(stopped.isError, toolText(stopped)).not.toBe(true);
-            expect(androidRawState(c.homeDir, ownerId).devices[0]).toMatchObject({ status: "stopped", pid: null, runtime: null, recording: null, appium: null, lifecycle: null });
+            expect(androidRawState(c.homeDir, ownerId).devices[0]).toMatchObject({ status: "stopped", pid: null, runtime: null, recording: { active: false, remotePath: "/sdcard/stale.mp4", endedAt: expect.any(String) }, appium: null, lifecycle: null });
             const effects = readFileSync(c.logPath, "utf8").slice(before.length);
             const serialEffects = effects.split("\n").filter(line => / shell pkill | emu kill$/.test(line));
             expect(serialEffects).toEqual([`adb -s ${serial} shell pkill -2 screenrecord`, `adb -s ${serial} emu kill`]);

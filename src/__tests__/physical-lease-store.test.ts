@@ -700,7 +700,7 @@ describe("device-lab MCP direct physical lease store", () => {
         expect(readdirSync(join(homedir(), ".ccc/devices/physical-leases")).filter((name) => name.includes("mutation.lock"))).toEqual([]);
     });
 
-    it("heartbeats reject foreign and expired owner leases, and prune removes expired owner aggregate locks", () => {
+    it("heartbeats reject foreign leases and renew an expired own one, and prune removes expired owner aggregate locks", () => {
         const ownExpired = "OWN-EXPIRED";
         const foreign = "FOREIGN";
         mkdirSync(join(homedir(), ".ccc/devices/physical-leases/ios-device/locks"), { recursive: true });
@@ -730,9 +730,8 @@ describe("device-lab MCP direct physical lease store", () => {
             conflict: expect.objectContaining({ ownerId: "foreign-owner" }),
         }));
         expect(heartbeatPhysicalLease("ios-device", ownExpired, "ios-expired")).toEqual(expect.objectContaining({
-            ok: false,
-            error: "physical-lease-expired",
-            pruned: true,
+            ok: true,
+            lease: expect.objectContaining({ ownerId: ownerId(), deviceId: "ios-expired" }),
         }));
 
         writeFileSync(lockPath("ios-device", ownExpired), JSON.stringify(expiredLease));

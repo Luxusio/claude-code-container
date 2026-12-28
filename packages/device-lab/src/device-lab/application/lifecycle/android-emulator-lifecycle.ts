@@ -1,5 +1,6 @@
 import { brokerAndroidAvdName, brokerAndroidCommandSucceeded, brokerAndroidField, brokerAndroidNumber, brokerAndroidRecord, brokerAndroidReplacement, brokerAndroidSerial } from "../../domain/lifecycle/android-emulator-lifecycle.js";
 import { ANDROID_STOP_CONFIRMATION_MS } from "../../domain/operation-limits.js";
+import type { MachineState } from "../../../../providers/domain/lifecycle/machine-state.mjs";
 import type { BrokerAndroidBoot, BrokerAndroidLifecycleInput, BrokerAndroidLifecycleRequest, BrokerAndroidLifecycleOutcome, BrokerAndroidOutcomeFacts, BrokerAndroidPreparation, BrokerAndroidRollback, BrokerAndroidFailureReason, BrokerAndroidProviderResult, BrokerAndroidPublication } from "../../domain/lifecycle/android-emulator-lifecycle.js";
 import type { BrokerAndroidCreatePortAllocation, BrokerAndroidCreatePortAllocationPorts, BrokerAndroidEmulatorLifecyclePorts, BrokerAndroidPreparationPorts } from "../../ports/lifecycle/android-emulator-lifecycle.js";
 
@@ -61,6 +62,16 @@ export function createBrokerAndroidEmulatorLifecycle<Effect, Receipt>(ports: Bro
         if (!live.ok || live.names.has(name)) return false;
         const processes = await ports.avdProcesses(name);
         return processes.ok && !processes.active;
+    }
+
+    /** The AVD itself, whatever the record says about it. */
+    async function look(name: string | null): Promise<MachineState> {
+        if (!name) return "unknown";
+        const live = await ports.liveAvds();
+        if (live.ok && live.names.has(name)) return "running";
+        const processes = await ports.avdProcesses(name, undefined, true);
+        if (processes.ok && processes.active) return "running";
+        return live.ok && processes.ok ? "stopped" : "unknown";
     }
 
     async function rollbackClaim(device: Record<string, unknown>, existing: Record<string, unknown> | null, preparation: BrokerAndroidPreparation<Effect> | undefined): Promise<BrokerAndroidRollback> {
@@ -187,15 +198,20 @@ export function createBrokerAndroidEmulatorLifecycle<Effect, Receipt>(ports: Bro
             missing: preparation?.kind === "unavailable" ? preparation.missing : [], plan: plan || null, invoked: false, mutatesHost: false,
         });
         const lifecycle = expectedDevice && typeof expectedDevice === "object" ? (expectedDevice as Record<string, unknown>).lifecycle : null;
-        if (brokerAndroidField(expectedDevice, "status") === "starting" || brokerAndroidField(lifecycle, "operation") === "start") return refusal(input, "conflict", "android-emulator-start-recovery-required", {
-            device: expectedDevice, invoked: false, mutatesHost: false,
-        });
+        const recorded = brokerAndroidField(expectedDevice, "status");
+        const pending = recorded === "starting" || brokerAndroidField(lifecycle, "operation") === "start";
+        let found: MachineState | null = null;
         try {
+            if (pending || recorded === "running") found = await look(brokerAndroidField(expectedDevice, "avdName"));
+            if (pending && found === "unknown") return refusal(input, "conflict", "android-emulator-start-recovery-required", {
+                device: expectedDevice, invoked: false, mutatesHost: false,
+            });
             const port = brokerAndroidNumber(plan?.device, "port");
             if (ports.validPort(port)) {
                 const live = await ports.livePorts();
                 if (!live.ok) return refusal(input, live.reason, live.error, {detail: live.detail, invoked: false, mutatesHost: false});
-                if (port !== null && live.ports.has(port)) return refusal(input, "conflict", "android-emulator-port-conflict", {detail: `port-${port}-already-in-use`, invoked: false, mutatesHost: false});
+                if (port !== null && live.ports.has(port)) found ??= await look(brokerAndroidField(expectedDevice, "avdName"));
+                if (found !== "running" && port !== null && live.ports.has(port)) return refusal(input, "conflict", "android-emulator-port-conflict", {detail: `port-${port}-already-in-use`, invoked: false, mutatesHost: false});
             }
         } catch { return refusal(input, "provider-failed", "android-emulator-start-preflight-failed", {invoked: false, mutatesHost: false}); }
         let reservation: BrokerAndroidPublication;
@@ -216,7 +232,8 @@ export function createBrokerAndroidEmulatorLifecycle<Effect, Receipt>(ports: Bro
         let phase: "execution" | "boot-confirmation" | "publication" = "execution";
         const observed = () => ({plan: plan || null, device: reservation.device, ...(boot ? {boot} : {}), invoked: true as const, mutatesHost: true, execution});
         try {
-            const result = await ports.executePrepared(preparation.effect, {timeoutMs: ports.commandTimeoutMs, outputLimit: ports.outputLimit});
+            const result: BrokerAndroidProviderResult<Receipt> = found === "running" ? {ok: true, mode: "noop", provider: preparation.provider}
+                : await ports.executePrepared(preparation.effect, {timeoutMs: ports.commandTimeoutMs, outputLimit: ports.outputLimit});
             if (!result || typeof result.ok !== "boolean" || typeof result.mode !== "string" || typeof result.provider !== "string") return {
                 kind: "provider-failed", error: "provider-command-failed", detail: "android-emulator-execution-invalid-result", ...observed(),
             };
@@ -253,8 +270,9 @@ export function createBrokerAndroidEmulatorLifecycle<Effect, Receipt>(ports: Bro
             missing: preparation?.missing || [], plan: plan || null,
         };
         const deletingArtifacts = parsed.command === "device_delete" && parsed.deleteAvd === true;
-        // Without the AVD cleanup's liveness proof, dropping the record would orphan a running emulator.
-        if (parsed.command === "device_delete" && !deletingArtifacts && !parsed.force && brokerAndroidField(plan?.device, "status") !== "stopped") return refusal(input, "conflict", "android-avd-active");
+        // Dropping the record of a running emulator would leave nobody to turn it off.
+        if (parsed.command === "device_delete" && !deletingArtifacts && !parsed.force && brokerAndroidField(plan?.device, "status") !== "stopped"
+            && await look(brokerAndroidField(plan?.device, "avdName")) !== "stopped") return refusal(input, "conflict", "android-avd-active");
         if (deletingArtifacts) {
             const name = brokerAndroidField(plan?.device, "avdName");
             const root = ports.approvedAvdRoot(brokerAndroidField(plan?.device, "avdRoot"));

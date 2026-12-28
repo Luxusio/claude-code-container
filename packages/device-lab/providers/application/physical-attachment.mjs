@@ -192,6 +192,11 @@ export function createPhysicalAttachmentApplication(ports) {
             ports.stop.abortLifecycle(deviceId,claim.lifecycle,device);
             return {kind:'error',message:`${label} physical device detach could not commit lease release; owner state and physical lease were preserved for retry: ${error instanceof Error?error.message:String(error)}`};
         }
+        if (!released.ok && ['physical-lease-not-found','physical-lease-owner-mismatch'].includes(String(released.error))) {
+            // It expired and was cleared away, or another project has the phone by now: only the record is left.
+            const transition=ports.transition(deviceId,current,null);
+            return transition.matched ? {kind:'detached',deviceId} : conflict(deviceId,'detach',transition);
+        }
         if (!released.ok) {
             if (released.error==='physical-lease-release-mutation-rejected') return conflict(deviceId,'detach',released.mutation?.transition || {found:Boolean(ports.find(deviceId))});
             ports.stop.abortLifecycle(deviceId,claim.lifecycle,device);

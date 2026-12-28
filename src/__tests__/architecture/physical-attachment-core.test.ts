@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createPhysicalAttachmentApplication } from "../../../packages/device-lab/providers/application/physical-attachment.mjs";
 import { createAndroidPhysicalAttachment } from "../../../packages/device-lab/providers/adapters/physical-attachment.mjs";
+import { androidWifiSerial } from "../../../packages/device-lab/providers/domain/android-wireless.mjs";
 import type { AndroidAttachmentNative } from "../../../packages/device-lab/providers/adapters/physical-attachment.mjs";
 import { createPhysicalLeases } from "../../../packages/device-lab/providers/application/physical-leases.mjs";
 import { createPhysicalStopApplication } from "../../../packages/device-lab/providers/application/physical-stop.mjs";
@@ -15,7 +16,7 @@ const instant = "2026-10-11T00:00:00.000Z";
 type Backend = PhysicalAttachmentPorts["backend"];
 type Options = {
     publication?: "refused" | "throws" | "successor"; removeFailure?: boolean; refuseRestoration?: boolean;
-    wifi?: boolean; connect?: ConnectResult; inventory?: "missing" | { state: string; attachable: boolean };
+    wifi?: boolean; serial?: string; wifiSerial?: typeof androidWifiSerial; connect?: ConnectResult; inventory?: "missing" | { state: string; attachable: boolean };
 };
 
 function attachmentFixture(backend: Backend, options: Options = {}) {
@@ -95,11 +96,11 @@ function attachmentFixture(backend: Backend, options: Options = {}) {
         ...common, backend, discover: () => ({ adb: "/allocated/adb" }),
         inventory: () => {
             calls.push(["inventory"]);
-            return { devices: options.inventory === "missing" ? [] : [{ serial: options.wifi ? wifiHardware : hardware,
+            return { devices: options.inventory === "missing" ? [] : [{ serial: options.serial ?? (options.wifi ? wifiHardware : hardware),
                 state: options.inventory?.state ?? "device", attachable: options.inventory?.attachable ?? true,
                 connection: options.wifi ? "wifi" : "usb", details: { model: "Selected Android" } }] };
         },
-        wifiSerial: (value, port) => value ? value.includes(":") ? value : `${value}:${port}` : null,
+        wifiSerial: options.wifiSerial ?? ((value, port) => value ? value.includes(":") ? value : `${value}:${port}` : null),
         wifiTransport: (serial, host, port) => ({ type: "wifi", serial, host, port }),
         connect: (adb, target) => {
             calls.push(["connect", adb, target]);
@@ -112,6 +113,7 @@ function attachmentFixture(backend: Backend, options: Options = {}) {
     const request: AttachRequest = { backend, deviceId: id, name: "Selected physical device", ...(backend === "android-device" ? { serial: options.wifi ? wifiHardware : hardware, ...(options.wifi ? { connection: "wifi" } : {}) } : { udid: hardware }) };
     return {
         application: createPhysicalAttachmentApplication(ports), ports, request, publicationFault, removalFault, calls,
+        loseLease: () => { lease = null; aggregate = []; },
         ownerRecords: () => records, authoritativeLease: () => lease, aggregateLeases: () => aggregate,
     };
 }
@@ -332,5 +334,20 @@ describe("direct physical attachment compensation", () => {
         expect(fixture.ownerRecords()).toEqual([]);
         expect(fixture.authoritativeLease()).toEqual(lease);
         expect(fixture.aggregateLeases()).toEqual([lease]);
+    });
+
+    it.each(["android-device", "ios-device"] as const)("%s detaches a phone whose lease is gone", async backend => {
+        const fixture = attachmentFixture(backend);
+        expect(fixture.application.attach(fixture.request).kind).toBe("attached");
+        fixture.loseLease();
+        expect(await fixture.application.detach(id)).toEqual({ kind: "detached", deviceId: id });
+        expect(fixture.ownerRecords()).toEqual([]);
+    });
+
+    it("connects no phone that adb found by itself on the network", () => {
+        const serial = "adb-R5CT1234567-abcdef._adb-tls-connect._tcp";
+        const fixture = nativeAndroidFixture({ status: 1, stdout: "", stderr: "failed to resolve host" }, { serial, wifiSerial: androidWifiSerial });
+        expect(fixture.application.attach({ ...fixture.request, serial })).toMatchObject({ kind: "attached", device: { serial } });
+        expect(fixture.calls.some(call => call[0] === "native-connect")).toBe(false);
     });
 });

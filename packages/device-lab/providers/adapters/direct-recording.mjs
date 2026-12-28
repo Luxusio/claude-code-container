@@ -2,7 +2,8 @@ import { spawn } from 'child_process';
 import { mkdirSync } from 'fs';
 import { dirname } from 'path';
 import { randomUUID } from 'crypto';
-import { readProcessIdentity, rememberOwnChild, sameProcessStart, processHasEnded, inspectProcessIdentity, signalOwnedRuntimeProcess } from '../state/process-identity.mjs';
+import { readProcessIdentity, rememberOwnChild, sameProcessStart, processHasEnded, signalOwnedRuntimeProcess } from '../state/process-identity.mjs';
+import { inspectRecordedRuntime, processIsAlive, waitForProcessExit } from './recorded-runtime.mjs';
 import { createLocalOutputStage, restoreLocalOutputStage, populateLocalOutputStage, commitLocalOutputStage } from '../transfer-file.mjs';
 import { createDirectRecordingApplication } from '../application/direct-recording.mjs';
 import { recordingIdentityAvailable } from '../domain/direct-recording.mjs';
@@ -37,20 +38,6 @@ function remoteEffects(runCommand) {
             ? { executable: target.executable, args: [...target.prefix, 'shell', 'rm', '-f', remote], timeoutMs }
             : { executable: target.executable, args: [...target.prefix, target.target, `rm -f ${shellQuote(remote)}`], env: target.env, timeoutMs }),
     };
-}
-/** @param {unknown} pid */
-function alive(pid) {
-    if (typeof pid !== 'number' || !pid) return false;
-    try { process.kill(pid, 0); return true; } catch { return false; }
-}
-/** @param {unknown} pid @param {number} timeoutMs */
-async function waitExit(pid, timeoutMs) {
-    const deadline = Date.now() + Math.max(0, timeoutMs);
-    while (Date.now() <= deadline) {
-        if (!alive(pid)) return true;
-        await new Promise(resolve => setTimeout(resolve, 50));
-    }
-    return !alive(pid);
 }
 /** @param {import('../ports/direct-recording.mjs').RecordingNativeCommon} native
  * @returns {import('../ports/direct-recording.mjs').RecordingCommonPorts} */
@@ -95,14 +82,14 @@ function processBindings(native) {
             };
         },
         observe: (identity, pid, remainingMs) => {
-            const { status, current } = inspectProcessIdentity(identity, pid, { remainingMs });
+            const { status, current } = inspectRecordedRuntime(identity, pid, { remainingMs });
             if (status !== 'mismatch' || !current || !sameProcessStart(identity, current)) return { status };
             // The launcher that was stored may still run, now as its final program. That is no proof of an end.
             return { status: processHasEnded(current.pid, remainingMs) ? 'exited' : 'unavailable' };
         },
-        alive,
+        alive: processIsAlive,
         signal: (recording, remainingMs) => { const result = signalOwnedRuntimeProcess(recording, 'SIGINT', { remainingMs }); return { signaled: result.signaled, ...(result.exited !== undefined ? { exited: result.exited } : {}), ...(result.reason ? { reason: result.reason } : {}) }; },
-        waitExit,
+        waitExit: waitForProcessExit,
         createStage: (device, path, persistent) => {
             const result = createLocalOutputStage(path, { label: 'recording-local-path', ...(persistent ? { stageParent: native.recordingDirectory(device), stagePrefix: '.recording-stage-' } : {}) });
             return result.ok ? { ok: true, stage: result } : { ok: false, message: result.message };

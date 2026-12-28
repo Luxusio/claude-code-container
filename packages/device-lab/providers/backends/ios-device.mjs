@@ -17,7 +17,8 @@ import { fail, jsonResult, textResult, truncateDiagnosticText } from "../respons
 import { claimIosRealDevice, findIosRealDevice, readIosRealDevices, transitionIosRealDevice, updateIosRealDevice } from "../state/ios-device-state.mjs";
 import { withOwnerDeviceOperation } from "../state/device-store.mjs";
 import { requiresOwnerDeviceOperation } from "../state/device-operation-policy.mjs";
-import { inspectProcessIdentity, refreshOwnedRuntimeProcessIdentity, signalOwnedRuntimeProcess, terminateOwnedRuntimeProcess, waitForProcessIdentity } from "../state/process-identity.mjs";
+import { refreshOwnedRuntimeProcessIdentity, signalOwnedRuntimeProcess, waitForProcessIdentity } from "../state/process-identity.mjs";
+import { inspectRecordedRuntime, processIsAlive, terminateRecordedRuntime } from "../adapters/recorded-runtime.mjs";
 import { appiumGenerationMatches, transitionAppiumGeneration } from "../state/runtime-generation.mjs";
 import { claimPhysicalLease, heartbeatPhysicalLease, releasePhysicalLease, releasePhysicalLeaseWithMutation, startPhysicalLeaseHeartbeat } from "../state/physical-lease-store.mjs";
 import { withTargetStatus } from "../status.mjs";
@@ -163,31 +164,21 @@ async function sleep(ms) {
 async function waitForOwnedRuntimeExit(runtime, timeoutMs = 3000) {
     const deadline = Date.now() + Math.max(0, timeoutMs);
     do {
-        const observation = inspectProcessIdentity(runtime?.processIdentity, runtime?.pid);
-        if (observation.status === "exited" || observation.status === "mismatch") return true;
+        const observation = inspectRecordedRuntime(runtime?.processIdentity, runtime?.pid);
+        if (observation.status === "exited") return true;
         if (Date.now() >= deadline) break;
         await sleep(Math.min(50, Math.max(0, deadline - Date.now())));
     } while (Date.now() <= deadline);
-    const finalObservation = inspectProcessIdentity(runtime?.processIdentity, runtime?.pid);
-    return finalObservation.status === "exited" || finalObservation.status === "mismatch";
+    const finalObservation = inspectRecordedRuntime(runtime?.processIdentity, runtime?.pid);
+    return finalObservation.status === "exited";
 }
 
 function stopVolatileProcesses(device) {
     return physicalStop.cleanup(device);
 }
 
-function processIsAlive(pid) {
-    if (!pid) return false;
-    try {
-        process.kill(pid, 0);
-        return true;
-    } catch {
-        return false;
-    }
-}
-
 async function terminateOwnedAppiumProcess(appium, label, timeoutMs = 1000) {
-    return terminateOwnedRuntimeProcess({ ...appium, pid: appium?.serverPid }, label, { timeoutMs });
+    return terminateRecordedRuntime({ ...appium, pid: appium?.serverPid }, label, { timeoutMs });
 }
 
 async function stopOwnedAppium(appium, label) { return createObservationAccess().stopOwnedAppium(appium, label); }
@@ -311,7 +302,7 @@ export async function handleIosRealTool(name, args) {
     if (!attachesDevice && !findIosRealDevice(deviceId)) return handleIosRealToolUnlocked(name, args);
     try {
         return await withOwnerDeviceOperation("ios-device", deviceId, () => {
-            if (!attachesDevice) {
+            if (!attachesDevice && name !== "device_detach") {
                 const lease = refreshIosRealDeviceLease(findIosRealDevice(deviceId));
                 if (!lease.ok) return textResult(false, lease.error);
             }
@@ -417,7 +408,7 @@ function createObservationAccess() {
         waitBudget: (timeoutMs, intervalMs) => createWaitBudget(timeoutMs, intervalMs),
         appiumEffect: performIosAppiumEffect,
         spawnServer: port => spawnObservationAppium(appium, port),
-        inspectRuntime: runtime => inspectProcessIdentity(runtime?.processIdentity, runtime?.pid),
+        inspectRuntime: runtime => inspectRecordedRuntime(runtime?.processIdentity, runtime?.pid),
         waitIdentity: (pid, timeoutMs) => waitForProcessIdentity(pid, timeoutMs),
         refreshRuntime: runtime => refreshOwnedRuntimeProcessIdentity(runtime),
         terminateRuntime: (runtime, label) => terminateOwnedAppiumProcess(runtime, label),

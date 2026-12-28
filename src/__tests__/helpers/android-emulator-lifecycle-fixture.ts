@@ -84,7 +84,7 @@ export interface DirectOwnedChild extends AndroidEmulatorProcessHandle { readonl
 // authority for storage, real process identity and teardown; this fixture tests
 // only the moved policy against its precise current step contracts.
 export function directLifecyclePorts(initial?: AndroidEmulatorDevice) {
-    let current = initial, clockReads = 0, time = 0, emulatorActive = true;
+    let current = initial, clockReads = 0, time = 0, emulatorActive = initial?.status !== "stopped";
     const trace: string[] = [], transitions: Array<{ expected: AndroidEmulatorDevice; replacement: AndroidEmulatorDevice | null }> = [];
     const child: DirectOwnedChild = { pid: 424242, nativeHandle: {} };
     const discovery = { adbAvailable: true, native: {}, available: true, missing: [], provisioningAvailable: true, provisioningMissing: [] };
@@ -125,8 +125,8 @@ export function directLifecyclePorts(initial?: AndroidEmulatorDevice) {
         provisionAndroidAvd: () => { trace.push("provision"); return { ok: true, diagnostic: {} }; },
         signalAndroidRecorder: () => { trace.push("recorder-signal"); return { signaled: false }; },
         slug: () => "unit",
-        launchAndroidEmulator: async () => { trace.push("spawn"); return child; },
-        terminateFreshAndroidEmulatorProcessTree: async received => { trace.push("terminate-fresh"); if (received !== child) throw Error("Lost native child handle"); return { ok: true, exited: true }; },
+        launchAndroidEmulator: async () => { trace.push("spawn"); emulatorActive = true; return child; },
+        terminateFreshAndroidEmulatorProcessTree: async received => { trace.push("terminate-fresh"); emulatorActive = false; if (received !== child) throw Error("Lost native child handle"); return { ok: true, exited: true }; },
         terminateOwnedRuntimeProcessTree: async (_runtime, label, options) => { trace.push("terminate:" + label + ":" + options.timeoutMs); return { exited: true }; },
         transitionAndroidDevice: (_id, expected, replacement) => { trace.push("transition"); transitions.push({ expected, replacement }); const matched = current === expected; if (matched) current = replacement || undefined; return { matched, found: Boolean(current) }; },
         waitForAndroidBoot: async (_discovery, _device, _timeout, received) => { trace.push("boot"); if (received !== child) throw Error("Lost native child handle"); return { ready: true }; },

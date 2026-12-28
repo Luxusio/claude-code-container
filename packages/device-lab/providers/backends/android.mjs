@@ -32,7 +32,8 @@ import { canonicalWindowsPowerShellPath, canonicalWindowsSystemExecutablePath } 
 import { claimAndroidDevice, findAndroidDevice, mutateAndroidDevices, readAndroidDevices, transitionAndroidDevice, updateAndroidDevice } from "../state/android-state.mjs";
 import { withOwnerDeviceOperation } from "../state/device-store.mjs";
 import { requiresOwnerDeviceOperation } from "../state/device-operation-policy.mjs";
-import { refreshOwnedRuntimeProcessIdentity, signalOwnedRuntimeProcess, terminateOwnedRuntimeProcessTree, waitForProcessIdentity } from "../state/process-identity.mjs";
+import { refreshOwnedRuntimeProcessIdentity, signalOwnedRuntimeProcess, waitForProcessIdentity } from "../state/process-identity.mjs";
+import { terminateRecordedRuntimeTree, waitForProcessExit } from "../adapters/recorded-runtime.mjs";
 import { withTargetStatus } from "../status.mjs";
 import { commitLocalOutputStage, createLocalOutputStage, stageLocalInputFile } from "../transfer-file.mjs";
 
@@ -312,17 +313,13 @@ function observeAndroidEmulatorStop(discovery, device, budget) {
     const output = String(inventory.stdout || "");
     const lines = output.split(/\r?\n/);
     if (lines.shift() !== "List of devices attached" || !output.endsWith("\n")) return { kind: "unavailable", reason: "inventory-invalid" };
-    let serialPresent = false;
-    const seen = new Set();
-    for (const line of lines) {
-        if (!line.trim()) continue;
-        const match = /^(\S+)\s+(device|offline|unauthorized|recovery|sideload|bootloader|host|connecting|authorizing)(?:\s+[^\r\n]*)?$/.exec(line);
-        if (!match || seen.has(match[1])) return { kind: "unavailable", reason: "inventory-invalid" };
-        seen.add(match[1]);
-        if (match[1] !== serial) continue;
-        if (match[2] !== "device") return { kind: "unavailable", reason: "target-unavailable" };
-        serialPresent = true;
-    }
+    // The lines of other devices say nothing about this one, whatever adb writes there. A line that broke off may be this one.
+    const entries = lines.map(line => line.trim().split(/\s+/));
+    if (entries.some(([name, state]) => name && !state && serial.startsWith(name))) return { kind: "unavailable", reason: "inventory-invalid" };
+    const states = entries.filter(([name]) => name === serial).map(([, state]) => state);
+    if (states.length > 1) return { kind: "unavailable", reason: "inventory-invalid" };
+    if (states.length === 1 && states[0] !== "device") return { kind: "unavailable", reason: "target-unavailable" };
+    const serialPresent = states.length === 1;
     if (serialPresent) {
         const identity = verifyAndroidStopIdentity(discovery, serial, device.avdName, budget);
         if (!identity.ok) return { kind: "unavailable", reason: identity.reason };
@@ -640,25 +637,6 @@ async function sleep(ms) {
     await new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function processIsAlive(pid) {
-    if (!pid) return false;
-    try {
-        process.kill(pid, 0);
-        return true;
-    } catch {
-        return false;
-    }
-}
-
-async function waitForProcessExit(pid, timeoutMs = 3000) {
-    const deadline = Date.now() + Math.max(0, timeoutMs);
-    while (Date.now() <= deadline) {
-        if (!processIsAlive(pid)) return true;
-        await sleep(50);
-    }
-    return !processIsAlive(pid);
-}
-
 /** @param {import('../ports/lifecycle/android-emulator-lifecycle.mjs').AndroidEmulatorLifecycleOutcome|undefined} outcome */
 function presentAndroidLifecycleOutcome(outcome) {
     if (!outcome) return undefined;
@@ -778,7 +756,7 @@ const androidEmulatorLifecycle = createAndroidEmulatorLifecycle({
     signalAndroidRecorder: runtime => signalOwnedRuntimeProcess(runtime,"SIGINT"),
     slug,
     terminateFreshAndroidEmulatorProcessTree,
-    terminateOwnedRuntimeProcessTree,
+    terminateOwnedRuntimeProcessTree: terminateRecordedRuntimeTree,
     transitionAndroidDevice,
     waitForAndroidBoot: (discovery,device,timeoutMs,child) => waitForAndroidBoot(discovery.native,device,timeoutMs,child),
     waitForProcessExit,

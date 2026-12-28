@@ -22,7 +22,8 @@ import { readScreenshotFile } from "../screenshot-file.mjs";
 import { claimMacosDevice, findMacosDevice, readMacosDevices, transitionMacosDevice, updateMacosDevice } from "../state/macos-state.mjs";
 import { withOwnerDeviceOperation, withOwnerDeviceOperations } from "../state/device-store.mjs";
 import { requiresOwnerDeviceOperation } from "../state/device-operation-policy.mjs";
-import { inspectProcessIdentity, signalOwnedRuntimeProcess } from "../state/process-identity.mjs";
+import { signalOwnedRuntimeProcess } from "../state/process-identity.mjs";
+import { inspectRecordedRuntime } from "../adapters/recorded-runtime.mjs";
 import { commitLocalOutputStage, createLocalOutputStage, stageLocalInputFile } from "../transfer-file.mjs";
 import { spawn } from "child_process";
 import { randomUUID } from "crypto";
@@ -624,7 +625,7 @@ async function waitForOwnedRecordingExit(recording, timeoutMs) {
     const deadline = performance.now() + Math.max(0, timeoutMs);
     const remainingMs = () => Math.max(0, deadline - performance.now());
     while (remainingMs() >= 1) {
-        const observation = inspectProcessIdentity(identity, recording.pid, { remainingMs });
+        const observation = inspectRecordedRuntime(identity, recording.pid, { remainingMs });
         if (!(remainingMs() >= 1)) return false;
         if (observation.status === "exited") return true;
         if (observation.status !== "match") return false;

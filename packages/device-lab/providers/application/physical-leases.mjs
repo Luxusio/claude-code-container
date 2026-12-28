@@ -96,7 +96,7 @@ export function createPhysicalLeases(ports) {
             if (deviceId && existing.deviceId && existing.deviceId !== deviceId) return {ok:false,error:'physical-lease-device-mismatch',lease:existing};
             if (options.claimId && existing.claimId !== options.claimId) return {ok:false,error:'physical-lease-claim-mismatch',lease:existing};
             if (options.claimNonce && existing.claimNonce !== options.claimNonce) return {ok:false,error:'physical-lease-operation-mismatch',lease:existing};
-            if (expired(existing)) { commit(state,null,replacePhysicalAggregate(state.leases,hardwareId,null)); return {ok:false,error:'physical-lease-expired',pruned:true,lease:existing}; }
+            // The computer slept or this server started again, and nobody took the phone since: it is still ours.
             const lease = refreshed(existing,ttlMs);
             const tracks = state.leases.some(candidate => samePhysicalLeaseIdentity(candidate,existing));
             commit(state,lease,tracks ? replacePhysicalAggregate(state.leases,hardwareId,lease) : state.leases);
@@ -117,8 +117,11 @@ export function createPhysicalLeases(ports) {
         const key = physicalHeartbeatKey(backend,hardwareId,deviceId);
         stopHeartbeat(backend,hardwareId,deviceId);
         const allocated = ports.schedule(() => {
-            const result = heartbeat(backend,hardwareId,deviceId,{ttlMs,claimId:options.claimId,claimNonce:options.claimNonce});
-            if (!result.ok) stopHeartbeat(backend,hardwareId,deviceId);
+            // A busy lock or a full disk is no reason to end the server: the next beat tries again.
+            try {
+                const result = heartbeat(backend,hardwareId,deviceId,{ttlMs,claimId:options.claimId,claimNonce:options.claimNonce});
+                if (!result.ok) stopHeartbeat(backend,hardwareId,deviceId);
+            } catch { /* tried again at the next beat */ }
             return undefined;
         },physicalHeartbeatInterval(ttlMs,options.intervalMs));
         ports.unref(allocated.handle); timers.set(key,allocated.handle);

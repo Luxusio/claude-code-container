@@ -1,3 +1,14 @@
+/** A phone that adb found and connected by itself is listed under its service name, not under an address.
+ * @param {unknown} serial */
+export function isDiscoveredAndroidSerial(serial) {
+    return /\._adb-tls-connect\._tcp\.?$/.test(String(serial || ""));
+}
+
+/** @param {unknown} serial */
+export function isAndroidWifiSerial(serial) {
+    return isDiscoveredAndroidSerial(serial) || parseAndroidWifiEndpoint(serial) !== null;
+}
+
 /** @param {unknown} value
  * @param {unknown} [fallbackPort] */
 export function parseAndroidWifiEndpoint(value, fallbackPort = null) {
@@ -22,6 +33,7 @@ export function parseAndroidWifiEndpoint(value, fallbackPort = null) {
 /** @param {unknown} host
  * @param {unknown} [port] */
 export function androidWifiSerial(host, port = 5555) {
+    if (isDiscoveredAndroidSerial(host)) return String(host);
     const endpoint = parseAndroidWifiEndpoint(host, port || 5555);
     if (!endpoint) return null;
     const formattedHost = endpoint.host.includes(":") ? `[${endpoint.host}]` : endpoint.host;
@@ -39,6 +51,7 @@ export function androidWifiTarget(host, port = 5555, serial = "") {
  * @param {unknown} host
  * @param {unknown} port */
 export function androidWifiTransport(serial, host, port) {
+    if (isDiscoveredAndroidSerial(serial)) return { type: "wifi", host: host || null, port: null };
     const endpoint = parseAndroidWifiEndpoint(serial, port || 5555);
     return {
         type: "wifi",
