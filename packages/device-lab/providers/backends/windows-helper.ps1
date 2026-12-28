@@ -40,13 +40,14 @@ function Save-CccRecording {
     param([string]$SessionId)
     $FrameDir = Join-Path $Downloads ($SessionId + '-frames')
     $ArchivePath = Join-Path $Downloads ($SessionId + '.zip')
-    if (Test-Path -LiteralPath $FrameDir) {
+    # An archive appears only when it is complete. Pictures beside it are the rest of a removal that was cut short.
+    if ((Test-Path -LiteralPath $FrameDir) -and -not (Test-Path -LiteralPath $ArchivePath)) {
       if (-not (Get-ChildItem -LiteralPath $FrameDir -ErrorAction SilentlyContinue | Select-Object -First 1)) {
         @{ sessionId = $SessionId; provider = 'windows-helper-frame-archive'; note = 'No frames captured.' } | ConvertTo-Json | Set-Content -Path (Join-Path $FrameDir 'metadata.json') -Encoding UTF8
       }
       Compress-CccDirectory -SourcePath $FrameDir -DestinationPath $ArchivePath
-      Remove-Item -Recurse -Force -LiteralPath $FrameDir -ErrorAction SilentlyContinue
     }
+    if (Test-Path -LiteralPath $FrameDir) { Remove-Item -Recurse -Force -LiteralPath $FrameDir -ErrorAction SilentlyContinue }
     if (Test-Path -LiteralPath $ArchivePath) { return $ArchivePath }
     return $null
 }

@@ -64,6 +64,8 @@ export interface Observation {
     /** Why the state is unavailable or unverified. A code, never engine output. For `unavailable` a start is refused with it. */
     reason?: string;
     id?: string;
+    /** It runs, but the folder that is at the project's path today is not in it. The next preparation attaches that one. */
+    empty?: true;
     outdated?: boolean;
     /** Processes inside can control the Docker of this computer. */
     socket?: boolean;

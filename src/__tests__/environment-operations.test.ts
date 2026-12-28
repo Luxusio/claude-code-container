@@ -308,6 +308,24 @@ it("does not disconnect a folder under its running container, and lists the cont
     expect((await ask("checkoutDisconnect",{project,checkout:api})).refused).toBeUndefined();
 });
 
+it("lists the kept container of an archived project, and forgets nothing about it when it is stopped", async () => {
+    const {ask} = server(), projects = nativeProjects();
+    await ask("environmentPrepare",{project,requestId:randomUUID()});
+    await vi.waitFor(() => expect(jobs()).toHaveLength(1),5000);
+    operationStore().update(all => { all[0].state = "done"; });
+    container({state:"running",id,kept:true,claims:[]});
+    expect(await ask("environmentLeft")).toEqual({containers:[]});
+    projects.archive(project,true);
+    const {containers:[found]} = await ask("environmentLeft"), requestId = randomUUID();
+    expect(found).toMatchObject({container:{state:"running",id},sessions:[]});
+    expect((await ask("environmentStopLeft",{name:found.name,requestId,container:id,accepted:[]})).operation).toBe(requestId);
+    operationStore().update(all => { for (const operation of all) operation.state = "done"; });
+    container({state:"stopped",id,kept:false,claims:[]});
+    expect(await ask("environmentLeft")).toEqual({containers:[]});
+    projects.archive(project,false);
+    expect((await ask("environmentState",{project})).operation).toMatchObject({action:"stop"});
+});
+
 it("disconnects a folder although nobody can look at its container, and lists that once it can be seen", async () => {
     const {ask} = server(), projects = nativeProjects(), path = join(home,"api");
     mkdirSync(path);
@@ -390,6 +408,15 @@ it.each([["environments/panel","env"],["environments/parts/container","container
         // Shared parts may be placed, but only inside of the own ones.
         expect(rules.flatMap(rule => rule.split(/,(?![^(]*\))/)).filter(part => !part.trim().startsWith("." + own))).toEqual([]);
     });
+
+it("starts no session in a running container without the project folder of today, but lists it as running", async () => {
+    const {ask} = server(), at = {project,environment:"docker"};
+    container({state:"running",empty:true,id,kept:true,claims:[]});
+    expect(await ask("environmentReady",at)).toMatchObject({ready:false,reason:"stopped"});
+    expect((await ask("environmentState",{project})).container).toMatchObject({state:"running",empty:true});
+    container({state:"running",id,kept:true,claims:[]});
+    expect(await ask("environmentReady",at)).toMatchObject({ready:true});
+});
 
 it("only looks where nothing changes", () => {
     server();

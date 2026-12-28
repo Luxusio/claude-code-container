@@ -123,7 +123,8 @@ export function createStore(connection: Connection, events: Events, failed: (err
         for (const s of answer.sessions) if (s.restored !== undefined) continued(s.restored,s.id);
         // The session that the user looks at was opened again under a new ID.
         const next = followed(view);
-        if (next !== view) location.replace(format(next));
+        // Nobody chose this, so it is no visit.
+        if (next !== view) { view = next; history.replaceState(null,"",format(view)); }
     });
     /** Whether its sessions are read with every poll. */
     const polled = (id: string) => projects.some(p => p.id === id && (!p.archived || "project" in view && view.project === id));
@@ -147,9 +148,11 @@ export function createStore(connection: Connection, events: Events, failed: (err
         for (const id of new Set(list.map(e => e.project))) if (id) void loadSessions(id);
     });
     // Going back can also bring the path of an earlier server, which the connection corrects. No `hashchange` follows that.
+    // Both events come for one step.
     for (const moved of ["hashchange","popstate"]) window.addEventListener(moved,() => {
-        const asked = parse(location.hash);
-        view = followed(asked);
+        const asked = parse(location.hash), next = followed(asked);
+        if (format(next) !== format(view)) visits++;
+        view = next;
         if (view !== asked) history.replaceState(null,"",format(view));
         changed();
     });

@@ -209,7 +209,7 @@ sandbox(async t => {
     await panel.getByText("컨테이너 없음").waitFor();
     await look("none");
     await refresh({container:{...kept,outdated:true,socket:true},sessions,newSocket:true},[{name:"ccc-old",path:"/work/old",profile:"work",container:{...kept,id:"c".repeat(64)},sessions:[],operation:null}]);
-    await panel.getByText("연결이 끊긴 폴더의 컨테이너").waitFor();
+    await panel.getByText("목록에 없는 폴더의 컨테이너").waitFor();
     await look("running");
     await refresh({container:{...kept,kept:false},sessions:[{key:"1",title:"Shell",tool:"shell",from:"page",conversation:"lost"}]});
     await panel.getByText("실행 중인 세션 1개").waitFor();
@@ -298,6 +298,10 @@ sandbox(async t => {
     assert.equal(await question.count(),1,"without a project the question stays too");
     await answer("취소").click();
     await page.unroute(server.url + "/api",noProject);
+    // Another folder is at the path of the project now. The container still runs, so it can be stopped as well as prepared.
+    await refresh({container:{...kept,empty:true},sessions:[]});
+    await panel.getByText("지금 프로젝트 폴더가 컨테이너에 연결되어 있지 않습니다").waitFor();
+    for (const name of ["준비","중지"]) assert.ok(await button(name).isVisible(),name);
     await refresh({container:kept,sessions:[]});
     // The question about the container of a project ends with this project.
     await button("중지").click();

@@ -139,7 +139,11 @@ sandbox(async t => {
     if (!(await connected()).some(p => p.checkouts[0].path === root)) { await server.api("projectOpen",{path:root}); await page.reload(); }
     const create = l(".thread-overview [data-action=new-session]");
 
-    await check("the start leads to a dialog at once",async () => {
+    await check("the start leads to the main conversation, and a new session to a dialog at once",async () => {
+        await l(".thread-main").waitFor();
+        await t.delay(300);
+        assert.equal(await dialogs(),0);
+        await create.click();
         await l("dialog").waitFor({timeout:1200});
         assert.equal(await l("dialog button[type=submit]").isDisabled(),true,"nothing to start yet");
         await l("dialog input[name=runtime]").first().waitFor({state:"attached"});

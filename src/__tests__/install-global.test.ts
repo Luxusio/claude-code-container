@@ -879,7 +879,8 @@ function sudoSourceBuildFixture(options: {
         function owners(){return JSON.parse(fs.readFileSync(statePath,'utf8'));}
         export function lstatSync(path,...options){
             const stat=fs.lstatSync(path,...options);
-            return Object.assign(stat,owners()[resolve(path)]||{uid:501,gid:20});
+            const {uid,gid}=owners()[resolve(path)]||{uid:501,gid:20},kind=typeof stat.uid==='bigint'?BigInt:Number;
+            return Object.assign(stat,{uid:kind(uid),gid:kind(gid)});
         }
         let repairCount=0;
         export function lchownSync(path,uid,gid){

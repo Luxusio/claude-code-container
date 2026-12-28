@@ -8,9 +8,10 @@ import {createNativeContainerExecPorts} from "../../container/composition/contai
 import {assertBindMountSourceIdentity, captureBindMountSourceIdentity} from "../../container/adapters/container-mount-observations.js";
 import {inspectSessionContainerOwnership} from "../../docker.js";
 import * as nativeRuntime from "../../container-runtime.js";
+import {formatContainerStartupError} from "../../container-restart-guidance.js";
 import {getProjectId} from "../../utils.js";
 import {locksDir} from "../../home-layout.js";
-import {getSessionsHoldingContainer} from "../../session.js";
+import {getActiveSessionsForContainer, getSessionsHoldingContainer} from "../../session.js";
 import {encodeSessionClaim} from "../../session/domain/session-claims.js";
 import {createNativeSessionClaimObservationStore} from "../../session/adapters/session-claim-observation.js";
 import {captureNativeSessionOwnership} from "../../session/adapters/session-ownership.js";
@@ -53,7 +54,7 @@ function fixture(options: {running?: boolean; replace?: boolean} = {}) {
         clipboardPortFile: () => "/owned/clipboard.port", clipboardConnection: () => ({}),
         worktreeMounts: () => [], containerName: () => "ccc-repo",
         containerStatus: () => ({exists: true, running: Boolean(options.running), containerId: options.running ? "final-id" : "setup-id", imageId: "image-id"}),
-        sessionClaims: () => ["session.lock"], lockName: () => "session.lock", prepareDeviceBroker: async () => undefined,
+        sessionClaims: () => ["session.lock"], holdingClaims: () => ["session.lock"], lockName: () => "session.lock", askReplacement: vi.fn(async () => undefined), prepareDeviceBroker: async () => undefined,
         async lifecycleLock<T>(_prefix: string, operation: () => Promise<T> | T): Promise<T> { return operation(); },
         async setupLock<T>(_prefix: string, operation: () => Promise<T> | T): Promise<T> { return operation(); },
         async stateLock<T>(operation: (guard: RuntimeBindGuard) => Promise<T> | T): Promise<T> { return operation(stateGuard); },
@@ -66,7 +67,7 @@ function fixture(options: {running?: boolean; replace?: boolean} = {}) {
         publishSessionReadyInHeldLifecycleLock: vi.fn(), setCleanupEnabled: vi.fn(),
         confirmOwnership: vi.fn(async () => { events.push("confirm"); }),
         configLock<T>(operation: () => T): T { return operation(); },
-        containerSetup: vi.fn(() => ({state: options.running ? "complete" as const : "begun" as const, begin: vi.fn(), finish: vi.fn()})),
+        containerSetup: vi.fn(() => ({state: options.running ? "complete" as const : "begun" as const, begin: vi.fn(), finish: vi.fn(), postpone: vi.fn()})),
         restoreConfig: vi.fn(() => { events.push("restore"); }), ensureUv: vi.fn(), buildMcpConfig: vi.fn(async () => []), setupProxy: vi.fn(),
         containerRunning: id => id !== "setup-id", installTools: vi.fn(), ensureClaude: vi.fn(), prepareCodexConfig: vi.fn(), assertCodexState: vi.fn(), ensureCodexHarness: vi.fn(),
         syncClipboard: vi.fn(), ensureSocketAccess: vi.fn(), isRestartRequired: () => false,
@@ -96,6 +97,43 @@ async function settled<T>(promise: Promise<T>) {
     catch (error) { return {ok: false as const, error}; }
 }
 
+describe("a stopped container that has to be made anew", () => {
+    function outdated() {
+        const f = fixture(), start = f.ports.startContainer, removed = vi.fn(), held = new Set<string>();
+        for (const lock of ["setupLock", "stateLock", "lifecycleLock"] as const) {
+            const take = f.ports[lock] as (...args: unknown[]) => Promise<unknown>;
+            Object.assign(f.ports, {[lock]: async (...args: unknown[]) => { held.add(lock); try { return await take(...args); } finally { held.delete(lock); } }});
+        }
+        f.ports.startContainer = (path, ensure, options) => {
+            options.replacementGuard(() => { options.assertReplacementApproved({containerId: "setup-id", running: false, reason: "image changed"}); removed(); });
+            return start(path, ensure, options);
+        };
+        const ask = vi.fn<ContainerExecPorts<symbol>["askReplacement"]>();
+        f.ports.askReplacement = async replacement => { expect([...held]).toEqual([]); return ask(replacement); };
+        return {...f, ask, removed};
+    }
+
+    it("asks once, without holding a lock, and goes on after a yes", async () => {
+        const f = outdated();
+        f.ask.mockResolvedValue(true);
+        await expect(f.exec("/repo", ["codex"])).resolves.toBe(0);
+        expect(f.ask).toHaveBeenCalledExactlyOnceWith({containerId: "setup-id", running: false, reason: "image changed"});
+        expect(f.removed).toHaveBeenCalledOnce();
+    });
+
+    it.each([[false, true, 1], [undefined, true, 1], [true, false, 0]] as const)("removes nothing and names the ways on: answer %s, interactive %s", async (answer, interactive, asked) => {
+        const f = outdated();
+        f.ask.mockResolvedValue(answer);
+        const result = await settled(f.exec("/repo", ["codex"], {interactive}));
+        expect(f.ask).toHaveBeenCalledTimes(asked);
+        expect(f.removed).not.toHaveBeenCalled();
+        expect(f.ports.launchCommand).not.toHaveBeenCalled();
+        expect(f.ports.cleanupSession).toHaveBeenCalled();
+        const said = formatContainerStartupError(result.ok ? undefined : result.error);
+        expect(said).toMatch(/othing was removed[^]*docker cp setup-id:[^]*docker start setup-id[^]*answer y/);
+    });
+});
+
 describe("setup of a container that runs already", () => {
     /** The records as versions of CCC wrote them, for a process that lives: this one. */
     const records = {
@@ -104,13 +142,14 @@ describe("setup of a container that runs already", () => {
         "this version": () => JSON.stringify({version: 3, pid: process.pid, startToken: processStartToken(process.pid), ownershipKind: "direct"}),
     };
     function joined(state: "unknown" | "begun", others: string[]) {
-        const f = fixture({running: true}), recreate = vi.fn(), setup = {state, begin: vi.fn(), finish: vi.fn()};
+        const f = fixture({running: true}), recreate = vi.fn(), setup = {state, begin: vi.fn(), finish: vi.fn(), postpone: vi.fn()};
         const directory = locksDir(), prefix = "repo-id";
         mkdirSync(directory, {recursive: true, mode: 0o700});
         const files = ["own", ...others.map((_, index) => `other${index}`)].map(name => join(directory, `${prefix}--${name}.lock`));
         files.forEach((file, index) => { writeFileSync(file, index ? others[index - 1] : records["this version"](), {mode: 0o600}); });
         f.ports.acquireOwnership = async () => ({lockFile: files[0], existingId: "final-id"});
-        f.ports.sessionClaims = getSessionsHoldingContainer;
+        f.ports.sessionClaims = getActiveSessionsForContainer;
+        f.ports.holdingClaims = getSessionsHoldingContainer;
         // On Windows a program answers which processes live.
         stoppedNative.spawnSync.mockReset().mockImplementation(processes.spawnSync);
         f.ports.lockName = basename;
@@ -142,7 +181,7 @@ describe("setup of a container that runs already", () => {
     });
 
     it("sets up a container that it started itself, although others wait for it", async () => {
-        const f = fixture(), setup = {state: "unknown" as const, begin: vi.fn(), finish: vi.fn()};
+        const f = fixture(), setup = {state: "unknown" as const, begin: vi.fn(), finish: vi.fn(), postpone: vi.fn()};
         f.ports.containerSetup = () => setup;
         f.ports.lockName = path => path === "/owned/session.lock" ? "session.lock" : path;
         f.ports.sessionClaims = () => ["session.lock", "waiting.lock"];
@@ -152,11 +191,12 @@ describe("setup of a container that runs already", () => {
     });
 
     it("does not count an interrupted installation as done", async () => {
-        const f = fixture(), setup = {state: "begun" as const, begin: vi.fn(), finish: vi.fn()};
+        const f = fixture(), setup = {state: "begun" as const, begin: vi.fn(), finish: vi.fn(), postpone: vi.fn()};
         f.ports.containerSetup = () => setup;
         vi.mocked(f.ports.installProjectTools).mockReturnValue(false);
         await f.exec("/repo", ["codex"]);
         expect(setup.finish).not.toHaveBeenCalled();
+        expect(setup.postpone).toHaveBeenCalledExactlyOnceWith("final-id");
 
         const ports = createNativeContainerExecPorts({ensureDirectories: vi.fn(), ensureProjectTools: async () => {}, assetDirectory: "/fixture/dist", trustedCliPath: "/fixture/cli.js"});
         const answers = [{status: 0, signal: null}, {status: 130, signal: null}, {status: null, signal: "SIGINT"}, {status: null, signal: null, error: new Error("no engine")}];
@@ -354,7 +394,7 @@ describe("acquired session lifetime", () => {
         f.ports.verifyStoppedSessionContainerForReplacement = vi.fn((path, profile, expectedId, guard) => {
             expect(stateHeld).toBe(true); expect(lifecycleHeld).toBe(true);
             expect([path, profile, expectedId, guard]).toEqual(["/project/repo", undefined, oldId, f.stateGuard]);
-            if (outcome === "peer") f.ports.sessionClaims = () => ["session.lock", "other.lock"];
+            if (outcome === "peer") f.ports.holdingClaims = () => ["session.lock", "other.lock"];
             if (outcome === "changed-id") f.ports.containerStatus = () => ({exists: true, running: false, containerId: nextId, imageId: "other-image"});
             return outcome !== "unverified";
         });
@@ -1339,9 +1379,12 @@ describe("replacement ownership observations", () => {
             const own = open("own"), other = open("other");
             record(other.publication);
             const ports = createNativeContainerExecPorts({ensureDirectories: vi.fn(), ensureProjectTools: async () => {}, assetDirectory: "/fixture/dist", trustedCliPath: "/fixture/cli.js"});
-            expect(containerExecReplacementBlockReason("name", prefix, own.lockFile, id, {claims: ports.sessionClaims, lockName: ports.lockName,
-                status: () => ({exists: true, containerId: id, running: false, imageId: "image"})}))
-                .toEqual(free ? null : {reason: "other-claims", claims: [basename(other.lockFile)]});
+            const reason = (running: boolean) => containerExecReplacementBlockReason("name", prefix, own.lockFile, id, {claims: ports.sessionClaims,
+                holdingClaims: ports.holdingClaims, lockName: ports.lockName, status: () => ({exists: true, containerId: id, running, imageId: "image"})});
+            const held = {reason: "other-claims", claims: [basename(other.lockFile)]};
+            expect(reason(false)).toEqual(free ? null : held);
+            // Joined and not yet at its command looks the same as waiting.
+            expect(reason(true)).toEqual(held);
         } finally {
             nativeRuntime._resetRuntimeCacheForTest();
             stoppedNative.spawnSync.mockReset();
@@ -1357,7 +1400,7 @@ describe("replacement ownership observations", () => {
         {claims: ["session.lock"], id: "changed", exists: true, result: {reason: "identity-changed"}},
         {claims: ["session.lock"], id: "expected", exists: true, result: null},
     ])("returns bounded ownership facts for $result", ({claims, id, exists, result}) => {
-        expect(containerExecReplacementBlockReason("name", "prefix", "/owned/session.lock", "expected", {claims: () => claims, lockName: () => "session.lock", status: () => ({exists, containerId: id, running: true, imageId: "image"})})).toEqual(result);
+        expect(containerExecReplacementBlockReason("name", "prefix", "/owned/session.lock", "expected", {claims: () => claims, holdingClaims: () => claims, lockName: () => "session.lock", status: () => ({exists, containerId: id, running: true, imageId: "image"})})).toEqual(result);
     });
 });
 

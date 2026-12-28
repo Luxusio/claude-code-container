@@ -59,10 +59,8 @@ export function presentCodexLaunchPreparation(result: CodexLaunchSemanticPrepara
         }
         return { ok: true, command };
     }
-    const error = result.reason === "profile-unsupported"
-        ? "Codex daemon is missing; automatic initialization does not support --profile. Start the daemon with the intended configuration before resuming."
-        : result.reason === "engine-unavailable" ? String(result.cause)
-            : `Codex daemon initialization failed: ${String(result.cause).slice(0, 1000)}`;
+    const error = result.reason === "engine-unavailable" ? String(result.cause)
+        : `Codex daemon initialization failed: ${String(result.cause).slice(0, 1000)}`;
     return { ok: false, command, status: result.status, error };
 }
 

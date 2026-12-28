@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { confirm } from "../../web/ui/organisms/dialog.js";
 import { form } from "../../web/ui/organisms/form.js";
 import { inPage, StandInElement, standInPage } from "./helpers/page-elements.js";
 
@@ -43,4 +44,12 @@ it("cannot be closed while the change is being sent", async () => {
     expect(box.open).toBe(true);
     sent.open();
     expect(await result).toBe(true);
+});
+
+it("gives the focus to the safe answer of a question that comes while the user types elsewhere", () => {
+    const focused = (question: object) => {
+        void confirm({title:"?",action:"열기",...question});
+        return inPage(document.body).querySelectorAll("dialog").at(-1)!.all.filter(e => (e as unknown as {autofocus?: boolean}).autofocus).map(e => e.textContent);
+    };
+    expect([focused({}),focused({sudden:true}),focused({danger:true})]).toEqual([["열기"],["취소"],["취소"]]);
 });

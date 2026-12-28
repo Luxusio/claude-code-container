@@ -42,6 +42,9 @@ export function jira(connection: Connection, token: () => string, options?: Http
         const custom = wanted.filter(w => !always.includes(w) && !/^customfield_\d+$/.test(w));
         if (custom.length && (!known || now() - known.at > fieldsMs)) {
             const {value} = await call({path:api + "/field",signal});
+            // To a login that it does not know, Jira answers with the few fields that anybody may see. Kept, that list would hide the
+            // others also after the login is right again. This request is refused then.
+            await me(signal);
             known = {at:now(),list:(Array.isArray(value) ? value : []).flatMap((f: {id?: unknown; name?: unknown}) =>
                 typeof f?.id === "string" && /^[\w-]{1,100}$/.test(f.id) && typeof f.name === "string" ? [{id:f.id,name:f.name}] : [])};
         }

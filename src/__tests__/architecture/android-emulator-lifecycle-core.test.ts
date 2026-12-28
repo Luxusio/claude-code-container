@@ -110,7 +110,7 @@ describe("distinct canonical authenticated broker Android policy", () => {
                 if (effect.action === "stop" && answers.console) answers.running = false;
                 return effect.action === "stop" && !answers.console ? { ...result, ok: false } : result;
             };
-            f.ports.endAvdProcesses = () => { f.trace.push("end-processes"); answers.running = false; return { ok: true, mode: "exec", provider: "process-inventory" }; };
+            f.ports.endAvdProcesses = (name, serial) => { f.trace.push("end-processes", `${name} at ${serial}`); answers.running = false; return { ok: true, mode: "exec", provider: "process-inventory" }; };
             return { ...f, answers };
         };
         it("is turned off where its own process and the record say it is", async () => {
@@ -121,7 +121,7 @@ describe("distinct canonical authenticated broker Android policy", () => {
         it("is ended when it does not take the order", async () => {
             const f = silent(); f.answers.console = false;
             expect(await createBrokerAndroidEmulatorLifecycle(f.ports).stop(f.input("device_stop"))).toMatchObject({ kind: "completed", device: { status: "stopped" } });
-            expect(f.trace).toContain("end-processes");
+            expect(f.trace).toContain("ccc-owner-unit at emulator-5630");
         });
         it.each([
             ["another emulator answers at its serial", {}, new Map([["my-own", "emulator-5630"]]), ["emulator-5630"]],

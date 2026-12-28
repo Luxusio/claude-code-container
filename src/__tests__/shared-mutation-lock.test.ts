@@ -2188,11 +2188,12 @@ describe("device-lab shared mutation lock", () => {
                 ...actual,
                 lstatSync(path: import("fs").PathLike, options?: import("fs").StatOptions) {
                     const stats = actual.lstatSync(path, options as never);
-                    const birthtimeMs = replaced ? 200 : 100;
+                    const exact = typeof stats.ino === "bigint", birthtimeMs = replaced ? 200 : 100;
                     return new Proxy(stats, {
                         get(target, property, receiver) {
-                            if (property === "dev" || property === "ino") return 0;
+                            if (property === "dev" || property === "ino") return exact ? 0n : 0;
                             if (property === "birthtimeMs") return birthtimeMs;
+                            if (property === "birthtimeNs") return BigInt(birthtimeMs) * 1_000_000n;
                             const value = Reflect.get(target, property, receiver);
                             return typeof value === "function" ? value.bind(target) : value;
                         },
@@ -2205,7 +2206,7 @@ describe("device-lab shared mutation lock", () => {
             const module = await import("@ccc/device-lab/device-lab-shared-state.js?zero-file-id-replacement");
             const identities = module.secureStateParentDirectory(file);
             expect(identities.length).toBeGreaterThan(0);
-            expect(identities.every((identity) => identity.stats?.dev === 0 && identity.stats?.ino === 0)).toBe(true);
+            expect(identities.every((identity) => identity.stats?.dev === 0n && identity.stats?.ino === 0n)).toBe(true);
             replaced = true;
             expect(() => module.assertStateDirectoriesUnchanged(identities))
                 .toThrow(expect.objectContaining({ code: "device-lab-state-directory-invalid" }));

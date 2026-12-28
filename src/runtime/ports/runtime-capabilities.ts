@@ -1,6 +1,6 @@
 import type { RuntimeName } from "../domain/container-runtime.js";
 
-export type DockerOperatingSystemObservation = "unavailable" | "desktop" | "other";
+export type DockerOperatingSystemObservation = "desktop" | "rancher" | "other";
 
 export interface RuntimeCapabilitiesPorts {
     selectRuntime(): RuntimeName;
