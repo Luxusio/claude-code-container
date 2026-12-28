@@ -184,15 +184,24 @@ await sandbox(async t => {
     await delay(500); // the server has closed idle connections meanwhile, which is noticed only now
     const lost = (await removals.git(large))().catch(error => { if (error.code) throw error; });
     await t.until(() => readdirSync(join(large.path,"cache")).length < 200,"Git deletes",60000);
-    await first.end("SIGKILL");
-    await lost;
-    const next = await t.serve(work), answers = [];
-    while (existsSync(large.path) && answers.length < 2000) {
-        const request = {...place,checkout:large.checkout,requestId:randomUUID()};
-        answers.push(await next.api("sessionStart",request).then(() => "runs",error => error.code));
-        await delay(50);
-    }
-    assert.ok(answers.includes("in-use"),"Git had ended before the next server was asked");
+    // Held still, or it would be done before the next server is there. Every process of it: Git may have helpers.
+    const deleting = execFileSync("ps",["-axo","pid=,command="],{encoding:"utf8"}).split("\n").filter(line => /worktree.* remove /.test(line) && line.includes(large.path)).map(line => parseInt(line,10));
+    assert.ok(deleting.length,"Git still deletes");
+    const signal = name => { for (const pid of deleting) try { process.kill(pid,name); } catch (error) { if (error.code !== "ESRCH") throw error; } };
+    const answers = [];
+    signal("SIGSTOP");
+    try {
+        await first.end("SIGKILL");
+        await lost;
+        const next = await t.serve(work);
+        while (existsSync(large.path) && answers.length < 2000) {
+            const request = {...place,checkout:large.checkout,requestId:randomUUID()};
+            answers.push(await next.api("sessionStart",request).then(() => "runs",error => error.code));
+            if (answers.length === 3) signal("SIGCONT");
+            await delay(50);
+        }
+    } finally { signal("SIGCONT"); }
+    assert.deepEqual(answers.slice(0,3),["in-use","in-use","in-use"]);
     assert.ok(!answers.includes("runs"),"a session started in a folder that is being deleted");
     assert.ok(!existsSync(large.path));
     console.log("ok  the server after a crash starts nothing in a folder that Git still deletes (" + answers.length + " starts refused)");
