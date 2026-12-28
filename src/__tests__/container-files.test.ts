@@ -301,6 +301,7 @@ it("says that another program has a file open when Windows does not let it be re
     expect(readFileSync(path,"utf8")).toBe("old");
 });
 
+// macOS counts letters, Linux counts bytes.
 it.skipIf(windows)("says that the name of a new project is too long", () => {
-    expect(() => nativeFolders.named("가".repeat(100))).toThrow(expect.objectContaining({code:"name-invalid"}));
+    expect(() => nativeFolders.named("가".repeat(process.platform === "darwin" ? 300 : 100))).toThrow(expect.objectContaining({code:"name-invalid"}));
 });
