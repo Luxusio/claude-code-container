@@ -22,8 +22,9 @@ root = os.geteuid() == 0
 def as_user(on):
     # The file, or where a link of it leads, belongs to the user. Root must not write there.
     if not root: return
+    # Back to root first: the user must not set the groups, also when it is the user already.
+    os.seteuid(0); os.setegid(0)
     if on: os.setgroups([]); os.setegid(home.st_gid); os.seteuid(home.st_uid)
-    else: os.seteuid(0); os.setegid(0)
 def late(*_): raise TimeoutError("the Git settings took too long")
 signal.signal(signal.SIGALRM, late)
 signal.alarm(30)
