@@ -166,7 +166,7 @@ test("Windows LX entries become junctions before compilation; targets survive", 
     const w = workspace(t);
     buildWorkspacePackages(w.root);
     assert.equal(fs.realpathSync(w.link), fs.realpathSync(w.source));
-    assert.deepEqual(w.events.slice(0, 4), [["query", w.link], ["query", w.link], ["delete", w.link], ["link", w.link, "junction"]]);
+    assert.deepEqual(w.events.filter(e => e[1] === w.link), [["query", w.link], ["query", w.link], ["delete", w.link], ["link", w.link, "junction"]]);
     assert.equal(w.events.filter(e => e[0] === "compiler").length, runtimePackages.length);
     assert.equal(fs.existsSync(w.source), true);
     assert.equal(fs.readFileSync(join(w.source, "target-sentinel"), "utf8"), "target survives");

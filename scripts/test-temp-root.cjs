@@ -56,4 +56,5 @@ if (process.platform === "win32" && !process.env[Symbol.for("ccc.homeFollows")])
 if (process.platform === "win32") process.env.CCC_PROGRAM_FOLDERS = "given";
 
 // A failed comparison or a child's output can print the environment, and logs keep it. Tests never need the user's real secrets.
-for (const name of Object.keys(process.env)) if (/TOKEN|SECRET|PASSWORD|CREDENTIAL|(^|_)(API_?)?KEY(_|$)/i.test(name)) delete process.env[name];
+// Settings of Git from the surroundings (GIT_CONFIG_COUNT, GIT_CONFIG_KEY_0 …) go as a whole: Git refuses to start with a part of them.
+for (const name of Object.keys(process.env)) if (/^GIT_CONFIG_(COUNT|KEY_\d+|VALUE_\d+|PARAMETERS)$|TOKEN|SECRET|PASSWORD|CREDENTIAL|(^|_)(API_?)?KEY(_|$)/i.test(name)) delete process.env[name];
