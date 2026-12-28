@@ -4,7 +4,7 @@
 //   DAILY_CCC    prefix into which CCC was installed (see run.mjs)
 //   DAILY_OUT    folder for results and pictures
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
@@ -38,6 +38,13 @@ export function kill(pid) {
     for (const id of all) try { process.kill(id,"SIGKILL"); } catch { /* ended meanwhile */ }
 }
 
+function chmodAll(path, writable) {
+    const isFolder = lstatSync(path).isDirectory();
+    if (writable) chmodSync(path,isFolder ? 0o755 : 0o644);
+    if (isFolder) for (const name of readdirSync(path)) chmodAll(join(path,name),writable);
+    if (!writable) chmodSync(path,isFolder ? 0o555 : 0o444);
+}
+
 /** Command lines of this computer that name one of the folders. */
 function running(...folders) {
     const lines = windows
@@ -50,13 +57,13 @@ function running(...folders) {
  * Runs one task of the list. `run` gets the day `t` and does the steps with `t.step`. The first step that fails ends the task,
  * unless it is started with `t.also`. `t.skip` says what this computer cannot do.
  * @param {string} id  number in the list, for example "B2"
- * @param {{home?: string}} options  `home`: name of the home folder
+ * @param {{home?: string, on?: string}} options  `home`: name of the home folder, `on`: folder on another disk that holds it
  */
 export async function task(id, title, run, options = {}) {
     const began = Date.now(), steps = [], notes = [], shots = join(out,"pictures");
     mkdirSync(shots,{recursive:true});
     // A Unix socket path is limited to about 100 bytes. Windows users have a Korean name and a space in it often enough.
-    const base = realpathSync.native(mkdtempSync(join(windows ? tmpdir() : "/tmp","ccc-d-"))), home = join(base,options.home ?? (windows ? "홍 길동" : "u"));
+    const base = realpathSync.native(mkdtempSync(join(options.on ?? (windows ? tmpdir() : "/tmp"),"ccc-d-"))), home = join(base,options.home ?? (windows ? "홍 길동" : "u"));
     mkdirSync(home,{recursive:true});
     const models = {claude:await claude.model(),codex:await codex.model()};
     const env = clean(home);
@@ -99,6 +106,8 @@ export async function task(id, title, run, options = {}) {
             if (git) { t.git(path,"init","-q","-b","main"); t.git(path,"add","-A"); t.git(path,"commit","-q","--allow-empty","-m","처음"); }
             return path;
         },
+        /** Nobody can write in this folder until `unlock`. */
+        lock: path => chmodAll(path,false), unlock: path => chmodAll(path,true),
         git: (cwd, ...args) => execFileSync("git",args,{cwd,env,encoding:"utf8",windowsHide:true}).trimEnd(),
         /** A terminal window with the shell of this system. */
         terminal(cwd = home, {cols = 160,rows = 40,shell = windows ? "powershell.exe" : process.platform === "darwin" ? "/bin/zsh" : "/bin/bash",env:more = {}} = {}) {

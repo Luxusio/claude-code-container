@@ -25,7 +25,10 @@ function answerTo(request) {
     return {text,out:[{type:"text",text:"답: " + text.split("\n").at(-1).slice(0,60)}]};
 }
 export async function model() {
+    /** Without a network nothing answers, and what was under way breaks off. */
+    let isOffline = false;
     const server = createServer((req,res) => {
+        if (isOffline) return req.socket.destroy();
         let body = "";
         req.on("data",d => { body += d; }).on("end",() => {
             const json = (status,value) => res.writeHead(status,{"content-type":"application/json"}).end(JSON.stringify(value));
@@ -45,5 +48,5 @@ export async function model() {
         });
     });
     await new Promise(done => server.listen(0,"127.0.0.1",done));
-    return {port:server.address().port,close() { server.closeAllConnections(); server.close(); }};
+    return {port:server.address().port,offline(is) { isOffline = is; if (is) server.closeAllConnections(); },close() { server.closeAllConnections(); server.close(); }};
 }
