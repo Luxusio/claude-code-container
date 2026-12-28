@@ -81,7 +81,8 @@ import { createAndroidPreviewPortAllocation, createLifecyclePreview } from "./de
 import { hyperVPreviewConflicts } from "./device-lab/domain/broker-observation-command-plan.js";
 import { desktopGuestCommand, desktopRemoteReadCommand, desktopRemoteReadOutputLimit, observeDesktopExecution, observeDesktopDirect, observeDesktopDirectFailure, desktopReceiptPresentation } from "./device-lab/broker/hyper-v/desktop-native.js";
 import { spawn, spawnSync } from "child_process";
-import { closeSync, constants as fsConstants, existsSync, fchmodSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, opendirSync, readFileSync, readlinkSync, readdirSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync, writeSync } from "fs";
+import type { BigIntStats } from "fs";
+import { closeSync, constants as fsConstants, existsSync, fchmodSync, lstatSync, mkdirSync, mkdtempSync, openSync, opendirSync, readFileSync, readlinkSync, readdirSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync, writeSync } from "fs";
 import { Agent as HttpAgent, createServer, request as httpRequest, type IncomingMessage, type Server, type ServerResponse } from "http";
 import { createServer as createTcpServer, isIP } from "net";
 import { constants as osConstants, homedir, hostname, uptime } from "os";
@@ -90,6 +91,7 @@ import { fileURLToPath, pathToFileURL } from "url";
 import { createBrokerStartup, createHostBrokerLogFile } from "./device-lab/broker/launch/index.js";
 import { isDeepStrictEqual } from "util";
 import { Worker } from "worker_threads";
+import { sameFile, sameOpenedFile, statOfOpened, statOfPath } from "@ccc/device-lab/providers/adapters/state/file-identity.mjs";
 import { androidAvdHome, androidAvdNameOfAnotherOwner, listOwnedAndroidAvdArtifactsAsync, ownedAndroidAvdName, removeOwnedAndroidAvdArtifactsAsync } from "@ccc/device-lab/providers/state/android-avd-storage.mjs";
 import { readAndroidAvdIdentityAsync } from "@ccc/device-lab/providers/state/android-avd-identity.mjs";
 import { forgetCreationsOf, forgetRecordedCreations, noteCreation, settleCreations } from "@ccc/device-lab/providers/adapters/state/unfinished-creations.mjs";
@@ -1321,14 +1323,14 @@ function removeAbandonedDeviceBrokerAuthArtifacts(file: string): void {
 function quarantineInvalidDeviceBrokerAuthFile(file: string): BrokerAuthQuarantine | null {
     const quarantined = `${file}.${process.pid}.${randomBytes(8).toString("hex")}.invalid`;
     if (!inspectDeviceBrokerAuthDirectory()) throw new Error("device-broker-auth-quarantine-invalid");
-    let before: {dev: number; ino: number; uid: number};
-    try { before = lstatSync(file); }
+    let before: BigIntStats;
+    try { before = statOfPath(file); }
     catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error; }
-    if (typeof process.getuid === "function" && before.uid !== process.getuid()) throw new Error("device-broker-auth-quarantine-invalid");
+    if (typeof process.getuid === "function" && before.uid !== BigInt(process.getuid())) throw new Error("device-broker-auth-quarantine-invalid");
     try { renameSync(file, quarantined); }
     catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error; }
-    const moved = lstatSync(quarantined);
-    if (before.dev !== moved.dev || before.ino !== moved.ino || before.uid !== moved.uid) throw new Error("device-broker-auth-quarantine-changed");
+    const moved = statOfPath(quarantined);
+    if (!sameFile(before, moved) || before.uid !== moved.uid) throw new Error("device-broker-auth-quarantine-changed");
     return {path: quarantined, dev: moved.dev, ino: moved.ino, uid: moved.uid, nlink: moved.nlink,
         kind: moved.isFile() ? "file" : moved.isSymbolicLink() ? "symlink" : "other"};
 }
@@ -1337,11 +1339,11 @@ function removeDeviceBrokerAuthQuarantine(quarantine: BrokerAuthQuarantine): und
     const directory = join(brokerRoot(), "broker", "auth");
     if (!inspectDeviceBrokerAuthDirectory() || dirname(quarantine.path) !== directory
         || !/^[a-f0-9]{16}\.json\.[0-9]+\.[a-f0-9]{16}\.invalid$/.test(basename(quarantine.path))) throw new Error("device-broker-auth-quarantine-invalid");
-    const current = lstatSync(quarantine.path);
+    const current = statOfPath(quarantine.path);
     const kind = current.isFile() ? "file" : current.isSymbolicLink() ? "symlink" : "other";
-    if (quarantine.kind === "other" || current.dev !== quarantine.dev || current.ino !== quarantine.ino
+    if (quarantine.kind === "other" || !sameFile(current, quarantine)
         || current.uid !== quarantine.uid || current.nlink !== quarantine.nlink || kind !== quarantine.kind
-        || (typeof process.getuid === "function" && current.uid !== process.getuid())) throw new Error("device-broker-auth-quarantine-changed");
+        || (typeof process.getuid === "function" && current.uid !== BigInt(process.getuid()))) throw new Error("device-broker-auth-quarantine-changed");
     unlinkSync(quarantine.path);
     return undefined;
 }
@@ -5739,13 +5741,10 @@ function createExclusiveBrokerLauncher(directory: string, prefix: string, extens
                 offset += count;
             }
             try { fchmodSync(descriptor, 0o600); } catch { /* best effort on non-POSIX filesystems */ }
-            const opened = fstatSync(descriptor);
-            const current = lstatSync(path);
+            const opened = statOfOpened(descriptor);
+            const current = statOfPath(path);
             ensureBrokerLauncherDirectory(directory);
-            if (!opened.isFile() || !current.isFile() || current.isSymbolicLink() || opened.nlink !== 1 || current.nlink !== 1
-                || opened.size !== bytes.length || current.size !== bytes.length
-                || (opened.dev !== 0 && current.dev !== 0 && opened.dev !== current.dev)
-                || (opened.ino !== 0 && current.ino !== 0 && opened.ino !== current.ino)) {
+            if (!sameOpenedFile(opened, current, bytes.length)) {
                 throw new Error("windows-provider-launcher-file-invalid");
             }
             closeSync(descriptor);

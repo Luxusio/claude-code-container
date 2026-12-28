@@ -1,28 +1,20 @@
 import {
     closeSync,
     constants as fsConstants,
-    fstatSync,
     ftruncateSync,
     lstatSync,
     openSync,
     readSync,
     writeSync,
 } from "fs";
-import type { Stats } from "fs";
+import type { BigIntStats } from "fs";
 import { dirname, isAbsolute, relative, resolve, sep } from "path";
 
+import { sameOpenedFile, statOfOpened, statOfPath } from "@ccc/device-lab/providers/adapters/state/file-identity.mjs";
 import { DeviceLabStateFileError } from "../../domain/state-file-error.js";
 export { DeviceLabStateFileError };
 
 export const DEVICE_LAB_STATE_FILE_LIMIT_BYTES = 256 * 1024;
-
-function sameOpenedFile(opened: Stats, path: Stats): boolean {
-    if (!opened.isFile() || !path.isFile() || path.isSymbolicLink()) return false;
-    if (opened.nlink !== 1 || path.nlink !== 1) return false;
-    if (opened.dev !== 0 && path.dev !== 0 && opened.dev !== path.dev) return false;
-    if (opened.ino !== 0 && path.ino !== 0 && opened.ino !== path.ino) return false;
-    return true;
-}
 
 function readBounded(descriptor: number, limitBytes: number, prefix: string): Buffer {
     const buffer = Buffer.allocUnsafe(limitBytes + 1);
@@ -53,7 +45,7 @@ export function readDeviceLabBinaryFileWithinRoot(
     return withDeviceLabReadableFile(file, prefix, limitBytes, (descriptor, opened) => {
         const validateOpenedPath = () => {
             assertDeviceLabPathWithinRoot(root, file, prefix);
-            const path = lstatSync(file);
+            const path = statOfPath(file);
             if (!sameOpenedFile(opened, path)) throw new DeviceLabStateFileError(`${prefix}-state-invalid`);
         };
         validateOpenedPath();
@@ -67,15 +59,15 @@ export function withDeviceLabReadableFile<T>(
     file: string,
     prefix: string,
     limitBytes: number,
-    operation: (descriptor: number, stat: Stats) => T,
+    operation: (descriptor: number, stat: BigIntStats) => T,
 ): T | null {
     let descriptor: number | null = null;
     let operationStarted = false;
     try {
         const noFollow = typeof fsConstants.O_NOFOLLOW === "number" ? fsConstants.O_NOFOLLOW : 0;
         descriptor = openSync(file, fsConstants.O_RDONLY | noFollow | (fsConstants.O_NONBLOCK ?? 0));
-        const opened = fstatSync(descriptor);
-        const path = lstatSync(file);
+        const opened = statOfOpened(descriptor);
+        const path = statOfPath(file);
         if (!sameOpenedFile(opened, path)) throw new DeviceLabStateFileError(`${prefix}-state-invalid`);
         if (opened.size > limitBytes) throw new DeviceLabStateFileError(`${prefix}-file-too-large`);
         operationStarted = true;
@@ -138,8 +130,8 @@ export function writeDeviceLabBinaryFile(
             }
             descriptor = openSync(file, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | noFollow, 0o600);
         }
-        const opened = fstatSync(descriptor);
-        const path = lstatSync(file);
+        const opened = statOfOpened(descriptor);
+        const path = statOfPath(file);
         assertDeviceLabPathWithinRoot(root, file, prefix);
         if (!sameOpenedFile(opened, path)) throw new DeviceLabStateFileError(`${prefix}-state-invalid`);
         ftruncateSync(descriptor, 0);
@@ -149,10 +141,10 @@ export function writeDeviceLabBinaryFile(
             if (count <= 0) throw new DeviceLabStateFileError(`${prefix}-state-write-failed`);
             offset += count;
         }
-        const finalStat = fstatSync(descriptor);
-        const finalPath = lstatSync(file);
+        const finalStat = statOfOpened(descriptor);
+        const finalPath = statOfPath(file);
         assertDeviceLabPathWithinRoot(root, file, prefix);
-        if (!sameOpenedFile(finalStat, finalPath) || finalStat.size !== bytes.length) {
+        if (!sameOpenedFile(finalStat, finalPath) || finalStat.size !== BigInt(bytes.length)) {
             throw new DeviceLabStateFileError(`${prefix}-state-invalid`);
         }
     } catch (error) {
