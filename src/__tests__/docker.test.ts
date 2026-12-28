@@ -4288,7 +4288,7 @@ describe("docker.ts module exports", () => {
             expect(said.mock.calls.flat().filter(line => String(line).includes("To make it anew: `ccc rm`, then `ccc`."))).toHaveLength(asks ? 0 : 1);
             expect(said.mock.calls.flat().filter(line => String(line).includes("OpenCode from this one can then only be read"))).toHaveLength(asks ? 0 : 1);
             const run = spawnSyncMock.mock.calls.map(call => call[1] as string[]).find(args => args[0] === "run");
-            expect(run?.some(arg => arg.includes("/.ccc/tools/default/home/.gemini:"))).toBe(asks ? true : undefined);
+            expect(run?.some(arg => arg.replaceAll("\\","/").includes("/.ccc/tools/default/home/.gemini:"))).toBe(asks ? true : undefined);
         });
 
         it("replaces a stopped image only through the guard and retains old provenance for state migration", () => {
