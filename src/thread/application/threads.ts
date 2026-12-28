@@ -19,7 +19,7 @@ export interface ListedSession {
     refs: {runtime: string; environment?: string; profile?: string; cwdRef?: string; folder?: string; checkouts?: string[]};
 }
 /** `checkout` is missing while its folder is not connected. `folder`: it is not the main one of the project. */
-export interface PastTalk { id: string; at: number; title?: string; runtime: string; environment: "local" | "docker"; profile: string; checkout?: string; project?: string; folder?: PlacedFolder; app?: true; open?: true; archived?: true }
+export interface PastTalk { id: string; at: number; title?: string; runtime: string; environment: "local" | "docker"; profile: string; checkout?: string; project?: string; folder?: PlacedFolder; app?: true; unopenable?: true; open?: true; archived?: true }
 interface Reached {
     prompted(id: string): number | undefined;
     /** When the user wrote in it last. */
@@ -148,7 +148,7 @@ export function createThreads(ports: Ports) {
             const known = noteOf(state,[talk.id]), said = words.get(talk.id)?.words, {runtime,environment,profile,checkout} = talk;
             const done = known?.done && talk.at <= known.done.at ? known.done.is : now() - talk.at > quietMs;
             threads.push({id:talk.id,title:talk.title ?? "",tool:runtime,at:talk.at,state:done ? "done" : "resting",runs:false,keys:[talk.id],from:{talk},talk:{runtime,environment,profile,checkout},...(talk.project === undefined ? {} : {project:talk.project}),...(talk.folder ? {folder:talk.folder} : {}),
-                ...(known?.byMain ? {byMain:true} : {}),...(talk.app ? {app:true} : {}),...(talk.open ? {open:true} : {}),...(said ? {words:said} : {})});
+                ...(known?.byMain ? {byMain:true} : {}),...(talk.app ? {app:true} : {}),...(talk.unopenable ? {unopenable:true} : {}),...(talk.open ? {open:true} : {}),...(said ? {words:said} : {})});
         }
         const kept = main ? undefined : past.talks.find(t => t.id === mainTalk && !t.archived);
         return {...(main ? {main:{session:main,tool:main.refs.runtime,runs:runs(main)}} : kept ? {main:{talk:kept,tool:kept.runtime,runs:false as const}} : {}),threads:threads.sort((a,b) => b.at - a.at),sessions:all,incomplete:past.incomplete,older:past.older === true};

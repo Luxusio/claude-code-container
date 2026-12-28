@@ -1,5 +1,5 @@
 // What a container gets of the folders of Gemini, Antigravity, OpenCode and Codex in the home of the user. Real files, no container.
-import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -13,7 +13,7 @@ beforeEach(() => { home = temporaryHome(); vi.stubEnv("HOME",home); vi.stubEnv("
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); });
 const at = (path: string) => join(home,path), text = (path: string) => readFileSync(path,"utf8");
 const put = (path: string, content: string) => { mkdirSync(dirname(at(path)),{recursive:true}); writeFileSync(at(path),content); };
-const start = (hostDir: string, profile?: string) => { mkdirSync(at(hostDir),{recursive:true}); return toolBind({hostDir,containerDir:"/home/ccc/" + hostDir},at(hostDir),profile); };
+const start = (hostDir: string, profile?: string, isShared?: () => boolean) => { mkdirSync(at(hostDir),{recursive:true}); return toolBind({hostDir,containerDir:"/home/ccc/" + hostDir},at(hostDir),profile,isShared); };
 const own = (hostDir: string, ...rest: string[]) => join(ownToolFolder(hostDir),...rest);
 
 it("gives a container one folder per tool, whatever this computer has, and no login of it", () => {
@@ -113,6 +113,49 @@ it("copies the list of conversations once, whole, and leaves the one of the cont
     utimesSync(at(".gemini/antigravity-cli/conversation_summaries.db"),1,1);
     start(".gemini");
     expect(count()).toEqual({n:1});
+});
+
+it("copies what lies in the folder itself, and nothing that a link in a conversation leads to", () => {
+    vi.spyOn(console,"error").mockImplementation(() => undefined);
+    put("secret","secret"); put(".gemini/tmp/x/chats/session-1.json","talk"); put(".gemini/settings.json","{}");
+    symlinkSync("../../../secret",at(".gemini/tmp/x/link")); symlinkSync("../secret",at(".gemini/installation_id")); symlinkSync(at("secret"),at(".gemini/tmp/x/whole"));
+    start(".gemini");
+    expect(["tmp/x/link","tmp/x/whole","installation_id"].map(path => lstatSync(own(".gemini",path),{throwIfNoEntry:false}))).toEqual([undefined,undefined,undefined]);
+    expect([text(own(".gemini","tmp/x/chats/session-1.json")),text(own(".gemini","settings.json"))]).toEqual(["talk","{}"]);
+});
+
+it("replaces no list of conversations that a session in a container has open", () => {
+    const list = ".gemini/antigravity-cli/conversation_summaries.db", copy = join(ownToolFolder(""),list), go = () => start(".gemini",undefined,() => true);
+    mkdirSync(dirname(at(list)),{recursive:true});
+    const database = new DatabaseSync(at(list)), count = () => { const db = new DatabaseSync(copy,{readOnly:true}); try { return db.prepare("select count(*) as n from one").get(); } finally { db.close(); } };
+    database.exec("create table one(a)"); go();
+    database.exec("insert into one values (1)"); utimesSync(at(list),1,1); writeFileSync(copy + "-wal",""); go();
+    rmSync(copy + "-wal");
+    expect(count()).toEqual({n:0});
+    database.close(); go();
+    expect(count()).toEqual({n:1});
+});
+
+it("goes on copying conversations while a container of an earlier version is left, but over none that changed in the copy", () => {
+    const talk = (n: number) => `.gemini/tmp/x/chats/session-${n}.json`, inside = (n: number) => join(ownToolFolder(""),talk(n)), old = new Date("2026-01-02T03:04:05.678Z");
+    let isLeft = true;
+    const go = () => start(".gemini",undefined,() => isLeft);
+    for (const n of [1,2,3]) { put(talk(n),"before"); utimesSync(at(talk(n)),old,old); }
+    go();
+    // The lists show the newest of each, so a copy is no newer than its original.
+    expect(Math.round(statSync(inside(1)).mtimeMs)).toBe(old.getTime());
+    writeFileSync(inside(2),"went on inside"); unlinkSync(inside(3));
+    put(talk(1),"went on"); put(talk(2),"went on here too"); put(talk(4),"new");
+    go();
+    expect([1,2,4].map(n => text(inside(n)))).toEqual(["went on","went on inside","new"]);
+    expect(existsSync(inside(3))).toBe(false);
+    // The last words before that container was gone.
+    put(talk(4),"new and longer"); isLeft = false;
+    go();
+    expect(text(inside(4))).toBe("new and longer");
+    put(talk(5),"of this computer"); isLeft = true;
+    go();
+    expect(existsSync(inside(5))).toBe(false);
 });
 
 it("leaves the folder of a profile with settings of its own as it is", () => {

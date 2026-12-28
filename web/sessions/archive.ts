@@ -71,7 +71,7 @@ export const mount: PanelModule["mount"] = (root,app) => {
         detail:h("span",{},[placeOfCheckout(store.project(s.project),s.refs.cwdRef)?.text,toolName(s.refs.runtime),s.refs.environment === "docker" && "Docker",sessionState({...s,completed:undefined}).label].filter(Boolean).join(" · "),at ? " · " : "",at ? time(at) : ""),
         actions:[button("보관 해제",() => doing(s.id,() => complete(app,s,false)),{data:{key:"a:" + s.id}})]});
     const talkOf = (folder: TalkFolder, talk: FoundTalk) => row({lead:toolIcon(talk.runtime),title:talkName(talk),tip:talkName(talk) + "\n" + folder.path,data:{talk:talk.id},
-        detail:h("span",{},[placeIn(folder)?.text,toolName(talk.runtime),talk.app && "앱",talk.environment === "docker" && "Docker"].filter(Boolean).join(" · ") + " · ",time(talk.at)),
+        detail:h("span",{},[placeIn(folder)?.text,toolName(talk.runtime),talk.app && "앱",talk.unopenable && "이어갈 수 없음",talk.environment === "docker" && "Docker"].filter(Boolean).join(" · ") + " · ",time(talk.at)),
         actions:[button("보관 해제",() => doing(talk.id,() => archiveTalk(app,talk,{},() => void doing("open",() => openTalk(app,folder,{...talk,archived:undefined})))),{data:{key:"a:" + talk.id}})]});
     function groupOf(group: Group, all: boolean) {
         const shown = all || open.has(group.id) ? group.items : group.items.slice(0,first), left = group.items.length - shown.length;

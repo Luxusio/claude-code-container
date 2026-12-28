@@ -226,6 +226,7 @@ export function createSessions(ports: SessionPorts) {
             : await ports.past?.find(project.id,{runtime,environment,profile,checkout:checkout.id},id);
         if (!found) throw new ServerError("conversation-gone","The CLI no longer keeps this conversation for this folder.");
         if (found.app) throw new ServerError("unsupported","Only the app of this conversation opens it.");
+        if (found.unopenable) throw new ServerError("unsupported","The CLI in the container no longer has this conversation.");
         // Nobody writes to the original then.
         if (copy) return {id,about:found.title};
         // Its CLI says so itself. Two of them would write to one file.

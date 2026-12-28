@@ -53,6 +53,7 @@ import { ContainerRestartRequiredError, ContainerSocketAccessError } from "./con
 import { ATTACHED, attachFolders, attachedBefore, canAttachFolders, FOLDERS_LABEL } from "./container/adapters/attached-folders.js";
 import type { AttachedFolder } from "./container/domain/attached-folders.js";
 import { recordContainerFolders } from "./container-folders.js";
+import { hasEarlierContainers, ownToolsLabel } from "./folders-of-containers.js";
 import { allowedFolders, isSameFolder, placeInContainer } from "./folder-access.js";
 import { dockerNote, dockerNoteInstall, hostSocketAllowed, hostSocketUsed } from "./docker-access.js";
 import {
@@ -466,6 +467,7 @@ export function buildDockerRunArgs(opts: DockerRunArgsOptions): string[] {
                     "--label", "com.docker.compose.version=2",
                     "--label", "com.docker.compose.container-number=1",
                     "--label", "ccc.managed=true",
+                    "--label", ownToolsLabel,
                     "--label", `ccc.project.path=${operation.projectPath}`,
                     "--label", `ccc.profile=${operation.profile}`,
                     "--label", `ccc.cli.version=${operation.cliVersion}`);
@@ -1796,7 +1798,7 @@ function startProjectContainerLocked(
 
     const debug = !!process.env.DEBUG;
     const managerSocket = hostSocketAllowed(fullPath);
-    const credentialMounts = getAllCredentialMounts().map((mount) => toolBind(mount, ensureCredentialHostDir(mount, profile), profile));
+    const credentialMounts = getAllCredentialMounts().map((mount) => toolBind(mount, ensureCredentialHostDir(mount, profile), profile, hasEarlierContainers));
     const gitIdentityMounts = getHostGitIdentityMounts();
     const labRunner = buildContainerVmRunConfig(containerName);
     const filesystemBind = (
