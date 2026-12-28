@@ -152,6 +152,16 @@ it("says that nothing was sent while the user has to decide about the container"
     expect(root.textContent).toContain("아직 보내지 않았습니다"); expect(root.textContent).not.toContain("대화를 시작하는 중입니다"); talk.dispose();
 });
 
+it("keeps saying that the words go with the start while the program looks as if it asked something", async () => {
+    const say = vi.fn(async () => "first"), its = opened({key:"asks",say}), own = app(), talk = createTalk(own.app,{terminal() {},changed() {}}), root = inPage(talk.root);
+    own.app.change = (async ({run}: {run(send: unknown): Promise<unknown>}) => ({value:await run(async () => ({value:{taken:false}}))})) as never;
+    own.app.request = ((_: string, {wait}: {wait: number}) => wait ? new Promise(() => undefined) : Promise.resolve({state:"1",entries:[],listens:false,busy:false,said:[],entered:[]})) as never;
+    talk.setVisible(true); talk.show(undefined,true,false,its);
+    type(labelled(root,"세션에 할 말"),"안녕"); labelled(root,"보내기").press(); await settle();
+    talk.show({id:"first",project:"p",state:"running",createdAt:Date.now(),activity:{state:"waiting",since:Date.now()},refs:{runtime:"claude"}} as never,true,false,its); await settle();
+    expect(root.textContent).toContain("시작하면 전달합니다"); talk.dispose();
+});
+
 it("shows what was written and not sent wherever the same conversation is open", async () => {
     const change = createChange({allow:async () => false,failed() {},say() {},send:(async () => { throw new RequestError("limit","자리가 없습니다."); }) as never,tell() {},projectName:() => undefined});
     const read = {state:"1",entries:[],listens:true,busy:false,said:[],entered:[]};
