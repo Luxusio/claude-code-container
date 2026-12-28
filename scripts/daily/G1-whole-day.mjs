@@ -126,6 +126,8 @@ async function day(t) {
     await t.step("a session works in the copy" + (here ? "" : ", in a container of its own"),async () => {
         await project("가게 shop").click({button:"right"}); await page.locator("[data-action=new]:visible").click();
         await dialog.locator("label:has(input[name=runtime][value=claude])").click(); await dialog.locator(".further summary").click(); await shot("new-dialog");
+        // The computer may have Docker although this day goes without it.
+        if (here) { await dialog.getByLabel("실행 위치").click(); await page.locator("button[role=option]").filter({hasText:"이 컴퓨터"}).click(); }
         await dialog.getByLabel("작업 사본").click(); await page.locator("button[role=option]").filter({hasText:"새-메뉴"}).click(); await shot("new-session");
         await dialog.locator("button[type=submit]").click(); await dialog.waitFor({state:"detached",timeout:60000}); 
         // The copy is a new folder for Claude, so it asks once more.
