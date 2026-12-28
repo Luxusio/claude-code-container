@@ -8,13 +8,12 @@ const BOOLEAN_FLAGS = new Set([
 
 export interface InteractiveCommand {
     daemonArgs: string[];
-    profile: boolean;
 }
 
 export function interactiveCommand(command: readonly string[]): InteractiveCommand | null {
     if (command[0] !== "codex") return null;
     let subcommandIndex = 0;
-    const result: InteractiveCommand = { daemonArgs: [], profile: false };
+    const result: InteractiveCommand = { daemonArgs: [] };
     let positional = false;
     for (let index = 1; index < command.length; index += 1) {
         const argument = command[index];
@@ -28,13 +27,11 @@ export function interactiveCommand(command: readonly string[]): InteractiveComma
                     args.push(command[index]);
                 }
                 if (["-c", "--config", "--enable", "--disable"].includes(flag)) result.daemonArgs.push(...args);
-                if (flag === "-p" || flag === "--profile") result.profile = true;
                 continue;
             }
             // Accept attached short option values such as -cmodel="...".
             if (!argument.startsWith("--") && argument.length > 2 && isCodexValueOption(argument.slice(0, 2))) {
                 if (argument.startsWith("-c")) result.daemonArgs.push(argument);
-                if (argument.startsWith("-p")) result.profile = true;
                 continue;
             }
             if (!BOOLEAN_FLAGS.has(argument)) return null;
@@ -56,4 +53,4 @@ export type CodexLaunchPreparation =
 
 export type CodexLaunchSemanticPreparation =
     | { ok: true; command: string[]; reason?: "installation-incomplete-fallback" }
-    | { ok: false; command: string[]; status: number; reason: "engine-unavailable" | "profile-unsupported" | "initialization-failed"; cause?: unknown };
+    | { ok: false; command: string[]; status: number; reason: "engine-unavailable" | "initialization-failed"; cause?: unknown };

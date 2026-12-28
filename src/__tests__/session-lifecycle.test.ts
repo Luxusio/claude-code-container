@@ -40,7 +40,7 @@ afterEach(async () => {
 function server() {
     const names = sessionNames({enabled:() => true,report}), closed = closedSessions(), restored = restoredSessions();
     const ends = sessionClosing({owner,closed,client,report,changed:vi.fn()});
-    const sessions = createSessions({projects,owner,entry:"/ccc.js",names,closed,restored,makeRoom:ends.makeRoom,report,hosted:() => undefined,host:async () => { throw new Error("no agents here"); }});
+    const sessions = createSessions({projects,owner,client,entry:"/ccc.js",names,closed,restored,makeRoom:ends.makeRoom,report,hosted:() => undefined,host:async () => { throw new Error("no agents here"); }});
     const closing = (time: number) => sessionClosing({owner,closed,client,report,changed:vi.fn(),time});
     const restore = (enabled = true) => restoreSessions({projects:() => [project],sessions,restored,names,client,enabled:() => enabled,closing:() => false,report});
     const list = async () => (await sessions.list(project)).sessions;
@@ -143,6 +143,10 @@ local("opens the terminals again after a restart, once, in their folder and with
     const list = await next.list(), again = list.find(o => "restored" in o && o.restored === s.id)!;
     expect(again).toMatchObject({state:"running",title:"빌드",cwd:join(home,"a/inside"),cols:90,rows:30,origin:"user"});
     expect(list.find(o => "restored" in o && o.restored === below.id)).toMatchObject({state:"running",parent:again.id});
+    // The first window that shows it can type at once, and no other one takes that from it.
+    const [window,other] = [randomUUID(),randomUUID()];
+    expect(await owner.call("claim",{project,id:again.id,client:window,open:[window]})).toEqual({lease:2});
+    await expect(owner.call("claim",{project,id:again.id,client:other,open:[other]})).rejects.toMatchObject({code:"not-owner"});
     // Neither what the user closed nor what an agent started is repeated.
     expect(list.map(o => o.id).sort()).toEqual([again.id,list.find(o => o.parent === again.id)!.id,shut.id,work.id].sort());
     expect(list.filter(o => o.state === "running")).toHaveLength(2);

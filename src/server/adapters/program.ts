@@ -1,5 +1,6 @@
 import { accessSync, constants, readFileSync, statSync } from "node:fs";
 import { delimiter, dirname, extname, isAbsolute, join } from "node:path";
+import { windowsPathEntries } from "@ccc/device-lab/program-search.js";
 import type { Program } from "../../tool/domain/index.js";
 import { ServerError } from "./errors.js";
 
@@ -34,9 +35,12 @@ export function inFolders(name: string, env: Record<string,string>, windows: boo
         } catch { return false; }
     });
 }
+/** The files with this name in PATH. */
+export const inPath = (name: string, env: Record<string,string>, windows: boolean) =>
+    inFolders(name,env,windows,windows ? windowsPathEntries(env.PATH ?? "") : (env.PATH ?? "").split(delimiter));
 /** Finds a program that a plugin names the way a shell would. The AI tools are found by `src/tool`. */
 export function program(name: string, env: Record<string,string>, windows = isWindows): Program {
-    const [path] = inFolders(name,env,windows,(env.PATH ?? "").split(windows ? ";" : delimiter));
+    const [path] = inPath(name,env,windows);
     if (path === undefined) throw new ServerError("runtime-missing",name + " is not installed on this computer.",{tool:name});
     const found = behind(path);
     if (!found) throw new ServerError("runtime-missing",path + " is a command file that CCC cannot start. Install " + name + " with its own installer or npm.",{tool:name});

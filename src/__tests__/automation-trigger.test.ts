@@ -516,6 +516,28 @@ it("starts for an event from before the last change of the rule although the mem
     await s.engine.idle();
 });
 
+it("starts nothing for what a rule has heard before an agent changed it, while it stays on", async () => {
+    const {contributions} = context.services, get = contributions!.get.bind(contributions);
+    contributions!.get = ((...args: Parameters<typeof get>) => { const found = get(...args); return found && {...found,plugin:{...found.plugin,revision:"r1"}}; }) as never;
+    const s = create();
+    let emit!: Parameters<AutomationTrigger["watch"]>[1];
+    watch.mockImplementation((...args) => { [,emit] = args; });
+    await s.open();
+    const never = {...draft("fake/issues",{query:"x"}),when:[{value:"{{event.id}}",is:"equals" as const,to:"other"}]}, rule = enable(s,never), before = clock + 500;
+    clock += 1000;
+    emit({id:"heard",at:before,data:{}});
+    await vi.waitFor(() => expect(pastEvents.read(rule)).toHaveLength(1));
+    expect(runsOf(s,rule)).toEqual([]);
+    clock += 1000;
+    s.rules.byAgent({id:rule,revision:s.rules.read(rule).revision},{session:randomUUID(),words:"모두",confined:false},{draft:draft("fake/issues",{query:"x"})}); s.publishRules();
+    expect(s.rules.read(rule)).toMatchObject({enabled:true,active:2});
+    // The trigger began again, and tells what it told last once more. The second one was never stored.
+    emit({id:"heard",at:before,data:{}}); emit({id:"lost",at:before,data:{}});
+    await vi.waitFor(() => expect(runsOf(s,rule).map(r => r.event.id)).toEqual(["fake/issues:lost"]));
+    await taken(s);
+    expect(runsOf(s,rule)).toHaveLength(1);
+});
+
 it("goes on with the other events when one cannot be stored, and tries that one again", async () => {
     const s = create();
     let emit!: Parameters<AutomationTrigger["watch"]>[1], tell!: Parameters<AutomationTrigger["watch"]>[3];

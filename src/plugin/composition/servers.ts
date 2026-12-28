@@ -28,6 +28,10 @@ interface Ports {
     space(project: string): string;
     /** Parent of the data of all spaces. */
     data(): string;
+    /** Before the first server starts: what an earlier CCC left running is gone. */
+    ready?: Promise<unknown>;
+    /** The process of a server runs. The answer is called once it is gone. */
+    started?(pid: number): () => void;
     report(error: unknown): void;
     /** A resource that a view shows is different now. */
     changed?(plugin: string, uri: string): void;
@@ -37,7 +41,7 @@ interface Ports {
 interface Connection extends Enabled { name: string; server: string }
 
 /** Runs each server once per space and connects sessions to it. */
-export function createServers({enabled,space,data,report,changed,failed}: Ports) {
+export function createServers({enabled,space,data,ready,started,report,changed,failed}: Ports) {
     /** By space, plugin and server. `version` is the copy with its settings. */
     const running = new Map<string,{plugin: string; revision: string; version: string; server: RunningServer}>();
     const ending = new Map<string,Promise<unknown>>();
@@ -70,10 +74,10 @@ export function createServers({enabled,space,data,report,changed,failed}: Ports)
         const known = running.get(key);
         if (known?.version === version) return known.server;
         end(key);
-        const place = {root,data:join(data(),owner,plugin.name),env,secrets,prepare:() => Promise.all([ending.get(key),verify?.()])};
-        const started = pluginServer(plugin.servers[server],place,{report,changed:uri => changed?.(plugin.name,uri),failed:error => failed?.(plugin.name,revision,error)});
-        running.set(key,{plugin:plugin.name,revision,version,server:started});
-        return started;
+        const place = {root,data:join(data(),owner,plugin.name),env,secrets,started,prepare:() => Promise.all([ready,ending.get(key),verify?.()])};
+        const own = pluginServer(plugin.servers[server],place,{report,changed:uri => changed?.(plugin.name,uri),failed:error => failed?.(plugin.name,revision,error)});
+        running.set(key,{plugin:plugin.name,revision,version,server:own});
+        return own;
     }
     return {
         /** Names under which a new session of this project finds the servers. */

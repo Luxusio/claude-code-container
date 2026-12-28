@@ -11,6 +11,8 @@ import { readWithCopy, writeWithCopy } from "./kept-copy.js";
 
 /** More than any CLI writes into its settings, so that a file without an end does not fill the memory. */
 export const longestDocument = 256 * 1024 * 1024;
+/** Editors of Windows can put a mark before the text, which no JSON may begin with. */
+export const textOf = (file: string) => readFileNow(file,longestDocument).toString("utf8").replace(/^\uFEFF/,"");
 const isJson = (text: string) => { try { JSON.parse(text); return true; } catch { return false; } };
 
 /** One process of CCC at a time reads and writes the file. */
@@ -20,16 +22,16 @@ export function withClaudeDocument<T>(file: string, operation: () => T): T {
 }
 /** Claude may be saving at this moment. Only what stays unreadable is damaged. */
 export function readClaudeDocument(file: string): string {
-    let text = readFileNow(file,longestDocument).toString("utf8");
+    let text = textOf(file);
     for (let tries = 0; tries < 5 && !isJson(text); tries++) {
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,40);
-        text = readFileNow(file,longestDocument).toString("utf8");
+        text = textOf(file);
     }
     return readWithCopy(file,longestDocument,text,isJson,earlier => { writeOver(file,earlier); });
 }
 export function writeClaudeDocument(file: string, text: string): void {
     if (!existsSync(file)) return writeFileSync(file,text,{mode:0o600,flush:true});
-    const before = readFileNow(file,longestDocument).toString("utf8");
+    const before = textOf(file);
     // Nothing is lost of a file that was damaged before.
     if (isJson(before)) writeWithCopy(file,before,text,next => { writeOver(file,next); });
     else writeOver(file,text);

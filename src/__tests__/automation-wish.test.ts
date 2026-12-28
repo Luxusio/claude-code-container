@@ -43,6 +43,16 @@ it.each([
     ["매일 8시 10분간 로그를 봐 줘",timed({time:"08:00",days:all}),"10분간 로그를 봐 줘"],
     ["매일 9시에 오후 회의를 준비해 줘",timed({time:"09:00",days:all}),"오후 회의를 준비해 줘"],
     ["매일 9시에 PM 3명에게 보고해 줘",timed({time:"09:00",days:all}),"PM 3명에게 보고해 줘"],
+    ["매일 9시 PM에게 보고해 줘",timed({time:"09:00",days:all}),"PM에게 보고해 줘"],
+    ["매일 9시 PM님께 보고해 줘",timed({time:"09:00",days:all}),"PM님께 보고해 줘"],
+    ["매일 9시 PM에 점검해 줘",timed({time:"21:00",days:all}),"점검해 줘"],
+    ["매일 18시엔 점검해 줘",timed({time:"18:00",days:all}),"점검해 줘"],
+    ["매일 18시가 되면 점검해 줘",timed({time:"18:00",days:all}),"점검해 줘"],
+    ["매일 18시만 되면 점검해 줘",timed({time:"18:00",days:all}),"점검해 줘"],
+    ["매일 18시 반이면 점검해 줘",timed({time:"18:30",days:all}),"점검해 줘"],
+    ["매일 18시께 점검해 줘",timed({time:"18:00",days:all}),"점검해 줘"],
+    ["매일 18시를 기준으로 점검해 줘",timed({time:"18:00",days:all}),"점검해 줘"],
+    ["매일 3 시가총액을 봐 줘",timed({time:"09:00",days:all}),"3 시가총액을 봐 줘"],
     ["아침마다 메일을 정리해 줘",timed({time:"09:00",days:all}),"메일을 정리해 줘"],
 ])("reads when it starts: %s",(text,trigger,task) => {
     expect(read(text)).toMatchObject({trigger,task});
@@ -59,7 +69,7 @@ it.each(["매일 9시와 18시에 점검해 줘","격주로 월요일마다 점�
     "매일 아침과 저녁에 점검해 줘","매일 아침, 저녁에 점검해 줘","매일 저녁 일곱 시에 점검해 줘","평일에 30분마다 점검해 줘","매일 9시에 주말 빼고 점검해 줘","첫째 주 월요일마다 점검해 줘","2주마다 금요일마다 점검해 줘"])("says that it has not read every time: %s",text => {
     expect(read(text)).toMatchObject({trigger:{type:"schedule"},partly:true});
 });
-it.each(["매일 오후에 점검해 줘","매일 오후 점검해 줘","매일 새벽 백업을 확인해 줘","매일 오후에 3시에 점검해 줘","오후에 30분마다 점검해 줘","매일 3시도 점검해 줘",
+it.each(["매일 오후에 점검해 줘","매일 오후 점검해 줘","매일 새벽 백업을 확인해 줘","매일 오후에 3시에 점검해 줘","오후에 30분마다 점검해 줘","매일 3시도 점검해 줘","매일 9시가 넘으면 점검해 줘",
     "매일 10시까지 보고서를 써 줘","매일 오후 10시 30분까지 보고서를 써 줘","매일 3pm까지 보고서를 써 줘","매일 10시 전에 보고서를 써 줘","매일 10~12시에 점검해 줘","매일 7, 18시에 점검해 줘"])("takes no end and no part of a day for the time: %s",text => {
     const {trigger,partly} = read(text);
     expect(partly).toBe(true);

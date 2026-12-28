@@ -1,4 +1,6 @@
 import { writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { createMcpConfigRegenerator, readCurrentHostMcpServers } from "./mcp/application/mcp-forward.js";
 import { createNativeMcpConfigPorts, readHostMcpDocument } from "./mcp/adapters/mcp-forward.js";
 import { copiedInto, isSeparate, rememberCopied } from "./account/adapters/profile-settings.js";
@@ -9,6 +11,21 @@ export { rewriteLocalhostUrl, processServerForContainer } from "./mcp/domain/mcp
 /** Read current host MCP definitions with the original permissive fallback. */
 export function readHostMcpServers(): Record<string, McpServerConfig> {
     return readCurrentHostMcpServers(readHostMcpDocument());
+}
+
+/** The servers of the home folder for this profile. While its file cannot be read, those of the last start stay. */
+function homeDocument(own: (() => string) | undefined, copied: readonly string[] | undefined): (() => string) | undefined {
+    const read = readHostMcpDocument();
+    if (!read) return undefined;
+    try {
+        const text = read();
+        JSON.parse(text);
+        return () => text;
+    } catch {
+        console.warn(`[ccc] ${join(homedir(), ".claude.json")} cannot be read as JSON, so CCC keeps the MCP servers that it took from there the last time. Correct the file, then start again.`);
+        const last = Object.entries(readCurrentHostMcpServers(own)).filter(([name]) => copied?.includes(name));
+        return () => JSON.stringify({mcpServers: Object.fromEntries(last)});
+    }
 }
 
 /** A profile starts with fresh settings if its own cannot be read. They stay next to them, because nothing else holds them. */
@@ -29,7 +46,8 @@ export function buildMcpConfig(profile?: string, restoreAccess?: () => void): st
         return () => text;
     };
     if (!isSeparate(profile)) {
-        const names = createMcpConfigRegenerator({...native,copiedServers:copiedInto(profile),
+        const copied = copiedInto(profile), home = homeDocument(native.peekClaudeProfileDocument?.(native.resolveClaudeProfile(profile)), copied);
+        const names = createMcpConfigRegenerator({...native,copiedServers:copied,readHostMcpDocument:() => home,
             readClaudeProfileDocument:reading((file, text) => { if (text.trim()) keepUnreadable(file, text); })}).build(profile, restoreAccess);
         rememberCopied(names, profile);
         return names;

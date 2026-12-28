@@ -3,6 +3,7 @@ import { addWidget, checkDashboard, checkLayout, difference, duplicate, formatDo
 import type { App, Panel, PanelModule, Scope } from "../app/contract";
 import { keepFocus } from "../app/dom";
 import { explain } from "../app/errors";
+import { isLetter } from "../app/keys";
 import { createReading } from "../app/reading";
 import { button, dialog, empty, h, iconButton, input, menu, select, setButton, setOptions, textarea, type MenuItem, type Option, type Select } from "../ui";
 import { issuesConnected } from "../integrations/model";
@@ -379,7 +380,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             if (draft && (kind !== "layout" || scheme)) drawBar(); else draw();
         }});
     const keys = (event: KeyboardEvent) => {
-        const wanted = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z" && !event.isComposing;
+        const wanted = (event.ctrlKey || event.metaKey) && isLetter(event,"z") && !event.isComposing;
         if (!draft || !wanted || (event.target as HTMLElement).matches("input,textarea,select")) return;
         event.preventDefault();
         step(!event.shiftKey);

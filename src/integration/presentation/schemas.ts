@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { fitted } from "../../automation/domain/index.js";
 import { typed } from "../../server/presentation/feature.js";
 import { branch, branchRule, connectionInput, limit, mappingOf, watchInput } from "../adapters/store.js";
 
@@ -31,13 +32,16 @@ export const mergeCreate = z.strictObject({...id,connection:z.uuid(),repository:
 const name = z.string().max(200).optional();
 export const triggerInput = z.looseObject({connection:name,query,everySeconds:z.coerce.number().int().min(30).max(86400).default(300)});
 export const createdInput = z.looseObject({connection:name,place:z.string().max(500).default(""),query:query.default(""),everySeconds:z.coerce.number().int().min(30).max(86400).default(300)});
+/** What a step writes contains texts of others, such as the title of an issue and the answer of an agent. Too long is no reason to fail. */
+const stepTitle = z.string().trim().min(1).transform(t => t.length > 255 ? t.slice(0,254).replace(/[\ud800-\udbff]$/,"") + "…" : t),
+    stepText = z.string().trim().transform(t => fitted(t,20000));
 const people = z.array(z.string().trim().min(1).max(200)).max(20).optional();
 export const statusInput = z.strictObject({issue:key,connection:name,status:z.string().trim().min(1).max(100)});
 export const assignInput = z.strictObject({issue:key,connection:name,person:z.string().trim().max(200).optional()});
 export const readInput = z.strictObject({issue:key,connection:name});
-export const commentInput = z.strictObject({issue:key,connection:name,text:z.string().trim().min(1).max(20000)});
+export const commentInput = z.strictObject({issue:key,connection:name,text:stepText.refine(t => t.length > 0)});
 export const roomInput = z.strictObject({most:z.int().min(1).max(100)});
 export const stepInput = z.looseObject({issue:key,connection:name});
-export const issueMergeInput = z.strictObject({connection:name,issue:key,title:title.optional(),body:body.default(""),reviewers:people});
-export const mergeInput = z.strictObject({connection:name,repository:z.string().min(1).max(500).optional(),source:branch.optional(),checkout:z.uuid().optional(),target:branch,title,body:body.default(""),reviewers:people})
+export const issueMergeInput = z.strictObject({connection:name,issue:key,title:stepTitle.optional(),body:stepText.default(""),reviewers:people});
+export const mergeInput = z.strictObject({connection:name,repository:z.string().min(1).max(500).optional(),source:branch.optional(),checkout:z.uuid().optional(),target:branch,title:stepTitle,body:stepText.default(""),reviewers:people})
     .refine(i => i.checkout !== undefined || i.repository !== undefined && i.source !== undefined,"작업 폴더, 또는 저장소와 작업 브랜치가 필요합니다.");

@@ -43,9 +43,9 @@ export function lineOf({state,text,why,asks,words,app,failed}: ShownThread) {
     return words?.answer ? "마지막 답: " + words.answer : words?.said ? "내 마지막 말: " + words.said : "";
 }
 /** Only these take what the user writes here. The others open in their terminal or their app. */
-export const talksHere = ({tool,app}: Pick<ShownThread,"tool" | "app">) => !app && (tool === "claude" || tool === "codex" || isAsked({tool}));
-/** Every message to it is a run of its own, so no session shows the conversation. */
-export const isAsked = ({tool}: Pick<ShownThread,"tool">) => tool === "antigravity";
+export const talksHere = ({tool,app,runs,asked}: Pick<ShownThread,"tool" | "app" | "runs" | "asked">) => !app && (tool === "claude" || tool === "codex" || isAsked({tool,runs,asked}));
+/** Every message to it is a run of its own, so no session shows the conversation, unless it is open in a terminal. */
+export const isAsked = ({tool,runs,asked}: Pick<ShownThread,"tool" | "runs" | "asked">) => tool === "antigravity" && (!runs || asked === true);
 
 export interface Made { thread?: ShownThread; title: string; how: "started" | "sent" }
 /** The threads that steps of the main conversation started or wrote to. */

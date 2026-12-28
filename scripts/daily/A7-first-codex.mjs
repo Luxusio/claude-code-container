@@ -29,7 +29,9 @@ await task("A7","Codex를 처음 열기",async t => {
         await press("Escape"); await page.getByRole("button",{name:"대화로 보기"}).click(); await field.waitFor();
     });
     await t.step("without the hooks the conversation begins by itself",async () => {
-        await t.session(page,"가게 shop","codex"); await hooks.waitFor(); await press("3"); await field.waitFor();
+        await t.session(page,"가게 shop","codex"); await hooks.waitFor();
+        // The explanation is clicked first, and the key that it names still works.
+        await delay(700); await hooks.click(); await page.keyboard.press("3"); await field.waitFor();
         await field.click(); await page.keyboard.insertText("안녕하세요"); await page.keyboard.press("Enter");
         await page.getByRole("log",{name:"대화"}).getByText("답: 안녕하세요").waitFor(); await t.picture(page,"talk");
     });

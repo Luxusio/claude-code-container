@@ -20,7 +20,7 @@ if (false) {
     // @ts-expect-error launcher observations require semantic discriminants
     const launcher: DoctorPorts["claudeLauncherReport"] = rawLauncher;
     // @ts-expect-error asynchronous daemon observations are forbidden
-    const daemon: DoctorPorts["daemonRunning"] = async () => true;
+    const daemon: DoctorPorts["engineTrouble"] = async () => undefined;
     // @ts-expect-error asynchronous version observations are forbidden
     const asyncVersion: DoctorPorts["runtimeVersion"] = async () => "27";
     // @ts-expect-error asynchronous lock observations are forbidden

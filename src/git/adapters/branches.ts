@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { ServerError } from "../../server/adapters/errors.js";
 import { lastValue } from "./settings.js";
 import type { Outcome, Preview, Worktree } from "../domain/model.js";
@@ -8,10 +8,10 @@ import { aftermath, asking, blocked, branchName, contained, follow, headOf, list
 import { withoutSubmodules } from "./process.js";
 import { text as fileText } from "./files.js";
 import { aliases } from "./reading.js";
-import { commitOf, digest, fileState, identify, isAncestor, operation, published, repeated, series, snapshot, staged as stagedFiles, upcoming, type Repository, type Snapshot } from "./repository.js";
+import { commitOf, digest, fileState, followedBy, identify, isAncestor, operation, published, repeated, series, snapshot, staged as stagedFiles, upcoming, type Repository, type Snapshot } from "./repository.js";
 import { maybe, read, text, write } from "./run.js";
 import { restIn, strangeText, unasked } from "./stopped.js";
-import { absent, applied, displaced, hidden, protect, written as files } from "./unsaved.js";
+import { absent, applied, displaced, hidden, protect, written as files, type Target } from "./unsaved.js";
 
 const short = (ref: string) => ref.replace(/^refs\/(heads|remotes)\//,"");
 export const usedBy = <W extends Pick<Worktree,"branch" | "holds">>(list: W[], ref: string) => list.find(w => w.branch === ref || w.holds?.includes(ref));
@@ -21,6 +21,13 @@ const carried = (now: Snapshot) => now.all.length ? [`커밋하지 않은 변경
 
 /** Git gives a folder without a commit the files of the first one, but forgets what is staged there. */
 const newborn = (now: Snapshot) => !now.head && now.all.some(row => row.layer === "staged") ? blocked("staged","아직 커밋이 없는 폴더라서 스테이징한 내용이 사라질 수 있습니다. 먼저 커밋하거나 스테이징을 해제하세요.") : undefined;
+/** What stops Git from going to a commit that has these files. Of a folder that makes room for a file, Git also deletes what is only staged in there. */
+async function inTheWay(repo: Repository, now: Snapshot, writes: Target[]) {
+    const files = new Set(writes.flatMap(target => target.rule === "gone" ? [] : [target.path]));
+    const isBelow = (path: string) => { for (let at = dirname(path); at !== "."; at = dirname(at)) if (files.has(at)) return true; return false; };
+    const lost = now.all.filter(row => row.layer === "staged" && ["A","C","R"].includes(row.code) && isBelow(row.path)).map(row => row.path);
+    return lost.length ? blocked("staged","새로 스테이징한 파일이 있는 폴더 자리에 같은 이름의 파일이 들어와 지워지게 됩니다. 먼저 커밋하거나 stash에 넣으세요: " + names(lost)) : await protect(repo,writes);
+}
 /** The folder that is on this branch, although the branch has no commit yet. Git would show every file there as deleted once it has one. */
 export const awaited = <W extends Pick<Worktree,"branch" | "path">>(list: W[], ref: string) => {
     // Their disks take "Main" and "main" for one file.
@@ -56,7 +63,7 @@ export async function switchBranch({repo,now,around}: Context, {branch}: Of<"swi
     const reason = unfinished(now) ?? newborn(now) ?? (!branch.startsWith("refs/heads/") ? blocked("invalid","로컬 브랜치를 선택하세요.") : !target ? blocked("missing","브랜치가 더 이상 없습니다.")
         : short(branch).startsWith("-") ? blocked("invalid-name","-로 시작하는 브랜치는 Git이 옵션으로 읽습니다. 먼저 이름을 바꾸세요.")
         : other ? blocked("branch-in-use","다른 작업 사본에서 사용 중인 브랜치입니다: " + other.path) : now.branch === short(branch) ? blocked("same","이미 이 브랜치에서 작업 중입니다.")
-        : await protect(repo,await files(repo,now.head,target)));
+        : await inTheWay(repo,now,await files(repo,now.head,target)));
     const left = reason ? undefined : await loose(repo,now,target!);
     return plan({head:now.head,branch:now.branch,target:target ?? "gone",sessions:sessionIds(sessions)},{...left?.facts,branch:now.branch,target:short(branch),targetSha:target,
         files:target && now.head ? (await compare(repo,now.head,target)).files : []},() => switchTo(repo,branch),
@@ -73,16 +80,21 @@ export async function createBranch({repo,now,around}: Context, request: Of<"bran
     const isHere = !now.head && now.branch === name, enters = request.switch || isHere;
     const [from,taken,sessions,list] = await Promise.all([commitOf(repo,source),commitOf(repo,ref),enters ? around.sessions() : [],around.worktrees(repo)]);
     const remotes = (await text(repo,["remote"])).split("\n").filter(Boolean).sort((a,b) => b.length - a.length);
-    const tracked = request.track && short(request.track), remote = remotes.find(r => tracked?.startsWith(r + "/"));
-    if (request.track && !remote) throw new ServerError("invalid","원격 브랜치를 선택하세요.");
+    const tracked = request.track ?? request.follow, there = tracked?.startsWith("refs/remotes/") ? short(tracked) : undefined;
+    const remote = remotes.find(r => there?.startsWith(r + "/")), {restore} = request;
+    if (tracked && !remote) throw new ServerError("invalid","원격 브랜치를 선택하세요.");
     const reason = !from ? blocked("missing","시작할 커밋이 더 이상 없습니다.") : taken ? blocked("name-taken","같은 이름의 브랜치가 있습니다.")
-        : awaited(list.filter(w => !w.here),ref) ?? (enters ? unfinished(now) ?? newborn(now) ?? await protect(repo,await files(repo,now.head,from)) : undefined);
+        : awaited(list.filter(w => !w.here),ref) ?? (enters ? unfinished(now) ?? newborn(now) ?? await inTheWay(repo,now,await files(repo,now.head,from)) : undefined);
     const left = enters && !reason ? await loose(repo,now,from!) : undefined;
     return plan({from:from ?? "gone",name:taken ?? "free",...(enters ? {head:now.head,branch:now.branch,sessions:sessionIds(sessions)} : {})},
         {...left?.facts,target:name,targetSha:from},async () => {
             if (!isHere) await must(repo,["branch","--no-track",name,from!],"branch-failed","브랜치를 만들지 못했습니다.");
             const first = isHere ? await begin(repo,now,from!) : undefined;
-            const note = remote && await follow(repo,name,remote,"refs/heads/" + tracked!.slice(remote.length + 1));
+            // The settings of a branch can also hold an address instead of a name.
+            const isGone = restore && restore.remote !== "." && !remotes.includes(restore.remote) && !/[/\\:]/.test(restore.remote);
+            const note = isGone ? `이 브랜치가 따라가던 원격 ${restore.remote}이(가) 더 이상 없어 지금은 원격 브랜치를 따라가지 않습니다.`
+                : restore ? await follow(repo,name,restore.remote,restore.merge)
+                : remote && await follow(repo,name,remote,"refs/heads/" + there!.slice(remote.length + 1));
             return withNote(first ? {...first,branch:name} : request.switch ? await switchTo(repo,ref,"브랜치는 만들었지만 전환하지 못했습니다. ") : {state:"done",head:from,branch:name},note);
         },{...reason,...left?.confirm,warnings:enters ? [...sessionWarning(sessions),...carried(now)] : []});
 }
@@ -100,7 +112,7 @@ export async function renameBranch({repo,around}: Context, request: Of<"branch-r
 export const dropBranch = (repo: Context["repo"], ref: string, at: string) => write(repo,["update-ref","-d",ref,at]);
 export async function deleteBranch({repo,around}: Context, {branch}: Of<"branch-delete">): Promise<Plan> {
     const [sha,list,links] = await Promise.all([commitOf(repo,branch),around.worktrees(repo),aliases(args => text(repo,args,{limit:32 * 1024 * 1024}))]);
-    const real = links.get(branch);
+    const real = links.get(branch), upstream = followedBy(repo,short(branch));
     // In this format no file tells which name a folder uses, so the real branch decides.
     const unknown = real !== undefined && existsSync(join(repo.commonDir,"reftable"));
     const user = usedBy(list,branch) ?? (unknown ? usedBy(list,real) : undefined);
@@ -115,7 +127,7 @@ export async function deleteBranch({repo,around}: Context, {branch}: Of<"branch-
         const written = await dropBranch(repo,branch,sha!);
         if (written.code !== 0) throw refused("branch-failed","브랜치를 지우지 못했습니다.",written);
         await write(repo,["config","--remove-section","branch." + short(branch)]);
-        return {state:"done",head:sha,branch:short(branch)};
+        return {state:"done",head:sha,branch:short(branch),...(upstream ? {upstream} : {})};
     },{warnings,...(!sha || !branch.startsWith("refs/heads/") ? blocked("missing","브랜치가 더 이상 없습니다.") : user ? blocked("branch-in-use","작업 사본에서 사용 중이거나 rebase 중인 브랜치입니다: " + user.path) : {}),
         ...(only.total ? {confirm:{field:"unmerged",message:`이 브랜치에만 있는 커밋 ${only.total}개를 더 이상 브랜치로 찾을 수 없게 됩니다.`}} : {})});
 }
@@ -153,7 +165,7 @@ export async function merge({repo,now,around}: Context, {source,mode}: Of<"merge
     for (const {path} of writes) touched.add(path);
     // If Git refuses a merge, it still puts back files whose edits are hidden from it.
     const quiet = known || forward ? [] : (await hidden(repo)).filter(path => touched.has(path));
-    const reason = known ?? (quiet.length ? blocked("hidden","Git에 숨긴 수정(assume-unchanged, skip-worktree)과 겹칩니다. 숨김을 풀고 커밋하거나 파일을 다른 곳으로 옮기세요: " + names(quiet)) : await protect(repo,writes));
+    const reason = known ?? (quiet.length ? blocked("hidden","Git에 숨긴 수정(assume-unchanged, skip-worktree)과 겹칩니다. 숨김을 풀고 커밋하거나 파일을 다른 곳으로 옮기세요: " + names(quiet)) : await inTheWay(repo,now,writes));
     return plan(ids,{branch:now.branch,head:now.head,target:short(source),targetSha:sha,base,fastForward,commits:incoming.commits,commitCount:incoming.total,files:incomingFiles,conflicts:outlook?.conflicts},run,{...reason,warnings:sessionWarning(sessions)});
 }
 export async function rebase({repo,now,around}: Context, {onto}: Of<"rebase">): Promise<Plan> {
@@ -273,6 +285,8 @@ export async function proceed({repo,now}: Context, {kind}: Of<"continue" | "skip
     if (left.length && kind !== "abort") { const {commits:next,total} = await commits(repo,["--no-walk=unsorted",...left]); Object.assign(facts,{commits:next,commitCount:total}); }
     // Also what somebody committed in between, since a stop later in the series lets Git go back over it.
     if (queue && began && kind === "abort") { const {commits:lost,total} = await commits(repo,[now.head,"--not",began]); Object.assign(facts,{lost,commitCount:total}); }
+    // Of a rebase only what the branch did not have before: a copy of one of its commits is no loss.
+    if (active?.kind === "rebase" && began && kind === "abort") { const {commits:lost,total} = await commits(repo,["--cherry-pick","--right-only",began + "..." + now.head,...(active.other ? ["--not",active.other] : [])]); Object.assign(facts,{lost,commitCount:total}); }
     const remains = left.length ? ["-m","--first-parent","--no-walk=unsorted",...(active?.kind === "revert" ? ["-R"] : []),...left]
         : active?.kind === "rebase" && active.original && active.other ? [active.original,"--not",active.other] : undefined;
     const own = new Set(now.all.flatMap(row => row.layer === "unstaged" ? [] : [row.path]));
