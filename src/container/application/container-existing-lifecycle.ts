@@ -122,7 +122,8 @@ export function createContainerExistingLifecycle(ports: ContainerExistingLifecyc
                     if (preservedIdentity?.containerId === listedContainer.containerId && !preservedIdentity.running) {
                         throw new Error(
                             `Stopped container requires replacement (${contractMismatchReason}), but replacement was not authorized; `
-                            + "the stopped container and its retained data were preserved.",
+                            + "the stopped container and its retained data were preserved. "
+                            + "Close the other CCC sessions of this project and run ccc again.",
                         );
                     }
                     let unsafeDeferReason = "unknown safety mismatch";
