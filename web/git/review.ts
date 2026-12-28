@@ -1,4 +1,4 @@
-import { button, h, iconButton, select, setButton, setOptions, textarea } from "../ui";
+import { button, h, iconButton, select, setButton, setOptions, textarea, bare } from "../ui";
 import type { Git } from "./git";
 
 /** A line of a file in one version, as the user saw it. */
@@ -99,7 +99,7 @@ export class Review {
         this.spot.textContent = place ? where(place) : "";
         this.list.hidden = this.foot.hidden = !notes.length;
         this.list.replaceChildren(...notes.map(note => h("li",{},
-            h("button",{type:"button",class:"git-remark-text",title:note.version + "\n" + where(note),onclick:() => this.write(note)},
+            bare({class:"git-remark-text",tip:note.version + "\n" + where(note),onclick:() => this.write(note)},
                 h("span",{},note.words),h("small",{class:"ui-quiet"},where(note))),
             iconButton("close","의견 지우기",() => this.remove(note)))));
         const known = receivers?.map(id => ({value:id,label:scope.project && app.sessionName?.(scope.project,id) || "세션"})) ?? [];

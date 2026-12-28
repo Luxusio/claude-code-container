@@ -3,7 +3,7 @@
 .start-state{min-height:38px;margin-bottom:-12px;font-size:var(--size-small);color:var(--muted)}.start-state p{margin:0 0 6px}
 .container-state{display:grid;gap:8px}.container-state .ui-actions{margin:0}
 .container-state .ui-actions:empty{display:none}.container-state [tabindex="-1"]:focus{outline:none}
-.further>summary{display:flex;align-items:center;gap:8px;list-style:none;padding:4px 0}.further>summary::-webkit-details-marker{display:none}
+.further>summary{display:flex;align-items:center;gap:8px;list-style:none;padding:4px 0}
 .further>summary>:first-child{min-width:0;overflow-wrap:anywhere}.further .change{flex:none;color:var(--blue)}
 .together{border:0;padding:0;margin:10px 0}.together legend{padding:0;font-weight:500}
 .together .ui-check{display:flex;overflow-wrap:anywhere}

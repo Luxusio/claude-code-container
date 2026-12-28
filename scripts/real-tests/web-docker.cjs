@@ -2,6 +2,7 @@
 // no container runs, and an agent that joins a running container although the image of this CCC is not there.
 // A stand-in answers for docker.
 //   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/web-docker.cjs
+const { pickFrom, valueOf } = require("./pick.cjs");
 const assert = require("node:assert/strict");
 const { randomUUID } = require("node:crypto");
 const { writeFileSync } = require("node:fs");
@@ -36,7 +37,7 @@ sandbox(async t => {
         await choose(page,{environment:"docker"});
         await box.getByText("Docker가 설치되어 있지 않습니다.").waitFor();
         await picture("dialog-no-docker");
-        assert.equal(await l("dialog select[name=environment] option:checked").textContent(),"Docker 컨테이너 (지금 사용할 수 없음)");
+        assert.equal(await l("dialog .ui-select[name=environment]").textContent(),"Docker 컨테이너 (지금 사용할 수 없음)");
         for (const runtime of ["shell","claude"]) assert.equal(await refused(runtime),"engine-missing");
         assert.equal(await l("dialog button[type=submit]").isDisabled(),true);
         assert.equal(await l("dialog button[type=submit]").getAttribute("aria-description"),"Docker 컨테이너를 사용할 수 없습니다.");
@@ -84,15 +85,15 @@ else{console.error("Error: No such object");process.exit(1)}`);
     const page = await t.page(await browser.newContext({viewport:{width:1360,height:860}}),server.url), l = (...how) => page.locator(...how);
     const dialog = async () => { await t.newSession(page,"two"); await choose(page,{runtime:"codex",environment:"docker"}); };
     /** A container that can be used needs no words of its own. It is said beside the place that was chosen. */
-    const containerReady = () => l("dialog select[name=environment] option:checked",{hasText:"Docker 컨테이너 (바로 시작 가능)"}).waitFor({state:"attached"});
-    const projectThere = () => l('.environments select[data-key="project"] option:checked').textContent();
-    const shown = () => l('.environments select[data-key="profile"]').inputValue();
+    const containerReady = () => l("dialog .ui-select[name=environment]",{hasText:"Docker 컨테이너 (바로 시작 가능)"}).waitFor({state:"attached"});
+    const projectThere = () => l('.environments .ui-select[data-key="project"]').textContent();
+    const shown = () => valueOf(l('.environments .ui-select[data-key="profile"]'));
     const answered = () => /^container inspect a{64}$/m.test(t.content("docker.log"));
 
     for (let round = 0; round < 2; round++) {
         await dialog();
         await l("dialog .container-state").getByText(/처음 한 번 컨테이너를 준비합니다/).waitFor();
-        assert.equal(await l("dialog select[name=environment] option:checked").textContent(),"Docker 컨테이너 (준비 필요)");
+        assert.equal(await l("dialog .ui-select[name=environment]").textContent(),"Docker 컨테이너 (준비 필요)");
         if (process.env.SHOTS && !round) await page.screenshot({path:join(process.env.SHOTS,"dialog-docker.png")});
         await l("dialog button[type=submit]").getByText("시작",{exact:true}).waitFor();
         await unfold(page);
@@ -100,7 +101,7 @@ else{console.error("Error: No such object");process.exit(1)}`);
         await l("dialog").waitFor({state:"detached"});
         await t.until(async () => await projectThere() === "two","the environments of the project",8000);
         // Another project chosen there by hand does not survive the next request.
-        await l('.environments select[data-key="project"]').selectOption({label:"one"});
+        await pickFrom(l('.environments .ui-select[data-key="project"]'),{label:"one"});
         await t.until(async () => await projectThere() === "one","the own choice");
         if (!round) await section(page,"general");
     }
@@ -129,7 +130,7 @@ else{console.error("Error: No such object");process.exit(1)}`);
     await l("dialog button[type=submit]").getByText("시작",{exact:true}).waitFor();
     // Its next step leads to the environments of this project, not of the one that was chosen there last.
     await page.keyboard.press("Escape");
-    await l('.environments select[data-key="project"]').selectOption({label:"one"});
+    await pickFrom(l('.environments .ui-select[data-key="project"]'),{label:"one"});
     await t.until(async () => await projectThere() === "one","the own choice");
     early = true;
     await dialog();

@@ -1,5 +1,5 @@
 import type { Row } from "../../src/git/domain/model";
-import { button, h, icon, iconButton, setButton } from "../ui";
+import { button, h, icon, iconButton, setButton, setTip } from "../ui";
 import type { Git } from "./git";
 import { codeSign, codeWord, pathLine, tree, type Line } from "./files";
 import { VirtualList } from "./list";
@@ -37,7 +37,7 @@ export class Changes {
         this.draw();
         this.body.focus();
     },{kind:"quiet"});
-    private readonly partly = h("span",{class:"warn",title:"종류마다 1,000개까지 표시합니다. 읽을 수 없는 이름과 안에 있는 다른 저장소는 제외합니다."},"일부만 표시");
+    private readonly partly = h("span",{class:"warn",tip:"종류마다 1,000개까지 표시합니다. 읽을 수 없는 이름과 안에 있는 다른 저장소는 제외합니다."},"일부만 표시");
     private readonly stash = button("Stash…",() => this.git.stashes.create(),{kind:"quiet"});
     private readonly shape = iconButton("tree","폴더별로 보기",() => {
         this.folders = !this.folders;
@@ -100,7 +100,7 @@ export class Changes {
         }},icon(item.open ? "open" : "closed"));
         if ("folder" in item) {
             line.className = "git-folder";
-            line.title = item.path;
+            setTip(line,item.path);
             line.style.paddingLeft = this.indent(item.depth);
             line.append(h("span",{class:"name"},item.folder));
             if (item.part !== "conflict") line.append(this.mover(item.part,item.rows));
@@ -119,7 +119,7 @@ export class Changes {
         return line;
     }
     private drawFile(i: number, row: Row, depth: number) {
-        const line = h("div",{title:codeWord(row.code) + ": " + pathText(row),
+        const line = h("div",{tip:codeWord(row.code) + ": " + pathText(row),
             attrs:{role:"option","aria-selected":String(this.picked.has(row.id) || this.git.compare.showsRow(row.id))},
             onclick:event => this.press(event,i,row),
             oncontextmenu:event => {

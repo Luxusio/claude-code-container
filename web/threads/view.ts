@@ -17,7 +17,7 @@ import { complete, sessionMenu } from "../sessions/menu";
 import { askCard } from "../talk/ask";
 import { choose } from "../talk/choice";
 import { createTalk, type Opening } from "../talk/view";
-import { button, empty, h, iconButton, menu, picker, select, time, type MenuItem } from "../ui";
+import { bare, button, empty, h, iconButton, menu, select, time, type MenuItem } from "../ui";
 import { contextMenu } from "../ui/context";
 import { toggle } from "../ui/atoms/toggle";
 import { toolIcon } from "../ui/atoms/icon";
@@ -60,7 +60,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     const askedNote = h("p",{class:"ui-quiet thread-other",hidden:true},"Antigravity는 여기서 한 번에 한 가지만 답하고, 허락이 필요한 일은 하지 않습니다. 그런 일은 터미널에서 이어가세요.");
     const beside = createTalk(app,{below:askedNote,terminal:() => inTerminal(current()?.session),changed() { /* as above */ }});
     const names: Record<Tool,string> = {claude:"Claude",codex:"Codex"};
-    const tool = picker((["claude","codex"] as const).map(t => ({value:t,label:names[t],logo:t})),{label:"메인 대화의 AI",onchange(value) { place().tool = value as Tool; draw(); }});
+    const tool = select((["claude","codex"] as const).map(t => ({value:t,label:names[t],logo:t})),{quiet:true,label:"메인 대화의 AI",onchange(value) { place().tool = value as Tool; draw(); }});
     const toSide = button("스레드",() => { place().side = true; draw(); },{kind:"quiet",data:{action:"threads"}});
     const failedPlace = h("div",{hidden:true});
     const main = h("section",{class:"thread-main",ariaLabel:"메인 대화"},h("div",{class:"thread-narrow"},toSide),talk.root);
@@ -124,7 +124,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     }
 
     function threadCard(title: string, how: "started" | "sent", thread?: ShownThread) {
-        return h("button",{type:"button",class:"thread-card",disabled:!thread,data:thread ? {thread:thread.id} : {},onclick:() => thread && show(thread)},
+        return bare({class:"thread-card",disabled:!thread,data:thread ? {thread:thread.id} : {},onclick:() => thread && show(thread)},
             thread && toolIcon(thread.tool),h("b",{class:"clip"},title),h("small",{class:thread?.state === "waiting" ? "thread-waits" : ""},thread ? (how === "sent" ? "하던 스레드 · " : "") + wordOf(thread) : "시작함"));
     }
     /** Goes on in the program itself. */
@@ -174,7 +174,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     function threadRow(thread: ShownThread) {
         const {state} = thread, line = lineOf(thread), title = thread.title || toolName(thread.tool) + " 대화", more = iconButton("more",title + " 더보기",undefined,{data:{action:"thread-more"}});
         const at = placeOf(thread), row = contextMenu(h("div",{class:"thread-row",data:{state}},
-            h("button",{type:"button",class:"thread-main-button",title:[toolName(thread.tool),title,line,at?.tip].filter(Boolean).join("\n"),data:{thread:thread.id},ariaLabel:[title,at?.text,toolName(thread.tool),wordOf(thread),line].filter(Boolean).join(", "),onclick:() => show(thread)},
+            bare({class:"thread-main-button",tip:[toolName(thread.tool),title,line,at?.tip].filter(Boolean).join("\n"),data:{thread:thread.id},ariaLabel:[title,at?.text,toolName(thread.tool),wordOf(thread),line].filter(Boolean).join(", "),onclick:() => show(thread)},
                 toolIcon(thread.tool),h("span",{class:"thread-name"},h("b",{class:"clip"},title),placeMark(at)),
                 state === "waiting" || state === "working" ? h("i",{class:"dot " + state,attrs:{"aria-hidden":"true"}}) : h("small",{},shortAgo(thread.at)),
                 h("small",{class:"clip thread-line"},line + (thread.steps && state === "working" ? " · " + thread.steps.done + "/" + thread.steps.all : ""))),more),() => actions(thread));
@@ -186,7 +186,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         const open = new Set(read?.threads.filter(t => t.open).map(t => t.tool));
         return all().flatMap(p => store.rows(p).active).flatMap(({session:s}) => s && (s.source === "external" ? !open.has(s.refs.runtime) : !(talkRuntimes as readonly string[]).includes(s.refs.runtime)) ? [s] : []);
     }
-    const terminalRow = (s: Session) => contextMenu(h("div",{class:"thread-row"},h("button",{type:"button",class:"thread-main-button",data:{thread:s.id},onclick:() => { app.select({project:s.project,session:s.id}); }},
+    const terminalRow = (s: Session) => contextMenu(h("div",{class:"thread-row"},bare({class:"thread-main-button",data:{thread:s.id},onclick:() => { app.select({project:s.project,session:s.id}); }},
         toolIcon(s.refs.runtime),h("b",{class:"clip"},nameOf(s).name),h("small",{},s.source === "external" ? "다른 터미널" : sessionState(s).label))),() => sessionMenu(app,s));
     function drawList() {
         const {done} = place(), others = project ? terminals() : [], now = JSON.stringify([project?.id,done,others,read?.threads.map(t => placeOf(t)?.text),read?.incomplete,read?.threads.map(({asks:_asks,...t}) => ({...t,at:shortAgo(t.at)}))]);
@@ -224,7 +224,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         if (asked.dataset.shown === now) return;
         asked.dataset.shown = now;
         asked.replaceChildren(...waiting.map(thread => {
-            const [ask] = thread.asks ?? [], from = h("button",{type:"button",class:"thread-from",data:{thread:thread.id},onclick:() => show(thread)},toolIcon(thread.tool),h("span",{class:"clip"},thread.title || toolName(thread.tool)));
+            const [ask] = thread.asks ?? [], from = bare({class:"thread-from",data:{thread:thread.id},onclick:() => show(thread)},toolIcon(thread.tool),h("span",{class:"clip"},thread.title || toolName(thread.tool)));
             return h("article",{class:"thread-ask"},from,ask ? askCard(ask,{terminal:() => { inTerminal(thread.session); },decide:(allow,answers) => void change("물음에 답하기","talkAnswer",{project:thread.project ?? project!.id,session:thread.session,id:ask.id,allow,...(answers ? {answers} : {})})})
                 : h("div",{class:"thread-words"},h("p",{},lineOf(thread)),button("답하기",() => { show(thread); })));
         }));
@@ -242,7 +242,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         const other = read?.main && read.main.tool !== now;
         warning.hidden = !other;
         if (other) warning.textContent = "보내면 " + names[now] + "로 새 메인 대화가 시작됩니다. 지금 대화는 스레드로 남습니다.";
-        talk.show(sessionOf(read?.main?.session),true,focus,{key,project:of.id,placeholder:of.name + "에 말하기",tools:tool.root,
+        talk.show(sessionOf(read?.main?.session),true,focus,{key,project:of.id,placeholder:of.name + "에 말하기",tools:tool,
             empty:"할 일을 말하면 알맞은 스레드에 맡기고, 끝나면 여기서 알려 드립니다." + (read?.threads.length ? "\n전에 나눈 대화도 오른쪽에서 그대로 이어갈 수 있습니다." : ""),
             ...(read && !read.main ? {entries:[]} : {}),say:(id,text) => say(of.id,{tool:now},id,text)});
     }
@@ -259,7 +259,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         if (head.dataset.shown !== words) {
             head.dataset.shown = words;
             const more = iconButton("more","스레드 더보기",undefined,{data:{action:"thread-more"}});
-            head.replaceChildren(iconButton("back","스레드 목록",leave,{data:{action:"thread-list"}}),toolIcon(thread.tool),h("strong",{class:"clip",title:thread.title},thread.title || toolName(thread.tool) + " 대화"),...[placeMark(placeOf(thread))].filter(m => m !== undefined),
+            head.replaceChildren(iconButton("back","스레드 목록",leave,{data:{action:"thread-list"}}),toolIcon(thread.tool),h("strong",{class:"clip",tip:thread.title},thread.title || toolName(thread.tool) + " 대화"),...[placeMark(placeOf(thread))].filter(m => m !== undefined),
                 h("small",{class:thread.state === "waiting" ? "thread-waits" : ""},wordOf(thread)),more,h("span",{class:"thread-narrow"},back()));
             menu(more,() => { const latest = current(); return latest ? actions(latest) : []; });
         }

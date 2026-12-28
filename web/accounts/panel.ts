@@ -39,8 +39,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const problem = h("div",{class:"ui-stack"}), people = h("div",{class:"acct-list"}), profiles = h("div"), cards = new Map<string,{key: string; element: HTMLElement}>();
     const advanced = details("고급",[h("div",{class:"acct-top"},
         h("p",{class:"ui-quiet"},"프로필은 로그인과 설정을 나누어 쓰는 묶음입니다. 새 세션을 만들 때 고를 수 있습니다."),button("프로필 만들기",() => void create())),profiles]);
+    const adding = button("계정 추가",() => void add(),{icon:"plus",data:{key:"add"}});
     const page = h("div",{class:"acct"},h("div",{class:"acct-top"},h("p",{class:"ui-quiet"},"세션이 쓰는 AI 계정과 남은 사용량입니다."),
-        button("계정 추가",() => void add(),{icon:"plus",data:{key:"add"}})),problem,people,advanced);
+        adding),problem,people,advanced);
     root.append(page);
 
     const reading = createReading(app), accounts = reading.reader({of:() => "all",place:problem,
@@ -287,7 +288,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         });
         const places = data.logins, shown = data.real.map(r => ({...r,usage:undefined}));
         const inside = data.profiles.map(p => card("p:" + p.name,[p,data.accounts.filter(a => p.accounts.includes(a.id)),places,shown],() => profileCard(data,p)));
-        if (!rows.length) rows.push(empty("아직 로그인한 계정이 없습니다.",{action:{label:"계정 추가",run:() => void add()}}));
+        // An empty list offers it itself. The room of the button stays, so nothing moves.
+        adding.style.visibility = rows.length ? "" : "hidden";
+        if (!rows.length) rows.push(empty("아직 로그인한 계정이 없습니다.",{action:{label:"계정 추가",main:true,run:() => void add()}}));
         fill(people,rows);
         fill(profiles,inside);
         for (const [id,{element}] of cards) if (!element.isConnected) cards.delete(id);

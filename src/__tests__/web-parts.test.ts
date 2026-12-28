@@ -13,7 +13,7 @@ const all: Files = new Map(readdirSync(web,
 const areaOf = (file: string) => file.split("/")[0];
 
 /** Names that belong to web/ui, also under the names the panels gave them. */
-const partNames = new Set(("button iconButton icon input select picker toggle switchButton badge dot field notice toast dialog modal confirm form menu tabs "
+const partNames = new Set(("button iconButton icon input select toggle switchButton badge dot field notice toast dialog modal confirm form menu tabs "
     + "row effects empty loading spinner section details table h el element").split(" "));
 const color = /#[0-9a-f]{3,8}\b|\b(?:rgb|hsl|oklch|lab)a?\(/i;
 
@@ -23,16 +23,44 @@ function registers(node: ts.Node): boolean {
         if (ts.isCallExpression(at) && ts.isIdentifier(at.expression) && at.expression.text === "register") return true;
     return false;
 }
+/** What the browser draws by itself, in another way on each system. Only web/ui makes these, and draws them itself. */
+const plain = new Set("button input textarea select option optgroup datalist dialog details summary meter progress".split(" "));
+/** Written out, although a token has that value. */
+const sized = /font-size:(?:12|13|15|20)px[;}]|border-radius:(?:6|8|10|12|14)px[;}]/;
 /** What a panel must not bring itself. */
 function own(file: string, text: string): string[] {
     const found: string[] = [];
-    if (file.endsWith(".css")) return color.test(text.replace(/\/\*[\s\S]*?\*\//g,"").replace(/url\([^)]*\)/g,"")) ? ["color"] : [];
+    if (file.endsWith(".css")) {
+        const css = text.replace(/\/\*[\s\S]*?\*\//g,"").replace(/url\([^)]*\)/g,"");
+        return [color.test(css) && "color",sized.test(css) && "size of a token",/accent-color|appearance:|::-webkit-|(?:^|[\s,>(}])(?:select|meter|progress|option)(?=[\s.:,{>)[])/.test(css) && "style for a plain control"].filter(f => f !== false);
+    }
     const isFunction = (node?: ts.Node) => !!node && (ts.isArrowFunction(node) || ts.isFunctionExpression(node));
     const visit = (node: ts.Node): void => {
         if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === "createElement") {
             const [tag] = node.arguments;
             if (!(ts.isStringLiteralLike(tag) && tag.text === "iframe")) found.push("createElement");
         }
+        if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
+            const {text: called} = node.expression, [tag,props] = node.arguments;
+            if (called === "h" && tag && ts.isStringLiteralLike(tag)) {
+                if (plain.has(tag.text)) found.push("plain " + tag.text);
+                if (props && ts.isObjectLiteralExpression(props) && props.properties.some(p => p.name?.getText() === "title")) found.push("title of the browser");
+            }
+            if (called === "alert" || called === "prompt") found.push("plain " + called);
+        }
+        if (ts.isPropertyAccessExpression(node) && node.expression.getText() === "window" && /^(alert|confirm|prompt)$/.test(node.name.text)) found.push("plain " + node.name.text);
+        // Properties for an element that are written down before it is made, or put on it afterwards.
+        if (ts.isObjectLiteralExpression(node)) {
+            const names = node.properties.map(p => p.name?.getText()), {parent} = node;
+            // `{class:…,...(text ? {title:text} : {})}` is one too, however deep the condition is.
+            let around: ts.Node = parent;
+            while (ts.isParenthesizedExpression(around) || ts.isConditionalExpression(around)) around = around.parent;
+            const spread = ts.isSpreadAssignment(around) && around.parent.properties.some(p => p.name?.getText() === "class");
+            if (names.includes("title") && (names.includes("onclick") || spread || ts.isCallExpression(parent) && parent.expression.getText() === "Object.assign" && names.length === 1)) found.push("title of the browser");
+        }
+        // The names of a page, of a frame and of what the user wrote are no boxes beside the pointer.
+        if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isPropertyAccessExpression(node.left) && node.left.name.text === "title"
+            && !/^(document|page|frame|next)$/.test(node.left.expression.getText())) found.push("title of the browser");
         if (ts.isFunctionDeclaration(node) && node.name && partNames.has(node.name.text)) found.push("part " + node.name.text);
         if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && partNames.has(node.name.text)
             && isFunction(node.initializer)) found.push("part " + node.name.text);
@@ -58,28 +86,28 @@ function imports(file: string, text: string, files: Files): string[] {
         return [path + ".ts",path + "/index.ts",path].find(p => files.has(p)) ?? path;
     });
 }
-/** 1 atoms, 2 molecules, 3 parts of a domain, 4 panels. */
+/** 1 atoms, 2 molecules, 3 organisms, 4 organisms of a domain, 5 screens. The design values below them are style sheets. */
 const layerOf = (file: string) => file.startsWith("ui/atoms/") || file === "ui/element.ts" ? 1 : file.startsWith("ui/molecules/") ? 2
-    : file.startsWith("ui/") ? 2 : file.split("/")[1] === "parts" ? 3 : 4;
+    : file.startsWith("ui/organisms/") || file === "ui/index.ts" ? 3 : file.startsWith("ui/") ? 2 : file.split("/")[1] === "parts" ? 4 : 5;
 /** Imports that go up, or from the parts of a domain to something that is no part. */
 function upwards(files: Files): string[] {
     const found: string[] = [];
     for (const [file,text] of files) {
         const layer = layerOf(file);
-        if (layer === 4 || !file.endsWith(".ts")) continue;
+        if (layer === 5 || !file.endsWith(".ts")) continue;
         for (const target of imports(file,text,files)) {
-            const shared = target.startsWith("../src/") && /\/domain\//.test(target) && layer === 3;
+            const shared = target.startsWith("../src/") && /\/domain\//.test(target) && layer === 4;
             if (!shared && (target.startsWith("..") || layerOf(target) > layer)) found.push(file + " -> " + target);
         }
-        if (layer === 3 && /\bfetch\(|\.request[(<]/.test(text)) found.push(file + " makes a request");
+        if (layer === 4 && /\bfetch\(|\.request[(<]/.test(text)) found.push(file + " makes a request");
     }
     return found;
 }
 /** Domains whose parts use each other in a circle. */
 function circles(files: Files): string[] {
     const uses = new Map<string,Set<string>>();
-    for (const [file,text] of files) if (layerOf(file) === 3 && file.endsWith(".ts"))
-        for (const target of imports(file,text,files)) if (layerOf(target) === 3 && areaOf(target) !== areaOf(file)) uses.set(areaOf(file),
+    for (const [file,text] of files) if (layerOf(file) === 4 && file.endsWith(".ts"))
+        for (const target of imports(file,text,files)) if (layerOf(target) === 4 && areaOf(target) !== areaOf(file)) uses.set(areaOf(file),
             (uses.get(areaOf(file)) ?? new Set()).add(areaOf(target)));
     const reach = (from: string, seen = new Set<string>()): Set<string> => {
         for (const next of uses.get(from) ?? []) if (!seen.has(next)) reach(next,seen.add(next));
@@ -90,7 +118,7 @@ function circles(files: Files): string[] {
 
 it("panels bring no parts, colors or texts for failures of their own", () => {
     const areas = new Map<string,string[]>();
-    const tokens = ["app/tokens.css","app/work-tokens.css"];
+    const tokens = ["ui/tokens/tokens.css","ui/tokens/work-tokens.css"];
     // The editor library, the parts themselves and the page that shows them for development.
     for (const [file,text] of all) if (!["ui","gallery","editor.ts"].includes(areaOf(file)) && !tokens.includes(file)) {
         // The one place that interprets failures, and its texts.
@@ -100,6 +128,12 @@ it("panels bring no parts, colors or texts for failures of their own", () => {
         areas.set(areaOf(file),[...areas.get(areaOf(file)) ?? [],...new Set(list.map(f => file + ": " + f))]);
     }
     expect([...areas.values()].flat()).toEqual([]);
+});
+
+it("nothing in the page is a list or a bar of the browser, not even inside of web/ui", () => {
+    const never = /\bh\(\s*"(?:select|option|optgroup|datalist|meter|progress)"/;
+    expect([...all].filter(([file,text]) => file.endsWith(".ts") && never.test(text)).map(([file]) => file)).toEqual([]);
+    expect([...all].filter(([file,text]) => file.startsWith("ui/") && file.endsWith(".ts") && /type:\s*"(?:time|date|datetime-local|month|week|color|range)"/.test(text)).map(([file]) => file)).toEqual([]);
 });
 
 it("imports go only downwards, and parts of domains have no circle", () => {
@@ -125,10 +159,10 @@ it("the first view takes the parts it shows, not the lists of all parts", () => 
     const first = loadedWith(["app/main.ts","inbox/panel.ts"],all);
     expect(first).toContain("ui/atoms/button.ts");
     // Comes with the first move of the user, before a click can ask for it.
-    expect(all.get("app/acting.ts")).toContain("ui/molecules/dialog");
+    expect(all.get("app/acting.ts")).toContain("ui/organisms/dialog");
     expect(all.get("app/main.ts")).toMatch(/prepare\(\)[^]*setTimeout\(ready[^]*"pointermove","pointerdown","keydown"/);
     // A list of parts brings every part along. The others wait until something needs them.
-    const later = ["ui/index.ts","ui/atoms/index.ts","ui/molecules/index.ts","ui/molecules/layout.ts","ui/molecules/dialog.ts","ui/molecules/form.ts","ui/motion.ts","ui/molecules/menu.ts","ui/molecules/tabs.ts",
+    const later = ["ui/index.ts","ui/atoms/index.ts","ui/molecules/index.ts","ui/molecules/layout.ts","ui/organisms/dialog.ts","ui/organisms/form.ts","ui/motion.ts","ui/molecules/tabs.ts",
         "app/attention.ts","app/messages.ts","sessions/parts/work.ts","ui/molecules/layout.css","ui/atoms/toggle.css",
         "ui/atoms/checkbox.css","sessions/parts/work.css"];
     expect(later.filter(file => !all.has(file))).toEqual([]);
@@ -172,6 +206,12 @@ it("notices each thing that a panel must not bring", () => {
     const code = (text: string) => own("x/panel.ts",text);
     expect(code("document.createElement('div')")).toEqual(["createElement"]);
     expect(code("document.createElement('iframe'); document.createElementNS(space,'svg')")).toEqual([]);
+    expect(code("h('button',{}); h('div',{title:'x'}); h('div',{},'title'); row({title:'x'}); node.title = 'x'; document.title = 'x'; window.confirm('x'); alert('x')"))
+        .toEqual(["plain button","title of the browser","title of the browser","plain confirm","plain alert"]);
+    expect(code("const p = {title:'x',onclick() {}}; Object.assign(node,{title}); Object.assign(entry,{title,at})")).toEqual(["title of the browser","title of the browser"]);
+    expect(code("const p = {class:'x',...(tip ? {title:tip} : {})}; const q = {id,...(name ? {title:name} : {})}")).toEqual(["title of the browser"]);
+    expect(own("x/a.css",".x select{top:0}.y{border-radius:8px}")).toEqual(["size of a token","style for a plain control"]);
+    expect(own("x/a.css",".selected{top:0}.x{user-select:none}.ui-select{border-radius:9px}")).toEqual([]);
     expect(code("function button() {} const dialog = () => 1; const row = 5; const rows = () => 1")).toEqual(["part button","part dialog"]);
     expect(code("const css = `.x{color:#fff}` + `${a} rgb(1,2,3) ${b}`")).toEqual(["color","color"]);
     expect(code("const link = '#p/1', label = '이슈 #12'")).toEqual([]);

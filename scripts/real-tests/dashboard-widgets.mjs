@@ -48,7 +48,7 @@ try {
         await shot(name);
         // Old numbers of an account that is signed out never stand there without saying so.
         if (amount === 1) assert.deepEqual(await page.locator('[data-id="usage"] .dash-usage').evaluate(e => [
-            e.querySelector(".ui-badge")?.textContent,e.querySelectorAll("meter").length,
+            e.querySelector(".ui-badge")?.textContent,e.querySelectorAll(".ui-meter").length,
             /다시 로그인하세요/.test(e.textContent)]),["로그인 필요",2,true]);
         for (const element of await page.locator(".dash-widget").all()) {
             await element.scrollIntoViewIfNeeded();

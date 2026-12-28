@@ -7,8 +7,8 @@
 .thread-overview>header{flex:none;display:flex;align-items:center;gap:8px;padding:8px 12px}.thread-overview>header .ui-tabs{flex:1;min-width:0;margin:0;border:0}
 .thread-panel{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:0 8px 16px}
 .thread-list>h2,.thread-list>.ui-button{margin:14px 0 2px;padding:0 8px;color:var(--muted);font-size:var(--size-small);font-weight:550}
-.thread-row{position:relative;border-radius:8px}.thread-row:hover,.thread-row:focus-within{background:var(--hover)}
-.thread-main-button{display:grid;grid-template-columns:18px minmax(0,1fr) auto;align-items:center;gap:2px 9px;width:100%;padding:8px;border:0;border-radius:8px;background:none;color:inherit;font:inherit;text-align:left}
+.thread-row{position:relative;border-radius:var(--radius)}.thread-row:hover,.thread-row:focus-within{background:var(--hover)}
+.thread-main-button{display:grid;grid-template-columns:18px minmax(0,1fr) auto;align-items:center;gap:2px 9px;width:100%;padding:8px;border:0;border-radius:var(--radius);background:none;color:inherit;font:inherit;text-align:left}
 .thread-main-button b,.thread-card b{font-weight:550}.thread-row small{color:var(--muted)}.thread-main-button>.dot{margin:0 3px}
 .thread-line{grid-column:2/-1}.thread-row[data-state=waiting] .thread-line{color:var(--text-soft)}
 .thread-row>.ui-button{position:absolute;inset:2px 2px auto auto;opacity:0;background:var(--bg-raised)}.thread-row:hover>.ui-button,.thread-row:focus-within>.ui-button,.thread-row>.ui-button[aria-expanded=true]{opacity:1}
@@ -17,10 +17,10 @@
 .thread-head{flex:none;display:flex;align-items:center;gap:8px;min-height:46px;padding:4px 10px}
 .thread-head strong{flex:1;min-width:0;font-weight:600}.thread-head small{flex:none;color:var(--muted)}
 .threads .thread-waits{color:var(--yellow);font-weight:600}
-.thread-card{display:grid;grid-template-columns:18px minmax(0,auto) auto;justify-content:start;align-items:center;gap:9px;min-height:var(--target);margin-left:-8px;padding:5px 10px 5px 8px;border:1px solid var(--edge);border-radius:8px;background:none;color:inherit;font:inherit;text-align:left}
+.thread-card{display:grid;grid-template-columns:18px minmax(0,auto) auto;justify-content:start;align-items:center;gap:9px;min-height:var(--target);margin-left:-8px;padding:5px 10px 5px 8px;border:1px solid var(--edge);border-radius:var(--radius);background:none;color:inherit;font:inherit;text-align:left}
 .thread-card:not(:disabled):hover{background:var(--hover)}.thread-card small{color:var(--muted)}
 .threads .talk-made{display:grid;gap:2px;justify-items:start}.threads .talk-first{margin:auto 0;white-space:pre-line;font-size:inherit;line-height:1.7}.threads .talk-log:has(.talk-first){justify-content:center}
-.threads .talk-tools{flex:none}.threads .talk-tools .ui-picker{min-height:30px;border-radius:15px;padding-inline:10px}
+.threads .talk-tools{flex:none}.threads .talk-tools .ui-select{min-height:30px;border-radius:15px;padding-inline:10px}
 .thread-asks{flex:none;display:grid;gap:8px;max-height:45%;margin-bottom:10px;overflow:auto}
 .thread-ask{display:grid;gap:8px;padding:12px 14px;border:1px solid var(--edge);border-radius:var(--radius-group);background:var(--yellow-soft)}.thread-ask p,.thread-ask .talk-choice>strong{color:var(--text-strong);font-weight:600}.thread-ask .talk-ask{padding:0;border:0;background:none}
 .thread-from{display:flex;align-items:center;gap:8px;min-width:0;padding:0;border:0;background:none;color:var(--muted);font:inherit;font-size:var(--size-small);text-align:left}.thread-from:hover{color:inherit}
