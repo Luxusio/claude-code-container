@@ -64,6 +64,20 @@ describe("broker Windows Sandbox lifecycle application", () => {
         expect(f.read()).toBeNull();
         expect(f.effects).toContain("remove-artifacts");
     });
+    it.each([
+        { command: "device_stop" as const, ids: [], ok: true, kind: "completed" },
+        { command: "device_delete" as const, ids: [], ok: true, kind: "completed" },
+        { command: "device_stop" as const, ids: [guid.toUpperCase()], ok: true, kind: "failed" },
+        { command: "device_stop" as const, ids: [], ok: false, kind: "failed" },
+    ])("settles a refused $command by the Sandboxes listed as $ids (listed=$ok)", async ({ command, ids, ok, kind }) => {
+        const f = fixture();
+        await f.app.start(f.input("device_start"));
+        f.replace({ ...f.read(), sandboxId: guid });
+        f.ports.run = () => ({ ok: false, receipt: { native: "wsb" } });
+        f.ports.listRuntime = () => ({ ok, ids });
+        expect(await (command === "device_stop" ? f.app.stop : f.app.delete)(f.input(command))).toMatchObject({ kind });
+        expect(f.locked()).toBe(kind !== "completed");
+    });
     it("does not inherit connection success when a new runtime reuses the same Sandbox ID", async () => {
         const f = fixture();
         f.replace({ ...f.read(), helperSessionLaunch: { ok: true, pid: 42 } });

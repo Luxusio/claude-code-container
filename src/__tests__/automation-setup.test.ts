@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { pastEvents } from "../automation/adapters/past-events.js";
@@ -7,6 +7,7 @@ import { localRegistry } from "../automation/adapters/steps.js";
 import { createAutomations, type Automations } from "../automation/composition/automations.js";
 import { tooOften } from "../automation/domain/frequency.js";
 import type { Definition } from "../automation/domain/rule.js";
+import { draftOfAgent } from "../automation/domain/rule-state.js";
 import { createAutomationFeature } from "../automation/presentation/feature.js";
 import { registerAutomationTools } from "../automation/presentation/tools.js";
 import { nativeProjects } from "../project/composition/native.js";
@@ -119,6 +120,56 @@ it("leaves it off where the user has not allowed automations yet", async () => {
     const made = await tools({main:true})("automation_save",{words,name:"다른 곳",project:elsewhere,
         definition:definition({steps:[{id:"job",type:"session.delegate",input:{runtime:"claude",environment:"local",prompt:"요약"}}]})});
     expect(made).toMatchObject({on:false,waits:expect.stringContaining("신뢰")});
+});
+
+it("turns off what the user wants off, also where the new content waits for them", async () => {
+    const call = tools({main:true}), job = definition({steps:[{id:"job",type:"session.delegate",input:{runtime:"claude",environment:"local",prompt:"요약"}}]}),
+        code = definition({steps:[{id:"code",type:"code",input:{},code:"export default 1",grants:[]}]});
+    const own = automations.rules.create(randomUUID(),{name:"다른 곳",project:elsewhere,draft:definition()}), read = () => automations.rules.read(own.id);
+    automations.rules.activate(own.id,own.revision);
+    // The version before goes on, and the agent has to say so.
+    const waiting = await call("automation_save",{words,id:own.id,revision:read().revision,definition:job});
+    expect(waiting).toMatchObject({on:true,version:1,waits:expect.stringContaining("신뢰")});
+    // Its own draft that waits is no reason to refuse it another one.
+    expect(await call("automation_save",{words,id:own.id,revision:read().revision,definition:code,on:false})).toMatchObject({on:false,waits:expect.stringContaining("코드")});
+    expect(read()).toMatchObject({enabled:false,active:1,draft:{steps:[{id:"code"}]}});
+    automations.undo(own.id,read().revision);
+    expect(read()).toMatchObject({enabled:true,active:1});
+    expect(read().draft).toBeUndefined();
+});
+
+it("gives only another name, and keeps what the user has not applied yet", async () => {
+    const call = tools(), own = automations.rules.create(randomUUID(),{name:"내 것",project,draft:definition()}), read = () => automations.rules.read(own.id);
+    // Off, with a draft of the user.
+    await call("automation_save",{words,id:own.id,revision:1,name:"새 이름"});
+    expect(read()).toMatchObject({name:"새 이름",enabled:false,draft:definition()});
+    expect((await call("automation_save",{words,id:own.id,revision:read().revision,definition:definition({limit:2})})).refused).toMatch(/not applied yet/);
+    automations.undo(own.id,read().revision);
+    expect(read()).toMatchObject({name:"내 것",enabled:false,draft:definition()});
+    expect((await call("automation_save",{words,id:own.id,revision:read().revision})).refused).toMatch(/what to change/);
+});
+
+it("looks at the events of the rule when a change of it is tried", async () => {
+    const call = tools(), count = definition({steps:[{id:"many",type:"events.count",input:{minutes:60}},{id:"often",type:"condition",input:{},when:[{value:"{{steps.many.count}}",is:"above",to:2}]}]});
+    const made = await call("automation_save",{words,name:"세기",definition:count});
+    for (const n of [1,2,3]) pastEvents.keep(made.id,{id:"e" + n,type:"webhook",at:clock - n * 1000,data:{}});
+    const event = {type:"webhook",data:{}};
+    expect(await call("automation_try",{definition:count,event})).toMatchObject({outcomes:[{steps:[{},{state:"stops"}]}]});
+    expect(await call("automation_try",{definition:count,event,id:made.id})).toMatchObject({outcomes:[{steps:[{},{state:"ready"}]}]});
+});
+
+it("reads rules of the version before, and keeps a draft that nobody can tell the writer of", () => {
+    const file = join(home,".ccc/server/automation/rules.json"), by = {session,words,at:clock}, d = definition();
+    const rule = (more: object) => ({id:randomUUID(),name:"r",enabled:false,revision:3,versions:[{version:1,at:1,definition:d},{version:2,at:2,definition:d}],reviewed:[],since:1,...more});
+    const changed = rule({active:2,draft:d,by:{...by,before:{active:1,enabled:true,name:"r"}}}), switched = rule({active:1,draft:d,by:{...by,before:{active:1,enabled:true,name:"r"}}});
+    const made = rule({active:1,by}), plain = rule({active:1,draft:d});
+    mkdirSync(join(home,".ccc/server/automation"),{recursive:true,mode:0o700});
+    writeFileSync(file,JSON.stringify({version:1,content:[changed,switched,made,plain]}),{mode:0o600});
+    const {rules} = createAutomations(context,() => clock);
+    expect([changed,switched,made,plain].map(r => draftOfAgent(rules.read(r.id)))).toEqual([true,false,false,false]);
+    // Taking the switch back leaves the draft.
+    rules.undo(switched.id,3);
+    expect(rules.read(switched.id)).toMatchObject({enabled:true,active:1,draft:d});
 });
 
 it("stops a rule that suddenly starts far more often, and goes on when the user turns it on", async () => {

@@ -8,6 +8,7 @@ import type { Automations } from "../composition/automations.js";
 import { AutomationError, type Json } from "../domain/json.js";
 import { readyMade } from "../domain/ready.js";
 import { activeVersion, type Rule } from "../domain/rule.js";
+import { draftOfAgent } from "../domain/rule-state.js";
 import { status } from "../domain/run.js";
 
 type Caller = Parameters<NonNullable<AutomationService["tools"]>>[1];
@@ -93,12 +94,13 @@ export function registerAutomationTools(server: McpServer, automations: Automati
         description:"Checks an automation and shows what it would have done for past events, grouped by outcome. Starts, sends and stores nothing. Do this before you save. "
             + "`later` and what follows it depend on the result of an agent. If there are no past events, give one yourself. " + facts,
         inputSchema:{definition:z.record(z.string(),z.unknown()),project:ofProject,
+            id:z.uuid().optional().describe("Of the automation that you want to change. Steps that look at earlier events then see those that it got."),
             event:z.strictObject({type:z.string().min(1).max(200),data:z.record(z.string(),z.unknown())}).optional().describe("Try this event instead of past ones.")},
         annotations:{readOnlyHint:true},
-    },({definition,project,event}) => told(async () => {
-        const d = parsed(definition), id = place(project), problems = rules.check(d,id);
+    },({definition,project,event,id:changes}) => told(async () => {
+        const rule = changes === undefined ? undefined : read(changes), d = parsed(definition), id = rule ? rule.project : place(project), problems = rules.check(d,id);
         if (problems.some(p => !p.warning)) return {problems};
-        return {problems,...await automations.trial(d,id,event as {type: string; data: Json} | undefined)};
+        return {problems,...await automations.trial(d,id,event as {type: string; data: Json} | undefined,rule?.id)};
     }));
     server.registerTool("automation_save",{
         description:"Creates or changes an automation and turns it on. Only when the user asked for it in the prompt of this turn. They get buttons to turn it off and to take the change back, so do not ask again before. "
@@ -106,38 +108,23 @@ export function registerAutomationTools(server: McpServer, automations: Automati
         inputSchema:{words:z.string().trim().min(1).max(1000).describe("The words of the user that ask for this, exactly as they wrote them. They are shown beside the automation."),
             id:z.uuid().optional().describe("Only to change an existing one."),revision:z.int().optional().describe("With id: the revision that you read."),
             name:name.optional().describe("Short, in the language of the user. Needed for a new one."),project:ofProject,
-            definition:z.record(z.string(),z.unknown()).optional().describe("Leave it out to only turn it on or off."),
-            on:z.boolean().optional().describe("Default: true.")},
-    },({words,id,revision,name:title,project,definition,on = true}) => told(() => {
+            definition:z.record(z.string(),z.unknown()).optional().describe("Leave it out to only turn it on or off, or to give it another name."),
+            on:z.boolean().optional().describe("Default with a definition: true. Without one it stays as it is.")},
+    },({words,id,revision,name:title,project,definition,on}) => told(() => {
         if (!asked()) throw new AutomationError("not-permitted",notAsked);
         const before = id === undefined ? undefined : read(id);
         if (before && revision !== before.revision) throw new AutomationError("changed","It has changed. Read it again with automation_show.",{revision:before.revision});
-        if (before?.draft && definition) throw new AutomationError("changed","The user has changes of their own that are not applied yet. Ask them to apply or discard those first.");
-        const was = before && {...(before.active === undefined ? {} : {active:before.active}),enabled:before.enabled,name:before.name};
-        if (before && !definition) {
-            const rule = rules.enable(before.id,on);
-            rules.made(rule.id,session,words,was);
-            changed();
-            return brief(rules.read(rule.id));
-        }
-        if (!definition || !before && !title) throw new AutomationError("invalid","A new automation needs a name and a definition.");
-        const d = parsed(definition), at = before ? before.project : place(project), problems = rules.check(d,at).filter(p => !p.warning);
+        if (before?.draft && definition && !draftOfAgent(before)) throw new AutomationError("changed","The user has changes of their own that are not applied yet. Ask them to apply or discard those first.");
+        if (!before && (!definition || !title)) throw new AutomationError("invalid","A new automation needs a name and a definition.");
+        if (!definition && title === undefined && on === undefined) throw new AutomationError("invalid","Say what to change: a name, a definition, or whether it is on.");
+        const draft = definition && parsed(definition), at = before ? before.project : place(project), problems = draft ? rules.check(draft,at).filter(p => !p.warning) : [];
         // Nothing is stored that could not work.
         if (problems.length) throw new AutomationError("invalid","Correct these problems first.",{problems});
-        const value = {name:title ?? before!.name,...(at ? {project:at} : {}),draft:d};
-        const saved = before ? rules.save(before.id,before.revision,value) : rules.create(randomUUID(),value);
-        let open: string | undefined;
-        try { rules.activate(saved.id,saved.revision,on); }
-        catch (error) {
-            // Only the user can allow these. The page asks when they turn it on.
-            if (!(error instanceof AutomationError) || !["trust-needed","review-needed"].includes(error.code)) throw error;
-            open = error.message;
-        }
-        // Whatever an earlier agent of the same session changed is taken back together.
-        const first = before?.by?.session === session ? before.by.before : was;
-        rules.made(saved.id,session,words,first);
+        const {rule,open} = rules.byAgent(before ? {id:before.id,revision:before.revision} : {requestId:randomUUID(),...(at ? {project:at} : {})},{session,words},
+            {...(title === undefined ? {} : {name:title}),...(draft ? {draft} : {}),on:draft ? on ?? true : on});
         changed();
-        const now = rules.read(saved.id);
-        return {...brief(now),...(open ? {waits:"It is stored but off. Only the user can turn it on, on the page of automations in CCC, because: " + open} : {}),version:activeVersion(now)?.version};
+        const waits = open && (rule.enabled ? "The change is stored but not applied. The earlier version is still on and goes on running. Only the user can apply the change, on the page of automations in CCC, because: "
+            : "It is stored but off. Only the user can turn it on, on the page of automations in CCC, because: ") + open;
+        return {...brief(rule),...(waits ? {waits} : {}),...(draft ? {version:activeVersion(rule)?.version} : {})};
     }));
 }

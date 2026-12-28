@@ -128,6 +128,9 @@ if(process.env.FAKE_WINDOWS_FAIL_EXISTING_LOGIN&&fs.existsSync(process.env.FAKE_
  console.error('Windows Sandbox environment process could not be started. The logon session does not exist. (0x80070520)');process.exit(32);
 }
 if(args[0]==='stop'&&fs.existsSync(process.env.FAKE_WINDOWS_FAIL_STOP)){console.error('forced stop failure');process.exit(7);}
+const running=path.join(home,'fake-windows-running.json'),ids=fs.existsSync(running)?JSON.parse(fs.readFileSync(running,'utf8')):[];
+if(args[0]==='list')console.log(JSON.stringify(ids));
+if((args[0]==='start'||args[0]==='stop')&&args[1]==='--id')fs.writeFileSync(running,JSON.stringify([...ids.filter(id=>id!==args[2]),...(args[0]==='start'?[args[2]]:[])]));
 `);
         const preload = join(homeDir, "fake-wsb-launcher.cjs");
         // This suite models the wsb CLI transport, not native .wsb file association.
@@ -1843,7 +1846,7 @@ require('node:module').syncBuiltinESMExports();`);
         expect(duplicateFirstStart.isError).toBe(true);
         expect((duplicateFirstStart.content as Array<{ text?: string }>)[0].text).toContain("Refusing to start windows-singleton-one while status is running");
         expect(readFileSync(staleLockPath, "utf-8")).toBe(firstLock);
-        expect(readFileSync(logPath, { encoding: "utf-8", flag: "a+" })).toBe(logBeforeDuplicateStart);
+        expect(readFileSync(logPath, "utf-8").slice(logBeforeDuplicateStart.length)).toBe("wsb list --raw\n");
 
         const blockedSecondStart = await client.callTool({
             name: "start",

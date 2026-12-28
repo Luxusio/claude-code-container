@@ -1,3 +1,4 @@
+import {reached, simulatorMachineState} from "../../../../providers/domain/lifecycle/machine-state.mjs";
 import {brokerIosRecord, brokerIosCommandSucceeded, brokerIosCreateCommand} from "../../domain/lifecycle/ios-simulator-lifecycle.js";
 import type {BrokerIosLifecycleRequest, BrokerIosLifecycleInput, BrokerIosLifecycleResponse, BrokerIosProviderResult, BrokerIosPlannedCommand, BrokerIosRollback, BrokerIosShutdownSettlement, BrokerIosShutdownState } from "../../domain/lifecycle/ios-simulator-lifecycle.js";
 import type {BrokerIosSimulatorLifecyclePorts} from "../../ports/lifecycle/ios-simulator-lifecycle.js";
@@ -21,6 +22,8 @@ export function planBrokerIosCreateCommand<Effect>(ownerId: string, parsed: Brok
 export function planBrokerIosExistingCommand<Effect>(ownerId: string, parsed: BrokerIosLifecycleRequest, device: unknown, ports: Pick<BrokerIosSimulatorLifecyclePorts<Effect>, "verifyOwnedTarget" | "prepareExisting">): BrokerIosPlannedCommand<Effect> {
     if (parsed.command === "device_delete" && parsed.deleteSimulator !== true) return {kind: "metadata-only"};
     const owned = ports.verifyOwnedTarget(ownerId,device);
+    // Removed outside CCC: there is nothing to turn off or delete but the record.
+    if (!owned.ok && owned.absent && (parsed.command === "device_stop" || parsed.command === "device_delete")) return {kind: "metadata-only"};
     if (!owned.ok) return {kind: "unavailable", error: owned.error, missing: owned.missing};
     return ports.prepareExisting({parsed, target: owned.target});
 }
@@ -82,6 +85,11 @@ export function createBrokerIosSimulatorLifecycle<Effect>(ports: BrokerIosSimula
             ? {ok: true, mode: "noop", provider: "host-broker-state", receipt: null}
             : ports.execute(command.effect,{timeoutMs: commandAllowance, outputLimit: ports.outputLimit});
         let success = brokerIosCommandSucceeded(execution);
+        if (!success && command.kind === "ready" && parsed.command !== "device_delete") {
+            const timeoutMs = Math.floor(Math.min(ports.commandTimeoutMs, remainingMs()));
+            const state = timeoutMs >= 1 ? ports.observeState(command.effect,ownerId,expected,{timeoutMs, outputLimit: ports.outputLimit}) : null;
+            success = reached(stopping ? "stop" : "start",false,() => simulatorMachineState(state)) || stopping && state === "Shutting Down";
+        }
         let shutdown: BrokerIosShutdownSettlement | undefined;
         let retryExecution: BrokerIosProviderResult | undefined;
         if (success && stopping) {

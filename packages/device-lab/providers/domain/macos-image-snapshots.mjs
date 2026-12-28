@@ -15,10 +15,12 @@ export function selectMacosSnapshot(device, snapshotName, wantedId) {
     const snapshots = Array.isArray(device.snapshots) ? device.snapshots : [];
     return snapshots.find(snapshot => snapshot.id === wantedId || snapshot.name === snapshotName);
 }
-/** @param {MacosVmDevice} device @param {MacosVmSnapshot} snapshot */
+/** The copy an unfinished restore of this snapshot made. One that was put in place already is only left to clean up:
+ *  the machine can have been used since, and is restored again.
+ * @param {MacosVmDevice} device @param {MacosVmSnapshot} snapshot */
 export function macosRestoreCandidate(device, snapshot) {
     const recovery = device.restoreRecovery;
-    return recovery?.candidateProviderInstance
+    return recovery?.candidateProviderInstance && recovery.phase !== "activated"
         && recovery.snapshotId === snapshot.id && recovery.snapshotName === snapshot.name
         ? recovery.candidateProviderInstance : undefined;
 }

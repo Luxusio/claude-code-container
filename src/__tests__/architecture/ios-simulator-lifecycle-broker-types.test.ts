@@ -132,6 +132,7 @@ function shutdownFixture(options: {
         stateErrorCode: () => null,
         commandTimeoutMs: options.timeoutMs ?? 1000, outputLimit: 32768,
         verifyOwnedTarget: () => ({ ok: true, target: original.udid }),
+        observeState: () => null,
         observeShutdown(observedEffect, owner, device, allowance) {
             trace.push("observe"); observations.push({ effect: observedEffect, owner, device, ...allowance });
             clock += options.observationDuration || 0;
@@ -218,7 +219,7 @@ describe("broker iOS shutdown settlement allowance", () => {
         expect(await createBrokerIosSimulatorLifecycle(f.ports).stop(f.input)).toMatchObject({ kind: "operation-failed", shutdown: { ok: false, reason: "timed-out" }, execution: { receipt: { status: 0 } } });
         expect(f.observations).toHaveLength(1); expect(f.publications).toEqual([]); expect(f.current()).toEqual(f.original);
     });
-    it("preserves an actual shutdown failure without inventory calls or a fabricated settlement", async () => {
+    it("preserves an actual shutdown failure without a fabricated settlement", async () => {
         const f = shutdownFixture({ nativeOk: false });
         const result = await createBrokerIosSimulatorLifecycle(f.ports).stop(f.input);
         expect(result).toMatchObject({ kind: "operation-failed", execution: { receipt: { status: 7 } } });
