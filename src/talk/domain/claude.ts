@@ -36,7 +36,8 @@ export function claudeLine(value: unknown): Told[] {
     const results = parts.filter(p => p.type === "tool_result").map(p => ({ends:word(p.tool_use_id),failed:p.is_error === true}));
     // What a tool gave back is no message of the user, and neither is what Claude wrote for itself.
     if (results.length || line.isMeta === true || line.isCompactSummary === true) return results;
-    const texts = parts.filter(p => p.type === "text").map(p => word(p.text)), given = parts.filter(p => files.has(word(p.type))).length;
+    // Claude puts words of its own around what a plugin says, also around the words of CCC, and keeps the plain ones beside them.
+    const byPlugin = word(record(line.pluginPrompt).text), texts = byPlugin ? [byPlugin] : parts.filter(p => p.type === "text").map(p => word(p.text)), given = parts.filter(p => files.has(word(p.type))).length;
     const strange = parts.filter(p => p.type !== "text" && !files.has(word(p.type))).map(() => unknown);
     if (texts.some(t => t.startsWith("[Request interrupted by user"))) return [{id,at,kind:"note",what:"stopped"}];
     const text = texts.filter(t => !own.test(t)).flatMap(t => unwrapped(t) ?? []).join("\n").trim();

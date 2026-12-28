@@ -35,8 +35,8 @@ function begin() {
         server.once("exit",() => { clearTimeout(timer); fail(new Error("ended")); });
     });
 }
-function show(more) {
-    screen = start([...more,...(more.length ? goesOn ? args.filter(arg => arg !== free) : args : given)],{stdio:"inherit",env:{...process.env,...(more.length ? {[tokenName]:token} : {})}});
+function show(more, plain = given) {
+    screen = start([...more,...(more.length ? goesOn ? args.filter(arg => arg !== free) : args : plain)],{stdio:"inherit",env:{...process.env,...(more.length ? {[tokenName]:token} : {})}});
     screen.once("error",() => { finish(127); });
     const own = screen;
     screen.once("exit",(code,signal) => { if (own === screen) finish(code ?? (signal ? 130 : 1)); });
@@ -52,16 +52,17 @@ function repository(folder) {
         if (at === dirname(at)) return undefined;
     }
 }
-/** Beside options, CCC passes a conversation to go on with, or a prompt. */
-function hasPrompt() {
-    const words = args.filter((arg,i) => !arg.startsWith("-") && args[i - 1] !== "-c");
-    return words.length > (["resume","fork"].includes(words[0]) ? 2 : 0);
+/** Beside options, CCC passes a conversation to go on with, or a prompt, which is the last word then. */
+function promptOf(all) {
+    const words = all.flatMap((arg,i) => arg.startsWith("-") || all[i - 1] === "-c" ? [] : [i]);
+    return words.length > (["resume","fork"].includes(all[words[0]]) ? 2 : 0) ? words.at(-1) : -1;
 }
 /** Codex names the folder in small letters on Windows, where the case makes no difference. */
 const folderName = path => process.platform === "win32" ? path.toLowerCase() : path;
 const isTrusted = (projects,folder) => Object.entries(projects ?? {}).some(([path,{trust_level:level} = {}]) => level && folderName(path) === folderName(folder));
 /** Codex does not ask whether the user trusts the folder when its app server holds the conversation, and would just begin.
- *  So Codex as always starts first and asks. After the answer this one takes over, unless something was already said there. */
+ *  So Codex as always starts first and asks, without the prompt, or it would begin with that by itself and CCC could never
+ *  wake it. After the answer this one takes over with the prompt, unless something was already said there. */
 async function enter(call, linked) {
     // Codex keeps the answer for the folder or for its repository. It does not ask where there is neither a repository nor settings of the project.
     const here = realpathSync(process.cwd()), root = repository(here);
@@ -71,8 +72,8 @@ async function enter(call, linked) {
     }
     if (await isSettled()) return linked();
     const from = Math.floor(Date.now() / 1000);
-    show([]);
-    if (hasPrompt()) return;
+    const prompt = promptOf(given);
+    show([],given.filter((_,i) => i !== prompt));
     while (!await isSettled()) await pause(300);
     const {data:[last]} = await call("thread/list",{cwd:here,limit:1,sortKey:"created_at"});
     if (last?.createdAt >= from) return;
@@ -93,6 +94,8 @@ const ask = async (path,data,signal = AbortSignal.timeout(30_000)) => {
 };
 /** The conversation that the screen shows, and the turn that runs in it. */
 let thread, turn, busy = false, wake = () => undefined;
+/** How often Codex said that a turn began or ended. An answer that was on its way meanwhile may be older than that. */
+let turns = 0;
 
 async function connect(address, linked) {
     const socket = new WebSocket(address,{headers:{Authorization:"Bearer " + token}}), waiting = new Map(), open = new Map();
@@ -111,22 +114,23 @@ async function connect(address, linked) {
     let subscribed;
     async function subscribe() {
         if (!thread || subscribed === thread) return;
-        const id = thread, answer = await call("thread/resume",{threadId:id}).catch(() => undefined);
+        const id = thread, before = turns, answer = await call("thread/resume",{threadId:id}).catch(() => undefined);
         if (!answer) return;
         subscribed = id;
         turn ??= answer.thread.turns?.findLast(t => t.status === "inProgress")?.id;
-        busy = answer.thread.status?.type === "active";
+        if (turns === before) busy = answer.thread.status?.type === "active";
     }
     const told = {
         "thread/started":({thread:t}) => { void follow(t.id).catch(() => undefined); },
         "thread/status/changed":({threadId,status}) => {
             if (threadId !== thread) return void (status.type === "active" && follow(threadId).catch(() => undefined));
+            turns++;
             busy = status.type === "active";
             if (!busy) turn = undefined;
             wake();
         },
-        "turn/started":({threadId,turn:t}) => { if (threadId === thread) { busy = true; turn = t.id; } },
-        "turn/completed":({threadId}) => { if (threadId === thread) { busy = false; turn = undefined; wake(); } },
+        "turn/started":({threadId,turn:t}) => { if (threadId === thread) { turns++; busy = true; turn = t.id; } },
+        "turn/completed":({threadId}) => { if (threadId === thread) { turns++; busy = false; turn = undefined; wake(); } },
         "serverRequest/resolved":({requestId}) => { open.get(requestId)?.abort(); },
     };
     /** What the screen asks too. Whoever answers first decides, and Codex tells the other one. */
@@ -143,6 +147,8 @@ async function connect(address, linked) {
         }
         const gone = new AbortController();
         open.set(id,gone);
+        // Only a turn that runs asks. CCC takes back all questions of a session that is idle.
+        if (!busy) { turns++; busy = true; wake(); }
         while (!gone.signal.aborted) {
             let answer;
             try { answer = await ask("/asking",data,AbortSignal.any([gone.signal,AbortSignal.timeout(30_000)])); }
