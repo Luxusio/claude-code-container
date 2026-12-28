@@ -216,11 +216,11 @@ describe("non-destructive Codex launch", () => {
         expect(mock).toHaveBeenCalledTimes(3);
     });
 
-    it.each([["-p", "custom"], ["--profile=custom"]])("does not initialize a daemon under a silently different profile: %j", (...profile) => {
+    it.each([["-p", "custom"], ["--profile=custom"]])("starts a named profile also before Codex ran for the first time: %j", (...profile) => {
         const command = ["codex", ...profile, "resume", "session-id"];
-        const mock = runner(missingDaemon(), probe(0, startHelp));
-        expect(prepare(command, mock)).toEqual(expect.objectContaining({ ok: false, command, status: 1, error: expect.stringMatching(/profile/i) }));
-        expect(mock).toHaveBeenCalledTimes(2);
+        const mock = runner(missingDaemon(), probe(0, startHelp), probe(0));
+        expect(prepare(command, mock)).toEqual(ready(command));
+        expect(mock).toHaveBeenCalledTimes(3);
     });
 
     it("does not block profiles on older CLIs without daemon start support", () => {

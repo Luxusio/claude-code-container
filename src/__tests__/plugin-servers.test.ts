@@ -175,7 +175,7 @@ const kept = spawn(process.execPath,["-e","setTimeout(() => undefined,60000)"],{
 });
 
 describe("a server on another computer", () => {
-    it("is reached again after it forgot the connection", async () => {
+    it.each([404,400])("is reached again after it forgot the connection and says so with %i", async status => {
         let session = 0, known = "", calls = 0;
         const remote: Server = createServer((req,res) => {
             if (req.method !== "POST") return void res.writeHead(405).end();
@@ -184,7 +184,7 @@ describe("a server on another computer", () => {
                 const {id,method,params} = JSON.parse(text) as {id?: number; method: string; params: {protocolVersion: string}};
                 const answer = (result: object) => { res.writeHead(200,{"content-type":"application/json","mcp-session-id":known}).end(JSON.stringify({jsonrpc:"2.0",id,result})); };
                 if (method === "initialize") { known = "s" + ++session; return answer({protocolVersion:params.protocolVersion,capabilities:{tools:{}},serverInfo:{name:"t",version:"1"}}); }
-                if (req.headers["mcp-session-id"] !== known) return void res.writeHead(404).end();
+                if (req.headers["mcp-session-id"] !== known) return void res.writeHead(status).end();
                 if (id === undefined) return void res.writeHead(202).end();
                 calls++;
                 answer({content:[{type:"text",text:known}]});

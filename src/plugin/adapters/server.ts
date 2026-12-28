@@ -40,8 +40,9 @@ export interface ServerEvents {
 }
 /** Time for open calls when the server ends. */
 const grace = 3000;
-/** A server on another computer no longer knows the connection, for example after a restart. It did not carry the request out. */
-const isForgotten = (error: unknown) => error instanceof StreamableHTTPError && error.code === 404;
+/** A server on another computer no longer knows the connection, for example after a restart. It did not carry the request out.
+ *  Many servers say 400 instead of 404 for it, the examples of the SDK too. A request that is wrong itself fails again on the new connection. */
+const isForgotten = (error: unknown) => error instanceof StreamableHTTPError && (error.code === 404 || error.code === 400);
 /** One MCP server of a plugin in one space. All sessions of the space share it. It starts with the first use. */
 export function pluginServer(server: PluginServer, {root,data,env:saved = {},secrets = () => [],prepare,started}: ServerPlace, {report,changed = () => undefined,failed = () => undefined}: ServerEvents) {
     /** Resources whose changes somebody wants to hear about. */

@@ -1900,7 +1900,7 @@ function startProjectContainerLocked(
     ];
     // Before any container has them, also one that runs already.
     recordContainerFolders([...requiredMounts.flatMap(mount => mount.sourceProof?.kind === "filesystem" && !mount.readonly ? [mount.hostPath] : []),
-        ...allowedFolders(fullPath).flatMap(folder => folder.readonly ? [] : [folder.path])]);
+        ...allowedFolders(fullPath).flatMap(folder => folder.readonly || !isSameFolder(folder.path, fullPath) ? [] : [folder.path])]);
     let foldersLater = false;
     const attachAll = (id: string) => {
         const opened = allowedFolders(fullPath).flatMap((folder): AttachedFolder[] => {

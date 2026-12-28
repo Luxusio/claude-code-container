@@ -189,6 +189,18 @@ it("says that Antigravity tells no usage, and shares its login among profiles th
     expect((await list()).accounts.map((a: {alias: string}) => a.alias)).toEqual(["google","other"]);
 });
 
+it("does not take a profile with the name of a shared place for that place", async () => {
+    for (const profile of ["one","home","computer"]) createProfile(profile);
+    logins.antigravity();
+    await apply(connect("google","antigravity","one"));
+    await apply({kind:"separate",profile:"home",separate:true});
+    logins.antigravity("home");
+    expect(await apply(connect("other","antigravity","home"))).not.toContain("same-login");
+    logins.codex("mac"); logins.codex("computer");
+    await apply(connect("codex","codex","computer"));
+    expect((await list()).logins.filter((l: {runtime: string}) => l.runtime === "codex").map((l: {source: string; account?: string}) => [l.source,l.account !== undefined])).toEqual([["mac",false],["computer",true]]);
+});
+
 it("knows a sign-in of Antigravity in a container where this computer has none", async () => {
     createProfile("one"); createProfile("two");
     logins.antigravityInside("one");
@@ -398,6 +410,9 @@ it("a separate profile keeps every server of its own and loses each copy, also o
     for (const name of ["playwright","lab"]) add(name);
     buildMcpConfig("company"); buildMcpConfig("company");
     expect(servers()).toEqual(["chrome-devtools","device-lab","office","playwright","lab"]);
+    // They stay as well when the profile goes back to the settings of the home folder, and nothing else is said.
+    const back = (await request("accountPreview",{change:{...change,separate:false}})).body.effects.filter(({fact}: {fact: string}) => fact.startsWith("own-servers"));
+    expect(back).toEqual([{fact:"own-servers-stay",values:["lab","office","playwright"]}]);
     const damaged = readFileSync(file,"utf8").slice(0,-20);
     writeFileSync(file,damaged);
     expect(() => buildMcpConfig("company")).toThrow("left unchanged");

@@ -5,7 +5,8 @@ import { CccError } from "../../failure/domain/index.js";
 import { requireHelper } from "../../system/adapters/helpers.js";
 import type { FeatureContext } from "../../server/presentation/feature.js";
 import type { ContributionService } from "../../server/presentation/services.js";
-import { beginContainerFolders, hadContainer, touch } from "../../container-folders.js";
+import { foldersOfContainers } from "../../container/adapters/folders-of-containers.js";
+import { beginContainerFolders, hadContainer, recordEarlierContainers, touch } from "../../container-folders.js";
 import { allowedFolders } from "../../folder-access.js";
 import { listProfiles } from "../../profile.js";
 import { featureDirectory } from "../../server/adapters/json-store.js";
@@ -30,11 +31,13 @@ export interface PluginOptions {
     limits?: Partial<Limits>;
     /** Whom a project belongs to. */
     space?(project: string): string;
+    /** The folders in which containers of the time before can write. Undefined: the engine does not answer. */
+    earlierFolders?(): Promise<string[] | undefined>;
 }
 const minute = 60000;
 const timeouts: Record<string,number> = {execute:30 * minute,run:5 * minute,preview:minute,reconcile:minute,createMergeRequest:minute};
 
-export function createInstalled(context: Pick<FeatureContext,"projects" | "sessions" | "services" | "events" | "report">, {launcher,space = () => "personal",...options}: PluginOptions = {}) {
+export function createInstalled(context: Pick<FeatureContext,"projects" | "sessions" | "services" | "events" | "report">, {launcher,space = () => "personal",earlierFolders = foldersOfContainers,...options}: PluginOptions = {}) {
     const {events,report} = context;
     const registry = createRegistry(report), secrets = secretStore(), carryOut = coreOperations(context,(...call) => servers.call(...call));
     const limits = {...defaultLimits,...options.limits};
@@ -99,9 +102,15 @@ export function createInstalled(context: Pick<FeatureContext,"projects" | "sessi
     const folders = folderWatches(id => void renew(id,true).catch(() => undefined /* recorded as its problem, for example that the folder is gone */));
     // A plugin that is connected from now on needs no guess about the time before.
     try { beginContainerFolders(); } catch (error) { report(error); }
+    /** The containers of the time before are asked once. An engine that is silent is not asked again for every change of a file. */
+    let asking: {at: number; done: Promise<boolean>} | undefined;
+    const earlier = () => {
+        if (!asking || Date.now() - asking.at > minute / 2) asking = {at:Date.now(),done:recordEarlierContainers(earlierFolders)};
+        return asking.done;
+    };
     async function contained(path: string, from: number) {
         try {
-            const known = hadContainer(path,from);
+            const asked = await earlier(), known = hadContainer(path,from);
             if (known) return true;
             // Sessions of an earlier version, which wrote nothing down.
             for (const {id,checkouts} of context.projects.list(true)) {
@@ -109,7 +118,7 @@ export function createInstalled(context: Pick<FeatureContext,"projects" | "sessi
                 const near = checkouts.filter(c => touch(c.path,path) || allowedFolders(c.path).some(f => !f.readonly && touch(f.path,path))).map(c => c.id);
                 if (near.length && (await context.sessions.list(id)).sessions.some(({refs}) => "environment" in refs && refs.environment === "docker" && refs.checkouts.some(c => near.includes(c)))) return true;
             }
-            return known;
+            return asked ? known : undefined;
         } catch (error) { report(error); return undefined; }
     }
     const lifecycle: Lifecycle = createLifecycle({

@@ -9,7 +9,7 @@ const remembered = 1000;
 /** Facts for the user before anything changes. The page turns them into sentences. */
 export interface Preview {
     stamp: string;
-    effects: {fact: "same-login" | "replaces-login" | "running-stay" | "login-stays" | "own-login-again" | "home-servers-leave" | "home-servers-return" | "own-servers-leave" | "own-servers-stay"
+    effects: {fact: "same-login" | "replaces-login" | "running-stay" | "login-stays" | "own-login-again" | "home-servers-leave" | "home-servers-return" | "own-servers-stay"
         | "own-folders" | "container-replaced" | "folder-created" | "antigravity-separate"; values?: string[]}[];
 }
 export interface AssignRequest { session: string; profile: string; runtime: Runtime; account?: string; resumeOf?: string; signIn?: boolean }
@@ -139,9 +139,7 @@ export function createAccounts(ports: AccountPorts) {
             const home = profiles.homeServers(), {copied,own} = profiles.servers(change.profile);
             const servers = change.separate ? [...new Set([...home,...copied])].sort() : home;
             if (servers.length) effects.push({fact:change.separate ? "home-servers-leave" : "home-servers-return",values:servers});
-            if (change.separate && own.length) effects.push({fact:"own-servers-stay",values:own});
-            // The next start writes the home's list over the profile's own one.
-            if (!change.separate) effects.push({fact:"own-servers-leave"});
+            if (own.length) effects.push({fact:"own-servers-stay",values:own});
             effects.push({fact:"own-folders"},{fact:"antigravity-separate"},{fact:"container-replaced"},{fact:"running-stay"});
         } else {
             if (!profiles.valid(change.profile)) throw refuse("invalid","Use up to 64 lowercase letters, digits, dots, hyphens or underscores.");

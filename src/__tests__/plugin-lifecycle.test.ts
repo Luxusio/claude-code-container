@@ -235,6 +235,23 @@ it("asks also where a container worked while no server ran, in a folder that is 
     await until(async () => (await who(s,"test.two")).version === "b","reload of the other one");
 });
 
+it("asks where a container that is older than the record can write, or where the engine does not say it", async () => {
+    const inside = writePlugin(join(home,"loose/one"),reporter("a")), apart = writePlugin(join(home,"apart/two"),reporter("a"),{name:"test.two"});
+    let answer: string[] | undefined;
+    const start = () => server({},[],() => Promise.resolve(answer));
+    let s = start();
+    await s.connect(inside); await s.connect(apart);
+    edit(join(apart,"main.mjs"),() => reporter("b"));
+    await until(async () => (await s.find("test.two")).waiting,"review without an answer");
+    await s.feature.stop?.();
+    answer = [join(home,"loose")];
+    for (const path of [inside,apart]) edit(join(path,"main.mjs"),() => reporter("c"));
+    s = start();
+    await s.feature.start?.();
+    await until(async () => (await s.find("test.one")).waiting,"review");
+    expect((await who(s,"test.one")).version).toBe("a");
+});
+
 it("asks once about a plugin of the time before CCC wrote down what containers had", async () => {
     let s = server();
     const folder = writePlugin(join(home,"one"),reporter("a"));
