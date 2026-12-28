@@ -1,12 +1,11 @@
 import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 import { separateFolder } from "../../account/adapters/profile-settings.js";
-import { ownToolFolder } from "../../credentials/adapters/tool-folders.js";
 import { openConversations } from "../../agent/adapters/past-open.js";
 import { pastConversations, type PastConversation } from "../../agent/adapters/past.js";
 import { talkRuntimes, type TalkRuntime } from "../../agent/domain/index.js";
 import { around, treeOf, treesOf } from "../../git/adapters/origins.js";
-import { profileClaudeDir, profileCodexDir } from "../../home-layout.js";
+import { ownToolFolder, profileClaudeDir, profileCodexDir } from "../../home-layout.js";
 import type { Projects } from "../../project/application/projects.js";
 import { realPath, realPathAsync, sameSpelling } from "../../real-path.js";
 import { getProjectId } from "../../utils.js";
@@ -30,7 +29,7 @@ export interface TalkFolder { path: string; origin?: string; tree?: true; branch
 
 /** Where a CLI on this computer keeps its files. */
 const ownFolders = () => ({claude:process.env.CLAUDE_CONFIG_DIR || join(homedir(),".claude"),codex:process.env.CODEX_HOME || join(homedir(),".codex")});
-/** These have one folder for this computer and for every container that shares it. Only the path of a conversation tells where it was held. */
+/** Those of this computer also hold conversations of containers from the time when these shared them. Only the path tells where one was held. */
 const sharedFolders = {
     gemini:() => join(process.env.GEMINI_CLI_HOME || homedir(),".gemini"),
     antigravity:() => join(homedir(),".gemini"),
@@ -96,24 +95,24 @@ export function pastTalks({projects,profiles,report,container,archive = archiveI
                 talk:{...talk,...place,...(opened?.has(talk.id) ? {open:true as const} : {}),...(hidden ? {archived:true as const} : {})}};
         });
     }
-    /** A profile with settings of its own has its own folder of Gemini and Antigravity. */
+    /** Containers of each profile have folders of their own, which for Gemini and Antigravity lie elsewhere if the profile has settings of its own. */
     async function shared(runtime: Shared): Promise<Kept[]> {
         const look = ++clock, all = profiles(), own = all.flatMap(profile => {
             const folder = runtime === "opencode" ? undefined : separateFolder(".gemini",profile);
             return folder === undefined ? [] : [{profile,folder}];
         });
-        // What Antigravity knows about the conversations of the other profiles is in a database of their own.
-        const listed = runtime === "antigravity" ? all.filter(profile => !own.some(o => o.profile === profile)) : [];
+        const listed = all.filter(profile => !own.some(o => o.profile === profile)), place = runtime === "opencode" ? ".local/share/opencode" : ".gemini";
         const others = all.find(p => !own.some(o => o.profile === p)) ?? "default";
         const local = {runtime,environment:"local" as const,profile:"default"}, inside = (profile: string) => ({runtime,environment:"docker" as const,profile});
         const found = await Promise.all([
-            ...listed.map(profile => files[runtime](ownToolFolder(".gemini",profile)).then(found => kept(look,found.filter(talk => isInside(talk.cwd)),() => inside(profile)))),
+            ...listed.map(profile => files[runtime](ownToolFolder(place,profile)).then(found => kept(look,found.filter(talk => isInside(talk.cwd)),() => inside(profile)))),
             files[runtime](sharedFolders[runtime]()).then(found => kept(look,found,cwd => isInside(cwd) ? inside(others) : local)),
             ...own.map(({profile,folder}) => files[runtime](folder).then(found => kept(look,found,() => inside(profile)))),
         ]);
-        // A database of a profile began as a copy of the one of this computer.
-        const ids = new Set<string>();
-        return found.flat().filter(({talk}) => runtime !== "antigravity" || !ids.has(talk.id) && ids.add(talk.id));
+        // A profile began with copies of what this computer had. The one with which somebody went on counts.
+        const newest = new Map<string,Kept>();
+        for (const one of found.flat()) if (one.talk.at > (newest.get(one.talk.id)?.talk.at ?? -Infinity)) newest.set(one.talk.id,one);
+        return [...newest.values()];
     }
     async function at({runtime,environment,profile}: TalkPlace): Promise<Kept[]> {
         if (isShared(runtime)) return (await shared(runtime)).filter(({talk}) => talk.environment === environment && talk.profile === profile);

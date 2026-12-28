@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { openFile, UnsafeFile } from "@ccc/safe-files";
 import { separateFolder } from "../../account/adapters/profile-settings.js";
+import { ownToolFolder } from "../../home-layout.js";
 import { antigravityLine } from "../domain/antigravity.js";
 import { claudeLine } from "../domain/claude.js";
 import { codexLine } from "../domain/codex.js";
@@ -45,10 +46,13 @@ export function keptTalks(now = Date.now) {
         if (runtime === "claude") { const path = await claudeFile(folderOf({...place,runtime}),id); return path ? {paths:[path],meaning:claudeLine,root:boundOf({...place,runtime})} : undefined; }
         if (runtime === "codex") return {paths:await codex.of(folderOf({...place,runtime}),id),meaning:codexLine,root:boundOf({...place,runtime})};
         if (runtime !== "antigravity") return undefined;
-        const home = place.environment === "docker" ? separateFolder(".gemini",place.profile) ?? join(homedir(),".gemini") : join(homedir(),".gemini");
-        // Containers share this folder with the computer.
-        const paths = ["antigravity-cli","antigravity"].map(app => join(home,app,"brain",id,".system_generated/logs/transcript.jsonl"));
-        for (const path of paths) if (await stat(path).then(s => s.isFile(),() => false)) return {paths:[path],meaning:antigravityLine,root:home};
+        const shared = join(homedir(),".gemini"), separate = place.environment === "docker" ? separateFolder(".gemini",place.profile) : undefined;
+        // Conversations of containers from the time when these shared the folder of this computer can still be only there.
+        const homes = separate !== undefined ? [separate] : place.environment === "docker" ? [ownToolFolder(".gemini",place.profile),shared] : [shared];
+        for (const home of homes) for (const app of ["antigravity-cli","antigravity"]) {
+            const path = join(home,app,"brain",id,".system_generated/logs/transcript.jsonl");
+            if (await stat(path).then(s => s.isFile(),() => false)) return {paths:[path],meaning:antigravityLine,root:home};
+        }
         return undefined;
     }
     return {

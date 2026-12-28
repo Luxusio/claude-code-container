@@ -125,6 +125,15 @@ export function profilesDir(): string {
     return layoutPaths.profilesDir();
 }
 
+/** What containers of a profile have of the tools other than Claude and Codex. No tool on this computer reads it. */
+export function ownToolsDir(profile = DEFAULT_PROFILE_NAME): string {
+    return join(cccHome(), "tools", profile);
+}
+/** The folder of such a tool as containers of this profile have it. */
+export function ownToolFolder(hostDir: string, profile?: string): string {
+    return join(ownToolsDir(profile), "home", hostDir);
+}
+
 export function defaultProfileDir(): string {
     return layoutPaths.defaultProfileDir();
 }
