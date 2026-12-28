@@ -2,7 +2,7 @@
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, existsSync, lstatSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, request } from "node:http";
 import type { Socket } from "node:net";
 import { join } from "node:path";
@@ -306,6 +306,22 @@ local("reports sessions of a killed owner and never starts them again", async ()
     await expect(type(client,stubborn.id,"x")).rejects.toMatchObject({code:"exited"});
     await client.call("stop",{project:"a",id:stubborn.id,client:me});
     expect(await gone(stubborn.pid)).toBe(true);
+});
+
+local("ends the terminal of a killed owner, whatever runs in the later ones", async () => {
+    const client = connect(), first = await start(client), second = await start(client), third = await start(client);
+    for (const {id} of [second,third]) {
+        await type(client,id,"trap '' HUP; echo ready; exec sleep 300\r");
+        await until(client,id,"ready\r\n");
+    }
+    if (process.platform === "linux") for (const {pid} of [first,second,third])
+        expect(readdirSync(`/proc/${pid}/fd`).filter(fd => /ptmx/.test(readlinkSync(`/proc/${pid}/fd/${fd}`)))).toEqual([]);
+    const owner = ownerPid(home)!;
+    process.kill(owner,"SIGKILL");
+    try {
+        expect(await gone(owner)).toBe(true);
+        expect(await gone(first.pid,5000)).toBe(true);
+    } finally { for (const {pid} of [second,third]) if (alive(pid)) process.kill(pid,"SIGKILL"); }
 });
 
 local("replaces a stale owner whose PID was reused, but not one that is only silent", async () => {
