@@ -1,6 +1,7 @@
 import type { Branch, Followed, Request, Status, Worktree } from "../../src/git/domain/model";
 import { checkbox, field, h, input, select, type MenuItem } from "../ui";
 import type { Git } from "./git";
+import type { SheetOptions } from "./sheet";
 
 type MergeMode = "ff" | "no-ff" | "ff-only";
 export const pullWays = [{value:"ff-only",label:"빨리 감기만"},{value:"ff",label:"병합"},{value:"rebase",label:"내 커밋을 위로 옮기기 (rebase)"}];
@@ -85,8 +86,17 @@ export class BranchActions {
                 next:{label:"되살리기",run:() => this.create(head,{name:branch.name,restore:upstream})}}),
         });
     }
+    /** Brings the work of a copy into the folder that it came from. */
+    bring(branch: string) {
+        const {app,folder} = this.git, copy = folder.repositories.find(r => r.branch === branch && r.checkout !== folder.checkout);
+        return this.merge("refs/heads/" + branch,branch,undefined,undefined,{
+            note:copy?.changes ? `${copy.name} 폴더에서 아직 커밋하지 않은 변경 ${copy.changes}개는 합쳐지지 않습니다. 함께 합치려면 그 폴더에서 먼저 커밋하세요.` : "",
+            says:() => ({text:`${branch} 브랜치를 합쳤습니다. 작업 사본이 더 필요 없으면 저장소 화면에서 정리하세요.`,
+                next:{label:"저장소 열기",run:() => app.open("repositories",{project:folder.scope.project})}}),
+        });
+    }
     /** `pull`: the state of the folder that this is a pull for. `way`: the user has chosen it already. */
-    merge(source: string, name: string, pull?: Status, way?: string) {
+    merge(source: string, name: string, pull?: Status, way?: string, {note = "",says}: {note?: string; says?: SheetOptions["says"]} = {}) {
         const ahead = !!pull?.ahead;
         const how = select(pull ? pullWays : mergeWays,{value:way ?? (ahead ? "ff" : undefined)});
         return this.git.ask({
@@ -98,8 +108,9 @@ export class BranchActions {
             request:(): Request => how.value === "rebase" ? {kind:"rebase",onto:source} : {kind:"merge",source,mode:how.value as MergeMode},
             fields:refresh => {
                 how.addEventListener("change",refresh);
-                return [field("방식",how).root];
+                return [...(note ? [h("p",{},note)] : []),field("방식",how).root];
             },
+            says,
         });
     }
     /** The two ways to bring this branch and another commit together. */

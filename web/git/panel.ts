@@ -82,6 +82,8 @@ class GitPanel implements Panel, Git {
     private readonly stopEvents: () => void;
     /** How often each thing was read. */
     private readonly turns = new Map<string,number>();
+    /** A branch that the user wants to merge here. The question needs the state of the folder. */
+    private wished: string | undefined;
     /** Readings that hiding the panel cut off. */
     private cut: {about: string; current: Choice; again(): unknown}[] = [];
 
@@ -116,6 +118,7 @@ class GitPanel implements Panel, Git {
             },
             same:() => {
                 this.compare.conflicts.keep(this.folder.status!.changes);
+                this.bring();
                 return this.look(false);
             },
             readable:() => this.message.done("state"),
@@ -138,6 +141,7 @@ class GitPanel implements Panel, Git {
                 this.history.stall();
             },
         });
+        this.wished = scope.merge;
         this.message = new Message(app,() => this.folder.poll());
         this.history = new History(this);
         this.rowMenu = createMenu();
@@ -338,10 +342,20 @@ class GitPanel implements Panel, Git {
                 this.review.follow();
             }
             this.commit.draw();
-            return this.drawBar();
+            this.wished = scope.merge;
+            this.drawBar();
+            return this.bring();
         }
         this.leave(scope.checkout);
+        this.wished = scope.merge;
         folder.forgetRepositories();
+    }
+    /** Asks as soon as it is known what the folder is like. */
+    private bring() {
+        const {wished,folder} = this;
+        if (!wished || !folder.status || !folder.visible) return;
+        this.wished = undefined;
+        void this.branchActions.bring(wished);
     }
     openFolder(checkout: string) {
         if (checkout === this.folder.checkout) return;
@@ -351,6 +365,7 @@ class GitPanel implements Panel, Git {
     private leave(checkout?: string) {
         this.sheet?.close();
         this.rowMenu.close();
+        this.wished = undefined;
         // Before the folder changes, because an unfinished edit is kept under its name.
         this.compare.close();
         this.detail.close();
@@ -373,6 +388,7 @@ class GitPanel implements Panel, Git {
         const shown = this.compare.follow(before,next,own);
         // After what is said about the shown file, whose edit is still there.
         this.compare.conflicts.keep(next.changes);
+        this.bring();
         await Promise.all([shown,this.look(before?.refs !== next.refs)]);
     }
     /** Reads what belongs to the state. `moved`: branches, tags or stashes are different. Otherwise only what is still missing. */

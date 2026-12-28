@@ -197,6 +197,32 @@ export const parts = {
         assert.equal(second.params.request.files.length,200);
         await t.answer(second.number,done);
     },
+    async "a wish to merge from another panel asks at once, whether the folder is open already or not"(t) {
+        const {repositories} = await begin(t);
+        Object.assign(repositories[0],{branch:"job",changes:2});
+        await t.on("gitRepositories",{answer:{repositories}});
+        await t.on("gitPreview",{answer:{ids:{},warnings:[],facts:{branch:"main",target:"job"}}});
+        const dialog = t.page.getByRole("dialog"), ask = async () => {
+            await t.scope({project,checkout:"two",merge:"job"});
+            await dialog.getByText("병합: job").waitFor();
+            await t.settle();
+        };
+        await ask();
+        await dialog.getByText(/커밋하지 않은 변경 2개는 합쳐지지 않습니다/).waitFor();
+        await t.page.keyboard.press("Escape");
+        await dialog.waitFor({state:"hidden"});
+        // Nobody is asked twice for one press.
+        await t.tell("git.changed",{project,data:{repository:"two"}});
+        await t.settle();
+        assert.equal(await dialog.count(),0);
+        await t.scope({project,checkout:"two"});
+        await ask();
+        await dialog.getByRole("button",{name:"병합",exact:true}).click();
+        const run = await t.open("gitRun");
+        assert.deepEqual([run.params.checkout,run.params.request],["two",{kind:"merge",source:"refs/heads/job",mode:"ff"}]);
+        await t.answer(run.number,done);
+        await t.page.getByRole("button",{name:"저장소 열기"}).waitFor();
+    },
     async "a part of a conflict that was chosen by mistake can be taken back, and the file as it was"(t) {
         const text = "a\n<<<<<<< HEAD\n1\n=======\n2\n>>>>>>> b\nz", side = value => ({exists:true,text:value,label:"x"});
         await begin(t,{one:status("one",{changes:[row("a.txt","conflict","UU")],conflicts:1})});
