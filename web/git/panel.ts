@@ -29,7 +29,7 @@ import { joined, operations, short } from "./words";
 import "./icons";
 
 /** Why a folder of the project cannot be read, as short as the list needs it. The message says more once it is chosen. */
-const problems: Record<string,string> = {"not-a-repository":"Git 저장소가 아님","folder-missing":"폴더 없음","folder-away":"드라이브 응답 없음"};
+const problems: Record<string,string> = {"not-a-repository":"Git 저장소가 아님","folder-missing":"폴더 없음"};
 
 /** The repository further up that has this folder. */
 const insideOf = ({details}: RequestError) => (details as {inside?: string} | undefined)?.inside;
@@ -393,7 +393,7 @@ class GitPanel implements Panel, Git {
     private drawBar() {
         const {folder} = this, {status} = folder, current = folder.repositories.find(r => r.checkout === folder.checkout);
         setOptions(this.folders,folder.repositories.map(r => {
-            const state = r.problem ? problems[r.problem] ?? "읽을 수 없음" : joined(r.detached ? short(r.head) : r.branch,
+            const state = r.problem ? r.problem === "folder-away" ? "드라이브 응답 없음" : problems[r.problem] ?? "읽을 수 없음" : joined(r.detached ? short(r.head) : r.branch,
                 r.changes ? `변경 ${r.changes}${r.truncated ? "+" : ""}` : "",r.operation && operations[r.operation] + " 중",r.sessions ? `세션 ${r.sessions}` : "");
             return {value:r.checkout,label:r.name + " — " + state};
         }),folder.checkout);

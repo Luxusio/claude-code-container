@@ -54,6 +54,10 @@ register("repository",{...taken,...withTraces({
     "unknown-provider":"이 저장소 서비스는 지금 사용할 수 없습니다. 설정에서 연결을 확인하세요.",
     unconfirmed:"끝났는지 확인하지 못했습니다. 목록에서 현재 상태를 확인하세요.",
 }),
+    // `to`: where a link in the Git folder leads. The Git panel can allow it. Anything else there has to go.
+    "not-permitted":{next:{label:"변경 열기",panel:"git"},text:({path,to}) => !path ? "이 저장소에서 Git이 안전하게 쓸 수 없는 항목을 찾았습니다. 바꾼 것은 없습니다. 저장소의 .git 폴더를 확인하세요."
+        : to ? "이 저장소의 .git 안에 있는 링크 때문에 Git이 저장소 밖의 파일을 바꾸게 됩니다. 바꾼 것은 없습니다. 변경 화면에서 아무 작업이나 실행해 링크를 확인하고 허용하거나, 링크를 지운 뒤 다시 시도하세요.\n링크: " + path + " → " + to
+        : "이 저장소의 .git 안에 Git이 안전하게 쓸 수 없는 항목이 있습니다. 바꾼 것은 없습니다. 지우거나 실제 파일로 바꾼 뒤 다시 시도하세요.\n항목: " + path},
     "git-failed":details => "원인을 해결한 뒤 다시 시도하세요." + (details.reason ? "\nGit의 답: " + details.reason : "") + traces(details),
     "provider-failed":({service}) => (service ? service + "에서 답을 받지 못했습니다. " : "") + "설정에서 연결을 확인하세요.",
     "filter-local":{next:{label:"변경 열기",panel:"git"},text:details => "이 저장소에만 정의된 Git 필터가 필요합니다. CCC는 허용하지 않은 프로그램을 실행하지 않습니다. "

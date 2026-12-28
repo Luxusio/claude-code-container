@@ -22,7 +22,7 @@ import { loading } from "../ui/molecules/empty";
 import { details } from "../ui/molecules/layout";
 import { askCard } from "./ask";
 import { openFile, openPictures, pinMark, type Receiver } from "./viewer";
-import { parts, pending, summary, verbOf, type Answer, type Own, type Part } from "./model";
+import { parts, beganOtherwise, pending, summary, verbOf, type Answer, type Own, type Part } from "./model";
 import { wrapped } from "./wrapped";
 import "../assistant/panel.css";
 import "./view.css";
@@ -119,6 +119,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                 for (const s of answer.said) { const own = mine.own.get(s.id); if (own) { own.sent = true; delete own.failed; } }
                 for (const id of answer.entered) if (!answer.said.some(s => s.id === id)) mine.own.delete(id);
                 // The conversation shows only its last part, so what arrived must not be looked for again later.
+                for (const own of mine.own.values()) if (own.opens && beganOtherwise(own,mine.answer)) delete own.opens;
                 const left = new Set(pending(mine.own.values(),mine.answer).map(o => o.id));
                 for (const own of mine.own.values()) if (own.sent && !left.has(own.id)) mine.own.delete(own.id);
                 pause = 1000;

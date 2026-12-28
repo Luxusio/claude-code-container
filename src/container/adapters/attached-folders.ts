@@ -316,12 +316,12 @@ export function changeAttached(id: string, next: (before: AttachedFolder[]) => A
 export const attachedBefore = (id: string) => existsSync(recordFile(id));
 
 /** Whether these places are attached now, each with the folder that is on the computer today: another one can be at the same path since.
- *  A container that somebody else restarted has none of them. Undefined: Docker did not answer. */
+ *  Only their folders are looked at, because another one can be on a slow disk. A container that somebody else restarted has none of them. Undefined: Docker did not answer. */
 export function hasFolders(id: string, targets: readonly string[]): boolean | undefined {
     try {
         const now = look(id);
         if (!now) return false;
-        const known = new Set(recorded(id,now.started).folders.filter(isThere).map(r => r.target));
+        const known = new Set(recorded(id,now.started).folders.filter(r => targets.includes(r.target) && isThere(r)).map(r => r.target));
         if (!targets.every(target => known.has(target))) return false;
         const mounted = mountsOf(id);
         return mounted && targets.every(target => mounted.has(target));

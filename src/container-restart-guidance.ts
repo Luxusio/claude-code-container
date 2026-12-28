@@ -41,8 +41,7 @@ function socketAccessGuidance(command: string) {
         + "and left the container unchanged.\n"
         + `Copy what you need from it first: files outside the project and the mounted settings are deleted with it. Then run in ${command}\n`
         + "Then retry your original command. To keep the access for trusted work, run ccc docker-access on in this folder instead."
-        + " Copy the files first in that case too: CCC recreates a container made with another image or other settings "
-        + "without asking, at the latest after it stopped.";
+        + " Copy the files first in that case too: once it stopped, CCC may have to make it anew, and asks you before.";
 }
 
 /** A copyable command scoped to the selected workspace, profile and runtime. */
@@ -72,7 +71,7 @@ export function formatContainerLifecycleCommandHint(request: {
 
 /** Refusals of CCC that have no code. Their message is for the user as well, and a stack would hide it. They are known by name,
  *  so that this file does not load what defines them. */
-const refusals = ["ContainerEngineUnavailableError", "ContainerRestartRequiredError", "ContainerSilentError", "ContainerSocketAccessError",
+const refusals = ["ContainerReplacementDeclinedError", "ContainerRestartRequiredError", "ContainerSilentError", "ContainerSocketAccessError",
     "DamagedWorkspaceMetadataError", "FolderAttachError", "FolderInUseError"];
 
 /** The error that CCC raised on purpose or foresaw, also when a step around it added its own. */

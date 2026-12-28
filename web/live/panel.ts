@@ -5,6 +5,7 @@ import { createTexts } from "../app/drafts";
 import { page } from "../app/page";
 import { createReading } from "../app/reading";
 import { button, empty, h, iconButton, input, loading, select, setButton, setOptions, textarea, setTip } from "../ui";
+import { unsendable } from "../ui/atoms/input";
 import { addIcons } from "../ui/atoms/icon";
 import { takeInput } from "./input";
 import { openView, type Question, type Spot } from "./view";
@@ -41,7 +42,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const question = h("div",{class:"live-question",hidden:true,attrs:{role:"alertdialog","aria-label":"앱의 질문"}});
     const chip = h("span",{class:"live-chip",hidden:true}), chipText = h("span",{class:"ui-clip"});
     chip.append(chipText,iconButton("close","고른 곳 지우기",() => pick(undefined)));
-    const words = textarea({rows:1,max:6000,label:"고칠 점 말하기",oninput(value) { drafts.set(scope.session ?? "",value); drawWrite(); }}), send = iconButton("up","보내기",() => say());
+    const words = textarea({rows:1,label:"고칠 점 말하기",oninput(value) { drafts.set(scope.session ?? "",value); drawWrite(); }}), send = iconButton("up","보내기",() => say());
     send.classList.add("live-send");
     const write = h("div",{class:"live-write",hidden:true},h("div",{},point,chip,words,send));
     const bar = h("div",{class:"live-bar"},only,screens,h("span",{class:"live-gap"}),size);
@@ -137,7 +138,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         }
         drawWrite();
     }
-    function drawWrite() { setButton(send,{busy:sending,blocked:words.value.trim() ? "" : "고칠 점을 입력하세요."}); }
+    function drawWrite() { setButton(send,{busy:sending,blocked:unsendable(words.value,6000,"고칠 점을 입력하세요.")}); }
 
     function ask(q: Question | null) {
         const answered = !q && question.contains(document.activeElement);
@@ -195,7 +196,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     words.addEventListener("keydown",event => {
         if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
         event.preventDefault();
-        void say();
+        send.click();
     });
     const panel = reading.panel({});
     return {...panel,dirty:() => drafts.written(),

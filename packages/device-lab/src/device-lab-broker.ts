@@ -4994,7 +4994,8 @@ async function androidAvdProcessState(avdName: string, normalized: NormalizedBro
             mode: "exec",
             provider: "process-inventory",
             executable: "/bin/ps",
-            args: ["-eo", "args="],
+            // Without -ww a Mac cuts each line at 79 characters.
+            args: ["-ww", "-eo", "args="],
         };
     const result = await runBudgetedProviderCommand(normalized, command, {
         timeoutMs,
@@ -5015,19 +5016,29 @@ async function androidAvdProcessState(avdName: string, normalized: NormalizedBro
     return { ok: true, active: lines.length > 0, serials: ports.map(port => `emulator-${port}`) };
 }
 
-/** Ends the emulator itself and what it started, not another program that has the name on its command line. */
-async function endAndroidAvdProcesses(avdName: string, normalized: NormalizedBrokerOptions, options: { timeoutMs: number; outputLimit: number }): Promise<ProviderCommandResult> {
-    if (!/^[A-Za-z0-9._-]+$/.test(avdName)) return { mode: "exec", provider: "process-inventory", status: null, error: "android-avd-identity-unavailable" };
-    const pattern = androidAvdProcessPattern(avdName);
+/** Whether a command line of `ps` starts an emulator. Its path may have spaces, and other programs may lie in a folder of that name. */
+function startsAndroidEmulator(commandLine: string): boolean {
+    const program = commandLine.split(/\s(?=[-@]\w)/, 1)[0]!;
+    // " /" begins an argument: the program is another one, which was given the path of an emulator.
+    return !/\s\//.test(program) && /^(?:\/.*\/)?(?:emulator|qemu-system-)[^\s/]*$/.test(program);
+}
+
+/** Ends the emulator of the AVD at this serial, not another program that has the name on its command line, nor another emulator with an AVD of that name. */
+async function endAndroidAvdProcesses(avdName: string, serial: string, normalized: NormalizedBrokerOptions, options: { timeoutMs: number; outputLimit: number }): Promise<ProviderCommandResult> {
+    const port = /^emulator-(\d+)$/.exec(serial)?.[1];
+    if (!port || !/^[A-Za-z0-9._-]+$/.test(avdName)) return { mode: "exec", provider: "process-inventory", status: null, error: "android-avd-identity-unavailable" };
+    const pattern = androidAvdProcessPattern(avdName), atPort = `\\s-ports?(?:\\s+|=)["']?${port}(?!\\d)`;
     if (normalized.platform === "win32") {
         return runBudgetedProviderCommand(normalized, { mode: "exec", provider: "process-inventory", executable: "powershell.exe", args: ["-NoProfile", "-NonInteractive", "-Command",
-            windowsSystemModulesOnly + `; Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $_.Name -match '^(emulator|qemu-system-.*)\\.exe$' -and $_.CommandLine -cmatch '${pattern.replaceAll("'", "''")}' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`] }, options);
+            windowsSystemModulesOnly + `; Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $_.Name -match '^(emulator|qemu-system-.*)\\.exe$' -and $_.CommandLine -cmatch '${pattern.replaceAll("'", "''")}' -and $_.CommandLine -cmatch '${atPort.replaceAll("'", "''")}' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`] }, options);
     }
-    const listed = await runBudgetedProviderCommand(normalized, { mode: "exec", provider: "process-inventory", executable: "/bin/ps", args: ["-eo", "pid=,args="] }, { ...options, outputLimit: 8 * 1024 * 1024 });
+    const listed = await runBudgetedProviderCommand(normalized, { mode: "exec", provider: "process-inventory", executable: "/bin/ps", args: ["-ww", "-eo", "pid=,args="] }, { ...options, outputLimit: 8 * 1024 * 1024 });
     if (!commandSucceeded(listed) || listed.timedOut || listed.outputLimitExceeded) return { ...listed, stdout: "", error: listed.error || "android-emulator-process-inventory-unavailable" };
-    const matcher = new RegExp(pattern);
-    const pids = String(listed.stdout || "").split("\n").filter(line => matcher.test(line))
-        .flatMap(line => /^\s*(\d+)\s+(?:\S*\/)?(?:emulator|qemu-system-)\S*\s/.exec(line)?.[1] ?? []);
+    const ofAvd = new RegExp(pattern), ofPort = new RegExp(atPort);
+    const pids = String(listed.stdout || "").split("\n").flatMap(line => {
+        const [, pid, commandLine] = /^\s*(\d+)\s+(.*)$/.exec(line) ?? [];
+        return pid && commandLine && ofAvd.test(commandLine) && ofPort.test(commandLine) && startsAndroidEmulator(commandLine) ? [pid] : [];
+    });
     if (!pids.length) return { mode: "exec", provider: "process-inventory", status: null, error: "android-emulator-process-not-found" };
     return runBudgetedProviderCommand(normalized, { mode: "exec", provider: "process-inventory", executable: "/bin/kill", args: ["-KILL", ...pids] }, options);
 }
@@ -8149,8 +8160,8 @@ export function runBrokerBackendChild(
         let identityPending = true;
         let pendingClose: { status: number | null; signal: NodeJS.Signals | null } | undefined;
         let cleanupRequested = false;
-        let stdout = Buffer.alloc(0);
-        let stderr = Buffer.alloc(0);
+        const stdout: Buffer[] = [];
+        const stderr: Buffer[] = [];
         let outputBytes = 0;
         let settled = false;
         let timedOut = false;
@@ -8205,8 +8216,8 @@ export function runBrokerBackendChild(
             resolveResult({
                 status,
                 signal,
-                stdout: stdout.toString("utf8"),
-                stderr: stderr.toString("utf8"),
+                stdout: Buffer.concat(stdout).toString("utf8"),
+                stderr: Buffer.concat(stderr).toString("utf8"),
                 error: childError,
                 timedOut,
                 cleanup,
@@ -8218,10 +8229,7 @@ export function runBrokerBackendChild(
             if (commandExpired) return;
             const value = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
             const remaining = Math.max(0, options.outputLimit - Math.min(outputBytes, options.outputLimit));
-            if (remaining > 0) {
-                if (target === "stdout") stdout = Buffer.concat([stdout, value.subarray(0, remaining)]);
-                else stderr = Buffer.concat([stderr, value.subarray(0, remaining)]);
-            }
+            if (remaining > 0) (target === "stdout" ? stdout : stderr).push(value.subarray(0, remaining));
             outputBytes += value.length;
             if (!childError && outputBytes > options.outputLimit) {
                 childError = new Error("device-lab backend output exceeded limit");
@@ -8483,8 +8491,8 @@ const cleanupGraceMs = Math.min(10000, Math.max(1, Number(payload.cleanupGraceMs
 const startedAt = performance.now();
 let commandDeadlineAt = startedAt + Math.max(1, Number(payload.timeoutMs) || 1);
 let completionDeadlineAt = commandDeadlineAt + 15000 + cleanupGraceMs;
-let stdout = Buffer.alloc(0);
-let stderr = Buffer.alloc(0);
+const stdout = [];
+const stderr = [];
 let outputBytes = 0;
 let commandError;
 let nativeFailure;
@@ -8522,14 +8530,14 @@ function recordFailure(failure) {
     Atomics.store(admission, 4, encoded.length);
 }
 
-function append(current, chunk) {
-    if (settled) return current;
+function append(chunks, chunk) {
+    if (settled) return;
     if (!commandRemainingMs() || cancelled()) expire();
-    if (commandExpired) return current;
+    if (commandExpired) return;
     const value = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     const remaining = Math.max(0, outputLimit - outputBytes);
     outputBytes += value.length;
-    if (remaining > 0) current = Buffer.concat([current, value.subarray(0, remaining)]);
+    if (remaining > 0) chunks.push(value.subarray(0, remaining));
     if (outputBytes > outputLimit) {
         outputLimitExceeded = true;
         if (!commandError) {
@@ -8537,7 +8545,6 @@ function append(current, chunk) {
             recordFailure({ error: commandError, outputLimitExceeded: true });
         }
     }
-    return current;
 }
 
 function processIdentity(pid, remainingMs) {
@@ -8766,8 +8773,8 @@ function publish(status, signal) {
     let encoded = Buffer.from(JSON.stringify({
         status,
         signal,
-        stdout: stdout.toString("utf8"),
-        stderr: stderr.toString("utf8"),
+        stdout: Buffer.concat(stdout).toString("utf8"),
+        stderr: Buffer.concat(stderr).toString("utf8"),
         ...(commandError ? { error: commandError } : {}),
         timedOut,
         outputLimitExceeded,
@@ -8855,11 +8862,11 @@ if (admit()) {
             Atomics.store(control, 2, Number.isInteger(child.pid) ? child.pid : 0);
             identityPending = true;
             child.stdout.on("data", (chunk) => {
-                stdout = append(stdout, chunk);
+                append(stdout, chunk);
                 if (outputBytes > outputLimit) terminateForFailure();
             });
             child.stderr.on("data", (chunk) => {
-                stderr = append(stderr, chunk);
+                append(stderr, chunk);
                 if (outputBytes > outputLimit) terminateForFailure();
             });
             child.once("error", (error) => {
@@ -9923,7 +9930,7 @@ function brokerAndroidLifecyclePorts(normalized: NormalizedBrokerOptions): Broke
         launchOutput: () => {
             try { return outputFile ? readFileSync(outputFile, "utf8").trim().slice(-1500) : ""; } catch { return ""; }
         },
-        endAvdProcesses: async (name, options) => nativeLifecycleObservation(await endAndroidAvdProcesses(name, normalized, options)),
+        endAvdProcesses: async (name, serial, options) => nativeLifecycleObservation(await endAndroidAvdProcesses(name, serial, normalized, options)),
         observeStopInventory: async (effect, serial, options) => {
             const receipt = await runBudgetedProviderCommand(normalized, effect.command, options);
             const lines = String(receipt.stdout || "").split(/\r?\n/).map(line => line.trim());
