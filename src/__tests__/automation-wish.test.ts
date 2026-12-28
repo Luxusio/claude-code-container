@@ -44,8 +44,13 @@ it.each(["매달 1일 아침에 정산해 줘","내일 9시에 테스트를 돌�
 it("an issue inside of the task is no start",() => {
     expect(read("매일 아침 내 Jira 이슈를 정리해 줘")).toMatchObject({trigger:{type:"schedule"},task:"내 Jira 이슈를 정리해 줘"});
 });
-it.each(["매일 9시와 18시에 점검해 줘","격주로 월요일마다 점검해 줘","매주 월 9시에 점검해 줘","9시부터 18시까지 30분마다 점검해 줘"])("says that it has not read every time: %s",text => {
+it.each(["매일 9시와 18시에 점검해 줘","격주로 월요일마다 점검해 줘","매주 월 9시에 점검해 줘","9시부터 18시까지 30분마다 점검해 줘",
+    "매일 아침과 저녁에 점검해 줘","매일 아침, 저녁에 점검해 줘","매일 저녁 일곱 시에 점검해 줘","평일에 30분마다 점검해 줘","매일 9시에 주말 빼고 점검해 줘","첫째 주 월요일마다 점검해 줘","2주마다 금요일마다 점검해 줘"])("says that it has not read every time: %s",text => {
     expect(read(text)).toMatchObject({trigger:{type:"schedule"},partly:true});
+});
+it.each(["매일 9시에 저녁 메뉴를 추천해 줘","평일 9시에 주말 계획을 세워 줘","30분마다 로그를 한 시스템에 모아 줘","매주 월요일 9시에 지난 2주 변경을 요약해 줘"])("has read all of it: %s",text => {
+    expect(read(text)).toMatchObject({trigger:{type:"schedule"}});
+    expect(read(text)).not.toHaveProperty("partly");
 });
 it("takes an ordinary word for no project and no tool",() => {
     const of = (text: string) => readWish(text,[{id:"a",name:"api"},{id:"t",name:"테스트"}],zone);

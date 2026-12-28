@@ -371,8 +371,6 @@ class GitPanel implements Panel, Git {
         await Promise.all([
             this.compare.follow(before,next,own),
             this.look(before?.refs !== next.refs),
-            // Whether it exists is asked again after the next change.
-            this.commit.recall().catch(() => undefined),
         ]);
     }
     /** Reads what belongs to the state. `moved`: branches, tags or stashes are different. Otherwise only what is still missing. */
@@ -381,6 +379,8 @@ class GitPanel implements Panel, Git {
         // First, because it may be more than the plain reading: finding a commit in the history also shows it.
         const resumed = this.resume();
         return Promise.all([
+            // As long as nobody could say whether a commit exists whose answer was lost, every look asks again.
+            this.commit.recall().catch(() => undefined),
             !resumed.has("branches") && (moved || folder.missed) && folder.loadReferences(!moved),
             history.look(moved,resumed),
         ]);

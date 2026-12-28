@@ -166,7 +166,7 @@ sandbox(async t => {
     await main.getByText("도중에 그 세션을 열어 보고 직접 이어서 지시할 수 있습니다",{exact:false}).waitFor();
     await pickFrom(page.getByLabel("도구 *",{exact:true}),"codex");
     await pickFrom(page.getByLabel("실행 환경 *",{exact:true}),"local");
-    await page.getByLabel("맡길 작업 *",{exact:true}).fill("정리해 주세요 <img src=x onerror=alert(1)>");
+    await page.getByLabel("맡길 작업",{exact:true}).fill("정리해 주세요 <img src=x onerror=alert(1)>");
     await page.getByLabel("최대 시간(분)",{exact:true}).fill("20");
     assert.deepEqual(await offeredBy(page.getByLabel("계정",{exact:true})),["기본값","회사 · Codex · work"]);
     await pickFrom(page.getByLabel("단계 추가"),"transform");
