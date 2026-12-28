@@ -116,6 +116,8 @@ export function createThreads(ports: Ports) {
             const isEmpty = !runs(best) && nameOf(best) === mainTitle && !talks.has(best.id);
             return best.completed || isEmpty || best.closed !== undefined && !runs(best) ? [] : [{key,best,session:best.id,keys:[...new Set([key,...all.flatMap(s => [s.id,s.restored ?? s.id])])]}];
         });
+        // First, because a session that was opened again takes over only what still counts.
+        if (state.notes.some(n => n.work?.old)) state = store(project).update(s => { dropGone(s,new Set(chosen.flatMap(c => c.keys))); return structuredClone(s); });
         const listedNow = new Set(all.map(s => s.id)), behind = chosen.filter(c => isBehind(state,c,listedNow));
         if (behind.length) state = store(project).update(s => { for (const place of behind) catchUp(s,place,listedNow,now()); return structuredClone(s); });
         const seen = await ports.work(project,chosen.map(c => c.best));
@@ -200,7 +202,6 @@ export function createThreads(ports: Ports) {
         const {main,threads,sessions,incomplete} = await look(project), registry = ports.registry(project);
         if (!main?.session || !main.runs || !registry) return;
         const to = main.session, notes = () => store(project).read().notes;
-        if (notes().some(n => n.work?.old)) store(project).update(s => { dropGone(s,new Set(threads.flatMap(t => t.session ?? []))); });
         if (notes().some(n => n.work?.news)) store(project).update(s => { settle(s,to.id,id => registry.reached(id)); });
         /** Counts as told once its CLI took the message, see `settle`. */
         async function tell(session: string, {id,title}: {id: string; title: string}, {meaning,what,text}: {meaning: string; what: string; text?: string}, evidence: readonly string[] = [], files: string[] = []) {
