@@ -85,13 +85,13 @@ export async function toolCommand({entry,container}: Pick<AgentStartPorts,"entry
 /** Agents in Docker join a container that already runs, like shells. Starting one may replace it and lose its files, so the user does that explicitly. */
 export const agentContainer = async (cwd: string, profile: string, find: FindContainer = preparedContainer) =>
     (await find(cwd,cwd,profile === "default" ? undefined : profile)).containerId;
-/** The first input as an argument that its CLI can only take for words. A list or a title may begin with a dash, which would name an option. */
+/** The first input as an argument that its CLI can only take for words. A list or a title may begin with a dash, which would name an option, and a single word can be the name of a command, like "doctor". */
 function firstInput(provider: Provider, {text,mode,reports}: Prompt): string {
     // Antigravity takes a first input only for work that ends with its answer.
     const refused = provider === "antigravity" && mode === "terminal";
     if (refused || text.includes("\0") || !text.trim() || text.length > maximumPrompt + (reports ? longestAssigned : 0))
         throw new ServerError("unsupported","This CLI cannot start with this input.");
-    return text.startsWith("-") ? "\n" + text : text;
+    return /^(-|\w+$)/.test(text.trimEnd()) ? "\n" + text : text;
 }
 /** Windows accepts so many characters for a program and all its arguments, with the end of the text. */
 const longestWindowsCommand = 32766;
