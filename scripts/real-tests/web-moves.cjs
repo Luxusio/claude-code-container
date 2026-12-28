@@ -2,6 +2,7 @@
 // A view of a plugin stays what it is and keeps what the user typed there, and follows new versions.
 // Someone who types in the editor meanwhile keeps the focus, the cursor and the place in the file.
 //   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/web-moves.cjs
+const { pickFrom } = require("./pick.cjs");
 const assert = require("node:assert/strict");
 const { readFileSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
@@ -229,8 +230,8 @@ sandbox(async t => {
     await server.api("dashboardSelect",{kind:"dashboard",id:"moves"});
     const item = (await server.api("dashboardList",{kind:"dashboard"})).items.find(i => i.doc.id === "moves");
     await page.evaluate(() => { location.hash = "#v/dashboard"; });
-    const choice = l('[data-page="dashboard"] select').first();
-    if (!await l('.dash-widget[data-id="kit"]').count()) await choice.selectOption("moves");
+    const choice = l('[data-page="dashboard"] .ui-select').first();
+    if (!await l('.dash-widget[data-id="kit"]').count()) await pickFrom(choice,"moves");
     const widgets = ["kit","list"].map(id => viewIn(page,`.dash-widget[data-id="${id}"]`));
     for (const widget of widgets) await widget.locator("#note").fill("typed");
     const marks = await Promise.all(widgets.map(w => w.locator("#name").textContent()));

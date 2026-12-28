@@ -600,8 +600,16 @@ describe("macOS VM backend with fake Tart provider", () => {
         const duplicate = await handleMacosTool("device_start", { deviceId: duplicateStartId });
         expect(duplicate?.isError).toBe(true);
         expect((duplicate?.content as Array<{ text?: string }>)[0].text).toContain("Refusing to start");
-        expect(readFileSync(logPath, "utf-8")).toBe(beforeDuplicate);
-        await handleMacosTool("device_stop", { deviceId: duplicateStartId });
+        expect(readFileSync(logPath, "utf-8").slice(beforeDuplicate.length)).toBe("tart list --source local --format json\n");
+        const instance = (persisted(duplicateStartId) as { providerInstance: string }).providerInstance;
+        process.env.FAKE_TART_FAIL_STOP = "1";
+        expect((await handleMacosTool("device_stop", { deviceId: duplicateStartId }))?.isError).toBe(true);
+        process.env.FAKE_TART_LIST = JSON.stringify([{ Name: instance, Running: true, State: "running" }]);
+        expect((await handleMacosTool("device_stop", { deviceId: duplicateStartId }))?.isError).toBe(true);
+        process.env.FAKE_TART_LIST = JSON.stringify([{ Name: instance, Running: false, State: "stopped" }]);
+        expect((await handleMacosTool("device_stop", { deviceId: duplicateStartId }))?.isError).not.toBe(true);
+        delete process.env.FAKE_TART_LIST;
+        delete process.env.FAKE_TART_FAIL_STOP;
         await handleMacosTool("device_delete", { deviceId: duplicateStartId });
 
         const forceDeleteId = await create("macos-fail-delete-force", true);

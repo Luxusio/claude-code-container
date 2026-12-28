@@ -301,7 +301,8 @@ describe("device-lab host broker Appium session authority", () => {
                 } });
                 if (mode === "late-identity") expect(body.execution).toMatchObject({ timedOut: true, processIdentity: saved });
                 else expect(body.execution.error).toContain("process identity");
-                expect(observed).toEqual(["cmdline", "stat"]);
+                // Without an identity it asks once more whether the child still lives.
+                expect(observed).toEqual(["cmdline", "stat", ...mode === "missing-identity" ? ["stat"] : []]);
                 expect(nativeCommand).not.toHaveBeenCalled();
                 expect(child.kill).not.toHaveBeenCalled();
                 expect(signal.mock.calls.every(([, delivered]) => delivered === 0)).toBe(true);

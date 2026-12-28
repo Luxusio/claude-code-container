@@ -12,8 +12,7 @@
 .home-job:hover{background:var(--hover)}.home-job:is([data-tone=wait],[data-tone=bad]){background:var(--yellow-soft)}.home-job[data-tone=bad]{background:var(--alert)}
 .home-job:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
 .home-job strong{font-weight:600}.home-state{display:flex;align-items:center;gap:7px;min-width:0}
-.home-job meter{appearance:none;width:100%;height:4px;border-radius:2px;background:var(--meter)}
-.home-job meter::-webkit-meter-bar{height:4px;border:0;border-radius:2px;background:var(--meter)}.home-job meter::-webkit-meter-optimum-value{border-radius:2px;background:var(--meter-fill)}
+.home-job .ui-meter{height:4px}
 .home footer{display:flex;justify-content:flex-end}.home footer>.ui-button:last-child{margin-right:-12px}
 /* What the user added is as high as what it shows, and looks like the parts that were there before. */
 .home:not(.home-editing) .dash-widget{align-self:start;max-height:100%;border:0;border-radius:0;background:none;overflow:visible}

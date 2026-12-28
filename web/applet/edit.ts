@@ -1,4 +1,4 @@
-import "../app/work-tokens.css";
+import "../ui/tokens/work-tokens.css";
 import "./applet.css";
 import { problemOf, maximumInputs } from "../../src/applet/domain/index.js";
 import { RequestError, type App, type Send } from "../app/contract";

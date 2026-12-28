@@ -50,7 +50,7 @@ beforeEach(() => {
     const plugins = localRegistry(), object = {type:"object"};
     plugins.registerBuiltin("fake","1",{
         steps:[{id:"fake/write",title:"",effect:"write",input:object,output:object,execute:(i,c) => execute(i,c),reconcile:(i,c) => lookup(i,c),cancel:(i,c) => cancel(i,c)}],
-        triggers:[{id:"fake/issues",title:"",settings:[],output:object,watch(_s,e) { emit = e; watched++; }}]});
+        triggers:[{id:"fake/issues",title:"",settings:[],output:object,watch(_s,e,_signal,told) { emit = e; watched++; told!(); }}]});
     context = {projects,server:untouchedServer(),owner:undefined as never,operations:undefined as never,events:createEvents(() => clock,report),origin:() => "",report,
         sessions:{list:async (p: string) => ({sessions:sessions.filter(s => s.project === p)}),start:async ({requestId,checkout:at}: {requestId: string; checkout?: string}) => open(requestId,undefined,at)} as never,
         services:{contributions:plugins as never,inbox:{raise(n) { notices.set(n.key,n); raised.push(n); return n.key; },close(key) { notices.delete(key); },

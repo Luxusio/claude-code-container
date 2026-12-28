@@ -7,7 +7,7 @@ const signs: Record<string,[sign: string, word: string]> = {A:["plus","추가"],
     C:["renamed","복사"],T:["edit","종류 변경"],M:["edit","수정"]};
 const known = (code: string) => signs[code] ?? ["warning","충돌"];
 export const codeWord = (code: string) => known(code)[1];
-export const codeSign = (code: string) => h("span",{class:"git-sign",data:{sign:known(code)[0]},title:codeWord(code)},icon(known(code)[0]));
+export const codeSign = (code: string) => h("span",{class:"git-sign",data:{sign:known(code)[0]},tip:codeWord(code)},icon(known(code)[0]));
 /** The folder gives way first, so the name of the file stays readable. */
 export function pathLine(path: string) {
     const {folder,name} = split(path);

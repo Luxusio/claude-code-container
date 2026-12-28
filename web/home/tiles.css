@@ -11,13 +11,13 @@ body>main:has([data-page=home]:not([hidden]) .tiles){background:var(--wall)}
 .tile-icon[data-tint=purple]{background:var(--tint-purple)}.tile-icon[data-tint=teal]{background:var(--tint-teal)}.tile-icon[data-tint=pink]{background:var(--tint-pink)}
 /* The name, beside the icon. What a list can do stands at its end. */
 .tile[data-part] header:has(>h2){display:flex;align-items:center;gap:4px;height:24px;min-height:0;margin:0 0 8px;padding-left:32px}
-.tile[data-part] header>h2{flex:1;min-width:0;overflow:hidden;color:var(--muted);font-size:13px;font-weight:600;text-overflow:ellipsis;white-space:nowrap}
+.tile[data-part] header>h2{flex:1;min-width:0;overflow:hidden;color:var(--muted);font-size:var(--size);font-weight:600;text-overflow:ellipsis;white-space:nowrap}
 .tile header>.home-count{display:none}
 .tile-body{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:none;margin:0 -8px;padding:0 8px}
 /* The heading of a list stays while the list moves. */
 .tile-body header:has(>h2){position:sticky;top:0;z-index:1;background:var(--tile)}
 .tile>header+.tile-body header:has(>h2){display:none}
-.tile .ui-button{min-height:30px;padding:0 14px;border:0;border-radius:99px;background:var(--tile-fill);font-size:13px;font-weight:600}.tile .ui-button.main{background:var(--main)}
+.tile .ui-button{min-height:30px;padding:0 14px;border:0;border-radius:99px;background:var(--tile-fill);font-size:var(--size);font-weight:600}.tile .ui-button.main{background:var(--main)}
 .tile .ui-button:not(.main,[aria-disabled=true]):hover{background:var(--active)}
 .tile .ui-button:focus-visible{outline-offset:2px}.tile .ui-button.icon{width:30px;padding:0}.tile header .ui-button{margin-block:-3px;background:none;color:var(--muted)}.tile header .ui-button:hover{background:var(--tile-fill)}.tile header .ui-button:last-of-type{margin-right:-8px}
 .tile .ui-quiet{color:var(--muted);font-size:12.5px}.tile p.ui-quiet{margin:4px 0;font-size:13.5px}
@@ -38,9 +38,9 @@ body>main:has([data-page=home]:not([hidden]) .tiles){background:var(--wall)}
 .tile .inbox-list{display:grid;gap:12px;padding:0;overflow:visible}.tile .inbox-card{gap:8px;padding:0;border:0;border-radius:0;background:none}.tile .inbox-card+.inbox-card{padding-top:12px;border-top:1px solid var(--tile-line)}
 .tile .board .inbox-list:not(:empty){padding-bottom:12px}
 .tile .inbox-card>header h3{font-size:14.5px;font-weight:550}.tile .notice-head{min-height:0}.tile .notice-head h3{flex:none}
-.tile :is(textarea,input:not([type=checkbox])).ui-input{padding:10px 14px;border:0;border-radius:14px;background:var(--tile-fill)}
-.tile .dash-content>.ui-empty{padding:0}.tile .dash-usage{padding:4px 0 8px}.tile .dash-meter meter::-webkit-meter-optimum-value{background:var(--ring)}
-.tile .dash-meter meter,.tile .dash-meter meter::-webkit-meter-bar{background:var(--tile-fill)}.tile .dash-further{position:static;margin:6px 0 0;padding:0;background:none}.tile .dash-foot{padding:4px 0}.tile .dash-action{padding:0}
+.tile :is(textarea,input:not([type=checkbox])).ui-input{padding:10px 14px;border:0;border-radius:var(--radius-dialog);background:var(--tile-fill)}
+.tile .dash-content>.ui-empty{padding:0}.tile .dash-usage{padding:4px 0 8px}.tile .dash-meter .ui-meter:not(.low)>i{background:var(--ring)}
+.tile .dash-meter .ui-meter{background:var(--tile-fill)}.tile .dash-further{position:static;margin:6px 0 0;padding:0;background:none}.tile .dash-foot{padding:4px 0}.tile .dash-action{padding:0}
 .tile-invite{display:flex;flex-direction:column;justify-content:space-between;align-items:flex-start;min-height:128px}.tile-invite p{line-height:1.5}
 /* How much is done. */
 .home-ring{position:relative;display:grid;place-items:center;flex:none;width:26px;height:26px;border-radius:50%}
@@ -66,12 +66,12 @@ body>main:has([data-page=home]:not([hidden]) .tiles){background:var(--wall)}
 .tiles .assistant>header{display:flex;align-items:center;gap:8px}
 /* While it is arranged. */
 .tiles-bar{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:12px;margin-bottom:14px;padding:8px 8px 8px 20px;border-radius:24px;background:var(--bg-raised);box-shadow:var(--shadow-small)}
-.tiles-bar .ui-actions{margin:0 0 0 auto;flex-wrap:nowrap}.tiles-bar .ui-button{border-radius:99px}.tiles-said{overflow:hidden;color:var(--muted);font-size:13px;text-overflow:ellipsis;white-space:nowrap}
+.tiles-bar .ui-actions{margin:0 0 0 auto;flex-wrap:nowrap}.tiles-bar .ui-button{border-radius:99px}.tiles-said{overflow:hidden;color:var(--muted);font-size:var(--size);text-overflow:ellipsis;white-space:nowrap}
 .tiles-talk[inert]{opacity:.5}
 .tile-cover{position:absolute;inset:0;z-index:3;border-radius:inherit;cursor:grab;touch-action:none;user-select:none}.tile-cover:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 .tile-cover>.ui-button.icon{position:absolute;top:-9px;left:-9px;width:28px;height:28px;min-height:0;background:var(--main);color:var(--on-main)}
 .tile-cover>.ui-button.icon:not(:first-child){left:auto;right:12px;top:14px;background:var(--bg-raised);color:var(--text);box-shadow:var(--shadow-thumb)}
-.tile-sizes{position:absolute;right:12px;bottom:12px;display:flex;gap:2px;padding:3px;border-radius:12px;background:var(--bg-raised);box-shadow:var(--shadow-small)}.tile-sizes:empty{display:none}
+.tile-sizes{position:absolute;right:12px;bottom:12px;display:flex;gap:2px;padding:3px;border-radius:var(--radius-group);background:var(--bg-raised);box-shadow:var(--shadow-small)}.tile-sizes:empty{display:none}
 .tile-sizes>button{display:grid;place-items:center;width:34px;height:28px;padding:0;border-radius:9px}.tile-sizes>button[aria-pressed=true]{background:var(--active)}
 .tile-sizes i{width:8px;height:8px;border-radius:2.5px;background:var(--text-soft)}.tile-sizes [data-resize=medium] i{width:17px}.tile-sizes [data-resize=large] i{width:17px;height:17px;border-radius:4px}
 .tile-moving{z-index:6;box-shadow:var(--shadow-small)}.tile-moving .tile-cover{cursor:grabbing}

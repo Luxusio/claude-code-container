@@ -1,3 +1,4 @@
+import { simulatorMachineState } from "../../../providers/domain/lifecycle/machine-state.mjs";
 export type OwnerInventoryEntry<Device> =
     | { stateKey: string; devices: Device[]; exists: false }
     | { stateKey: string; devices: Device[]; exists: true; truncated: true; error: string; maxBytes: number; bytes: number }
@@ -152,6 +153,7 @@ export interface DeviceStatusRequest {
 export type DeviceStatusExecution<Receipt> = {
     mode: string; provider: string; ok: boolean; receipt: Receipt;
     adbState: string | null;
+    simulatorState?: string | null;
     vm: DeviceStatusVmObservation | null;
 };
 export interface DeviceStatusPlan<Connection> {
@@ -203,6 +205,10 @@ export function projectDeviceStatus(ownerId: string, request: DeviceStatusReques
             ...(typeof observation.uptimeMs === "number" ? { uptimeMs: observation.uptimeMs } : {}),
             ...(observation.diskPath ? { diskPath: observation.diskPath } : {}), updatedAt: timestamp(),
         };
+    }
+    if (request.backend === "ios-simulator" && nativeSucceeded) {
+        const state = simulatorMachineState(execution.simulatorState);
+        return state === "running" || state === "stopped" ? { ...device, status: state } : device;
     }
     if (request.backend !== "android-emulator" && request.backend !== "android-device") return device;
     if (!nativeSucceeded && request.backend === "android-emulator" && device.status === "stopped") {

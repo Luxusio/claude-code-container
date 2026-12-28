@@ -3,6 +3,7 @@ import { createDirectRecording } from "../adapters/direct-recording.mjs";
 import { createDeviceObservation } from "../application/device-observation.mjs";
 import { readPhysicalLeases as observationPhysicalLeases } from "../state/physical-lease-store.mjs";
 import { createWindowsSandboxCreate } from "../application/lifecycle/windows-sandbox-create.mjs";
+import { reached, sandboxMachineState } from "../domain/lifecycle/machine-state.mjs";
 import { createWindowsSandboxStop, createWindowsSandboxLifecycle } from "../application/lifecycle/windows-sandbox-stop.mjs";
 import { createDesktopControlTransfer } from "../application/desktop-control-transfer.mjs";
 import { renderDesktopTransferCleanup } from "../adapters/desktop-transfer-result.mjs";
@@ -1145,6 +1146,15 @@ function windowsSandboxLifecycleResult(deviceId, outcome) {
     }
 }
 
+function listWindowsSandboxes(discovery, timeoutMs) {
+    const result = runWithTimeout(discovery.wsb, ["list", "--raw"], timeoutMs);
+    return { ids: result.status === 0 ? windowsSandboxSessionIdsFromListOutput(result.stdout || "") : null, result };
+}
+
+function sandboxStopped(discovery, sandboxId, result) {
+    return reached("stop", result.status === 0, () => sandboxMachineState(listWindowsSandboxes(discovery, 10000).ids, sandboxId));
+}
+
 function windowsSandboxStopPorts(cancelWatchdog = cancelWindowsMinimizeWatchdog) {
     return {
         readSingleton: () => readWindowsSingletonLock(),
@@ -1168,7 +1178,7 @@ function windowsSandboxStopPorts(cancelWatchdog = cancelWindowsMinimizeWatchdog)
         },
         stopOwnedRuntime: (discovery, device, timeoutMs) => {
             const result = runWithTimeout(discovery.wsb, ["stop", "--id", device.sandboxId], timeoutMs);
-            return { get ok() { return result.status === 0; }, evidence: result };
+            return { ok: sandboxStopped(discovery, device.sandboxId, result), evidence: result };
         },
     };
 }
@@ -1182,13 +1192,12 @@ function windowsSandboxLifecyclePorts() {
         readConfig: path => readWsbConfig(path),
         resetHelperMarkers: helper => {resetWindowsHelperSessionMarkers(helper); return undefined;},
         listRuntime: (discovery, timeoutMs) => {
-            const result = runWithTimeout(discovery.wsb, ["list", "--raw"], timeoutMs);
-            const ok = result.status === 0;
-            return { ok, ids: ok ? windowsSandboxSessionIdsFromListOutput(result.stdout || "") : [], result };
+            const listed = listWindowsSandboxes(discovery, timeoutMs);
+            return { ok: listed.ids !== null, ids: listed.ids ?? [], result: listed.result };
         },
         stopRuntime: (discovery, id, timeoutMs) => {
             const result = runWithTimeout(discovery.wsb, ["stop", "--id", id], timeoutMs);
-            return { ok: result.status === 0, result };
+            return { ok: sandboxStopped(discovery, id, result), result };
         },
         timestampBefore: milliseconds => new Date(Date.now() - milliseconds).toISOString(),
         windowHandles: () => windowsSandboxWindowHandles(),

@@ -102,10 +102,15 @@ describe("Darwin broker listener process verification", () => {
         expect(discoverBrokerPortProcessForTest(17373, "darwin")).toBeNull();
         expect(spawn).toHaveBeenCalledTimes(1);
     });
-    it("does not relax the exact CLI path fence for whitespace-ambiguous ps output", () => {
+    it("knows its own program below a folder with spaces, and only that one", () => {
         const processIdentity = { pid: 12345, startToken: "darwin:started", commandHash: "a".repeat(64) };
         const commandLine = "/usr/local/bin/node /project/path with spaces/dist/index.js devices broker serve --port 17373";
-        const actual = hostBrokerRuntimeFromPortProcessForTest("owner", 17373, {}, "darwin", () => ({ pid: 12345, commandLine, processIdentity }), null, null, "/project/path with spaces/dist/index.js");
-        expect(actual).toBeNull();
+        const seen = (line: string, cli = "/project/path with spaces/dist/index.js") =>
+            hostBrokerRuntimeFromPortProcessForTest("owner", 17373, {}, "darwin", () => ({ pid: 12345, commandLine: line, processIdentity }), null, null, cli)?.pid;
+        expect(seen(commandLine)).toBe(12345);
+        expect(seen(commandLine.replace("/usr/local/bin/node", "/opt/my tools/node-24"))).toBe(12345);
+        for (const other of [commandLine.replace("17373", "17374"), commandLine.replace("/bin/node", "/bin/evil"), commandLine.replace("/project/path", "/other/path")])
+            expect(seen(other)).toBeUndefined();
+        expect(seen(commandLine, "/spaces/dist/index.js")).toBeUndefined();
     });
 });
