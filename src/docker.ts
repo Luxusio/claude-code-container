@@ -1459,6 +1459,7 @@ function containerRunContract(
         identity,
         labRunner,
         brokerAuthContainerPath: DEVICE_BROKER_AUTH_CONTAINER_FILE,
+        needsHostNetwork: process.platform === "linux" && !isContainerHostRemote(),
     }, createNativeContainerRunContractPorts({
         containerId,
         projectPath,

@@ -17,7 +17,7 @@ function fixture(overrides: Partial<ContainerRunContractOptions> = {}) {
             status: "ready", stateVolumeName: "lab-state", stateContainerDir: "/lab-state",
             networkMode: "user", kvmDevicePath: "/dev/kvm", kvmGroupId: 107,
         },
-        brokerAuthContainerPath: authPath,
+        brokerAuthContainerPath: authPath, needsHostNetwork: true,
         ...overrides,
     };
     const environment: ContractEnvironment = {
@@ -25,7 +25,7 @@ function fixture(overrides: Partial<ContainerRunContractOptions> = {}) {
     };
     const labels = { version: "1", uid: "1000", gid: "1001", mapping: "host" };
     const host: HostConfigurationFacts = {
-        privileged: false,
+        privileged: false, ownNetwork: false,
         initEnabled: vi.fn(() => true), deviceRequestsPresent: vi.fn(() => false),
         kvmReferencePresent: vi.fn(() => true),
         devices: vi.fn(() => [{ hostPath: "/dev/kvm", containerPath: "/dev/kvm" }]),
@@ -52,7 +52,7 @@ function fixture(overrides: Partial<ContainerRunContractOptions> = {}) {
         app: createContainerRunContract(options, ports) };
 }
 type Fixture = ReturnType<typeof fixture>;
-const unsupportedLab = (unsupportedReason?: string): ContainerRunContractOptions["labRunner"] => ({
+const unsupportedLab = (unsupportedReason = "no kvm"): ContainerRunContractOptions["labRunner"] => ({
     status: "unsupported", stateVolumeName: "lab-state", stateContainerDir: "/lab-state",
     networkMode: "user", unsupportedReason,
 });
@@ -185,17 +185,25 @@ describe("strict run contract decisions", () => {
         ["labStatus", "old", "CCC_LAB_RUNNER_STATUS is old, expected ready"],
         ["labStateDirectory", "", "CCC_LAB_STATE_DIR is unset, expected /lab-state"],
         ["labNetworkMode", "old", "CCC_LAB_NET_MODE is old, expected user"],
-        ["unsupportedReason", "", "stale unsupported reason env"],
     ] as const)("refuses stale %s environment", (key, value, reason) => {
         const f = fixture(); f.environment[key] = value; strictFailure(f, reason);
     });
 
-    it("requires a configured unsupported reason and no VM resources", () => {
-        const f = fixture({ labRunner: unsupportedLab("no kvm") }); f.environment.labStatus = "unsupported";
-        f.environment.unsupportedReason = "no kvm";
+    it("takes a container without a lab, whatever kept the lab from it", () => {
+        const f = fixture({ labRunner: unsupportedLab() }); f.environment.labStatus = "unsupported";
         f.host.devices = () => []; f.host.groups = () => []; f.host.groupCount = () => 0;
         expect(f.app.matches(image, "live")).toBe(true);
-        f.environment.unsupportedReason = "changed"; strictFailure(f, "unsupported reason changed");
+    });
+
+    it("names a network from which sessions cannot reach this computer, and lets a running container go on", () => {
+        const f = fixture({ labRunner: unsupportedLab() }); f.environment.labStatus = "unsupported";
+        f.host.devices = () => []; f.host.groups = () => []; f.host.groupCount = () => 0;
+        f.host.ownNetwork = true;
+        strictFailure(f, "it was made with a network of its own, from which sessions cannot reach CCC on this computer");
+        expect(f.app.safeToDefer()).toBe(true);
+        // In a virtual machine this is the network that the containers are meant to have.
+        const behind = fixture({ needsHostNetwork: false }); behind.host.ownNetwork = true;
+        expect(behind.app.matches(image, "live")).toBe(true);
     });
 });
 

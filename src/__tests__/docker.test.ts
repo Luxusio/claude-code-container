@@ -91,7 +91,7 @@ vi.mock("../container-identity.js", async (importOriginal) => ({
     resolveContainerIdentity: () => mockIdentity,
     ensureIdentityImage: (...args: unknown[]) => mockEnsureIdentityImage(...args),
 }));
-vi.mock("../container/adapters/isolated-network.js", () => ({ ensureIsolatedNetwork: () => "ccc-isolated", restoreIsolatedNetwork: () => false }));
+vi.mock("../container/adapters/isolated-network.js", () => ({ ISOLATED_NETWORK: "ccc-isolated", ensureIsolatedNetwork: () => "ccc-isolated", restoreIsolatedNetwork: () => false }));
 // The files of these tests are stand-ins. ssh-agent-link.test.ts makes the link for real.
 vi.mock("../container/adapters/ssh-agent-link.js", () => ({
     sshAgentLink: (name: string) => `/fixture/ssh-agent/${name}`, pointSshAgentLink: () => { agentSteps.push("point"); },
@@ -4226,6 +4226,16 @@ describe("docker.ts module exports", () => {
             expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("Container update deferred"));
             expect(spawnSyncMock.mock.calls.some((call: unknown[]) =>
                 (call[1] as string[]).includes("ccc-ssh-copy"))).toBe(true);
+            expectNoContainerReplacement();
+        });
+
+        it("joins a running container with a network of its own on an engine without a virtual machine, and says what is wrong with it", () => {
+            vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+            _setRuntimeInfoForTest({ runtime: "docker", flavor: "docker-native", remote: false, dockerDesktop: false, rootless: false });
+            mockReplacementRuntime(makeDriftedRunningContract(contract => { contract.HostConfig.NetworkMode = "ccc-isolated"; }));
+            const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+            expect(startProjectContainer(projectPath, ensureDirs, { replacementGuard: () => false })).toBe(getContainerName(projectPath));
+            expect(warnSpy).toHaveBeenCalledWith(expect.stringMatching(/deferred \(it was made with a network of its own.*after the container stops/));
             expectNoContainerReplacement();
         });
 

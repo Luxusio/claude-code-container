@@ -215,7 +215,7 @@ describe("existing container application through native composition", () => {
             runningState: () => "running", imageId: () => image, containerId: () => id,
             identityLabels: () => ({ version: "1", uid: "1000", gid: "1000", mapping: "host" }),
             environment: () => ({ labRunner: "1", labStatus: "unsupported", labStateDirectory: "/lab", labNetworkMode: "user" }),
-            hostConfiguration: () => ({ privileged: false, initEnabled: () => true, deviceRequestsPresent: () => false,
+            hostConfiguration: () => ({ privileged: false, ownNetwork: false, initEnabled: () => true, deviceRequestsPresent: () => false,
                 kvmReferencePresent: () => false, devices: () => [], groups: () => [], groupCount: () => 0 }),
             managedLabel: () => "true", projectPathIdentity: () => "matching",
             projectMountIdentity: () => ({ kind: "missing" }), deviceLabMountIdentity: () => ({ kind: "missing" }),
@@ -229,7 +229,7 @@ describe("existing container application through native composition", () => {
         const contract = createContainerRunContract({ containerId: id,
             identity: { uid: 1000, gid: 1000, mapping: "host", contractVersion: "1" },
             labRunner: { status: "unsupported", stateVolumeName: "lab", stateContainerDir: "/lab", networkMode: "user" },
-            brokerAuthContainerPath: "/run/broker-auth",
+            brokerAuthContainerPath: "/run/broker-auth", needsHostNetwork: true,
         }, {
             inspect: () => observation, effectiveUserMatches: () => true, brokerAuthMountRequired: () => false,
             report: reason => report(reason), debugStrictFailure: () => {}, isRuntimeUnavailable: () => false,
