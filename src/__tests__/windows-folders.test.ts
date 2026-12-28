@@ -2,7 +2,7 @@
 import { spawnSync } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, parse, relative, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readLink, slashes } from "../git/adapters/files.js";
 import { hostGit } from "../git/adapters/host-git.js";
@@ -191,7 +191,7 @@ describe("a start of Git",() => {
         await nativeGit.removeWorktree(common,more,false);
         expect([existsSync(more),existsSync(far)]).toEqual([false,true]);
         // Two paths with the same end: Git would have to look.
-        writeFileSync(join(common,"worktrees/far/gitdir"),join(home,"nas") + tree + "/.git");
+        writeFileSync(join(common,"worktrees/far/gitdir"),join(home,"nas",relative(parse(tree).root,tree),".git"));
         expect(await refused("worktree","unlock",tree)).toContain("another computer");
     });
 });
