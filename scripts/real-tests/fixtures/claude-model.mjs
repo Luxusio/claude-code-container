@@ -3,10 +3,15 @@ import { createServer } from "node:http";
 
 /** What the CLI sent. Of files that it read only the kinds of their parts are kept. */
 export const seen = [];
+/** Every picture that reached the model, in order: its kind and its bytes. */
+export const pictures = [];
 export const key = "sk-ant-api03-" + "stand-in-".repeat(9) + "AA";
+/** Answers of one test, asked before the usual ones: `({text, results, tools, use})` gives the parts of an answer, `{status, message}` for a failure, or nothing. */
+export const replies = [];
 /** A new home in which the CLI asks nothing before its first turn. */
 export const settled = folder => ({hasCompletedOnboarding:true,lastOnboardingVersion:"9.9.9",theme:"light",customApiKeyResponses:{approved:[key.slice(-20)],rejected:[]},
-    projects:{[folder]:{hasTrustDialogAccepted:true,hasCompletedProjectOnboarding:true}}});
+    // On Windows the CLI writes folders with "/".
+    projects:{[folder.replaceAll("\\","/")]:{hasTrustDialogAccepted:true,hasCompletedProjectOnboarding:true}}});
 export const environment = port => ({ANTHROPIC_BASE_URL:"http://127.0.0.1:" + port,ANTHROPIC_API_KEY:key,DISABLE_AUTOUPDATER:"1",CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:"1"});
 
 const question = {question:"어디에 배포할까요?",header:"배포",multiSelect:false,options:[{label:"시험 서버",description:"안전합니다"},{label:"운영 서버",description:"바로 보입니다"}]};
@@ -28,9 +33,11 @@ function answerTo(request) {
     const blocks = request.messages.slice(from).filter(m => m.role === "user").flatMap(m => typeof m.content === "string" ? [{type:"text",text:m.content}] : m.content);
     const text = blocks.filter(b => b.type === "text").map(b => b.text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g,"")).filter(t => t.trim()).join("\n").trim();
     const results = blocks.filter(b => b.type === "tool_result").map(r => Array.isArray(r.content) ? r.content.map(c => c.type).join("+") : String(r.content).slice(0,300));
-    const files = [...text.matchAll(/^- (\/.*)$/gm)].map(m => m[1]), use = (name,input,i = 0) => ({type:"tool_use",id:"toolu_" + Date.now() + i,name,input});
-    if (request.tools?.length) seen.push({text,results});
+    const files = [...text.matchAll(/^- ((?:\/|[A-Za-z]:[\\/]).*)$/gm)].map(m => m[1]), use = (name,input,i = 0) => ({type:"tool_use",id:"toolu_" + Date.now() + i,name,input});
+    const shown = blocks.flatMap(b => b.type === "tool_result" && Array.isArray(b.content) ? b.content : [b]).filter(b => b.type === "image");
+    if (request.tools?.length) { seen.push({text,results}); pictures.push(...shown.map(({source}) => ({type:source.media_type,data:Buffer.from(source.data ?? "","base64")}))); }
     if (!request.tools?.length) return {text,out:[{type:"text",text:"제목"}]};
+    for (const reply of replies) { const out = reply({text,results,tools:request.tools.map(t => t.name),use}); if (out) return {text,out}; }
     const report = () => tool(request,"finish_task",{result:"맡은 일을 마쳤습니다."},use);
     const made = settingUp(request,use);
     if (made) return {text,out:[made]};
@@ -54,7 +61,9 @@ export async function model() {
             const json = (status,value) => res.writeHead(status,{"content-type":"application/json"}).end(JSON.stringify(value));
             if (req.url.includes("count_tokens")) return json(200,{input_tokens:10});
             if (!req.url.startsWith("/v1/messages")) return json(404,{});
-            const request = JSON.parse(body), {text,out} = answerTo(request), stop_reason = out.some(c => c.type === "tool_use") ? "tool_use" : "end_turn";
+            const request = JSON.parse(body), {text,out} = answerTo(request);
+            if (out.status) return json(out.status,{type:"error",error:{type:"api_error",message:out.message}});
+            const stop_reason = out.some(c => c.type === "tool_use") ? "tool_use" : "end_turn";
             const message = {id:"msg_" + Date.now(),type:"message",role:"assistant",model:request.model,content:[],stop_reason:null,stop_sequence:null,usage:{input_tokens:10,output_tokens:1}};
             const events = [["message_start",{message}],...out.flatMap((c,index) => [["content_block_start",{index,content_block:c.type === "text" ? {type:"text",text:""} : {...c,input:{}}}],
                 ["content_block_delta",{index,delta:c.type === "text" ? {type:"text_delta",text:c.text} : {type:"input_json_delta",partial_json:JSON.stringify(c.input)}}],["content_block_stop",{index}]]),

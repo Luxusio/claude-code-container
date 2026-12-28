@@ -147,7 +147,7 @@ it("delivers an answer of the next day once, also after a restart", async () => 
     const run = await send(s);
     expect(state(s,run)).toBe("answer");
     const [question] = notices.values();
-    expect(question).toMatchObject({kind:"question",choices:[{id:"main"}],project,source:{feature:"automation"}});
+    expect(question).toMatchObject({kind:"question",choices:[{id:"main"}],project,source:{feature:"automation"},about:{run}});
     s.stop();
     clock += day;
     const later = await serve();
