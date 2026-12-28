@@ -13,14 +13,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: [windows-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults:
       run:
         shell: bash
     env:
-      IDS: F5 A3 A4
+      IDS: A3 A4 F5
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -42,6 +42,17 @@ jobs:
         run: node desktop/test/installer.mjs
       - if: runner.os == 'Windows' && !cancelled()
         run: node desktop/test/windows.mjs results/daily/pictures
+      - name: Pictures
+        if: always()
+        run: |
+          node -e '
+          const fs = require("fs"), dir = "results/daily/pictures";
+          for (const f of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
+            const text = fs.readFileSync(dir + "/" + f).toString("base64");
+            console.log("@@PIC " + f);
+            for (let i = 0; i < text.length; i += 8000) console.log("@@" + text.slice(i,i + 8000));
+            console.log("@@END");
+          }'
       - if: always()
         uses: actions/upload-artifact@v5
         with:
