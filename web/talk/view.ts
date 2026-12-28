@@ -38,7 +38,7 @@ interface Given { id: string; name: string; /** Until it is there, so that it ca
 /** Something waits in the message box. */
 const isWritten = ({draft,files}: Room) => !!draft.trim() || files.length > 0;
 /** What one session has here. It stays while the user looks at another one. */
-interface Room { answer?: Answer; listened?: boolean; draft: string; files: Given[]; own: Map<string,Own>; /** Where the user was reading. Missing: at the end. */ at?: number; /** Of its session. */ project?: string;
+interface Room { answer?: Answer; listened?: boolean; draft: string; files: Given[]; own: Map<string,Own>; /** Where the user was reading: the entry at the upper edge, and how far below that edge it began. In pixels alone it would move with every picture that comes later. Missing: at the end. */ at?: {entry: string; below: number}; /** Of its session. */ project?: string;
     /** When its present session began to show this conversation, if the page has another key for it. What an earlier session knew of it is older. */ since?: number }
 export interface Source { title: string; say(id: string, text: string): Promise<unknown> }
 /** Where something goes that the user says: the conversation in which they said it, whatever they look at when it is sent. */
@@ -242,7 +242,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         // Nothing of it reached a session.
         if (of.session === undefined) return true;
         try { await app.change({about,of,done:() => undefined,run:send => action === "talkAnswer" ? answerAsk(app,send,{...of,...params}) : send(action,{...of,...params})}); return true; }
-        catch (error) { app.failed(error); return false; }
+        catch (error) { app.failed(error,{about:"‘" + about + "’:"}); return false; }
     }
     /** Whether nothing can be said now. Not while the conversation is still being read. */
     function shutTo(is: boolean) { if (is !== shut) { shut = is; ready(); } }
@@ -371,7 +371,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                 const {entries = [],...now} = await app.request<Answer>("talkRead",{project:of.project,session:of.session,wait:0});
                 if (!pending([own],{...now,entries}).some(o => o.id === own.id)) { app.say("이미 전달된 말입니다."); return false; }
             }
-        } catch (error) { app.failed(error); return false; }
+        } catch (error) { app.failed(error,{about:"‘보낸 말 지우기’:"}); return false; }
         mine().own.delete(own.id);
         rooms.save();
         return true;
@@ -469,7 +469,12 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     sizes?.observe(log);
     const isAtEnd = () => log.scrollHeight - log.scrollTop - log.clientHeight < 60;
     /** The place where the user was reading, until the conversation is drawn that they came back to. */
-    let back: number | undefined;
+    let back: Room["at"];
+    const belowEdge = (e: Element) => e.getBoundingClientRect().top - log.getBoundingClientRect().top;
+    function reading(): Room["at"] {
+        const edge = log.getBoundingClientRect().top, first = [...log.children].find(e => e.getBoundingClientRect().bottom > edge) as HTMLElement | undefined;
+        return stuck || !first?.dataset.entry ? undefined : {entry:first.dataset.entry,below:belowEdge(first)};
+    }
     /** What did not change stays in place, with the focus and with what is folded out. */
     function draw(toEnd = false) {
         if (!session && !opening || root.hidden) return;
@@ -536,7 +541,9 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         for (const id of cards.keys()) if (!used.has(id)) cards.delete(id);
         for (const element of [...log.children]) if (!wanted.includes(element as HTMLElement)) element.remove();
         for (const [i,element] of wanted.entries()) if (log.children[i] !== element) keepPut(log,element,log.children[i] ?? null);
-        if (back !== undefined) { stuck = false; log.scrollTop = back; back = undefined; } else toLast();
+        const there = back && cards.get(back.entry)?.element;
+        if (back && there) { stuck = false; log.scrollTop += belowEdge(there) - back.below; top = log.scrollTop; } else toLast();
+        back = undefined;
         setText(status,!runs ? !session || opening ? "" : sessionState(session).label : waits ? now.entries?.length || now.asks?.length ? "승인이나 답변을 기다립니다" : "시작하기 전에 답할 것이 있습니다. 로그인, 폴더 확인, 도구 설정일 수 있습니다" : (now.listens ? now.busy : session!.activity?.state === "working")
             ? doingNow(now.entries?.at(-1)) : "");
         look.hidden = !waits || !runs || !!now.asks?.length;
@@ -619,7 +626,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         show(next: Session | undefined, shown: boolean, focus = false, as?: Opening) {
             if (next && as) conversations.shows(next.id,as.key);
             const key = as?.key ?? (next ? keyOfSession(next.id) : ""), other = key !== here, appears = root.hidden && shown;
-            if (other && here && !root.hidden) rooms.of(here).at = stuck ? undefined : log.scrollTop;
+            if (other && here && !root.hidden) rooms.of(here).at = reading();
             session = next;
             opening = as;
             here = key;

@@ -343,4 +343,23 @@ export const parts = {
         assert.ok(await send.evaluate(e => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; }));
         assert.ok(await field.evaluate(e => e.getBoundingClientRect().bottom <= innerHeight));
     },
+    async "the place in the text is the same after going away and back, also below pictures that come later"(t) {
+        const {hear,other} = await begin(t), log = t.page.locator(".talk-log");
+        const data = await t.page.evaluate(() => { const c = Object.assign(document.createElement("canvas"),{width:320,height:220}); c.getContext("2d").fillRect(0,0,320,220); return c.toDataURL().split(",")[1]; });
+        await t.on("talkPicture",{answer:{data}});
+        const entries = [1,2,3].map(n => ({kind:"user",id:"p" + n,at:n,text:"보세요\n\nAttached files:\n- /files/" + n + "/a.png"})).concat(Array.from({length:60},(_,i) => ({kind:"answer",id:"e" + i,at:i + 9,text:"문단 " + i})));
+        await hear({entries});
+        await t.page.waitForFunction(() => document.querySelectorAll(".talk-log img").length === 3);
+        await log.evaluate(e => { const p = e.querySelector('[data-entry="e25"]'); e.scrollTop += p.getBoundingClientRect().top - e.getBoundingClientRect().top; });
+        await t.settle();
+        const first = () => log.evaluate(e => [...e.children].find(c => c.getBoundingClientRect().bottom > e.getBoundingClientRect().top + 1).dataset.entry), was = await first();
+        for (let i = 0; i < 2; i++) {
+            await other("b");
+            await hear();
+            await other("a");
+            await t.page.waitForFunction(() => document.querySelectorAll(".talk-log img").length === 3);
+            await t.settle();
+            assert.equal(await first(),was);
+        }
+    },
 };
