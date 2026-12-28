@@ -158,7 +158,7 @@ function queryValue(name, value, operation) {
     if (value.ok === false || value.error) return result;
     delete result.ok;
     if (name === "devices" && operation === "device_list" && Array.isArray(result.devices)) {
-        return result.devices.map((device) => {
+        const devices = result.devices.map((device) => {
             if (!object(device)) return device;
             const entry = {};
             for (const key of ["deviceId", "name", "backend", "provider", "platform", "state", "available", "capabilities", "supportedActions", "error", "warnings"]) {
@@ -178,6 +178,8 @@ function queryValue(name, value, operation) {
             if (device.scrubContainmentFailed === true) entry.scrubContainmentFailed = true;
             return entry;
         });
+        // A plain list would say that these are all devices there are.
+        return result.partial === true ? { devices, partial: true, errors: result.errors } : devices;
     }
     if (name === "cursor_position") {
         const cursor = object(result.cursor) ? result.cursor : result;

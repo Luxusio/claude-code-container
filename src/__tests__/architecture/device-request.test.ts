@@ -640,6 +640,16 @@ describe("one broken record or no broker", () => {
         expect(await listing({ backend: "android-emulator" }, inventory)).toMatchObject({ value: { ok: false, error: "broker-state-unreadable", stateKey: "android" } });
     });
 
+    it("lists what lives in the container while the broker is down, and says what is missing", async () => {
+        const down = { ok: false as const, receipt: { ok: false, error: "broker-rpc-unavailable", remedy: "Start it." }, devices: [], payloadReceipt: {}, backends: null };
+        expect(await listing({}, down)).toMatchObject({ value: {
+            devices: [{ id: "current-display" }, { id: "owned-vm" }], partial: true, errors: [{ error: "broker-rpc-unavailable", remedy: "Start it." }],
+        } });
+        expect(await listing({ backend: "linux-vm" }, down)).toMatchObject({ value: { devices: [{ id: "owned-vm" }], partial: true } });
+        const android = await listing({ backend: "android-emulator" }, down);
+        expect(android.value).not.toHaveProperty("devices");
+    });
+
     it.each([
         { state: "no broker", inventory: { ok: false as const, receipt: { ok: false, error: "broker-unavailable" }, devices: [], payloadReceipt: {}, backends: null } },
         { state: "a broken kind", inventory: { ok: true as const, receipt: {}, devices: [], payloadReceipt: {}, backends: [broken] } },
