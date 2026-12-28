@@ -172,7 +172,11 @@ export async function task(id, title, run, options = {}) {
         owner: () => json(join(home,".ccc/server/pty/owner.json")),
         /** A browser of the user, with a new profile. What goes wrong inside the page fails the task at its end. */
         async browser({width = 1360,height = 900,phone = false} = {}) {
-            if (process.env.DAILY_APP) return {context:t.app.context,open:async () => t.app.page};
+            if (process.env.DAILY_APP) return {context:t.app.context,open:async () => {
+                // The screen of a computer on GitHub is so small that the list of threads closes.
+                await t.app.page.setViewportSize({width:1360,height:900});
+                return t.app.page;
+            }};
             const browser = await chromium.launch({headless:true,...process.env.DAILY_BROWSER ? {executablePath:process.env.DAILY_BROWSER} : {}});
             browsers.add(browser);
             const context = await browser.newContext({viewport:{width,height},locale:"ko-KR",...phone ? {isMobile:true,hasTouch:true,deviceScaleFactor:2} : {},permissions:["clipboard-read","clipboard-write"]});
