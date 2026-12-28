@@ -3,7 +3,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, s
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { forgetToolFolders, toolBind } from "../credentials/adapters/tool-folders.js";
+import { areShared, copyToolSettings, earlierToolBind, forgetShared, forgetToolFolders, noteShared, toolBind } from "../credentials/adapters/tool-folders.js";
 import { ownToolFolder } from "../home-layout.js";
 import { getAllCredentialMounts } from "../tool-registry.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
@@ -13,7 +13,12 @@ beforeEach(() => { home = temporaryHome(); vi.stubEnv("HOME",home); vi.stubEnv("
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); });
 const at = (path: string) => join(home,path), text = (path: string) => readFileSync(path,"utf8");
 const put = (path: string, content: string) => { mkdirSync(dirname(at(path)),{recursive:true}); writeFileSync(at(path),content); };
-const start = (hostDir: string, profile?: string) => { mkdirSync(at(hostDir),{recursive:true}); return toolBind({hostDir,containerDir:"/home/ccc/" + hostDir},at(hostDir),profile); };
+const bindOf = (hostDir: string, profile?: string) => { mkdirSync(at(hostDir),{recursive:true}); return toolBind({hostDir,containerDir:"/home/ccc/" + hostDir},at(hostDir),profile); };
+const start = (hostDir: string, profile?: string, container = "ccc-one") => {
+    const {hostPath,containerPath,shared} = bindOf(hostDir,profile);
+    copyToolSettings([{hostPath,containerPath,shared}],container,profile);
+    return {hostPath,containerPath};
+};
 const own = (hostDir: string, ...rest: string[]) => join(ownToolFolder(hostDir),...rest);
 
 it("gives a container one folder per tool, whatever this computer has, and no login of it", () => {
@@ -113,6 +118,32 @@ it("copies the list of conversations once, whole, and leaves the one of the cont
     utimesSync(at(".gemini/antigravity-cli/conversation_summaries.db"),1,1);
     start(".gemini");
     expect(count()).toEqual({n:1});
+});
+
+it("lets a container of an earlier version go on with the folder of the computer, which a new one never gets", () => {
+    const bind = bindOf(".gemini"), shared = {hostPath:at(".gemini"),containerPath:"/home/ccc/.gemini"};
+    // Docker Desktop writes the same folder in ways of its own.
+    for (const source of [at(".gemini"),"C:\\Users\\one\\.gemini","/run/desktop/mnt/host/c/Users/one/.gemini","/elsewhere"]) expect(earlierToolBind(bind,source),source).toEqual(shared);
+    for (const source of [own(".gemini"),"C:\\Users\\one\\.ccc\\tools\\default\\home\\.gemini",undefined]) expect(earlierToolBind(bind,source),source).toBe(bind);
+    expect(earlierToolBind(bindOf(".gemini","work"),own(".gemini"),"work")).toEqual(shared);
+    const other = {hostPath:at(".claude"),containerPath:"/home/ccc/.claude"};
+    expect(earlierToolBind(other,"/elsewhere")).toBe(other);
+    expect(lstatSync(join(ownToolFolder(""),"../copied"),{throwIfNoEntry:false})).toBeUndefined();
+});
+
+it("brings the conversations that a container had in the shared folder along when that one is made anew", () => {
+    put(".gemini/tmp/one/chats/session-1.json","1");
+    start(".gemini");
+    expect([noteShared("ccc-two"),noteShared("ccc-two"),areShared(),areShared("work")]).toEqual([true,false,true,false]);
+    put(".gemini/tmp/two/chats/session-2.json","2"); put(".gemini/oauth_creds.json","login");
+    writeFileSync(own(".gemini","tmp/one/chats/session-1.json"),"went on");
+    start(".gemini");
+    expect(existsSync(own(".gemini","tmp/two"))).toBe(false);
+    // Making it can fail, and is tried again.
+    for (let attempt = 0; attempt < 2; attempt++) { rmSync(own(".gemini","tmp/two"),{recursive:true,force:true}); start(".gemini",undefined,"ccc-two"); }
+    expect([text(own(".gemini","tmp/two/chats/session-2.json")),text(own(".gemini","tmp/one/chats/session-1.json")),existsSync(own(".gemini","oauth_creds.json"))]).toEqual(["2","went on",false]);
+    forgetShared("ccc-two");
+    expect(areShared()).toBe(false);
 });
 
 it("leaves the folder of a profile with settings of its own as it is", () => {

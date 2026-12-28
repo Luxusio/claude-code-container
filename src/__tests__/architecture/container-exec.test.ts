@@ -131,6 +131,7 @@ describe("a stopped container that has to be made anew", () => {
         expect(f.ports.cleanupSession).toHaveBeenCalled();
         const said = formatContainerStartupError(result.ok ? undefined : result.error);
         expect(said).toMatch(/othing was removed[^]*docker cp setup-id:[^]*answer y/);
+        expect(said).not.toContain("docker start");
     });
 });
 

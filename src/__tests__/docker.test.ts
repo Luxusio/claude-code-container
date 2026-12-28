@@ -107,7 +107,14 @@ vi.mock("../wsl-bind-source-proof.js", () => ({
 }));
 // These tests replace the whole file system, so no profile state can be read.
 vi.mock("../account/adapters/profile-settings.js", () => ({ separateFolder: () => undefined }));
-vi.mock("../credentials/adapters/tool-folders.js", () => ({ toolBind: (mount: { containerDir: string }, hostPath: string) => ({ hostPath, containerPath: mount.containerDir }), forgetToolFolders: () => undefined }));
+const toolFolders = vi.hoisted(() => ({ own: undefined as string | undefined, copyToolSettings: vi.fn(), forgetShared: vi.fn(), noteShared: vi.fn(() => true) }));
+vi.mock("../credentials/adapters/tool-folders.js", () => ({
+    toolBind: ({ hostDir, containerDir }: { hostDir: string; containerDir: string }, hostPath: string) =>
+        ({ hostPath: hostDir === ".gemini" && toolFolders.own || hostPath, containerPath: containerDir, shared: hostPath }),
+    earlierToolBind: (bind: { hostPath: string; containerPath: string; shared: string }, source: unknown) => source !== undefined && source !== bind.hostPath && bind.hostPath === toolFolders.own
+        ? { hostPath: bind.shared, containerPath: bind.containerPath } : bind,
+    copyToolSettings: toolFolders.copyToolSettings, forgetShared: toolFolders.forgetShared, noteShared: toolFolders.noteShared,
+}));
 const claimTools = vi.hoisted(() => new Map<string, string>());
 vi.mock("../session/adapters/claim-tool.js", () => ({ claimTool: (_prefix: string, name: string) => claimTools.get(name) }));
 vi.mock("../lab-state-ownership.js", () => ({
@@ -2953,6 +2960,27 @@ describe("docker.ts module exports", () => {
             expect(() => startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard })).toThrow(message);
             expect(guard).not.toHaveBeenCalled();
             expectNoContainerReplacement();
+        });
+
+        it.each([
+            ["is as it was made", () => undefined, false],
+            ["has another folder", (value: ReturnType<typeof JSON.parse>) => { value.Mounts.find((mount: { Destination: string }) => mount.Destination === "/home/ccc/.gemini").Source = "/foreign/.gemini"; }, true],
+        ] as const)("goes on with a container that shares a tool folder of this computer if it %s", (_name, change, asks) => {
+            const contract = makeDriftedRunningContract(change, !asks);
+            toolFolders.own = join(homedir(), ".ccc/tools/default/home/.gemini");
+            toolFolders.copyToolSettings.mockClear(); toolFolders.noteShared.mockClear();
+            mockReplacementRuntime(contract, { identityRunning: !asks });
+            const approve = vi.fn(), guard = vi.fn((replace: () => void) => { replace(); return true; }), said = vi.spyOn(console, "error").mockImplementation(() => undefined);
+            try { startProjectContainer(projectPath, ensureDirs, { replacementGuard: guard, assertReplacementApproved: approve }); } finally { toolFolders.own = undefined; }
+            expect(guard).toHaveBeenCalledTimes(asks ? 1 : 0);
+            // The user is told that the sign-ins do not come along.
+            expect(approve.mock.calls).toEqual(asks ? [[expect.objectContaining({ sharedTools: true })]] : []);
+            // Nothing is copied for one that keeps the shared folder, so that this is not used up before it is made anew.
+            expect(toolFolders.copyToolSettings).toHaveBeenCalledTimes(asks ? 1 : 0);
+            expect(toolFolders.noteShared).toHaveBeenCalledTimes(asks ? 0 : 1);
+            expect(said.mock.calls.flat().filter(line => String(line).includes("shares the sign-ins and conversations of Gemini"))).toHaveLength(asks ? 0 : 1);
+            const run = spawnSyncMock.mock.calls.map(call => call[1] as string[]).find(args => args[0] === "run");
+            expect(run?.some(arg => arg.includes("/.ccc/tools/default/home/.gemini:"))).toBe(asks ? true : undefined);
         });
 
         it.each([

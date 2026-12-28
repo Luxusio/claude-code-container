@@ -64,9 +64,10 @@ export function containerFitness(facts: ContainerFacts | RefusedStart, lowestSha
 }
 
 /** What an older container that is used does without, and how to get a new one. Undefined: nothing. */
-export function olderContainerNote(older: { madeBy?: string; version: string; withoutDocker: boolean; without: readonly string[] }): string | undefined {
+export function olderContainerNote(older: { madeBy?: string; version: string; sharedTools: boolean; withoutDocker: boolean; without: readonly string[] }): string | undefined {
     const lacks = [
         ...older.madeBy !== older.version ? [`has the system and browser of ${older.madeBy ? `CCC ${older.madeBy}` : "an earlier CCC"}`] : [],
+        ...older.sharedTools ? ["shares the sign-ins and conversations of Gemini, Antigravity and OpenCode with this computer, while you sign in to them once in a new one"] : [],
         ...older.withoutDocker ? ["was made without Docker access"] : [],
         ...older.without.length ? [`was made without ${older.without.join(", ")}`] : [],
     ];

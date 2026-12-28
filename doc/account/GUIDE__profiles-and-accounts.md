@@ -88,6 +88,11 @@ It shares nothing with this computer's folder, so what a tool does here never ch
 - A link is copied only if it is relative. Files over 32 MB, `~/.gemini/history` and downloaded packages are not copied.
 - `ccc profile rm` removes the copy.
 
+A container from before containers had such folders was made with those of this computer. It goes on with them and gets nothing else,
+so its sign-ins and conversations stay. CCC says so once, when it uses the container for the first time, and copies nothing for it
+until it is made anew: in a terminal with `ccc rm` and then `ccc`, on the page with "교체" under "실행 환경". The new one has the folders above.
+Conversations of Gemini and Antigravity held in the old one meanwhile come along. Any other difference is still asked about.
+
 ## Separate settings
 
 A profile with separate settings does not receive the MCP servers of the home folder

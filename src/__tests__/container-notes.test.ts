@@ -12,9 +12,10 @@ beforeEach(() => { home = temporaryHome(); vi.stubEnv("HOME", home); vi.stubEnv(
 afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); rmSync(home, { recursive: true, force: true }); });
 
 it("tells what an older container does without, and what a new one costs, only if there is something", () => {
-    const same = { madeBy: "2.0.0", version: "2.0.0", withoutDocker: false, without: [] };
+    const same = { madeBy: "2.0.0", version: "2.0.0", sharedTools: false, withoutDocker: false, without: [] };
     expect(olderContainerNote(same)).toBeUndefined();
     expect(olderContainerNote({ ...same, madeBy: "1.0.0" })).toMatch(/goes on as it is\. It has the system and browser of CCC 1\.0\.0\. For a new one: ccc rm, then ccc\. .*is lost then\.$/);
+    expect(olderContainerNote({ ...same, sharedTools: true })).toMatch(/shares the sign-ins[^]*Gemini, Antigravity and OpenCode[^]*sign in to them once[^]*ccc rm, then ccc/);
     expect(olderContainerNote({ ...same, madeBy: undefined, withoutDocker: true, without: ["/home/me/.ssh"] }))
         .toContain("an earlier CCC and was made without Docker access and was made without /home/me/.ssh.");
 });

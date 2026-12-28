@@ -1,5 +1,6 @@
 /** What a start would replace. */
-export interface ContainerReplacement { containerId: string; running: boolean; reason: string }
+/** `sharedTools`: it has the folders of Gemini, Antigravity and OpenCode of this computer, which the new one does not get. */
+export interface ContainerReplacement { containerId: string; running: boolean; reason: string; sharedTools?: true }
 
 /** Raised before anything changes, so that the user can be asked without holding up other terminals at the locks. */
 export class ContainerReplacementUnapprovedError extends Error {
@@ -17,11 +18,12 @@ export class ContainerReplacementDeclinedError extends Error {
     }
 }
 
-export const replacementQuestion = ({ containerId, running, reason }: ContainerReplacement): string =>
+export const replacementQuestion = ({ containerId, running, reason, sharedTools }: ContainerReplacement): string =>
     `CCC has to make the container of this project anew (${containerId.slice(0, 12)}: ${reason}).\n`
     + (running ? "  It is running. What still runs in it ends.\n" : "")
     + "  Lost: programs installed with apt and their data, /tmp, and most files in /home/ccc.\n"
     + "  Kept: the project, AI logins and conversations, ~/.ssh, and the tools of mise.toml.\n"
+    + (sharedTools ? "  Gemini, Antigravity and OpenCode: you sign in once in the new one. Earlier OpenCode conversations can only be read then.\n" : "")
     + "Make it anew? [y/N] ";
 
 export function replacementDeclined({ containerId, reason }: ContainerReplacement, asked: boolean, runtime: string): string {

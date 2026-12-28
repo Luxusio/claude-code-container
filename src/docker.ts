@@ -101,7 +101,7 @@ import { prepareLabStateOwnership } from "./lab-state-ownership.js";
 import { prepareCodexStateOwnership } from "./codex-state-ownership.js";
 import { createHostCredentialRefresh } from "./credentials/application/host-refresh.js";
 import { separateFolder } from "./account/adapters/profile-settings.js";
-import { toolBind } from "./credentials/adapters/tool-folders.js";
+import { copyToolSettings, earlierToolBind, forgetShared, noteShared, toolBind } from "./credentials/adapters/tool-folders.js";
 import { createHostCredentialPaths } from "./credentials/application/host-paths.js";
 import { createNativeHostCredentialRefreshPorts } from "./credentials/adapters/host-refresh.js";
 import { gitSshCommand } from "./credentials/adapters/ssh-material.js";
@@ -1756,13 +1756,21 @@ function startProjectContainerLocked(
     const missing = previousContainer ? requiredMounts.filter(mount => mount.sourceProof?.kind === "filesystem" && !previousDestinations.has(mount.containerPath)) : [];
     const attachable = missing.filter(mount => projectBinds.includes(mount));
     if (attachable.length && (labels[FOLDERS_LABEL] === ATTACHED || canAttachFolders(imageId))) later = attachable;
+    const sourceAt = (containerPath: string) => previousMounts.find(mount => mount?.Destination === containerPath)?.Source;
     // A container that was made with the agent of another login starts all the same, as long as something is at that path.
-    const agentPath = previousMounts.find(mount => mount?.Destination === "/tmp/ssh-agent.sock")?.Source;
+    const agentPath = sourceAt("/tmp/ssh-agent.sock");
     const agentPlace = typeof agentPath !== "string" ? undefined
         : earlierAgentPlace(agentPath, previousContainer!, runtimeInfo.dockerDesktop, ownPaths);
     const alreadyRunning = (previousContainer?.State as { Running?: boolean } | undefined)?.Running === true;
     // While it runs, the link says which agent it was started with.
     if (!alreadyRunning) pointAgent();
+    // One that an earlier version made goes on with the folders of the tools that it shares with this computer, and gets nothing else.
+    const sharedTools = credentialMounts.flatMap(mount => {
+        const earlier = earlierToolBind(mount, sourceAt(mount.containerPath), profile);
+        return earlier === mount ? [] : [earlier];
+    });
+    if (sharedTools.length) recordContainerFolders(sharedTools.map(mount => mount.hostPath));
+    else if (previousContainer) copyToolSettings(credentialMounts, containerName, profile);
     let takeStandInAway: (() => void) | undefined;
     let agentNote: string | undefined;
     if (agentPlace && presentAgent) {
@@ -1833,7 +1841,10 @@ function startProjectContainerLocked(
             runsAs: expected => containerExecIdentityMatches(id, expected),
             ...(labRunner.kvmDevicePath ? { kvm: { device: labRunner.kvmDevicePath, group: labRunner.kvmGroupId } } : {}),
             engineSocketAllowed: managerSocket,
-            mounts: requiredMounts,
+            mounts: requiredMounts.map(mount => {
+                const shared = sharedTools.find(tool => tool.containerPath === mount.containerPath);
+                return shared ? filesystemBind(shared.hostPath, shared.containerPath, false) : mount;
+            }),
             earlier: [
                 known(hostSshPath, "/home/ccc/.ssh", true),
                 known(join(homedir(), ".config", "git"), "/home/ccc/.config/git", true),
@@ -1882,7 +1893,7 @@ function startProjectContainerLocked(
         existingLifecycle = existingContainer.run({
             containerName, debug, initiallyRunningContainerId, replacementGuard, onRecreate,
             assertReplacementApproved: replacement => {
-                try { assertReplacementApproved(replacement); } catch (error) {
+                try { assertReplacementApproved(sharedTools.length ? { ...replacement, sharedTools: true } : replacement); } catch (error) {
                     if (!replacement.running && !restartedByInvocation) nothingStarted();
                     throw error;
                 }
@@ -1892,9 +1903,10 @@ function startProjectContainerLocked(
     if (existingLifecycle.kind === "joined") {
         if (agentNote) console.error(`[ccc] ${agentNote}`);
         const madeBy = labels["ccc.cli.version"];
+        if (sharedTools.length) noteShared(containerName, profile);
         tellOnce(containerName, existingLifecycle.containerId, olderContainerNote({
             madeBy: typeof madeBy === "string" ? madeBy : undefined, version: CLI_VERSION,
-            withoutDocker: managerSocket && !previousDestinations.has(CONTAINER_MANAGER_SOCKET),
+            sharedTools: sharedTools.length > 0, withoutDocker: managerSocket && !previousDestinations.has(CONTAINER_MANAGER_SOCKET),
             without: missing.filter(mount => !later.includes(mount)).map(mount => mount.hostPath),
         }));
         return containerName;
@@ -1932,7 +1944,10 @@ function startProjectContainerLocked(
                 projectMountIdentity,
                 bindGuard,
             );
-            if (verification.kind === "verified") publishStarted(id);
+            if (verification.kind === "verified") {
+                forgetShared(containerName, profile);
+                publishStarted(id);
+            }
             return verification;
         },
         syncMcp: (id) => { queueHelper(id, syncManagedMcpBundles); },
@@ -1949,6 +1964,7 @@ function startProjectContainerLocked(
         prepareRunArgs: () => {
             beforeMutation();
             pointAgent();
+            copyToolSettings(credentialMounts, containerName, profile);
             // CCC_DISABLE_PROXY is the escape hatch when the runtime-detect
             // heuristics get it wrong (exotic VPN/networking setups, mirrored
             // mode we failed to recognize, etc). Without the proxy only the host
