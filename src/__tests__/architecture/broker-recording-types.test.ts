@@ -15,14 +15,14 @@ function recordingCapabilityContracts(ports: BrokerRecordingPorts, request: Brok
     const { launchAndroidRecording, ...withoutAndroidLaunch } = ports;
     // @ts-expect-error Android launch is a required finite native effect.
     createBrokerRecordingApplication(withoutAndroidLaunch);
-    // @ts-expect-error Artifact pull must settle before publication.
-    createBrokerRecordingApplication({ ...ports, pullAndroidRecording: async () => ({ ok: true, refusal: null, receipt: {} }) });
+    // @ts-expect-error A copy can take minutes, so it must not hold the broker until it ends.
+    createBrokerRecordingApplication({ ...ports, pullAndroidRecording: () => ({ ok: true, refusal: null, receipt: {} }) });
     const context: BrokerRecordingArtifactContext = {
         ownerId: "owner", target: { stateKey: "android", backend: "android-emulator", device: { id: "pixel" } },
         recording: { active: false, runtimeId: "runtime", stoppedAt: "2026-10-13T00:00:00.000Z", artifactCopyPending: true, artifactCopied: true },
     };
     ports.stopAndroidRecording(context, "emulator-5580");
-    ports.pullAndroidRecording(context, "emulator-5580", "/sdcard/video.mp4", "/private/video.mp4");
+    ports.pullAndroidRecording(context, "emulator-5580", "/sdcard/video.mp4", "/private/video.mp4", 1000);
     ports.removeAndroidRecording(context, "emulator-5580", "/sdcard/video.mp4");
     ports.publish("owner", "android", "pixel", context.recording, null, context.target);
     // @ts-expect-error Publication requires the captured device identity as well as the recording.

@@ -2,7 +2,7 @@
 // Real server, page and terminal owner. The Claude CLI is a stand-in that writes its conversation file and does what scripts/claude-link does.
 //   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/session-talk.mjs [screenshot folder]
 import { strict as assert } from "node:assert";
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { sandbox, until } from "./messages-support.mjs";
@@ -83,9 +83,10 @@ await sandbox(async ({serve,home,root}) => {
             const args = readFileSync(join(home,"started"),"utf8");
             return /Read\(\/(\/[^*]+)\/\*\*\)/.exec(args)?.[1];
         });
-        const sent = await log.locator(".talk-file").first().getAttribute("data-tip");
-        assert.ok(sent.startsWith(prompt),"Claude may read what was attached");
-        assert.equal(readFileSync(sent,"utf8"),"%PDF-1.4 test");
+        // The page shows only the name. Every file has a folder of its own in the one that Claude may read.
+        const sent = readdirSync(prompt,{recursive:true,encoding:"utf8"}).find(name => name.endsWith("요구 사항.pdf"));
+        assert.ok(sent,"Claude may read what was attached");
+        assert.equal(readFileSync(join(prompt,sent),"utf8"),"%PDF-1.4 test");
         console.log("PASS a picture and a file reach the agent and stay in the conversation");
 
         await field.fill("그리고 문구도 바꿔 줘");

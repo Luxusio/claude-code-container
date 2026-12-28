@@ -129,7 +129,7 @@ describe("start waits for configured desktop control transport", () => {
     it("uses backend-specific bounded boot budgets", () => {
         expect(startBootTimeoutMs({ backend: "macos-vm" })).toBe(300000);
         expect(startBootTimeoutMs({ backend: "windows-sandbox" })).toBe(60000);
-        expect(startBootTimeoutMs({ bootTimeoutMs: 9999999 })).toBe(600000);
+        expect(startBootTimeoutMs({ bootTimeoutMs: 9999999 })).toBe(1200000);
     });
     it("bounds thrown transport failures by the same deadline", async () => {
         let clock = 500;

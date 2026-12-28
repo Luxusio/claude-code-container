@@ -1,8 +1,10 @@
 import { spawn } from "node:child_process";
+import { getEventListeners } from "node:events";
 import type { Server } from "node:http";
 import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { StepContext } from "@ccc/plugin-sdk";
+import { pathToFileURL } from "node:url";
+import type { AutomationTrigger, StepContext } from "@ccc/plugin-sdk";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { readyMade } from "../automation/domain/ready.js";
 import { shipped, shippedNow } from "../plugin/composition/kit.js";
@@ -86,6 +88,44 @@ it("waits when Slack limits it, and says what the user has to do", async () => {
     }
 });
 
+it("waits as well when Slack limits what a step reads", async () => {
+    service.messages.push({ts:thread,user:"U00000001",text:"장애"});
+    for (const limited of ["auth.test","conversations.replies"]) {
+        service.answer(method => method === limited ? {status:429,headers:{"retry-after":"7"},body:{}} : undefined);
+        const waits = {wait:{reason:"limit",key:"slack",until:expect.any(Number)}};
+        expect(await step("reply").execute({channel,thread,text:"원인"},context()),limited).toEqual(waits);
+        if (limited === "conversations.replies") expect(await step("thread").execute({channel,thread},context())).toEqual(waits);
+    }
+    service.answer(method => method === "conversations.replies" ? {body:{ok:false,error:"not_in_channel"}} : undefined);
+    await expect(step("thread").execute({channel,thread},context())).rejects.toMatchObject({code:"not-invited"});
+    expect(service.posted()).toEqual([]);
+});
+
+it("keeps the first and the newest of a long thread and says what is missing", async () => {
+    const read = async () => (await step("thread").execute({channel,thread},context()) as {output: {text: string; count: number; cut: boolean}}).output;
+    const answers = (many: number, long: number) => Array.from({length:many},(_,i) => ({ts:"1700000001." + String(i).padStart(6,"0"),thread_ts:thread,user:"U00000002",text:"답글" + i + " " + "가".repeat(long)}));
+    service.messages.push({ts:thread,user:"U00000001",text:"장애"},...answers(3,10));
+    const short = await read();
+    expect(short).toMatchObject({count:4,cut:false});
+    expect(short.text).not.toContain("줄였습니다");
+    service.messages.splice(1,3,...answers(30,1000));
+    const long = await read(), kept = [...long.text.matchAll(/답글(\d+) /g)].map(m => Number(m[1]));
+    expect(long).toMatchObject({count:31,cut:true});
+    expect(long.text.length).toBeLessThanOrEqual(19000);
+    expect(long.text).toMatch(/^U00000001: 장애\n\n\(가운데 답글 \d+개는 줄였습니다\)\n\n/);
+    expect(kept).toEqual(Array.from({length:kept.length},(_,i) => 30 - kept.length + i));
+    expect(kept.length).toBeGreaterThan(15);
+    expect(long.text).toContain("답글 " + (30 - kept.length) + "개는");
+    // Neither a long first message nor a long newest one takes the place of the other.
+    service.messages.splice(0,service.messages.length,{ts:thread,user:"U00000001",text:"장애" + "나".repeat(14000)},...answers(2,14000));
+    const large = await read();
+    expect(large.text.length).toBeLessThanOrEqual(19000);
+    expect(large.text).toMatch(/^U00000001: 장애.*가운데 답글 1개는.*답글1 가/s);
+    // Slack lists the oldest first, so the newest are those that were not read.
+    service.answer(method => method === "conversations.replies" ? {body:{ok:true,messages:[{ts:thread,user:"U00000001",text:"장애"}],response_metadata:{next_cursor:"more"}}} : undefined);
+    expect(await read()).toMatchObject({cut:true,text:expect.stringMatching(/최신 답글은 읽지 못했습니다\)$/)});
+});
+
 it("answers a thread once, whatever run or computer was first, but a run may go on in its own", async () => {
     service.messages.push({ts:thread,user:"U00000001",text:"장애"});
     const input = {channel,thread,text:"원인"};
@@ -115,7 +155,7 @@ it("starts from new messages of the chosen author, reads alerts, and goes on whe
     service.messages.push({ts:at,app_id:"A00000001",subtype:"bot_message",attachments:[{title:"결제 실패",text:"5xx &gt; 3%",fields:[{title:"service",value:"shop-api"}]}]},
         {ts:seconds(-0.001),app_id:"A00000001",text:"Resolved: 결제 실패"},{ts:seconds(-0.002),user:"U00000009",text:"somebody else"},{ts:seconds(-0.003),app_id:"A00000001",subtype:"channel_join",text:"joined"});
     await until(() => found.length,"the alert",30000);
-    expect(found).toEqual([{id:channel + ":" + at,data:{channel,ts:at,author:"A00000001",text:"결제 실패\n5xx > 3%\nservice: shop-api",fields:{service:"shop-api"},link:expect.stringContaining("/archives/C00000001/p")}}]);
+    expect(found).toEqual([{id:channel + ":" + at,at:Math.round(Number(at) * 1000),data:{channel,ts:at,author:"A00000001",text:"결제 실패\n5xx > 3%\nservice: shop-api",fields:{service:"shop-api"},link:expect.stringContaining("/archives/C00000001/p")}}]);
 
     // As if CCC had been off for two hours.
     await until(() => (JSON.parse(readFileSync(join(work,files()[0]),"utf8")) as {at: string}).at > at,"the place is written");
@@ -140,6 +180,58 @@ it("does not start without an author, and tells the user when a channel cannot b
     await until(() => raised.mock.calls.length,"a notice");
     expect(raised).toHaveBeenCalledWith(expect.objectContaining({kind:"failed",text:expect.stringContaining("/invite")}));
     end.abort();
+});
+
+/** The trigger in this process, for what cannot be seen or waited for from outside. */
+async function inside(raise: (input: {title: string; text: string}) => void) {
+    const {activate} = await import(pathToFileURL(join(folder,"main.mjs")).href) as {activate(context: object): void};
+    let trigger!: AutomationTrigger;
+    activate({settings:{token:"xoxb-test",url:service.url()},signal:new AbortController().signal,call:async (_name: string, input: {title: string; text: string}) => { raise(input); },
+        register:(kind: string, item: AutomationTrigger) => { if (kind === "triggers") trigger = item; }});
+    return trigger;
+}
+
+it("leaves nothing on the signal of a trigger that asks for years", async () => {
+    const trigger = await inside(() => undefined), {signal} = new AbortController();
+    for (let i = 0; i < 3; i++) await trigger.past!({channel,from:"*"},50,signal);
+    expect(getEventListeners(signal,"abort")).toEqual([]);
+});
+
+it("tells once about each time that a channel cannot be read, whatever failed first", async () => {
+    const told: string[] = [], end = new AbortController(), before = process.cwd();
+    const refused = {body:{ok:false,error:"not_in_channel"}}, lost = {drop:"before" as const};
+    let next: object | undefined = lost, asked = 0;
+    service.answer(method => { if (method !== "conversations.history") return undefined; asked++; return next; });
+    process.chdir(home);
+    vi.useFakeTimers({toFake:["setTimeout","clearTimeout"]});
+    const look = async (answer: object | undefined) => {
+        const already = asked;
+        next = answer;
+        while (asked === already) { await vi.advanceTimersByTimeAsync(10000); await new Promise(done => setImmediate(done)); }
+        // Until it rests again, all of this look is over.
+        while (!vi.getTimerCount()) await new Promise(done => setImmediate(done));
+    };
+    try {
+        const trigger = await inside(({text}) => { told.push(text); });
+        trigger.watch({channel,from:"*"},() => undefined,end.signal);
+        await look(lost);
+        expect(told).toEqual([]);
+        await look(refused);
+        expect(told).toEqual([expect.stringContaining("/invite")]);
+        await look(refused);
+        for (let i = 0; i < 7; i++) await look(lost);
+        expect(told).toHaveLength(1);
+        await look(undefined);
+        for (let i = 0; i < 5; i++) await look(lost);
+        expect(told).toHaveLength(1);
+        await look(lost);
+        await look(lost);
+        expect(told).toEqual([expect.anything(),expect.stringContaining("연결하지 못했습니다")]);
+    } finally {
+        end.abort();
+        vi.useRealTimers();
+        process.chdir(before);
+    }
 });
 
 it("gives agents what they need to set up an automation, and nothing that writes", async () => {

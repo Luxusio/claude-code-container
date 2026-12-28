@@ -1,3 +1,4 @@
+import { operationLimitMs, TRANSFER_USUAL_MS } from "../domain/operation-limits.mjs";
 import { androidActionPlan, androidOrientationPlan } from "../domain/android-control-transfer.mjs";
 /** @typedef {import('../ports/android-control-transfer.mjs').AndroidControlOperation} Operation */
 /** @typedef {import('../ports/android-control-transfer.mjs').AndroidControlArguments} Arguments */
@@ -33,7 +34,7 @@ export function createAndroidControlTransfer(ports) {
             /** @type {Result|{kind:'thrown',error:unknown}} */
             let primary;
             try {
-                const command = ports.upload(target, stage.stagedPath, remote.path, 300_000);
+                const command = ports.upload(target, stage.stagedPath, remote.path, operationLimitMs(input.helperTimeoutMs, TRANSFER_USUAL_MS));
                 primary = command.ok
                     ? { kind: 'completed', completion: {kind:'uploaded',localPath:stage.path,remotePath:remote.path}, evidence:command.evidence }
                     : { kind: "command-failure", evidence:command.evidence };
@@ -49,7 +50,7 @@ export function createAndroidControlTransfer(ports) {
             /** @type {Result|{kind:'thrown',error:unknown}} */
             let primary;
             try {
-                const command = ports.download(target, remote.path, stage.stagedPath, 300_000);
+                const command = ports.download(target, remote.path, stage.stagedPath, operationLimitMs(input.helperTimeoutMs, TRANSFER_USUAL_MS));
                 if (!command.ok) primary = { kind: "command-failure", evidence:command.evidence };
                 else {
                     const committed = ports.commitOutput(handle);
@@ -75,15 +76,10 @@ export function createAndroidControlTransfer(ports) {
         const plan = androidActionPlan(operation, input);
         if (!plan) return undefined;
         if (!plan.ok) return { kind: "text", message: plan.message };
-        const first = perform(target, plan.intent);
-        if (!first.ok) return { kind: "command-failure", evidence:first.evidence };
-        if (plan.doubleTap) {
-            const second = perform(target, plan.intent);
-            return second.ok
-                ? { kind: 'completed', completion:plan.completion, evidence:second.evidence }
-                : { kind: "command-failure", evidence:second.evidence };
-        }
-        return { kind: 'completed', completion:plan.completion, evidence:first.evidence };
+        const done = plan.doubleTap && plan.intent.kind === "tap" ? ports.doubleTap(target, plan.intent.point) : perform(target, plan.intent);
+        return done.ok
+            ? { kind: 'completed', completion:plan.completion, evidence:done.evidence }
+            : { kind: "command-failure", evidence:done.evidence };
     }
     /** @param {Target} target @param {import('../domain/android-control-transfer.mjs').Intent} intent */
     function perform(target, intent) {

@@ -1928,7 +1928,7 @@ try {
                 verifiedBrokerStartedAt: expect.any(String),
             }));
             expect(JSON.parse(readFileSync(join(homedir(), ".ccc/devices/broker/runtime.json"), "utf8"))).toEqual(
-                expect.objectContaining({ startedAt: result.verifiedBrokerStartedAt }),
+                expect.objectContaining({ startedAt: ("verifiedBrokerStartedAt" in result && result.verifiedBrokerStartedAt) }),
             );
             expect(spawnImpl).not.toHaveBeenCalled();
         } finally {
@@ -2009,7 +2009,7 @@ try {
             expect(spawnImpl).toHaveBeenCalledWith(
                 process.execPath,
                 ["/opt/ccc/dist/index.js", "devices", "broker", "serve", "--host", "0.0.0.0", "--port", String(port)],
-                expect.objectContaining({ cwd, detached: true }),
+                expect.objectContaining({ cwd: join(homedir(), ".ccc", "devices"), detached: true }),
             );
             expect(JSON.stringify(result.attempts)).toContain("runtimeBindHostMismatch");
         } finally {
@@ -3146,7 +3146,7 @@ try {
             process.execPath,
             ["/opt/ccc/dist/index.js", "devices", "broker", "serve", "--host", "0.0.0.0", "--port", "65534"],
             expect.objectContaining({
-                cwd: "/project/broker-auto-spawn-test",
+                cwd: join(homedir(), ".ccc", "devices"),
                 detached: true,
                 windowsHide: true,
             }),
@@ -3160,6 +3160,20 @@ try {
             || (result as { logPath?: string }).logPath;
         expect(logPath).toMatch(/host-broker-\d+-[a-f0-9]{16}\.log$/);
         expect(lstatSync(logPath as string)).toEqual(expect.objectContaining({ nlink: 1 }));
+    });
+
+    it.each([false, true])("does not end a broker that is still starting when the caller goes on (exited: %s)", async exited => {
+        const child = Object.assign(new EventEmitter(), { pid: 45679, unref: vi.fn() });
+        const terminateProcess = vi.fn(() => ({ ok: true }));
+        const pending = ensureHostDeviceBroker({
+            cwd: "/project/broker-still-starting", processIdentityReader: () => null, processStartTokenReader: () => null,
+            bindHost: "127.0.0.1", probeHost: "127.0.0.1", port: 65533, cliPath: "/opt/ccc/dist/index.js",
+            timeoutMs: 1, startupTimeoutMs: 300, keepStarting: true, terminateProcess,
+            spawnImpl: (() => { if (exited) setTimeout(() => child.emit("exit", 1), 10); return child; }) as never,
+        });
+        expect(await pending).toMatchObject(exited ? { ok: false, error: "host-broker-health-timeout" } : { ok: true, starting: true, port: 65533 });
+        expect(terminateProcess).not.toHaveBeenCalled();
+        child.emit("exit", 0);
     });
 
     it("keeps the event loop responsive while an asynchronous provider command runs", async () => {

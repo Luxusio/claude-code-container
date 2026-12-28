@@ -219,7 +219,8 @@ if (mode === 'hold') {
     it.each(["ordinary-fail", "codex-fail"])("%s has captured durable authority and pending before a real native executable observes its bind", mode => {
         const result = resultJson(run(mode));
         expect(result.error).toBeTypeOf("string");
-        expect(result.history).toMatchObject({coverage: "complete", pending: true, count: 1});
+        // An engine that refused a container and lists none has made none. The migration could have stopped halfway.
+        expect(result.history).toMatchObject({coverage: "complete", pending: mode === "codex-fail", count: 1});
         const observed = witnesses();
         expect(observed).toHaveLength(1);
         expect(observed[0].invocation).toMatchObject({executable: runtime, transport: {host: "unix:///inert-publication/engine-a.sock"}});

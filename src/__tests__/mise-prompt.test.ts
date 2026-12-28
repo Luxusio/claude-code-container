@@ -1,7 +1,7 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from "vitest";
 import {existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync} from "fs";
 import {tmpdir} from "os";
-import {join} from "path";
+import {dirname, join} from "path";
 
 const state = vi.hoisted(() => ({dataDir: ""}));
 vi.mock("../utils.js", async (importOriginal) => {
@@ -36,9 +36,12 @@ describe("mise creation prompt preference", () => {
         vi.mocked(prompt).mockResolvedValue("n");
         vi.mocked(scanVersionFiles).mockReturnValue(new Map([["package.json", "{}"]]));
         vi.spyOn(console, "log").mockImplementation(() => {});
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        vi.stubGlobal("process", Object.create(process, { stdin: { value: { isTTY: true } } }));
         vi.spyOn(console, "warn").mockImplementation(() => {});
     });
     afterEach(() => {
+        vi.unstubAllGlobals();
         vi.restoreAllMocks();
         rmSync(root, {recursive: true, force: true});
     });
@@ -67,7 +70,8 @@ describe("mise creation prompt preference", () => {
         expect(existsSync(marker(other))).toBe(true);
     });
 
-    it.each(["mise.toml", ".mise.toml"])("preserves existing %s with or without a decline", async (filename) => {
+    it.each(["mise.toml", ".mise.toml", "mise/config.toml", ".config/mise.toml", ".config/mise/config.toml", ".tool-versions"])("preserves existing %s with or without a decline", async (filename) => {
+        mkdirSync(dirname(join(project, filename)), {recursive: true});
         writeFileSync(join(project, filename), "[tools]\n");
         await ensureMiseConfig(project);
         mkdirSync(join(state.dataDir, "mise-prompt-skipped"), {recursive: true});
@@ -103,9 +107,25 @@ describe("mise creation prompt preference", () => {
         vi.mocked(prompt).mockResolvedValue(answer);
         await ensureMiseConfig(project);
         expect(spawnSync).not.toHaveBeenCalled();
-        expect(readFileSync(join(project, "mise.toml"), "utf-8")).toBe('[tools]\nnode = "24"\n');
+        expect(readFileSync(join(project, "mise.toml"), "utf-8")).toMatch(/^\[tools\]\nnode = "24" # .*change it.*\n$/);
+        expect(vi.mocked(console.error).mock.calls.flat().join("\n")).toContain("No version found for node");
         expect(existsSync(marker(project))).toBe(false);
         expect(prompt).toHaveBeenCalledWith(expect.stringContaining("[Y/n]"), true);
+    });
+
+    it.each([{isTTY: false}, {}])("leaves input that is meant for the command alone", async (stdin) => {
+        vi.stubGlobal("process", Object.create(process, {stdin: {value: stdin}}));
+        await ensureMiseConfig(project);
+        expect(prompt).not.toHaveBeenCalled();
+        expect(readdirSync(project)).toEqual([]);
+        expect(existsSync(marker(project))).toBe(false);
+    });
+
+    it("takes the end of the input for no answer", async () => {
+        vi.mocked(prompt).mockResolvedValue(undefined);
+        await ensureMiseConfig(project);
+        expect(readdirSync(project)).toEqual([]);
+        expect(existsSync(marker(project))).toBe(false);
     });
 
     it("does not remember unrelated responses", async () => {
@@ -139,7 +159,9 @@ describe("mise creation prompt preference", () => {
         expect(prompt).toHaveBeenCalledExactlyOnceWith("Create mise.toml? (auto-detect tools) [Y/n]: ", true);
         expect(spawnSync).not.toHaveBeenCalled();
         expect(readFileSync(join(project, "mise.toml"), "utf-8")).toBe('[tools]\nnode = "20.11.0"\n');
-        expect(vi.mocked(console.log).mock.calls.flat().join("\n")).not.toContain("secret");
+        expect(vi.mocked(console.error).mock.calls.flat().join("\n")).not.toContain("secret");
+        // The output of the command that follows stays clean.
+        expect(console.log).not.toHaveBeenCalled();
     });
 
     it("writes the existing default when no tool is found", async () => {

@@ -33,6 +33,7 @@ export interface WindowsPorts<Target, Helper, Upload> {
     disposeUpload(handle: Upload): undefined;
     click(target: Target, x: number, y: number, button: string, timeoutMs: number | undefined): Promise<NativeObservation>;
     doubleClick(target: Target, x: number, y: number, button: string, timeoutMs: number | undefined): Promise<NativeObservation>;
+    supportsKey(key: string): boolean;
     key(target: Target, key: string, timeoutMs: number | undefined): Promise<NativeObservation>;
     type(target: Target, text: string, timeoutMs: number | undefined): Promise<NativeObservation>;
     scroll(target: Target, x: number, y: number, direction: string, amount: number, timeoutMs: number | undefined): Promise<NativeObservation>;

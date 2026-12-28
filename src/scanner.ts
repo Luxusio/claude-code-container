@@ -5,7 +5,7 @@ import {createVersionScanIgnoredDirectories} from "./tooling/domain/version-file
 import {createVersionFileScanner} from "./tooling/application/version-file-scanning.js";
 
 export {matchesPattern, extractVersionHints, detectMiseTools, formatMiseConfig} from "./tooling/domain/version-files.js";
-export type {VersionHint} from "./tooling/domain/version-files.js";
+export type {DetectedTools, VersionHint} from "./tooling/domain/version-files.js";
 
 const ignoredDirectories = createVersionScanIgnoredDirectories(COMMON_IGNORE_DIRS);
 

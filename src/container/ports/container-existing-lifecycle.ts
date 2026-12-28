@@ -13,7 +13,8 @@ export interface ContainerExistingLifecycleRequest {
     debug?: boolean;
     managedProjectPath?: string;
     initiallyRunningContainerId?: string;
-    replacementGuard?: (recreate: () => void) => boolean;
+    /** Runs the replacement only while no other session owns the container, and answers whether it ran. */
+    replacementGuard: (recreate: () => void) => boolean;
     onRecreate?: () => void;
 }
 
@@ -40,7 +41,6 @@ export interface ContainerExistingLifecyclePorts {
     safeToDefer(id: string, reportReason: (reason: string) => void): boolean | null;
     isRunning(name: string): boolean;
     canExec(id: string): boolean;
-    canExecAfterBriefRetry(id: string): boolean;
     deviceSourcesMatch(): boolean;
     syncMcp(id: string): undefined;
     fixSsh(id: string): undefined;

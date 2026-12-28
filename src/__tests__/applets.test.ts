@@ -56,12 +56,12 @@ it("an app is made once, keeps what was given last and forgets inputs that are g
     const {applets,rule,start,dropRule} = setup(), app = draft(), id = randomUUID();
     expect((await applets.create(id,app)).id).toBe((await applets.create(id,app)).id);
     expect(applets.list()).toHaveLength(1);
-    expect(rule.mock.calls[0][1].draft.steps[0].input).toMatchObject({environment:"docker",profile:"work",skill:{plugin:"team",skill:"review"},prompt:"{{app.ask}}"});
+    expect(rule.mock.calls[0][1].draft.steps[0].input).toMatchObject({environment:"docker",profile:"work",skill:{plugin:"team",skill:"review"},prompt:"{{app.input}}"});
     await expect(applets.run(id,randomUUID(),{})).rejects.toMatchObject({code:"invalid"});
     expect(start).not.toHaveBeenCalled();
     const request = randomUUID();
     expect(await applets.run(id,request,{브랜치:"dev",중점:"속도"})).toEqual({run:"run"});
-    expect(start).toHaveBeenCalledWith("rule",request,{app:{ask:"브랜치: dev\n중점: 속도",about:"dev, 속도",values:{브랜치:"dev",중점:"속도"}}});
+    expect(start).toHaveBeenCalledWith("rule",request,{app:{ask:"브랜치: dev\n중점: 속도",input:"브랜치: dev\n중점: 속도",about:"dev, 속도",values:{브랜치:"dev",중점:"속도"}}});
     const saved = await applets.save(id,1,{...app,inputs:[app.inputs[0]]});
     expect([saved.revision,saved.values]).toEqual([2,{브랜치:"dev"}]);
     await expect(applets.save(id,1,app)).rejects.toMatchObject({code:"changed"});

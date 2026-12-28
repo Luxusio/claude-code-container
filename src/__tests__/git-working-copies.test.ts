@@ -9,6 +9,7 @@ import { openRepository } from "../git/adapters/repository.js";
 import { addedWorktree } from "../git/adapters/worktrees.js";
 import type { Preview, References } from "../git/domain/model.js";
 import { nativeGit } from "../repository/adapters/git.js";
+import { getWorkspacePath } from "../worktree.js";
 import { code, gitSandbox, type GitSandbox } from "./helpers/git-repository.js";
 
 let box: GitSandbox, f: ReturnType<GitSandbox["feature"]>;
@@ -382,14 +383,14 @@ it.each(["gitdir:**/worktrees/**","onbranch:evil"])("runs no command that counts
     // The new copy asks.
     f.base.checkout = done.checkout!;
     const {untrusted,changes} = await f.status();
-    expect([untrusted?.commands.length,changes]).toEqual([2,[]]);
+    // Two settings, and three hooks in the folder that one of them names.
+    expect([untrusted?.commands.length,changes]).toEqual([5,[]]);
     expect(existsSync(ran)).toBe(false);
 },180000);
 
 it("runs the hook of the user in a new copy like Git does, also with a Git that cannot run hooks by itself", async () => {
     const log = join(box.home,"log"), head = save("a","1\n"), real = realProgram("git");
-    box.put(".git/hooks/post-checkout",`#!/bin/sh\necho "$1 $2 $3 $(cat a)" >> "${log}"\n`);
-    chmodSync(join(box.root,".git/hooks/post-checkout"),0o755);
+    box.hook("post-checkout",`echo "$1 $2 $3 $(cat a)" >> "${log}"\n`);
     await copy("one",head);
     expect(readFileSync(log,"utf8")).toBe("0".repeat(40) + " " + head + " 1 1\n");
     rmSync(log);
@@ -416,8 +417,7 @@ function hookWithTools(body: string) {
     inTools("branch","stable");
     // The guard ends a hook that starts itself again.
     const guard = `echo "GIT_DIR=$GIT_DIR GIT_WORK_TREE=$GIT_WORK_TREE" >> "${count}"\n[ $(wc -l < "${count}") -gt 5 ] && exit 0\n`;
-    box.put(".git/hooks/post-checkout","#!/bin/sh\n" + guard + body.replace("TOOLS",'"' + tools.replaceAll("\\","/") + '"') + "\n");
-    chmodSync(join(box.root,".git/hooks/post-checkout"),0o755);
+    box.hook("post-checkout",guard + body.replace("TOOLS",'"' + tools.replaceAll("\\","/") + '"') + "\n");
     return {inTools,runs:() => readFileSync(count,"utf8")};
 }
 
@@ -649,4 +649,23 @@ it("sees the containers and ccc sessions of a copy that began before it was move
     box.outside.clear();
     expect(await warnings()).toEqual([]);
     expect((await f.preview(remove)).blocked).toBeUndefined();
+});
+
+it("leaves no new branch behind if its copy cannot be made", async () => {
+    const head = save("a","1\n"), request = {kind:"worktree-add" as const,from:head,branch:"job"}, {ids} = await f.preview(request);
+    // Git cannot write the registration of the copy.
+    writeFileSync(join(box.root,".git/worktrees"),"");
+    expect(await code(f.run(request,ids))).toBe("worktree-failed");
+    expect(box.git("branch","--list","job")).toBe("");
+    // So the same request is still what the user has seen.
+    rmSync(join(box.root,".git/worktrees"));
+    expect(await f.run(request,ids)).toMatchObject({state:"done",branch:"job",head});
+});
+
+it("puts a copy where `ccc @branch` looks for it, whatever the branch is called", async () => {
+    const head = save("a","1\n");
+    for (const branch of ["fix#12","feature/a+b"]) {
+        const {facts} = await f.preview({kind:"worktree-add",from:head,branch});
+        expect(facts.path).toBe(getWorkspacePath(box.root,branch));
+    }
 });

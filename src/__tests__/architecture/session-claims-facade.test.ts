@@ -31,7 +31,8 @@ vi.mock("../../session-lock-liveness.js", async original => ({
     ...await original<typeof import("../../session-lock-liveness.js")>(),
     processStartToken: effects.token, observeProcessStarts: effects.observe, sessionLockLiveness: effects.classify,
 }));
-vi.mock("@ccc/device-lab/device-lab-shared-state.js", () => ({
+vi.mock("@ccc/device-lab/device-lab-shared-state.js", async original => ({
+    ...await original<typeof import("@ccc/device-lab/device-lab-shared-state.js")>(),
     withSharedMutationLock: effects.lock, withSharedMutationLockAsync: effects.lock,
 }));
 const nativeFs = await vi.importActual<typeof import("node:fs")>("node:fs");
@@ -221,6 +222,9 @@ describe("native stale-parent retirement", () => {
         const result = session.withContainerLifecycleLock("project", () =>
             claims.reconcileSessionClaimsInHeldLifecycleLock("project"));
         expect(result).toEqual({ claims: [] }); expect(existsSync(own)).toBe(false);
+        // Only an intact record proves that this session was to stop the container.
+        expect(createSessionClaimsStore({ directory: () => effects.directory, platform: () => process.platform }).leftContainer.read("project")?.containerId)
+            .toBe(history === "ready" ? containerId : undefined);
         expect(effects.spawn).not.toHaveBeenCalled(); expect(effects.cleanup).not.toHaveBeenCalled();
     });
 

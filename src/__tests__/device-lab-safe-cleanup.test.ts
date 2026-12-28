@@ -118,7 +118,7 @@ describe("quarantineAndRemoveDirectory", () => {
         expect(existsSync(target)).toBe(false);
         expect(existsSync(result.quarantineRoot)).toBe(false);
         expect(validated[0]).toBe(target);
-        expect(basename(validated[1])).toMatch(/^\.ccc-cleanup-[a-f0-9]{32}$/);
+        expect(basename(validated[1])).toMatch(/^\.ccc-removing-[a-f0-9]{32}$/);
         expect(basename(validated[2])).toBe("device");
     });
 
@@ -296,11 +296,14 @@ describe("quarantineAndRemoveDirectory", () => {
 
     it("removes what an earlier cleanup left that was ended, but nothing that was not its own", () => {
         const root = mkdtempSync(join(tmpdir(), "ccc-safe-cleanup-left-")); roots.push(root);
-        const left = join(root, `.ccc-cleanup-${"a".repeat(32)}`), kept = join(root, `.ccc-cleanup-${"b".repeat(32)}`), target = join(root, "device");
+        const left = join(root, `.ccc-removing-${"a".repeat(32)}`), kept = join(root, `.ccc-removing-${"b".repeat(32)}`), target = join(root, "device");
         for (const folder of [join(left, "other"), join(kept, "other"), target]) { mkdirSync(folder, { recursive: true }); writeFileSync(join(folder, "disk.vhdx"), "disk"); }
         writeFileSync(join(kept, "not-ours"), "");
+        // Versions before the mark could leave something of the user in theirs.
+        const earlier = join(root, `.ccc-cleanup-${"c".repeat(32)}`);
+        mkdirSync(join(earlier, "other"), { recursive: true });
         quarantineAndRemoveDirectory(target, () => undefined);
-        expect(readdirSync(root)).toEqual([basename(kept)]);
+        expect(readdirSync(root).sort()).toEqual([basename(earlier), basename(kept)]);
         expect(readFileSync(join(kept, "other", "disk.vhdx"), "utf8")).toBe("disk");
     });
 });

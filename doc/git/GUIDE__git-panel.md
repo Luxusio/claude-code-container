@@ -150,9 +150,8 @@ opens. Commit, switch, a local branch for a remote one, Stash, Pop, Push to the 
 and taking back are quick. Merge, rebase, cherry-pick, revert and every deletion (except taking back a new branch) always open the dialog. A switch in a folder
 that a session uses has a warning, so it is asked. Beside the commit button there is one that always opens the dialog.
 
-The hooks of a commit and the address of a push are asked about once for each repository and browser (`agreed.ts`). A session can
-change both, so the identity from the preview is kept: a hook that was written again and another address are asked about again.
-What a hook starts from other files is not part of it.
+The address of a push is asked about once for each repository and browser (`agreed.ts`). A session can change it, so the identity
+from the preview is kept, and another address is asked about again. Hooks are allowed before any change, see below.
 
 Taking back (`undo.ts`) is a request of its own that is looked at like any other. It is offered only while the branch and its
 commit are where the action left them. A commit is taken back with `uncommit`: its content stays staged and its message comes back.
@@ -168,6 +167,8 @@ A deleted branch comes back at its commit, but without its settings, such as the
   is the one of the panel is what Git itself answers to `git commit`, kept apart from the output of hooks. The content
   proves nothing, because everybody who commits the same index gets the same. If Git fails and HEAD has moved, the answer
   is `unconfirmed`. No message of a reflog is read for this.
+- `truncated` says that the list of changes ends at a limit (`src/git/domain/limits.ts`). `unlisted` counts changes whose name is not
+  UTF-8. They stop no simple save, whose message names them. An untracked repository inside the folder is no change.
 - The commit sheet reads the staged files from the index, not from the limited list. Each has an ID of its content. A
   file whose content changed is named with its present diff before the button works again.
 - Switch, merge, rebase, continue, abort, skip, stash and stash apply are refused, with the names, when they would write
@@ -234,6 +235,8 @@ A deleted branch comes back at its commit, but without its settings, such as the
   another copy reads objects from it (`objects/info/alternates`), or a folder outside is a worktree of a repository in it
   (`used-elsewhere`, with the folders). Such a worktree inside the copy would go with it and refuses it as `nested`. An ignored clone also names what only its tags or its
   reflog hold, but its branches, stash and HEAD have to be saved first.
+- A new copy gets the folder where `ccc @branch` looks for it, or the next free one. If the copy cannot be made, its new branch
+  goes again, unless it has moved since.
 - The place, inspection, objections and removal of a working copy are those of
   [repositories](../repository/GUIDE__working-copies.md) (`src/repository/application/working-copies.ts`). The panel adds
   only its words and confirmations. The copy of a submodule or bare repository is therefore not placed in a Git directory.
@@ -244,9 +247,9 @@ A deleted branch comes back at its commit, but without its settings, such as the
 - Commands in the settings of a repository follow one rule, see below.
 - A branch can be another name of a second one (`git symbolic-ref`). The list shows both names. Deleting it removes only
   the name. When the real branch is deleted, its other names do not count as places that keep its commits.
-- Hooks, signing and credential helpers of the user run. Their output goes to the page only, without logins in addresses.
+- Hooks that the user has allowed, signing and credential helpers of the user run. Their output goes to the page only, without logins in addresses.
 
-## Commands and connections of a repository
+## Commands, hooks and connections of a repository
 
 Anything that can write in a repository, for example a session in a container, can name programs in its settings. Such a
 command runs on this computer only after the user allowed exactly this command (`gitTrust`, kept for the `.git` directory itself and not for its path). A preview
@@ -261,6 +264,15 @@ connects follow the same rule, because Git on this computer would send the user'
 - What counts as a connection: every setting of `http` except those for speed, size and protocol version (so also ones of a
   later Git), `url.*.insteadOf` and `pushInsteadOf`, `credential.*`, proxies and LFS addresses of a remote, `lfs.url`,
   `protocol.*.allow`, `ssh.variant`, bundle addresses and `transfer.credentialsInUrl`.
+- Hooks are files and not settings, but they follow the same rule (`src/git/adapters/hooks.ts`). A hook is allowed by its
+  whole content, once: the same content runs without a question from then on, and another content is asked about again. The
+  question shows the text of a hook in the repository and the path of any other one. Hooks in a folder that the user's own
+  settings name, outside of the repository, need no question. The files next to a hook are asked about in the same way, and
+  so are those one folder above for Husky (`.husky/_`). Other files of the project that a hook starts are not part of the
+  answer, and the question says so. Files behind a link to a folder count as well. More than 500 files are too many to look at.
+- What only one request needs is asked when it is previewed (`Preview.untrusted`, answered by `gitTrust` with that request): links
+  that lead out of the Git directory, `exec` lines of a stopped rebase, and what a repository on this computer runs when it
+  receives a push.
 - The question shows no login. Logins in addresses, values of headers and secrets are replaced by `•••`. A change of a hidden
   part is asked about again.
 - Until then the panel only reads, without these settings, and nothing is written, fetched or pushed.
@@ -271,30 +283,42 @@ connects follow the same rule, because Git on this computer would send the user'
   Otherwise the empty copy is replaced by a plain `git worktree add`, so `post-checkout` runs exactly as in a terminal. In
   particular it gets no `GIT_DIR`, with which its Git commands for another repository would change the new copy. If the hook
   moved the copy to another branch or commit, the answer says where it is.
-- Reading uses a copy of the settings from the moment of the check, so a command that is added later has no effect. The
-  copy lies in the temporary folder. The next start of CCC removes those of a process that was killed. Fetch
-  and push do not enter submodules.
+- Reading and changing use a copy of the settings from the moment of the check, so a command that is added later has no effect.
+  A change gets a private folder of its own in `~/.ccc/server/git-changes` (`frozen.ts`), which Git takes for the shared Git
+  directory: the allowed settings and the allowed content of the hooks are in there, everything else leads to the real
+  directory. `core.worktree` is left out, so Git writes in the folder that the panel shows. Hooks and the
+  files next to them run from a copy in which they find each other, with the project around them as links (`hook-tree.ts`), and
+  they get the variables that Git itself gives. What a hook writes next to itself is put into the real folder afterwards. Filters,
+  merge drivers, credential helpers and signature programs get no variables that lead to the private folders, so they can work in
+  another repository. Only Git LFS keeps them, because it reads settings that name programs. Edits inside of submodules are not looked for, because Git would start itself
+  there with other settings. Automatic cleanup of Git does not start after a change of the panel. The next start of CCC removes the folders of
+  a process that was killed, once its Git has ended too. Fetch and push do not enter submodules.
+- A stopped rebase, `am`, cherry-pick or revert goes on from a copy of its state that was looked at (`stopped.ts`), and what Git
+  has written is put into the real place afterwards, also by a later start of CCC. That start first checks that HEAD and the state
+  folders are as Git left them. If somebody has worked there since, they win: the result is kept beside (`ccc-git-kept-…`), the
+  panel shows it with its commit, and it can become a branch or be forgotten. If its options name a way to merge that Git
+  does not bring itself, or options for patches that Git does not write there, the panel can only abort it and names the terminal.
+- A repository on this computer that receives a push follows the same rules, also if the push updates its files
+  (`receive.denyCurrentBranch=updateInstead`): a hook of CCC does there what Git would do, with the settings that were looked at.
+- Before every change CCC looks for links in the Git directory that lead out of it, and for pipes (`links.ts`). Git would write
+  through them. A link is asked about once, for exactly this link and this place, and what is behind it follows the same rule.
+  So a repository of `git-new-workdir` or `repo`, or `objects` on another disk, works after one answer. A pipe is refused. `hooks`
+  and `info` may lead elsewhere, because Git only reads them. A `.git` folder that names another one in `commondir` is not opened.
+- Only a command that writes settings gets the real file. It starts no program.
 
 What still runs without this question when the user stages, commits, switches, merges, rebases, fetches or pushes, also in
 Docker projects:
 
-- **Hooks in `.git/hooks`.** They are files and not settings, and a session in a container can write them. The commit sheet
-  names those of a commit, until the user has agreed to exactly these files. Others, such as `pre-push`, `post-checkout`, `post-merge`, `reference-transaction` and
-  `post-index-change`, are not named. Set `core.hooksPath` in your global settings to a folder of your own to use no hook of
-  a repository.
 - Filters, helpers, signing and SSH commands of the user's own settings. Files such as `.gitattributes` choose which of these
   filters a file uses, and some of them, for example a linter in a hook, read files of the repository.
 - **The address of a remote** (`remote.*.url` and `pushurl`). The push sheet shows it, Fetch does not. Git asks the credential
   helper only for the login of that host. A helper that answers for every host gives its login to any address, so limit it to
   one host (`credential.https://<host>.helper`). A `.lfsconfig` in the files can name an LFS server in the same way.
-- If a remote is a folder on this computer, the hooks and settings of that folder, as with any push there.
-- A command that is written into the settings in the moment between the last check and the start of a change. It could as
-  well be a hook. Previews and the display have no such gap.
 
 ## One way to run Git
 
 `src/git/adapters/process.ts` is the only place that starts Git for this panel, the repositories, the installation of
-plugins and the integrations. It removes variables of a calling Git, ends the whole process group, limits time and output,
+plugins and the integrations. `src/git/adapters/host-git.ts` does the same for `ccc` in a terminal, which waits for each answer. It removes variables of a calling Git, ends the whole process group, limits time and output,
 hides logins in addresses, and gives every reading command its safe options: no file watcher, no signature program, no
 external diff, no look into submodules. The callers add their options and their kind of error.
 
@@ -320,7 +344,7 @@ in the conflict editor. File names that are not UTF-8 are counted as not shown.
 ## Checks
 
 ```sh
-npx vitest run src/__tests__/git-staging.test.ts src/__tests__/git-direct.test.ts src/__tests__/web-git-hands.test.ts src/__tests__/git-history.test.ts src/__tests__/git-remote.test.ts src/__tests__/git-safety.test.ts src/__tests__/git-protection.test.ts src/__tests__/git-commands.test.ts src/__tests__/git-working-copies.test.ts src/__tests__/git-panel.test.ts src/__tests__/git-choices.test.ts src/__tests__/git-list.test.ts src/__tests__/git-answers.test.ts src/__tests__/git-index-lock.test.ts
+npx vitest run src/__tests__/git-staging.test.ts src/__tests__/git-direct.test.ts src/__tests__/web-git-hands.test.ts src/__tests__/git-history.test.ts src/__tests__/git-remote.test.ts src/__tests__/git-safety.test.ts src/__tests__/git-protection.test.ts src/__tests__/git-commands.test.ts src/__tests__/git-working-copies.test.ts src/__tests__/git-panel.test.ts src/__tests__/git-choices.test.ts src/__tests__/git-list.test.ts src/__tests__/git-answers.test.ts src/__tests__/git-index-lock.test.ts src/__tests__/git-frozen.test.ts src/__tests__/host-git.test.ts
 PW=<playwright-core> BIN=<chromium> node scripts/real-tests/git-panel.mjs [folder for pictures]
 PW=<playwright-core> BIN=<chromium> node scripts/real-tests/git-page.cjs [folder for pictures]
 PW=<playwright-core> BIN=<chromium> node scripts/real-tests/git-direct.cjs [folder for pictures]

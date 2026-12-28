@@ -7,6 +7,7 @@ import {mkdtempSync, rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {fileURLToPath} from "node:url";
+import {closingAgent} from "../closing-agent.js";
 
 const native = vi.hoisted(() => ({home: "", inputs: [] as Buffer[], spawn: vi.fn(), spawnSync: vi.fn()}));
 vi.mock("os", async original => ({...await original<typeof import("os")>(), homedir: () => native.home}));
@@ -203,5 +204,70 @@ describe.skipIf(process.platform === "win32")("actual container host-browser she
     it("returns nonzero when the private HTTP endpoint never responds", async () => {
         neverRespond = true; const result = await run([literalUrl]);
         expect(result.code).not.toBe(0); expect(requests).toHaveLength(1); expect(result.stderr).not.toContain(token);
+    });
+});
+
+describe("a sign-in that comes back to a port of the container", () => {
+    const freePort = () => new Promise<number>(done => { const probe = createServer().listen(0, "127.0.0.1", () => { const own = (probe.address() as {port: number}).port; probe.close(() => done(own)); }); });
+    const ask = (path: string, method = "GET", body = "") => new Promise<{status?: number; id?: unknown; body: string}>((resolve, reject) => {
+        const req = request({hostname: "127.0.0.1", port, path, method, agent: closingAgent, headers: {Authorization: `Bearer ${token}`, "Content-Type": "application/json;charset=utf-8"}}, res => {
+            let output = ""; res.on("data", chunk => {output += chunk;}); res.once("end", () => resolve({status: res.statusCode, id: res.headers["x-ccc-sign-in"], body: output}));
+        });
+        req.once("error", reject); req.end(body);
+    });
+
+    it("carries the visit of the browser to the shim and the answer back, only with the token", async () => {
+        await start(); const own = await freePort();
+        const opened = await ask("/host/open-url", "POST", JSON.stringify({url: `https://login.invalid/a?redirect_uri=${encodeURIComponent(`http://localhost:${own}/callback`)}`}));
+        expect(opened).toMatchObject({status: 204, id: expect.stringMatching(/^[a-f0-9]{32}$/)});
+        const path = `/host/sign-in/${String(opened.id)}`;
+        expect((await send("", {Authorization: "Bearer other"}, "GET", path)).status).toBe(401);
+        const visit = new Promise<string>((resolve, reject) => {
+            request({hostname: "127.0.0.1", port: own, path: "/callback?code=fake", headers: {Host: `localhost:${own}`}, agent: closingAgent}, res => {
+                let output = ""; res.on("data", chunk => {output += chunk;}); res.once("end", () => resolve(`${res.statusCode} ${output}`));
+            }).once("error", reject).end();
+        });
+        expect(JSON.parse((await ask(path)).body)).toEqual({port: own, target: "/callback?code=fake"});
+        expect((await ask(path, "POST", "{}")).status).toBe(400);
+        expect((await ask(path, "POST", JSON.stringify({status: 200, body: Buffer.from("done").toString("base64")}))).status).toBe(204);
+        expect(await visit).toBe("200 done");
+        expect((await ask(path)).status).toBe(410);
+    });
+
+    const isFree = (own: number) => new Promise<boolean>(done => { const link = connect(own, "127.0.0.1"); link.once("connect", () => { link.destroy(); done(false); }).once("error", () => done(true)); });
+    const signIn = (own: number) => JSON.stringify({url: `https://login.invalid/a?redirect_uri=${encodeURIComponent(`http://localhost:${own}/callback`)}`});
+    const child = () => Object.assign(new EventEmitter(), {unref: vi.fn(), kill: vi.fn(), stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough()});
+
+    it.each([["unsupported", 501], ["darwin", 502]] as const)("keeps no port when the browser cannot be opened (%s)", async (platform, status) => {
+        await start(platform); const own = await freePort();
+        native.spawn.mockImplementation(() => { const opener = child(); queueMicrotask(() => {opener.emit("spawn"); opener.emit("exit", 1); opener.emit("close", 1);}); return opener; });
+        expect(await ask("/host/open-url", "POST", signIn(own))).toMatchObject({status, id: undefined});
+        expect(await isFree(own)).toBe(true);
+    });
+
+    it("keeps no port for one who went away before the browser was open", async () => {
+        await start(); const own = await freePort(), opener = child(), body = signIn(own);
+        native.spawn.mockReturnValue(opener);
+        const gone = request({hostname: "127.0.0.1", port, path: "/host/open-url", method: "POST", headers: {Authorization: `Bearer ${token}`, "Content-Type": "application/json"}});
+        gone.once("error", () => {}); gone.end(body);
+        await vi.waitFor(() => expect(native.spawn).toHaveBeenCalled());
+        expect(await isFree(own)).toBe(false);
+        gone.destroy(); await new Promise(done => setTimeout(done, 100));
+        opener.emit("spawn"); opener.emit("exit", 0); opener.emit("close", 0);
+        await vi.waitFor(async () => expect(await isFree(own)).toBe(true));
+    });
+
+    it("says so when too many sign-ins wait already", async () => {
+        await start();
+        const ports = await Promise.all(Array.from({length: 5}, freePort));
+        for (const own of ports.slice(0, 4)) expect((await ask("/host/open-url", "POST", signIn(own))).status).toBe(204);
+        native.spawn.mockClear();
+        expect((await ask("/host/open-url", "POST", signIn(ports[4]))).status).toBe(409);
+        expect(native.spawn).not.toHaveBeenCalled();
+    });
+
+    it("gives no ID for a page that does not come back here", async () => {
+        await start();
+        expect(await ask("/host/open-url", "POST", JSON.stringify({url: literalUrl}))).toMatchObject({status: 204, id: undefined});
     });
 });

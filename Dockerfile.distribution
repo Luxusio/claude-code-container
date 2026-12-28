@@ -44,7 +44,10 @@ RUN apt-get update && apt-get install -y \
 # LAYER 2: Chromium binary (multi-stage에서 복사, 캐시 독립)
 # ============================================================
 COPY --from=chromium-dl /opt/browsers /opt/browsers
-RUN ln -s "$(find /opt/browsers -name chrome -type f | head -1)" /usr/bin/chromium
+# Everybody can add browsers with `playwright install`, whatever UID ccc gets. Chromium
+# stays with root: Playwright deletes browsers it does not need, but only if it may.
+RUN install -d -m 1777 /opt/browsers /opt/browsers/.links && \
+    ln -s "$(find /opt/browsers -name chrome -type f | head -1)" /usr/bin/chromium
 
 # ============================================================
 # LAYER 3: Docker CLI (무겁고 절대 안 바뀜)
@@ -154,9 +157,8 @@ RUN git config --global --add safe.directory '*'
 USER root
 # /home/ccc/.codex/packages is the mount point of the ccc-codex-packages volume;
 # owning it here makes Docker initialize a new volume as ccc:ccc.
-RUN mkdir -p /home/ccc/.ccc/labs /home/ccc/.codex/packages /host-stage && \
-    touch /host-stage/gitconfig && \
-    chown -R ccc:ccc /home/ccc/.ccc /home/ccc/.codex /host-stage
+RUN mkdir -p /home/ccc/.ccc/labs /home/ccc/.codex/packages && \
+    chown -R ccc:ccc /home/ccc/.ccc /home/ccc/.codex
 USER ccc
 
 # ============================================================

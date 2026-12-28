@@ -478,6 +478,15 @@ describe("modeled native Windows executable search", () => {
 });
 
 describe("native Podman capture", () => {
+    it.each([
+        ["linux", { status: 125, stdout: "", stderr: "Error: cannot connect\nmore" }, "Podman does not answer (Error: cannot connect). Check it with: podman info."],
+        ["darwin", { status: 125, stdout: "", stderr: "" }, "Podman does not answer. Start its machine with: podman machine start."],
+        ["darwin", { status: null, stdout: "", stderr: "", error: Object.assign(new Error("late"), { code: "ETIMEDOUT" }) }, "Podman did not answer within 5 seconds. Start its machine with: podman machine start."],
+    ] as const)("says on %s how to start a Podman that does not answer, and how to use Docker instead", (platform, result, message) => {
+        native.spawnSync.mockReturnValueOnce(result);
+        expect(() => captureNativeRuntimeInvocation("podman", { env: captureEnvironment(), cwd: "/fixture/work", platform }))
+            .toThrow(`${message} To use Docker instead: ccc --runtime docker, or CCC_RUNTIME=docker for every start.`);
+    });
     it("keeps actual local mode without a socket service after late remote selectors and preserves captured store options", () => {
         native.spawnSync.mockReturnValueOnce(successful(podmanInfo(false, { transientStore: true, graphOptions: { "overlay.mountopt": "nodev", "overlay.mount_program": { Executable: "/fixture/bin/fuse-overlayfs", Version: "synthetic" }, "overlay.imagestore": "/fixture/images/a", "overlay.additionalImageStores": ["/fixture/images/a", "/fixture/images/b"] } })));
         const invocation = captureNativeRuntimeInvocation("podman", { env: captureEnvironment(), cwd: "/fixture/work", platform: "linux" });

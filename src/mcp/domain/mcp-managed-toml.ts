@@ -40,9 +40,10 @@ function forCodex({headers, type: _type, ...server}: McpServerConfig): McpServer
     return headers === undefined ? server : {http_headers: headers, ...server};
 }
 
-function codexMcpServerBlock(name: string, server: McpServerConfig): string {
+/** `plain`: as before CCC translated anything for Codex. */
+function codexMcpServerBlock(name: string, server: McpServerConfig, plain = false): string {
     const lines = [`[mcp_servers.${quoteTomlKey(name)}]`];
-    if (server.url) server = forCodex(server);
+    if (server.url && !plain) server = forCodex(server);
     const orderedKeys = ["command", "args", "url", "env", "bearer_token_env_var"];
     const keys = [
         ...orderedKeys.filter((key) => Object.prototype.hasOwnProperty.call(server, key)),
@@ -214,50 +215,71 @@ function tomlStringArray(value: string): string[] | undefined {
     return values;
 }
 
-function codexAssignmentUsesRetiredX11Server(code: string): boolean {
+/** The words of `command` or `args`. Undefined for any other line. */
+function programWords(code: string): string[] | undefined {
     // This is one real root-table assignment, never text inside an env value.
     const assignment = /^\s*("(?:[^"\\\n]|\\.)*"|'[^'\n]*'|[A-Za-z0-9_-]+)\s*=([\s\S]*)$/.exec(code);
-    if (!assignment) return false;
+    if (!assignment) return undefined;
     let key: string;
     try {
         key = assignment[1].startsWith('"') || assignment[1].startsWith("'") ? tomlStringValue(assignment[1]) : assignment[1];
     } catch {
-        return false;
+        return undefined;
     }
-    if (key !== "command" && key !== "args") return false;
+    if (key !== "command" && key !== "args") return undefined;
     const value = assignment[2].trim();
     try {
-        const values = key === "args" ? tomlStringArray(value)
-            : tomlStringEnd(value, 0) === value.length ? [tomlStringValue(value)] : undefined;
-        return values?.some((token) => RETIRED_X11_MCP_SERVERS.has(token)) || false;
+        return key === "args" ? tomlStringArray(value) ?? []
+            : tomlStringEnd(value, 0) === value.length ? [tomlStringValue(value)] : [];
     } catch {
-        return false; // preserve unrecognized user configuration
+        return []; // preserve unrecognized user configuration
     }
 }
+
+/** Whether CCC once wrote a server that starts so. A server with one of its names can also be the user's own. */
+const startsForCcc = (words: readonly string[]) => words.some(word => RETIRED_X11_MCP_SERVERS.has(word) || /^\/opt\/ccc\/(?:dist\/)?(?:device-)?lab-mcp\/server\.mjs$/.test(word))
+    || words[0] === "mise" && words.some(word => /^chrome-devtools-mcp(?:@latest)?$/.test(word)) && words.some(word => word.endsWith("/usr/bin/chromium"));
+
+/** The block is the end of what CCC writes, so without it the text was cut off. */
+export const isWholeCodexConfig = (text: string) => text.includes(CODEX_MANAGED_END);
 
 /** The names in the line of the block that lists them. Undefined in a block of an earlier CCC. */
 function managedNames(block: readonly TomlStatement[]): string[] | undefined {
     const line = block.find(({raw}) => raw.startsWith(CODEX_MANAGED_NAMES));
     try { return line && (JSON.parse(line.raw.slice(CODEX_MANAGED_NAMES.length)) as string[]); } catch { return undefined; }
 }
-/** What others wrote between the marks: every table but those of the servers that CCC wrote there. */
-function foreignTables(block: readonly TomlStatement[]): TomlStatement[] {
-    const names = managedNames(block);
+/** The servers of `earlier` that stand in the block exactly as an earlier CCC wrote them. */
+function unchangedServers(block: readonly TomlStatement[], earlier: Record<string, McpServerConfig>): string[] {
+    const tables = new Map<string, string>();
+    let name: string | undefined;
+    for (const {raw, code} of block) {
+        if (isTomlTableHeader(code)) name = codexMcpTable(code)?.name;
+        if (name !== undefined) tables.set(name, (tables.get(name) ?? "") + raw);
+    }
+    return Object.entries(earlier).filter(([server, config]) => {
+        const found = tables.get(server)?.trim();
+        return found !== undefined && [codexMcpServerBlock(server, config), codexMcpServerBlock(server, config, true)].includes(found);
+    }).map(([server]) => server);
+}
+/** What others wrote between the marks: every table but those of the servers that CCC wrote there. An earlier CCC did not say which ones,
+ *  so there those count that it writes again now, and those that it wrote into the settings of Claude in the same words. */
+function foreignTables(block: readonly TomlStatement[], again: readonly string[], earlier: () => Record<string, McpServerConfig>): TomlStatement[] {
+    const names = managedNames(block) ?? [...again, ...unchangedServers(block, earlier())];
     let foreign = true;
     return block.filter(({raw, code}) => {
         if (isTomlTableHeader(code)) {
             const table = codexMcpTable(code);
-            foreign = !table || names !== undefined && !names.includes(table.name);
+            foreign = !table || !names.includes(table.name);
         }
         return foreign && ![CODEX_MANAGED_NOTE, ""].includes(raw.trim()) && !raw.startsWith(CODEX_MANAGED_NAMES);
     });
 }
 
-/** Servers that the text defines, in whatever way TOML allows. */
-function definedServers(configToml: string): Set<string> {
+/** Servers that the text defines, in whatever way TOML allows. With `starts` only those with a program or an address. */
+function definedServers(statements: readonly TomlStatement[], starts = false): Set<string> {
     const names = new Set<string>();
     let table: string[] = [];
-    for (const {code} of tomlStatements(configToml)) try {
+    for (const {code} of statements) try {
         const text = code.trim();
         let path = table;
         if (isTomlTableHeader(code)) path = table = tomlKeyComponents(text.replace(/^\[+|\]+$/g, "").trim()) ?? [];
@@ -265,19 +287,31 @@ function definedServers(configToml: string): Set<string> {
             const key = /^((?:"(?:[^"\\]|\\.)*"|'[^']*'|[^"'=])+)=/.exec(text)?.[1];
             path = [...table, ...(key ? tomlKeyComponents(key.trim()) ?? [] : [])];
         }
-        if (path[0] === "mcp_servers" && path.length > 1) names.add(path[1]);
+        if (path[0] !== "mcp_servers" || path.length < 2) continue;
+        // `name = { … }` holds everything in one line.
+        if (!starts || !isTomlTableHeader(code) && (path.length === 2 || path.length === 3 && ["command", "url"].includes(path[2]))) names.add(path[1]);
     } catch { /* A key that CCC cannot read is none of its servers. */ }
     return names;
 }
 
-function stripCodexManagedMcpTables(configToml: string): string {
+/** `mcp_servers = { … }` on one line. TOML lets nobody add a server to it anywhere else. */
+export function hasClosedServers(configToml: string): boolean {
+    for (const {code} of tomlStatements(configToml)) {
+        if (isTomlTableHeader(code)) return false;
+        const key = /^\s*([A-Za-z0-9_-]+|"[^"\\]*"|'[^']*')\s*=\s*\{/.exec(code)?.[1];
+        if (key?.replace(/["']/g, "") === "mcp_servers") return true;
+    }
+    return false;
+}
+
+function stripCodexManagedMcpTables(configToml: string, again: readonly string[], earlier: () => Record<string, McpServerConfig>): string {
     const statements = tomlStatements(configToml);
     const unmanaged: TomlStatement[] = [];
     for (let i = 0; i < statements.length; i += 1) {
         if (statements[i].raw.trim() === CODEX_MANAGED_BEGIN) {
             const end = statements.findIndex((statement, index) => index > i && statement.raw.trim() === CODEX_MANAGED_END);
             if (end !== -1) {
-                const foreign = foreignTables(statements.slice(i + 1, end));
+                const foreign = foreignTables(statements.slice(i + 1, end), again, earlier);
                 if (foreign.length) unmanaged.push({raw: "\n", code: "\n"}, ...foreign);
                 i = end;
                 continue;
@@ -286,14 +320,21 @@ function stripCodexManagedMcpTables(configToml: string): string {
         // Codex may have taken one of the two marks away together with a table.
         if (![CODEX_MANAGED_BEGIN, CODEX_MANAGED_END].includes(statements[i].raw.trim())) unmanaged.push(statements[i]);
     }
-    const removedNames = new Set(["chrome-devtools", "x11-display", "device-lab", "lab"]);
-
-    // Collect aliases first so even a subtable before its root is removed.
+    // Collect them first so even a subtable before its root is removed.
+    const programs = new Map<string, string[]>();
     let table: ReturnType<typeof codexMcpTable>;
     for (const statement of unmanaged) {
         if (isTomlTableHeader(statement.code)) table = codexMcpTable(statement.code);
-        else if (table && !table.nested && codexAssignmentUsesRetiredX11Server(statement.code)) removedNames.add(table.name);
+        else if (table && !table.nested) {
+            const words = programWords(statement.code), known = programs.get(table.name) ?? [];
+            // The command comes first, wherever it stands in the table.
+            if (words) programs.set(table.name, /^\s*["']?args/.test(statement.code) ? [...known, ...words] : [...words, ...known]);
+        }
     }
+    const removedNames = new Set([...programs].filter(([, words]) => startsForCcc(words)).map(([name]) => name));
+    // Only a rest of a server of CCC says nothing about what it starts. It would keep CCC from adding the server again.
+    const defined = definedServers(unmanaged, true);
+    for (const name of ["chrome-devtools", "x11-display", "device-lab", "lab"]) if (!defined.has(name)) removedNames.add(name);
 
     const kept: string[] = [];
     let remove = false;
@@ -308,10 +349,11 @@ function stripCodexManagedMcpTables(configToml: string): string {
     return kept.join("").trimEnd();
 }
 
-export function renderCodexManagedMcpConfig(mcpServers: Record<string, McpServerConfig>, existing: string): string {
-    const preserved = stripCodexManagedMcpTables(existing);
+/** `earlier`: the servers that the last start of CCC wrote into the settings of Claude, perhaps with some that the user added. */
+export function renderCodexManagedMcpConfig(mcpServers: Record<string, McpServerConfig>, existing: string, earlier: () => Record<string, McpServerConfig> = () => ({})): string {
+    const preserved = stripCodexManagedMcpTables(existing, Object.keys(mcpServers), earlier);
     // A second table of the same name would make the whole file unreadable. The user's own one counts.
-    const defined = definedServers(preserved), servers = Object.entries(mcpServers).filter(([name]) => !defined.has(name));
+    const defined = definedServers(tomlStatements(preserved)), servers = hasClosedServers(preserved) ? [] : Object.entries(mcpServers).filter(([name]) => !defined.has(name));
     const managedBlock = [
         CODEX_MANAGED_BEGIN,
         CODEX_MANAGED_NOTE,

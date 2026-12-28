@@ -70,6 +70,14 @@ vi.mock("fs", async original => ({
     mkdirSync: native.mkdir, openSync: native.open, fstatSync: native.fstat,
     closeSync: native.close, rmSync: native.rm,
 }));
+// The mount proof reads and writes through this package.
+vi.mock("@ccc/safe-files", async original => {
+    const { posix } = await import("node:path");
+    return { ...await original<typeof import("@ccc/safe-files")>(),
+        createBelow: (root: string, path: string, content: string, options: unknown) => native.write(posix.join(root, path), content, options),
+        readBelow: (root: string, path: string) => native.read(posix.join(root, path)),
+        removeBelow: (root: string, path: string) => native.rm(posix.join(root, path), { force: true }) };
+});
 vi.mock("os", async original => ({
     ...await original<typeof import("node:os")>(), homedir: () => "/fixture/home",
 }));
@@ -118,7 +126,7 @@ vi.mock("@ccc/device-lab/device-lab-shared-state.js", async original => ({
 const id = "A".repeat(64);
 const name = "fixture-container";
 const request = { containerName: name, projectMountIdentity: "physical" };
-const createOptions = { encoding: "utf-8", stdio: ["inherit", "pipe", "inherit"], timeout: 30000, killSignal: "SIGKILL" };
+const createOptions = { encoding: "utf-8", stdio: ["inherit", "pipe", "inherit"], timeout: 600000, killSignal: "SIGKILL" };
 const cleanupOptions = { encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"], timeout: 30000, killSignal: "SIGKILL" };
 type SuppliedPorts = Parameters<typeof createNativeContainerCreateLifecycle>[0];
 const thrownValues = [["string", "native failure"], ["number", 7], ["boolean", false], ["null", null], ["undefined", undefined]] as const;
@@ -465,10 +473,9 @@ describe("actual creation application through native composition", () => {
     it.each([undefined, false, true])("preserves streams/order/debug=%s and exact pinned handoff", debug => {
         const f = fixture(); const output: string[] = [];
         vi.mocked(console.error).mockImplementation(message => { output.push(`error:${message}`); });
-        vi.mocked(console.log).mockImplementation(message => { output.push(`log:${message}`); });
         f.context.labWarning = () => { output.push("warning-fact"); return null; };
         expect(f.lifecycle.run({ ...request, debug })).toBe("public-name");
-        expect(output).toEqual([...(debug ? [`error:[ccc:debug] Container ${name} not found, creating`] : []), "log:Creating container...", "warning-fact"]);
+        expect(output).toEqual([...(debug ? [`error:[ccc:debug] Container ${name} not found, creating`] : []), "error:Creating container...", "warning-fact"]);
         expect(native.spawn).toHaveBeenCalledExactlyOnceWith("captured-runtime", f.args, createOptions);
         expect(f.order).toEqual(["lock:mount-physical", "args", "project", "device", "filesystem", "project", "device", "filesystem", "mcp", "ssh", "git", `finish:${id}`]);
         for (const port of [f.ports.verifyCreated, f.ports.syncMcp, f.ports.fixSsh, f.ports.syncGit, f.ports.finish]) expect(port).toHaveBeenCalledExactlyOnceWith(id);
@@ -477,12 +484,12 @@ describe("actual creation application through native composition", () => {
 
     it.each(["unsupported nested virtualization", undefined])("reads warning facts lazily and preserves reason %s", unsupportedReason => {
         const f = fixture(); const order: string[] = [];
-        vi.mocked(console.log).mockImplementation(message => { order.push(`log:${message}`); });
+        vi.mocked(console.error).mockImplementation(message => { order.push(`error:${message}`); });
         vi.mocked(console.warn).mockImplementation(message => { order.push(`warn:${message}`); });
         f.context.labWarning = () => { order.push("fact"); return { unsupportedReason }; };
         f.lifecycle.run(request);
         expect(order).toEqual([
-            "log:Creating container...", "fact",
+            "error:Creating container...", "fact",
             `warn:[ccc] lab-runner profile requested but nested VM support is unavailable: ${unsupportedReason}`,
             "warn:[ccc] no lab state volume is mounted; device-lab reports linux-vm as unsupported/SKIP.",
         ]);
@@ -496,14 +503,14 @@ describe("actual creation application through native composition", () => {
             expect(f.context.prepareRunArgs).not.toHaveBeenCalled();
             expect(native.spawn).not.toHaveBeenCalled();
         }
-        expect(console.log).not.toHaveBeenCalled();
+        expect(console.error).not.toHaveBeenCalled();
     });
 
     it.each([1, null])("native status %s fails without compensation", status => {
         native.spawn.mockReturnValue(result(status, id));
         const f = fixture();
         expect(() => f.lifecycle.run(request)).toThrow("Failed to create container");
-        expect(console.error).toHaveBeenCalledExactlyOnceWith("original-init-hint");
+        expect(vi.mocked(console.error).mock.calls).toEqual([["Creating container..."], ["original-init-hint"]]);
         expect(native.spawn).toHaveBeenCalledTimes(1);
         expect(f.context.explicitlyNotFound).not.toHaveBeenCalled();
     });
@@ -516,6 +523,20 @@ describe("actual creation application through native composition", () => {
         expect(f.context.explicitlyNotFound).not.toHaveBeenCalled();
         expect(f.ports.finish).not.toHaveBeenCalled();
         expect(f.ports.syncMcp).not.toHaveBeenCalled();
+    });
+
+    it("gives the start back only after the engine refused, not while it may still be working", () => {
+        const afterRefusedCreate = vi.fn();
+        const ports = createNativeContainerCreatePorts({
+            createCli: "captured-runtime", createFailureHint: "original-init-hint", afterRefusedCreate,
+            prepareRunArgs: () => [], labWarning: () => null, explicitlyNotFound: () => true,
+        });
+        ports.reportCreateFailure("timeout");
+        expect(afterRefusedCreate).not.toHaveBeenCalled();
+        expect(console.error).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("run the same command again"));
+        ports.reportCreateFailure("refused");
+        expect(afterRefusedCreate).toHaveBeenCalledOnce();
+        expect(console.error).toHaveBeenLastCalledWith("original-init-hint");
     });
 
     it("keeps native create causes out of semantic results across interleaved adapter instances", () => {
@@ -531,8 +552,8 @@ describe("actual creation application through native composition", () => {
         const firstCauses: unknown[] = [], secondCauses: unknown[] = [];
         native.spawn.mockReturnValueOnce({ ...result(null), error: firstCause })
             .mockReturnValueOnce({ ...result(null), error: secondCause });
-        expect(first.create(first.prepareCreate(), cause => { firstCauses.push(cause); })).toEqual({ kind: "failed" });
-        expect(second.create(second.prepareCreate(), cause => { secondCauses.push(cause); })).toEqual({ kind: "failed" });
+        expect(first.create(first.prepareCreate(), cause => { firstCauses.push(cause); })).toEqual({ kind: "failed", reason: "refused" });
+        expect(second.create(second.prepareCreate(), cause => { secondCauses.push(cause); })).toEqual({ kind: "failed", reason: "refused" });
         expect(firstCauses).toEqual([firstCause]);
         expect(secondCauses).toEqual([secondCause]);
     });
@@ -826,12 +847,12 @@ describe("public Docker creation cutover", () => {
         const ready = vi.fn();
         startup.start(project, () => {}, { replacementGuard: () => false, onReady: ready, expectedRunningId: branch === "defer" ? id : undefined });
         const helperCalls = () => native.spawn.mock.calls.filter(call => call[1].includes("ccc-ssh-copy")
-            || call[1].includes("ccc-signing-key-rewrite") || call[1][0] === "cp" && String(call[1][1]).endsWith("server.mjs"));
+            || call[1].includes("ccc-gitconfig-install") || call[1][0] === "cp" && String(call[1][1]).endsWith("server.mjs"));
         expect(ready).toHaveBeenCalledExactlyOnceWith(id, {startedByInvocation: branch === "restart"});
         expect(helperCalls()).toEqual([]);
         startup.initialize(id);
         expect(helperCalls().map(call => call[1].includes("ccc-ssh-copy") ? "ssh"
-            : call[1].includes("ccc-signing-key-rewrite") ? "git" : "mcp"))
+            : call[1].includes("ccc-gitconfig-install") ? "git" : "mcp"))
             .toEqual(branch === "defer" ? ["ssh", "git"] : ["mcp", "ssh", "git"]);
         expect(native.spawn.mock.calls.filter(call => call[1][0] === "start").map(call => call[1])).toEqual(branch === "restart" ? [["start", id]] : []);
         expect(native.spawn.mock.calls.some(call => call[1][0] === "rm")).toBe(false);
@@ -915,20 +936,20 @@ describe("public Docker creation cutover", () => {
         const state = publicFixture(); state.createResult = result(0, id);
         expect(docker.startProjectContainer(project, () => {})).toBe(docker.getContainerName(project));
         state.existing = true;
-        native.spawn.mockClear(); native.family.mockClear(); vi.mocked(console.log).mockClear();
+        native.spawn.mockClear(); native.family.mockClear(); vi.mocked(console.error).mockClear();
         expect(docker.startProjectContainer(project, () => {})).toBe(docker.getContainerName(project));
         expect(native.family).not.toHaveBeenCalled();
         expect(native.spawn.mock.calls.some(call => call[1][0] === "run" && call[1][1] !== "--rm")).toBe(false);
-        expect(console.log).not.toHaveBeenCalledWith("Creating container...");
+        expect(console.error).not.toHaveBeenCalledWith("Creating container...");
     });
 
     it.each([undefined, "lab-runner"])("preserves lazy public lab warning profile=%s", profile => {
         publicFixture(); const order: string[] = [];
-        vi.mocked(console.log).mockImplementation(message => { order.push(`log:${message}`); });
+        vi.mocked(console.error).mockImplementation(message => { order.push(`error:${message}`); });
         vi.mocked(console.warn).mockImplementation(message => { order.push(`warn:${message}`); });
         expect(() => docker.startProjectContainer(project, () => {}, { profile })).toThrow("exact 64-hex container ID");
         expect(order).toEqual([
-            "log:Creating container...",
+            "error:Creating container...",
             ...(profile === "lab-runner" ? [
                 `warn:[ccc] lab-runner profile requested but nested VM support is unavailable: ${process.platform === "linux" ? "/dev/kvm is not available on the container host" : "nested virtualization from the CCC container requires a Linux container host"}`,
                 "warn:[ccc] no lab state volume is mounted; device-lab reports linux-vm as unsupported/SKIP.",
@@ -953,13 +974,13 @@ describe("public Docker creation cutover", () => {
         expect(native.spawn.mock.calls.filter(call => call[1].includes("{{.Id}}"))).toEqual([
             ["captured-runtime", ["inspect", IMAGE_NAME, "--format", "{{.Id}}"], { encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"], timeout: 5000, killSignal: "SIGKILL" }],
         ]);
-        expect(console.log).toHaveBeenCalledWith("Creating container...");
+        expect(console.error).toHaveBeenCalledWith("Creating container...");
     });
 
     it.each([1, null])("preserves exact native failure hint/status %s through public facade", status => {
         const state = publicFixture(); state.createResult = result(status);
         expect(() => docker.startProjectContainer(project, () => {})).toThrow("Failed to create container");
-        expect(console.error).toHaveBeenCalledExactlyOnceWith(docker.CONTAINER_INIT_UNAVAILABLE_HINT);
+        expect(vi.mocked(console.error).mock.calls).toEqual([["Creating container..."], [docker.CONTAINER_INIT_UNAVAILABLE_HINT]]);
         expect(native.spawn.mock.calls.some(call => call[1][0] === "rm")).toBe(false);
     });
 
@@ -968,7 +989,7 @@ describe("public Docker creation cutover", () => {
         native.family.mockImplementation((_prefix, operation) => { state.existing = true; return operation(); });
         expect(() => docker.startProjectContainer(project, () => {})).toThrow("appeared during creation preflight; refusing replacement.");
         expect(native.spawn.mock.calls.some(call => call[1][0] === "run" && call[1][1] !== "--rm")).toBe(false);
-        expect(console.log).not.toHaveBeenCalledWith("Creating container...");
+        expect(console.error).not.toHaveBeenCalledWith("Creating container...");
     });
 
     it.each([

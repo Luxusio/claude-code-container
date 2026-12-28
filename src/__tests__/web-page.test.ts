@@ -93,6 +93,31 @@ it("serves one private address: known files, own origin, strict policy", async c
     } finally { page.server.close(); page.server.closeAllConnections(); }
 });
 
+it("does not take a page that goes away while it sends for a defect", async context => {
+    await pagesArriveOrSkip(context);
+    const page = await startPage({assets:assets()}), path = new URL(page.url).pathname, log = vi.spyOn(console,"error").mockImplementation(() => undefined);
+    const keep = vi.fn(async () => ({status:200,body:{}}));
+    page.serve({api:keep,image:keep,file:keep});
+    try {
+        for (const [target,type] of [["/image/p/s","image/png"],["/file/p/a.txt","application/octet-stream"],["/api","application/json"]]) {
+            const arrived = new Promise<IncomingMessage>(done => { page.server.once("request",done); });
+            const sending = request(page.origin + path + target,{method:"POST",headers:{Origin:page.origin,"Content-Type":type,"Content-Length":"1000"}});
+            sending.on("error",() => undefined);
+            sending.write("{");
+            const req = await arrived, ended = new Promise(done => { req.once("close",done); });
+            sending.destroy();
+            await ended;
+            await new Promise(done => setTimeout(done,20));
+        }
+        expect(log).not.toHaveBeenCalled();
+        expect(keep).not.toHaveBeenCalled();
+        // A lost connection behind the page is still written down.
+        page.serve({api:keep,file:async () => { throw Object.assign(new Error("lost"),{code:"ECONNRESET"}); }});
+        expect((await fetch(page.origin + path + "/file/p/a.txt",{method:"POST",headers:{Origin:page.origin,"Content-Type":"application/octet-stream"},body:"x"})).status).toBe(500);
+        expect(log).toHaveBeenCalledWith(expect.stringContaining("internal"));
+    } finally { log.mockRestore(); page.server.close(); page.server.closeAllConnections(); }
+});
+
 it("packs the page and its files as the browser asks for it", async context => {
     await pagesArriveOrSkip(context);
     const page = await startPage({assets:assets()});

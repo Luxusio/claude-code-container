@@ -4,7 +4,7 @@ import { ensureMergeRequest, findCreated } from "../integration/application/inde
 import { serviceAddress } from "../integration/adapters/http.js";
 import { addedService } from "../integration/adapters/contributed.js";
 import { service } from "../integration/adapters/service.js";
-import { createdQuery, IntegrationError, issueKey, sameRepository, type BuiltinKind } from "../integration/domain/index.js";
+import { createdQuery, IntegrationError, issueKey, needsRepair, sameRepository, type BuiltinKind } from "../integration/domain/index.js";
 
 const open: {close(): void}[] = [];
 afterEach(() => { for (const s of open.splice(0)) s.close(); });
@@ -101,6 +101,36 @@ it("answers with the present key of an issue that was moved, on GitHub and GitLa
     expect(await gl.get("group/app#1",[])).toMatchObject({key:"group/app#1"});
     lab.faults.push({match:"/issues/6",status:301,headers:{Location:"/api/v4/projects/7/issues/6"}});
     expect(await gl.get("old/name#6",[])).toMatchObject({key:"group/third#6"});
+});
+it.each(["github","gitlab"] as const)("goes on with merge requests and issues of a repository that has a new name: %s", async kind => {
+    const s = kind === "github" ? await github(token) : await gitlab(token), at = "team/app", now = "group/shop";
+    open.push(s);
+    const c = connect(kind,s.url), forge = c.mergeRequests!(), request = {repository:at,source:"fix",target:"main",title:"t",body:""};
+    const first = await ensureMergeRequest(forge,request,async () => undefined);
+    s.issues.push({number:4,iid:4,title:"t",repository:now} as never);
+    s.renamed[at] = now;
+    Object.assign(s.merges[0],{state:kind === "github" ? "closed" : "merged",merged:true});
+    // Whoever knows only the earlier name sees that it is merged.
+    expect(await forge.list(at,"fix","main")).toMatchObject([{id:first.id,state:"merged",url:expect.stringContaining("/" + now + "/")}]);
+    expect(await forge.create({...request,source:"next"})).toMatchObject({id:"2",state:"open"});
+    await forge.review!(at,"2",["me"]);
+    expect(s.merges).toMatchObject([{source:"fix"},{source:"next",reviewers:[kind === "github" ? "me" : 7]}]);
+    const changes = c.changes!();
+    await changes.comment(at + "#4","다 됐습니다");
+    expect(await changes.commented(at + "#4","다 됐습니다",0)).toBe(true);
+    // Nothing leads on from a refusal at the present name.
+    const before = s.requests.length;
+    s.faults.push({match:"POST",status:403});
+    await expect(forge.create({...request,repository:now,source:"third"})).rejects.toMatchObject({code:"refused"});
+    expect([s.requests.length - before,s.merges.length]).toEqual([2,2]);
+});
+it("calls only a refused change a thing that exists already", async () => {
+    const hub = await github(token);
+    open.push(hub);
+    hub.faults.push({match:"/search/issues",status:422,body:{message:"Validation Failed",errors:[{message:"The listed repositories cannot be searched"}]}});
+    const error = await connect("github",hub.url).search("repo:team/ap",[],10).catch((e: unknown) => e);
+    expect(error).toMatchObject({code:"refused",message:expect.stringContaining("cannot be searched")});
+    expect(needsRepair(error)).toBe(true);
 });
 it("accepts keys of a plugin only if they are harmless, and compares its addresses with a remote", () => {
     const kind = "a.b/c" as const;

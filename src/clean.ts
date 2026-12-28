@@ -29,6 +29,7 @@ function formatCleanProgress(progress: CleanProgress): string {
         case "removing-image": return `Removing image ${progress.repository} (${progress.id})...`;
         case "image-kept": return `Kept image ${progress.repository} (${progress.id}).`;
         case "removing-volume": return `Removing volume ${progress.name}...`;
+        case "volume-kept": return `Kept volume ${progress.name}. A container still uses it.`;
         case "completed": return `\nDone. Removed ${progress.removed} item(s).`;
     }
 }
@@ -36,10 +37,8 @@ function formatCleanProgress(progress: CleanProgress): string {
 function formatCleanFailure(failure: CleanFailure): string {
     switch (failure.kind) {
         case "inventory-unavailable": return `Failed to list ${failure.inventory}; cleanup aborted.`;
-        case "unmanaged-container": return `Refusing to clean unmanaged container name: ${failure.name}`;
         case "stop-container-failed": return `Failed to stop container ${failure.name}; cleanup aborted.`;
         case "remove-container-failed": return `Failed to remove container ${failure.name}; cleanup aborted.`;
-        case "remove-volume-failed": return `Failed to remove volume ${failure.name}; cleanup aborted.`;
     }
 }
 

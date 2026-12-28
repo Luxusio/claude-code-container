@@ -40,7 +40,7 @@ const rule: z.ZodType<Rule> = z.strictObject({
     id:z.uuid(),name,project:z.uuid().optional(),enabled:z.boolean(),revision:z.int(),draft:definition.optional(),active:z.int().optional(),
     versions:z.array(z.strictObject({version:z.int(),at:z.number(),definition})),reviewed:z.array(z.string()),since:z.number(),on:z.number().optional(),
     by:z.strictObject({session:z.uuid(),words:z.string().max(1000),at:z.number(),before:z.strictObject({active:z.int().optional(),enabled:z.boolean(),name,draft:definition.optional()}).optional(),wrote:z.literal(true).optional()}).optional(),
-    stopped:z.string().max(1000).optional(),origin:origin.optional(),deleted:z.boolean().optional(),
+    stopped:z.string().max(1000).optional(),resting:z.literal(true).optional(),origin:origin.optional(),deleted:z.boolean().optional(),
 });
 /** Version 1 did not say whether a draft came from the agent. One that nobody can tell is the user's, so it is kept. */
 const fromFirst = (content: unknown) => !Array.isArray(content) ? content : (content as Rule[]).map(r => {
@@ -49,7 +49,7 @@ const fromFirst = (content: unknown) => !Array.isArray(content) ? content : (con
     return {...r,by:{...r.by,...(before.active !== r.active ? {wrote:true} : r.draft ? {before:{...before,draft:r.draft}} : {})}};
 });
 export function ruleStore() {
-    const store = jsonStore<Rule[]>({file:"automation/rules.json",version:2,schema:z.array(rule),initial:() => [],migrate:fromFirst});
+    const store = jsonStore<Rule[]>({file:"automation/rules.json",version:3,schema:z.array(rule),initial:() => [],migrate:(content,version) => version < 2 ? fromFirst(content) : content});
     let known: {stamp: string; rules: Rule[]} | undefined;
     return {
         /** Read for every event, so an unchanged file is not parsed again. Do not change what it returns. */

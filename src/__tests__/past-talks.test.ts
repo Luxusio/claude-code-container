@@ -278,3 +278,10 @@ it("lists ccc commands of other terminals while they run, and none that is a ses
     open.push({id:randomUUID(),pid:process.pid,state:"running",project,args:[],title:"Claude 1",refs:{checkouts:[checkout],cwdRef:checkout,environment:"docker",profile:"default",runtime:"claude"}});
     expect((await shown()).map(s => s.source)).toEqual(["ccc"]);
 });
+
+it("finds a conversation that begins with a big picture", async () => {
+    const picture = {type:"image",source:{type:"base64",media_type:"image/png",data:"A".repeat(3 * 1024 * 1024)}}, id = claude(1,"");
+    const path = join(home,".claude/projects",root.replace(/[^A-Za-z0-9]/g,"-"),id + ".jsonl"), rest = {sessionId:id,cwd:root,entrypoint:"cli",isSidechain:false};
+    write(path,[{type:"last-prompt",sessionId:id},{type:"user",message:{role:"user",content:[picture,{type:"text",text:"이 화면 고쳐 줘"}]},...rest}],1);
+    expect(await list()).toMatchObject([{id,title:"이 화면 고쳐 줘"}]);
+});

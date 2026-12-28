@@ -8,9 +8,14 @@ import { antigravityConversations, geminiConversations, openCodeConversations } 
 
 export type { PastConversation } from "./past-files.js";
 
+/** Claude takes up to 100 pictures with a prompt. One line this long is enough for several. */
+const longestPrompt = 64 * 1024 * 1024;
 async function claudeHead(place: Place, path: string): Promise<Head> {
-    const all = lines(await beginning(place,path,4 * chunk));
-    const prompts = all.filter(l => l.type === "user" && !l.isMeta && !l.isSidechain).map(l => object.safeParse(l.message).data?.content);
+    let length = 4 * chunk, text = await beginning(place,path,length), all = lines(text);
+    const promptsOf = () => all.filter(l => l.type === "user" && !l.isMeta && !l.isSidechain).map(l => object.safeParse(l.message).data?.content);
+    // A picture stands in the line of its prompt. While that line is cut, nothing tells yet that somebody wrote there.
+    while (promptsOf().every(isCommand) && Buffer.byteLength(text) >= length && length < longestPrompt) all = lines(text = await beginning(place,path,length *= 4));
+    const prompts = promptsOf();
     const cwd = all.find(l => typeof l.cwd === "string")?.cwd as string | undefined;
     // `claude -p` works for a program, not for the user.
     if (all.some(l => l.entrypoint === "sdk-cli")) return {settled:true};

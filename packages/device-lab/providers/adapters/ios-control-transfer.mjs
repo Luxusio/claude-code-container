@@ -1,3 +1,7 @@
+import { operationLimitMs, OPERATION_USUAL_MS } from "../domain/operation-limits.mjs";
+
+const IOS_TYPING_MS_PER_CHARACTER = 100;
+
 /** @param {import("../domain/ios-control-transfer.mjs").IosControlCommand} command */
 function frameIosControl(command) {
     const { name, args } = command;
@@ -31,14 +35,22 @@ function frameIosControl(command) {
     }
     return { path: "/actions", body: { actions: [{ type: "pointer", id: "finger1", parameters: { pointerType: "touch" }, actions: steps }], gesture } };
 }
-/** @param {(url:string, options:{method:string,body:string}) => Promise<unknown>} fetchJson
+/** The gesture itself and the typing take their own time on top of a usual request.
+ * @param {import("../domain/ios-control-transfer.mjs").IosControlCommand} command */
+function iosControlLimitMs(command) {
+    const { durationMs, text } = command.args;
+    const typed = command.name === "mobile_type_text" ? String(text).length * IOS_TYPING_MS_PER_CHARACTER : 0;
+    return operationLimitMs(OPERATION_USUAL_MS + (Number(durationMs) || 0) + typed);
+}
+/** @param {(url:string, options:{method:string,body:string,timeoutMs:number}) => Promise<unknown>} fetchJson
  * @param {import("../ports/ios-control-transfer.mjs").IosControlSession} session
  * @param {import("../domain/ios-control-transfer.mjs").IosControlCommand} command
  * @returns {Promise<import("../ports/ios-control-transfer.mjs").IosControlObservation>} */
 export async function performIosControl(fetchJson, session, command) {
     const request = frameIosControl(command);
     try {
-        await fetchJson(`${session.serverUrl}/session/${session.sessionId}${request.path}`, { method: "POST", body: JSON.stringify(request.body) });
+        await fetchJson(`${session.serverUrl}/session/${session.sessionId}${request.path}`, {
+            method: "POST", body: JSON.stringify(request.body), timeoutMs: iosControlLimitMs(command) });
         return { kind: "succeeded" };
     } catch (error) { return { kind: "failed", message: error instanceof Error ? error.message : String(error) }; }
 }

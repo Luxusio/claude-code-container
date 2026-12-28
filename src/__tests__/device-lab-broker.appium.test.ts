@@ -458,7 +458,7 @@ describe("device-lab host broker Appium session authority", () => {
     it("gives proxied WebDriver commands enough time for device-side clipboard work", () => {
         expect(appiumWebDriverRequestTimeoutMs(5000)).toBe(30000);
         expect(appiumWebDriverRequestTimeoutMs(60000)).toBe(60000);
-        expect(appiumWebDriverRequestTimeoutMs(600000)).toBe(300000);
+        expect(appiumWebDriverRequestTimeoutMs(600000)).toBe(600000);
     });
 
     it("retains null readiness evidence without inventing response or compensation fields", () => {
@@ -1204,10 +1204,6 @@ describe("device-lab host broker Appium session authority", () => {
         writeFileSync(installLock, lockBytes);
         let syntheticNow = 0;
         vi.spyOn(performance, "now").mockImplementation(() => syntheticNow);
-        vi.spyOn(Atomics, "wait").mockImplementation(() => {
-            syntheticNow += 400000;
-            return "timed-out";
-        });
         const commandRunner = vi.fn(() => ({ mode: "exec" as const, provider: "unexpected", status: 0, stdout: "", stderr: "" }));
         const { createDeviceBrokerServer: createIsolatedBrokerServer } = await isolatedDeviceLabPackage(packageRoot);
         const server = createIsolatedBrokerServer({ cwd: packageRoot, host: "127.0.0.1", port: 0, commandRunner });
@@ -1216,7 +1212,10 @@ describe("device-lab host broker Appium session authority", () => {
             { id: "pixel-install-lock", status: "running", backend: "android-emulator", appium: null },
         ]);
 
+        let passing: ReturnType<typeof setInterval> | undefined;
         try {
+            // The broker answers others while it waits, so only the clock has to pass.
+            passing = setInterval(() => { syntheticNow += 400000; }, 200);
             const response = await fetch(ownerRpcEndpoint(baseUrl, ownerId), {
                 method: "POST",
                 headers,
@@ -1230,6 +1229,7 @@ describe("device-lab host broker Appium session authority", () => {
             expect(commandRunner).not.toHaveBeenCalled();
             expect(readFileSync(installLock, "utf8")).toBe(lockBytes);
         } finally {
+            clearInterval(passing);
             await close(server);
             cleanupOwner(ownerId);
             rmSync(packageRoot, { recursive: true, force: true });
@@ -3860,7 +3860,7 @@ describe("device-lab host broker Appium session authority", () => {
             if (isStop(command)) {
                 expect(options.timeoutMs).toBeLessThanOrEqual(1000);
                 stopObserved = true;
-                now += 2000;
+                now += stateKey === "android" ? 40000 : 2000;
             }
             return {...command, status: 0, stderr: "", stdout: command.provider === "xcrun" && command.args?.join(" ") === "simctl list devices -j"
                 ? JSON.stringify({devices: {runtime: [{name: simulatorName, udid: "LATE-SIM-UDID", state: "Booted"}]}})

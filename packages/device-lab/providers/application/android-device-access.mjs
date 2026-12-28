@@ -1,3 +1,4 @@
+import { sourceShowsText } from "../domain/ui-source.mjs";
 /** Wait-only composition also serves the existing raw native wait exports.
  * @template Target @param {import('../ports/android-device-access.mjs').AndroidAccessWaitPorts<Target>} ports */
 export function createAndroidAccessWait(ports) {
@@ -24,7 +25,7 @@ export function createAndroidAccessWait(ports) {
                 else {
                     const source = read.value;
                     last = {found:false,source,timeoutMs:wait.timeoutMs};
-                    if (source.includes(String(text))) return {found:true,source,remotePath};
+                    if (sourceShowsText(source, String(text))) return {found:true,source,remotePath};
                 }
             }
             await wait.pause();
@@ -90,7 +91,7 @@ export function createAndroidDeviceAccess(ports) {
     function effect(name,target,args) {
         if (name === "device_screenshot") return ports.capture(target);
         if (name === "device_exec") {
-            const result = ports.executeShell(target,args.command);
+            const result = ports.executeShell(target,args.command,args.helperTimeoutMs ?? args.timeoutMs);
             return result.ok ? {kind:"executed",diagnostic:result.diagnostic} : {kind:"native-failure",diagnostic:result.diagnostic};
         }
         const remotePath = ports.uiPath(target.device);

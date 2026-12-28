@@ -1,5 +1,5 @@
 import type { AgentHost, Finish, Gate, TerminalRequest, WorkPlace } from "../ports/host.js";
-import { afterAbsence, follow, type Activity, type ActivityEvent } from "../domain/activity.js";
+import { afterAbsence, askedWithout, follow, stillAsked, type Activity, type ActivityEvent, type Asked, type ToolUse } from "../domain/activity.js";
 import { assigned as assignment, called, maximumAnswer, mostWrong, notKnown, overdue, questions, reminder, restoredWithin, type Field, type FieldValue, type Report } from "../domain/assignment.js";
 import { answerTo, endOf, fingerprint, isEnd, isReserved, maximumPrompt, maximumText, mainAgent, operator, reporter, type Delivered } from "../domain/message.js";
 import {
@@ -22,6 +22,8 @@ export interface ChildRequest {
     work?: WorkPlace;
 }
 const keptNotices = 300;
+/** The end of a cancelled task is asked for again after this time, until it is seen. */
+const stopsAgain = 30_000;
 /** `caller` is the session that asks. Nothing in the request itself says who it is from. */
 const originOf = (caller: string | undefined, {work}: ChildRequest) => caller ? "agent" as const : work && !work.said ? "automation" as const : "user" as const;
 const asks = (kind: Notice["kind"]) => kind === "input" || kind === "conflict" || kind === "limit";
@@ -45,14 +47,22 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
      *  these until the CLI takes what was written. */
     const held = new Set<string>(), released = new Set<string>();
     function release(id: string) { if (held.delete(id)) released.add(id); }
+    /** What the CLI of a session asks in its terminal now. */
+    const asked = new Map<string,Asked>();
+    /** The message of which a stopping agent heard that it is too long to be handed over. Saying it at every stop would never let it stop. */
+    const unfit = new Map<string,string>();
+    /** When the end of a cancelled task was last asked for. */
+    const dismissed = new Map<string,number>();
     /** When each session started others lately. */
     const starts = new Map<string, number[]>();
 
+    /** The one rule for a question that waits for the user: nobody answered it, and the user did not go on in the session after it was asked. */
+    const isAwaited = ({session,kind,status,at}: Notice) => status === "new" && asks(kind) && at > (find(session)?.prompted ?? 0);
     /** A question to the user waits until the user answers it, or types in the session after all. */
     function activityOf(s: Session): Activity | undefined {
         if (!working(s)) return undefined;
-        const asked = notices.filter(n => n.session === s.id && n.status === "new" && asks(n.kind) && n.at > (s.prompted ?? 0));
-        if (asked.length) return {state:"waiting",since:Math.min(...asked.map(n => n.at))};
+        const open = notices.filter(n => n.session === s.id && isAwaited(n));
+        if (open.length) return {state:"waiting",since:Math.min(...open.map(n => n.at))};
         // A job starts and ends by itself, so its hooks say nothing that its phase does not.
         return s.job ? undefined : s.activity;
     }
@@ -69,11 +79,10 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         else if (working(s)) host.fact?.({kind:"session",id:s.id});
     }
 
-    const isOpen = ({kind,status}: Notice) => status === "new" && asks(kind);
     /** Answered questions and ends of jobs are only history. The oldest ones go. */
     function forgetHandled() {
-        let surplus = notices.filter(n => !isOpen(n)).length - keptNotices;
-        for (let i = notices.length - 1; surplus > 0; i--) if (!isOpen(notices[i])) {
+        let surplus = notices.filter(n => !isAwaited(n)).length - keptNotices;
+        for (let i = notices.length - 1; surplus > 0; i--) if (!isAwaited(notices[i])) {
             notices.splice(i,1);
             surplus--;
         }
@@ -120,6 +129,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             starts.delete(gone.id);
             released.delete(gone.id);
             held.delete(gone.id);
+            for (const known of [asked,unfit,dismissed]) known.delete(gone.id);
             if (gone.assigned) host.reports?.drop(gone.id);
         }
         const own = initialPermission(environment), above = find(parent);
@@ -248,7 +258,8 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
     function check(request: ChildRequest) {
         const {provider,task,mode,work} = request, longest = work ? maximumPrompt : maximumText;
         if (!isProvider(provider)) throw new AgentError("invalid","Unknown runtime.");
-        if (!task.trim() || task.length > longest) throw new AgentError("invalid","Describe the task in 1 to " + longest + " characters.");
+        // The skill itself says what to do.
+        if (!task.trim() && !work?.skill || task.length > longest) throw new AgentError("invalid","Describe the task in 1 to " + longest + " characters.");
         if (work && (task.startsWith("-") || task.includes("\0"))) throw new AgentError("invalid","The text must not look like an option.");
         if (mode === "terminal" && provider === "antigravity") throw new AgentError("unsupported","Antigravity takes a task only as a job. Use mode job.");
         return provider;
@@ -302,7 +313,9 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
     }
     function question(s: Session, kind: keyof typeof questions) {
         const task = s.assigned!;
-        if (notices.some(n => n.session === s.id && isOpen(n) && n.at > (s.prompted ?? 0))) return;
+        if (notices.some(n => n.session === s.id && isAwaited(n))) return;
+        // If the question cannot be stored, this lets `look` ask it again.
+        task.quiet ??= host.now();
         task.question = record(s,"input",questions[kind],{own:true});
         delete task.quiet;
         host.changed?.();
@@ -310,7 +323,11 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
     }
     const unreported = (s: Session) => s.assigned !== undefined && s.assigned.reported === undefined && !s.assigned.cancelled && working(s);
     /** Its work is over. The end of its terminal follows, unless the user went on in it. */
-    function dismiss(s: Session) { if (working(s)) host.stop?.(s.id); }
+    function dismiss(s: Session) {
+        if (!working(s)) return;
+        dismissed.set(s.id,host.now());
+        host.stop?.(s.id);
+    }
     async function terminal(caller: string | undefined, parent: string | undefined, request: ChildRequest, place: string | undefined) {
         const provider = check(request), {task,work} = request;
         const earlier = started(parent,request);
@@ -352,7 +369,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
     }
     return {
         /** Reported by the hooks of the CLI: the name of an event and of a notification, never a text. */
-        heard(caller: string, event: ActivityEvent, notification?: string, byUser = false) {
+        heard(caller: string, event: ActivityEvent, notification?: string, byUser = false, tool?: ToolUse) {
             const s = lookup(caller,caller), before = s.activity?.state;
             if (s.job || !working(s)) return;
             delete s.starting;
@@ -366,7 +383,14 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
                 if (event === "UserPromptSubmit") { settled(s); delete s.assigned.asking; released.delete(s.id); held.delete(s.id); }
                 if (event === "Interrupt") { s.assigned.quiet = host.now(); release(s.id); } else delete s.assigned.quiet;
             }
-            const state = follow(before,event,notification);
+            let state = follow(before,event,notification);
+            if (state === "waiting") {
+                const known = asked.get(s.id) ?? {since:before === "waiting" ? s.activity!.since : host.now(),tools:[]};
+                asked.set(s.id,event === "PermissionRequest" && tool ? {...known,tools:[...known.tools.filter(t => t.key !== tool.key),tool].slice(-32)} : known);
+            } else if (before === "waiting" && (event === "PostToolUse" || event === "PostToolUseFailure")) {
+                const left = stillAsked(asked.get(s.id) ?? {since:s.activity!.since,tools:[]},tool,host.now());
+                if (left) { asked.set(s.id,left); state = "waiting"; } else asked.delete(s.id);
+            } else asked.delete(s.id);
             if (state && state !== before) s.activity = {state,since:host.now()};
             if (event === "StopFailure" && unreported(s)) question(s,"failed");
             tell(s);
@@ -387,14 +411,16 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         stopping(caller: string, busy: boolean, waiting: string | undefined, fits: (messages: Delivered[], provider: Provider) => boolean): {reason?: string; wait?: string; messages?: Delivered[]; left?: number} {
             const s = lookup(caller,caller), task = s.assigned, nothing = {};
             if (!task || !working(s)) return nothing;
-            const questionOpen = (n: Notice) => n.session === s.id && isOpen(n) && !n.own && n.id !== task.question && n.at > (s.prompted ?? 0);
+            const questionOpen = (n: Notice) => n.session === s.id && isAwaited(n) && !n.own && n.id !== task.question;
             const stillOpen = (id: string) => {
                 const known = notices.find(n => n.id === id);
                 return known ? questionOpen(known) : task.asking === id && host.now() - began < restoredWithin;
             };
             const answers = () => {
-                const given = messages.take(caller,true,list => fits(list,s.provider));
-                if (!given.length) return undefined;
+                const given = messages.take(caller,true,list => fits(list,s.provider)), first = messages.waiting(caller)[0]?.id;
+                // The next one is too long for this way. The agent can read it with its tool.
+                if (!given.length && (first === undefined || unfit.get(s.id) === first)) return undefined;
+                if (!given.length) unfit.set(s.id,first!);
                 held.delete(s.id);
                 s.activity = {state:"working",since:host.now()};
                 tell(s);
@@ -440,10 +466,13 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         },
         /** Asks the user about tasks that say nothing. Called again and again. */
         look() {
+            const failures: unknown[] = [];
             for (const s of sessions) {
+                if (s.assigned?.cancelled && host.now() - (dismissed.get(s.id) ?? 0) >= stopsAgain) dismiss(s);
                 const due = s.assigned && working(s) && !s.unconfirmed ? overdue(s.assigned,s.prompted !== undefined || s.activity !== undefined,host.now()) : undefined;
-                if (due) question(s,due);
+                if (due) try { question(s,due); } catch (error) { failures.push(error); } // the others are asked about all the same
             }
+            if (failures.length) throw failures[0];
         },
         /** What an agent has to report. Undefined: nothing. */
         expected(caller: string): Field[] | undefined {
@@ -494,7 +523,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             // Typing in the session answered it, see `activityOf`. After that the same words are a new question.
             const again = previous !== undefined && previous.at <= (s.prompted ?? 0);
             if (previous && !again) return previous.id;
-            const open = pending.length - (again ? 1 : 0);
+            const open = pending.filter(isAwaited).length;
             if (open >= 8) throw new AgentError("limit","The user has not answered your earlier questions yet.");
             const id = record(s, kind, text, choices?.length ? {choices} : {});
             if (previous) previous.status = "read";
@@ -594,7 +623,10 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             delete session.unconfirmed;
             leave(session);
             // Whoever asked for it hears that from the failed request, and repeating the request tries again.
-            if (end === "never") sessions.splice(sessions.indexOf(session), 1);
+            if (end === "never") {
+                sessions.splice(sessions.indexOf(session), 1);
+                if (task) host.reports?.drop(id);
+            }
             else announce(session, end === "closed" ? "Child " + id + " closed its terminal."
                 : "CCC lost track of child " + id + ". It may have ended or never started. Check for changes before you repeat its task.");
             changed(id);
@@ -747,12 +779,17 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             const ended = list.filter(helper => helper.state === "ended"), oldest = [...ended, ...list.filter(helper => helper.state !== "ended")];
             const surplus = new Set(oldest.slice(0, Math.max(0, ended.length - 10, list.length - 64)));
             s.subagents = list.filter(helper => !surplus.has(helper));
+            const open = asked.get(caller), left = open && state === "ended" ? askedWithout(open,id) : open;
+            if (left) asked.set(caller,left);
+            else if (open) { asked.delete(caller); if (s.activity?.state === "waiting") s.activity = {state:"working",since:host.now()}; }
             host.fact?.({kind:"session",id:s.id});
         },
         /** The user's main agent gives a session more work. */
         instruct: (id: string, text: string, messageId: string) => send(undefined,id,text,messageId,false,mainAgent).state,
         /** CCC reports to the main session of a project. */
         tell: (id: string, text: string, messageId: string) => send(undefined,id,text,messageId,false,reporter).state,
+        /** How far a message to a session of this project got. Undefined: it is not known here any more. */
+        reached: (message: string) => messages.find(message)?.state,
         /** Who wrote the messages that wait there, the oldest first. */
         waiting: (id: string) => messages.waiting(id).map(({id,from}) => ({id,from})),
         send: (caller: string | undefined, id: string, text: string, messageId?: string) => {
@@ -791,6 +828,8 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         cancel(caller: string | undefined, id: string) {
             const child = lookup(caller, id);
             if (child.assigned && !caller) {
+                // The end that was asked for before may have failed.
+                if (child.assigned.cancelled) return dismiss(child);
                 if (!unreported(child)) return;
                 child.assigned.cancelled = true;
                 settled(child);

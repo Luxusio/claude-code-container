@@ -38,6 +38,8 @@ vi.mock("@ccc/safe-files", async original => {
             return read(join(root, name));
         },
         overwriteBelow: (root: string, name: string, text: string, options: object) => fs.writeFileSync(join(root, name), text, options),
+        replaceBelow: () => undefined,
+        removeBelow: () => undefined,
     };
 });
 
@@ -394,7 +396,9 @@ describe("buildMcpConfig", () => {
         expect(codexConfig).toContain('model = "gpt-5.2-codex"');
         expect(codexConfig).toContain('[projects."/project/example"]');
         expect(codexConfig).toContain("[mcp_servers.chrome-devtools]");
-        expect(codexConfig).not.toContain("[mcp_servers.old-server]");
+        // Nobody knows who wrote a server that CCC does not have. It stays, outside of the new block.
+        expect(codexConfig.split("[mcp_servers.old-server]")).toHaveLength(2);
+        expect(codexConfig.indexOf("[mcp_servers.old-server]")).toBeLessThan(codexConfig.indexOf("# ccc-managed-mcp begin"));
     });
 
     it("removes legacy unmarked ccc-managed Codex MCP tables before writing", () => {
@@ -406,19 +410,19 @@ describe("buildMcpConfig", () => {
                     "",
                     "[mcp_servers.chrome-devtools]",
                     'command = "mise"',
-                    'args = ["old"]',
+                    'args = ["--no-config", "exec", "node@22", "--", "npx", "-y", "chrome-devtools-mcp", "--executablePath=/usr/bin/chromium"]',
                     "",
                     "[mcp_servers.x11-display]",
                     'command = "mise"',
-                    'args = ["old"]',
+                    'args = ["--no-config", "exec", "node@22", "--", "node", "/opt/ccc/x11-mcp/server.mjs"]',
                     "",
                     "[mcp_servers.device-lab]",
                     'command = "mise"',
-                    'args = ["old"]',
+                    'args = ["--no-config", "exec", "node@22", "--", "node", "/opt/ccc/dist/device-lab-mcp/server.mjs"]',
                     "",
                     "[mcp_servers.lab]",
                     'command = "mise"',
-                    'args = ["old"]',
+                    'args = ["--no-config", "exec", "node@22", "--", "node", "/opt/ccc/dist/lab-mcp/server.mjs"]',
                     "",
                     "[mcp_servers.user-server]",
                     'command = "user-tool"',
@@ -436,7 +440,7 @@ describe("buildMcpConfig", () => {
         expect(codexConfig.match(/\[mcp_servers\.x11-display\]/g)).toBeNull();
         expect(codexConfig.match(/\[mcp_servers\.device-lab\]/g)).toHaveLength(1);
         expect(codexConfig.match(/\[mcp_servers\.lab\]/g)).toBeNull();
-        expect(codexConfig).not.toContain('args = ["old"]');
+        expect(codexConfig).not.toContain("node@22");
         expect(codexConfig).toContain("[mcp_servers.user-server]");
         expect(codexConfig).toContain('[projects."/project/example"]');
     });
@@ -449,12 +453,14 @@ describe("buildMcpConfig", () => {
             'ORPHAN_X11 = "remove"',
             '[mcp_servers."x11-display"]',
             'command = "mise"',
+            'args = ["--no-config", "exec", "node@22", "--", "node", "/opt/ccc/x11-mcp/server.mjs"]',
             '[mcp_servers."device-lab".env]',
             'OLD_DEVICE_ENV = "remove"',
             '["mcp_servers"."x11-display"."env"]',
             'QUOTED_ORPHAN_X11 = "remove"',
             "[mcp_servers.device-lab]",
-            'command = "old-device-lab"',
+            'command = "mise"',
+            'args = ["--no-config", "exec", "node@22", "--", "node", "/opt/ccc/device-lab-mcp/server.mjs"]',
             '[mcp_servers."chrome-devtools".env]',
             'OLD_CHROME_ENV = "remove"',
             "[mcp_servers.lab.env]",
@@ -481,6 +487,22 @@ describe("buildMcpConfig", () => {
         expect(config.match(/\[mcp_servers\.device-lab\]/g)).toHaveLength(1);
         expect(config).not.toContain("mcp_servers.x11-display");
         expect(config).not.toContain('mcp_servers."x11-display"');
+    });
+
+    it("keeps the user's own servers under names that CCC uses or used", () => {
+        const own = [
+            "[mcp_servers.lab]", 'command = "npx"', 'args = ["my-lab"]', "[mcp_servers.lab.env]", 'KEY = "k"',
+            "[mcp_servers.x11-display]", 'url = "http://localhost:1"',
+            "[mcp_servers.chrome-devtools]", 'args = ["-y", "chrome-devtools-mcp@latest"]', 'command = "npx"',
+        ].join("\n");
+        existsSync.mockImplementation((p: string) => p.endsWith(defaultCodexConfigSuffix));
+        readFileSync.mockReturnValue(own);
+
+        buildMcpConfig();
+        const config = getWrittenCodexConfig();
+        expect(config.startsWith(own)).toBe(true);
+        expect(config.match(/\[mcp_servers\.chrome-devtools\]/g)).toHaveLength(1);
+        expect(config).toContain("[mcp_servers.device-lab]");
     });
 
     it("removes exact CCC X11 path aliases while preserving unrelated Codex X11 servers", () => {
@@ -541,12 +563,12 @@ describe("buildMcpConfig", () => {
             quote,
         ].join("\n");
         existsSync.mockImplementation((p: string) => p.endsWith(defaultCodexConfigSuffix));
-        readFileSync.mockReturnValue(`${retained}\n\n[mcp_servers.x11-display]\ncommand = "old-x11"\n`);
+        readFileSync.mockReturnValue(`${retained}\n\n[mcp_servers.x11-display]\ncommand = "/opt/ccc/x11-mcp/server.mjs"\n`);
 
         buildMcpConfig();
         const config = getWrittenCodexConfig();
         expect(config.startsWith(retained)).toBe(true);
-        expect(config).not.toContain('command = "old-x11"');
+        expect(config).not.toContain('command = "/opt/ccc/x11-mcp/server.mjs"');
         expect(config).toContain('"/opt/ccc/dist/device-lab-mcp/server.mjs"');
     });
 
@@ -640,11 +662,11 @@ KEEP = "yes"`;
         existsSync.mockImplementation((p: string) => p.endsWith(defaultCodexConfigSuffix));
         readFileSync.mockReturnValue([
             String.raw`[mcp_servers."\U00000064evice-lab"]`,
-            'command = "old-device-lab"',
+            'command = "/opt/ccc/dist/device-lab-mcp/server.mjs"',
             String.raw`[mcp_servers."\U00000064evice-lab".env]`,
             'OLD_NAME_ENV = "remove"',
             String.raw`["mcp\u005fservers".x11-display]`,
-            'command = "old-x11"',
+            'command = "/opt/ccc/x11-mcp/server.mjs"',
             String.raw`["mcp\u005fservers".x11-display.env]`,
             'OLD_PREFIX_ENV = "remove"',
             "[mcp_servers.old-escaped-path]",
@@ -656,8 +678,7 @@ KEEP = "yes"`;
 
         buildMcpConfig();
         const config = getWrittenCodexConfig();
-        expect(config).not.toContain("old-device-lab");
-        expect(config).not.toContain("old-x11");
+        expect(config).not.toContain('command = "/opt/ccc');
         expect(config).not.toContain("OLD_NAME_ENV");
         expect(config).not.toContain("OLD_PREFIX_ENV");
         expect(config).not.toContain("OLD_PATH_ENV");

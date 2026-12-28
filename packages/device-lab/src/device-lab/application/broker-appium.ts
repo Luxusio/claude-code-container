@@ -99,7 +99,7 @@ export function createBrokerAppiumApplication<Runtime>(ports: BrokerAppiumPorts<
         }
         const port = portSelection.port;
         const serverUrl = `http://127.0.0.1:${port}`;
-        const runtime = ensureBrokerAppiumRuntime();
+        const runtime = await ensureBrokerAppiumRuntime();
         if (!runtime.ok) {
             return {kind: "refused", reason: "provider-failed", error: runtime.error, ownerId, backend: parsed.backend, deviceId: parsed.deviceId, runtime};
         }
@@ -210,7 +210,7 @@ export function createBrokerAppiumApplication<Runtime>(ports: BrokerAppiumPorts<
         }
         if (!device) return ownerDeviceNotFound(ownerId, parsed.backend, parsed.deviceId);
         if (parsed.backend === "ios-simulator") {
-            const ownedTarget = ports.resolveIosTarget(ownerId, device);
+            const ownedTarget = await ports.resolveIosTarget(ownerId, device);
             if (!ownedTarget.ok) {
                 return {kind: "refused", reason: "conflict", error: ownedTarget.error, missing: ownedTarget.missing, ownerId, backend: parsed.backend, deviceId: parsed.deviceId};
             }
@@ -277,7 +277,7 @@ export function createBrokerAppiumApplication<Runtime>(ports: BrokerAppiumPorts<
         const readinessDeadline = ports.monotonicNow() + DEVICE_BROKER_APPIUM_READY_TIMEOUT_MS;
         const readinessRemainingMs = () => readinessDeadline - ports.monotonicNow();
         const readiness = await waitForAppiumServerReady(serverUrl, readinessRemainingMs);
-        const capabilities = readiness.ok ? appiumCapabilities(parsed.backend, device) : {};
+        const capabilities = readiness.ok ? appiumCapabilities(parsed.backend, device, serverUrl) : {};
         if (!readiness.ok || readinessRemainingMs() <= 0) {
             readiness.ok = false;
             const signal = await terminateBrokerOwnedAppiumAndWait(appium);
@@ -288,7 +288,7 @@ export function createBrokerAppiumApplication<Runtime>(ports: BrokerAppiumPorts<
         let response = await ports.createSession(serverUrl, capabilities, DEVICE_BROKER_APPIUM_SESSION_TIMEOUT_MS);
         let instrumentationRecovery = null;
         if (!response.ok && parsed.backend.startsWith("android") && response.instrumentationInitializationFailed) {
-            instrumentationRecovery = resetAndroidAppiumInstrumentation(device);
+            instrumentationRecovery = await resetAndroidAppiumInstrumentation(device);
             if (instrumentationRecovery.attempted) {
                 response = await ports.createSession(serverUrl, capabilities, DEVICE_BROKER_APPIUM_SESSION_TIMEOUT_MS);
             }
@@ -498,16 +498,17 @@ export function createBrokerAppiumApplication<Runtime>(ports: BrokerAppiumPorts<
         return { ok: false as const, error: "appium-port-range-exhausted", port: preferredPort, listener: occupied, attempts };
     }
 
-    function resetAndroidAppiumInstrumentation(device: unknown): BrokerAppiumInstrumentationRecovery {
+    async function resetAndroidAppiumInstrumentation(device: unknown): Promise<BrokerAppiumInstrumentationRecovery> {
         const available = ports.instrumentationAvailable();
         const serial = field(device, "serial") || (numberField(device, "port") ? `emulator-${numberField(device, "port")}` : null);
         if (!available || !serial) return {attempted: false, ok: false, error: "missing-adb-or-serial", results: []};
         const steps = ["force-stop-server", "force-stop-test", "uninstall-server", "uninstall-test", "uninstall-settings"] as const;
-        const results = steps.map(step => ports.resetInstrumentation(serial, step));
+        const results = [];
+        for (const step of steps) results.push(await ports.resetInstrumentation(serial, step));
         return {attempted: true, ok: true, receipt: ports.instrumentationReceipt(serial), results};
     }
 
-    function ensureBrokerAppiumRuntime(): {ok: true; handle: Runtime; provisioned: boolean; source: "provider-path" | "broker-runtime"} | BrokerAppiumRuntimeFailure {
+    async function ensureBrokerAppiumRuntime(): Promise<{ok: true; handle: Runtime; provisioned: boolean; source: "provider-path" | "broker-runtime"} | BrokerAppiumRuntimeFailure> {
         const captured = ports.captureRuntime();
         const handle = captured.handle;
         if (captured.kind === "injected") return {ok: true, handle, provisioned: false, source: "provider-path"};
@@ -517,7 +518,7 @@ export function createBrokerAppiumApplication<Runtime>(ports: BrokerAppiumPorts<
         const manifestHash = ports.manifestDigest(manifests.packageText, manifests.lockText);
         try {
             ensureBrokerAppiumRuntimeDirectory(handle);
-            return ports.withInstallLock(() => {
+            return await ports.withInstallLock(async () => {
                 ensureBrokerAppiumRuntimeDirectory(handle);
                 if (!inspectBrokerAppiumRuntimeDirectory(handle)) throw new Error("appium-runtime-directory-invalid");
                 try {
@@ -538,7 +539,7 @@ export function createBrokerAppiumApplication<Runtime>(ports: BrokerAppiumPorts<
                 } catch (error) {
                     if (!ports.isMissingFile(error)) throw new Error("appium-runtime-marker-remove-failed");
                 }
-                const execution = ports.installRuntime(handle, DEVICE_BROKER_APPIUM_INSTALL_TIMEOUT_MS);
+                const execution = await ports.installRuntime(handle, DEVICE_BROKER_APPIUM_INSTALL_TIMEOUT_MS);
                 if (!execution.ok || !inspectBrokerAppiumRuntimeDirectory(handle)
                     || !inspectBrokerAppiumNodeModulesDirectory(handle) || !brokerAppiumRuntimeEntryIsValid(handle)) {
                     return {ok: false as const, error: "appium-runtime-install-failed", receipt, execution};

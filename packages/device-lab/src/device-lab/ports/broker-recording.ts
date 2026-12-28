@@ -16,10 +16,11 @@ export interface BrokerRecordingPorts {
     prepareOutput(path: string): undefined;
     launchAndroidRecording(serial: string, remotePath: string, timeLimitSec: number, localPath: string, label: string): Promise<BrokerRecordingExecution>;
     launchIosRecording(udid: string, localPath: string, label: string): Promise<BrokerRecordingExecution>;
-    stopAndroidRecording(context: BrokerRecordingArtifactContext, serial: string): BrokerRecordingExecution;
-    pullAndroidRecording(context: BrokerRecordingArtifactContext, serial: string, remotePath: string, localPath: string): BrokerRecordingExecution;
-    recordedFile(context: BrokerRecordingArtifactContext, serial: string, remotePath: string): RecordedFile;
-    removeAndroidRecording(context: BrokerRecordingArtifactContext, serial: string, remotePath: string): BrokerRecordingExecution;
+    stopAndroidRecording(context: BrokerRecordingArtifactContext, serial: string): Promise<BrokerRecordingExecution>;
+    /** Minutes for a long video on a slow connection. */
+    pullAndroidRecording(context: BrokerRecordingArtifactContext, serial: string, remotePath: string, localPath: string, timeoutMs: number): Promise<BrokerRecordingExecution>;
+    recordedFile(context: BrokerRecordingArtifactContext, serial: string, remotePath: string): Promise<RecordedFile>;
+    removeAndroidRecording(context: BrokerRecordingArtifactContext, serial: string, remotePath: string): Promise<BrokerRecordingExecution>;
     signal(recording: Record<string, unknown>, signal: "SIGINT", context?: BrokerRecordingArtifactContext): BrokerRecordingSignal;
     waitForExit(pid: unknown, timeoutMs: number): Promise<boolean>;
     /** False: the recorder of the device was still writing its end, without which nothing plays it. */

@@ -1077,6 +1077,8 @@ sandbox(async t => {
             assert.equal(await v.notice.getByText(refused).count(),0);
             await v.row("a.txt").first().click();
             await v.panel.locator(".git-code .plus",{hasText:"LINE 33"}).locator(".gutter").click();
+            // Chosen while the file may still be read again. What comes back is the same, so the choice stays.
+            await t.delay(1000);
             await v.button("선택한 1줄 스테이징").dblclick();
             await t.until(() => git("diff","--cached").includes("+LINE 33"),"staged");
             await t.delay(1500);

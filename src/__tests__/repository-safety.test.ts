@@ -4,6 +4,7 @@ import { basename, delimiter, dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { nativeProjects } from "../project/composition/native.js";
 import { nativeGit } from "../repository/adapters/git.js";
+import { movedBack, tryMove } from "../repository/adapters/moving.js";
 import { readLink, view, withPrivateSettings } from "../repository/adapters/safe-git.js";
 import { parseRemote } from "../repository/domain/index.js";
 import { nativeRepositories } from "../repository/presentation/feature.js";
@@ -12,7 +13,7 @@ import { createEvents } from "../server/application/events.js";
 import { nativeOperations } from "../server/composition/operations.js";
 import { fileSymlinkIfAllowed, fileSymlinkOrSkip } from "./helpers/file-symlink-fixture.js";
 import { client } from "./helpers/repository-client.js";
-import { address, at, clones, git, home, id, other, quoted, real as realGit, refusal, repository, served, until, useRepositoryHome } from "./helpers/repository-home.js";
+import { address, at, clones, git, gitScript, home, id, other, quoted, real as realGit, refusal, repository, served, until, useRepositoryHome } from "./helpers/repository-home.js";
 import { gone } from "./helpers/terminal-owner.js";
 import { ServerError } from "../server/adapters/errors.js";
 
@@ -351,7 +352,7 @@ describe("what Git passes on to a new worktree", () => {
         const work = sparse(), {projects,repositories} = client(), p = projects.open(work).project.id;
         const request = {requestId:id(),project:p,repositories:[{repository:repositories.list(p)[0].id,mode:"fork" as const,branch:"job"}]};
         // The first settings that are read again after `worktree add`.
-        writeFileSync(at("bin/git"),readFileSync(at("bin/git"),"utf8").replace(/exec /,`case " $* " in *" --unset-all "*) : > "${home}/reached"; sleep 1.5;; esac\nexec `));
+        writeFileSync(gitScript(),readFileSync(gitScript(),"utf8").replace(/exec /,`case " $* " in *" --unset-all "*) : > "${home}/reached"; sleep 1.5;; esac\nexec `));
         const {child,answer} = other(["prepare",request]);
         await until(() => existsSync(at("reached")));
         child.kill("SIGKILL");await answer;
@@ -372,11 +373,11 @@ describe("what Git passes on to a new worktree", () => {
     });
     it("is never a file elsewhere on this computer that a session linked there", async context => {
         writeFileSync(at("secret"),"[user]\n\tname = secret\n");
-        for (const name of ["config.worktree","info/sparse-checkout"]) {
+        for (const [name,refused] of [["config.worktree","not-permitted"],["info/sparse-checkout","git-failed"]]) {
             const work = repository("work-" + name.length), {projects,repositories} = client(), p = projects.open(work).project.id;
             git(work,"config","extensions.worktreeConfig","true");mkdirSync(join(work,".git/info"),{recursive:true});
             fileSymlinkOrSkip(context,at("secret"),join(work,".git",name));
-            expect((await refusal(prepare(repositories,p,{repository:repositories.list(p)[0].id,mode:"fork",branch:"job"}))).code,name).toBe("git-failed");
+            expect((await refusal(prepare(repositories,p,{repository:repositories.list(p)[0].id,mode:"fork",branch:"job"}))).code,name).toBe(refused);
             expect([existsSync(work + "--job"),git(work,"branch","--format=%(refname:short)")],name).toEqual([false,"main"]);
         }
     });
@@ -421,7 +422,7 @@ describe("cleaning a copy", () => {
             expect(seen).toMatchObject({branchEnd:"kept",objections:[]});
             if (cut) {
                 // The server ends right after the folder is gone.
-                writeFileSync(at("bin/git"),readFileSync(at("bin/git"),"utf8").replace(/exec .*\n$/,`"${realGit}" "$@"; code=$?\ncase " $* " in *" worktree remove "*) exit 1;; esac\nexit $code\n`));
+                writeFileSync(gitScript(),readFileSync(gitScript(),"utf8").replace(/exec .*\n$/,`"${realGit}" "$@"; code=$?\ncase " $* " in *" worktree remove "*) exit 1;; esac\nexit $code\n`));
                 await refusal(remove(repositories,p,copy));
             }
             await remove(repositories,p,copy);
@@ -520,7 +521,7 @@ describe("settings and files that a session in a container can write", () => {
     it("never run a hook that the settings name when branches and folders are made or removed", async () => {
         const {url} = served("one"), {projects,repositories} = client(), p = project(projects,"p"), q = project(projects,"q"), work = repository("work"), ran = at("RAN-hook");
         const trap = (folder: string) => {
-            git(folder,"config","hook.x.command",`touch ${ran.replaceAll("\\","/")}; true`);
+            git(folder,"config","hook.x.command",`touch ${quoted(ran)}; true`);
             for (const event of ["reference-transaction","post-checkout","post-index-change","pre-auto-gc","post-commit"]) git(folder,"config","--add","hook.x.event",event);
         };
         const managed = await add(repositories,p,url);
@@ -546,7 +547,7 @@ describe("settings and files that a session in a container can write", () => {
     it("keeps the links of a new copy right with a Git that writes the place of the settings into them", async () => {
         const work = repository("work"), {projects,repositories} = client(), p = projects.open(work).project.id;
         // Git before 2.48 did this.
-        writeFileSync(at("bin/git"),readFileSync(at("bin/git"),"utf8").replace(/exec .*\n$/,`case " $* " in *" worktree add "*) "${"$"}{REAL}" "$@" && echo "gitdir: $GIT_COMMON_DIR/worktrees/work--job" > "${work}--job/.git"; exit;; esac\nexec "${"$"}{REAL}" "$@"\n`).replace("#!/bin/sh","#!/bin/sh\nREAL=" + realGit));
+        writeFileSync(gitScript(),readFileSync(gitScript(),"utf8").replace(/exec .*\n$/,`case " $* " in *" worktree add "*) "${"$"}{REAL}" "$@" && echo "gitdir: $GIT_COMMON_DIR/worktrees/work--job" > "${work}--job/.git"; exit;; esac\nexec "${"$"}{REAL}" "$@"\n`).replace("#!/bin/sh","#!/bin/sh\nREAL=" + realGit));
         const {checkouts:[copy]} = await prepare(repositories,p,{repository:repositories.list(p)[0].id,mode:"fork",branch:"job"});
         expect(readFileSync(join(copy.path,".git"),"utf8")).toBe("gitdir: " + join(work,".git/worktrees/work--job") + "\n");
         expect((await repositories.overview(p)).folders[1]).toMatchObject({branch:"job",changes:0});
@@ -812,4 +813,31 @@ it("knows a copy on a volume that was mounted again with another device number",
     expect(await codes(repositories,p,copy)).toEqual([]);
     expect(await remove(repositories,p,copy)).toEqual({removed:job.path,branch:"deleted"});
     expect(projects.list()[0].checkouts).toHaveLength(1);
+});
+
+it("does not take a number in the address for the answer of the server", async () => {
+    vi.stubEnv("no_proxy","127.0.0.1"); vi.stubEnv("NO_PROXY","127.0.0.1");
+    try {
+        const {projects,repositories} = client(), p = project(projects,"p");
+        expect((await refusal(add(repositories,p,"http://127.0.0.1:1/team403/access-denied-401.git"))).code).toBe("remote-unreachable");
+    } finally { vi.unstubAllEnvs(); }
+});
+
+describe("the try whether a folder is in use", () => {
+    it("goes on until the folder has its name back, and names the other one if that is not possible", async () => {
+        mkdirSync(at("copy"));
+        let busy = 3;
+        const rename = (from: string, to: string) => { if (basename(from).startsWith(".ccc-removing-") && busy-- > 0) throw new Error("EPERM"); renameSync(from,to); };
+        await tryMove(at("copy"),rename);
+        expect(existsSync(at("copy"))).toBe(true);
+        busy = Infinity;
+        const error = await refusal(tryMove(at("copy"),rename)), [aside] = readdirSync(home).filter(name => name.startsWith(".ccc-removing-"));
+        expect(error).toMatchObject({code:"files-open",message:expect.stringContaining(at(aside)),details:{left:[at(aside)]}});
+    });
+    it("finds a copy again whose server ended in between, and no other folder", () => {
+        repository("app");
+        git(at("app"),"worktree","add","-q","-b","x",at("copy")); git(at("app"),"worktree","add","-q","-b","y",at("second"));
+        renameSync(at("second"),at(".ccc-removing-2")); renameSync(at("copy"),at(".ccc-removing-1")); mkdirSync(at(".ccc-removing-0"));
+        expect([movedBack(at("copy")),existsSync(join(at("copy"),".git")),existsSync(at(".ccc-removing-2")),movedBack(at("copy2"))]).toEqual([true,true,true,false]);
+    });
 });

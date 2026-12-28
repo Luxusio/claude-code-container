@@ -110,11 +110,11 @@ describe.each([
         native.result = Object.freeze({ status: 0, stdout: "native output", stderr: "native diagnostic", signal: "SIGTERM", error: { message: "diagnostic only" } });
         expect(payload(await invoke("mobile_tap", { backend, deviceId, x: 0, y: 2 })))
             .toEqual({ tapped: { x: 0, y: 2 }, provider: "adb", stdout: "native output", stderr: "native diagnostic", status: 0 });
-        payload(await invoke("mobile_type_text", { backend, deviceId, text: "한글 two\tlines\nnext" }));
-        expect(native.run).toHaveBeenLastCalledWith("/fixture/adb", ["-s", serial, "shell", "input", "text", "한글%stwo%slines%snext"]);
+        payload(await invoke("mobile_type_text", { backend, deviceId, text: "a two\tlines\nnext" }));
+        expect(native.run).toHaveBeenLastCalledWith("/fixture/adb", ["-s", serial, "shell", "input text a%stwo%slines%snext"]);
         for (const text of [42, undefined]) {
             payload(await invoke("mobile_type_text", { backend, deviceId, text }));
-            expect(native.run).toHaveBeenLastCalledWith("/fixture/adb", ["-s", serial, "shell", "input", "text", String(text)]);
+            expect(native.run).toHaveBeenLastCalledWith("/fixture/adb", ["-s", serial, "shell", `input text ${text}`]);
         }
         expect(payload(await invoke("mobile_key", { backend, deviceId, key: "HOME", keyCode: 0 }))).toMatchObject({ key: 0 });
         expect(native.run).toHaveBeenLastCalledWith("/fixture/adb", ["-s", serial, "shell", "input", "keyevent", "0"]);
@@ -134,14 +134,14 @@ describe.each([
     it("omits both native streams and status after a successful double tap", async () => {
         expect(payload(await invoke("mobile_double_tap", { backend, deviceId, x: 1, y: 2 })))
             .toEqual({ doubleTapped: { x: 1, y: 2 }, provider: "adb" });
-        expect(native.run).toHaveBeenCalledTimes(2);
+        expect(native.run).toHaveBeenCalledTimes(1);
     });
 
-    it("retains the failed second tap diagnostic", async () => {
-        native.run.mockReturnValueOnce(native.result).mockReturnValueOnce({ status: 9, stderr: "second tap denied" });
+    it("retains the diagnostic of a failed double tap", async () => {
+        native.run.mockReturnValueOnce({ status: 9, stderr: "tap denied" });
         const result = await invoke("mobile_double_tap", { backend, deviceId, x: 1, y: 2 });
-        expect(result).toMatchObject({ isError: true, content: [{ type: "text", text: "Error: second tap denied" }] });
-        expect(native.run).toHaveBeenCalledTimes(2);
+        expect(result).toMatchObject({ isError: true, content: [{ type: "text", text: "Error: tap denied" }] });
+        expect(native.run).toHaveBeenCalledTimes(1);
     });
 
     it("disables auto rotation before materializing rotation and preserves gesture defaults", async () => {

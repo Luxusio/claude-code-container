@@ -1,3 +1,4 @@
+import { operationLimitMs, OPERATION_MAXIMUM_MS, OPERATION_USUAL_MS } from "../../../providers/domain/operation-limits.mjs";
 export type BrokerAppiumExecution = {ok: boolean; pid?: number; processIdentity?: unknown; receipt: unknown};
 /** Semantic effect facts; native protocol evidence remains opaque to policy. */
 export type AppiumEffectObservation = {ok: boolean; receipt: unknown};
@@ -78,8 +79,6 @@ const DEVICE_BROKER_APPIUM_REQUEST_ALLOWLIST = new Map<string, ReadonlySet<Devic
     ["/appium/device/app_state", new Set(["POST"])],
 ]);
 export const DEVICE_BROKER_RPC_BODY_LIMIT = 64 * 1024;
-const DEVICE_BROKER_APPIUM_FETCH_MAX_TIMEOUT_MS = 300000;
-const DEVICE_BROKER_APPIUM_REQUEST_TIMEOUT_MS = 30000;
 function field(device: unknown, name: string): string | null {
     if (!device || typeof device !== "object") return null;
     const value = (device as Record<string, unknown>)[name];
@@ -132,12 +131,21 @@ export function safeText(value: unknown, maxLength = 512): value is string {
     return typeof value === "string" && value.length > 0 && value.length <= maxLength && !/[\u0000-\u001f]/.test(value);
 }
 
+/** Text that is typed: line breaks and tabs are keys, other control characters are not. */
+export function safeTypedText(value: unknown, maxLength: number): value is string {
+    return typeof value === "string" && safeText(value.replace(/[\n\r\t]/g, " "), maxLength);
+}
+
 export function safeAbsolutePath(value: unknown) {
     return safeText(value, 1024) && value.startsWith("/") && !value.includes("..") && !value.includes("://");
 }
 
 export function safeAppId(value: unknown) {
     return safeText(value, 256) && /^[A-Za-z][A-Za-z0-9_-]*(?:\.[A-Za-z][A-Za-z0-9_-]*)+$/.test(value);
+}
+
+export function safeIosBundleId(value: unknown) {
+    return safeText(value, 256) && /^[A-Za-z0-9_][A-Za-z0-9._-]*$/.test(value);
 }
 
 export function safeAndroidComponent(value: unknown) {
@@ -219,7 +227,7 @@ export function validateAppiumRequestBody(backend: string, method: DeviceBrokerA
     if (path === "/actions") return isPlainRecord(body) && Array.isArray(body.actions) && body.actions.length > 0 && body.actions.length <= 8
         ? { ok: true }
         : { ok: false, reason: "invalid", error: "invalid-appium-actions-body" };
-    if (path === "/keys") return isPlainRecord(body) && safeText(body.text, 4096) && Array.isArray(body.value) && body.value.every((entry) => typeof entry === "string")
+    if (path === "/keys") return isPlainRecord(body) && safeTypedText(body.text, 4096) && Array.isArray(body.value) && body.value.every((entry) => typeof entry === "string")
         ? { ok: true }
         : { ok: false, reason: "invalid", error: "invalid-appium-keys-body" };
     if (path === "/back") return isPlainRecord(body) && Object.keys(body).length === 0
@@ -247,7 +255,7 @@ export function validateAppiumRequestBody(backend: string, method: DeviceBrokerA
         ? { ok: true }
         : { ok: false, reason: "invalid", error: "invalid-appium-install-app-body" };
     if (["/appium/device/activate_app", "/appium/device/remove_app", "/appium/device/terminate_app", "/appium/device/app_state"].includes(path)) {
-        return isPlainRecord(body) && safeAppId(body.appId)
+        return isPlainRecord(body) && (backend.startsWith("ios") ? safeIosBundleId(body.appId) : safeAppId(body.appId))
             ? { ok: true }
             : { ok: false, reason: "invalid", error: "invalid-appium-app-id-body" };
     }
@@ -265,7 +273,7 @@ export function validateAppiumRequestParams(params: unknown): AppiumRequestParam
     if (!parsed.ok) return parsed;
     const input = params as Record<string, unknown>;
     if (input.requestTimeoutMs !== undefined && (typeof input.requestTimeoutMs !== "number"
-        || !Number.isFinite(input.requestTimeoutMs) || input.requestTimeoutMs <= 0 || input.requestTimeoutMs > 600000)) {
+        || !Number.isFinite(input.requestTimeoutMs) || input.requestTimeoutMs <= 0 || input.requestTimeoutMs > OPERATION_MAXIMUM_MS)) {
         return { ok: false, reason: "invalid", error: "invalid-appium-request-timeout" };
     }
     const method = typeof input.method === "string" ? input.method.toUpperCase() : "GET";
@@ -300,7 +308,17 @@ export function appiumProviderName(backend: string) {
     return backend.startsWith("android") ? "appium-uiautomator2" : "appium-xcuitest";
 }
 
-export function appiumCapabilities(backend: string, device: unknown) {
+/**
+ * WebDriverAgent of each iOS device listens on a port of this computer, always 8100 unless it is told another one. Every Appium server
+ * has its own port, so one derived from it is free of the others.
+ */
+export function wdaLocalPort(serverUrl: string): number | null {
+    const port = Number(/:(\d{1,5})\/?$/.exec(serverUrl)?.[1]);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
+    return (port >= 20000 && port < 30000) || port > 55535 ? port - 10000 : port + 10000;
+}
+
+export function appiumCapabilities(backend: string, device: unknown, serverUrl: string) {
     if (!device || typeof device !== "object") return {};
     const record = device as Record<string, unknown>;
     if (backend.startsWith("android")) {
@@ -321,6 +339,7 @@ export function appiumCapabilities(backend: string, device: unknown) {
         "appium:automationName": "XCUITest",
         "appium:deviceName": field(device, "simulatorName") || field(device, "name") || field(device, "id") || backend,
         ...(typeof record.udid === "string" && record.udid ? { "appium:udid": record.udid } : {}),
+        "appium:wdaLocalPort": wdaLocalPort(serverUrl) ?? undefined,
         ...(backend === "ios-device" ? { "appium:realDevice": true } : {}),
     };
 }
@@ -509,10 +528,7 @@ export function appiumParamError(parsed: AppiumParamError): BrokerAppiumRefusal 
 }
 
 export function appiumWebDriverRequestTimeoutMs(commandTimeoutMs: number) {
-    return Math.min(
-        DEVICE_BROKER_APPIUM_FETCH_MAX_TIMEOUT_MS,
-        Math.max(DEVICE_BROKER_APPIUM_REQUEST_TIMEOUT_MS, Number.isFinite(commandTimeoutMs) ? commandTimeoutMs : 0),
-    );
+    return Math.max(OPERATION_USUAL_MS, operationLimitMs(commandTimeoutMs));
 }
 
 

@@ -30,7 +30,8 @@ export function createMcpConfigRegenerator<ClaudeBinding, CodexBinding>(ports: M
             if (!found) return;
             const {binding, existingText} = found;
             // Codex hands its environment on only by name. Claude hands on all of it.
-            const next = renderCodexManagedMcpConfig({...mcpServers,"device-lab":{...managed.deviceLab,env_vars:["CCC_DEVICE_BROKER_PORT"]}}, existingText);
+            const next = renderCodexManagedMcpConfig({...mcpServers,"device-lab":{...managed.deviceLab,env_vars:["CCC_DEVICE_BROKER_PORT"]}}, existingText,
+                () => readCurrentHostMcpServers(ports.peekClaudeProfileDocument?.(claude)));
             if (next !== existingText) ports.publishCodexProfile(binding, next);
         });
         // Read as late as possible: Claude keeps saving its own state in this file.

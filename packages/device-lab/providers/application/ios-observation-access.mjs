@@ -1,3 +1,4 @@
+import { sourceShowsText } from "../domain/ui-source.mjs";
 import { iosAccessErrorMessage, iosAccessErrorCode, iosAccessUnsupported, iosExecInputError } from "../domain/ios-observation-access.mjs";
 
 /** @template {import('../ports/ios-observation-access.mjs').IosAccessDevice} Device
@@ -300,7 +301,7 @@ export function createIosObservationAccess(ports) {
             if (session.error !== undefined) return ports.textResult(false, session.error);
             const screenshot = name !== "mobile_dump_ui";
             let response;
-            try { response = await ports.appiumEffect({ kind: screenshot ? "screenshot" : "source", serverUrl: session.serverUrl, sessionId: session.sessionId }); }
+            try { response = await ports.appiumEffect({ kind: screenshot ? "screenshot" : "source", serverUrl: session.serverUrl, sessionId: session.sessionId, timeoutMs: args.helperTimeoutMs }); }
             catch (error) { return ports.textResult(false, `Appium ${screenshot ? "screenshot" : "source"} request failed: ${iosAccessErrorMessage(error)}`); }
             if (screenshot) {
                 const data = "data" in response ? response.data : undefined;
@@ -314,7 +315,7 @@ export function createIosObservationAccess(ports) {
             if (resolved.kind === "result") return resolved.result;
             const session = resolved.session;
             let response;
-            try { response = await ports.appiumEffect({ kind: "source", serverUrl: session.serverUrl, sessionId: session.sessionId }); }
+            try { response = await ports.appiumEffect({ kind: "source", serverUrl: session.serverUrl, sessionId: session.sessionId, timeoutMs: args.helperTimeoutMs }); }
             catch (error) { return ports.textResult(false, `iOS Simulator Appium source request failed: ${iosAccessErrorMessage(error)}`); }
             return ports.jsonResult({ provider: "appium-xcuitest", source: ("source" in response ? response.source : undefined), sessionId: session.sessionId, serverUrl: session.serverUrl });
         }
@@ -342,7 +343,7 @@ export function createIosObservationAccess(ports) {
                     observed = true;
                     if (textWait) {
                         lastSource = String(("source" in response ? response.source : undefined) || "");
-                        if (args.text && lastSource.includes(args.text)) return ports.jsonResult({ found: true, text: args.text, source: lastSource, provider: "appium-xcuitest", ...(physical ? { physical: true } : {}) });
+                        if (args.text && sourceShowsText(lastSource, String(args.text))) return ports.jsonResult({ found: true, text: args.text, source: lastSource, provider: "appium-xcuitest", ...(physical ? { physical: true } : {}) });
                     } else {
                         lastApp = "activeApp" in response ? response.activeApp : null;
                         if (args.bundleId && "bundleIds" in response && response.bundleIds.includes(args.bundleId)) return ports.jsonResult({ found: true, bundleId: args.bundleId, activeApp: lastApp, provider: "appium-xcuitest", physical: true });

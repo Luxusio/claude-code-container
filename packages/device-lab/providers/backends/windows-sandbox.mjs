@@ -1,3 +1,4 @@
+import { operationLimitMs, OPERATION_USUAL_MS } from "../domain/operation-limits.mjs";
 import { renderStageCleanupFailure } from "../adapters/stage-cleanup-result.mjs";
 import { createDirectRecording } from "../adapters/direct-recording.mjs";
 import { createDeviceObservation } from "../application/device-observation.mjs";
@@ -35,14 +36,6 @@ const WINDOWS_SANDBOX_DIAGNOSTIC_FILE_LIMIT_BYTES = 4096;
 const WINDOWS_SANDBOX_MINIMIZE_RESULT_LIMIT_BYTES = 64;
 const WINDOWS_SANDBOX_UPLOAD_LIMIT_BYTES = 16 * 1024 * 1024;
 const WINDOWS_SANDBOX_OUTPUT_LIMIT_BYTES = 2 * 1024 * 1024 * 1024;
-export const WINDOWS_SANDBOX_HELPER_TIMEOUT_MS = 30000;
-export const WINDOWS_SANDBOX_HELPER_MAX_TIMEOUT_MS = 300000;
-
-export function windowsSandboxHelperTimeoutMs(value, fallback = WINDOWS_SANDBOX_HELPER_TIMEOUT_MS) {
-    const requested = Number(value);
-    if (!Number.isFinite(requested) || requested <= 0) return fallback;
-    return Math.min(WINDOWS_SANDBOX_HELPER_MAX_TIMEOUT_MS, Math.max(1, Math.trunc(requested)));
-}
 
 export function windowsDiscovery() { return deviceObservation.discovery(); }
 
@@ -963,8 +956,14 @@ function discardHelperOutput(path) {
     try { rmSync(path, { force: true }); } catch { /* the guest may still hold it; it goes with the device */ }
 }
 
-async function windowsHelperRequest(device, type, payload = {}, requestedTimeoutMs = WINDOWS_SANDBOX_HELPER_TIMEOUT_MS) {
-    const timeoutMs = windowsSandboxHelperTimeoutMs(requestedTimeoutMs);
+/** The guest says where its answer lies. Only what bears the name CCC gave it goes, never a file of the user in the same folder. */
+const HANDED_OVER = /^(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?:\.png|-.+)|recording-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.zip)$/i;
+function discardHandedOver(path) {
+    if (HANDED_OVER.test(basename(path))) discardHelperOutput(path);
+}
+
+async function windowsHelperRequest(device, type, payload = {}, requestedTimeoutMs = OPERATION_USUAL_MS) {
+    const timeoutMs = operationLimitMs(requestedTimeoutMs);
     const deadline = Date.now() + timeoutMs;
     const helper = ensureHelperWorkspace(device, false);
     let bootstrapFallback = null;
@@ -1237,45 +1236,32 @@ function windowsSandboxLifecyclePorts() {
 
 export function listWindowsDevices() { return deviceObservation.owned(); }
 
-/** @param {string} key */
+/** @type {Record<string,string>} */
+const SEND_KEYS_NAMES = {
+    enter: "{ENTER}", return: "{ENTER}", escape: "{ESC}", esc: "{ESC}", tab: "{TAB}", backspace: "{BACKSPACE}",
+    delete: "{DELETE}", del: "{DELETE}", insert: "{INSERT}", space: " ", capslock: "{CAPSLOCK}",
+    arrowup: "{UP}", up: "{UP}", arrowdown: "{DOWN}", down: "{DOWN}", arrowleft: "{LEFT}", left: "{LEFT}", arrowright: "{RIGHT}", right: "{RIGHT}",
+    pageup: "{PGUP}", pagedown: "{PGDN}", home: "{HOME}", end: "{END}",
+    ...Object.fromEntries(Array.from({ length: 16 }, (_, index) => [`f${index + 1}`, `{F${index + 1}}`])),
+};
+/** @type {Record<string,string>} */
+const SEND_KEYS_MODIFIERS = { control: "^", ctrl: "^", alt: "%", shift: "+" };
+
+/** The key in the words of SendKeys, or null for one that it cannot press, such as the Windows key.
+ * @param {string} key @returns {string|null} */
 function windowsSendKeysExpression(key) {
-    const value = String(key || "");
-    /** @type {Record<string,string>} */
-    const aliases = {
-        Enter: "{ENTER}",
-        Return: "{ENTER}",
-        Escape: "{ESC}",
-        Esc: "{ESC}",
-        Tab: "{TAB}",
-        Backspace: "{BACKSPACE}",
-        Delete: "{DELETE}",
-        Del: "{DELETE}",
-        Insert: "{INSERT}",
-        Space: " ",
-        ArrowUp: "{UP}",
-        Up: "{UP}",
-        ArrowDown: "{DOWN}",
-        Down: "{DOWN}",
-        ArrowLeft: "{LEFT}",
-        Left: "{LEFT}",
-        ArrowRight: "{RIGHT}",
-        Right: "{RIGHT}",
-        PageUp: "{PGUP}",
-        PageDown: "{PGDN}",
-        Home: "{HOME}",
-        End: "{END}",
-    };
-    for (let index = 1; index <= 24; index += 1) aliases[`F${index}`] = `{F${index}}`;
-    const parts = value.split("+").map((part) => part.trim()).filter(Boolean);
-    if (parts.length <= 1) return aliases[value] || value;
-    const keyPart = parts[parts.length - 1];
-    const base = aliases[keyPart] || (keyPart.length === 1 ? keyPart.toLowerCase() : keyPart);
-    const modifiers = parts.slice(0, -1).map((part) => part.toLowerCase());
-    let prefix = "";
-    if (modifiers.some((part) => part === "control" || part === "ctrl")) prefix += "^";
-    if (modifiers.includes("alt")) prefix += "%";
-    if (modifiers.includes("shift")) prefix += "+";
-    return `${prefix}${base}`;
+    const value = String(key || "").trim() || (key === " " ? " " : "");
+    // Written for SendKeys already.
+    if (/^[+^%]*\{[A-Z]+\d*\}$|^[+^%]+[A-Za-z0-9]$/.test(value)) return value;
+    // The last plus of "Ctrl++" is the key.
+    const [, before, last] = /^(?:(.*)\+)?\s*(\+|[^+]+)$/s.exec(value) ?? [];
+    if (!last) return null;
+    const modifiers = (before ?? "").split("+").map(part => part.trim().toLowerCase()).filter(Boolean);
+    if (modifiers.some(name => !Object.hasOwn(SEND_KEYS_MODIFIERS, name))) return null;
+    const name = last.toLowerCase(), base = Object.hasOwn(SEND_KEYS_NAMES, name) ? SEND_KEYS_NAMES[name]
+        : [...last].length === 1 ? windowsSendKeysLiteralText(modifiers.length ? name : last) : null;
+    if (base === null) return null;
+    return ["^", "%", "+"].filter(sign => modifiers.some(name => SEND_KEYS_MODIFIERS[name] === sign)).join("") + base;
 }
 
 /** @param {string} text */
@@ -1318,7 +1304,8 @@ const windowsDesktopPorts = {
     disposeUpload: path => { rmSync(path, { force: true }); },
     click: (device, x, y, button, timeoutMs) => windowsControlRequest(device, {type:"click",x,y,button}, timeoutMs),
     doubleClick: (device, x, y, button, timeoutMs) => windowsControlRequest(device, {type:"double_click",x,y,button}, timeoutMs),
-    key: (device, key, timeoutMs) => windowsControlRequest(device, {type:"key",key,keys:windowsSendKeysExpression(key)}, timeoutMs),
+    supportsKey: key => windowsSendKeysExpression(key) !== null,
+    key: (device, key, timeoutMs) => windowsControlRequest(device, {type:"key",key,keys:windowsSendKeysExpression(key) ?? ""}, timeoutMs),
     type: (device, text, timeoutMs) => windowsControlRequest(device, {type:"type",text,keys:windowsSendKeysLiteralText(text)}, timeoutMs),
     scroll: (device, x, y, direction, amount, timeoutMs) => windowsControlRequest(device, {type:"scroll",x,y,direction,amount}, timeoutMs),
     drag: (device, args, timeoutMs) => windowsControlRequest(device, {type:"drag",...args}, timeoutMs),
@@ -1339,7 +1326,7 @@ const windowsDesktopPorts = {
     },
     copyDownload: (source, destination) => {
         const result = copyWindowsSandboxFile(source, destination, "windows-helper-download", WINDOWS_SANDBOX_OUTPUT_LIMIT_BYTES);
-        discardHelperOutput(source);
+        discardHandedOver(source);
         return { ok: result.ok, evidence: { kind: "copy", result } };
     },
 };
@@ -1353,7 +1340,7 @@ const windowsAccessPorts = {
     backend: () => windowsBackend(),
     exec: async (device, command, timeoutMs) => {
         // The helper ends the command itself and answers before the host stops waiting.
-        const commandTimeoutSec = Math.max(1, Math.floor(windowsSandboxHelperTimeoutMs(timeoutMs) / 1000) - 3);
+        const commandTimeoutSec = Math.max(1, Math.floor(operationLimitMs(timeoutMs) / 1000) - 3);
         const result = await windowsHelperRequest(device, 'exec', {command, commandTimeoutSec}, timeoutMs);
         if (result.error !== undefined) return {ok:false,outcome:{kind:'text',text:result.error}};
         const response = result.response;
@@ -1384,7 +1371,7 @@ const windowsAccessPorts = {
             const reason = (carrier && "code" in carrier ? carrier.code : undefined)
                 || (carrier && "message" in carrier ? carrier.message : undefined) || String(error);
             return { kind: "invalid", reason: String(reason) };
-        } finally { discardHelperOutput(path); }
+        } finally { discardHandedOver(path); }
     },
 };
 const windowsAccess = createDesktopDeviceAccess(windowsAccessPorts);
@@ -1413,7 +1400,7 @@ const windowsRecordingNative = {
     verifiedArchivePath: (helper, path, name) => verifiedHelperOutputPath(helper, path, name),
     copyFile: (source, destination) => {
         const result = copyWindowsSandboxFile(source, destination, "windows-helper-recording", WINDOWS_SANDBOX_OUTPUT_LIMIT_BYTES);
-        if (result.ok) discardHelperOutput(source);
+        if (result.ok) discardHandedOver(source);
         return result;
     },
 };

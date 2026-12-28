@@ -5,11 +5,13 @@
 // invocation to a state file we can assert on, and reads its desired exit
 // code from env vars the test sets — no real binaries are invoked.
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { spawnSync } from 'child_process';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { spawn, spawnSync } from 'child_process';
+import { once } from 'events';
+import { createServer, type AddressInfo } from 'net';
 import { mkdtempSync, writeFileSync, mkdirSync, readFileSync, existsSync, chmodSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
-import { join, resolve } from 'path';
+import { dirname, join, resolve } from 'path';
 
 const ENTRYPOINT = resolve(__dirname, '../../scripts/ccc-entrypoint.sh');
 // This executes the Linux container entrypoint and POSIX executable fixtures.
@@ -125,11 +127,6 @@ function runEntrypoint(
                 // Tests run on a real host where port 19999 may or may not be
                 // taken. Pin the listening check to a known answer per case.
                 CCC_TEST_PROXY_LISTENING: 'force-absent',
-                // Pin gitconfig staging/target into the fixture so tests are
-                // hermetic. By default the staging file is absent (setup_host_gitconfig
-                // no-ops); tests that exercise the copy path create the file.
-                CCC_HOST_GITCONFIG_STAGE: join(fx.dir, 'staged-gitconfig'),
-                CCC_GITCONFIG_TARGET: join(fx.dir, 'home-gitconfig'),
                 ...env,
             },
             encoding: 'utf-8',
@@ -219,8 +216,8 @@ describe.skipIf(!canRunContainerBash)('ccc-entrypoint.sh', () => {
         const state = readFileSync(fx.stateFile, 'utf-8');
         const addCount = (state.match(/ -A /g) ?? []).length;
         expect(addCount).toBe(3);
-        expect(result.stderr).toContain('attempt 1 failed');
-        expect(result.stderr).toContain('attempt 2 failed');
+        expect(result.stderr).toContain('attempt 1 failed (exit 4)');
+        expect(result.stderr).toContain('attempt 2 failed (exit 4)');
         expect(result.stderr).toContain('iptables NAT rule added (attempt 3)');
     });
 
@@ -277,7 +274,7 @@ describe.skipIf(!canRunContainerBash)('ccc-entrypoint.sh', () => {
         expect(result.stderr).toMatch(/\[timing\] proxy_daemon=/);
     });
 
-    it('skips the daemon fork when another container already holds the proxy port', () => {
+    it('starts no daemon while another container already holds the proxy port', () => {
         const result = runEntrypoint(fx, {
             CCC_PROXY_ENABLED: '1',
             MOCK_CHECK_EXIT: '0', // iptables rule already present too
@@ -286,7 +283,7 @@ describe.skipIf(!canRunContainerBash)('ccc-entrypoint.sh', () => {
 
         expect(result.status).toBe(0);
         expect(result.stdout).toContain('CMD_RAN');
-        expect(result.stderr).toMatch(/proxy already listening.*skipping daemon/i);
+        expect(result.stderr).toMatch(/proxy already listening.*taking over when it ends/i);
         // No sudo invocation of the daemon — the fake-proxy was not exec'd.
         const state = readFileSync(fx.stateFile, 'utf-8');
         expect(state).not.toContain('fake-proxy');
@@ -302,70 +299,56 @@ describe.skipIf(!canRunContainerBash)('ccc-entrypoint.sh', () => {
 
         expect(result.status).toBe(0);
         expect(result.stderr).toContain('ccc-proxy daemon started');
-        expect(result.stderr).not.toMatch(/skipping daemon/);
+        expect(result.stderr).not.toMatch(/already listening/);
     });
 
-    it('copies staged host gitconfig into HOME and re-applies safe.directory baseline', () => {
-        const stage = join(fx.dir, 'staged-gitconfig');
-        const target = join(fx.dir, 'home-gitconfig');
-        writeFileSync(stage, '[user]\n\tname = Foo\n\temail = foo@bar.com\n');
-
-        const result = runEntrypoint(fx, {
-            CCC_HOST_GITCONFIG_STAGE: stage,
-            CCC_GITCONFIG_TARGET: target,
+    it.skipIf(process.platform !== 'linux')('takes the proxy over when the container that ran it ends, for as long as its own command runs', async () => {
+        // The first container of a shared network.
+        const owner = createServer();
+        owner.listen(0, '127.0.0.1');
+        await once(owner, 'listening');
+        const port = (owner.address() as AddressInfo).port;
+        // Ends at once, as after EADDRINUSE. The next look starts it again.
+        writeFileSync(join(fx.bin, 'fake-proxy'), '#!/bin/bash\necho proxy-started >> "$MOCK_STATE"\n');
+        const starts = () => readFileSync(fx.stateFile, 'utf-8').split('proxy-started').length - 1;
+        const child = spawn('/bin/bash', [ENTRYPOINT, '/bin/sh', '-c', 'echo CMD_RAN; exec sleep 60'], {
+            env: {
+                PATH: `${fx.bin}:/usr/bin:/bin`, MOCK_STATE: fx.stateFile, MOCK_CHECK_EXIT: '0',
+                CCC_PROXY_ENABLED: '1', CCC_PROXY_PORT: String(port), CCC_PROXY_DAEMON: join(fx.bin, 'fake-proxy'),
+                CCC_PROXY_WATCH_SEC: '0.1', CCC_HOST_GITCONFIG_STAGE: join(fx.dir, 'none'),
+            },
+            stdio: ['ignore', 'pipe', 'ignore'],
         });
-
-        expect(result.status).toBe(0);
-        // Target now contains the staged content verbatim.
-        expect(readFileSync(target, 'utf-8')).toContain('foo@bar.com');
-        // safe.directory='*' baseline re-applied AFTER copy via git config.
-        const state = readFileSync(fx.stateFile, 'utf-8');
-        expect(state).toContain("git config --global --add safe.directory *");
-        expect(result.stderr).toMatch(/host gitconfig copied/i);
+        try {
+            // The command does not wait for the port.
+            expect(String((await once(child.stdout, 'data'))[0])).toBe('CMD_RAN\n');
+            await new Promise(done => setTimeout(done, 500));
+            expect(starts()).toBe(0);
+            await new Promise(done => owner.close(done));
+            await vi.waitFor(() => expect(starts()).toBeGreaterThan(1), 5000);
+            // The entrypoint became the command, so a signal reaches it, and nothing holds its output open.
+            const ended = once(child, 'close');
+            child.kill('SIGTERM');
+            expect((await ended)[1]).toBe('SIGTERM');
+            await new Promise(done => setTimeout(done, 500));
+            const last = starts();
+            await new Promise(done => setTimeout(done, 500));
+            expect(starts()).toBe(last);
+        } finally {
+            owner.close();
+            child.kill('SIGKILL');
+        }
     });
 
-    it('no-ops the gitconfig phase when the staged file is absent', () => {
-        const result = runEntrypoint(fx, {});
-
-        expect(result.status).toBe(0);
-        // No copy, no git invocation in the gitconfig phase.
-        const state = readFileSync(fx.stateFile, 'utf-8');
-        expect(state).not.toContain('git config --global --add safe.directory');
-        expect(result.stderr).toMatch(/no host gitconfig staged/i);
-        // Target was not created either.
-        expect(existsSync(join(fx.dir, 'home-gitconfig'))).toBe(false);
-    });
-
-    it('invokes safe.directory re-application exactly once per startup', () => {
-        const stage = join(fx.dir, 'staged-gitconfig');
-        writeFileSync(stage, '[user]\n\tname = Foo\n');
-
-        const result = runEntrypoint(fx, {
-            CCC_HOST_GITCONFIG_STAGE: stage,
-            CCC_GITCONFIG_TARGET: join(fx.dir, 'home-gitconfig'),
-        });
-
-        expect(result.status).toBe(0);
-        const state = readFileSync(fx.stateFile, 'utf-8');
-        const safeDirCalls = (state.match(/git config --global --add safe\.directory \*/g) ?? []).length;
-        expect(safeDirCalls).toBe(1);
-    });
-
-    it('runs the gitconfig phase even when CCC_PROXY_ENABLED is unset', () => {
-        // The gitconfig fix matters on every platform, not just the ones that
-        // need the proxy. Confirm it runs in the default (proxy-disabled) path.
-        const stage = join(fx.dir, 'staged-gitconfig');
-        writeFileSync(stage, '[user]\n\tname = Foo\n');
-
-        const result = runEntrypoint(fx, {
-            CCC_HOST_GITCONFIG_STAGE: stage,
-            CCC_GITCONFIG_TARGET: join(fx.dir, 'home-gitconfig'),
-            // CCC_PROXY_ENABLED intentionally unset
-        });
-
-        expect(result.status).toBe(0);
-        expect(result.stderr).toMatch(/host gitconfig copied/i);
-        expect(result.stderr).toContain('skipping proxy setup');
+    it('leaves the Git settings of the container alone', () => {
+        const home = join(fx.dir, 'home'), own = '[user]\n\tname = Me\n';
+        mkdirSync(home); writeFileSync(join(home, '.gitconfig'), own);
+        expect(runEntrypoint(fx, { HOME: home }).status).toBe(0);
+        expect(readFileSync(join(home, '.gitconfig'), 'utf-8')).toBe(own);
+        expect(readFileSync(fx.stateFile, 'utf-8')).not.toContain('git config');
+        // An image must not bring a file for an entrypoint of an earlier CCC either.
+        for (const name of ['ccc-entrypoint.sh', '../Dockerfile', '../Containerfile', '../Dockerfile.distribution'])
+            expect(readFileSync(join(dirname(ENTRYPOINT), name), 'utf-8')).not.toContain('host-stage');
     });
 
     it('every log line carries the [ccc-entrypoint] prefix for grep', () => {

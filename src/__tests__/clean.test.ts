@@ -263,7 +263,7 @@ describe("cleanContainers", () => {
             if (argsArr[0] === "ps") return makeResult(0,
                 "111111111111\tccc-running-aabb1122ccdd\tUp 10 minutes\n222222222222\tccc-stopped-eeff33445566\tExited (0) 1 day ago");
             if (argsArr[0] === "images") return makeResult(0, "ccc\tsha256later\t500MB");
-            if (argsArr[0] === "volume" && argsArr[1] === "ls") return makeResult(0, "ccc-later-cache");
+            if (argsArr[0] === "volume" && argsArr[1] === "ls") return makeResult(0, "ccc-codex-packages");
             if (argsArr[0] === "stop") return result;
             return makeResult(0, "");
         });
@@ -304,16 +304,18 @@ describe("cleanContainers", () => {
         expect(console.log).toHaveBeenCalledWith("Kept image ccc (sha256bad).");
     });
 
-    it("reports volume removal failure", async () => {
+    it("keeps a volume that something still uses and goes on", async () => {
         spawnSyncMock.mockImplementation((_cmd: unknown, args: unknown[]) => {
             const argsArr = args as string[];
             if (argsArr[0] === "ps" || argsArr[0] === "images") return makeResult(0, "");
-            if (argsArr[0] === "volume" && argsArr[1] === "ls") return makeResult(0, "ccc-mise-cache");
-            if (argsArr[0] === "volume" && argsArr[1] === "rm") return makeResult(1, "");
+            if (argsArr[0] === "volume" && argsArr[1] === "ls") return makeResult(0, "ccc-mise-cache\nccc-proj-aabbcc112233-lab-state");
+            if (argsArr[0] === "volume" && argsArr[1] === "rm") return makeResult(argsArr[2] === "ccc-mise-cache" ? 1 : 0, "");
             return makeResult(0, "");
         });
 
-        await expect(cleanContainers({ volumes: true, yes: true })).rejects.toThrow("Failed to remove volume ccc-mise-cache; cleanup aborted.");
+        await expect(cleanContainers({ volumes: true, yes: true })).rejects.toThrow("process.exit called");
+        expect(console.log).toHaveBeenCalledWith("Kept volume ccc-mise-cache. A container still uses it.");
+        expect(console.log).toHaveBeenCalledWith("\nDone. Removed 1 item(s).");
     });
 
     it("never stops or removes a container with any CCC session ownership claim", async () => {
@@ -432,6 +434,17 @@ describe("cleanContainers", () => {
         expect(process.exit).toHaveBeenCalledWith(0);
     });
 
+    it("leaves alone what others named after a folder that begins with ccc", async () => {
+        spawnSyncMock.mockImplementation((_cmd: unknown, args: unknown[]) => {
+            const argsArr = args as string[];
+            if (argsArr[0] === "ps") return makeResult(0, "111111111111\tccc-app-db-1\tExited (0) 1 day ago\n222222222222\tmy-ccc-app-aabb1122ccdd\tExited (0) 1 day ago");
+            if (argsArr[0] === "volume") return makeResult(0, "ccc-app_data\nccc-mise-cache-backup\nccc-app-lab-state\nmy-ccc-mise-cache\nmy-ccc-app-aabb1122ccdd-lab-state");
+            return makeResult(0, "");
+        });
+        await cleanContainers({ all: true, yes: true });
+        expect(console.log).toHaveBeenCalledWith("Nothing to clean.");
+    });
+
     it("ignores malformed or unmanaged container inventory rows", async () => {
         spawnSyncMock.mockImplementation((_cmd: unknown, args: unknown[]) => {
             const argsArr = args as string[];
@@ -453,7 +466,7 @@ describe("cleanContainers", () => {
             if (args[0] === "ps") return makeResult(0,
                 "111111111111\tccc-running-aabb1122ccdd\tUp 10 minutes\n222222222222\tccc-claimed-eeff33445566\tExited (0) 1 day ago");
             if (args[0] === "images") return makeResult(0, "ccc\tsha256image\t500MB");
-            if (args[0] === "volume" && args[1] === "ls") return makeResult(0, "ccc-cache");
+            if (args[0] === "volume" && args[1] === "ls") return makeResult(0, "ccc-mise-cache");
             return makeResult(0);
         });
         getSessionLockClaimsForContainerMock.mockImplementation(prefix => prefix === "claimed-eeff33445566" ? ["claim"] : []);
@@ -471,17 +484,17 @@ describe("cleanContainers", () => {
                 ["stop", "rm", "rmi"].includes(args[0]) || args[0] === "volume" && args[1] === "rm");
             expect(mutations.map(([command, args]) => [command, args])).toEqual([
                 ["docker", ["stop", "111111111111"]], ["docker", ["rm", "111111111111"]],
-                ["docker", ["rmi", "sha256image"]], ["docker", ["volume", "rm", "ccc-cache"]],
+                ["docker", ["rmi", "sha256image"]], ["docker", ["volume", "rm", "ccc-mise-cache"]],
             ]);
             expect(vi.mocked(console.log).mock.calls).toEqual([
                 ["\nContainers to stop:"], ["  ccc-running-aabb1122ccdd  (Up 10 minutes)"],
                 ["\nContainers to remove:"], ["  ccc-running-aabb1122ccdd  (Up 10 minutes)"],
                 ["  ccc-claimed-eeff33445566  (Exited (0) 1 day ago)"],
                 ["\nImages to remove:"], ["  ccc  sha256image  (500MB)"],
-                ["\nVolumes to remove:"], ["  ccc-cache"],
+                ["\nVolumes to remove:"], ["  ccc-mise-cache"],
                 ["Stopping ccc-running-aabb1122ccdd..."], ["Removing container ccc-running-aabb1122ccdd..."],
                 ["Skipping ccc-claimed-eeff33445566: 1 CCC session ownership claim(s)."],
-                ["Removing image ccc (sha256image)..."], ["Removing volume ccc-cache..."],
+                ["Removing image ccc (sha256image)..."], ["Removing volume ccc-mise-cache..."],
                 ["\nDone. Removed 3 item(s)."],
             ]);
             expect(process.exit).toHaveBeenCalledWith(0);
@@ -536,7 +549,7 @@ describe("cleanContainers", () => {
 });
 
 describe("reusable clean operation", () => {
-    const stopped: ContainerInfo = { id: "111111111111", name: "ccc-project", status: "Exited", running: false };
+    const stopped: ContainerInfo = { id: "111111111111", name: "ccc-project-aabbcc112233", status: "Exited", running: false };
 
     function fixture() {
         const runtime: CleanRuntimePorts = {
@@ -602,23 +615,23 @@ describe("reusable clean operation", () => {
     it("reports only completed removals and skips claimed containers under their lifecycle lock", async () => {
         const { runtime, ports, facts } = fixture();
         vi.mocked(runtime.observeContainers).mockReturnValue({ kind: "observed", items: [stopped,
-            { ...stopped, id: "222222222222", name: "ccc-claimed", running: true }] });
+            { ...stopped, id: "222222222222", name: "ccc-claimed-aabbcc112233", running: true }] });
         vi.mocked(runtime.observeImages).mockReturnValue({ kind: "observed", items: [{ repository: "ccc", reference: "image", id: "image", size: "1MB" }] });
-        vi.mocked(runtime.observeVolumes).mockReturnValue({ kind: "observed", items: ["ccc-cache"] });
-        vi.mocked(ports.sessionClaims).mockImplementation(prefix => prefix === "claimed" ? ["claim"] : []);
+        vi.mocked(runtime.observeVolumes).mockReturnValue({ kind: "observed", items: ["ccc-mise-cache"] });
+        vi.mocked(ports.sessionClaims).mockImplementation(prefix => prefix === "claimed-aabbcc112233" ? ["claim"] : []);
         await expect(createClean(ports)({ all: true, yes: true })).resolves.toEqual({ kind: "completed", removed: 3 });
         expect(runtime.removeContainer).toHaveBeenCalledExactlyOnceWith(stopped.id);
         expect(runtime.stopContainer).not.toHaveBeenCalled();
         expect(runtime.removeImage).toHaveBeenCalledExactlyOnceWith("image");
-        expect(runtime.removeVolume).toHaveBeenCalledExactlyOnceWith("ccc-cache");
-        expect(ports.withLifecycleLock).toHaveBeenCalledWith("claimed", expect.any(Function));
-        expect(facts).toContainEqual({ kind: "container-claimed", name: "ccc-claimed", claimCount: 1 });
+        expect(runtime.removeVolume).toHaveBeenCalledExactlyOnceWith("ccc-mise-cache");
+        expect(ports.withLifecycleLock).toHaveBeenCalledWith("claimed-aabbcc112233", expect.any(Function));
+        expect(facts).toContainEqual({ kind: "container-claimed", name: "ccc-claimed-aabbcc112233", claimCount: 1 });
         expect(facts.at(-1)).toEqual({ kind: "completed", removed: 3 });
     });
 
     it("keeps a container that still has work of sessions and goes on with the others", async () => {
         const { runtime, ports, facts } = fixture();
-        vi.mocked(runtime.observeContainers).mockReturnValue({ kind: "observed", items: [stopped, { ...stopped, id: "222222222222", name: "ccc-other" }] });
+        vi.mocked(runtime.observeContainers).mockReturnValue({ kind: "observed", items: [stopped, { ...stopped, id: "222222222222", name: "ccc-other-aabbcc112233" }] });
         vi.mocked(runtime.rescueWork).mockImplementation(id => id === stopped.id ? { kind: "left", reason: "It has work." } : { kind: "saved" });
         await expect(createClean(ports)({ yes: true })).resolves.toEqual({ kind: "completed", removed: 1 });
         expect(runtime.removeContainer).toHaveBeenCalledExactlyOnceWith("222222222222");
@@ -652,12 +665,12 @@ describe("reusable clean operation", () => {
     it("keeps an image that something still needs and goes on to the volumes", async () => {
         const { runtime, ports, facts } = fixture();
         vi.mocked(runtime.observeImages).mockReturnValue({ kind: "observed", items: [{ repository: "ccc", reference: "image", id: "image", size: "1MB" }] });
-        vi.mocked(runtime.observeVolumes).mockReturnValue({ kind: "observed", items: ["ccc-cache"] });
+        vi.mocked(runtime.observeVolumes).mockReturnValue({ kind: "observed", items: ["ccc-mise-cache"] });
         vi.mocked(runtime.removeImage).mockReturnValue({ ok: false });
         const expected: CleanOutcome = { kind: "completed", removed: 2 };
         await expect(createClean(ports)({ volumes: true, yes: true })).resolves.toEqual(expected);
         expect(runtime.removeContainer).toHaveBeenCalledExactlyOnceWith(stopped.id);
-        expect(runtime.removeVolume).toHaveBeenCalledExactlyOnceWith("ccc-cache");
+        expect(runtime.removeVolume).toHaveBeenCalledExactlyOnceWith("ccc-mise-cache");
         expect(facts).toContainEqual({ kind: "image-kept", repository: "ccc", id: "image" });
     });
 

@@ -11,7 +11,7 @@ beforeEach(() => { box = gitSandbox(); f = box.feature(); });
 afterEach(() => box.close());
 
 const save = (name: string, content: string, message = name) => { box.put(name,content); box.git("add","-f",name); box.git("commit","-qm",message); return box.git("rev-parse","HEAD"); };
-const hook = (name: string, body: string) => { const file = join(box.root,".git/hooks",name); mkdirSync(join(box.root,".git/hooks"),{recursive:true}); writeFileSync(file,"#!/bin/sh\n" + body); chmodSync(file,0o755); };
+const hook = (name: string, body: string) => box.hook(name,body);
 const diff = (id: string) => f.api<DiffResult>("gitDiff",{id});
 const abort: Request = {kind:"abort"}, skip: Request = {kind:"skip"}, onto = (name: string): Request => ({kind:"rebase",onto:"refs/heads/" + name}), merge = (name: string, mode: "ff" | "no-ff" = "ff"): Request => ({kind:"merge",source:"refs/heads/" + name,mode}), to = (name: string): Request => ({kind:"switch",branch:"refs/heads/" + name});
 const keep = {kind:"stash" as const,message:"",untracked:false};

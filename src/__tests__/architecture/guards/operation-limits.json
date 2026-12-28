@@ -1,0 +1,33 @@
+{
+  "device-lab-mcp/src/application/device-request.mjs": {
+    "600000": 2
+  },
+  "device-lab-mcp/src/broker.mjs": {
+    "600000": 1
+  },
+  "device-lab-mcp/src/operation-tools.mjs": {
+    "1200000": 1
+  },
+  "packages/device-lab/providers/application/direct-recording.mjs": {
+    "300000": 1
+  },
+  "packages/device-lab/providers/backends/android.mjs": {
+    "300000": 1
+  },
+  "packages/device-lab/providers/backends/macos-vm.mjs": {
+    "600000": 1
+  },
+  "packages/device-lab/src/device-lab-broker.ts": {
+    "300000": 1,
+    "600000": 1
+  },
+  "packages/device-lab/src/device-lab/application/broker-appium.ts": {
+    "300000": 1
+  },
+  "packages/device-lab/src/device-lab/application/lifecycle/android-emulator-lifecycle.ts": {
+    "300000": 1
+  },
+  "packages/device-lab/src/device-lab/domain/lifecycle/macos-vm-lifecycle.ts": {
+    "600000": 1
+  }
+}

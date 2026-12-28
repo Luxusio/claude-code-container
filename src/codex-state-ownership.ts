@@ -2,7 +2,7 @@ import { repairWindowsCodexPrivateState } from "./credentials/adapters/windows-c
 import { lstatSync, realpathSync } from "fs";
 import { dirname, isAbsolute, resolve, sep } from "path";
 import { getCodexDir } from "./utils.js";
-import { getRuntimeInfo, runtimeCli, runtimeSpawnSync, getRuntimeInvocation, runWithNativeRuntimeInvocation, type NativeRuntimeInvocation } from "./container-runtime.js";
+import { bindMountSpec, selinuxRunArgs, getRuntimeInfo, runtimeCli, runtimeSpawnSync, getRuntimeInvocation, runWithNativeRuntimeInvocation, type NativeRuntimeInvocation } from "./container-runtime.js";
 import { cccHome } from "./home-layout.js";
 import { beginRuntimeBindCreation, settleRuntimeBindCreation, withRuntimeBindGuard } from "./runtime/adapters/runtime-bind-authority.js";
 import type { RuntimeBindGuard } from "./runtime/ports/runtime-bind-authority.js";
@@ -198,7 +198,7 @@ function ownershipMigration(bindGuard: RuntimeBindGuard, invocation: NativeRunti
         separator: sep,
         migrate: (root, image, oldUid, oldGid, newUid, newGid, receipt) => {
             const ticket = beginRuntimeBindCreation(bindGuard, invocation);
-            checked(["run", "--rm", "--network", "none", "--user", "root", "--mount", `type=bind,src=${root},dst=/state`,
+            checked(["run", "--rm", "--network", "none", "--user", "root", ...selinuxRunArgs(), "--mount", bindMountSpec(root, "/state"),
                 "--entrypoint", "python3", image, "-I", "-c", codexStateMigrationScript,
                 "/state", oldUid, oldGid, newUid, newGid, receipt.dev, receipt.ino], undefined,
                 status => { if (status === refused) settleRuntimeBindCreation(bindGuard, ticket); });

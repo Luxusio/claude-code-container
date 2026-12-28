@@ -215,7 +215,7 @@ describe("device-lab admin CLI formatters", () => {
         const macosSection = backends.slice(backends.indexOf("macos-vm:"));
 
         expect(macosSection).toContain("status: available");
-        expect(macosSection).toContain(`tart: ${join(binDir, "tart.mjs")}`);
+        expect(macosSection).toContain(`tart: ${fixture.nodeToolPath(binDir, "tart")}`);
         expect(macosSection).toContain("vz: missing");
         expect(macosSection).toContain("utmctl: missing");
     });

@@ -1,5 +1,6 @@
+import { bootLimitMs } from "../../domain/operation-limits.mjs";
 import { defineMacosImageDevice } from "../../domain/macos-image-snapshots.mjs";
-import { macosProviderInstanceReferenced, managedProviderResource, snapshotProviderInstances, restoreRecoveryProviderInstances, macosSshConfig } from "../../domain/lifecycle/macos-vm-lifecycle.mjs";
+import { macosProviderInstanceReferenced, managedProviderResource, snapshotProviderInstances, restoreRecoveryProviderInstances, macosSshConfig, macosSshTargetRefusal } from "../../domain/lifecycle/macos-vm-lifecycle.mjs";
 import { addressWasFound, withoutFoundAddress } from "../../domain/lifecycle/machine-state.mjs";
 import { recordingGenerationMatches } from "../../domain/runtime-generation.mjs";
 /** @typedef {import("../../ports/lifecycle/macos-vm-lifecycle.mjs").MacosVmDevice} MacosVmDevice */
@@ -218,9 +219,14 @@ export function createMacosVmLifecycleApplication(ports) {
 
     /** @param {MacosVmNativePlan} plan
      * @param {string | null | undefined} source
-     * @param {string} target */
-    function runTartClone(plan, source, target) {
+     * @param {string} target
+     * @param {import("../../ports/lifecycle/macos-vm-lifecycle.mjs").MacosVmSize} [size] */
+    function runTartClone(plan, source, target, size = {}) {
         const result = ports.cloneInstance(plan, source, target);
+        if (result.ok && (size.memoryMb !== undefined || size.cpus !== undefined)) {
+            const sized = ports.resizeInstance(plan, target, size);
+            if (!sized.ok) return { result: sized, cleanup: deleteInstance(plan, target) };
+        }
         const cleanup = !result.ok && result.timedOut
             ? deleteInstance(plan, target)
             : null;
@@ -245,7 +251,7 @@ export function createMacosVmLifecycleApplication(ports) {
         return ports.deleteInstance(plan, instance);
     }
 
-    /** @param {{id: string, name?: string, provider: string, image: string, memoryMb: number, cpus: number, ssh: import("../../ports/lifecycle/macos-vm-lifecycle.mjs").MacosVmSsh | null, extra?: Partial<MacosVmDevice>}} options */
+    /** @param {{id: string, name?: string, provider: string, image: string, memoryMb?: number, cpus?: number, ssh: import("../../ports/lifecycle/macos-vm-lifecycle.mjs").MacosVmSsh | null, extra?: Partial<MacosVmDevice>}} options */
     function macosDeviceDefinition({ id, name, provider, image, memoryMb, cpus, ssh, extra = {} }) {
         return defineMacosImageDevice({ id, name, provider, image, memoryMb, cpus, ssh, extra }, {
             ownerId: (0, ports.owner)(),
@@ -258,7 +264,7 @@ export function createMacosVmLifecycleApplication(ports) {
     /** @param {MacosVmLifecycleInput} args @param {string} [admittedDeviceId] */
     function createImage(args, admittedDeviceId) {
         const name = "device_base_image_create";
-        const { backend = "macos-vm", name: deviceName, sourceImage, provider = "auto", memoryMb = 4096, cpus = 4, headless = false, sshHost, sshPort = 22, sshUser, sshKeyPath, sshPassword } = args;
+        const { backend = "macos-vm", name: deviceName, sourceImage, provider = "auto", memoryMb, cpus, headless = false, sshHost, sshPort = 22, sshUser, sshKeyPath, sshPassword } = args;
         if (backend !== "macos-vm") return undefined;
         if (Object.hasOwn(args, "deviceId")) return refused("macOS VM creation does not accept deviceId");
         if (!sourceImage) return refused(`${name} requires sourceImage`);
@@ -268,6 +274,8 @@ export function createMacosVmLifecycleApplication(ports) {
         if (devices.some((device) => device.id === id || macosProviderInstanceReferenced(device, `ccc-${(0, ports.owner)()}-${id}`))) {
             return refused( `Device already exists for this owner: ${id}`);
         }
+        const sshTargetRefusal = macosSshTargetRefusal({ host: sshHost, user: sshUser });
+        if (sshTargetRefusal) return refused(sshTargetRefusal);
         const sshKeyPolicy = (0, ports.validateSshKey)(sshKeyPath);
         if (!sshKeyPolicy.ok) return refused( sshKeyPolicy.message);
 
@@ -289,7 +297,7 @@ export function createMacosVmLifecycleApplication(ports) {
         const tart = (0, ports.tartPlan)(device, name);
         if (tart.error) return tart.error;
         const target = (/** @type {MacosVmNativePlan} */ (tart.plan)).providerInstance;
-        const clone = runTartClone((/** @type {MacosVmNativePlan} */ (tart.plan)), sourceImage, target);
+        const clone = runTartClone((/** @type {MacosVmNativePlan} */ (tart.plan)), sourceImage, target, { memoryMb, cpus });
         const r = clone.result;
         if (!r.ok) return tartCloneFailure(r, clone.cleanup, target);
 
@@ -334,11 +342,13 @@ export function createMacosVmLifecycleApplication(ports) {
         if (args.sourceImage || args.image) {
             return createImage({ ...args, sourceImage: args.sourceImage || args.image }, id);
         }
-        const { backend, name: deviceName, provider = "auto", image = null, memoryMb = 4096, cpus = 4, headless = false, sshHost, sshPort = 22, sshUser, sshKeyPath, sshPassword } = args;
+        const { backend, name: deviceName, provider = "auto", image = null, memoryMb, cpus, headless = false, sshHost, sshPort = 22, sshUser, sshKeyPath, sshPassword } = args;
         const devices = (0, ports.read)();
         if (devices.some((device) => device.id === id || macosProviderInstanceReferenced(device, `ccc-${(0, ports.owner)()}-${id}`))) {
             return refused( `Device already exists for this owner: ${id}`);
         }
+        const sshTargetRefusal = macosSshTargetRefusal({ host: sshHost, user: sshUser });
+        if (sshTargetRefusal) return refused(sshTargetRefusal);
         const sshKeyPolicy = (0, ports.validateSshKey)(sshKeyPath);
         if (!sshKeyPolicy.ok) return refused( sshKeyPolicy.message);
         const ssh = macosSshConfig({ sshHost, sshPort, sshUser, sshKeyPath: sshKeyPolicy.path, sshPassword, provider, image });
@@ -372,9 +382,9 @@ export function createMacosVmLifecycleApplication(ports) {
 
     /** @param {MacosVmLifecycleInput} args */
     async function start(args) {
-        const { deviceId, headless, waitForBoot = true, bootTimeoutMs = 300000 } = args;
+        const { deviceId, headless, waitForBoot = true, bootTimeoutMs } = args;
         const startedAt = (0, ports.monotonicNow)();
-        const allowanceMs = Number.isFinite(bootTimeoutMs) ? Math.min(600000, Math.max(1000, bootTimeoutMs)) : 300000;
+        const allowanceMs = bootLimitMs("macos-vm", bootTimeoutMs);
         /** @type {import("../../ports/lifecycle/macos-vm-lifecycle.mjs").MacosVmStartBudget} */
         const budget = { remainingMs: () => Math.max(0, allowanceMs - Math.max(0, (0, ports.monotonicNow)() - startedAt)) };
         const timeoutError = waitForBoot ? "macos-boot-not-ready" : "macos-helper-readiness-timeout";
@@ -387,6 +397,8 @@ export function createMacosVmLifecycleApplication(ports) {
             return refused( `Refusing to start ${deviceId} while status is ${device.status}${device.lifecycle ? ` and lifecycle operation ${device.lifecycle.operation || "unknown"} is active` : ""}`);
         }
         if (!(budget.remainingMs() >= 1)) return problem({ ok: false, error: timeoutError, device });
+        const sshTargetRefusal = macosSshTargetRefusal(device.ssh);
+        if (sshTargetRefusal) return refused(sshTargetRefusal);
         const keyPolicy = (0, ports.validateSshKey)(device.ssh?.keyPath);
         if (!keyPolicy.ok) return refused( keyPolicy.message);
         const safeDevice = device.ssh?.keyPath && keyPolicy.path !== device.ssh.keyPath
@@ -460,7 +472,7 @@ export function createMacosVmLifecycleApplication(ports) {
             return macosLifecycleConflict(deviceId, "start-runtime-readback", { found: Boolean((0, ports.find)(deviceId)), matched: false }, rollback);
         }
         let boot = waitForBoot
-            ? budget.remainingMs() >= 1 ? await (0, ports.waitBoot)(plan, bootTimeoutMs, budget, launched?.child ?? null) : { ready: false, skipped: false }
+            ? budget.remainingMs() >= 1 ? await (0, ports.waitBoot)(plan, allowanceMs, budget, launched?.child ?? null) : { ready: false, skipped: false }
             : { ready: false, skipped: budget.remainingMs() > 0 };
         if (!(budget.remainingMs() > 0) && (boot.ready || boot.skipped)) boot = { ...boot, ready: false, skipped: false };
         startedDevice.status = boot.ready || boot.skipped ? "running" : "starting";

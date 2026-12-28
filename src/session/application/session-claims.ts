@@ -86,6 +86,16 @@ export function createSessionClaims(ports: SessionClaimsPorts) {
         return claims;
     }
 
+    /** Before the record of an ended session goes. Without it nobody knows this duty, and the guardian of that session does nothing any more. */
+    function noteDutyInHeldLifecycleLock(prefix: string, receipt: SessionOwnershipReceipt): void {
+        const { observationStore, leftContainer } = responsibility();
+        let snapshot: SessionClaimObservationSnapshot | null = null;
+        try { snapshot = observationStore.read(receipt, { prefix }); }
+        catch { /* Damaged history proves no duty. */ }
+        const authority = snapshot && currentSessionClaimAuthority(snapshot.observation);
+        if (authority) leftContainer.write(prefix, { containerId: authority.containerId, runtimeInvocation: snapshot!.runtimeInvocation });
+    }
+
     function pruneStaleClaimsInHeldLifecycleLock(prefix: string, ownPath?: string): CleanupResponsibilityIncomplete[] {
         const native = responsibility();
         const failures: CleanupResponsibilityIncomplete[] = [];
@@ -105,6 +115,7 @@ export function createSessionClaims(ports: SessionClaimsPorts) {
                 if (!owner || JSON.stringify(current.receipt) !== JSON.stringify(item.receipt)) continue;
                 const owners = ports.observeOwners([owner.pid]);
                 if (ports.classify(current.content, owners) !== "stale" || !native.matchesClaim(current.receipt)) continue;
+                noteDutyInHeldLifecycleLock(prefix, current.receipt);
                 if (native.retireStaleClaim) native.retireStaleClaim(current.receipt);
                 else native.retireClaim(current.receipt);
             } catch (error) {
@@ -167,9 +178,10 @@ export function createSessionClaims(ports: SessionClaimsPorts) {
         if (!source || currentSessionClaimAuthority(source.observation)?.containerId !== pinnedId
             || !sameRuntime(source.runtimeInvocation, runtimeInvocation)) return null;
         const sameCapturedRuntime = qualifiedRuntimeEquality(claims.flatMap(peer => peer.snapshot ? [peer.snapshot] : []));
-        const others = claims.filter(peer => peer !== own && peer.snapshot && sameRuntime(peer.snapshot.runtimeInvocation, runtimeInvocation));
+        const others = claims.filter(peer => peer !== own && peer.snapshot);
         for (const preparing of [false, true]) {
-            const continuing = others.find(peer => canTransferSessionClaimObligation(source.observation, peer.snapshot!.observation, sameCapturedRuntime, preparing)
+            const continuing = others.find(peer => (preparing || sameRuntime(peer.snapshot!.runtimeInvocation, runtimeInvocation))
+                && canTransferSessionClaimObligation(source.observation, peer.snapshot!.observation, sameCapturedRuntime, preparing)
                 && (peer.parent === "active" || !preparing && peer.guardian === "active"));
             if (continuing) return { snapshot: continuing.snapshot!, preparing };
         }
@@ -296,12 +308,6 @@ export function createSessionClaims(ports: SessionClaimsPorts) {
         if (responsibility().leftContainer.read(prefix)) ports.withLifecycleLock(prefix, () => stopLeftContainerInHeldLifecycleLock(prefix));
     }
 
-    /** Whether a live session is about to say which container it uses. That takes a moment. */
-    function isPeerPublishing(prefix: string): boolean {
-        return observeClaims(prefix).some(item => item.parent === "active" && !!item.snapshot
-            && (!!item.snapshot.observation.pending || !item.snapshot.observation.lastAcknowledged));
-    }
-
     function reconcileSessionClaimsInHeldLifecycleLock(prefix: string, ownPath?: string): { claims: string[]; error?: Error } {
         let failures: CleanupResponsibilityIncomplete[];
         try { failures = pruneStaleClaimsInHeldLifecycleLock(prefix, ownPath); }
@@ -364,7 +370,7 @@ export function createSessionClaims(ports: SessionClaimsPorts) {
         hasOtherActiveSessions, hasOtherSessionClaims,
         reconcileForeignClaimsInHeldLifecycleLock,
         recreateContainerWithoutInterruptingSessions, recoverPredecessorsInHeldLifecycleLock, reconcileSessionClaimsInHeldLifecycleLock,
-        stopLeftContainer, stopLeftContainerInHeldLifecycleLock, isPeerPublishing,
+        stopLeftContainer, stopLeftContainerInHeldLifecycleLock,
         peerVetoesInHeldLifecycleLock, retireOwnedClaimInHeldLifecycleLock,
         settleCapturedResponsibilityInHeldLifecycleLock };
 }

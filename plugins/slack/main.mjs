@@ -19,31 +19,35 @@ const pause = (ms, signal) => new Promise(done => {
 export function activate(context) {
     /** Who the bot is. Asked once for each token. @type {{key: string, who: Promise<any>} | undefined} */
     let self;
-    function whoami(signal) {
+    async function whoami(signal) {
         const { token, url } = context.settings, key = token + "\n" + url;
         if (self?.key !== key) {
             const mine = self = { key, who: ask(context.settings, "auth.test") };
             mine.who.catch(() => { if (self === mine) self = undefined; });
         }
-        return Promise.race([self.who, new Promise((_, refuse) => signal?.addEventListener("abort", () => refuse(signal.reason), { once: true }))]);
+        let end;
+        const ended = new Promise((_, refuse) => { end = () => refuse(signal.reason); signal?.addEventListener("abort", end); });
+        // The signal of a trigger lives as long as its rule.
+        try { return await Promise.race([self.who, ended]); } finally { signal?.removeEventListener("abort", end); }
     }
     const isOwn = (me, m) => m.user === me.user_id || (me.bot_id && m.bot_id === me.bot_id);
     const output = (me, channel, ts, more) => ({ output: { channel, ts, link: linkTo(me.url, channel, ts), ...more } });
 
-    async function post({ channel, thread, text: body }, { requestId, run, signal }) {
-        // Asked before, so that nothing can fail between the message and its answer.
-        const me = await whoami(signal);
-        let answer;
-        try {
-            answer = await ask(context.settings, "chat.postMessage", {
-                channel, thread_ts: thread, text: escape(body), unfurl_links: false, unfurl_media: false,
-                // Only these random IDs. They tell later whether a message whose answer was lost has arrived.
-                metadata: { event_type: mark, event_payload: { request: requestId, run } },
-            }, { signal, write: true });
-        } catch (error) {
+    /** Every request of a step can meet the limit of Slack, also one that reads. */
+    const patient = execute => async (input, step) => {
+        try { return await execute(input, step); } catch (error) {
             if (error.code === "limited") return { wait: { reason: "limit", key: "slack", until: Date.now() + error.seconds * 1000 } };
             throw error;
         }
+    };
+    async function post({ channel, thread, text: body }, { requestId, run, signal }) {
+        // Asked before, so that nothing can fail between the message and its answer.
+        const me = await whoami(signal);
+        const answer = await ask(context.settings, "chat.postMessage", {
+            channel, thread_ts: thread, text: escape(body), unfurl_links: false, unfurl_media: false,
+            // Only these random IDs. They tell later whether a message whose answer was lost has arrived.
+            metadata: { event_type: mark, event_payload: { request: requestId, run } },
+        }, { signal, write: true });
         return output(me, answer.channel, answer.ts);
     }
     const payload = m => m.metadata?.event_type === mark ? m.metadata.event_payload : undefined;
@@ -62,7 +66,7 @@ export function activate(context) {
             to: { type: "string", pattern: "^[CGDUW][A-Z0-9]{5,20}$", title: "받는 곳", "x-ccc-choices": "slack/place", description: "사람을 고르면 봇이 DM으로 보냅니다" }, text } },
         output: sent,
         async preview({ to, text: body }) { return { to, text: body }; },
-        execute: ({ to, text: body }, step) => post({ channel: to, text: body }, step),
+        execute: patient(({ to, text: body }, step) => post({ channel: to, text: body }, step)),
         // Reading a direct message needs more rights than this app asks for. The user is asked instead.
         reconcile: async ({ to }, step) => /^[UWD]/.test(to) ? undefined : arrived("conversations.history", { channel: to }, step),
     });
@@ -73,24 +77,38 @@ export function activate(context) {
             once: { type: "boolean", title: "이미 답했으면 건너뛰기", description: "같은 봇이 다른 실행에서 답한 스레드에는 쓰지 않습니다. 기본은 켜짐" } } },
         output: sent,
         async preview({ channel, thread, text: body }) { return { channel, thread, text: body }; },
-        async execute({ channel, thread, text: body, once = true }, step) {
+        execute: patient(async ({ channel, thread, text: body, once = true }, step) => {
             if (once) {
                 const { found } = await all(context.settings, "conversations.replies", { channel, ts: thread, include_all_metadata: true }, "messages", { signal: step.signal });
                 const me = await whoami(step.signal), other = found.find(m => m.ts !== thread && isOwn(me, m) && payload(m) && payload(m).run !== step.run);
                 if (other) return output(me, channel, other.ts, { skipped: true });
             }
             return post({ channel, thread, text: body }, step);
-        },
+        }),
         reconcile: ({ channel, thread }, step) => arrived("conversations.replies", { channel, ts: thread }, step),
     });
+    /** The first message says what it is about, the newest ones where it stands. Slack lists the oldest first. */
+    function shortened(said, more) {
+        const most = 19000, whole = said.join("\n\n"), unread = more ? "\n\n(답글이 너무 많아 최신 답글은 읽지 못했습니다)" : "";
+        if (whole.length + unread.length <= most) return { text: whole + unread, cut: more };
+        const begin = (text, length) => text.length > length ? text.slice(0, length) + "\n(뒤는 줄였습니다)" : text;
+        const [first, ...rest] = said, top = begin(first, 6000), newest = [];
+        // 100 for the words about what is missing.
+        let room = most - top.length - unread.length - 100;
+        while (rest.length && (!newest.length || rest.at(-1).length + 2 <= room)) {
+            newest.unshift(begin(rest.pop(), room));
+            room -= newest[0].length + 2;
+        }
+        return { text: [top, ...(rest.length ? ["(가운데 답글 " + rest.length + "개는 줄였습니다)"] : []), ...newest].join("\n\n") + unread, cut: true };
+    }
     context.register("steps", {
         id: "thread", title: "Slack 스레드 읽기", effect: "read",
         input: { type: "object", additionalProperties: false, required: ["channel", "thread"], properties: { channel: channelId, thread: { ...time, title: "스레드", "x-ccc-from": ["ts"] } } },
-        output: { type: "object", properties: { text: { type: "string" }, count: { type: "number" } }, required: ["text", "count"] },
-        async execute({ channel, thread }, { signal }) {
-            const { found } = await all(context.settings, "conversations.replies", { channel, ts: thread }, "messages", { signal });
-            return { output: { text: found.map(m => (m.user ?? m.bot_id ?? "?") + ": " + readable(m).text).join("\n\n").slice(0, 19000), count: found.length } };
-        },
+        output: { type: "object", properties: { text: { type: "string" }, count: { type: "number" }, cut: { type: "boolean" } }, required: ["text", "count"] },
+        execute: patient(async ({ channel, thread }, { signal }) => {
+            const { found, more } = await all(context.settings, "conversations.replies", { channel, ts: thread }, "messages", { signal });
+            return { output: { ...shortened(found.map(m => (m.user ?? m.bot_id ?? "?") + ": " + readable(m).text), more), count: found.length } };
+        }),
     });
 
     /** Names change and IDs do not, so rules keep the ID and the page asks here for the name. */
@@ -138,7 +156,7 @@ export function activate(context) {
             if (!isMessage || isOwn(bot, m) || !from.includes("*") && !authors(m).some(id => from.includes(id))) return undefined;
             const { text: body, fields } = readable(m);
             if (contains.length && !has(contains, body) || has(without, body)) return undefined;
-            return { id: channel + ":" + m.ts, data: { channel, ts: m.thread_ts ?? m.ts, author: authors(m)[0] ?? "", text: body, link: linkTo(bot.url, channel, m.ts), fields } };
+            return { id: channel + ":" + m.ts, at: Math.round(Number(m.ts) * 1000), data: { channel, ts: m.thread_ts ?? m.ts, author: authors(m)[0] ?? "", text: body, link: linkTo(bot.url, channel, m.ts), fields } };
         } };
     }
 
@@ -155,14 +173,14 @@ export function activate(context) {
             text: { type: "string", title: "글" }, link: { type: "string", title: "Slack 링크" }, fields: { type: "object", title: "Alert의 칸" } } },
         async past(settings, limit, signal) {
             const { channel, fits } = wanted(settings), bot = await whoami(signal), { found } = await all(context.settings, "conversations.history", { channel }, "messages", { signal });
-            return found.flatMap(m => { const event = fits(bot, m); return event ? [{ ...event, at: Math.round(Number(m.ts) * 1000) }] : []; }).slice(0, limit);
+            return found.flatMap(m => fits(bot, m) ?? []).slice(0, limit);
         },
         watch(settings, emit, signal) {
             const { channel, fits } = wanted(settings), file = place(settings), me = {};
             watched.set(file, me);
             async function follow() {
                 // The first time only what comes from now on counts.
-                let at = load(file)?.at ?? (Date.now() / 1000).toFixed(6), failures = 0;
+                let at = load(file)?.at ?? (Date.now() / 1000).toFixed(6), failures = 0, isKnown = false;
                 save(file, at);
                 while (!signal.aborted) {
                     let rest = 10;
@@ -181,12 +199,16 @@ export function activate(context) {
                         save(file, at);
                         if (late) await told("late:" + file, "completed", "Slack에 1시간 넘게 지난 글 " + late + "개가 있습니다", "CCC가 쉬는 동안 온 글이라 자동으로 시작하지 않았습니다: " + linkTo(bot.url, channel, at));
                         failures = 0;
+                        isKnown = false;
                     } catch (error) {
                         if (signal.aborted) return;
                         failures++;
                         rest = error.seconds ?? Math.min(300, 10 * 2 ** failures);
                         // A short break passes by itself. Being refused does not.
-                        if (failures === (["unreachable", "limited"].includes(error.code) ? 6 : 1)) await told("read:" + channel, "failed", "Slack 채널을 읽지 못하고 있습니다", error.message);
+                        if (!isKnown && (failures >= 6 || !["unreachable", "limited"].includes(error.code))) {
+                            isKnown = true;
+                            await told("read:" + channel, "failed", "Slack 채널을 읽지 못하고 있습니다", error.message);
+                        }
                     }
                     // Slack allows about 50 requests a minute for all channels together.
                     await pause(Math.max(rest, watched.size * 2) * 1000, signal);

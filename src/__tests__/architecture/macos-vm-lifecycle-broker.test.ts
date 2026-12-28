@@ -95,14 +95,19 @@ process.disconnect();
     } catch (error) { await close(); throw error; }
 }
 
+/** A creation looks first whether the name is free. */
+function acted(runner: { mock: { calls: Parameters<NonNullable<DeviceBrokerOptions["commandRunner"]>>[] } }) {
+    return runner.mock.calls.filter(([command]) => command.args?.[0] !== "list");
+}
+
 describe("authenticated macOS broker lifecycle", () => {
     it("regression: Tart image clone receives a provisioning budget through the authenticated dispatcher", async () => {
         const runner = vi.fn(successfulRunner()), base = await start(runner);
         const created = await invoke(base, "device_create", { name: "Cold image clone", provider: "tart", image: "base-image" });
         expect(created.status).toBe(200);
-        expect(runner).toHaveBeenCalledOnce();
-        expect(runner.mock.calls[0][0]).toMatchObject({ provider: "tart", args: ["clone", "base-image", expect.any(String)] });
-        expect(runner.mock.calls[0][1]).toMatchObject({ timeoutMs: 600000 });
+        expect(acted(runner)).toHaveLength(1);
+        expect(acted(runner)[0][0]).toMatchObject({ provider: "tart", args: ["clone", "base-image", expect.any(String)] });
+        expect(acted(runner)[0][1]).toMatchObject({ timeoutMs: 600000 });
         expect(devices()[0]).toMatchObject({ provider: "tart", status: "stopped" });
     });
 
@@ -110,7 +115,7 @@ describe("authenticated macOS broker lifecycle", () => {
         const runner = vi.fn(successfulRunner()), base = await start(runner);
         const result = await invoke(base, "device_create", { name: "Default clone", image: "base-image", ...(provider === undefined ? {} : { provider }) });
         expect(result.status).toBe(200);
-        expect(runner.mock.calls[0][1]).toMatchObject({ timeoutMs: 600000 });
+        expect(acted(runner)[0][1]).toMatchObject({ timeoutMs: 600000 });
         expect(devices()[0]).not.toHaveProperty("requestTimeoutMs");
         expect(devices()[0]).not.toHaveProperty("remainingMs");
     });
@@ -125,10 +130,10 @@ describe("authenticated macOS broker lifecycle", () => {
             ...(requestTimeoutMs === undefined ? {} : { requestTimeoutMs }),
         });
         expect(result.status).toBe(200);
-        expect(runner).toHaveBeenCalledOnce();
-        expect(runner.mock.calls[0][0]).toMatchObject({ provider: "tart", args: ["clone", "base-image", expect.any(String)] });
-        expect(runner.mock.calls[0][1]).toMatchObject({ timeoutMs: expectedNative });
-        const remaining = runner.mock.calls[0][1]?.remainingMs;
+        expect(acted(runner)).toHaveLength(1);
+        expect(acted(runner)[0][0]).toMatchObject({ provider: "tart", args: ["clone", "base-image", expect.any(String)] });
+        expect(acted(runner)[0][1]).toMatchObject({ timeoutMs: expectedNative });
+        const remaining = acted(runner)[0][1]?.remainingMs;
         expect(remaining?.()).toBe(expectedParent);
         clock += 500;
         expect(remaining?.()).toBe(expectedParent - 500);
@@ -151,7 +156,7 @@ describe("authenticated macOS broker lifecycle", () => {
     ])("regression: clone honors explicit native and parent caps %j", async ({ commandTimeoutMs, requestTimeoutMs, expected }) => {
         const runner = vi.fn(successfulRunner()), base = await start(runner, { commandTimeoutMs, hyperVMonotonicNow: () => 0 });
         expect((await invoke(base, "device_create", { name: "Bounded clone", provider: "tart", image: "base-image", requestTimeoutMs })).status).toBe(200);
-        expect(runner.mock.calls[0][1]).toMatchObject({ timeoutMs: expected });
+        expect(acted(runner)[0][1]).toMatchObject({ timeoutMs: expected });
         expect(devices()[0]).not.toHaveProperty("requestTimeoutMs");
     });
 
@@ -188,9 +193,9 @@ describe("authenticated macOS broker lifecycle", () => {
             } else {
                 expect(result.status).toBe(200);
                 expect(result.body.result.device.id).toBe(generatedDeviceId);
-                expect(runner).toHaveBeenCalledOnce();
-                expect(runner.mock.calls[0][1]).toMatchObject({ timeoutMs: 7500 });
-                const remaining = runner.mock.calls[0][1]?.remainingMs;
+                expect(acted(runner)).toHaveLength(1);
+                expect(acted(runner)[0][1]).toMatchObject({ timeoutMs: 7500 });
+                const remaining = acted(runner)[0][1]?.remainingMs;
                 expect(remaining?.()).toBe(7500);
                 clock += 1000;
                 expect(remaining?.()).toBe(6500);
@@ -209,18 +214,16 @@ describe("authenticated macOS broker lifecycle", () => {
         const gate = new Promise<void>(resolve => { release = resolve; });
         const firstEntered = new Promise<void>(resolve => { entered = resolve; });
         const secondReceived = new Promise<void>(resolve => { received = resolve; });
-        const runner = vi.fn(successfulRunner());
-        const deviceToolRunner: NonNullable<DeviceBrokerOptions["deviceToolRunner"]> = async () => {
+        const native = successfulRunner();
+        const runner = vi.fn(async (...call: Parameters<typeof native>) => {
             entered();
             await gate;
-            return { status: 200, payload: { ok: true, result: { stdout: "held owner operation completed" } } };
-        };
-        const base = await start(runner, { deviceToolRunner, hyperVMonotonicNow: () => clock });
-        let first: Promise<Response> | undefined, queued: ReturnType<typeof invoke> | undefined;
+            return native(...call);
+        });
+        const base = await start(runner as unknown as typeof native, { hyperVMonotonicNow: () => clock });
+        let first: ReturnType<typeof invoke> | undefined, queued: ReturnType<typeof invoke> | undefined;
         try {
-            first = fetch(ownerRpcEndpoint(base, owner), { method: "POST", headers: ownerRpcHeaders(owner), body: JSON.stringify({
-                method: "broker.device.tool.invoke", params: { backend: "macos-vm", deviceId: original.id, tool: "device_exec", command: "owned fixture operation" },
-            }) });
+            first = invoke(base, "device_create", { name: "Held clone", provider: "tart", image: "base-image", requestTimeoutMs: 600000 });
             await firstEntered;
             // Observe the real second HTTP body, then let authentication and queue admission settle.
             server!.once("request", request => request.once("end", received));
@@ -230,14 +233,14 @@ describe("authenticated macOS broker lifecycle", () => {
             await secondReceived;
             await new Promise<void>(resolve => setImmediate(resolve));
             expect(settled).toBe(false);
-            expect(runner).not.toHaveBeenCalled();
+            expect(runner).toHaveBeenCalledTimes(1);
             clock = 10001;
             release();
             expect((await first).status).toBe(200);
             const result = await queued;
             expect(result).toMatchObject({ status: 504, body: { ok: false, error: "macos-tart-create-budget-exhausted" } });
-            expect(runner).not.toHaveBeenCalled();
-            expect(devices()).toEqual([original]);
+            expect(acted(runner)).toHaveLength(1);
+            expect(devices()).toEqual([original, expect.objectContaining({ name: "Held clone" })]);
         } finally {
             release();
             await first?.catch(() => undefined);
@@ -251,6 +254,7 @@ describe("authenticated macOS broker lifecycle", () => {
         const lockFile = join(backendRoot(owner, "macos"), "devices.mutation.lock");
         const holder = await holdInventoryLockInChild(lockFile);
         const runner = vi.fn<NonNullable<DeviceBrokerOptions["commandRunner"]>>(command => {
+            if (command.args?.[0] === "list") return { ...command, status: 0, stdout: "[]", stderr: "" };
             expect(command.args?.[0]).toBe("clone");
             expect(existsSync(lockFile)).toBe(true);
             // The independent child can release while synchronous claim acquisition waits.
@@ -262,7 +266,7 @@ describe("authenticated macOS broker lifecycle", () => {
             const result = await invoke(base, "device_create", { name: "Inventory-contended clone", provider: "tart", image: "base-image", requestTimeoutMs: 2000 });
             expect(result.status).toBeGreaterThanOrEqual(400);
             expect(result.body).toMatchObject({ ok: false, rollback: { attempted: false, ok: false, reason: "macos-tart-create-budget-exhausted" } });
-            expect(runner.mock.calls.map(([command]) => command.args?.[0])).toEqual(["clone"]);
+            expect(acted(runner).map(([command]) => command.args?.[0])).toEqual(["clone"]);
             expect(readFileSync(stateFile())).toEqual(before);
         } finally { await holder.close(); }
     });
@@ -293,7 +297,7 @@ describe("authenticated macOS broker lifecycle", () => {
         expect(result.status).toBe(502);
         expect(result.body).toMatchObject({ ok: false, error: "provider-command-failed" });
         expect(JSON.stringify(result.body)).toContain("cleanup identity was not confirmed");
-        expect(runner.mock.calls.map(([command]) => command.args?.[0])).toEqual(["clone"]);
+        expect(acted(runner).map(([command]) => command.args?.[0])).toEqual(["clone"]);
         expect(devices()).toEqual([]);
     });
 
@@ -343,7 +347,7 @@ describe("authenticated macOS broker lifecycle", () => {
         expect(devices()[0]).toMatchObject({ status: "stopped", recording: null });
         expect((await invoke(base, "device_delete", { deviceId, confirmDestructive: true })).status).toBe(200);
         expect(devices()).toEqual([]);
-        expect(runner.mock.calls.map(([command]) => command.args?.[0])).toEqual(["clone", "run", "ip", "stop", "delete"]);
+        expect(acted(runner).map(([command]) => command.args?.[0])).toEqual(["clone", "run", "ip", "stop", "delete"]);
     });
     it.each(["vz", "utmctl"] as const)("finalizes a successful finite %s start with explicitly skipped readiness", async provider => {
         const original = {...device(), provider};
@@ -368,6 +372,29 @@ describe("authenticated macOS broker lifecycle", () => {
         expect(devices()[0].status).toBe("stopped");
         expect(runner).not.toHaveBeenCalled();
     });
+    it("removes the VM of a creation that ended before its record was written, and no other", async () => {
+        const machines = new Set(["ccc-elsewhere"]);
+        let interrupted = true;
+        const runner = vi.fn<NonNullable<DeviceBrokerOptions["commandRunner"]>>(command => {
+            const [verb, ...names] = command.args ?? [];
+            if (verb === "clone") {
+                machines.add(names[1]);
+                if (interrupted) throw new Error("ended here");
+            }
+            if (verb === "delete") machines.delete(names[0]);
+            const stdout = verb === "list" ? JSON.stringify([...machines].map(Name => ({ Name, State: "stopped" }))) : "";
+            return { ...command, status: 0, stdout, stderr: "" };
+        });
+        const base = await start(runner), create = () => invoke(base, "device_create", { name: "Unit", provider: "tart", image: "base-image" });
+        await create().catch(() => undefined);
+        expect(machines.size).toBe(2);
+        expect(existsSync(stateFile())).toBe(false);
+        interrupted = false;
+        expect((await create()).status).toBe(200);
+        expect([...machines]).toEqual(["ccc-elsewhere", devices()[0].providerInstance]);
+        expect((await create()).status).toBe(200);
+        expect(machines.size).toBe(3);
+    });
     it("keeps create credentials private when claiming the cloned device fails", async () => {
         writeBrokerDevices(owner, "macos", []);
         const password = "fixture-private-macos-password";
@@ -384,7 +411,7 @@ describe("authenticated macOS broker lifecycle", () => {
             ok: false, error: "owner-devices-state-invalid", backend: "macos-vm", stateKey: "macos",
             rollback: { attempted: true, ok: true },
         } });
-        expect(runner.mock.calls.map(([command]) => command.args?.[0])).toEqual(["clone", "delete"]);
+        expect(acted(runner).map(([command]) => command.args?.[0])).toEqual(["clone", "delete"]);
         expect(result.body).not.toHaveProperty("plan");
         expect(result.body).not.toHaveProperty("cause");
         expect(JSON.stringify(result.body)).not.toContain(password);

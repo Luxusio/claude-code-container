@@ -1,11 +1,12 @@
 import { createHash } from "crypto";
 import { locksDir } from "./home-layout.js";
+import { DOCKER_REGISTRY_IMAGE } from "./utils.js";
 import { join } from "path";
 import { getRuntimeInfo, getRuntimeInvocation, runWithNativeRuntimeInvocation, runtimeSpawnSync, runtimeExtraRunArgs, type RuntimeInfo } from "./container-runtime.js";
 import { withSharedMutationLock } from "@ccc/device-lab/device-lab-shared-state.js";
 
 import { prepareIdentityImage } from "./container/application/identity-image.js";
-import { resolveIdentity, type ContainerIdentity, type IdentityImageObservation } from "./container/domain/identity-image.js";
+import { resolveIdentity, outdatedIdentityImages, type ContainerIdentity, type IdentityImageObservation } from "./container/domain/identity-image.js";
 export { IDENTITY_CONTRACT_VERSION, normalizeImageId, getIdentityLabels, getIdentityMiseVolumeName, getIdentityCodexPackagesVolumeName } from "./container/domain/identity-image.js";
 export type { ContainerIdentity } from "./container/domain/identity-image.js";
 
@@ -84,6 +85,34 @@ function buildImage(baseTag: string, name: string, identity: ContainerIdentity, 
     return undefined;
 }
 
+/** Each version of CCC brings a base image of several GB. The engine itself refuses to remove what a container still uses, so nothing is forced. */
+function removeOutdatedImages(currentName: string, labels: Record<string, string>): undefined {
+    const run = (args: string[]) => runtimeSpawnSync(args, { encoding: "utf-8", stdio: ["ignore", "pipe", "pipe"], timeout: 120_000, maxBuffer: 16 * 1024 * 1024 });
+    const inspected = (names: string[]): (IdentityImageObservation & { Created?: string; RepoTags?: string[] })[] => {
+        const result = run(["image", "inspect", ...names]);
+        // One that another CCC removed meanwhile makes the answer incomplete. The next version tries again.
+        return result.error || result.status !== 0 ? [] : JSON.parse(result.stdout);
+    };
+    try {
+        const listed = run(["images", "--format", "{{.Repository}}:{{.Tag}}", "ccc-identity"]);
+        if (listed.error || listed.status !== 0) return undefined;
+        // Podman puts "localhost/" in front.
+        const names = listed.stdout.split("\n").map(name => name.trim()).filter(name => /(?:^|\/)ccc-identity:[a-f0-9]{64}$/.test(name) && !name.endsWith(currentName));
+        if (names.length === 0) return undefined;
+        const bases = new Set<string>();
+        for (const { id, base } of outdatedIdentityImages(inspected(names), labels, Date.now())) {
+            if (run(["image", "rm", id]).status === 0) bases.add(base);
+        }
+        for (const base of bases) {
+            const tags = inspected([base]).flatMap(image => image.RepoTags ?? []);
+            const own = (tag: string) => /(?:^|\/)ccc-identity-base:[a-f0-9]{64}$/.test(tag) || tag.replace(/^docker\.io\//, "").startsWith(`${DOCKER_REGISTRY_IMAGE}:`);
+            // Somebody else gave it a name, or it is the current one.
+            if (tags.every(own)) for (const tag of tags) run(["image", "rm", tag]);
+        }
+    } catch { /* Only disk space is lost. */ }
+    return undefined;
+}
+
 /** Build-time account changes have no access to projects or credentials. */
 export function ensureIdentityImage(baseImageId: string, identity: ContainerIdentity): string {
     return runWithNativeRuntimeInvocation(getRuntimeInvocation(), () => prepareIdentityImage(baseImageId, identity, {
@@ -101,6 +130,7 @@ export function ensureIdentityImage(baseImageId: string, identity: ContainerIden
             return undefined;
         },
         buildImage,
+        removeOutdatedImages,
         removeDerivedImage: name => {
             checked(["image", "rm", name]);
             return undefined;

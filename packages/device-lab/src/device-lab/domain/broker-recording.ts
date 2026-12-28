@@ -19,7 +19,7 @@ export type BrokerRecordingObserved = BrokerRecordingFacts & {
     recorder?: "unknown";
 };
 export type BrokerRecordingStarted = BrokerRecordingFacts & {kind: "started"; recording: Record<string, unknown>; device: Record<string, unknown> | null; provider: unknown; execution: BrokerRecordingExecution};
-export type BrokerRecordingStopped = BrokerRecordingFacts & {kind: "stopped" | "stopped-with-copy-failure"; error?: "recording-artifact-copy-failed"; warning?: "recording-file-missing" | "recording-file-incomplete"; detail?: string; recording: Record<string, unknown>; device: Record<string, unknown> | null; provider: string; signal: BrokerRecordingSignal; executions: BrokerRecordingExecution[]};
+export type BrokerRecordingStopped = BrokerRecordingFacts & {kind: "stopped" | "stopped-with-copy-failure"; error?: "recording-artifact-copy-failed"; warning?: "recording-file-missing" | "recording-file-incomplete" | "recording-file-left-on-device"; detail?: string; remedy?: string; recording: Record<string, unknown>; device: Record<string, unknown> | null; provider: string; signal: BrokerRecordingSignal; executions: BrokerRecordingExecution[]};
 export type BrokerRecordingStatusOutcome = BrokerRecordingObserved | BrokerRecordingRefusal;
 export type BrokerRecordingStartOutcome = BrokerRecordingStarted | BrokerRecordingRefusal;
 export type BrokerRecordingStopOutcome = BrokerRecordingStopped | BrokerRecordingRefusal;
@@ -33,6 +33,10 @@ export type BrokerRecordingRequest = {
     remotePath: string | null;
     localPath: string | null;
     timeLimitSec: number | null;
+    /** Stop: go on without a video that cannot be fetched. */
+    force?: boolean;
+    /** Stop: how long fetching the video may take. */
+    helperTimeoutMs?: number | null;
 };
 export type BrokerRecordingTarget = { stateKey: string; backend: string | null; device: Record<string, unknown> };
 const DEVICE_BROKER_RECORDING_PROVIDERS = new Map([
@@ -93,12 +97,13 @@ export function recordingSerial(device: Record<string, unknown>): string | null 
     return typeof device.port === "number" && Number.isFinite(device.port) && device.port ? `emulator-${device.port}` : null;
 }
 
-/** Recording metadata policy; native command formatting is not part of this plan. */
+/** Recording metadata policy; native command formatting is not part of this plan.
+ *  Each recording has its own name on the device: one that was left there is not written over by the next. */
 export function recordingLaunchPlan(request: BrokerRecordingRequest, target: BrokerRecordingTarget, facts: {localPath: string; timestamp: string}): {active: boolean; provider: string; authority: string; processOwner: string; startedBy: string; localPath: string; startedAt: string; remotePath?: string; timeLimitSec: number | null} {
     const provider = DEVICE_BROKER_RECORDING_PROVIDERS.get(target.stateKey) || "unknown";
     const common = {active: true, provider, authority: "host-broker", processOwner: "host-broker", startedBy: "broker.device.recording.start", localPath: facts.localPath, startedAt: facts.timestamp};
     return target.stateKey === "android" || target.stateKey === "android-device"
-        ? {...common, remotePath: request.remotePath || `/sdcard/ccc-${String(request.deviceId)}-recording.mp4`, timeLimitSec: request.timeLimitSec || 180}
+        ? {...common, remotePath: request.remotePath || `/sdcard/ccc-${String(request.deviceId)}-recording-${facts.timestamp.replace(/\D/g, "")}.mp4`, timeLimitSec: request.timeLimitSec || 180}
         : {...common, timeLimitSec: request.timeLimitSec};
 }
 

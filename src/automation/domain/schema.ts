@@ -14,7 +14,8 @@ export interface Schema {
     default?: Json;
     /** The text must begin with fixed words, so an event alone cannot choose the command. */
     "x-ccc-fixed-start"?: boolean;
-    /** The name of a field beside this one. If it is given, that names the command and this text is only its input. */
+    /** The name of a field beside this one. If it is given, that names the command and this text is only its input.
+     *  Without it this text is needed. */
     "x-ccc-command-in"?: string;
     /** The editor offers what the project has, or what a plugin lists as `<plugin>/<id>`. */
     "x-ccc-choices"?: "checkouts" | "repositories" | "profiles" | "accounts" | `${string}/${string}`;
@@ -57,6 +58,11 @@ function eventChoosesCommand(text: string) {
     if (/^\s*(\{\{|-)/.test(text)) return true;
     return /^\s*\//.test(text) && references(text).length > 0 && !/^\s*\/[^\s{}/][^\s{}]*\s/.test(text);
 }
+/** The text that says what to do is empty, and no command beside it says that. */
+export function needsText({properties = {}}: Schema, key: string, input: Record<string,Json>): boolean {
+    const command = properties[key]["x-ccc-command-in"];
+    return command !== undefined && (input[key] ?? "") === "" && !isObject(input[command]);
+}
 const typeNames: Record<string,string> = {string:"글",integer:"정수",number:"숫자",boolean:"예/아니요",array:"목록",object:"여러 값의 묶음",null:"빈 값"};
 const typesOf = (types: string[]) => types.map(t => typeNames[t] ?? t).join(" 또는 ");
 /** Problems of one written input against the schema of its step. They name a field as the form does, by its title if it has one. */
@@ -74,6 +80,7 @@ export function mismatches(value: Json, target: Schema, at: (path: string[]) => 
             return (name ? name + " > " : "") + (typeof field?.title === "string" ? field.title : key);
         };
         for (const key of target.required ?? []) if (!Object.hasOwn(value,key) || value[key] === "") problems.push(named(key) + ": 값이 필요합니다.");
+        for (const key of Object.keys(target.properties ?? {})) if (needsText(target,key,value)) problems.push(named(key) + ": 값이 필요합니다.");
         for (const [key,item] of Object.entries(value)) {
             const field = target.properties && Object.hasOwn(target.properties,key) ? target.properties[key] : undefined;
             if (field) problems.push(...mismatches(item,field,at,named(key),value));

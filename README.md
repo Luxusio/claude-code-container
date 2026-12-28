@@ -411,8 +411,9 @@ ccc runtime                # e.g. runtime=podman version=5.2.3 flavor=podman-roo
 
 - **Rootless Podman on Linux**: `--userns=keep-id` is added so host UID maps
   to the container `ccc` user. No manual UID remapping needed.
-- **SELinux**: bind mounts get the `:Z` relabel suffix when SELinux is
-  enforcing. Gate via `CCC_SELINUX_RELABEL=auto|force|off` (default `auto`).
+- **SELinux**: when it is enforcing, containers run with `--security-opt label=disable`.
+  CCC never changes the labels of your files. `CCC_SELINUX_RELABEL=auto|force|off`
+  (default `auto`) decides when.
 - **podman machine (macOS/Windows)**: treated like Docker Desktop —
   `host.docker.internal` rewriting and the localhost proxy both apply.
 - **Host daemon access** is off by default. Turn it on only for projects you trust: `ccc docker-access on` in the folder, or on the page **계정 및 설정 → 실행 환경 → 컨테이너에서 Docker 사용**. It applies to containers made after that. `CCC_DOCKER_SOCKET=1` turns it on for every folder. This grants control of the host daemon, and with it access to all your files. Containers made by older versions already have it, see [After updating from an older version](#after-updating-from-an-older-version).
@@ -568,7 +569,7 @@ Switch between different Claude and Codex accounts. Each profile has its own Cla
 ```bash
 ccc profile add work       # Create profile
 ccc profile list           # List profiles (always includes default)
-ccc profile rm work        # Remove profile (default cannot be removed)
+ccc profile rm work        # Remove profile, asks first unless --yes (default cannot be removed)
 
 CCC_PROFILE=work ccc       # Run with profile
 ```
@@ -587,6 +588,12 @@ Every tool signs in once per profile, on its own screen. CCC never reads, copies
 and never chooses among accounts: with several names the command stops and lists them. `mac`, from earlier
 versions, now means the profile `default`, where the tool asks for its own sign-in if it has none.
 [Details](doc/account/GUIDE__profiles-and-accounts.md)
+
+A sign-in inside a container opens the browser of your computer. Claude and Codex then wait on a port of `localhost`,
+so CCC listens on that port of your computer until the browser comes back, ten minutes at most, and hands the visit to the
+container. It does not store or log what the visit carries. If your computer keeps that port for something else, CCC
+leaves the browser closed: open the address in the terminal yourself. Claude's ends on a page with a code to paste; for Codex
+use `codex login --device-auth`.
 
 ### Files on the host
 

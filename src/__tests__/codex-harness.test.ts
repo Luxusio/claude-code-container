@@ -96,7 +96,8 @@ afterEach(() => {
     for (const home of temporary.splice(0)) rmSync(home, { recursive: true, force: true });
 });
 
-describe("Harness bootstrap script", () => {
+// CCC hands the script to the Python of a container, so it only ever runs on Linux. It stops groups of processes, which Windows does not have.
+describe.skipIf(process.platform === "win32")("Harness bootstrap script", () => {
     beforeEach(({ skip }) => { if (!python.executable) skip(python.reason); });
     it("restores a trusted missing managed Python without changing registration, then reuses it", () => {
         const f = fixture("", "3.12.14");

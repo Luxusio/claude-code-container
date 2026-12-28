@@ -1,4 +1,4 @@
-import type { Operation as Running } from "../../src/git/domain/model";
+import type { Operation as Running, Request, Status } from "../../src/git/domain/model";
 import { button, h } from "../ui";
 import type { Git } from "./git";
 import { joined, operations, short } from "./words";
@@ -15,15 +15,20 @@ export class Operation {
     constructor(private readonly git: Git) {}
     draw() {
         const {status} = this.git.folder, o = status?.operation;
-        this.root.hidden = !o && !status?.conflicts && !status?.running && !status?.untrusted;
+        this.root.hidden = !o && !status?.conflicts && !status?.running && !status?.untrusted && !status?.kept;
         if (!status || this.root.hidden) return;
         if (status.untrusted) return this.show("확인 필요",
-            "이 저장소의 설정이 이 컴퓨터에서 명령을 실행하거나 Git이 연결하는 곳과 방식을 바꾸려고 합니다. "
+            "이 저장소의 설정이나 훅이 이 컴퓨터에서 명령을 실행하거나 Git이 연결하는 곳과 방식을 바꾸려고 합니다. "
                 + "허용하기 전에는 보기만 할 수 있고, 변경 표시가 실제와 다를 수 있습니다.",
-            [button("설정 보기…",() => this.trust())]);
+            [button("내용 보기…",() => void this.askTrust())]);
         // Going on or back while Git still works would start a second one on the same files.
         if (status.running) return this.show("Git 실행 중",
             (o ? operations[o.kind] + " 작업이" : "이 폴더의 Git 작업이") + " 아직 끝나지 않았습니다. 끝나면 자동으로 다시 표시합니다.");
+        const {kept} = status;
+        if (kept) return this.show("적용하지 않은 결과",
+            "CCC가 갑자기 꺼진 뒤에도 Git은 하던 작업을 계속했습니다. 그 사이 저장소가 바뀌어서 그 결과를 적용하지 않고 지금 상태를 그대로 두었습니다. "
+                + (kept.commit ? "그때 만든 커밋: " + kept.commit.slice(0,8) : "그때 만든 커밋이 필요하면 터미널에서 git reflog로 찾으세요."),
+            [...(kept.commit ? [button("브랜치로 남기기…",() => this.git.branchActions.create(kept.commit!))] : []),button("알림 지우기",() => void this.forget(kept.id))]);
         const conflicts = status.conflicts ? `충돌 ${status.conflicts}개` : "충돌 없음";
         if (!this.git.full) return this.show(status.conflicts ? "합치지 못한 파일 " + status.conflicts + "개" : "진행 중인 작업",
             status.conflicts ? "같은 곳이 서로 다르게 바뀌었습니다. 어느 쪽을 남길지 골라야 합니다." : "변경을 합치는 작업이 끝나지 않았습니다.",
@@ -40,17 +45,29 @@ export class Operation {
         const {index,head,operation} = this.git.folder.status!;
         return this.git.ask({title:operations[operation!.kind] + " " + action,action,danger:kind !== "continue",request:() => ({kind}),shown:{ids:{index,head}}});
     }
-    private async trust() {
-        const {app,folder} = this.git, wanted = folder.status?.untrusted;
-        if (!wanted) return;
-        const here = this.git.choices.now("folder");
-        const text = "컨테이너나 다른 프로그램이 저장소 설정에 적었을 수 있는 내용입니다. 허용하면 명령은 파일을 읽거나 커밋, fetch, push할 때 이 컴퓨터에서 실행됩니다. "
-            + "프록시, 주소, 인증서, 로그인 설정은 fetch와 push에 쓰이고, Git 로그인이 다른 서버로 전달될 수 있습니다. "
-            + "직접 설정한 것이 맞을 때만 허용하세요. •••는 숨긴 로그인 정보입니다.\n\n" + wanted.commands.join("\n");
-        if (!await app.confirm({title:"저장소 설정 허용",text,action:"허용",danger:true})) return;
-        if (!here()) return;
-        try { await folder.change("설정 허용",() => "허용했습니다.",(send,at) => send("gitTrust",{...at,id:wanted.id})); }
-        catch (error) { this.git.failed(error); }
+    private async forget(id: string) {
+        const {folder} = this.git;
+        try { await folder.change("알림",() => "알림을 지웠습니다.",(send,at) => send("gitKeptForget",{...at,id})); } catch (error) { this.git.failed(error); }
         await folder.poll();
+    }
+    private async askTrust() {
+        const {folder} = this.git, wanted = folder.status?.untrusted;
+        if (!wanted) return;
+        try { await this.trust(wanted); } catch (error) { this.git.failed(error); }
+        await folder.poll();
+    }
+    /** `request`: only that one asks for it. */
+    async trust(wanted: NonNullable<Status["untrusted"]>, request?: Request) {
+        const {app,folder} = this.git, here = this.git.choices.now("folder");
+        const has = (start: string) => wanted.commands.some(command => command.startsWith(start));
+        const text = "컨테이너나 다른 프로그램이 이 저장소에 적었을 수 있는 내용입니다. 직접 만든 것이 맞을 때만 허용하세요. 내용이 바뀌면 다시 묻습니다.\n\n"
+            + (has("링크 ") ? "링크: 허용하면 Git이 화살표가 가리키는 곳의 파일을 바꿉니다.\n" : "")
+            + (has("rebase가 ") ? "rebase 명령: 계속하면 남은 커밋 사이에 이 컴퓨터에서 실행됩니다.\n" : "")
+            + (has("훅 ") ? "훅: 커밋, 브랜치 전환, push 같은 작업 때 이 컴퓨터에서 실행됩니다. 훅은 프로젝트의 다른 파일도 실행할 수 있고, 그 파일이 바뀔 때는 다시 묻지 않습니다.\n" : "")
+            + (wanted.commands.some(command => /^[^\n]* = /.test(command)) ? "설정: 명령은 파일을 읽거나 커밋, fetch, push할 때 이 컴퓨터에서 실행됩니다. 프록시, 주소, 인증서, 로그인 설정은 fetch와 push에 쓰이고, "
+                + "Git 로그인이 다른 서버로 전달될 수 있습니다. •••는 숨긴 로그인 정보입니다.\n" : "")
+            + "\n" + wanted.commands.join("\n");
+        if (!await app.confirm({title:"이 컴퓨터에서 허용할 내용",text,action:"허용",danger:true}) || !here()) return;
+        await folder.change("허용",() => "허용했습니다.",(send,at) => send("gitTrust",{...at,id:wanted.id,...(request ? {request} : {})}));
     }
 }

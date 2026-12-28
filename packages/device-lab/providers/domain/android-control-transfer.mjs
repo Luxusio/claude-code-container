@@ -15,6 +15,7 @@
  * @property {unknown} [localPath]
  * @property {unknown} [remotePath]
  * @property {unknown} [orientation]
+ * @property {unknown} [helperTimeoutMs]
  */
 /** @typedef {{ x: unknown; y: unknown }} Point */
 /** @typedef {{ x1: unknown; y1: unknown; x2: unknown; y2: unknown; durationMs: unknown }} Swipe */
@@ -26,6 +27,9 @@
  * |{kind:'uploaded';localPath:string;remotePath:string}|{kind:'downloaded';remotePath:string;localPath:string}} Completion */
 /** @typedef {{kind:"tap",point:Point}|{kind:"swipe",swipe:Swipe}|{kind:"text",text:unknown}|{kind:"key",key:unknown}|{kind:'navigation';navigation:Navigation}} Intent */
 /** @typedef {{ok:false;message:string}|{ok:true;intent:Intent;completion:ActionCompletion;doubleTap:boolean}} Plan */
+
+const ADB_TEXT_REFUSAL = "Nothing was typed: adb can type only ASCII characters (English letters, digits and common signs). "
+    + "Tap the letters on the keyboard of the device with mobile_tap, or connect the device through the host broker, which types any text with Appium.";
 
 /** @param {Operation} operation @param {Arguments} input
  * @returns {Plan | undefined} */
@@ -49,6 +53,7 @@ export function androidActionPlan(operation, input) {
                 completion: {kind:operation === "mobile_drag" ? 'dragged' : 'swiped',swipe:{x1,y1,x2,y2,durationMs}}, doubleTap: false };
         }
         case "mobile_type_text":
+            if (/[^\x00-\x7f]/.test(String(input.text))) return { ok: false, message: ADB_TEXT_REFUSAL };
             return { ok: true, intent: {kind:"text",text:input.text},
                 completion: {kind:'typed'}, doubleTap: false };
         case "mobile_key": {

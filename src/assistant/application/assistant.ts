@@ -183,20 +183,24 @@ export function createAssistant(ports: Ports) {
             if (link && (!turn || ids.some(e => turn.includes(e)))) link.busy = false;
             fail(known.filter(isOfUser).map(e => e.id),true,ids);
         },
-        ended(answer: string, reason: string) {
+        /** `entryOf`: the ID of an entry that this turn leaves. The CLI reports the end of a turn again if it got no answer, also to the next server.
+         *  Then the same entries are there already. */
+        ended(answer: string, reason: string, entryOf: (part: string) => string = () => id()) {
+            const once = (content: Parameters<typeof add>[0], own: string) => { if (!log.find(own)) add(content,own); };
             reached(handed().map(e => e.id),"read");
-            if (link?.since !== undefined) for (const {rule,name} of ports.made(link.session,link.since)) add({kind:"automation",rule,text:name});
-            const offer = link?.offer;
-            if (link) { link.busy = false; delete link.doing; delete link.since; delete link.request; delete link.offer; }
+            if (link?.since !== undefined) for (const {rule,name} of ports.made(link.session,link.since)) once({kind:"automation",rule,text:name},entryOf("automation " + rule));
             const hasFailed = reason === "error" || reason === "refusal";
             if (answer.trim()) {
-                const own = id();
+                const own = entryOf("answer");
                 if (!hasFailed) turned({type:"answering",id:own});
-                add({kind:"answer",text:answer.slice(0,limits.answer)},own);
+                once({kind:"answer",text:answer.slice(0,limits.answer)},own);
             }
             // The same failure would come back with every report.
             if (hasFailed) fail(state.read().turn ?? [],true);
             else turned(reason === "aborted" ? {type:"aborted",answer:!!answer.trim()} : {type:"answered"});
+            // Only now it may get the next one. Until all is stored, this turn is not over.
+            const offer = link?.offer;
+            if (link) { link.busy = false; delete link.doing; delete link.since; delete link.request; delete link.offer; }
             offer?.();
             changed();
             wake();

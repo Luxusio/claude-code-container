@@ -6,7 +6,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { firstQuestion, sessionEnd } from "../server/adapters/jobs.js";
+import { firstQuestion, saysSomething, sessionEnd } from "../server/adapters/jobs.js";
 import { fateOfStart, openTerminal, ownerClient, type OwnerClient } from "../terminal/adapters/owner-client.js";
 import { localShell } from "../terminal/adapters/shell.js";
 import { Hold } from "../terminal/application/hold.js";
@@ -130,15 +130,22 @@ local("tells a CLI that asks before it begins from one that begins, ends or only
         return firstQuestion(client,{project,id,client:me},isStarting,1500);
     };
     let reported = false;
-    const [asks,moves,ends,prepares,begins] = await Promise.all([
+    const [asks,pictured,moves,ends,prepares,begins] = await Promise.all([
         follow(keys + "printf 'Trust this folder?'; sleep 30"),
-        follow(keys + "for i in 1 2 3 4 5 6 7 8; do printf .; sleep .5; done"),
+        // Below its question a picture keeps moving.
+        follow(keys + "printf 'Sign in'; while :; do printf '\\033[3;1H*'; sleep .2; done"),
+        follow(keys + "for i in 1 2 3 4 5 6 7 8; do printf $i; sleep .5; done"),
         follow(keys + "printf bye"),
         // Installing tools can be silent for long, and no question of a CLI is on the screen.
         Promise.race([follow("printf installing; sleep 30",() => !reported),new Promise(done => setTimeout(done,4000,"still followed"))]),
         follow(keys + "sleep 30",() => !reported),
         new Promise(done => setTimeout(done,700)).then(() => { reported = true; }),
     ]);
-    expect({asks,moves,ends,begins}).toEqual({asks:true,moves:false,ends:false,begins:false});
+    expect({asks,pictured,moves,ends,begins}).toEqual({asks:true,pictured:true,moves:false,ends:false,begins:false});
     expect(prepares).not.toBe(true);
+});
+
+it("takes a moving picture for silence and written words for work",() => {
+    expect(["\x1b[2;5H⣿⣷","\x1b]0;⠋ project\x07","\x1b[38;5","\x1b(B\x1b[m ─ *"].map(saysSomething)).toEqual([false,false,false,false]);
+    expect(["\x1b[1mWorking","3","신뢰"].map(saysSomething)).toEqual([true,true,true]);
 });

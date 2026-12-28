@@ -12,6 +12,7 @@ func routeProxyConnection[Client proxyConnectionOwner, Upstream proxyConnectionO
 	if err != nil {
 		upstream, err = ports.connect(hostProxyAddress, port)
 		if err != nil {
+			ports.refuse(client)
 			return
 		}
 	}

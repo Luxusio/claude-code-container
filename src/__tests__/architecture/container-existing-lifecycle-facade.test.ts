@@ -52,7 +52,6 @@ function fixture(overrides: Partial<SuppliedPorts> = {}) {
         safeToDefer: vi.fn(() => true),
         isRunning: vi.fn(() => true),
         canExec: vi.fn(() => true),
-        canExecAfterBriefRetry: vi.fn(() => true),
         deviceSourcesMatch: vi.fn(() => true),
         syncMcp: effect("mcp"), fixSsh: effect("ssh"), syncGit: effect("git"),
         finish: vi.fn<SuppliedPorts["finish"]>((exactId) => { order.push(`finish:${exactId}`); }),
@@ -73,7 +72,7 @@ describe("existing container application through native composition", () => {
         const f = fixture({isRunning: () => false});
         let caught: unknown;
         try {
-            if (operation === "start") f.lifecycle.run({containerName: name});
+            if (operation === "start") f.lifecycle.run({containerName: name, replacementGuard: () => false });
             else f.lifecycle.replace({containerName: name, expectedContainerId: id, reason: "changed", replacementGuard: replace => { replace(); return true; }});
         } catch (error) { caught = error; }
         expect(caught).toMatchObject({cause: failure});
@@ -107,19 +106,18 @@ describe("existing container application through native composition", () => {
 
     it("reuses exact identity through separate synchronization and the shared finish", () => {
         const f = fixture();
-        expect(f.lifecycle.run({ containerName: name, debug: true })).toEqual({ kind: "joined", containerId: id });
+        expect(f.lifecycle.run({ containerName: name, debug: true, replacementGuard: () => false })).toEqual({ kind: "joined", containerId: id });
         expect(f.order).toEqual(["project", "device", "filesystem", "project", "device", "filesystem", "live", "mcp", "ssh", "git", `finish:${id}`]);
         expect(f.ports.canExec).toHaveBeenCalledExactlyOnceWith(id);
-        expect(f.ports.canExecAfterBriefRetry).not.toHaveBeenCalled();
         expect(console.error).toHaveBeenCalledExactlyOnceWith(`[ccc:debug] Container ${name} has all required mounts`);
         expect(native.runtime).not.toHaveBeenCalled();
         expect(native.spawn).not.toHaveBeenCalled();
     });
 
-    it("uses captured runtime only for pinned restart, with inherited stdio", () => {
+    it("uses captured runtime only for pinned restart, with its output beside the messages of CCC", () => {
         const f = fixture({ isRunning: () => false });
-        expect(f.lifecycle.run({ containerName: name, debug: true })).toEqual({ kind: "joined", containerId: id });
-        expect(native.spawn).toHaveBeenCalledExactlyOnceWith("podman", ["start", id], { stdio: "inherit", timeout: 30000, killSignal: "SIGKILL" });
+        expect(f.lifecycle.run({ containerName: name, debug: true, replacementGuard: () => false })).toEqual({ kind: "joined", containerId: id });
+        expect(native.spawn).toHaveBeenCalledExactlyOnceWith("podman", ["start", id], { stdio: ["ignore", 2, 2], timeout: 30000, killSignal: "SIGKILL" });
         expect(native.runtime).not.toHaveBeenCalled();
         expect(console.error).toHaveBeenNthCalledWith(2, `[ccc:debug] Container ${name} exists, restarting`);
         expect(f.order.slice(-4)).toEqual(["mcp", "ssh", "git", `finish:${id}`]);
@@ -128,7 +126,7 @@ describe("existing container application through native composition", () => {
     it.each([{ status: 1 }, { status: null }, { status: 0, error: new Error("start denied") }])("refuses restart failure without synchronization/removal: %j", result => {
         native.spawn.mockReturnValue(result);
         const f = fixture({ isRunning: () => false });
-        expect(() => f.lifecycle.run({ containerName: name })).toThrow("Stopped container could not be restarted; automatic replacement was refused.");
+        expect(() => f.lifecycle.run({ containerName: name, replacementGuard: () => false })).toThrow("Stopped container could not be restarted; automatic replacement was refused.");
         expect(native.spawn).toHaveBeenCalledTimes(1);
         expect(f.ports.finish).not.toHaveBeenCalled();
         expect(f.order).not.toContain("mcp");
@@ -298,7 +296,7 @@ describe("existing container application through native composition", () => {
         expect(() => f.lifecycle.replace({ containerName: name, expectedContainerId: id, managedProjectPath: "/fixture/project", reason: "changed", replacementGuard: replace => { replace(); return true; }, onRecreate: recreated })).toThrow("Container replacement aborted because the stopped container could not be removed.");
         expect(recreated).not.toHaveBeenCalled();
         expect(native.spawn.mock.calls.map(call => call[1][0])).toEqual(["rm"]);
-        expect(console.log).toHaveBeenCalledTimes(1);
+        expect(console.error).toHaveBeenCalledTimes(1);
         expect(vi.mocked(f.ports.identity).mock.calls).toEqual([[name], [id]]);
         expect(f.ports.managedIdentity).not.toHaveBeenCalled();
     });
@@ -339,9 +337,9 @@ describe("existing container application through native composition", () => {
         f.context.beforeStart = () => { f.order.push("before-start"); };
         f.context.afterStart = exactId => { f.order.push(`after-start:${exactId}`); };
         native.spawn.mockImplementation(() => { f.order.push("native-start"); return { status: 0 }; });
-        expect(f.lifecycle.run({ containerName: name })).toEqual({ kind: "joined", containerId: id });
+        expect(f.lifecycle.run({ containerName: name, replacementGuard: () => false })).toEqual({ kind: "joined", containerId: id });
         expect(f.order.slice(-8)).toEqual(["before-start", "native-start", `after-start:${id}`, "live", "mcp", "ssh", "git", `finish:${id}`]);
-        expect(native.spawn).toHaveBeenCalledExactlyOnceWith("podman", ["start", id], { stdio: "inherit", timeout: 30000, killSignal: "SIGKILL" });
+        expect(native.spawn).toHaveBeenCalledExactlyOnceWith("podman", ["start", id], { stdio: ["ignore", 2, 2], timeout: 30000, killSignal: "SIGKILL" });
     });
     it("reads required destinations only when reporting a mismatch and safely defers without MCP", () => {
         const f = fixture({ inspectContract: (_id, report) => { report("credential mount changed"); return false; }, identity: vi.fn(() => ({ containerId: id, running: true })) });
@@ -373,7 +371,7 @@ describe("existing container application through native composition", () => {
     it("propagates shared finish failure after synchronization without a second join or recreation", () => {
         const failure = new Error("Container identity changed before session handoff; refusing to join.");
         const f = fixture({ finish: () => { throw failure; } });
-        expect(() => f.lifecycle.run({ containerName: name })).toThrow(failure);
+        expect(() => f.lifecycle.run({ containerName: name, replacementGuard: () => false })).toThrow(failure);
         expect(f.order.slice(-3)).toEqual(["mcp", "ssh", "git"]);
         expect(native.spawn).not.toHaveBeenCalled();
     });

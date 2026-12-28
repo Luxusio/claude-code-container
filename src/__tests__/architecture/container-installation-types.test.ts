@@ -53,8 +53,8 @@ it("completes an available uv check without scheduling installation", () => {
     const unused = (): never => { throw new Error("unexpected downstream effect"); };
     const ports: ContainerToolInstallationPorts<symbol, symbol> = {
         prepareClaudeProbe: unused, probeClaude: unused, confirmClaude: unused, installClaude: unused,
-        getNpmTools: unused, probeNpmWrapper: unused, probeNpmCache: unused, cleanupNpmPackage: unused,
-        cleanupNpmShim: unused, installNpm: unused, reshimNpm: unused, writeNpmWrapper: unused,
+        getNpmTools: unused, probeNpmWrapper: unused, probeNpmCache: unused, installNpmRuntime: unused,
+        installNpm: unused, writeNpmWrapper: unused,
         createBubblewrapSession: unused, probeUv: () => ({ kind: "available" }), installUv: unused,
         report: unused, fail: unused,
     };

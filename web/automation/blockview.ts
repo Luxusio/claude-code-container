@@ -1,4 +1,5 @@
 import type { Json } from "../../src/automation/domain/json.js";
+import { needsText } from "../../src/automation/domain/schema.js";
 import { runtimes } from "../app/labels";
 import { h, icon, type MenuItem } from "../ui";
 import { addIcons } from "../ui/atoms/icon";
@@ -77,8 +78,8 @@ export function detailOf({type,input}: StepDefinition, {catalog,words,skills}: L
 }
 /** What still has to be filled in, by the names that the form uses. */
 export function lacking({type,input}: StepDefinition, catalog: Catalog) {
-    const {required = [],properties = {}} = catalog.operations.find(o => o.id === type)?.input ?? {};
-    return required.filter(key => input[key] === undefined || input[key] === "").map(key => without(properties[key]?.title ?? key));
+    const schema = catalog.operations.find(o => o.id === type)?.input ?? {}, {required = [],properties = {}} = schema;
+    return Object.keys(properties).filter(key => required.includes(key) ? input[key] === undefined || input[key] === "" : needsText(schema,key,input)).map(key => without(properties[key]?.title ?? key));
 }
 export const groupTitle = (group: Pick<Group,"title" | "when">, {from,words}: Look) => group.title || sentence(group.when,from,words);
 export const face = (picture: string, title: string, detail: string, warning = "") => [icon(picture),h("span",{class:"auto-block-text"},h("strong",{},title),

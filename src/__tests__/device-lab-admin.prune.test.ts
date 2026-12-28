@@ -15,6 +15,7 @@ import {
 import { createDeviceLabAdminTestFixture } from "./helpers/device-lab-admin-fixture.js";
 import * as nativeFs from "fs";
 import { isDeepStrictEqual } from "util";
+import { noteCreation } from "@ccc/device-lab/providers/adapters/state/unfinished-creations.mjs";
 import * as sharedState from "@ccc/device-lab/device-lab-shared-state.js";
 import * as ownerState from "@ccc/device-lab/device-lab-owner-state.js";
 import { createDeviceAdminPrune } from "../device-admin/application/device-admin-prune.js";
@@ -481,10 +482,13 @@ describe("device-lab admin delete, prune, and CLI commands", () => {
     it("prunes current-owner stopped definitions while preserving running and foreign devices", () => {
         const cwd = "/project/admin-prune-test";
         const { androidFile, iosFile, otherOwnerFile } = fixture.setupFixture(cwd);
+        const operations = join(dirname(androidFile), "operations");
+        noteCreation(operations, "android-owned", { name: "ccc-kept", nameWasFree: true });
 
         const result = pruneOwnerDevices(cwd);
 
         expect(result.ok).toBe(true);
+        expect(nativeFs.readdirSync(operations).filter(name => name.endsWith(".creating.json"))).toEqual([]);
         expect(result.text).toContain("pruned: android-owned  backend=android-emulator");
         expect(fixture.readDeviceIds(androidFile)).toEqual(["android-running:running"]);
         expect(fixture.readDeviceIds(iosFile)).toEqual(["ios-owned:booted"]);

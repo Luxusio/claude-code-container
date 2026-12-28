@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { mkdirSync, writeFileSync, rmSync } from "fs";
+import { spawnSync } from "child_process";
+import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
 import {
@@ -230,12 +231,15 @@ describe("buildDockerRunArgs — GIT_SSH_COMMAND", () => {
             makeOpts({ hostSshDir: "/home/user/.ssh" }),
         );
         const envs = extractEnvVars(args);
-        expect(envs.GIT_SSH_COMMAND).toContain(
-            "IdentityFile=/tmp/.ssh-copy/id_rsa",
-        );
-        expect(envs.GIT_SSH_COMMAND).toContain(
-            "IdentityFile=/tmp/.ssh-copy/id_ed25519",
-        );
+        const root = mkdtempSync(join(tmpdir(), "ccc-ssh-command-"));
+        try {
+            writeFileSync(join(root, "id_ed25519"), "key");
+            // Git runs it in a shell too.
+            const command = envs.GIT_SSH_COMMAND.replaceAll("/tmp/.ssh-copy", ".").replace(/^ssh /, "printf '%s\\n' ");
+            const named = spawnSync("sh", ["-c", command], { cwd: root, encoding: "utf-8" }).stdout.split("\n");
+            // ssh complains about every key that is named and not there.
+            expect(named.filter(argument => argument.startsWith("IdentityFile="))).toEqual(["IdentityFile=./id_ed25519"]);
+        } finally { rmSync(root, { recursive: true, force: true }); }
     });
 
     it("GIT_SSH_COMMAND env appears before image name", () => {

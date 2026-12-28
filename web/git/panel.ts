@@ -284,6 +284,7 @@ class GitPanel implements Panel, Git {
                 return ended.value;
             },
             agreed:preview => { if (folder.status) agreedTo(folder.status.common,preview); },
+            allow:(request,wanted) => this.operation.trust(wanted,request),
             author:(name,email) => app.change({about:"커밋에 쓸 이름",of:{project},done:() => "저장했습니다.",run:send => send("gitAuthor",{project,checkout,name,email})}),
             after:() => folder.poll(),
             failed:error => this.failed(error),
@@ -298,9 +299,15 @@ class GitPanel implements Panel, Git {
         }};
         if (options.quick) {
             const here = this.choices.now("folder"), known = (preview: Preview) => !!folder.status && isAgreed(folder.status.common,preview);
-            const open = await folder.hold(() => runDirectly(host,all,known));
-            // Another folder is shown by now, so nobody waits for the question any more.
-            if (!open || !here()) return void await options.ended?.();
+            const open = await folder.hold(async () => {
+                const asked = await runDirectly(host,all,known);
+                // Another folder is shown by now, so nobody waits for the question any more.
+                if (asked && here()) return asked;
+                // Until this is done as well, the way back would start from something half done.
+                await options.ended?.();
+                return undefined;
+            });
+            if (!open) return;
             all.shown = open.shown;
         }
         this.sheet = openSheet(host,all);
@@ -364,8 +371,6 @@ class GitPanel implements Panel, Git {
         await Promise.all([
             this.compare.follow(before,next,own),
             this.look(before?.refs !== next.refs),
-            // Whether it exists is asked again after the next change.
-            this.commit.recall().catch(() => undefined),
         ]);
     }
     /** Reads what belongs to the state. `moved`: branches, tags or stashes are different. Otherwise only what is still missing. */
@@ -374,6 +379,8 @@ class GitPanel implements Panel, Git {
         // First, because it may be more than the plain reading: finding a commit in the history also shows it.
         const resumed = this.resume();
         return Promise.all([
+            // As long as nobody could say whether a commit exists whose answer was lost, every look asks again.
+            this.commit.recall().catch(() => undefined),
             !resumed.has("branches") && (moved || folder.missed) && folder.loadReferences(!moved),
             history.look(moved,resumed),
         ]);

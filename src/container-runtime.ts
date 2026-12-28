@@ -13,7 +13,7 @@
 //   5. Neither found → error
 //
 // Runtime-specific behaviours centralised here:
-//   - bind-mount `:Z` suffix on Linux Podman with SELinux enforcing
+//   - no SELinux label separation on Linux Podman with SELinux enforcing
 //   - rootless runtime detection for Docker/Podman
 //   - `--userns=keep-id:uid=1000,gid=1000` on rootless Podman
 //     (maps host user to container ccc UID, not the host UID)
@@ -49,8 +49,10 @@ export type { RuntimeName } from "./runtime/domain/container-runtime.js";
 
 /** Transport diagnostics describe an unavailable engine, not a stopped container. */
 export function containerEngineFailureHint(stderr: unknown): string | undefined {
-    if (typeof stderr !== "string" || !/(?:request returned 5\d\d .*for API route and version|cannot connect to the docker daemon|error during connect:|connection refused.*(?:docker|podman)|(?:docker|podman).*connection refused)/i.test(stderr)) return undefined;
-    return "Container engine is unavailable. Docker Desktop returned a transport/server error; CCC stopped without restarting or replacing the container. Check Docker Desktop engine diagnostics, then retry when the engine is healthy. The API-version text alone does not establish a version mismatch.";
+    if (typeof stderr !== "string" || !/(?:request returned 5\d\d .*for API route and version|cannot connect to the docker daemon|failed to connect to the docker API|error during connect:|connection refused.*(?:docker|podman)|(?:docker|podman).*connection refused)/i.test(stderr)) return undefined;
+    return "Container engine is unavailable: Docker or Podman stopped answering. CCC stopped and left your container as it is. "
+        + (process.platform === "linux" ? "Check that Docker or Podman runs" : "Open Docker Desktop and wait until it says that the engine is running")
+        + ", then run the same command again. If it keeps happening, restart it. That ends everything that runs in containers.";
 }
 
 export type { RuntimeFlavor, RuntimeInfo } from "./runtime/domain/runtime-capabilities.js";
@@ -273,10 +275,11 @@ export function isSelinuxEnforcing(): boolean {
 }
 
 /**
- * Whether bind-mounts need the `:Z` (private relabel) suffix.
+ * Whether SELinux would keep the container from the folders of the host. Labelling them for the
+ * container instead would take the logins from the other containers, and ~/.ssh from sshd.
  * Gated by CCC_SELINUX_RELABEL=auto|force|off (default auto = detect).
  */
-export function needsSelinuxRelabel(): boolean {
+function selinuxSeparates(): boolean {
     const mode = (process.env.CCC_SELINUX_RELABEL ?? "auto").toLowerCase();
     if (mode === "off") return false;
     if (mode === "force") return true;
@@ -285,23 +288,31 @@ export function needsSelinuxRelabel(): boolean {
     return isSelinuxEnforcing();
 }
 
-/** Build a single bind spec; named volumes never receive SELinux relabeling. */
+/** For every container that gets a folder of the host. */
+export function selinuxRunArgs(): string[] {
+    return selinuxSeparates() ? ["--security-opt", "label=disable"] : [];
+}
+
+/** `--mount` takes comma-separated fields, so a path with a comma or a quote is quoted. */
+export function bindMountSpec(source: string, destination: string, readonly = false): string {
+    const field = (value: string) => /[",]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value;
+    return ["type=bind", field(`src=${source}`), field(`dst=${destination}`), ...(readonly ? ["readonly"] : [])].join(",");
+}
+
+/** Build a single bind spec. */
 export function bindMountArgs(
     hostPath: string,
     containerPath: string,
     opts: BindMountArgumentOptions = {},
 ): string[] {
-    const suffixes: string[] = [];
-    if (opts.readonly) suffixes.push("ro");
     const translatedHostPath = opts.sourceNamespace === "daemon"
         ? hostPath
         : translateCurrentContainerPath(hostPath);
-    const isHostPath = translatedHostPath.startsWith("/") || /^[A-Za-z]:[\\/]/.test(translatedHostPath);
-    if (isHostPath && needsSelinuxRelabel()) {
-        suffixes.push("Z");
+    // `-v` takes a colon in a folder name for the end of the path.
+    if (translatedHostPath.replace(/^[A-Za-z]:(?=[\\/])/, "").includes(":")) {
+        return ["--mount", bindMountSpec(translatedHostPath, containerPath, opts.readonly)];
     }
-    const suffix = suffixes.length > 0 ? `:${suffixes.join(",")}` : "";
-    return ["-v", `${translatedHostPath}:${containerPath}${suffix}`];
+    return ["-v", `${translatedHostPath}:${containerPath}${opts.readonly ? ":ro" : ""}`];
 }
 
 function translateCurrentContainerPath(hostPath: string): string {
@@ -344,7 +355,7 @@ function translateCurrentContainerPath(hostPath: string): string {
  */
 export function runtimeExtraRunArgs(): string[] {
     const info = getRuntimeInfo();
-    const extras: string[] = [];
+    const extras: string[] = selinuxRunArgs();
     const podmanCgroups = (process.env.CCC_PODMAN_CGROUPS ?? "").toLowerCase();
     if (
         info.runtime === "podman"
@@ -364,16 +375,24 @@ function getCurrentContainerMounts(): Array<{ source: string; destination: strin
     const cached = _currentContainerMounts.get(invocation);
     if (cached) return cached;
     let mounts: Array<{ source: string; destination: string }> = [];
-    _currentContainerMounts.set(invocation, mounts);
 
-    const name = process.env.HOSTNAME;
+    // The host name of a container is cut at 63 characters.
+    const name = process.env.CCC_CONTAINER_NAME || process.env.HOSTNAME;
     if (!name) return mounts;
 
     const result = runtimeSpawnSync(
         ["inspect", name, "--format", "{{json .Mounts}}"],
         { encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"], timeout: 5000, killSignal: "SIGKILL" },
     );
-    if (result.status !== 0) return mounts;
+    if (result.status !== 0 && !result.error && /no such (?:container|object)/i.test(result.stderr ?? "")) {
+        // Another engine, for example one inside this container, which sees the same folders.
+        _currentContainerMounts.set(invocation, mounts);
+        return mounts;
+    }
+    if (result.error || result.status !== 0) {
+        throw new Error(`The folders of this container could not be looked up (${name}), so none was connected. `
+            + `Check that the container engine answers: docker inspect ${name}`, { cause: result.error });
+    }
 
     try {
         const observed = JSON.parse((result.stdout ?? "").trim()) as Array<{
@@ -387,7 +406,7 @@ function getCurrentContainerMounts(): Array<{ source: string; destination: strin
                 destination: mount.Destination!,
             }));
     } catch {
-        mounts = [];
+        throw new Error(`The container engine gave no usable answer about this container (${name}).`);
     }
     _currentContainerMounts.set(invocation, mounts);
     return mounts;

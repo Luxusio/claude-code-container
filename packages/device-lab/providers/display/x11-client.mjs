@@ -177,15 +177,16 @@ export async function connectX11(display, signals) {
                 }
                 await ask(43, 0, Buffer.alloc(0));
             },
-            /** Read again for each key: typing other letters changes the mapping for a moment. */
-            async keycode(keysym) {
+            /** What every key gives, in column 0 alone and in column 1 together with Shift. Read again for each key, because other programs
+             *  change it too. @returns {Promise<{ code: number, symbols: number[] }[]>} */
+            async keys() {
                 const count = setup.lastKeycode - setup.firstKeycode + 1;
                 const reply = await ask(101, 0, Buffer.from([setup.firstKeycode, count, 0, 0])), each = reply[1];
-                for (let column = 0; column < each; column++) for (let key = 0; key < count; key++) {
-                    if (reply.readUInt32LE(32 + (key * each + column) * 4) === keysym) return setup.firstKeycode + key;
-                }
-                return null;
+                return Array.from({ length: count }, (_, key) => ({ code: setup.firstKeycode + key,
+                    symbols: Array.from({ length: each }, (_, column) => reply.readUInt32LE(32 + (key * each + column) * 4)) }));
             },
+            /** Makes a key give this symbol, with and without Shift. 0 frees the key. @param {number} code @param {number} symbol */
+            setKey(code, symbol) { send(100, 1, Buffer.concat([Buffer.from([code, 2, 0, 0]), words(symbol, symbol)])); },
             close() { close("x11-closed"); },
         };
     } catch (error) { close("x11-setup-failed"); throw error; }

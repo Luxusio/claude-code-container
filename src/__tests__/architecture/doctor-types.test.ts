@@ -5,7 +5,7 @@ import type { DoctorReport, DoctorRequest } from "../../doctor/domain/doctor.js"
 import type { DoctorPorts } from "../../doctor/ports/doctor.js";
 
 it("retains synchronous semantic core and public boolean signatures", () => {
-    expectTypeOf(runDoctor).toEqualTypeOf<(projectPath: string) => boolean>();
+    expectTypeOf(runDoctor).toEqualTypeOf<(projectPath: string, profile?: string) => boolean>();
     expectTypeOf(createDoctor).returns.toEqualTypeOf<(request: DoctorRequest) => DoctorReport>();
 });
 

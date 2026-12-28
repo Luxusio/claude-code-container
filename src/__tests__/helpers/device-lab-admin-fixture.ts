@@ -3,13 +3,15 @@ import * as childProcess from "child_process";
 import { vi } from "vitest";
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
-import { dirname, join } from "path";
+import { delimiter, dirname, join } from "path";
 import { deviceLabOwnerId } from "../../device-lab-admin.js";
 
 export function createDeviceLabAdminTestFixture() {
     let restoreEnvironment: (() => void) | undefined;
     let restoreToolRouting: (() => void) | undefined;
-    const nodeTools = new Map<string, string>();
+    const nodeTools = new Map<string, { program: string; script: string }>();
+    const endedEmulators = new Set<string>();
+    let stubbornEmulators = false;
     const originalPath = process.env.PATH;
     let homeDir: string | null = null;
 
@@ -109,39 +111,50 @@ export function createDeviceLabAdminTestFixture() {
         return path;
     }
 
+    function nodeToolPath(binDir: string, name: string) {
+        return join(binDir, process.platform === "win32" ? `${name}.exe` : name);
+    }
+
     // The cleanup tests exercise process effects and timeouts, not OS executable discovery.
-    // Route only their registered tools to real Node children, avoiding shell/where dependencies.
+    // Their tools are found in PATH and run as real Node children.
     function writeNodeTool(binDir: string, name: string, body: string) {
         if (!restoreToolRouting) {
             const originalSpawn = childProcess.spawnSync;
             const spy = vi.spyOn(childProcess, "spawnSync").mockImplementation(((command: string, args: string[] = [], options: Record<string, unknown> = {}) => {
-                const lookup = command === "where" ? args[0]
-                    : command === "/bin/sh" && args[0] === "-c" && args[1]?.startsWith("command -v ") ? args[1].slice(11) : undefined;
-                if (lookup !== undefined) {
-                    const path = nodeTools.get(lookup);
-                    return { status: path ? 0 : 1, signal: null, pid: 0, stdout: path ? `${path}\n` : "", stderr: "", output: [null, path ? `${path}\n` : "", ""] };
+                // The emulator of the fixtures is the one of their records, until it was told to end.
+                const adb = command === nodeTools.get("adb")?.program;
+                if (adb && args[0] === "devices" && endedEmulators.size > 0) {
+                    return { status: 0, signal: null, pid: 0, stdout: "List of devices attached\n\n", stderr: "", output: [null, "", ""] };
                 }
-                // The emulator of the fixtures is the one of their records.
-                if (command === nodeTools.get("adb") && args[2] === "emu" && args[3]?.startsWith("avd")) {
+                if (adb && args[2] === "emu" && args[3]?.startsWith("avd")) {
+                    if (endedEmulators.has(args[1])) return { status: 1, signal: null, pid: 0, stdout: "", stderr: "device not found", output: [null, "", ""] };
                     return { status: 0, signal: null, pid: 0, stdout: `avd-${args[1]}\r\nOK\r\n`, stderr: "", output: [null, "", ""] };
                 }
-                if ([...nodeTools.values()].includes(command)) {
-                    return originalSpawn(process.execPath, [command, ...args], options);
+                const tool = [...nodeTools.values()].find(({ program }) => program === command);
+                if (tool) {
+                    const answer = originalSpawn(process.execPath, [tool.script, ...args], options);
+                    if (adb && args[2] === "emu" && args[3] === "kill" && answer.status === 0 && !stubbornEmulators) endedEmulators.add(args[1]);
+                    return answer;
                 }
                 return originalSpawn(command, args, options);
             }) as typeof childProcess.spawnSync);
             restoreToolRouting = () => spy.mockRestore();
         }
-        const path = join(binDir, `${name}.mjs`);
-        writeFileSync(path, `import { appendFileSync, writeFileSync } from "node:fs";\nconst args = process.argv.slice(2);\n${body}\n`);
-        nodeTools.set(name, path);
-        return path;
+        const program = nodeToolPath(binDir, name), script = join(binDir, `${name}.mjs`);
+        writeFileSync(program, "", { mode: 0o755 });
+        writeFileSync(script, `import { appendFileSync, writeFileSync } from "node:fs";\nconst args = process.argv.slice(2);\n${body}\n`);
+        nodeTools.set(name, { program, script });
+        // Only these tools are there, whatever this computer has.
+        process.env.PATH = [...new Set([...nodeTools.values()].map(tool => dirname(tool.program)))].join(delimiter);
+        return program;
     }
 
     function cleanup() {
         restoreToolRouting?.();
         restoreToolRouting = undefined;
         nodeTools.clear();
+        endedEmulators.clear();
+        stubbornEmulators = false;
         if (homeDir) rmSync(homeDir, { recursive: true, force: true });
         homeDir = null;
         restoreEnvironment?.();
@@ -162,5 +175,8 @@ export function createDeviceLabAdminTestFixture() {
         setupFixture,
         writeTool,
         writeNodeTool,
+        nodeToolPath,
+        /** They take "emu kill" and go on running. */
+        keepEmulatorsRunning: () => { stubbornEmulators = true; },
     };
 }

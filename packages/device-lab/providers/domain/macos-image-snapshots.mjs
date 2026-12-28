@@ -24,7 +24,7 @@ export function macosRestoreCandidate(device, snapshot) {
         && recovery.snapshotId === snapshot.id && recovery.snapshotName === snapshot.name
         ? recovery.candidateProviderInstance : undefined;
 }
-/** @param {{id:string,name?:string,provider?:string|null,image?:string|null,memoryMb:number,cpus:number,ssh:import("./lifecycle/macos-vm-lifecycle.mjs").MacosVmSsh|null,extra?:Partial<MacosVmDevice>}} options
+/** @param {{id:string,name?:string,provider?:string|null,image?:string|null,memoryMb?:number,cpus?:number,ssh:import("./lifecycle/macos-vm-lifecycle.mjs").MacosVmSsh|null,extra?:Partial<MacosVmDevice>}} options
  * @param {{ownerId:string,helper:MacosVmDevice["helper"],createdAt:string,updatedAt:string}} facts */
 export function defineMacosImageDevice({ id, name, provider, image, memoryMb, cpus, ssh, extra = {} }, facts) {
     return {

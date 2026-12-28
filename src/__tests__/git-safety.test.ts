@@ -1,12 +1,13 @@
 import { realProgram } from "./helpers/programs.js";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo, type Socket } from "node:net";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { readStableProcessStart } from "@ccc/device-lab/device-lab-process-identity.js";
 import { surviving } from "../git/adapters/lock.js";
+import { closed } from "../git/adapters/links.js";
 import { change } from "../git/adapters/process.js";
 import type { LostCommit, References, Request, Status } from "../git/domain/model.js";
 import { code, gitSandbox, type GitSandbox } from "./helpers/git-repository.js";
@@ -17,7 +18,7 @@ afterEach(() => { process.env.PATH = path; box.close(); });
 
 const save = (name: string, content: string, message = name) => { box.put(name,content); box.git("add","-f",name); box.git("commit","-qm",message); return box.git("rev-parse","HEAD"); };
 const at = (cwd: string) => (...args: string[]) => execFileSync("git",args,{cwd,encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trimEnd();
-const hook = (name: string, body: string) => { const file = join(box.root,".git/hooks",name); mkdirSync(join(box.root,".git/hooks"),{recursive:true}); writeFileSync(file,"#!/bin/sh\n" + body); chmodSync(file,0o755); };
+const hook = (name: string, body: string) => box.hook(name,body);
 /** Another program that acts directly before CCC's own Git command, once. */
 function before(command: string, script: string) {
     const bin = join(box.home,"bin"), real = realProgram("git");
@@ -151,7 +152,7 @@ it("knows its commit when one hook changes the message and another one amends", 
 });
 
 it("accepts a commit that a hook changes once more, and a HEAD that was moved without a record", async () => {
-    save("a","1\n"); hook("post-commit","if mkdir " + box.home + "/amended 2>/dev/null; then git commit -q --amend -m 'by hook' --no-verify; fi\n");
+    save("a","1\n"); hook("post-commit","if mkdir " + JSON.stringify(join(box.home,"amended").replaceAll("\\","/")) + " 2>/dev/null; then git commit -q --amend -m 'by hook' --no-verify; fi\n");
     box.put("a","2\n"); await f.stage(await f.rows("a"));
     expect((await f.go({kind:"commit",message:"x"})).head).toBe(box.git("rev-parse","HEAD")); expect(box.git("log","-1","--format=%s")).toBe("by hook");
     box.git("branch","other","HEAD^"); box.git("symbolic-ref","HEAD","refs/heads/other"); box.put("a","3\n"); await f.stage(await f.rows("a","unstaged"));
@@ -304,7 +305,7 @@ it("does not let a silent remote hold up local work, and stops it on request", a
         // Only a command that prints nothing at all is given up.
         const run = (script: string) => {
             writeFileSync(join(box.root,".git/hooks/pre-commit"),"#!/bin/sh\n" + script + "\n",{mode:0o755});
-            return change(box.root,["commit","-q","--allow-empty","-m","x"],{idle:1500});
+            return change(box.root,["commit","-q","--allow-empty","-m","x"],{idle:1500,closed:closed({commonDir:join(box.root,".git"),gitDir:join(box.root,".git")},({path}) => new Error(path))});
         };
         expect(await run("sleep 20")).toMatchObject({timedOut:true}); expect(await run("for i in 1 2 3 4 5; do printf \"$i%%\\r\"; sleep 0.6; done; echo end")).toMatchObject({code:0,timedOut:false,output:"end"});
     } finally { server.close(); for (const s of sockets) s.destroy(); }
@@ -371,4 +372,24 @@ it("still refuses for certain if Git gives no answer before the commit", async (
     expect(await code(f.run(request,ids,id))).toBe("git-failed");
     expect(await code(f.run(request,ids,id))).toBe("git-failed");
     expect(box.git("rev-parse","HEAD")).toBe(start);
+});
+
+it("asks for a name before a merge commit that the user wants although none is needed", async () => {
+    const head = save("a","1\n"); box.git("switch","-qc","side"); save("a","2\n"); box.git("switch","-q","main");
+    writeFileSync(join(box.home,"gitconfig"),"[user]\n\tuseConfigOnly = true\n");
+    const merge = (mode: "ff" | "no-ff") => f.preview({kind:"merge",source:"refs/heads/side",mode});
+    expect((await merge("no-ff")).blocked?.code).toBe("no-author"); expect((await merge("ff")).blocked).toBeUndefined(); expect(box.git("rev-parse","HEAD")).toBe(head);
+});
+
+it.runIf(process.platform !== "linux")("solves a conflict in a folder whose name has other letters on the disk", async () => {
+    box.git("config","core.ignoreCase","true"); save("Src/f","base\n"); box.git("switch","-qc","side"); save("Src/f","side\n"); box.git("switch","-q","main"); save("Src/f","main\n");
+    renameSync(join(box.root,"Src"),join(box.root,"x")); renameSync(join(box.root,"x"),join(box.root,"src"));
+    await f.go({kind:"merge",source:"refs/heads/side",mode:"ff"}); const [row] = (await f.status()).changes.filter(r => r.layer === "conflict");
+    expect(await f.api("gitConflict",{id:row.id})).toMatchObject({path:"Src/f"}); await settle(); expect(box.get("src/f")).toBe("side\n");
+});
+
+it.skipIf(process.platform === "win32")("does not write through a folder that became a link while a conflict was open", async () => {
+    save("d/f","base\n"); box.git("switch","-qc","side"); save("d/f","side\n"); box.git("switch","-q","main"); save("d/f","main\n"); await f.go({kind:"merge",source:"refs/heads/side",mode:"ff"});
+    const away = join(box.home,"away"); renameSync(join(box.root,"d"),away); symlinkSync(away,join(box.root,"d")); const before = readFileSync(join(away,"f"),"utf8");
+    await expect(settle()).rejects.toMatchObject({code:expect.any(String)}); expect(readFileSync(join(away,"f"),"utf8")).toBe(before);
 });

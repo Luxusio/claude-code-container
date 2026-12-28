@@ -1,3 +1,4 @@
+import { operationLimitMs, TRANSFER_USUAL_MS } from "../domain/operation-limits.mjs";
 import { renderStageCleanupFailure } from "../adapters/stage-cleanup-result.mjs";
 import { dumpAndroidUi, readAndroidUi, observeAndroidApp, presentAndroidTextWait, presentAndroidAppWait } from "./android-wait.mjs";
 import { createDirectRecording } from "../adapters/direct-recording.mjs";
@@ -19,7 +20,7 @@ import { createHash, randomUUID } from "crypto";
 import { homedir } from "os";
 import { join } from "path";
 import { androidDiscovery, appiumDiscovery, performAndroidAppEffect, presentAndroidAppOutcome, androidEnvironmentObservation, presentAndroidEnvironmentOutcome, observeAndroidScreenshot } from "./android.mjs";
-import { deviceShell, run, runBuffer, runWithTimeout } from "../commands.mjs";
+import { androidDoubleTap, androidTypeText, deviceShell, run, runBuffer, runWithTimeout } from "../commands.mjs";
 import { ownerId, slug } from "../context.mjs";
 import { validateGuestPath, validateLocalOutputPath } from "../policy/files.mjs";
 import { fail, jsonResult, textResult } from "../responses.mjs";
@@ -120,8 +121,6 @@ function presentWireless(outcome) {
 
 const ANDROID_SCREENSHOT_TIMEOUT_MS = 30_000;
 const ANDROID_SCREENSHOT_MAX_BUFFER_BYTES = 32 * 1024 * 1024;
-const ANDROID_TRANSFER_TIMEOUT_MS = 300_000;
-const ANDROID_HELPER_MAX_TIMEOUT_MS = 300_000;
 
 const physicalStop = createPhysicalStopApplication({
     backend: "android-device",
@@ -282,15 +281,9 @@ function backendHintAllows(args, backend) {
     return !args?.backend || args.backend === backend;
 }
 
-function androidHelperTimeoutMs(value, fallback = ANDROID_TRANSFER_TIMEOUT_MS) {
-    const requested = Number(value);
-    if (!Number.isFinite(requested) || requested <= 0) return fallback;
-    return Math.min(ANDROID_HELPER_MAX_TIMEOUT_MS, Math.max(1, Math.trunc(requested)));
-}
-
 function runAdbDeviceCommand(device, adb, args, options = {}) {
     const r = options.timeoutMs
-        ? runWithTimeout(adb, adbArgsForDevice(device, args), androidHelperTimeoutMs(options.timeoutMs))
+        ? runWithTimeout(adb, adbArgsForDevice(device, args), operationLimitMs(options.timeoutMs, TRANSFER_USUAL_MS))
         : run(adb, adbArgsForDevice(device, args));
     return r.status === 0
         ? { ok: true, stdout: r.stdout, stderr: r.stderr, status: r.status }
@@ -424,8 +417,9 @@ const androidControlTransferPorts = {
         return { kind: "ready", target };
     },
     tap: (target, point) => androidControlObservation(run(target.adb, adbArgsForDevice(target.device, ["shell", "input", "tap", String(point.x), String(point.y)]))),
+    doubleTap: (target, point) => androidControlObservation(run(target.adb, adbArgsForDevice(target.device, androidDoubleTap(point)))),
     swipe: (target, swipe) => androidControlObservation(run(target.adb, adbArgsForDevice(target.device, ["shell", "input", "swipe", String(swipe.x1), String(swipe.y1), String(swipe.x2), String(swipe.y2), String(swipe.durationMs)]))),
-    typeText: (target, text) => androidControlObservation(run(target.adb, adbArgsForDevice(target.device, deviceShell("input", "text", String(text).replace(/\s/g, "%s"))))),
+    typeText: (target, text) => androidControlObservation(run(target.adb, adbArgsForDevice(target.device, androidTypeText(String(text))))),
     key: (target, key) => androidControlObservation(run(target.adb, adbArgsForDevice(target.device, ["shell", "input", "keyevent", String(key)]))),
     navigate: (target, navigation) => androidControlObservation(run(target.adb, adbArgsForDevice(target.device, ["shell", "input", "keyevent", String(androidNavigationKey(navigation))]))),
     disableAutoRotation: target => androidControlObservation(run(target.adb, adbArgsForDevice(target.device, ["shell", "settings", "put", "system", "accelerometer_rotation", "0"]))),
@@ -479,8 +473,10 @@ const androidDeviceAccessPorts = {
         return { kind: "ready", target: {device:selected.device,native:selected} };
     },
     uiPath: device => `/sdcard/window-${device.id}.xml`,
-    executeShell: (target,command) => {
-        const diagnostic = run(target.native.adb, adbArgsForDevice(target.device,["shell",command]));
+    executeShell: (target,command,timeoutMs) => {
+        const args = adbArgsForDevice(target.device,["shell",command]);
+        const diagnostic = timeoutMs === undefined ? run(target.native.adb, args)
+            : runWithTimeout(target.native.adb, args, operationLimitMs(timeoutMs));
         return diagnostic.status === 0 ? {ok:true,value:undefined,diagnostic} : {ok:false,diagnostic};
     },
     dumpUi: (target,path,timeoutMs) => dumpAndroidUi(target.native.adb,adbArgsForDevice(target.device,[]),path,timeoutMs),

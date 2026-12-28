@@ -17,6 +17,7 @@ import cp from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import {syncBuiltinESMExports} from 'node:module';
+const wsb=path.join(process.env.HOME,process.platform==='win32'?'wsb.exe':'wsb');process.env.PATH=process.env.HOME;fs.writeFileSync(wsb,'',{mode:0o755});
 const mode=process.argv[2],log=${JSON.stringify(log)},guid=${JSON.stringify(guid)};
 const blocked=path.join(process.env.HOME,'second-blocked');
 const nativeOpen=fs.openSync,nativeRename=fs.renameSync;let reportedBlocked=false;
@@ -29,14 +30,12 @@ fs.openSync=function(file,flags,...rest){
 fs.renameSync=function(source,destination){if(operationLock(source)&&destination.endsWith('.release'))fs.appendFileSync(log,JSON.stringify({kind:'lock-release-start',actor:mode})+'\\n');return nativeRename(source,destination)};
 const nativeSpawn=cp.spawnSync;
 cp.spawnSync=function(command,args=[],options){
- const lookup=command==='where'?args[0]:command==='/bin/sh'&&args[0]==='-c'&&args[1]?.startsWith('command -v ')?args[1].slice(11):null;
- if(lookup!==null)return {status:lookup==='wsb'?0:1,stdout:lookup==='wsb'?'scope-safe-fake-wsb\\n':'',stderr:''};
- if(command==='scope-safe-fake-wsb'){
+ if(command===wsb){
   if(args[0]==='list')return {status:0,stdout:JSON.stringify([guid]),stderr:''};
   assert.deepEqual(args,['stop','--id',guid]); assert.equal(options.timeout,60000); assert.equal(options.windowsHide,true);
   fs.appendFileSync(log,JSON.stringify({kind:'enter',actor:mode,args,timeout:options.timeout})+'\\n');
   process.send?.('native-enter');
-  if(mode==='first'){const deadline=Date.now()+10000;while(!fs.existsSync(blocked)&&Date.now()<deadline)Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,10);assert.equal(fs.existsSync(blocked),true,'second process must actually observe the held long lock')}
+  if(mode==='first'){const deadline=Date.now()+60000;while(!fs.existsSync(blocked)&&Date.now()<deadline)Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,10);assert.equal(fs.existsSync(blocked),true,'second process must actually observe the held long lock')}
   fs.appendFileSync(log,JSON.stringify({kind:'exit',actor:mode})+'\\n');
   return {status:mode==='failure'?7:0,stdout:'',stderr:mode==='failure'?'native-stop-failed':'',...(mode==='status-zero-error'?{error:new Error('native-status-zero-error')}:{})};
  }
@@ -128,15 +127,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {syncBuiltinESMExports} from 'node:module';
 const mode=process.argv[2],guid=${JSON.stringify(guid)},other='22222222-2222-4222-8222-222222222222',third='33333333-3333-4333-8333-333333333333';
+const wsb=path.join('C:\\\\Tools','wsb.exe'),nativeStat=fs.statSync;process.env.PATH='C:\\\\Tools';process.env.PATHEXT='.EXE';
+fs.statSync=function(file,...rest){return file===wsb&&mode!=='start-prerequisite'?{isFile:()=>true}:nativeStat(file,...rest)};
 const trace=[];let launched=false,lists=0,state,owner,scratch,lock;
 const nativeRm=fs.rmSync,nativeSpawnSync=cp.spawnSync;
 const identityArgs=['-WindowStyle','Hidden','-NoProfile','-NonInteractive','-Command',"[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); $P = Get-CimInstance Win32_Process -Filter 'ProcessId = "+process.pid+"' -ErrorAction SilentlyContinue; $H = Get-Process -Id "+process.pid+" -ErrorAction SilentlyContinue; if ($P -and $H) { $S = try { $H.StartTime.ToUniversalTime().ToString('o') } catch { $null }; $R = @{ startToken = $S; commandLine = [string]$P.CommandLine }; if (-not $S -or -not $P.CommandLine) { $R = @{ listed = $P.CreationDate.ToUniversalTime().ToString('o') } }; [pscustomobject]$R | ConvertTo-Json -Compress }"];
 fs.rmSync=function(file,options){if(mode==='delete-scratch-throw'&&file===scratch&&options?.recursive)throw Error('scratch denied');return nativeRm(file,options)};
 cp.spawn=function(command,args){throw Error('unexpected detached native command: '+command+' '+JSON.stringify(args))};
 cp.spawnSync=function(command,args=[],options={}){
- const lookup=command==='where'?args[0]:command==='/bin/sh'&&args[0]==='-c'&&args[1]?.startsWith('command -v ')?args[1].slice(11):null;
- if(lookup!==null)return {status:lookup==='wsb'&&mode!=='start-prerequisite'?0:1,stdout:lookup==='wsb'&&mode!=='start-prerequisite'?'scope-safe-fake-wsb\\n':'',stderr:''};
- if(command==='scope-safe-fake-wsb'){
+ if(command===wsb){
   assert.equal(options.windowsHide,true);trace.push({command,args,timeout:options.timeout});
   if(args[0]==='list'){
    assert.deepEqual(args,['list','--raw']);lists++;

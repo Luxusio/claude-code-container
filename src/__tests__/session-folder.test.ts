@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { emptyContainer, retryEarlier } from "../credentials/adapters/session-folder.js";
 import { folderContainer } from "./helpers/login-container.js";
@@ -70,7 +70,7 @@ inContainer("has the source or the finished copy after an interruption at any st
     /** Ends the shell after the change with this number. 0: never. Returns how many there were. */
     async function interrupted(at: number) {
         const root = join(home,"step-" + at), container = folderContainer(root), count = join(root,"count");
-        const {session,profile} = earlier(1,container);
+        const {session,profile} = earlier(1,container), folder = "/home/ccc/" + basename(session);
         // Every program that changes something. Nothing changes between them.
         const counted = ["cp","mv","rm","mkdir","chmod"].reduce((text,name) => {
             writeFileSync(join(root,name),`#!/bin/sh\n/bin/${name} "$@"; s=$?\nread -r n <"${count}"; n=$((n + 1)); echo "$n" >"${count}"\n`
@@ -90,8 +90,8 @@ inContainer("has the source or the finished copy after an interruption at any st
             const copies = [name,join(second(session),name),join("ccc-kept/latest",name)].map(place => there[place]);
             expect([now[name],...copies],`${name} at ${at}`).toContain(text);
         }
-        // The next attempt does the rest.
-        await run(retryEarlier);
+        // The next attempt does the rest. It leaves a folder alone that somebody works on, and the program that ended the shell holds it a moment longer.
+        await run(`if [ -d ${folder} ]; then /usr/bin/flock ${folder} /bin/true; fi; ` + retryEarlier);
         expect(filesOf(profile),`profile at ${at}`).toEqual({"new/deep/a":"a","taken/c":"other",[join(second(session),"taken/c")]:"mine",[join(second(session),"tool/notes.md")]:"of a process",
             "settings.json":"other","ccc-kept/latest/settings.json":"mine"});
         expect(readdirSync(profile).filter(name => name.startsWith(".")),`incomplete at ${at}`).toEqual([]);

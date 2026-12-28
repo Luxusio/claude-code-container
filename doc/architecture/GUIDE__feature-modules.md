@@ -8,7 +8,7 @@ Start in the feature directory under `src`. Keep only the layers a feature needs
 | ports | Interfaces for observations and effects |
 | application | Use cases and sequencing against the ports |
 | adapters | Filesystem, Docker, OS and network implementations |
-| presentation | CLI output and cancellation |
+| presentation | Server actions, CLI output and cancellation |
 | composition | Wire implementations into a runnable use case |
 
 The CLI and compatibility entry points at the root retain their existing paths.
@@ -16,6 +16,8 @@ A core importing a different feature uses an explicit export from that feature's
 `domain/index.ts`, `ports/index.ts` or `application/index.ts`. Keep type exports
 type-only. The layer remains visible so domain code cannot acquire an application
 dependency via a barrel. Composition and native facades wire concrete adapters.
+A feature without a `composition` folder, such as `git`, `task` or `board`, wires them in its
+`presentation/feature.ts`. Add the folder once something other than its server actions needs the wired feature.
 Device Lab has its own package boundary. Its launch policy lives in
 `packages/device-lab/src/device-lab/broker/launch`.
 

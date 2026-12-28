@@ -7,6 +7,7 @@ export interface BrokerMacosVmLifecyclePorts<Effect> {
     readonly executeMetadata: (purpose: BrokerMacosMetadataPurpose, options: {timeoutMs: number; outputLimit: number}) => BrokerMacosProviderResult | Promise<BrokerMacosProviderResult>;
     readonly prepareCreate: (input: {provider: string; image: string; instance: string}) => BrokerMacosPlannedCommand<Effect>;
     readonly prepareExisting: (input: {parsed: BrokerMacosLifecycleRequest; provider: string; instance: string; headless: boolean}) => BrokerMacosPlannedCommand<Effect>;
+    readonly prepareResize: (effect: Effect, target: string, size: {memoryMb?: number; cpus?: number}) => Effect;
     readonly prepareDelete: (effect: Effect, target: string) => Effect;
     readonly timestamp: () => string;
     readonly runtimeId: () => string;

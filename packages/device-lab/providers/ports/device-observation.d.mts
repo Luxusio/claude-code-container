@@ -139,6 +139,7 @@ export interface IosHostDevice {
     udid: string;
     version: string | null;
     connection: string;
+    availability?: string;
     raw: string;
 }
 export interface AndroidCreationFacts {

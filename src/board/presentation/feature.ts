@@ -71,7 +71,10 @@ export const createBoardFeature: FeatureFactory = context => {
             }),
             boardReviewStart:action(z.strictObject({item:z.string().max(1000),again:z.string().max(200).optional()}),async ({item,again}) => {
                 // Read again: the page only names it, and it may have been merged meanwhile.
-                const found = (await issues().reviews()).flatMap(s => s.reviews).find(r => r.item === item);
+                const services = await issues().reviews(), found = services.flatMap(s => s.reviews).find(r => r.item === item);
+                // Whether it still waits is known only from an answer of its own service.
+                const silent = found ? undefined : services.find(s => s.failed !== undefined && item.startsWith(s.from));
+                if (silent) throw new ServerError("unavailable","아직 리뷰를 기다리는지 확인하지 못했습니다. 잠시 뒤 다시 시도하세요. " + silent.failed);
                 if (!found) throw new ServerError("not-found","더 이상 리뷰를 기다리지 않는 변경입니다. 목록을 새로 읽으세요.");
                 const {project} = found;
                 if (!project) throw new ServerError("not-found","이 저장소의 폴더가 있는 프로젝트가 없습니다. 먼저 프로젝트에 연결하세요.");

@@ -5,7 +5,7 @@ import type { ToolPreferencePorts } from "../../tooling/ports/tool-preferences.j
 
 const catalog = createDefaultToolCatalog();
 const tool = (name: string) => findToolByName(catalog, name)!;
-const portNames = ["readToolOverride", "readSavedDefaultTool", "saveDefaultTool", "findTool", "getDefaultTool"] as const;
+const portNames = ["readToolOverride", "readSavedDefaultTool", "saveDefaultTool", "findTool", "toolNames", "getDefaultTool"] as const;
 
 function recordingPorts(override: string | undefined, saved: unknown, overrides: Partial<ToolPreferencePorts> = {}) {
     const log: string[] = [];
@@ -14,6 +14,7 @@ function recordingPorts(override: string | undefined, saved: unknown, overrides:
         readSavedDefaultTool: vi.fn(() => { log.push("read"); return saved; }),
         saveDefaultTool: vi.fn((name: string) => { log.push(`save:${name}`); }),
         findTool: vi.fn((name: string) => { log.push(`find:${name}`); return findToolByName(catalog, name); }),
+        toolNames: () => ["claude", "codex"],
         getDefaultTool: vi.fn(() => { log.push("default"); return tool("claude"); }),
         ...overrides,
     };
@@ -89,10 +90,10 @@ describe("tool resolution order", () => {
         expect(log).toEqual(["override", "find:agy"]);
     });
 
-    it("an unknown override falls to a known saved preference with one read", () => {
+    it("an unknown override names the tools instead of starting another one", () => {
         const { ports, log } = recordingPorts("nope", "codex");
-        expect(createToolPreferences(ports).resolveTool()).toBe(tool("codex"));
-        expect(log).toEqual(["override", "find:nope", "read", "find:codex"]);
+        expect(() => createToolPreferences(ports).resolveTool()).toThrow("CCC_TOOL names an unknown tool: nope. Available: claude, codex");
+        expect(log).toEqual(["override", "find:nope"]);
     });
 
     it.each([["absent", undefined], ["empty", ""]] as const)("%s override skips the override lookup", (_label, override) => {
@@ -102,9 +103,10 @@ describe("tool resolution order", () => {
     });
 
     it("does not normalize names", () => {
-        const { ports, log } = recordingPorts("Gemini", " codex");
+        expect(() => createToolPreferences(recordingPorts("Gemini", " codex").ports).resolveTool()).toThrow("Gemini");
+        const { ports, log } = recordingPorts(undefined, " codex");
         expect(createToolPreferences(ports).resolveTool()).toBe(tool("claude"));
-        expect(log).toEqual(["override", "find:Gemini", "read", "find: codex", "default"]);
+        expect(log).toEqual(["override", "read", "find: codex", "default"]);
     });
 
     it.each([
@@ -143,7 +145,7 @@ describe("tool resolution order", () => {
 
     it("saved-name lookup failure propagates without the default port", () => {
         const failure = { reason: "saved lookup" };
-        const { ports, log } = recordingPorts("nope", "codex", {
+        const { ports, log } = recordingPorts(undefined, "codex", {
             findTool: (name: string) => {
                 log.push(`find:${name}`);
                 if (name === "codex") throw failure;
@@ -151,7 +153,7 @@ describe("tool resolution order", () => {
             },
         });
         expect(thrown(() => createToolPreferences(ports).resolveTool())).toBe(failure);
-        expect(log).toEqual(["override", "find:nope", "read", "find:codex"]);
+        expect(log).toEqual(["override", "read", "find:codex"]);
     });
 
     it("saved read failure propagates without lookup or default", () => {

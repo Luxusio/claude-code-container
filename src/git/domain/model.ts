@@ -43,12 +43,17 @@ export interface Status {
     behind?: number;
     changes: Row[];
     conflicts: number;
+    /** The list ends at a limit. */
     truncated: boolean;
+    /** Changes that are not in the list because their name is not UTF-8. */
+    unlisted: number;
     operation?: Operation;
     /** Git still changes this folder, maybe since before a restart of the server. */
     running?: boolean;
     /** Commands in the configuration of the repository that the user has not allowed. Nothing is written until then. */
     untrusted?: {id: string; commands: string[]};
+    /** Git had gone on with an operation when CCC was killed, and the repository was changed before CCC could put the result there. */
+    kept?: {id: string; /** Where it had come to, unless a branch leads there. */ commit?: string};
     /** Changes with any branch, tag or stash. */
     refs: string;
     /** Changes with anything above. Pass it back to ask for news cheaply. */
@@ -125,7 +130,7 @@ export type Request =
     | {kind: "stage-lines" | "unstage-lines"; file: string; lines: number[]}
     | {kind: "commit"; message: string; amend?: boolean; rewrite?: boolean}
     | {kind: "fetch"; remote: string}
-    /** `unattended`: nobody looks at it. No hook runs then, because a session can write hooks and nobody agreed to them. The page cannot ask for it. */
+    /** `unattended`: nobody looks at it. No hook of this repository runs then, because a session can write hooks. The page cannot ask for it. */
     | {kind: "push"; remote: string; target: string; upstream?: boolean; rewrite?: boolean; unattended?: boolean}
     | {kind: "branch-create"; name: string; from: string; track?: string; switch?: boolean; loose?: boolean}
     | {kind: "branch-rename"; branch: string; name: string}
@@ -154,6 +159,8 @@ export interface Preview {
     ids: Record<string,string>;
     /** The request would be refused for this reason. */
     blocked?: {code: string; message: string};
+    /** It is only blocked until the user allows this. The answer goes to `gitTrust` together with the request. */
+    untrusted?: {id: string; commands: string[]};
     /** Name of the request field that must be true, and why. */
     confirm?: {field: string; message: string};
     warnings: string[];

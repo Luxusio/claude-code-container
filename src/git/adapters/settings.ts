@@ -1,12 +1,16 @@
-import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { z } from "zod";
+import { probeDeviceRuntimeProcessLiveness, readStableProcessStartAsync, recordedDeviceRuntimeStartEnded } from "@ccc/device-lab/device-lab-process-identity.js";
 import { nativeFolders } from "../../project/adapters/folders.js";
 import { ServerError } from "../../server/adapters/errors.js";
-import { jsonStore } from "../../server/adapters/json-store.js";
-import { digest, fileState, readLink, text } from "./files.js";
+import { featureDirectory, jsonStore } from "../../server/adapters/json-store.js";
+import { correctMarker, digest, fileState, line, readLink, text, within } from "./files.js";
+import { apart, isHook } from "./hooks.js";
 import { read, text as answer } from "./run.js";
+import { bringBack, forget, keepApart, keptOf, MovedOn } from "./stopped.js";
 
 /**
  * Anything that can write in a repository, for example a session in a container, can name programs in its settings, and
@@ -36,7 +40,9 @@ const hint = new RegExp("\\[(http|url|credential|protocol|ssh|transfer|fetch)|in
     + "|program|filter|driver|textconv|external|uploadpack|receivepack|vcs|update|lfs","i");
 const sizeLimit = 1024 * 1024;
 
-export interface Settings { own: Setting[]; user: Set<string> }
+export interface Settings { own: Setting[]; user: Set<string>;
+    /** The folder of the hooks, if a setting names one. `own`: only the repository does. */
+    hooksPath?: {value: string; own: boolean} }
 const same = (key: string, value: string) => key + "\n" + value;
 /** All settings in one moment, those of the repository apart. Undefined if Git refuses the folder. */
 export async function settingsOf(cwd: string): Promise<Settings | undefined> {
@@ -50,12 +56,17 @@ export async function settingsOf(cwd: string): Promise<Settings | undefined> {
 /** From what `git config --list --show-scope --null` prints. */
 export function settingsFrom(listed: string): Settings {
     const parts = listed.split("\0"), user = new Set<string>(), own: Setting[] = [];
+    let hooksPath: Settings["hooksPath"];
     for (let i = 0; i + 1 < parts.length; i += 2) {
         const entry = parts[i + 1], end = entry.indexOf("\n");
         const [key,value] = end < 0 ? [entry,"true"] : [entry.slice(0,end),entry.slice(end + 1)];
-        if (["local","worktree"].includes(parts[i])) own.push([key,value]); else user.add(same(key,value));
+        // These options are from CCC itself.
+        if (parts[i] === "command") continue;
+        const isOwn = ["local","worktree"].includes(parts[i]);
+        if (isOwn) own.push([key,value]); else user.add(same(key,value));
+        if (key === "core.hookspath") hooksPath = {value,own:isOwn && !user.has(same(key,value))};
     }
-    return {own,user};
+    return {own,user,...(hooksPath ? {hooksPath} : {})};
 }
 const partsOf = (key: string) => /^([^.]+)\.(?:(.*)\.)?([^.]+)$/s.exec(key) ?? [];
 const hidden = "•••";
@@ -125,6 +136,15 @@ export async function submoduleCommands(cwd: string, gitDir: string, prefix = ""
     return found;
 }
 
+/** The names that `.gitmodules` gives to submodules. Git also takes settings for them from there. */
+export async function submoduleNames(cwd: string): Promise<string[]> {
+    const file = join(cwd,".gitmodules");
+    if (!existsSync(file)) return [];
+    try { text(file,sizeLimit); } catch { throw new ServerError("not-readable",".gitmodules 파일을 읽을 수 없습니다."); }
+    const {out} = await read({cwd},["config","--list","--file",file,"--no-includes","-z"],{codes:[0,1,128]});
+    return [...new Set(out.toString("utf8").split("\0").flatMap(entry => /^submodule\.(.*)\.[^.\n]+(?:\n|$)/s.exec(entry)?.[1] ?? []))];
+}
+
 /** By the shared Git directory: a digest of each setting that the user has allowed there. */
 const store = jsonStore<Record<string,string>>({file:"git/trust.json",version:1,initial:() => ({}),schema:z.record(z.string(),z.string())});
 /** The directory itself and not its path, where another repository can be later. Undefined if it cannot be read: then nothing is allowed. */
@@ -137,21 +157,23 @@ function permitted(common: string) {
     return new Set(key ? store.read()[key]?.split(" ") : []);
 }
 export const commandsId = (commands: Setting[]) => digest(...commands.flat() as string[]);
+/** A session can make as many files as it wants, so for a hook, a link or a command of a rebase only the whole hash counts. */
+const permission = (command: Setting) => isHook(command) || command[0].startsWith("\0") ? createHash("sha256").update(command[0] + "\0" + command[2]).digest("hex") : commandsId([command]);
 /** Working copies of one repository can have different commands, so each one is remembered on its own. */
 export function notAllowed(common: string, commands: Setting[]) {
     if (!commands.length) return [];
     const known = permitted(common);
-    return commands.filter(command => !known.has(commandsId([command])));
+    return commands.filter(command => !known.has(permission(command)));
 }
 export function trust(common: string, commands: Setting[]) {
     const key = permissionKey(common);
     if (!key) throw new ServerError("not-readable","저장소의 .git 폴더를 읽을 수 없어 허용을 저장하지 못했습니다.");
-    store.update(all => { all[key] = [...new Set([...all[key]?.split(" ") ?? [],...commands.map(command => commandsId([command]))])].join(" "); });
+    store.update(all => { all[key] = [...new Set([...all[key]?.split(" ") ?? [],...commands.map(permission)])].join(" "); });
 }
-/** What Git may see. Of a filter that is not allowed nothing is left: `required` without its command would make Git give up. */
+/** What Git may see. Of a filter or hook that is not allowed nothing is left: `required` or an event without its command would make Git give up. */
 function without(own: Setting[], refused: Setting[]) {
     const keys = new Set(refused.map(([key]) => key));
-    const sections = refused.map(([key]) => key).filter(key => programs.test(key) && /^(lfs|filter)\./.test(key))
+    const sections = refused.map(([key]) => key).filter(key => programs.test(key) && /^(lfs|filter|hook)\./.test(key))
         .map(key => key.startsWith("lfs.") ? "lfs." : key.slice(0,key.lastIndexOf(".") + 1));
     // `refused` has the names as they are shown.
     return own.filter(([key]) => !keys.has(openKey(key)) && !sections.some(section => openKey(key).startsWith(section)));
@@ -168,6 +190,25 @@ export async function allowedFilters(cwd: string, common: string): Promise<Setti
     return settings ? without(settings.own,notAllowed(common,commandsIn(settings))).filter(([key]) => /^(filter|lfs)\..*\./s.test(key)) : [];
 }
 
+/**
+ * Git gives its own variables to the programs that it starts, and here they lead to private folders. A program that also works in another
+ * repository, or writes a setting, would do that in the wrong place. Git LFS reads settings that name programs, so it keeps them: that
+ * way it only sees the ones that are allowed. A program without a shell is not here (frozen.ts).
+ */
+function alone(key: string, value: string) {
+    if (!value || /^filter\.lfs\.|^lfs\./.test(key) || /^\s*git[ -]lfs\b/.test(value)) return value;
+    if (/^(filter\..*\.(clean|smudge|process)|merge\..*\.driver)$/s.test(key)) return apart(value);
+    if (!/^credential\.(.*\.)?helper$/s.test(key)) return value;
+    return "!" + apart(value.startsWith("!") ? value.slice(1) : isAbsolute(value) || value.startsWith("~/") ? value : "git credential-" + value);
+}
+/** The programs that the user has set up for all repositories, for the same reason. */
+export function ownPrograms({user}: Settings, change: (setting: Setting) => Setting = setting => setting): Setting[] {
+    const all = [...user].map((entry): Setting => { const end = entry.indexOf("\n"); return [entry.slice(0,end),entry.slice(end + 1)]; });
+    const helpers = all.filter(([key]) => /^credential\.(.*\.)?helper$/s.test(key));
+    return [...(helpers.length ? [["credential.helper",""] as const,...helpers] : []),
+        ...all.filter(([key]) => /^(filter\..*\.(clean|smudge|process)|merge\..*\.driver|gpg\.(.*\.)?program)$/s.test(key)).map(change)];
+}
+
 /** Settings that name a list of patterns. Git gets a copy of the list. */
 const lists = ["core.excludesfile","core.attributesfile"];
 const escaped = (value: string) => '"' + value.replace(/[\\"]/g,"\\$&").replace(/\n/g,"\\n") + '"';
@@ -178,7 +219,7 @@ export function writeSettings(settings: Setting[], place: string, base: string):
     for (const [key,value] of settings) {
         const [,section,sub,name] = partsOf(key);
         if (!section) continue;
-        let used = value;
+        let used = programs.test(key) ? alone(key,value) : value;
         if (lists.includes(key)) {
             let patterns = "";
             // Git also goes on without a list that is not there.
@@ -190,39 +231,118 @@ export function writeSettings(settings: Setting[], place: string, base: string):
     }
     return files;
 }
-/** Makes `place` stand for the shared Git directory: other settings, everything else is the real one, also for writing. */
-export function fillPlace(place: string, common: string, files: PrivateFiles) {
+/** Git replaces these files, so a link can be there before they are. */
+const singles = ["packed-refs","shallow","HEAD"];
+/** Windows allows links to files only with an extra right. Without it these are copies, which have to follow the real ones. */
+function followCopies(place: string, common: string) {
+    for (const name of singles) {
+        const at = join(place,name), from = join(common,name), copy = lstatSync(at,{throwIfNoEntry:false}), now = lstatSync(from,{throwIfNoEntry:false});
+        if (copy?.isSymbolicLink()) continue;
+        if (!now) rmSync(at,{force:true});
+        else if (!copy || copy.size !== now.size || copy.mtimeMs !== now.mtimeMs) { copyFileSync(from,at); utimesSync(at,now.atime,now.mtime); }
+    }
+}
+/** Makes `place` stand for the shared Git directory: other settings, everything else is the real one, also for writing.
+ *  Answers false if some files are only copies. */
+export function fillPlace(place: string, common: string, files: PrivateFiles, more: readonly string[] = []) {
+    let linked = true;
     for (const [name,patterns] of files.lists) writeFileSync(join(place,name),patterns);
     writeFileSync(join(place,"config"),files.config);
-    for (const name of ["objects","refs","reftable","packed-refs","shallow","HEAD","logs","worktrees","info","lfs"]) {
-        const target = join(common,name), file = ["packed-refs","shallow","HEAD"].includes(name);
-        // Git may create the files later. Through the link they end up in the real directory.
+    for (const name of ["objects","refs","reftable",...singles,"logs","worktrees","info","lfs",...more]) {
+        const target = join(common,name), file = singles.includes(name);
+        // What Git creates later ends up in the real directory through the link.
         if (!file && !existsSync(target)) continue;
         try { symlinkSync(target,join(place,name),file ? "file" : "junction"); }
-        // Windows allows links to files only with an extra right.
-        catch (error) { if (process.platform !== "win32" || !file) throw error; if (existsSync(target)) copyFileSync(target,join(place,name)); }
+        catch (error) { if (process.platform !== "win32" || !file) throw error; linked = false; }
     }
+    if (!linked) followCopies(place,common);
+    return linked;
 }
 
-/** Removes the settings that a killed process left behind: they can hold a login. */
-function clearPlaces() {
-    for (const name of readdirSync(tmpdir())) {
-        const pid = Number(/^ccc-git-(?:view|copy)-(\d+)-/.exec(name)?.[1]);
-        if (!pid) continue;
-        try { process.kill(pid,0); }
-        catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== "ESRCH") continue;
-            try { rmSync(join(tmpdir(),name),{recursive:true,force:true}); } catch { /* It belongs to somebody else. */ }
+/** Before 2.48 Git writes `place` into a new working copy, and a later server has to correct that if this one is killed. */
+export function noteAdded(place: string, args: readonly string[], common: string) {
+    if (args[0] === "worktree" && args[1] === "add") writeFileSync(join(place,"adds"),JSON.stringify({path:args.at(-2),common}));
+}
+/** Notes in `place` that this process works with it. The number is in the name, so the note is there at once and never half written. */
+export function noteProcess(place: string, pid: number) {
+    const note = join(place,"process-" + pid);
+    writeFileSync(note,"");
+    // Tells it from a later process with this number. Nothing waits for the answer.
+    void readStableProcessStartAsync(pid).then(started => {
+        if (!started || !existsSync(note)) return;
+        writeFileSync(join(place,"started"),started);
+        renameSync(join(place,"started"),note);
+    }).catch(() => undefined);
+}
+/** Looking up when a process has started is slow on Windows. */
+const asked = new Map<string,{ended: boolean; at: number}>(), askedFor = 10000;
+/** Whether the process has ended, also if another one has its number by now. */
+function hasEnded(pid: number, started: string) {
+    if (pid === process.pid) return false;
+    if (probeDeviceRuntimeProcessLiveness(pid) === "exited") return true;
+    if (!started) return false;
+    const key = pid + " " + started, last = asked.get(key);
+    if (last && (last.ended || performance.now() - last.at < askedFor)) return last.ended;
+    const ended = recordedDeviceRuntimeStartEnded(pid,started);
+    asked.set(key,{ended,at:performance.now()});
+    return ended;
+}
+/** What an interrupted Git had done in this Git directory, if somebody has gone on there meanwhile. */
+export const keptResult = (directory: string) => keptOf(featureDirectory("git-changes"),directory);
+export function forgetResult(directory: string, id: string) {
+    if (keptResult(directory)?.id === id) forget(featureDirectory("git-changes"),id);
+}
+/** Removes the settings that a killed process left behind: they can hold a login. Answers false as long as its Git still works. */
+export function clearPlaces(folder: string) {
+    let isDone = true;
+    for (const name of readdirSync(folder)) {
+        const pid = Number(/^ccc-git-(?:view|copy|change|merge)-(\d+)-/.exec(name)?.[1]);
+        if (!pid || pid === process.pid) continue;
+        const processes = new Map([[pid,""]]);
+        try {
+            for (const note of readdirSync(join(folder,name))) {
+                const found = /^process-(\d+)$/.exec(note);
+                if (found) processes.set(Number(found[1]),text(join(folder,name,note)));
+            }
+        } catch { continue; /* It belongs to somebody else, or is just gone. */ }
+        // Git goes on without the server that started it. Until both have ended, there can be something to bring back.
+        if (![...processes].every(([number,started]) => hasEnded(number,started))) {
+            isDone = false;
+            continue;
         }
+        // What Git has done since then is only in here.
+        try { bringBack(join(folder,name)); }
+        catch (error) {
+            // Another try would find the same. The user hears of it (`keptOf`).
+            if (error instanceof MovedOn) try { keepApart(join(folder,name)); continue; } catch { /* Tried again later. */ }
+            isDone = false;
+            continue;
+        }
+        try {
+            const {path,common} = z.object({path:z.string(),common:z.string()}).parse(JSON.parse(text(join(folder,name,"adds"))));
+            // Only if it still names this place.
+            if (within(join(folder,name),line(join(path,".git")).replace(/^gitdir: /,""))) correctMarker(path,common);
+        } catch { /* It added no working copy, or that is gone. */ }
+        try { rmSync(join(folder,name),{recursive:true,force:true}); } catch { /* It belongs to somebody else. */ }
     }
+    return isDone;
 }
-let cleared = false;
-/** A folder for copies of settings: a view stays while this process runs, a copy only for one piece of work. */
-export function temporaryPlace(kind: "view" | "copy") {
-    if (!cleared) clearPlaces();
-    cleared = true;
-    return mkdtempSync(join(tmpdir(),`ccc-git-${kind}-${process.pid}-`));
+const cleared = new Set<string>();
+const clearOnce = (folder: string) => { if (!cleared.has(folder) && clearPlaces(folder)) cleared.add(folder); };
+/** A folder for copies of settings: a view stays while this process runs, a copy or the objects of a merge only for one piece of work, and a change for one
+ *  run of Git. That one also holds programs, which some systems do not start from their folder for temporary files. */
+export function temporaryPlace(kind: "view" | "copy" | "change" | "merge") {
+    const folder = kind === "change" ? featureDirectory("git-changes") : tmpdir();
+    clearOnce(folder);
+    const place = mkdtempSync(join(folder,`ccc-git-${kind}-${process.pid}-`));
+    if (kind === "change") noteProcess(place,process.pid);
+    return place;
 }
+
+/** What may stand in a private copy. The rest is an alias, names a file whose content is in the list already, would let the repository
+ *  choose the folder in which Git writes, or names hooks: those come from hooks.ts or not at all. */
+export const visible = (own: Setting[], refused: Setting[]) => without(own,refused)
+    .filter(([key]) => !/^(include(if\..*)?\.path|alias\..*)$/s.test(key) && !["core.worktree","extensions.worktreeconfig","core.hookspath"].includes(key));
 
 const views = new Map<string,number>(), unusedMs = 10 * 60000;
 let root: string | undefined;
@@ -231,12 +351,14 @@ let root: string | undefined;
  * allowed. An alias is one too: CCC uses none, but Git looks for one when it lacks a program. A command that is added a moment later has no effect. The place of the settings is kept for the next question.
  */
 export function viewOf({directory,common}: {directory: string; common: string}, cwd: string, own: Setting[], refused: Setting[]): NodeJS.ProcessEnv {
-    const kept = without(own,refused).filter(([key]) => !/^(include(if\..*)?\.path|alias\..*)$/s.test(key) && !["core.worktree","extensions.worktreeconfig"].includes(key));
+    const kept = visible(own,refused);
+    // Git of an earlier server may have gone on with a rebase. That has to be in its place before anybody looks.
+    clearOnce(featureDirectory("git-changes"));
     if (!root) {
         const made = root = temporaryPlace("view");
         process.once("exit",() => rmSync(made,{recursive:true,force:true}));
     }
-    const links = ["objects","reftable","logs","worktrees","info","lfs"].filter(name => existsSync(join(common,name)));
+    const links = ["objects","reftable","logs","worktrees","info","lfs","remotes","branches"].filter(name => existsSync(join(common,name)));
     const files = writeSettings(kept,"@",cwd), place = join(root,digest(directory,cwd,...links,files.config,...files.lists.values()));
     const now = Date.now();
     for (const [old,used] of views) if (old !== place && now - used > unusedMs) { views.delete(old); rmSync(old,{recursive:true,force:true}); }
@@ -245,6 +367,7 @@ export function viewOf({directory,common}: {directory: string; common: string}, 
         mkdirSync(place,{recursive:true,mode:0o700});
         fillPlace(place,common,writeSettings(kept,place,cwd));
     }
+    if (process.platform === "win32") followCopies(place,common);
     // After it has removed a working tree Git tries to remove the folder of all of them. Windows then removes the link to it, even if others are left.
     for (const name of links) if (!existsSync(join(place,name))) symlinkSync(join(common,name),join(place,name),"junction");
     views.set(place,now);

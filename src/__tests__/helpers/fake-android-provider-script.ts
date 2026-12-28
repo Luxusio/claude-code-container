@@ -39,6 +39,7 @@ async function main() {
             const directory = path.join(home, '.android', 'avd', allArgs[3] + '.avd');
             fs.mkdirSync(directory, { recursive: true });
             fs.writeFileSync(path.join(home, '.android', 'avd', allArgs[3] + '.ini'), 'path=' + directory + '\n');
+            if (has('fake-android-create-killed')) { fs.rmSync(marker('fake-android-create-killed')); process.kill(process.ppid, 'SIGKILL'); return; }
             if (has('fake-android-avdmanager-create-fail')) { console.error('injected partial AVD creation failure'); process.exit(17); }
         }
         if (allArgs[0] === 'create') replaceState('fake-android-create-conflict-state', 91);
@@ -168,13 +169,15 @@ fs.lstatSync = function(file, ...args) {
     }
     return androidLstatSync(file, ...args);
 };
-cp.spawnSync = function(command, args = [], options = {}) {
-    const lookup = command === 'where' ? args[0]
-        : command === '/bin/sh' && args[0] === '-c' && args[1]?.startsWith('command -v ') ? args[1].slice(11) : undefined;
-    if (['adb', 'emulator', 'avdmanager'].includes(lookup)
+const androidStatSync = fs.statSync;
+fs.statSync = function(file, ...args) {
+    if (['adb', 'emulator', 'avdmanager'].some(name => String(file) === path.join(${JSON.stringify(binDir)}, name))
         && fs.existsSync(path.join(process.env.HOME, 'fake-recording-guard-discovery-armed'))) {
-        fs.appendFileSync(process.env.FAKE_ANDROID_LOG, 'recording-guard-discovery ' + lookup + '\n');
+        fs.appendFileSync(process.env.FAKE_ANDROID_LOG, 'recording-guard-discovery ' + path.basename(String(file)) + '\n');
     }
+    return androidStatSync(file, ...args);
+};
+cp.spawnSync = function(command, args = [], options = {}) {
     // This SDK fixture owns no native emulator.exe/qemu processes. Model only
     // the exact AVD liveness probe; process identity probes remain native.
     const avdProbe = "Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $_.Name -match '^(emulator|qemu-system-.*)\\.exe$' } | ForEach-Object { if ([string]::IsNullOrWhiteSpace([string]$_.CommandLine)) { throw 'android-emulator-process-command-unavailable' }; [string]$_.CommandLine }";

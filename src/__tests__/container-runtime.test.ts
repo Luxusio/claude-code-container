@@ -40,7 +40,7 @@ const {
     peekRuntimeInvocation,
     setRuntimeOverride,
     isContainerHostRemote,
-    needsSelinuxRelabel,
+    selinuxRunArgs,
     isSelinuxEnforcing,
     bindMountArgs,
     runtimeExtraRunArgs,
@@ -227,31 +227,9 @@ describe("container-runtime", () => {
             ]);
         });
 
-        it("adds :Z on podman + SELinux enforcing", () => {
-            _setRuntimeInfoForTest({ runtime: "podman" });
-            mockExistsSync.mockImplementation((p: unknown) => p === "/sys/fs/selinux/enforce");
-            mockReadFileSync.mockReturnValue("1");
-            if (process.platform !== "linux") {
-                // Platform-gated: only asserts real behaviour on Linux where SELinux exists.
-                // On non-linux the helper short-circuits to false; skip the strict assertion.
-                return;
-            }
-            const args = bindMountArgs("/home/u/x", "/c/x");
-            expect(args).toEqual(["-v", "/home/u/x:/c/x:Z"]);
-        });
-
-        it("respects CCC_SELINUX_RELABEL=off", () => {
-            _setRuntimeInfoForTest({ runtime: "podman" });
-            process.env.CCC_SELINUX_RELABEL = "off";
-            mockExistsSync.mockReturnValue(true);
-            mockReadFileSync.mockReturnValue("1");
-            expect(bindMountArgs("/x", "/y")).toEqual(["-v", "/x:/y"]);
-        });
-
-        it("respects CCC_SELINUX_RELABEL=force on docker", () => {
+        it("hands over a path with a colon as fields, which no colon can cut", () => {
             _setRuntimeInfoForTest({ runtime: "docker" });
-            process.env.CCC_SELINUX_RELABEL = "force";
-            expect(bindMountArgs("/x", "/y", { readonly: true })).toEqual(["-v", "/x:/y:ro,Z"]);
+            expect(bindMountArgs("/home/u/a:b", "/c/x", { readonly: true })).toEqual(["--mount", "type=bind,src=/home/u/a:b,dst=/c/x,readonly"]);
         });
 
         it("translates nested-container bind mount sources to the outer host source", () => {
@@ -274,6 +252,23 @@ describe("container-runtime", () => {
                 "-v",
                 `${join("/run/desktop/mnt/host/c/Users/me/.ccc/codex", "config.toml")}:/tmp/config.toml`,
             ]);
+        });
+
+        it("asks for the container by its own name, and connects no folder when the engine gives no answer", () => {
+            _setRuntimeInfoForTest({ runtime: "docker" });
+            pinNestedDockerInvocation();
+            process.env.container = "docker";
+            process.env.HOSTNAME = "ccc-cut-at-63";
+            vi.stubEnv("CCC_CONTAINER_NAME", "ccc-cut-at-63-characters");
+            try {
+                spawnSyncMock.mockReturnValue({ ...result(1), stderr: "cannot connect to the docker daemon" });
+                expect(() => bindMountArgs("/project/file", "/target")).toThrow("could not be looked up (ccc-cut-at-63-characters)");
+                spawnSyncMock.mockReturnValue(result(0, "not JSON"));
+                expect(() => bindMountArgs("/project/file", "/target")).toThrow("no usable answer");
+                // Another engine does not know this container.
+                spawnSyncMock.mockReturnValue({ ...result(1), stderr: "Error: No such container: ccc-cut-at-63-characters" });
+                expect(bindMountArgs("/project/file", "/target")).toEqual(["-v", "/project/file:/target"]);
+            } finally { vi.unstubAllEnvs(); }
         });
 
         it("uses the longest matching nested-container mount destination", () => {
@@ -583,27 +578,22 @@ describe("container-runtime", () => {
         });
     });
 
-    describe("needsSelinuxRelabel", () => {
-        it("false for docker regardless of SELinux", () => {
-            _setRuntimeInfoForTest({ runtime: "docker" });
+    describe.runIf(process.platform === "linux")("SELinux", () => {
+        const args = (runtime: "docker" | "podman", enforcing: string, setting?: string) => {
+            _setRuntimeInfoForTest({ runtime });
+            if (setting) process.env.CCC_SELINUX_RELABEL = setting;
             mockExistsSync.mockReturnValue(true);
-            mockReadFileSync.mockReturnValue("1");
-            expect(needsSelinuxRelabel()).toBe(false);
-        });
+            mockReadFileSync.mockReturnValue(enforcing);
+            return { bind: bindMountArgs("/home/u/x", "/c/x"), run: selinuxRunArgs() };
+        };
+        const bind = ["-v", "/home/u/x:/c/x"], open = ["--security-opt", "label=disable"];
 
-        it("true for podman + SELinux enforcing on Linux", () => {
-            _setRuntimeInfoForTest({ runtime: "podman" });
-            mockExistsSync.mockReturnValue(true);
-            mockReadFileSync.mockReturnValue("1");
-            if (process.platform !== "linux") return; // gated
-            expect(needsSelinuxRelabel()).toBe(true);
-        });
-
-        it("false for podman on permissive SELinux", () => {
-            _setRuntimeInfoForTest({ runtime: "podman" });
-            mockExistsSync.mockReturnValue(true);
-            mockReadFileSync.mockReturnValue("0");
-            expect(needsSelinuxRelabel()).toBe(false);
+        // A new label on a folder of the user would lock out their other programs and containers.
+        it.each([
+            ["docker", "1", undefined, []], ["podman", "1", undefined, open], ["podman", "0", undefined, []],
+            ["podman", "1", "off", []], ["docker", "1", "force", open],
+        ] as const)("never labels files anew: %s, enforcing=%s, setting=%s", (runtime, enforcing, setting, run) => {
+            expect(args(runtime, enforcing, setting)).toEqual({ bind, run });
         });
     });
 

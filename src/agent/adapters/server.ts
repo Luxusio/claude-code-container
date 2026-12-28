@@ -28,7 +28,9 @@ export const createPermission = permission.strict();
 const subagentEvent = z.object({event:z.enum(["SubagentStart","SubagentStop"]),id:z.string().regex(/^[\w.-]{1,128}$/),type:z.string().max(200).transform(t => t.slice(0,60))});
 const conversationEvent = z.object({id:z.guid()});
 /** The type of a notification is only compared, never kept. */
-const activityEvent = z.object({event:z.enum(activityEvents),type:z.string().max(200),/** SHA-256 of a prompt. */ prompt:z.string().regex(/^[a-f0-9]{64}$/).optional()});
+const activityEvent = z.object({event:z.enum(activityEvents),type:z.string().max(200),
+    /** Of a tool. The key is a SHA-256 of its name and input. */ tool:z.object({key:z.string().regex(/^[a-f0-9]{64}$/),agent:z.string().max(256).optional(),took:z.number().min(0).optional()}).optional(),
+    /** SHA-256 of a prompt. */ prompt:z.string().regex(/^[a-f0-9]{64}$/).optional()});
 /** Of the status line of Claude, as its documentation describes it: the used part in percent, and the reset in seconds. A window can be missing. */
 const limitWindow = z.object({used_percentage:z.number().min(0).max(100),resets_at:z.number().positive().optional()});
 const limitsEvent = z.object({five_hour:limitWindow.optional(),seven_day:limitWindow.optional()});
@@ -66,6 +68,8 @@ export const savedState = z.object({
         reason:z.enum(["ended","unlinked","expired","lost"]).optional(),at:z.number(),changed:z.number(),meaning:z.string(),handed:z.boolean().optional()})).default([]),
     /** Terminals the user opened with `ccc agent open`. null: an older client that did not say. */
     external:z.record(z.uuid(),clientProcess.nullable()),
+    /** Sessions that know the rule for commits, see `commitRule`. Missing in the state of earlier versions. */
+    commitRule:z.record(z.uuid(),z.string().max(64)).default({}),
 });
 /** Key hashes, relations and message states. Never a usable key, a message text, a task or a result. */
 export type SavedCoordinator = z.infer<typeof savedState>;
@@ -129,7 +133,8 @@ export interface Surroundings {
     /** The threads of the project. */
     threads?: {
         tools(server: McpServer, session: string): void;
-        briefing(session: string, first: boolean): string;
+        /** Undefined: it has something to say that did not fit. */
+        briefing(session: string, first: boolean, fits: (text: string) => boolean): string | undefined;
         /** Whether CCC may begin a turn of this idle session for messages that wait there. It counts the turn. */
         wakes(session: string, waiting: {id: string; from: string}[]): boolean;
     };
@@ -140,11 +145,15 @@ export interface Surroundings {
 }
 
 const saveRetryMs = 2000;
+/** Refused only for now. */
+const passing = new Set(["unavailable","busy","locked","held"]);
+/** The same request would be refused again. Anything else, such as a full disk, may pass, so whoever asks may try again. */
+const isRefusal = (error: unknown) => error instanceof z.ZodError || error instanceof SyntaxError || error instanceof CccError && (error.kind === "input" || error.kind === "state") && !passing.has(error.code);
 /** How long a linked CLI waits for an answer without one. Shorter than its own limit. */
 const linkMs = 20000;
 
 export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Continuity, {conversation,limits,naming,plugins,tasks,threads,main,automations,commits = () => false,...around}: Surroundings = {}) {
-    const admin = secret(), saving = commitRule(commits), told = firstTime();
+    const admin = secret(), saving = commitRule(commits, continuity?.saved?.commitRule), told = firstTime();
     const keys = new Map<string, string>((continuity?.saved?.keys ?? []).map(k => [k.hash,k.id]));
     const external = new Map(Object.entries(continuity?.saved?.external ?? {}));
     const signals = new Map<string, () => void>();
@@ -153,6 +162,8 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
     /** Linked CLIs that wait for a message. */
     const links = new Map<string, () => void>();
     const said = createSaid(Date.now, id => links.get(id)?.(), continuity?.said, id => continuity?.saved?.sessions.some(s => s.id === id && s.phase === "open") === true);
+    /** The last turns whose end each main agent reported. */
+    const ended = new Map<string, string[]>();
     /** What CLIs ask the user in their terminals and here. */
     const asks = createAsks(Date.now);
     /** Prompts that CCC sent through the link, and whether the user wrote them. */
@@ -199,7 +210,7 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
         // Before the records, which would otherwise wait without their texts after a restart.
         if (unkept) try { keep(unkept); } catch { /* It is tried again. */ }
         const state: SavedCoordinator = {port:address.port, keys:Array.from(keys,([hash,id]) => ({hash,id})),
-            sessions:registry.saved() as SavedSession[], messages:registry.savedMessages() as SavedMessage[], external:Object.fromEntries(external)};
+            sessions:registry.saved() as SavedSession[], messages:registry.savedMessages() as SavedMessage[], external:Object.fromEntries(external), commitRule:saving.saved()};
         const text = JSON.stringify(state);
         if (text === previous && !again) return true;
         try { continuity.save(state); }
@@ -247,6 +258,7 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
     function close(id: string, end?: "closed" | "never" | "unknown") {
         registry.close(id, end);
         askedLimits.delete(id);
+        ended.delete(id);
         sent.delete(id);
         said.end(id);
         asks.forget(id);
@@ -254,16 +266,23 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
         external.delete(id);
         save();
     }
-    /** A list of tasks that cannot be read must not keep a prompt from its messages. */
+    /** A list of tasks that cannot be read must not keep a prompt from its messages, and each part goes without the other. */
     function brief(id: string, fits: (text: string) => boolean) {
         const first = told.first(id);
-        try {
-            const own = tasks?.briefing(id, first) ?? "", text = [own, threads?.briefing(id, first)].filter(Boolean).join("\n");
-            if (fits(text)) return text;
-        } catch (error) { continuity?.report?.(error); }
+        let text = "", isWhole = true;
+        const add = (part: (fits: (more: string) => boolean) => string | undefined) => {
+            const joined = (more: string) => [text, more].filter(Boolean).join("\n");
+            try {
+                const more = part(own => fits(joined(own)));
+                if (more !== undefined && fits(joined(more))) text = joined(more); else isWhole = false;
+            } catch (error) { isWhole = false; continuity?.report?.(error); }
+        };
+        add(() => tasks?.briefing(id, first) ?? "");
+        // It notes what the session has heard, so it learns before that whether there is room.
+        add(room => threads ? threads.briefing(id, first, room) : "");
         // Messages go first. The rule comes with the next prompt that has room for it.
-        if (first) told.forget(id);
-        return "";
+        if (first && !isWhole) told.forget(id);
+        return text;
     }
     function mayWake(id: string) {
         const waits = registry.waiting(id);
@@ -273,11 +292,11 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
     }
     /** Wakes an idle CLI for its messages. The hook of the prompt brings their texts, so they are confirmed as always. */
     async function nextOf(id: string, busy: boolean, signal: AbortSignal) {
-        for (;;) {
+        for (let isFirst = true;; isFirst = false) {
             // The words of the user go before what other sessions sent.
             const own = signal.aborted ? undefined : said.asked(id, busy);
-            // Between two turns nothing is asked.
-            if (!busy) asks.settle(id, () => true);
+            // Between two turns nothing is asked. Only just now the CLI said that it is: later it may have begun a turn by itself, whose question stays.
+            if (!busy && isFirst && !signal.aborted) asks.settle(id, () => true);
             if (own) return own;
             // A session that the user opened answers other sessions only when the user goes on with it. In a project with a main session that one and its threads work together.
             if (!busy && !signal.aborted && mayWake(id)) return {op: "prompt", ids: [], text: wakingWords, asUser: false};
@@ -317,13 +336,13 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
         };
         try {
             const pluginName = caller && /^\/plugin\/([A-Za-z0-9_-]{1,129})$/.exec(req.url ?? "")?.[1];
-            // A tool of a plugin may take a whole document.
-            const bodyLimit = pluginName ? 1024 * 1024 : 65536;
+            // A tool of a plugin may take a whole document, and a report of CCC's own tools has a long answer with many fields.
+            const bodyLimit = pluginName || caller && req.url === "/mcp" ? 1024 * 1024 : 65536;
             let body = "";
             req.setEncoding("utf8");
             for await (const chunk of req) {
                 body += chunk;
-                if (body.length > bodyLimit) throw new Error("Request too large");
+                if (body.length > bodyLimit) return void res.writeHead(400).end("Invalid or unavailable operation");
             }
             const data = JSON.parse(body);
             if (caller && pluginName) {
@@ -343,7 +362,14 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
                 const gone = new AbortController();
                 res.on("close", () => gone.abort());
                 const path = req.url.slice(6), signal = AbortSignal.any([gone.signal, AbortSignal.timeout(linkMs)]);
-                if (await main?.is(caller)) return reply(noted(caller, await main!.link(path, caller, data, signal)) ?? {});
+                // A CLI reports the end of a turn again if it got no answer.
+                const turn = path === "ended" && typeof data?.turn === "string" ? data.turn as string : undefined;
+                if (turn !== undefined && ended.get(caller)?.includes(turn)) return reply({});
+                if (await main?.is(caller)) {
+                    const answer = noted(caller, await main!.link(path, caller, data, signal));
+                    if (turn !== undefined) ended.set(caller, [...ended.get(caller) ?? [], turn].slice(-20));
+                    return reply(answer ?? {});
+                }
                 if (path === "next") return reply(noted(caller, await nextOf(caller, data?.busy === true, signal)));
                 if (path === "entered" || path === "refused") said[path](caller, z.array(z.string()).max(64).parse(data?.ids));
                 reply({});
@@ -369,8 +395,8 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
                 return reply({});
             }
             if (caller && req.url === "/activity") {
-                const {event, type, prompt} = activityEvent.parse(data);
-                registry.heard(caller, event, type, event === "UserPromptSubmit" && wrote(caller, prompt, await main?.is(caller) === true));
+                const {event, type, prompt, tool} = activityEvent.parse(data);
+                registry.heard(caller, event, type, event === "UserPromptSubmit" && wrote(caller, prompt, await main?.is(caller) === true), tool);
                 // The hook sends the first line of a prompt only if a name is still missing.
                 return reply(event === "UserPromptSubmit" && naming?.wanted(caller) ? {name: true} : {});
             }
@@ -472,7 +498,7 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
             }
             res.writeHead(403).end();
         } catch (error) {
-            if (!res.headersSent) res.writeHead(400);
+            if (!res.headersSent) res.writeHead(isRefusal(error) ? 400 : 503);
             res.end(error instanceof CccError ? error.message : "Invalid or unavailable operation");
         }
     });

@@ -272,7 +272,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     }
     const askCards = new Map<string,{key: string; element: HTMLElement}>();
     function askOf(thread: ShownThread) {
-        const of = project!.id, [ask] = thread.asks ?? [], from = bare({class:"thread-from",data:{thread:thread.id},onclick:() => show(thread)},toolIcon(thread.tool),h("span",{class:"clip"},thread.title || toolName(thread.tool)));
+        const of = project!.id, [ask] = thread.asks ?? [], from = bare({class:"thread-from",data:{thread:thread.id},onclick:() => show(thread)},toolIcon(thread.tool),h("span",{class:"clip"},thread.title || toolName(thread.tool)),h("small",{class:"thread-waits"},wordOf(thread)));
         return h("article",{class:"thread-ask"},from,ask ? askCard(ask,{terminal:() => { inTerminal(thread.session); },decide:(allow,answers) => change("물음에 답하기","talkAnswer",{project:thread.project ?? of,session:thread.session,id:ask.id,allow,...(answers ? {answers} : {})})})
             : h("div",{class:"thread-words"},h("p",{},lineOf(thread)),button("답하기",() => { show(thread); })));
     }

@@ -23,7 +23,6 @@ function fixture() {
         safeToDefer: id => { trace.push(`safe:${id}`); return state.safe; },
         isRunning: name => { trace.push(`running:${name}`); return state.running; },
         canExec: id => { trace.push(`exec:${id}`); return state.ready; },
-        canExecAfterBriefRetry: id => { trace.push(`brief:${id}`); return state.ready; },
         deviceSourcesMatch: () => { trace.push("matches"); return state.devices.shift() ?? true; },
         syncMcp: id => effect("mcp", id), fixSsh: id => effect("ssh", id), syncGit: id => effect("git", id),
         start: id => effect("start", id), stop: id => effect("stop", id), remove: id => effect("remove", id),
@@ -159,7 +158,7 @@ describe("existing lifecycle explicit construction", () => {
         expect(f.app.run({ containerName: "name", replacementGuard: guard })).toEqual({ kind: "continue-to-create" });
         f.trace.length = 0;
         f.state.contract = true;
-        expect(f.app.run({ containerName: "name" })).toEqual({ kind: "joined", containerId: "id" });
+        expect(f.app.run({ containerName: "name", replacementGuard: guard })).toEqual({ kind: "joined", containerId: "id" });
         expect(f.trace).toContain("exec:id");
     });
 
@@ -173,12 +172,12 @@ describe("existing lifecycle observations and contract", () => {
     });
     it.each([null, "successor"])("refuses lost initial running identity %s", containerId => {
         const f = fixture(); f.state.listing.containerId = containerId;
-        expect(() => f.app.run({ containerName: "name", initiallyRunningContainerId: "id" })).toThrow("observed running at startup");
+        expect(() => f.app.run({ containerName: "name", initiallyRunningContainerId: "id", replacementGuard: guard })).toThrow("observed running at startup");
         expect(f.trace).toEqual(["list:name"]);
     });
     it.each([false, true])("absent listing still observes named running=%s", running => {
         const f = fixture(); f.state.listing.containerId = null; f.state.running = running;
-        expect(f.app.run({ containerName: "name" })).toEqual({ kind: "continue-to-create" });
+        expect(f.app.run({ containerName: "name", replacementGuard: guard })).toEqual({ kind: "continue-to-create" });
         expect(f.trace).toEqual(["list:name", "running:name"]);
     });
     it("reads an unavailable reason after all post-inspection assertions", () => {
@@ -193,13 +192,8 @@ describe("existing lifecycle observations and contract", () => {
         expect(() => f.app.run({ containerName: "name", replacementGuard: () => { throw new Error("guard called"); } })).toThrow("(container contract changed)");
         expect(f.trace).toEqual(pre);
     });
-    it("reports mismatched debug then missing guard without identity query", () => {
-        const f = fixture(); f.state.contract = false;
-        expect(() => f.app.run({ containerName: "name", debug: true })).toThrow("requires a lifecycle/session guard");
-        expect(f.trace).toEqual([...pre, "mismatch:name"]);
-    });
     it("reports matching debug before named-running observation", () => {
-        const f = fixture(); f.app.run({ containerName: "name", debug: true });
+        const f = fixture(); f.app.run({ containerName: "name", debug: true, replacementGuard: guard });
         expect(f.trace).toEqual([...pre, "match:name", "running:name", "exec:id", "matches", ...join]);
     });
     it("confirmed mismatch clears lifecycle before callback and continues to creation", () => {
@@ -223,7 +217,7 @@ describe("existing lifecycle observations and contract", () => {
         if (mode === "unsafe") expected.push("unsafe:unknown safety mismatch");
         else {
             expected.push("running:name");
-            if (mode !== "stopped") expected.push("brief:id");
+            if (mode !== "stopped") expected.push("exec:id");
             if (mode === "safe") expected.push("defer:container contract changed", "ssh:id", "git:id", "finish:id");
         }
         expect(f.trace).toEqual(expected);
@@ -242,11 +236,11 @@ describe("existing lifecycle observations and contract", () => {
         f.state.identity = {containerId: "id", running: true};
         f.ports.inspectContract = (id, callback) => { f.trace.push(`contract:${id}`); report = callback; callback("initial mismatch"); return false; };
         f.ports.isRunning = name => { f.trace.push(`running:${name}`); report("running mismatch"); return true; };
-        f.ports.canExecAfterBriefRetry = id => { f.trace.push(`brief:${id}`); report("latest mismatch"); return true; };
+        f.ports.canExec = id => { f.trace.push(`exec:${id}`); report("latest mismatch"); return true; };
         expect(f.app.run({ containerName: "name", replacementGuard: () => false })).toEqual({ kind: "joined", containerId: "id" });
-        expect(f.trace).toEqual([...pre, "identity:name", "identity:id", "safe:id", "running:name", "brief:id", "defer:latest mismatch", "ssh:id", "git:id", "finish:id"]);
+        expect(f.trace).toEqual([...pre, "identity:name", "identity:id", "safe:id", "running:name", "exec:id", "defer:latest mismatch", "ssh:id", "git:id", "finish:id"]);
     });
-    it.each(["safeToDefer", "canExecAfterBriefRetry", "reportDeferred", "fixSsh", "syncGit", "finish"] as const)("defer propagates %s failure without completed join", name => {
+    it.each(["safeToDefer", "canExec", "reportDeferred", "fixSsh", "syncGit", "finish"] as const)("defer propagates %s failure without completed join", name => {
         const f = fixture(); f.state.contract = false; const failure = { port: name };
         f.state.identity = {containerId: "id", running: true};
         Object.assign(f.ports, { [name]: () => { throw failure; } });
@@ -257,10 +251,10 @@ describe("existing lifecycle observations and contract", () => {
 });
 
 describe("running reuse and stopped restart", () => {
-    it.each([false, true])("selects readiness by guard presence %s and finishes after sync", guarded => {
+    it("asks whether the container answers and finishes after sync", () => {
         const f = fixture();
-        expect(f.app.run({ containerName: "name", ...(guarded ? { replacementGuard: guard } : {}) })).toEqual({ kind: "joined", containerId: "id" });
-        expect(f.trace).toEqual([...pre, "running:name", guarded ? "brief:id" : "exec:id", "matches", ...join]);
+        expect(f.app.run({ containerName: "name", replacementGuard: guard })).toEqual({ kind: "joined", containerId: "id" });
+        expect(f.trace).toEqual([...pre, "running:name", "exec:id", "matches", ...join]);
     });
     it.each(["before", "after", "unready"])("preserves running %s failure even when the guard authorizes replacement", mode => {
         const f = fixture(); f.state.identity = { containerId: "id", running: true };
@@ -269,7 +263,7 @@ describe("running reuse and stopped restart", () => {
         const run = () => f.app.run({ containerName: "name", replacementGuard: operation => { guardCalls++; operation(); return true; } });
         expect(run).toThrow(mode === "before" ? "during validation" : mode === "after" ? "during synchronization" : "destructive recovery was refused");
         const middle = mode === "unready" ? [] : mode === "before" ? ["matches"] : ["matches", "live:id", "mcp:id", "ssh:id", "git:id", "matches"];
-        expect(f.trace).toEqual([...pre, "running:name", "brief:id", ...middle, "identity:name"]);
+        expect(f.trace).toEqual([...pre, "running:name", "exec:id", ...middle, "identity:name"]);
         expect(guardCalls).toBe(1);
         expect(f.trace.some(event => /^(remove|stop|start|finish):/.test(event))).toBe(false);
     });
@@ -279,23 +273,17 @@ describe("running reuse and stopped restart", () => {
         expect(f.trace.at(-1)).toBe("identity:name");
         expect(f.trace.some(event => /^(remove|start|finish):/.test(event))).toBe(false);
     });
-    it.each(["before", "after", "unready"])("requires guard for running %s failure before identity", mode => {
-        const f = fixture(); f.state.devices = mode === "before" ? [false] : [true, false]; f.state.ready = mode !== "unready";
-        expect(() => f.app.run({ containerName: "name" })).toThrow("requires a lifecycle/session guard");
-        expect(f.trace.some(event => /^(identity|remove|start|finish):/.test(event))).toBe(false);
-    });
-    it.each([false, true])("restarts stopped ID using readiness mode guard=%s", guarded => {
+    it("restarts the stopped ID", () => {
         const f = fixture(); f.state.running = false;
-        expect(f.app.run({ containerName: "name", debug: true, ...(guarded ? { replacementGuard: guard } : {}) })).toEqual({ kind: "joined", containerId: "id" });
-        expect(f.trace).toEqual([...pre, "match:name", "running:name", "restart:name", "project", "matches", "identity:id", "project", "device", "filesystem", "start:id", guarded ? "brief:id" : "exec:id", ...join]);
+        expect(f.app.run({ containerName: "name", debug: true, replacementGuard: guard })).toEqual({ kind: "joined", containerId: "id" });
+        expect(f.trace).toEqual([...pre, "match:name", "running:name", "restart:name", "project", "matches", "identity:id", "project", "device", "filesystem", "start:id", "exec:id", ...join]);
     });
-    it.each(["allowed", "veto", "missing"])("stopped drift replacement %s", mode => {
+    it.each(["allowed", "veto"])("stopped drift replacement %s", mode => {
         const f = fixture(); f.state.running = false; f.state.devices = [false];
-        const run = () => f.app.run({ containerName: "name", ...(mode === "missing" ? {} : { replacementGuard: mode === "allowed" ? guard : () => false }) });
+        const run = () => f.app.run({ containerName: "name", replacementGuard: mode === "allowed" ? guard : () => false });
         if (mode === "allowed") expect(run()).toEqual({ kind: "continue-to-create" });
-        else expect(run).toThrow(mode === "missing" ? "requires a lifecycle/session guard" : "automatic replacement was not authorized");
+        else expect(run).toThrow("automatic replacement was not authorized");
         expect(f.trace).not.toContain("start:id");
-        if (mode === "missing") expect(f.trace).not.toContain("identity:name");
     });
     it("start failure propagates without readiness or destructive replacement", () => {
         const f = fixture(); f.state.running = false; const failure = new Error("Stopped container could not be restarted; automatic replacement was refused.");
@@ -306,17 +294,17 @@ describe("running reuse and stopped restart", () => {
     it("restart unready refuses without replacement", () => {
         const f = fixture(); f.state.running = false; f.state.ready = false;
         expect(() => f.app.run({ containerName: "name", replacementGuard: guard })).toThrow("Restarted container is unavailable");
-        expect(f.trace).toEqual([...pre, "running:name", "project", "matches", "identity:id", "project", "device", "filesystem", "start:id", "brief:id"]);
+        expect(f.trace).toEqual([...pre, "running:name", "project", "matches", "identity:id", "project", "device", "filesystem", "start:id", "exec:id"]);
     });
     it("restart drift after sync refuses without replacement", () => {
         const f = fixture(); f.state.running = false; f.state.devices = [true, false];
         expect(() => f.app.run({ containerName: "name", replacementGuard: guard })).toThrow("during restart");
-        expect(f.trace).toEqual([...pre, "running:name", "project", "matches", "identity:id", "project", "device", "filesystem", "start:id", "brief:id", "live:id", "mcp:id", "ssh:id", "git:id", "matches"]);
+        expect(f.trace).toEqual([...pre, "running:name", "project", "matches", "identity:id", "project", "device", "filesystem", "start:id", "exec:id", "live:id", "mcp:id", "ssh:id", "git:id", "matches"]);
     });
     it.each(["assertProjectSources", "assertDeviceSources", "assertFilesystemSources", "inspectContract", "isRunning", "canExec", "deviceSourcesMatch", "syncMcp", "fixSsh", "syncGit", "finish"] as const)("propagates %s failure without fabricating a join or recovery", name => {
         const f = fixture(); const failure = { port: name };
         Object.assign(f.ports, { [name]: () => { throw failure; } });
-        try { f.app.run({ containerName: "name" }); throw new Error("unexpected join"); } catch (error) { expect(error).toBe(failure); }
+        try { f.app.run({ containerName: "name", replacementGuard: guard }); throw new Error("unexpected join"); } catch (error) { expect(error).toBe(failure); }
         expect(f.trace.some(event => /^(remove|start):/.test(event))).toBe(false);
     });
     it.each(["listContainer", "reportContractMismatch", "reportContractMatch", "reportRestart"] as const)("propagates observation/presentation %s failure", name => {
@@ -342,7 +330,7 @@ describe("fresh live verification before setup", () => {
     it("an external start after stopped preflight requires live proof without own start", () => {
         const f = fixture(); f.state.running = false;
         f.state.identity = { containerId: "id", running: true };
-        expect(f.app.run({ containerName: "name" })).toEqual({ kind: "joined", containerId: "id" });
+        expect(f.app.run({ containerName: "name", replacementGuard: guard })).toEqual({ kind: "joined", containerId: "id" });
         expect(f.trace).not.toContain("start:id");
         expect(f.trace.indexOf("live:id")).toBeLessThan(f.trace.indexOf("mcp:id"));
     });
@@ -354,9 +342,6 @@ describe("fresh live verification before setup", () => {
 });
 
 describe("identity-fenced replacement callbacks", () => {
-    it("requires guard before querying identity", () => {
-        const f = fixture(); expect(() => f.app.replace(replacement)).toThrow("requires a lifecycle/session guard"); expect(f.trace).toEqual([]);
-    });
     it.each([null, { containerId: "successor", running: false }])("rejects absent or mismatched identity %s before guard", identity => {
         const f = fixture(); f.state.identity = identity;
         expect(f.app.replace({ ...replacement, replacementGuard: () => { throw new Error("guard called"); } })).toBe(false);
@@ -417,7 +402,7 @@ describe("identity-fenced replacement callbacks", () => {
         expect(calls).toBe(2); expect(f.trace).toEqual(["identity:name", "identity:id", "recreate:reason", "remove:id", "identity:id", "recreate:reason", "remove:id"]);
     });
     it("does not query unused managed context during stopped replacement", () => {
-        const f = fixture(); const request: ContainerReplacementRequest = { ...replacement, managedProjectPath: "/first" };
+        const f = fixture(); const request: ContainerReplacementRequest = { ...replacement, replacementGuard: guard, managedProjectPath: "/first" };
         f.ports.managedIdentity = () => { throw new Error("managed probe called"); };
         request.replacementGuard = operation => { operation(); request.managedProjectPath = "/second"; operation(); return true; };
         expect(f.app.replace(request)).toBe(true);

@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { describe, expect, it } from "vitest";
+import { readStableProcessStart } from "@ccc/device-lab/device-lab-process-identity.js";
 import { readLink } from "../git/adapters/files.js";
 import { foldersBeingRemoved, withRepositoryLock } from "../git/adapters/lock.js";
 import { nativeFolders } from "../project/adapters/folders.js";
@@ -118,7 +119,9 @@ describe("sessions that the page started on this computer",() => {
     });
     it("do not matter elsewhere or after their end",async () => {
         const source = repository("source"), path = workspace(source,"work");
-        for (const [cwd,more] of [[source,{}],[path + "-2",{}],[path,{state:"exited"}],[path,{started:"another process"}]] as const) {
+        const another = readStableProcessStart(process.ppid)!;
+        expect(another).toBeTruthy();
+        for (const [cwd,more] of [[source,{}],[path + "-2",{}],[path,{state:"exited"}],[path,{started:another}]] as const) {
             note(cwd,"Tidy up",more);
             expect(await workInWorkspace(source,path,localSessionsIn),JSON.stringify([cwd,more])).toEqual([]);
         }

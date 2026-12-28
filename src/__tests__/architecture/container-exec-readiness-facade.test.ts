@@ -33,6 +33,12 @@ vi.mock("fs", async original => ({
     readdirSync: native.readdir, unlinkSync: native.unlink, renameSync: native.rename,
     readSync: native.readSync,
 }));
+vi.mock("@ccc/safe-files", async original => ({
+    ...await original<typeof import("@ccc/safe-files")>(),
+    createBelow: (root: string, selected: string, content: string) => native.write(path.join(root, selected), content),
+    readBelow: (root: string, selected: string) => native.read(path.join(root, selected)),
+    removeBelow: () => undefined,
+}));
 // This file system answers for every path, so no profile state can be read from it.
 vi.mock("../../account/adapters/profile-settings.js", () => ({ separateFolder: () => undefined }));
 vi.mock("os", async original => ({
@@ -393,7 +399,8 @@ describe("public startProjectContainer through real exec readiness", () => {
         const f = fixture("running", [true], false);
         expect(f.start()).toBe(docker.getContainerName(project));
         expect(f.ready).toHaveBeenCalledExactlyOnceWith(id, { startedByInvocation: false });
-        expect(f.trace).toEqual(["default-probe:5000"]);
+        // Asking the engine reads the clock too, but nothing waits.
+        expect(f.trace.filter(step => !/^(?:allocate|now):/.test(step))).toEqual(["default-probe:5000"]);
         expect(f.waits).toEqual([]);
         assertPreserved();
     });

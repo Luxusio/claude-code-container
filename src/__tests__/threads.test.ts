@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { rmSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Seen } from "../board/domain/index.js";
 import { threadStore } from "../thread/adapters/store.js";
 import { createThreads, type ListedSession, type PastTalk } from "../thread/application/index.js";
-import { automaticTurns, pageOf, quietMs } from "../thread/domain/index.js";
+import { automaticTurns, pageOf, quietMs, type Reach } from "../thread/domain/index.js";
 import type { FeatureContext } from "../server/presentation/feature.js";
 import type { TalkEntry } from "../talk/domain/entry.js";
 import { createThreadFeature } from "../thread/presentation/feature.js";
@@ -32,14 +32,14 @@ const said = (kind: "user" | "answer", text: string, at = 1) => ({kind,text,at,i
 const ports = (): Parameters<typeof createThreads>[0] => ({store:threadStore,now:() => now,time:String,id:randomUUID,report,changed() {},later:(ms,run) => { later.push({ms,run}); },
     list:async () => sessions,past:async () => ({talks:past,incomplete:false}),conversations:ids => new Map(ids.flatMap(id => talks.has(id) ? [[id,talks.get(id)!]] : [])),
     kept:{read},asks:() => [],work:async (_,all) => all.map(s => ({session:s.id,project:s.project ?? project,asks:false,tasks:[],begun:true,...work.get(s.id)}) as Seen),
-    registry:of => ({prompted:id => byUser.get(id),askedByUser:id => byUser.has(id),mayLeaveTo:() => leaves,instruct:(...given) => { asked.push(of); instructed(...given); },tell:told,notifications:() => []}),
+    registry:of => ({prompted:id => byUser.get(id),askedByUser:id => byUser.has(id),mayLeaveTo:() => leaves,reached:id => reach.get(id) ?? "received",instruct:(...given) => { asked.push(of); instructed(...given); },tell:told,notifications:() => []}),
     begin:async request => { begun(request); const id = "new" + begun.mock.calls.length; session(id,{createdAt:now}); return id; },
     hand:async (_,_from,text) => text,shown:(_,id) => showed.get(id) ?? [],
     rest:async (_,id) => { rested.push(id); if (heldByWindow.has(id)) return false; sessions.find(s => s.id === id)!.state = "exited"; return true; },
     ask:async (_,_from,text) => { begun(text); const id = "run" + begun.mock.calls.length; session(id,{createdAt:now,mode:"pipe",refs:{runtime:"antigravity"}}); talks.set(id,"agy"); return id; },
     resume:async (_,from,request) => { resumed(from,request); session("again",{createdAt:now}); talks.set("again",from.talk?.id ?? talks.get(from.session!.id)!); return "again"; }});
-let leaves = false, rested: string[] = [], heldByWindow = new Set<string>();
-const start = () => { leaves = false; rested = []; heldByWindow = new Set(); return createThreads(ports()); };
+let reach = new Map<string,Reach>(), leaves = false, rested: string[] = [], heldByWindow = new Set<string>();
+const start = () => { reach = new Map(); leaves = false; rested = []; heldByWindow = new Set(); return createThreads(ports()); };
 type Threads = ReturnType<typeof start>;
 const withMain = () => { const t = start(); session("main"); t.setMain(project,"main","claude"); return t; };
 const shown = async (t: Threads) => (await t.read(project)).threads.map(({id,state}) => [id,state]);
@@ -62,6 +62,11 @@ it("keeps the main conversation out of the threads, also after its session was o
     sessions[0].state = "exited"; session("main2",{createdAt:now}); talks.set("main2","talk");
     expect(await t.read(project)).toMatchObject({main:{session:"main2",runs:true},threads:[{id:"other"}]});
     expect(t.isMain(project,"main2")).toBe(true);
+});
+
+it("does not keep a main conversation that ended before anything was said", async () => {
+    const t = withMain(), title = "메인 대화 · Claude"; session("empty",{title,state:"exited"}); session("asks",{title}); session("spoken",{title,state:"exited"}); talks.set("spoken","talk");
+    expect((await shown(t)).map(([id]) => id).sort()).toEqual(["asks","talk"]);
 });
 
 it("goes on with the main conversation after its session has left the list", async () => {
@@ -175,7 +180,9 @@ it("wakes the main conversation for news until its turns are used up, and again 
     for (let i = 2; i < automaticTurns; i++) expect(wake("m" + i)).toBe(true);
     expect(wake("last")).toBe(false);
     byUser.set("main",now + 1); expect(wake("last")).toBe(true);
-    t.stop(project,true); expect(wake("more")).toBe(false); expect(wake("answer","operator")).toBe(true); expect(wake("then")).toBe(true);
+    t.stop(project,true); expect(wake("more")).toBe(false); expect(wake("answer","operator")).toBe(true);
+    // Only the user turns it on again.
+    byUser.set("main",now + 2); expect(wake("then")).toBe(false); t.setMain(project,"main","claude"); expect(wake("then")).toBe(false); t.stop(project,false); expect(wake("then")).toBe(true);
 });
 
 it("wakes a thread for the main conversation or the user, but not for any other session", () => {
@@ -252,3 +259,155 @@ it("shows the conversations of a folder at once when it has just become a projec
     all.push(at("b","/w/b"));
     expect(await threads("b")).toEqual(["two"]);
 });
+
+/** What was given away and what became of it. */
+const work1 = async (t: Threads) => { await t.start(project,{title:"조회",task:"고쳐 줘",tool:"claude",requestId:"r1"}); talks.set("new1","talk1"); await t.read(project); now += 60_000; };
+const replace = (id: string, by: string, more: Partial<ListedSession> = {}) => { sessions = sessions.filter(s => s.id !== id); return session(by,{createdAt:now,restored:id,...more}); };
+const lastNews = () => told.mock.calls.at(-1)?.[1] as string | undefined;
+
+it("follows its work into the session that goes on with a thread after a restart", async () => {
+    const t = withMain(); await work1(t);
+    replace("new1","back"); done("back"); await news(t);
+    expect(lastNews()).toContain("고쳤습니다");
+    expect((await t.read(project)).threads).toMatchObject([{id:"back",byMain:true}]);
+    talks.set("back","talk1"); expect((await t.read(project)).threads).toMatchObject([{id:"talk1",byMain:true}]);
+    // Its sessions are forgotten some day, the conversation is not.
+    sessions = sessions.filter(s => s.id === "main"); past = [talk("talk1")]; expect((await t.read(project)).threads).toMatchObject([{id:"talk1",byMain:true}]);
+});
+
+it("says that work was interrupted if nobody goes on with it after a restart", async () => {
+    const t = withMain(); await work1(t);
+    replace("new1","back"); talks.set("back","talk1"); await news(t); expect(told).not.toHaveBeenCalled();
+    now += 61_000; await pass(); await pass(); expect(lastNews()).toMatch(/was interrupted/);
+    await news(t); expect(told).toHaveBeenCalledTimes(1);
+});
+
+it.each([["closed",{closed:1,state:"exited"}],["archived",{completed:true}]] as const)("tells once that the user %s a thread with work, and not if its end was told", async (_,end) => {
+    const t = withMain(); await work1(t); Object.assign(sessions[1],end); await news(t); await news(t); await news(t);
+    expect(told).toHaveBeenCalledTimes(1); expect(lastNews()).toMatch(/"new1" \(id talk1\) was closed by the user/);
+    expect(threadStore(project).read().notes.some(n => n.work)).toBe(false);
+    await t.start(project,{title:"둘",task:"일",tool:"claude",requestId:"r2"}); now += 60_000; done("new2"); await news(t); Object.assign(sessions[2],end); await news(t);
+    expect(told).toHaveBeenCalledTimes(2);
+});
+
+it("sends nothing to a thread that is being closed", async () => {
+    const t = withMain(); await work1(t); sessions[1].closed = now;
+    await expect(t.message(project,"talk1","더","m1")).rejects.toMatchObject({code:"conflict"}); expect(instructed).not.toHaveBeenCalled();
+});
+
+it("does not take the report on earlier work for one on new work", async () => {
+    const t = withMain(); await work1(t); done("new1"); await news(t); expect(told).toHaveBeenCalledTimes(1);
+    await t.message(project,"talk1","이것도 해 줘","m1"); expect(await shown(t)).toEqual([["talk1","working"]]);
+    now += 60_000; Object.assign(sessions[1],{activity:{state:"ready",since:now}}); read.mockResolvedValue({entries:[said("answer","그것도 했습니다")],more:false});
+    now += 61_000; await news(t); expect(told).toHaveBeenCalledTimes(2); expect(lastNews()).toMatch(/without a report on its task: "그것도 했습니다"/);
+    done("new1","둘 다 했습니다"); await news(t); expect(lastNews()).toContain("둘 다 했습니다");
+});
+
+it("hears of a silent end also if the user looked at the thread", async () => {
+    const t = withMain(); await work1(t); Object.assign(sessions[1],{activity:{state:"idle",since:now}}); now += 61_000; await news(t);
+    expect(lastNews()).toMatch(/without a report/);
+});
+
+it("tells news again that the main conversation never took", async () => {
+    const t = withMain(); talks.set("main","m"); await work1(t); done("new1"); await news(t);
+    const {id} = threadStore(project).read().notes.find(n => n.work)!.work!.news!;
+    reach.set(id,"queued"); await news(t); expect(told).toHaveBeenCalledTimes(1);
+    reach.set(id,"undeliverable"); sessions[0].state = "exited"; await news(t); expect(told).toHaveBeenCalledTimes(1);
+    session("main2",{createdAt:now}); talks.set("main2","m"); await news(t);
+    expect(told.mock.calls[1]).toEqual(["main2",expect.stringContaining("고쳤습니다"),expect.any(String)]);
+    await news(t); await news(t); expect(told).toHaveBeenCalledTimes(2);
+});
+
+it("says that a message was lost if its thread ended before it took it", async () => {
+    const t = withMain(); await work1(t); await t.message(project,"talk1","더","m1"); reach.set("m1","undeliverable"); sessions[1].state = "exited"; await news(t);
+    expect(lastNews()).toMatch(/did not get your last message/);
+});
+
+it("answers a thread that waits although no other may start, and counts what opens at the same moment", async () => {
+    const t = withMain(); t.allow(project,1); await work1(t);
+    work.set("new1",{tasks:[{id:"t",title:"일",steps:[],evidence:[],reason:"몇 번?",shown:{state:"attention",why:"blocked"}}] as never});
+    await t.message(project,"talk1","세 번","m1"); expect(instructed).toHaveBeenCalledOnce();
+    t.allow(project,2); sessions[1].activity = {state:"working",since:now};
+    const start2 = (id: string) => t.start(project,{title:id,task:"일",tool:"claude",requestId:id});
+    const both = await Promise.allSettled([start2("r2"),start2("r3"),start2("r2")]);
+    expect(both.map(b => b.status)).toEqual(["fulfilled","rejected","fulfilled"]); expect(begun).toHaveBeenCalledTimes(2);
+});
+
+it("repeats the answer to a request that it did already, whatever is at work", async () => {
+    const t = withMain(); t.allow(project,1); await work1(t);
+    expect(await t.start(project,{title:"조회",task:"고쳐 줘",tool:"claude",requestId:"r1"})).toEqual({thread:"new1"}); expect(begun).toHaveBeenCalledOnce();
+    await t.message(project,"talk1","더","m1"); await t.message(project,"talk1","더","m1"); expect(instructed).toHaveBeenCalledOnce();
+});
+
+it("keeps the earlier work in mind if new work could not be sent", async () => {
+    const t = withMain(); await work1(t); instructed.mockImplementationOnce(() => { throw new Error("full"); });
+    await expect(t.message(project,"talk1","더","m1")).rejects.toThrow("full");
+    done("new1"); await news(t); expect(lastNews()).toContain("고쳤습니다");
+});
+
+it("searches last words that nobody has read yet, and says how many are left", async () => {
+    const t = withMain(); past = Array.from({length:210},(_,i) => talk("t" + i,{at:now - i})); read.mockImplementation((_,id) => Promise.resolve({entries:[said("user",id === "t205" ? "환불 규칙" : "다른 일")],more:false}));
+    expect(await t.index(project,{search:"환불"})).toMatchObject({threads:[],not_searched:expect.stringMatching(/^10 /)});
+    const next = await t.index(project,{search:"환불"}); expect(next.threads).toHaveLength(1); expect(next).not.toHaveProperty("not_searched");
+});
+
+it("tells a decision again that had no room in the last prompt", () => {
+    const t = withMain(); session("b"); t.briefing(project,"b",true);
+    t.decide(project,"a",() => true,{topic:"알림",text:"하루 한 번만 보낸다",id:"d1"});
+    expect(t.briefing(project,"b",false,() => false)).toBeUndefined();
+    expect(t.briefing(project,"b",false,text => text.length < 80)).toBe("decision_list has new decisions of the user.");
+    expect(t.briefing(project,"b",false)).toBe("");
+});
+
+it("says nothing about old work of an earlier version whose session is gone, and goes on with the rest", async () => {
+    const t = withMain(); await work1(t); const path = threadStore(project).path(), {content} = JSON.parse(readFileSync(path,"utf8")) as {content: {notes: {key: string; work: object}[]}};
+    const {session: own,at} = threadStore(project).read().notes[0].work!;
+    content.notes = [{key:"talk1",work:{session:own,at}},...Array.from({length:30},(_,i) => ({key:"old" + i,work:{session:"gone" + i,at:i,...(i % 2 ? {told:"doing|||"} : {})}}))];
+    writeFileSync(path,JSON.stringify({version:1,content}));
+    past = [talk("old1")]; session("again",{createdAt:now}); talks.set("again","old3");
+    await news(t); now += 10 * day; await news(t); expect(told).not.toHaveBeenCalled();
+    expect(threadStore(project).read().notes.filter(n => n.work).map(n => n.key)).toEqual(["talk1"]);
+    done("new1"); await news(t); expect(told).toHaveBeenCalledOnce(); expect(lastNews()).toContain("고쳤습니다");
+});
+
+it("makes room with a thread that the user went on in, and says that its work ended without a report", async () => {
+    const t = withMain(); talks.set("main","m"); await work1(t); await news(t);
+    byUser.set("new1",now); Object.assign(sessions[1],{activity:{state:"ready",since:now}}); now += 200_000; await news(t); expect(told).not.toHaveBeenCalled();
+    expect(await t.makeRoom(project,project)).toBe(true); byUser.clear(); work.set("new1",{runs:false,tasks:[]} as never);
+    await news(t); await news(t); expect(told).toHaveBeenCalledOnce(); expect(lastNews()).toMatch(/without a report/);
+});
+
+it("tells the end of a thread once that made room while the news was on its way", async () => {
+    const t = withMain(); talks.set("main","m"); await work1(t); Object.assign(sessions[1],{activity:{state:"ready",since:now}}); now += 200_000; await news(t); expect(told).toHaveBeenCalledOnce();
+    const {id} = threadStore(project).read().notes[0].work!.news!; reach.set(id,"queued");
+    expect(await t.makeRoom(project,project)).toBe(true); work.set("new1",{runs:false,tasks:[]} as never); await news(t);
+    reach.set(id,"received"); await news(t); await news(t); expect(told).toHaveBeenCalledOnce();
+});
+
+/** The whole feature with a stand-in for the sessions. `begins`: what was started, for which request. */
+function feature(shared: {sessions: ListedSession[]; begins: string[]}) {
+    const context = {projects:{list:() => [{id:project,name:"p",archived:false,checkouts:[{id:"c1",path:"/w/p",state:"ready"}]}],shown:() => context.projects.list()},report,
+        services:{tasks:{work:async (of: string, ids: string[]) => ids.map(id => ({session:id,project:of,runs:shared.sessions.find(s => s.id === id)?.state === "running",asks:false,tasks:[]}))},environments:{standard:() => ({environment:"local",profile:"default"})},delegation:{registry:() => ports().registry(project),asks:() => undefined,said:() => undefined}},events:{publish() {},subscribe:() => () => undefined},
+        sessions:{list:async () => ({sessions:shared.sessions}),pastFolders:async () => ({incomplete:false,folders:[]}),start:async ({requestId}: {requestId: string}) => {
+            const known = shared.sessions.find(s => (s as {requestId?: string}).requestId === requestId);
+            if (known) throw new Error("Another session has this request.");
+            const id = "s" + shared.begins.push(requestId); shared.sessions.push({...session(id),requestId} as never); return {id};
+        }}} as unknown as FeatureContext;
+    const made = createThreadFeature(context);
+    return {made,say:async (requestId: string) => await made.actions!.threadSay.run({project,tool:"claude",text:"안녕",requestId} as never) as {session: string}};
+}
+it("finds the session that a repeated request opened for a server that ended before it could answer", async () => {
+    const shared = {sessions:[] as ListedSession[],begins:[] as string[]}, first = await feature(shared).say("r1");
+    expect(await feature(shared).say("r1")).toEqual(first); expect(shared.begins).toEqual(["r1"]);
+    // It ended before it noted which session is the main one.
+    threadStore(project).update(state => { delete state.main; });
+    expect(await feature(shared).say("r1")).toEqual(first); expect(threadStore(project).read().main?.session).toBe(first.session);
+});
+
+it("looks after a server start at the work that the last one wanted to look at later", async () => {
+    const shared = {sessions,begins:[]}; await work1(withMain()); now = Date.now(); shared.sessions = sessions;
+    Object.assign(sessions[1],{state:"exited",createdAt:now - 200_000,endedAt:now - 100_000});
+    byUser.set("new1",1); threadStore(project).update(state => { state.notes[0].work!.at = now - 200_000; });
+    const {made} = feature(shared); await made.start!();
+    try { await vi.waitFor(() => { expect(told).toHaveBeenCalledOnce(); },{timeout:8000}); } finally { await made.stop!(); }
+},10_000);

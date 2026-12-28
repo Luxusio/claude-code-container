@@ -57,13 +57,16 @@ export function createQemuImageDiskTargetApplication(ports) {
             materializedAt: timestamp,
             forced: args.force === true,
         };
+        // Snapshots are inside the disk that was replaced.
+        const removedSnapshots = (Array.isArray(lab.snapshots) ? lab.snapshots : []).map(snapshot => snapshot.name);
         const next = {
             ...lab,
+            ...(removedSnapshots.length > 0 ? { snapshots: [], activeSnapshot: null } : {}),
             updatedAt: timestamp,
             image: { ...lab.image, diskImage: diskPath, disk: diskMetadata },
         };
         ports.writeLab(next);
-        return { ok: true, ownerId: ports.ownerId, lab: ports.presentLab(next), materialized: true, diskImage: diskPath, disk: diskMetadata, result: created.result };
+        return { ok: true, ownerId: ports.ownerId, lab: ports.presentLab(next), materialized: true, diskImage: diskPath, disk: diskMetadata, ...(removedSnapshots.length > 0 ? { removedSnapshots } : {}), result: created.result };
     }
 
     /** @param {QemuLab} lab @param {QemuImageSource} source @param {boolean} dryRun @returns {import("../ports/qemu-image-disk-target.mjs").QemuOverlayResult} */

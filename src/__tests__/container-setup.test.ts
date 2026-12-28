@@ -88,7 +88,7 @@ describe("container-setup.ts module", () => {
 
     beforeEach(() => {
         spawnSyncMock.mockReset();
-        vi.spyOn(console, "log").mockImplementation(() => {});
+        vi.spyOn(console, "error").mockImplementation(() => {});
         vi.spyOn(console, "warn").mockImplementation(() => {});
     });
 
@@ -108,7 +108,7 @@ describe("container-setup.ts module", () => {
 
             ensureClaudeInContainer(container)
 
-            expect(console.log).toHaveBeenCalledWith(note)
+            expect(console.error).toHaveBeenCalledWith(note)
         })
 
         it("reports it on the reuse path", () => {
@@ -116,7 +116,7 @@ describe("container-setup.ts module", () => {
 
             ensureClaudeInContainer(container)
 
-            expect(console.log).toHaveBeenCalledWith(note)
+            expect(console.error).toHaveBeenCalledWith(note)
         })
 
         it("reports the removal that unblocked an install, from the probe that did it", () => {
@@ -128,7 +128,7 @@ describe("container-setup.ts module", () => {
 
             ensureClaudeInContainer(container)
 
-            expect(console.log).toHaveBeenCalledWith(note)
+            expect(console.error).toHaveBeenCalledWith(note)
         })
 
         it("says a persisting failure once, not once per probe", () => {
@@ -139,7 +139,7 @@ describe("container-setup.ts module", () => {
 
             ensureClaudeInContainer(container)
 
-            const said = (console.log as unknown as { mock: { calls: unknown[][] } }).mock.calls
+            const said = (console.error as unknown as { mock: { calls: unknown[][] } }).mock.calls
                 .filter(call => call[0] === stuck)
             expect(said).toHaveLength(1)
         })
@@ -157,7 +157,7 @@ describe("container-setup.ts module", () => {
 
             ensureClaudeInContainer(container)
 
-            expect(console.log).toHaveBeenCalledWith(refusal)
+            expect(console.error).toHaveBeenCalledWith(refusal)
         })
 
         it("does not relay the noise of the tools the probe calls", () => {
@@ -166,7 +166,7 @@ describe("container-setup.ts module", () => {
 
             ensureClaudeInContainer(container)
 
-            expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining("Permission denied"))
+            expect(console.error).not.toHaveBeenCalledWith(expect.stringContaining("Permission denied"))
         })
 
         it("strips the invisible direction marks as well as the overrides", () => {
@@ -178,7 +178,7 @@ describe("container-setup.ts module", () => {
 
             ensureClaudeInContainer(container)
 
-            expect(console.log).toHaveBeenCalledWith(
+            expect(console.error).toHaveBeenCalledWith(
                 "removed 2.1.?261??: a version must be a real file, not a symlink")
         })
 
@@ -191,7 +191,7 @@ describe("container-setup.ts module", () => {
 
             ensureClaudeInContainer(container)
 
-            expect(console.log).toHaveBeenCalledWith(
+            expect(console.error).toHaveBeenCalledWith(
                 "removed 2.1.261?DEHCAH: a version must be a real file, not a symlink")
         })
 
@@ -203,7 +203,7 @@ describe("container-setup.ts module", () => {
 
             ensureClaudeInContainer(container)
 
-            expect(console.log).toHaveBeenCalledWith(
+            expect(console.error).toHaveBeenCalledWith(
                 "Reusing claude 2.1.261?[2KX from the shared volume.")
         })
 
@@ -225,7 +225,7 @@ describe("container-setup.ts module", () => {
 
             ensureClaudeInContainer(container)
 
-            expect(console.log).toHaveBeenCalledWith(
+            expect(console.error).toHaveBeenCalledWith(
                 "removed 2.1.261?[31mHACK: a version must be a real file, not a symlink")
         })
     })
@@ -274,7 +274,7 @@ describe("container-setup.ts module", () => {
         it("names the version it reused, because that is the question this line answers", () => {
             spawnSyncMock.mockReturnValueOnce(makeResult(0, "RESTORED 2.1.261\n"));
             ensureClaudeInContainer(container);
-            expect(console.log).toHaveBeenCalledWith(
+            expect(console.error).toHaveBeenCalledWith(
                 "Reusing claude 2.1.261 from the shared volume.",
             );
             expect(spawnSyncMock).toHaveBeenCalledTimes(1);
@@ -283,7 +283,7 @@ describe("container-setup.ts module", () => {
         it("still reports a reuse when the probe names no version", () => {
             spawnSyncMock.mockReturnValueOnce(makeResult(0, "RESTORED\n"));
             ensureClaudeInContainer(container);
-            expect(console.log).toHaveBeenCalledWith(
+            expect(console.error).toHaveBeenCalledWith(
                 "Reusing claude from the shared volume.",
             );
         });
@@ -303,7 +303,7 @@ describe("container-setup.ts module", () => {
             spawnSyncMock.mockReturnValueOnce(makeResult(0));
             spawnSyncMock.mockReturnValueOnce(makeResult(0, "RESTORED\n"));
             ensureClaudeInContainer(container);
-            expect(console.log).toHaveBeenCalledWith(
+            expect(console.error).toHaveBeenCalledWith(
                 "Installing claude (first run)...",
             );
             expect(spawnSyncMock).toHaveBeenCalledTimes(3);
@@ -479,25 +479,21 @@ describe("container-setup.ts module", () => {
             const fixturecliTool = getToolByName("fixturecli")!;
             spawnSyncMock.mockReturnValueOnce(makeResult(0, "fixturecli\n"));
             spawnSyncMock.mockReturnValueOnce(makeResult(0, "MISSING\n")); // persisted binary probe
-            // cleanup partial install dirs
-            spawnSyncMock.mockReturnValueOnce(makeResult(0));
-            // stale shim nuke
+            // Node installation
             spawnSyncMock.mockReturnValueOnce(makeResult(0));
             // npm install succeeds
-            spawnSyncMock.mockReturnValueOnce(makeResult(0));
-            // mise reshim
             spawnSyncMock.mockReturnValueOnce(makeResult(0));
             // wrapper scripts
             spawnSyncMock.mockReturnValueOnce(makeResult(0));
             // requested-tool readiness proof
             spawnSyncMock.mockReturnValueOnce(makeResult(0));
             ensureTools(container, fixturecliTool);
-            // check + cleanup + shim-nuke + install + reshim + wrapper + proof
-            expect(spawnSyncMock).toHaveBeenCalledTimes(8);
-            const fixturecliWrapperCall = spawnSyncMock.mock.calls[6];
+            // check + persisted binary + Node + install + wrapper + proof
+            expect(spawnSyncMock).toHaveBeenCalledTimes(6);
+            const fixturecliWrapperCall = spawnSyncMock.mock.calls[4];
             const fixturecliCmd = (fixturecliWrapperCall[1] as string[]).at(-1) as string;
             expect(fixturecliCmd).toContain("fixturecli");
-            const installCmd = (spawnSyncMock.mock.calls[4][1] as string[]).at(-1) as string;
+            const installCmd = (spawnSyncMock.mock.calls[3][1] as string[]).at(-1) as string;
             expect(installCmd).toContain("fixture-cli");
             expect(installCmd).not.toContain("@openai/codex");
             expect(installCmd).not.toContain("opencode-ai");
@@ -507,9 +503,7 @@ describe("container-setup.ts module", () => {
             const fixturecliTool = getToolByName("fixturecli")!;
             spawnSyncMock.mockReturnValueOnce(makeResult(0, "fixturecli\n"));
             spawnSyncMock.mockReturnValueOnce(makeResult(0, "MISSING\n")); // persisted binary probe
-            // cleanup
-            spawnSyncMock.mockReturnValueOnce(makeResult(0));
-            // stale shim nuke
+            // Node installation
             spawnSyncMock.mockReturnValueOnce(makeResult(0));
             // npm install fails
             spawnSyncMock.mockReturnValueOnce(makeResult(1));
@@ -517,40 +511,25 @@ describe("container-setup.ts module", () => {
                 "Container fixturecli installation failed",
             );
             // Later mutations and readiness proof must not run.
-            expect(spawnSyncMock).toHaveBeenCalledTimes(5);
+            expect(spawnSyncMock).toHaveBeenCalledTimes(4);
         });
 
-        it("stops before installation when cleanup times out", () => {
+        it("stops before installation when the Node download times out", () => {
             const codexTool = getToolByName("codex")!;
             spawnSyncMock.mockReturnValueOnce(makeResult(0, "codex\n"));
             spawnSyncMock.mockReturnValueOnce(makeResult(0, "MISSING\n")); // persisted binary probe
             spawnSyncMock.mockReturnValueOnce(makeResult(124));
 
             expect(() => ensureTools(container, codexTool)).toThrow(
-                "Container codex cleanup timed out",
+                "Node.js installation for codex timed out",
             );
             expect(spawnSyncMock).toHaveBeenCalledTimes(3);
-            const cleanupCommand = (spawnSyncMock.mock.calls[2][1] as string[]).at(-1) as string;
-            expect(cleanupCommand).toContain("timeout -k 2s 8s");
-            expect(cleanupCommand).not.toContain("npm install -g");
+            const nodeCommand = (spawnSyncMock.mock.calls[2][1] as string[]).at(-1) as string;
+            expect(nodeCommand).toContain("timeout -k 5s 285s");
+            expect(nodeCommand).not.toContain("npm install -g");
             expect(spawnSyncMock.mock.calls[2][2]).toEqual(
-                expect.objectContaining({ timeout: CONTAINER_TOOL_SHORT_MUTATION_TIMEOUT_MS }),
+                expect.objectContaining({ timeout: CONTAINER_TOOL_MUTATION_TIMEOUT_MS }),
             );
-        });
-
-        it("stops before wrapper creation when reshim fails", () => {
-            const codexTool = getToolByName("codex")!;
-            spawnSyncMock.mockReturnValueOnce(makeResult(0, "codex\n"));
-            spawnSyncMock.mockReturnValueOnce(makeResult(0, "MISSING\n")); // persisted binary probe
-            spawnSyncMock.mockReturnValueOnce(makeResult(0));
-            spawnSyncMock.mockReturnValueOnce(makeResult(0));
-            spawnSyncMock.mockReturnValueOnce(makeResult(0));
-            spawnSyncMock.mockReturnValueOnce(makeResult(1));
-
-            expect(() => ensureTools(container, codexTool)).toThrow(
-                "Container codex reshim failed",
-            );
-            expect(spawnSyncMock).toHaveBeenCalledTimes(6);
         });
 
         it("does not inspect or install inactive npm tools", () => {
@@ -564,7 +543,7 @@ describe("container-setup.ts module", () => {
             expect(probe).toContain("fixturecli");
             expect(probe).not.toContain("codex");
             expect(probe).not.toContain("opencode");
-            expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining("Installing"));
+            expect(console.error).not.toHaveBeenCalledWith(expect.stringContaining("Installing"));
         });
 
         it("fails closed when the initial readiness probe cannot inspect the container", () => {

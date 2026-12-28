@@ -5,8 +5,8 @@ const doc = (id,more = {}) => ({schemaVersion:1,id,title:"홈 " + id,columns:12,
 const home = (id,more = {}) => ({id,revision:1,builtin:false,doc:doc(id),...more});
 const rule = {id:"r",name:"아침 정리",enabled:true,trigger:"schedule",active:1,changed:false,open:0,failed:0};
 const catalog = projects => ({widgets:[],automations:[],projects});
-async function begin(t,{homes = [home("one")],applets = [applet],held = false} = {}) {
-    const answers = {dashboardList:{items:homes,selected:homes[0].id},appletList:{applets},dashboardCatalog:catalog([]),assistantRead:{agreed:true,status:{state:"idle"},working:0,missed:{done:0,attention:0,questions:0,answers:0},entries:[],more:false,work:{},rules:{}},
+async function begin(t,{homes = [home("one")],applets = [applet],widgets = [],held = false} = {}) {
+    const answers = {dashboardList:{items:homes,selected:homes[0].id},appletList:{applets},dashboardCatalog:{...catalog([]),widgets},assistantRead:{agreed:true,status:{state:"idle"},working:0,missed:{done:0,attention:0,questions:0,answers:0},entries:[],more:false,work:{},rules:{}},
         projectList:{projects:[]},inboxList:{notices:[]},dashboardQuery:{rows:[]},automationRuns:{runs:[]},taskList:{tasks:[]},automationList:{rules:[rule]},boardReviews:{services:[]}};
     for (const [action,answer] of Object.entries(answers)) await t.on(action,{answer});
     if (held) await t.on("dashboardCatalog",{held});
@@ -16,7 +16,50 @@ async function begin(t,{homes = [home("one")],applets = [applet],held = false} =
     await t.settle();
 }
 
+const lost = {id:"q",name:"창고"}, unread = [lost,{id:"l1"},{id:"l2"}];
+/** The line names the project once, stays when the same comes again, and leads to it. */
+async function names(t) {
+    const line = t.page.locator(".unread");
+    await line.waitFor();
+    assert.equal(await line.innerText().then(text => text.replace(/\s+/g," ").trim()),"세션을 읽지 못한 프로젝트: 창고 프로젝트 없는 세션");
+    const way = line.getByRole("button",{name:"창고"});
+    await way.focus();
+    await t.tell("session.changed",{});
+    await t.settle();
+    assert.equal(await way.evaluate(e => e === document.activeElement),true);
+    await way.click();
+    assert.deepEqual((await t.opened()).at(-1),["select",{project:"q"}]);
+}
+
 export const parts = {
+    async "work that could not be read is not told as none, and the line leads to the project"(t) {
+        await begin(t);
+        assert.equal(await t.page.locator(".unread").isVisible(),false);
+        await t.on("dashboardQuery",{answer:{rows:[],unread}});
+        await t.tell("session.changed",{});
+        await names(t);
+        assert.equal(await t.page.getByText("읽은 프로젝트에는 진행 중인 일이 없습니다.").count(),1);
+        await t.on("dashboardQuery",{answer:{rows:[]}});
+        await t.tell("session.changed",{});
+        await t.page.locator(".unread").waitFor({state:"hidden"});
+    },
+    async "a widget names the projects whose sessions it could not read"(t) {
+        await begin(t,{homes:[home("one",{doc:doc("one",{widgets:[{id:"w",type:"ccc.recentSessions",rect:[0,0,6,4],settings:{}}]})})],
+            widgets:[{id:"ccc.recentSessions",title:"최근 세션",minimum:[3,2],settings:[],source:{query:"recentSessions"},available:true}]});
+        await t.on("dashboardQuery",{answer:{rows:[],unread}});
+        await t.tell("session.changed",{});
+        const line = t.page.locator(".unread:has(+ .dash-content)");
+        await line.waitFor();
+        await line.getByRole("button",{name:"창고"}).click();
+        assert.deepEqual((await t.opened()).at(-1),["select",{project:"q"}]);
+    },
+    async "the relations name the projects whose sessions are missing in the drawing"(t) {
+        await t.on("projectList",{answer:{projects:[]}});
+        await t.on("dashboardQuery",{answer:{sessions:[],checkouts:[],edges:[],unread}});
+        await t.panel("graph",{});
+        await names(t);
+        assert.equal(await t.page.getByText("읽은 프로젝트에는 아직 세션이 없습니다.").count(),1);
+    },
     async "a switch of an automation goes back when it could not be changed"(t) {
         await begin(t);
         await t.on("automationEnable",{failure:{}});

@@ -1,5 +1,5 @@
 import {
-    chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync,
+    chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync,
     statSync, symlinkSync, writeFileSync,
 } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
@@ -168,17 +168,20 @@ describe("retained runtime bind authority on private native files", () => {
             root: { ...retained.root, device: String(lstatSync(root, { bigint: true }).dev) } });
     });
 
-    it.each(["inode", "birthtime"] as const)("refuses retained history for a changed root %s", field => {
+    it.each(["inode", "birthtime"] as const)("starts a new record for a folder that was copied or restored, seen by its %s, and keeps the old one", field => {
         const home = freshHome();
         const retained = JSON.parse(readFileSync(history(), "utf8"));
         retained.root[field] = String(BigInt(retained.root[field]) + 1n);
         writeFileSync(history(), JSON.stringify(retained), { mode: 0o600 });
         const before = readFileSync(history());
         withRuntimeBindGuard(home, guard => {
-            expect(readRuntimeBindAuthority(guard).coverage).toBe("unknown");
-            expect(() => recordRuntimeBindAuthority(guard, invocation())).toThrow("history-root-changed");
+            // It cannot know which containers the old folder had.
+            expect(readRuntimeBindAuthority(guard)).toMatchObject({ coverage: "incomplete", pending: false, authorities: [] });
+            expect(recordRuntimeBindAuthority(guard, invocation())).toMatchObject({ coverage: "incomplete" });
         });
-        expect(readFileSync(history())).toEqual(before);
+        const kept = readdirSync(dirname(history())).filter(name => name.includes(".of-earlier-folder-"));
+        expect(kept).toHaveLength(1);
+        expect(readFileSync(join(dirname(history()), kept[0]))).toEqual(before);
     });
 
     it("refuses the sixty-fifth authority without evicting old authority or dispatching the effect", () => {

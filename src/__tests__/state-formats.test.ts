@@ -36,7 +36,10 @@ import { readOperations } from "../server/composition/operations.js";
 import { taskStore } from "../task/adapters/store.js";
 import { shownStore } from "../talk/adapters/shown.js";
 import { threadStore } from "../thread/adapters/store.js";
+import "../tool/adapters/local.js";
 import { descriptor as owner, journal } from "../terminal/adapters/state.js";
+import "../tool/adapters/local.js";
+import { record as move } from "../workspace/adapters/moves.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
 interface Format { version: number; schema: z.ZodType; migrate?: unknown }
@@ -68,6 +71,7 @@ const others: Record<string,Format> = {
     "reports/<id>.json":versioned(reports.content),"reports/<id>.input.json":versioned(reports.task),
     "projects.json":versioned(registry),"state/server.json":versioned(server),"state/coordinator-<id>.json":{version:linksVersion,schema:savedState},
     "pty/owner.json":{version:1,schema:owner},"pty/sessions.json":versioned(journal),
+    "workspaces/<id>.json":{version:1,schema:move},
 };
 /** Files without a version. CCC makes a new one whenever it cannot read them. */
 const replaceable = ["state/page.json","repositories/git-<id>.run.json"];

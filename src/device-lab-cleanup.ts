@@ -1,24 +1,27 @@
 import { releaseLocksOfEndedContainers } from "./device-lab-container-locks.js";
 import { createDeviceAdminPhysicalTransition } from "./device-admin/application/device-admin-delete.js";
 import type { DeviceAdminPhysicalTransitionPorts } from "./device-admin/ports/device-admin-delete.js";
-export { physicalLeaseMatchesOwnerDevice } from "./device-admin/domain/device-admin-delete.js";
+import { physicalLeaseMatchesOwnerDevice } from "./device-admin/domain/device-admin-delete.js";
+export { physicalLeaseMatchesOwnerDevice };
 import { createDeviceAdminCleanup } from "./device-admin/application/device-admin-cleanup.js";
 import type { DeviceAdminCleanupPorts } from "./device-admin/ports/device-admin-cleanup.js";
 import { MACHINE_STOP_LIMIT_MS, VIRTUAL_MACHINE_LEFT_RUNNING, windowsSandboxClaimMatchesOwnerDevice } from "./device-admin/domain/device-admin-cleanup.js";
 import type { OwnedCleanupRuntime, CleanupDeviceResult, CleanupStopEffect, CleanupStopEffectsResult } from "./device-admin/domain/device-admin-cleanup.js";
 export { shouldCleanupDevice } from "./device-admin/domain/device-admin-cleanup.js";
 // Cohesive native cleanup authority. Legacy admin imports and reexports shared bindings.
-import { existsSync, readdirSync, unlinkSync } from "fs";
+import { unlinkSync } from "fs";
 import { createHash } from "crypto";
 import { homedir } from "os";
 import { dirname, join } from "path";
 import { spawnSync } from "child_process";
 import { isDeepStrictEqual } from "util";
+import { deviceProgram } from "@ccc/device-lab/program-search.js";
 import { deviceLabOwnerBasis, deviceLabOwnerId as canonicalDeviceLabOwnerId } from "@ccc/device-lab/device-lab-owner.js";
 import { inspectDeviceRuntimeProcessIdentity, recordedDeviceRuntimeProcessEnded, signalDeviceRuntimeProcess } from "@ccc/device-lab/device-lab-process-identity.js";
 import { assertOwnerDeviceStateWritable, readOwnerDeviceStateFile } from "@ccc/device-lab/device-lab-owner-state.js";
 import { readPhysicalLeaseStateFile, readWindowsSandboxLockStateFile, validatePhysicalLease } from "@ccc/device-lab/device-lab-ownership-state.js";
 import { withSharedMutationLock, writeJsonFileAtomically } from "@ccc/device-lab/device-lab-shared-state.js";
+import { forgetCreationsOf } from "@ccc/device-lab/providers/adapters/state/unfinished-creations.mjs";
 import { reached, sandboxMachineState, simulatorMachineState, tartListArguments, tartMachineState, type MachineState } from "@ccc/device-lab/providers/domain/lifecycle/machine-state.mjs";
 import { windowsSandboxStopGuidValid } from "@ccc/device-lab/providers/domain/lifecycle/windows-sandbox-stop.mjs";
 import { readAndroidAvdIdentity } from "@ccc/device-lab/providers/state/android-avd-identity.mjs";
@@ -107,6 +110,11 @@ function ownerDeviceOperationLockFile(ownerId: string, stateKey: string, deviceI
     return join(dirname(ownerDevicesFile(ownerId, stateKey)), "operations", `${key}.lock`);
 }
 
+/** For a caller that holds the operation of the device and is about to remove its record. */
+export function forgetOwnerDeviceCreations(ownerId: string, stateKey: string, record: DeviceRecord): void {
+    forgetCreationsOf(join(dirname(ownerDevicesFile(ownerId, stateKey)), "operations"), record);
+}
+
 export function withAdminOwnerDeviceOperation<T>(ownerId: string, stateKey: string, deviceId: string, operation: () => T): T {
     return withSharedMutationLock(ownerDeviceOperationLockFile(ownerId, stateKey, deviceId), operation, {
         waitMs: 30000,
@@ -144,68 +152,7 @@ export function transitionOwnerDeviceRecord(
     return { found, matched, currentDevice };
 }
 
-export function commandPath(command: string): string | null {
-    const result = process.platform === "win32"
-        ? spawnSync("where", [command], { encoding: "utf-8", env: process.env, windowsHide: true })
-        : spawnSync("/bin/sh", ["-c", `command -v ${command}`], {
-            encoding: "utf-8",
-            env: process.env,
-            windowsHide: true,
-        });
-    if (result.status !== 0) return androidSdkToolPath(command);
-    const firstPath = (result.stdout || "")
-        .split(/\r?\n/)
-        .map((line) => line.trim())
-        .find(Boolean);
-    return firstPath || androidSdkToolPath(command);
-}
-
-function androidSdkToolPath(command: string): string | null {
-    const executableNames = process.platform === "win32" && !/\.(exe|bat|cmd)$/i.test(command)
-        ? [command, `${command}.exe`, `${command}.bat`, `${command}.cmd`]
-        : [command];
-    for (const sdk of androidSdkCandidates()) {
-        const subdirs = androidToolSubdirs(sdk, command);
-        for (const subdir of subdirs) {
-            for (const executable of executableNames) {
-                const candidate = join(sdk, subdir, executable);
-                if (existsSync(candidate)) return candidate;
-            }
-        }
-    }
-    return null;
-}
-
-function androidSdkCandidates(): string[] {
-    return [
-        process.env.ANDROID_HOME,
-        process.env.ANDROID_SDK_ROOT,
-        process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, "Android", "Sdk") : null,
-        process.env.APPDATA ? join(process.env.APPDATA, "Android", "Sdk") : null,
-        join(homedir(), "AppData", "Local", "Android", "Sdk"),
-        join(homedir(), "Android", "Sdk"),
-        join(homedir(), "Library", "Android", "sdk"),
-        "/opt/android-sdk",
-        "/usr/local/android-sdk",
-    ].filter((candidate): candidate is string => Boolean(candidate));
-}
-
-function androidToolSubdirs(sdk: string, command: string): string[] {
-    if (command === "adb") return ["platform-tools"];
-    if (command === "emulator") return ["emulator"];
-    if (command === "avdmanager") {
-        const versioned: string[] = [];
-        try {
-            for (const entry of readdirSync(join(sdk, "cmdline-tools"), { withFileTypes: true })) {
-                if (entry.isDirectory()) versioned.push(`cmdline-tools/${entry.name}/bin`);
-            }
-        } catch {
-            // Android command-line tools are optional.
-        }
-        return ["cmdline-tools/latest/bin", ...versioned, "cmdline-tools/bin", "tools/bin"];
-    }
-    return [];
-}
+export function commandPath(command: string): string | null { return deviceProgram(command); }
 
 export function runCommand(command: string | null, args: string[], timeoutMs?: number, input?: string): CommandResult | null {
     if (!command) return null;
@@ -274,11 +221,17 @@ function executeStopEffects(effects: readonly CleanupStopEffect[], timeoutMs: nu
     const machineStopLimit = Math.max(timeoutMs, MACHINE_STOP_LIMIT_MS);
     const failed = (why: string) => { ok = false; reason ??= why; };
     /** Runs the stop. The tool also fails when the machine is off already, so then the machine is looked at. */
-    const stop = (tool: string | null, args: string[], look: (tool: string) => MachineState, limitMs = timeoutMs) => {
+    const stop = (tool: string | null, args: string[], look: (tool: string) => MachineState, limitMs = timeoutMs, endsWithinMs = 0) => {
         const result = runCommand(tool, args, limitMs);
         if (!tool || !result) return failed("provider-tool-missing");
         commands.push(result);
-        if (!reached("stop", result.status === 0, () => look(tool))) failed("provider-stop-failed");
+        const until = Date.now() + (result.status === 0 ? endsWithinMs : 0);
+        let off = reached("stop", result.status === 0 && endsWithinMs === 0, () => look(tool));
+        while (!off && Date.now() < until) {
+            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250);
+            off = reached("stop", false, () => look(tool));
+        }
+        if (!off) failed("provider-stop-failed");
     };
     let adb: string | null | undefined, emulator: MachineState | undefined;
     for (const effect of effects) {
@@ -295,12 +248,22 @@ function executeStopEffects(effects: readonly CleanupStopEffect[], timeoutMs: nu
                 if (emulator === "unknown") { failed("android-emulator-identity-unavailable"); break; }
             }
             if (effect.kind === "android-emulator-stop") {
-                stop(adb, ["-s", serial, "emu", "kill"], tool => emulatorAtSerial(tool, serial, device.avdName, timeoutMs));
+                // It answers before the emulator has saved its state and ended.
+                stop(adb, ["-s", serial, "emu", "kill"], tool => emulatorAtSerial(tool, serial, device.avdName, timeoutMs), timeoutMs, machineStopLimit);
                 break;
             }
-            // It fails when nothing records. Whether the recording ended shows on its own process.
-            const result = runCommand(adb, ["-s", serial, "shell", "pkill", "-2", "screenrecord"], timeoutMs);
-            if (result) commands.push(result);
+            const tool = adb;
+            const stopRecorder = () => {
+                // It fails when nothing records. Whether the recording ended shows on its own process.
+                const result = runCommand(tool, ["-s", serial, "shell", "pkill", "-2", "screenrecord"], timeoutMs);
+                if (result) commands.push(result);
+            };
+            if (effect.emulator) { stopRecorder(); break; }
+            // Another project may have the phone by now. The one that records is then its recorder.
+            withSharedMutationLock(physicalLeaseMutationLockFile("android-device", serial), () => {
+                const lease = readPhysicalLeaseStateFile(physicalLeaseLockFile("android-device", serial), "android-device", serial);
+                if (!lease || physicalLeaseMatchesOwnerDevice(effect.ownerId, device, lease)) stopRecorder();
+            });
             break;
         }
         case "ios-simulator-stop": {

@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { delimiter, dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { BoundNativeSpawnSync } from "../container-runtime.js";
 import { createHostCredentialRefresh } from "../credentials/application/host-refresh.js";
@@ -12,29 +12,32 @@ vi.mock("../credentials/adapters/system-line-ends.js",() => ({systemLineEnds:() 
 
 // The container is a folder. Its scripts run in the shell of this computer.
 const inContainer = it.skipIf(process.platform === "win32");
-let home: string, project: string, warned: string[];
+let tools: string | undefined, root: string, change: (script: string) => string;
+let home: string, project: string, warned: string[], earlier: string;
 const inside = (path: string) => join(home,"box",path);
 const git = (...args: string[]) => spawnSync("git",args,{cwd:inside("home/ccc"),encoding:"utf8",
     env:{PATH:process.env.PATH,HOME:inside("home/ccc"),GIT_CONFIG_NOSYSTEM:"1"}});
 const value = (key: string) => git("config",key).stdout.trim();
 const own = () => readFileSync(inside("home/ccc/.gitconfig"),"utf8");
 const here = (text: string) => text.replaceAll("/tmp/",inside("tmp/")).replaceAll("/home/ccc",inside("home/ccc"))
-    .replaceAll("/usr/local/lib/ccc",inside("usr/local/lib/ccc")).replaceAll("chown ccc:ccc","true");
+    .replaceAll("/usr/local/lib/ccc",inside("usr/local/lib/ccc")).replaceAll("/host-stage",inside("host-stage")).replaceAll("chown ccc:ccc","true");
 const docker = ((args: string[],options: object) => {
     if (args[0] === "container") return {status:0,stdout:project + "\n"};
     if (args[0] === "cp") return spawnSync("cp",["-P",args[1],here(args[2].slice(args[2].indexOf(":") + 1))]);
-    return spawnSync("/bin/sh",args.slice(args.indexOf("-c")).map((arg,i) => i === 1 || ["/tmp/ccc-host-gitconfig","/tmp/.ssh-copy"].includes(arg) ? here(arg) : arg),{...options,cwd:home});
+    if (root) writeFileSync(join(home,"root/.gitconfig"),root);
+    const env = {...process.env,HOME:join(home,"root"),PATH:tools ?? process.env.PATH};
+    return spawnSync("/bin/sh",args.slice(args.indexOf("-c")).map((arg,i) => i === 1 ? change(here(arg)) : ["/tmp/ccc-host-gitconfig","/tmp/.ssh-copy"].includes(arg) ? here(arg) : arg),{...options,cwd:home,env});
 }) as unknown as BoundNativeSpawnSync;
 const start = () => { createHostCredentialRefresh(createNativeHostCredentialRefreshPorts(() => "docker",docker)).syncGit("box"); };
 const host = (text: string, name = ".gitconfig") => writeFileSync(join(home,name),text);
 
 beforeEach(() => {
-    home = temporaryHome(); line.ends = ""; warned = [];
+    home = temporaryHome(); line.ends = root = ""; tools = undefined; change = script => script; warned = [];
     for (const [name,given] of Object.entries({HOME:home,USERPROFILE:home,GIT_CONFIG_NOSYSTEM:"1"})) vi.stubEnv(name,given);
     vi.stubEnv("GIT_CONFIG_GLOBAL",undefined);
     vi.spyOn(console,"error").mockImplementation(text => { warned.push(text); });
-    project = join(home,"work/app");
-    for (const path of [project,inside("home/ccc"),inside("tmp/.ssh-copy")]) mkdirSync(path,{recursive:true});
+    project = join(home,"work/app"); earlier = inside("home/ccc/.gitconfig.ccc-earlier");
+    for (const path of [project,inside("home/ccc"),inside("tmp/.ssh-copy"),join(home,"root")]) mkdirSync(path,{recursive:true});
     execFileSync("git",["init","-q",project]);
     // As the image has it.
     writeFileSync(inside("home/ccc/.gitconfig"),"[safe]\n\tdirectory = *\n");
@@ -44,23 +47,96 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); rmSync(home,{recursi
 inContainer("keeps what was set in the container at the next start, and still follows the computer", () => {
     host("[user]\n\tname = Me\n\temail = one@example.org\n");
     start();
-    expect([value("user.email"),value("safe.directory"),existsSync(inside("home/ccc/.gitconfig.ccc-earlier"))]).toEqual(["one@example.org","*",false]);
+    expect([value("user.email"),value("safe.directory"),existsSync(earlier)]).toEqual(["one@example.org","*",false]);
     git("config","--global","user.email","inside@example.org");
     git("config","--global","alias.st","status");
-    const before = own();
     host("[user]\n\tname = Myself\n\temail = two@example.org\n");
     start();
-    expect(own()).toBe(before);
     expect(["user.name","user.email","alias.st"].map(value)).toEqual(["Myself","inside@example.org","status"]);
     expect(warned).toEqual([]);
 });
 
-inContainer("keeps a copy of settings that an earlier CCC mixed with those of the computer", () => {
+inContainer("shows programs that ask only for the settings of the user the ones of the computer", () => {
+    host("[user]\n\tname = Me\n[include]\n\tpath = more\n[remote \"a.b\"]\n\tfetch = +one\n\tfetch = +two\n");
+    start();
+    const all = (key: string) => git("config","--global","--get-all",key).stdout.trim().split("\n");
+    // A name beside the file still means the file beside ~/.gitconfig.
+    writeFileSync(inside("home/ccc/more"),"[alias]\n\tlg = log\n");
+    expect([all("user.name"),all("remote.a.b.fetch"),value("alias.lg")]).toEqual([["Me"],["+one","+two"],"log"]);
+    host("[user]\n\tname = Me\n[include]\n\tpath = more\n[remote \"a.b\"]\n\tfetch = +three\n\tfetch = +one\n");
+    start();
+    expect(all("remote.a.b.fetch")).toEqual(["+three","+one"]);
+});
+
+inContainer("follows a setting that the computer dropped, and leaves one alone that was dropped in the container", () => {
+    host("[user]\n\tname = Me\n[core]\n\tautocrlf = true\n[pull]\n\trebase\n");
+    start();
+    expect(git("config","--bool","pull.rebase").stdout.trim()).toBe("true");
+    git("config","--global","--unset","core.autocrlf");
+    host("[user]\n\tname = Myself\n[core]\n\tautocrlf = true\n");
+    start();
+    start();
+    expect(["user.name","core.autocrlf","pull.rebase"].map(value)).toEqual(["Myself","",""]);
+});
+
+inContainer("keeps the settings that an earlier CCC mixed with those of the computer", () => {
     host("[user]\n\tname = Me\n");
     writeFileSync(inside("home/ccc/.gitconfig"),"[user]\n\tname = Me\n[safe]\n\tdirectory = *\n[alias]\n\tst = status\n");
     start();
-    expect(value("user.name")).toBe("Me");
-    expect(readFileSync(inside("home/ccc/.gitconfig.ccc-earlier"),"utf8")).toContain("st = status");
+    expect(["user.name","alias.st"].map(value)).toEqual(["Me","status"]);
+    expect([existsSync(earlier),warned]).toEqual([false,[]]);
+});
+
+inContainer("says so when it replaces a value that an earlier CCC left, and keeps every such file", () => {
+    host("[user]\n\temail = new@example.org\n");
+    writeFileSync(inside("home/ccc/.gitconfig"),"[user]\n\temail = old@example.org\n[alias]\n\tst = status\n");
+    start();
+    expect(["user.email","alias.st"].map(value)).toEqual(["new@example.org","status"]);
+    expect(readFileSync(earlier,"utf8")).toContain("old@example.org");
+    expect(warned.join()).toContain("/home/ccc/.gitconfig.ccc-earlier");
+    // Git reads nothing at all of such a file.
+    writeFileSync(inside("home/ccc/.gitconfig"),"[user\n");
+    start();
+    expect(value("user.email")).toBe("new@example.org");
+    expect([readFileSync(earlier,"utf8"),readFileSync(earlier + "-2","utf8")]).toEqual([expect.stringContaining("old@example.org"),"[user\n"]);
+});
+
+inContainer("adds what is missing to a file that the user put there, once, and never replaces the file", () => {
+    host("[user]\n\tname = Me\n\temail = me@example.org\n");
+    start();
+    const dotfile = inside("home/ccc/dotfiles");
+    writeFileSync(dotfile,"# mine\n[user]\n\tname = Dot\n");
+    rmSync(inside("home/ccc/.gitconfig"));
+    symlinkSync("dotfiles",inside("home/ccc/.gitconfig"));
+    start();
+    expect([value("user.name"),value("user.email"),readlinkSync(inside("home/ccc/.gitconfig")),own()]).toEqual(["Dot","me@example.org","dotfiles",expect.stringContaining("# mine")]);
+    git("config","--global","--unset","user.email");
+    start();
+    expect([value("user.email"),existsSync(earlier),warned]).toEqual(["",false,[]]);
+});
+
+inContainer("goes on from the file that included the settings of the computer", () => {
+    const included = inside("usr/local/lib/ccc/host-gitconfig");
+    mkdirSync(dirname(included),{recursive:true});
+    writeFileSync(included,"[user]\n\tname = Old\n\temail = old@example.org\n");
+    writeFileSync(inside("home/ccc/.gitconfig"),`[include]\n\tpath = ${included}\n[user]\n\temail = inside@example.org\n`);
+    host("[user]\n\tname = Me\n\temail = me@example.org\n");
+    start();
+    expect(["user.name","user.email","include.path"].map(value)).toEqual(["Me","inside@example.org",""]);
+});
+
+inContainer("knows whether the file still is what CCC wrote", () => {
+    const written = () => { try { return readFileSync(inside("usr/local/lib/ccc/gitconfig"),"utf8") === own(); } catch { return false; } };
+    host("[user]\n\tname = Me\n");
+    start();
+    expect(written()).toBe(true);
+    host("[user]\n\tname = Myself\n");
+    start();
+    expect(written()).toBe(true);
+    git("config","--global","alias.st","status");
+    expect(written()).toBe(false);
+    start();
+    expect(written()).toBe(false);
 });
 
 inContainer("reads settings with a byte order mark behind the ends of lines of the computer", () => {
@@ -77,6 +153,69 @@ inContainer("changes nothing if Git cannot read the settings", () => {
     start();
     expect(value("user.name")).toBe("Me");
     expect(warned.join()).toContain("failed to install host .gitconfig");
+});
+
+inContainer("uses neither the tools of the project nor the settings of root", () => {
+    const shims = join(home,"shims"); mkdirSync(shims);
+    for (const name of ["python3","git"]) { writeFileSync(join(shims,name),"#!/bin/sh\nexit 1\n"); chmodSync(join(shims,name),0o755); }
+    host("[user]\n\tname = Me\n");
+    tools = shims + delimiter + process.env.PATH; root = "[user\n";
+    start();
+    expect([value("user.name"),warned]).toEqual(["Me",[]]);
+});
+
+inContainer("brings back what the start of an earlier image emptied, and ends that", () => {
+    host("[user]\n\tname = Me\n\temail = me@example.org\n");
+    const stage = inside("host-stage/gitconfig"); mkdirSync(dirname(stage));
+    // As the entrypoint of that image does it.
+    const restart = () => { if (existsSync(stage)) { writeFileSync(inside("home/ccc/.gitconfig"),readFileSync(stage)); git("config","--global","--add","safe.directory","*"); } };
+    writeFileSync(stage,""); restart(); start();
+    writeFileSync(stage,""); restart();
+    expect(value("user.name")).toBe("");
+    start();
+    expect([value("user.name"),value("user.email"),existsSync(earlier),existsSync(stage),warned]).toEqual(["Me","me@example.org",false,false,[]]);
+    git("config","--global","user.email","inside@example.org");
+    restart(); start();
+    expect(["user.name","user.email"].map(value)).toEqual(["Me","inside@example.org"]);
+});
+
+inContainer("tries a change again at the next start if a Git holds the file, and says which file is in the way", () => {
+    host("[user]\n\tname = Me\n");
+    start();
+    const lock = inside("home/ccc/.gitconfig.lock"), before = own();
+    writeFileSync(lock,"");
+    host("[user]\n\tname = Myself\n[pull]\n\trebase = true\n");
+    start();
+    expect([own(),readFileSync(lock,"utf8")]).toEqual([before,""]);
+    expect(warned.join()).toContain("/home/ccc/.gitconfig.lock is in the way");
+    rmSync(lock);
+    start();
+    expect(["user.name","pull.rebase"].map(value)).toEqual(["Myself","true"]);
+});
+
+inContainer("goes on after a start that was stopped while it held the file", () => {
+    host("[user]\n\tname = Me\n");
+    writeFileSync(inside("home/ccc/.gitconfig.ccc-next"),"half");
+    linkSync(inside("home/ccc/.gitconfig.ccc-next"),inside("home/ccc/.gitconfig.lock"));
+    start();
+    expect([value("user.name"),warned]).toEqual(["Me",[]]);
+    expect(readdirSync(inside("home/ccc")).filter(name => name.startsWith(".gitconfig"))).toEqual([".gitconfig"]);
+    expect(readdirSync(inside("usr/local/lib/ccc")).sort()).toEqual(["gitconfig","host-gitconfig","host-gitconfig.lock"]);
+});
+
+inContainer("changes nothing if one of the values cannot be written, and tries again", () => {
+    host("[user]\n\tname = Me\n\temail = one@example.org\n");
+    start();
+    git("config","--global","alias.st","status");
+    const before = own();
+    host("[user]\n\tname = Myself\n\temail = two@example.org\n[core]\n\tpager = -x\n");
+    // Git fails at the second change.
+    change = script => script.replace("def change(*args):","count = [0]\ndef change(*args):\n    count[0] += 1\n    if count[0] == 2: sys.exit(1)\n   ");
+    start();
+    expect([own(),warned.join()]).toEqual([before,expect.stringContaining("failed to install host .gitconfig")]);
+    change = script => script;
+    start();
+    expect(["user.name","user.email","core.pager","alias.st"].map(value)).toEqual(["Myself","two@example.org","-x","status"]);
 });
 
 inContainer("commits as the user does in this folder, also if included files say so", () => {

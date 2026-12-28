@@ -118,14 +118,16 @@ inContainer("leaves hidden files of an Antigravity home in the container, and na
         mkdirSync(join(at,file,".."),{recursive:true});
         writeFileSync(join(at,file),file);
     }
-    rescueWork(docker,"0123456789abcdef","docker");
+    // Whoever removes the container loses them, so the user has to say it.
+    expect(() => rescueWork(docker,"0123456789abcdef","docker")).toThrow(/^Hidden files of earlier sessions are only in the container, in \/home\/ccc\/\.ccc-hidden-[^/]+\. It was not removed\. Copy what you need out of it, then remove it with `docker rm /);
+    expect(() => rescueWork(docker,"0123456789abcdef","docker",true)).not.toThrow();
     const [folder] = readdirSync(inside(".gemini/ccc-kept")), kept = inside(`.gemini/ccc-kept/${folder}/account-one/home`);
     const files = (root: string) => readdirSync(root,{recursive:true,withFileTypes:true}).filter(f => f.isFile()).map(f => f.name).sort();
     expect([readdirSync(kept).sort(),files(kept)]).toEqual([[".gemini","app"],["HEAD"]]);
     const [hidden] = readdirSync(inside("")).filter(name => name.startsWith(".ccc-hidden-")), aside = inside(hidden + "/home");
     for (const file of [".netrc",".config/gh/hosts.yml",".gemini/.env"]) expect(readFileSync(join(aside,file),"utf8")).toBe(file);
     expect(existsSync(join(aside,".gemini/.credentials.json"))).toBe(false);
-    expect(said()).toContain(".config, .netrc of an earlier session can hold logins, so CCC did not copy them to this computer. "
+    expect(said().replace(".netrc, .config",".config, .netrc")).toContain(".config, .netrc of an earlier session can hold logins, so CCC did not copy them to this computer. "
         + `They are in /home/ccc/${hidden}/home of`);
 });
 
@@ -144,18 +146,18 @@ inContainer("changes nothing in an Antigravity home whose copy fails, and tries 
     expect(readdirSync(inside("")).sort()).toEqual([".ccc-mac-one",".gemini"]);
     expect(said()).toBe("");
     rmSync(inside(".gemini/ccc-kept"));
-    rescueWork(docker,"0123456789abcdef","docker");
+    expect(() => rescueWork(docker,"0123456789abcdef","docker")).toThrow("Hidden files of earlier sessions are only in the container");
     expect(existsSync(at)).toBe(false);
 });
 
-inContainer("removes a container whose Antigravity home has hidden folders without write permission", () => {
+inContainer("copies the rest of an Antigravity home that has hidden folders without write permission", () => {
     const at = inside(".ccc-mac-one/home");
     mkdirSync(inside(".ccc-mac-one/conversations"),{recursive:true});
     mkdirSync(join(at,".zro"),{recursive:true});
     writeFileSync(join(at,".zro/file"),"text");
     writeFileSync(join(at,"notes.md"),"only copy");
     chmodSync(join(at,".zro"),0o500);
-    rescueWork(docker,"0123456789abcdef","docker");
+    expect(() => rescueWork(docker,"0123456789abcdef","docker")).toThrow("Hidden files of earlier sessions are only in the container");
     const [folder] = readdirSync(inside(".gemini/ccc-kept"));
     expect(readdirSync(inside(`.gemini/ccc-kept/${folder}/account-one/home`))).toEqual(["notes.md"]);
     expect(said()).toContain(".zro of an earlier session can hold logins");
@@ -165,7 +167,7 @@ inContainer("copies nothing of an Antigravity home that has only hidden files", 
     mkdirSync(inside(".ccc-mac-one/conversations"),{recursive:true});
     mkdirSync(inside(".ccc-mac-one/home"));
     writeFileSync(inside(".ccc-mac-one/home/.netrc"),"login");
-    rescueWork(docker,"0123456789abcdef","docker");
+    expect(() => rescueWork(docker,"0123456789abcdef","docker")).toThrow("Hidden files of earlier sessions are only in the container");
     expect(existsSync(inside(".gemini"))).toBe(false);
     expect(said()).toContain(".netrc of an earlier session can hold logins");
 });

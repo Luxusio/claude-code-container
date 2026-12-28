@@ -53,6 +53,15 @@ describe("QEMU owned data", () => {
         expect(execute).toHaveBeenCalledOnce();
     });
 
+    it("names no deleted snapshot as the current one", () => {
+        for (const [active, left] of [["old", null], ["other", "other"]] as const) {
+            const { ports, lab } = dataPorts(), publish = vi.fn(ports.writeLab); ports.writeLab = publish;
+            lab.snapshots = ["old", "other"].map(name => ({ id: name, name, createdAt: "then", diskSnapshot: true })); lab.activeSnapshot = active;
+            expect(createQemuOwnedDataApplication(ports).snapshotLab("delete", { labId: "lab", snapshotName: "old" })).toMatchObject({ ok: true });
+            expect(publish).toHaveBeenCalledWith(expect.objectContaining({ activeSnapshot: left }));
+        }
+    });
+
     it("deletes an old record without a snapshot, and refuses to restore it", () => {
         const { ports, lab } = dataPorts(); lab.snapshots = [{ id: "old", name: "old", createdAt: "then", diskSnapshot: false }];
         ports.executeSnapshot = () => { throw new Error("unexpected disk command"); };
@@ -122,11 +131,14 @@ describe("QEMU owned data", () => {
         }));
     });
 
-    it.each(["restore", "delete"])("finds a snapshot that an earlier version named without its Korean letters on %s", (action) => {
+    it.each(["restore", "delete"])("names a snapshot of an earlier version that may be meant, and does not touch it on %s", (action) => {
         const { ports, lab } = dataPorts();
         lab.snapshots = [{ id: "2", name: "2", createdAt: "before", diskSnapshot: true }];
+        const execute = vi.fn(ports.executeSnapshot), publish = vi.fn(ports.writeLab); ports.executeSnapshot = execute; ports.writeLab = publish;
         const data = createQemuOwnedDataApplication(ports);
-        expect(data.snapshotLab(action, { labId: "lab", snapshotName: "버전 2" })).toMatchObject({ ok: true, snapshotName: "2" });
+        expect(data.snapshotLab(action, { labId: "lab", snapshotName: "버전 2" })).toMatchObject({ ok: false, error: "snapshot-not-found", hint: expect.stringContaining('snapshotId "2"') });
+        expect(data.snapshotLab(action, { labId: "lab", snapshotName: "없음" })).not.toHaveProperty("hint");
+        expect(execute).not.toHaveBeenCalled(); expect(publish).not.toHaveBeenCalled();
         expect(data.snapshotLab("create", { labId: "lab", snapshotName: "버전 2" })).toMatchObject({ ok: true, snapshotName: expect.stringMatching(/^2-/) });
     });
 

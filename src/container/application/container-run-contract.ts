@@ -1,3 +1,4 @@
+import { ContainerSilentError } from "../domain/container-silent.js";
 import { getIdentityLabels, normalizeImageId } from "../domain/identity-image.js";
 import type {
     ContainerRunContract,
@@ -6,7 +7,10 @@ import type {
     TextFact,
 } from "../ports/container-run-contract.js";
 
+const inspectionFailure = (error: unknown): string => error instanceof ContainerSilentError ? error.message : "container contract inspection failed";
+
 /** Persisted fingerprints are hints; current bind proof decides stale values. */
+
 export function mountIdentityLabelIsWellFormed(value: unknown): boolean {
     return value === undefined || value === ""
         || (typeof value === "string" && /^[a-f0-9]{64}$/.test(value));
@@ -119,7 +123,7 @@ export function createContainerRunContract(
             return true;
         } catch (error) {
             if (ports.isRuntimeUnavailable(error)) throw error;
-            ports.report("container contract inspection failed");
+            ports.report(inspectionFailure(error));
             return null;
         }
     }
@@ -168,7 +172,7 @@ export function createContainerRunContract(
             return true;
         } catch (error) {
             if (ports.isRuntimeUnavailable(error)) throw error;
-            return unavailable("container contract inspection failed");
+            return unavailable(inspectionFailure(error));
         }
     }
 

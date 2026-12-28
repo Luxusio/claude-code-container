@@ -3,7 +3,7 @@ import { bindNativeRuntimeInvocation, captureNativeRuntimeInvocation, currentNat
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { homedir, tmpdir } from "os";
 import { join } from "path";
-import { gitConfigInstallShell, stagedGitConfig, withIncludedIdentity } from "./host-git-config.js";
+import { gitConfigInstallShell, gitConfigLocked, stagedGitConfig, withIncludedIdentity } from "./host-git-config.js";
 import { systemLineEnds } from "./system-line-ends.js";
 import type { HostCredentialRefreshPorts } from "../ports/host-refresh.js";
 import { SSH_CREDENTIAL_COPY_FAILURE_STAGES, sshCredentialCopyShell } from "./ssh-material.js";
@@ -100,8 +100,11 @@ export function createNativeHostCredentialRefreshPorts(selectRuntime: () => stri
                     hostSshRoot,
                     "/tmp/.ssh-copy",
                 ],
-                { stdio: "ignore" },
+                { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 60_000 },
             );
+            const place = String(installed.stdout ?? "").trim();
+            if (installed.status === gitConfigLocked) console.error(`[ccc] Git settings of this computer did not reach the container, because ${place} is in the way. Delete that file in the container if no Git runs there, then start again.`);
+            else if (place) console.error(`[ccc] Git settings in the container were replaced with the ones of this computer. The earlier file is ${place} in the container.`);
             return { get status() { return installed.status; } };
         },
         reportSshRefreshFailure(stage) {
