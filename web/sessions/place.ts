@@ -1,3 +1,4 @@
+import { engineCauseCodes, engineCauses } from "../../src/environment/domain/engine-causes.js";
 import { engines } from "../environments/words";
 
 /** What the main button says, and why it cannot be pressed now. */
@@ -19,6 +20,7 @@ export interface Container {
 const blocked: Record<string,[text: string, instead: string]> = {
     "engine-missing":[engines["engine-missing"],"Docker가 설치되어 있지 않아"],
     "engine-unavailable":[engines["engine-unavailable"],"Docker가 꺼져 있거나 응답하지 않아"],
+    ...Object.fromEntries(engineCauseCodes.map(code => [code,[engines[code],engineCauses[code].since]])),
     "engine-unsupported":[engines["engine-unsupported"],"웹에서는 Podman을 쓸 수 없어"],
     unverified:["이 프로젝트의 컨테이너인지 확인하지 못했습니다. 실행 환경에서 확인하세요.","이 프로젝트의 컨테이너인지 확인하지 못해"],
     "replace-needed":[engines["replace-needed"],"기존 컨테이너를 교체해야 해"],

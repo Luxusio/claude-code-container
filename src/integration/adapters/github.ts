@@ -3,7 +3,8 @@ import { httpClient, plain, readable, timeOf, wherever, type Call, type HttpOpti
 import type { Service } from "./service.js";
 
 interface RawIssue { body?: unknown; number?: unknown; title?: unknown; state?: unknown; repository_url?: unknown; labels?: unknown; milestone?: {title?: unknown} | null; created_at?: unknown; comments?: unknown; assignees?: {login?: unknown}[]; user?: {login?: unknown} | null; pull_request?: unknown }
-interface RawPull { number?: unknown; state?: unknown; merged_at?: unknown; head?: {ref?: unknown}; base?: {ref?: unknown} }
+interface RawEnd { ref?: unknown; repo?: {id?: unknown} | null }
+interface RawPull { number?: unknown; state?: unknown; merged_at?: unknown; head?: RawEnd; base?: RawEnd }
 interface RawRepository { id?: unknown; full_name?: unknown; default_branch?: unknown }
 const list = <T>(value: unknown) => (Array.isArray(value) ? value : []) as T[];
 const texts = (all: unknown[]) => all.map(v => plain(v,200)).filter(Boolean);
@@ -38,12 +39,20 @@ export function github(connection: Connection, token: () => string, options?: Ht
         if (!login) throw new IntegrationError("refused","GitHub 계정을 확인할 수 없습니다.");
         return {id:login,name:login};
     }
+    async function get(key: string, signal?: AbortSignal) {
+        const [repository,number] = issueKey("github",key).split("#");
+        const raw = (await call({path:"/repos/{0}/{1}/issues/{2}",segments:[...at(repository),number],moved:/^\/repositories\/\d+\/issues\/\d+$/,signal})).value as RawIssue;
+        // After a transfer or a new name of the repository the answer tells where the issue is now.
+        return issue(raw,raw?.repository_url ? undefined : repository);
+    }
     return {
         me,
         changes:signal => {
             const ask = (key: string, more = "", request: Partial<Call> = {}) => {
-                const [repository,number] = issueKey("github",key).split("#");
-                return inside(repository,signal,at => call({...request,path:"/repos/{0}/{1}/issues/{2}" + more,segments:[...at,number],signal}));
+                return wherever(issueKey("github",key),async () => (await get(key,signal)).key,now => {
+                    const [repository,number] = now.split("#");
+                    return call({...request,path:"/repos/{0}/{1}/issues/{2}" + more,segments:[...at(repository),number],signal});
+                });
             };
             const read = async (key: string) => (await ask(key)).value as RawIssue;
             return {
@@ -88,12 +97,7 @@ export function github(connection: Connection, token: () => string, options?: Ht
                     complete:!more && issues.size <= max && answer?.incomplete_results !== true};
             }
         },
-        async get(key, _fields, signal) {
-            const [repository,number] = issueKey("github",key).split("#");
-            const raw = (await call({path:"/repos/{0}/{1}/issues/{2}",segments:[...at(repository),number],moved:/^\/repositories\/\d+\/issues\/\d+$/,signal})).value as RawIssue;
-            // After a transfer or a new name of the repository the answer tells where the issue is now.
-            return issue(raw,raw?.repository_url ? undefined : repository);
-        },
+        get:(key, _fields, signal) => get(key,signal),
         async reviews(max, signal) {
             const {value} = await call({path:"/search/issues",query:{q:"is:pr is:open archived:false review-requested:@me",per_page:String(max)},signal});
             return Promise.all(list<RawIssue>((value as {items?: unknown})?.items).slice(0,max).flatMap(raw => {
@@ -114,11 +118,15 @@ export function github(connection: Connection, token: () => string, options?: Ht
                 return validRepository("github",name) ? [{id:String(r.id),name,cloneUrl:baseUrl + "/" + name + ".git",defaultBranch:plain(r.default_branch),url:baseUrl + "/" + name}] : [];
             });
         },
+        async mayWrite(repository, signal) {
+            const {value} = await call({path:"/repos/{0}/{1}",segments:at(repository),moved:/^\/repositories\/\d+$/,signal});
+            return (value as {permissions?: {push?: unknown}})?.permissions?.push === true;
+        },
         mergeRequests:signal => ({
             list:(repository, source, target) => inside(repository,signal,async (at,now) => {
                 const {value} = await call({path:"/repos/{0}/{1}/pulls",segments:at,query:{head:at[0] + ":" + source,base:target,state:"all",sort:"created",direction:"desc",per_page:"100"},signal});
-                // Some servers ignore a filter they do not understand.
-                return list<RawPull>(value).map(raw => pull(now,raw)).filter(p => p.source === source && (target === undefined || p.target === target));
+                // Some servers ignore a filter they do not understand. Anybody may propose a branch of the same name from a fork.
+                return list<RawPull>(value).filter(raw => raw?.head?.repo?.id === raw?.base?.repo?.id).map(raw => pull(now,raw)).filter(p => p.source === source && (target === undefined || p.target === target));
             }),
             create:({repository,source,target,title,body}) => inside(repository,signal,async (at,now) =>
                 pull(now,(await call({path:"/repos/{0}/{1}/pulls",segments:at,body:{title,body,head:source,base:target},write:true,signal})).value as RawPull)),

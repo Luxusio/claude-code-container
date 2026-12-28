@@ -101,6 +101,7 @@ export function directLifecyclePorts(initial?: AndroidEmulatorDevice) {
         deleteOwnedAndroidAvd: (_avd, options) => { trace.push("remove-avd"); if (!options.verifyInactive()) return { ok: false, error: "native-liveness-unverified" }; return { ok: true, artifactsRemoved: 2 }; },
         findAndroidDevice: () => current,
         isOwnedAvdName: (name: unknown): name is string => typeof name === "string",
+        avdOfAnotherOwner: name => typeof name === "string" && name.startsWith("ccc-other-"),
         isSafeDeviceProfile: () => true,
         isSafeProvisionedAvdName: () => true,
         isSafeSystemImage: () => true,
@@ -145,10 +146,12 @@ export type BrokerAndroidTestReceipt = { sequence: number; native?: object };
 export type BrokerAndroidTestPorts = BrokerAndroidEmulatorLifecyclePorts<BrokerAndroidTestEffect, BrokerAndroidTestReceipt>;
 
 export function brokerLifecyclePorts(initial: Record<string, unknown> | undefined = undefined) {
-    let current = initial, time = 0, runtimeSequence = 0;
+    let current = initial, time = 0, runtimeSequence = 0, launched = false;
     const trace: string[] = [], publications: unknown[] = [], commands: Array<{ effect: BrokerAndroidTestEffect; timeoutMs: number }> = [];
     const observeEffect = (effect: BrokerAndroidTestEffect, options: {timeoutMs: number; outputLimit: number}): Awaited<ReturnType<BrokerAndroidTestPorts["executePrepared"]>> => {
         const provider = effect.action === "create" || effect.action === "delete" ? "avdmanager" : effect.action === "start" ? "emulator" : "adb";
+        if (effect.action === "start") launched = true;
+        if (effect.action === "stop") launched = false;
         trace.push("execute:" + provider); commands.push({ effect, timeoutMs: options.timeoutMs });
         return { ok: true, mode: effect.action === "start" ? "detached" : "exec", provider, receipt: { sequence: commands.length } };
     };
@@ -168,8 +171,11 @@ export function brokerLifecyclePorts(initial: Record<string, unknown> | undefine
         validPort: port => typeof port === "number" && port % 2 === 0 && port >= 5554 && port <= 5682,
         livePorts: () => { trace.push("live-ports"); return { ok: true, ports: new Set() }; },
         liveAvds: () => { trace.push("live-avds"); return { ok: true, names: new Map(["running", "starting"].includes(String(current?.status)) ? [[String(current?.avdName), `emulator-${String(current?.port)}`]] : []) }; },
-        avdProcesses: () => { trace.push("processes"); return { ok: true, active: false }; },
+        avdProcesses: () => { trace.push("processes"); return { ok: true, active: launched }; },
+        endAvdProcesses: () => { trace.push("end-processes"); launched = false; return { ok: true, mode: "exec", provider: "process-inventory" }; },
+        launchOutput: () => "",
         ownedAvdName: (name, owner) => name.startsWith("ccc-" + owner + "-"),
+        avdOfAnotherOwner: name => Boolean(name?.startsWith("ccc-other-")),
         approvedAvdRoot: () => "/owned-avd",
         avdArtifacts: () => [],
         removeAvdArtifacts: async (_name, _owner, _root, verifyInactive) => { trace.push("remove-avd"); if (!await verifyInactive()) throw Error("Native liveness unavailable"); return { removed: [] }; },

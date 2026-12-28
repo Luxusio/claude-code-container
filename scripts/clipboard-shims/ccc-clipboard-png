@@ -13,7 +13,7 @@ esac
 png=$(mktemp) || exec cat -- "$1"
 trap 'rm -f -- "$png"' EXIT
 # Imlib2 is in the image as a part of scrot.
-if timeout -k 1 8 /usr/bin/python3 - "$1" "$png" >/dev/null 2>&1 <<'PY' && [ -s "$png" ]
+if timeout -k 1 "${CCC_CLIPBOARD_PNG_SECONDS:-25}" /usr/bin/python3 - "$1" "$png" >/dev/null 2>&1 <<'PY' && [ -s "$png" ]
 import ctypes
 import os
 import sys

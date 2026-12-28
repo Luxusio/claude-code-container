@@ -23,6 +23,7 @@ export function loginIdentity(account: unknown, tenant: unknown): string {
 /** An address that a CLI wrote or told. A container can write anything there, so it is only ever shown. */
 export const shownEmail = (value: unknown): {email?: string} => typeof value === "string" && value.length <= 254 && /^[^\s@]+@[^\s@]+$/.test(value) ? {email:value} : {};
 const isFile = (path: string) => lstatSync(path,{throwIfNoEntry:false})?.isFile() ?? false;
+const hasContent = (path: string) => { const found = lstatSync(path,{throwIfNoEntry:false}); return found?.isFile() === true && found.size > 0; };
 /** Of Codex and Antigravity. `place`: "computer", "home" for the folder that profiles share, or the name of a profile. */
 export const placeIdentity = (tool: Exclude<Tool, "claude">, place: string) => digest(tool + " login of " + place);
 
@@ -69,7 +70,7 @@ export function codexLoginAt(identity: string, profiles: readonly string[]): num
 }
 /** `folder`: what a container of this profile has as ~/.gemini. */
 export const antigravityLogin = (folder: string, place: string): OwnLogin | undefined =>
-    isFile(join(folder,"antigravity-cli/antigravity-oauth-token")) ? {stable:true,identity:placeIdentity("agy",place)} : undefined;
+    hasContent(join(folder,"antigravity-cli/antigravity-oauth-token")) ? {stable:true,identity:placeIdentity("agy",place)} : undefined;
 
 /** These make a CLI use something else than the login of this computer. */
 const redirected = {claude:/^(?:ANTHROPIC_(?:API_KEY|AUTH_TOKEN|BASE_URL)|CLAUDE_CODE_(?:OAUTH|USE_)|CLAUDE_CONFIG_DIR$)/,codex:/^CODEX_(?:HOME|API_KEY|ACCESS_TOKEN)$/};

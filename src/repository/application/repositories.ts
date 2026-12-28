@@ -43,9 +43,9 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
                 // The user connected a copy again that was disconnected earlier.
                 if (copy && copy.checkout !== checkout.id) Object.assign(copy,{checkout:checkout.id,project});
                 // Also at the same path another directory can be connected now, for example one that was restored from a backup.
-                const isElsewhere = copy && (copy.path !== checkout.path
+                const isElsewhere = copy && checkout.state === "ready" && (copy.path !== checkout.path
                     || (copy.state !== "planned" && !isSame(copy.identity,places.identity(checkout.path))));
-                if (copy && checkout.state === "ready" && isElsewhere) {
+                if (copy && isElsewhere) {
                     Object.assign(copy,followed(copy,checkout.path,links[i]));
                     if (!copy.checkout) copy = undefined;
                 }
@@ -63,7 +63,12 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
     /** The folder that sessions share: the copy made for that, or the user's own one. Never a fork, which belongs to another task,
      *  and in a managed repository no other folder either: a worktree that the user connects there is one of a task too. */
     const sharedOf = (members: Member[]) => members.find(m => m.copy ? m.copy.shared : m.repository?.kind !== "managed");
+    /** Nothing is made, taken back or forgotten while nobody can look at the folder. */
+    function reachable(path: string, identity?: Copy["identity"]) {
+        if (places.isAway(path,identity)) throw new RepositoryError("folder-away","The drive of the folder " + path + " does not answer. Connect it again, then try again.",{path});
+    }
     function usable({checkout,link}: Member) {
+        if (checkout.state === "away") reachable(checkout.path);
         if (checkout.state !== "ready") throw new RepositoryError("folder-missing","The folder " + checkout.path + " was moved or deleted. Connect its new location.",{checkout:checkout.id});
         if (link.kind === "broken") throw new RepositoryError("links-broken","The Git links of " + checkout.path + " do not match its path. CCC does not change them. Repair them with Git, for example `git worktree repair`.",{checkout:checkout.id});
     }
@@ -220,7 +225,7 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
     /** The user deleted this copy with Git. What is noted about it must not keep a new one from its place. */
     async function forgetLost({path,id}: Copy) {
         const lost = store.read().copies.find(c => c.path === path && c.id !== id && c.state === "ready");
-        if (!lost || places.exists(path)) return;
+        if (!lost || places.isAway(path,lost.identity) || places.exists(path)) return;
         const common = store.read().repositories.find(r => r.id === lost.repository)?.common;
         if (common && places.exists(common) && (await git.worktrees(common)).some(w => w.path === path)) return;
         store.update(records => { records.copies = records.copies.filter(c => c.id !== lost.id); });
@@ -391,6 +396,7 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
         }
     }
     async function examine(copy: Copy) {
+        reachable(copy.path,copy.identity);
         const {common} = store.read().repositories.find(r => r.id === copy.repository)!;
         const planned = copy.state === "planned";
         const missing = !places.exists(copy.path);
@@ -549,7 +555,7 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
                 throw new RepositoryError("busy","This working copy is being removed right now. Wait until that has ended.");
             store.update(records => { records.copies = records.copies.filter(c => c.id !== id); });
             ports.changed(project);
-            if (!places.exists(copy.path)) return {left:"nothing"};
+            if (!places.isAway(copy.path,copy.identity) && !places.exists(copy.path)) return {left:"nothing"};
             return {left:copy.state === "removing" ? "rest" : "folder"};
         },
         /** Checks that the new folder really is the same repository. Never changes Git links. */
@@ -608,7 +614,7 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
             const connected = new Set(members.map(m => m.checkout.id));
             return {folders,repositories:repositories.filter(r => members.some(m => m.repository?.id === r.id)).map(({id,kind,name,url}) => ({id,kind,name,url})),
                 /** Made by CCC, but interrupted or disconnected. */
-                others:copies.filter(c => c.project === project && !connected.has(c.checkout ?? "")).map(c => ({copy:c.id,path:c.path,branch:c.branch,state:c.state,missing:!places.exists(c.path),
+                others:copies.filter(c => c.project === project && !connected.has(c.checkout ?? "")).map(c => ({copy:c.id,path:c.path,branch:c.branch,state:c.state,...(places.isAway(c.path,c.identity) ? {missing:false,away:true} : {missing:!places.exists(c.path)}),
                     /** CCC works on it right now, so there is nothing to continue. */
                     ...(making.has(c.id) ? {making:true} : {})}))};
         },

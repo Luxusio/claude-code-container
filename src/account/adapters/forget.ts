@@ -1,6 +1,7 @@
 import { dropEarlierLogin, earlierLogins } from "../../credentials/adapters/earlier-login.js";
 import { withoutProfile, type Connections } from "../domain/index.js";
 import { loginPlaces } from "../../credentials/adapters/login.js";
+import { forgetToolFolders } from "../../credentials/adapters/tool-folders.js";
 import { connectionStore, copiedStore, reportedUsageStore } from "./store.js";
 
 /** Throws if the state that a removal must change cannot be read. Ask before the folder of the profile is deleted. */
@@ -25,6 +26,7 @@ export function dropUsage(...identities: string[]) {
 /** Drops what CCC keeps about a profile outside its folder. A later profile of that name must not inherit it. */
 export function forgetProfile(name: string) {
     dropEarlierLogin(name);
+    forgetToolFolders(name);
     if (recorded(connectionStore.read(),name)) connectionStore.update(state => { Object.assign(state,withoutProfile(state,name)); });
     if (copiedStore.read()[name]) copiedStore.update(all => { delete all[name]; });
     dropUsage(...loginPlaces(name));

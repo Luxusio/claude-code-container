@@ -56,7 +56,7 @@ export function createBrokerWindowsSandboxLifecycle<Prepared, Receipt>(ports: Br
         if(auxiliary?.committed)expected=structuredClone(auxiliary.device);
         if(auxiliary?.result.ok===false)return {kind:'refused',category:'provider-failed',error:'auxiliary-runtime-cleanup-failed',facts:{device:auxiliary.device,auxiliaryCleanup:auxiliary.result,invoked:false,mutatesHost:auxiliary.result.changed===true||auxiliary.result.appium.cleared===true||auxiliary.result.recording.cleared===true||auxiliary.result.minimizeWatchdog.cleared===true}};
         const helper=parsed.command==='device_start'?ports.helperPaths(ownerId,parsed.deviceId):null;
-        if(helper){ports.removeMarker(helper.minimizeWatchdogCancelPath);ports.removeMarker(helper.minimizeWatchdogResultPath);}
+        if(helper)ports.resetHelperMarkers(ownerId,parsed.deviceId);
         const startedAfter=helper?ports.timestampBefore(2000):null;
         const bounds={timeoutMs:ports.commandTimeoutMs,outputLimit:ports.outputLimit};
         const windowSnapshot=helper&&prepared.minimized&&ports.platform==='win32'?await ports.snapshotWindows(bounds):null;

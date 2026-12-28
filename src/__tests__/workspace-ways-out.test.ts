@@ -2,6 +2,8 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync,
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { assertWorkspaceReady, getWorkspacePath, getWorktreeGitMounts, isWorktreeWorkspace, listWorkspaces } from "../worktree.js";
+import { lostAlsoWithForce } from "../workspace/composition/removal.js";
+import { workInWorkspace } from "../workspace/composition/shared-rules.js";
 import { at, git, repository, useRepositoryHome } from "./helpers/repository-home.js";
 import { open, remove } from "./helpers/workspace-commands.js";
 
@@ -73,7 +75,7 @@ it("works with a repository that the user put beside the others", async () => {
     repository("work--feature/own");
     await open(folder,"feature");
     expect(isWorktreeWorkspace(workspace)).toBe(true);
-    for (const force of [false,true]) expect((await remove(folder,"feature",force)).errors).toEqual([expect.stringMatching(/^own: .*Move .*own elsewhere/)]);
+    for (const force of [false,true]) expect((await remove(folder,"feature",force)).errors).toEqual([expect.stringMatching(/^own: .*Move .*own"? elsewhere/)]);
     expect(existsSync(join(workspace,"own/.git"))).toBe(true);
     expect(registered(join(folder,"front"))).toBe(2);
     renameSync(join(workspace,"own"),at("own"));
@@ -384,4 +386,117 @@ it("makes and deletes a workspace of a folder around a bare repository", async (
         expect([existsSync(path),existsSync(join(folder,"main/a.txt"))]).toEqual([false,true]);
         git(folder,"branch","-q","-D","feature");
     }
+});
+
+describe("commits in other repositories of a workspace", () => {
+    const commit = (path: string, text = "mine") => { git(path,"commit","-q","--allow-empty","-m",text); return git(path,"rev-parse","HEAD"); };
+    /** With -f nothing goes as long as they would be lost. Without it, the same is said beside everything else. */
+    async function kept(folder: string, path: string, sha: string) {
+        const {errors: [error]} = await remove(folder,"feature",true);
+        expect(error).toContain(sha.slice(0,12));
+        expect(git(path,"cat-file","-t",sha)).toBe("commit");
+        const said = await workInWorkspace(folder,getWorkspacePath(folder,"feature"),() => []);
+        expect(said).toContain(error);
+        return error;
+    }
+    it.each(["one","several"])("are kept in a workspace of %s, until they are elsewhere", async kind => {
+        const folder = kind === "one" ? repository("work") : several("work"), {path} = await open(folder,"feature");
+        const place = kind === "one" ? path : join(path,"front"), origin = repository("origin");
+        writeFileSync(join(place,".gitignore"),"cache/\n");
+        git(origin,"checkout","-q","--detach"); commit(origin,"release"); git(origin,"tag","v1"); git(origin,"checkout","-q","main");
+        for (const name of ["clone","cache/clone"]) {
+            const own = join(place,name);
+            // Nothing in it is new, also with a tag that is on no branch.
+            git(at(),"clone","-q",origin,own); git(own,"fetch","-q","--tags"); git(own,"checkout","-q","v1");
+            expect(lostAlsoWithForce(folder,path).refusals).toEqual([]);
+            git(own,"checkout","-q","main");
+            expect(await kept(folder,own,commit(own))).toContain("push them");
+            git(own,"push","-q","origin","HEAD:refs/heads/" + name.replace("/","-"));
+            expect(lostAlsoWithForce(folder,path).refusals).toEqual([]);
+            git(own,"checkout","-q","--detach");
+            git(own,"tag","only",commit(own,"tagged"));
+            git(own,"checkout","-q","main");
+            await kept(folder,own,git(own,"rev-parse","only"));
+            rmSync(own,{recursive:true});
+        }
+        const bare = join(place,"bare.git");
+        git(at(),"clone","-q","--bare",origin,bare);
+        await kept(folder,bare,git(bare,"rev-parse","main"));
+        rmSync(bare,{recursive:true});
+        expect((await remove(folder,"feature",true)).errors).toEqual([]);
+        expect(existsSync(path)).toBe(false);
+    });
+    it("are kept in a copy of a folder, and can be saved in the source", async () => {
+        const folder = several("work"), tool = repository("work/tools/tool");
+        const {path} = await open(folder,"feature"), sha = commit(join(path,"tools/tool"));
+        paste(/(git --git-dir=.*?) \./.exec(await kept(folder,join(path,"tools/tool"),sha))![1]);
+        expect(git(tool,"branch","--contains",sha)).toContain("kept-");
+        expect((await remove(folder,"feature",true)).errors).toEqual([]);
+        expect(existsSync(path)).toBe(false);
+    });
+    it.each(["source","workspace"])("are kept in a submodule that was added in the %s", async where => {
+        const origin = repository("origin"), folder = repository("work"), {path} = await open(folder,"feature"), lib = join(path,"lib");
+        const added = where === "source" ? folder : path;
+        git(added,"-c","protocol.file.allow=always","submodule","--quiet","add",origin.replaceAll("\\","/"),"lib");
+        git(added,"commit","-qm","add lib");
+        if (added === folder) { git(path,"merge","-q","main"); git(path,"-c","protocol.file.allow=always","submodule","--quiet","update","--init"); }
+        expect(lostAlsoWithForce(folder,path).refusals).toEqual([]);
+        git(lib,"checkout","-q","--detach");
+        const sha = commit(lib); git(path,"commit","-qam","use it");
+        const error = await kept(folder,lib,sha), command = /(git --git-dir=.*?) \./.exec(error)?.[1];
+        expect(command !== undefined).toBe(where === "source");
+        if (command) paste(command); else for (const [,path] of /delete (.*) yourself/.exec(error)![1].matchAll(/(".*?")/g)) rmSync(JSON.parse(path),{recursive:true});
+        expect((await remove(folder,"feature",true)).errors).toEqual([]);
+        expect(existsSync(path)).toBe(false);
+    });
+    it("are kept in a working tree of a repository elsewhere", async () => {
+        const folder = repository("work"), other = repository("other"), {path} = await open(folder,"feature"), tree = join(path,"cache/tree");
+        writeFileSync(join(path,".gitignore"),"cache/\n");
+        git(other,"worktree","add","-q","--detach",tree);
+        const sha = commit(tree);
+        const {errors: [error]} = await remove(folder,"feature",true);
+        expect(error).toContain(sha);
+        paste(/Keep it with: (git .*)/.exec(error)![1]);
+        expect((await remove(folder,"feature",true)).errors).toEqual([]);
+        expect([existsSync(path),registered(other)]).toEqual([false,1]);
+    });
+});
+
+it("copies folders of any depth", async () => {
+    const folder = several("work"), deep = join("deep",...Array.from({length:30},(_,index) => "d" + index)), long = "n".repeat(250);
+    writeFileSync(join(folder,long),"x");
+    mkdirSync(join(folder,deep),{recursive:true}); writeFileSync(join(folder,deep,"file"),"x");
+    const {path} = await open(folder,"feature");
+    expect(readFileSync(join(path,deep,"file"),"utf8")).toBe("x");
+    expect((await remove(folder,"feature")).errors).toEqual([]);
+});
+
+it.each(["one","several"])("names a folder that a program made again during the removal, in a workspace of %s", async kind => {
+    const folder = kind === "one" ? repository("work") : several("work"), part = "back";
+    if (kind === "one") { repository("work/back"); }
+    const {path} = await open(folder,"feature"), again = join(path,part);
+    git(join(folder,part),"worktree","remove",again);
+    mkdirSync(join(again,"cache"),{recursive:true}); writeFileSync(join(again,"cache/file"),"x");
+    const message = await refusal(remove(folder,"feature",true));
+    expect(message).toContain(JSON.stringify(again) + " has no Git data");
+    expect(message).not.toContain("not owned by");
+    rmSync(again,{recursive:true});
+    expect((await remove(folder,"feature",true)).errors).toEqual([]);
+    expect(existsSync(path)).toBe(false);
+});
+
+it.skipIf(process.platform === "win32")("puts a workspace back before it writes anything, because the disk may be full", async () => {
+    const folder = repository("work"), {path} = await open(folder,"feature");
+    git(folder,"worktree","lock",path);
+    const fs = (await import("node:module")).createRequire(import.meta.url)("node:fs") as typeof import("node:fs"), write = fs.writeFileSync, sync = (await import("node:module")).syncBuiltinESMExports;
+    const refused = vi.spyOn(fs,"writeFileSync").mockImplementation((...args) => {
+        // Git has answered. From here on there is no room.
+        if (!existsSync(path)) throw Object.assign(new Error("ENOSPC: no space left on device"),{code:"ENOSPC"});
+        return write(...args);
+    });
+    expect(refused).toBeDefined(); sync();
+    try { await remove(folder,"feature",true).catch(() => {}); } finally { refused.mockRestore(); sync(); }
+    expect(existsSync(join(path,"a.txt"))).toBe(true);
+    git(folder,"worktree","unlock",path);
+    expect((await remove(folder,"feature")).errors).toEqual([]);
 });

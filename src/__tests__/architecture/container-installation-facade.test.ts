@@ -105,7 +105,7 @@ describe("container installation native composition", () => {
     it("says why a tool does not run, installs it again and says so when that did not help", () => {
         const broken = result(0, "BROKEN", "node:internal/modules/cjs/loader:1228\n  throw err;\n\nError: Cannot find module './x.js'\n  at a\n\nNode.js v24.9.0\n");
         native.spawn.mockReturnValueOnce(result(0, "fixturecli")).mockReturnValueOnce(broken).mockReturnValueOnce(result(0)).mockReturnValueOnce(broken);
-        expect(() => setup.ensureTools("target", getToolByName("fixturecli")!)).toThrow("fixturecli was installed again and still does not run (Error: Cannot find module './x.js'). Run the same command again later");
+        expect(() => setup.ensureTools("target", getToolByName("fixturecli")!)).toThrow("fixturecli was installed and still does not run (Error: Cannot find module './x.js'). Run the same command again later");
         expect(console.error).toHaveBeenCalledExactlyOnceWith("fixturecli is installed but does not run (Error: Cannot find module './x.js'). Installing it again...");
         expect(spawnCalls()[2][1].at(-1)).toContain("npm install -g fixture-cli");
     });

@@ -1,3 +1,4 @@
+import { newDeviceFault } from "../../domain/device-name.mjs";
 /**
  * The synchronous direct transaction retains partial helper effects on failure.
  * Native workspace generation, repository authority and response formatting
@@ -17,7 +18,8 @@ export function createWindowsSandboxCreate(ports) {
         if (backend !== "windows-sandbox") return { kind: "skipped" };
         const id = deviceId || ports.deriveDeviceId(deviceName);
         const devices = ports.readDefinitions();
-        if (devices.some(device => device.id === id)) return { kind: "duplicate", id };
+        const fault = newDeviceFault(devices, String(id));
+        if (fault) return { kind: "refused", message: fault };
         /** @type {import('../../domain/lifecycle/windows-sandbox-create.mjs').WindowsSandboxCreatedDefinition<Helper>} */
         const device = {
             id, name: deviceName, backend, kind: "desktop", platform: "windows",

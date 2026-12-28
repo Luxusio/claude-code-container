@@ -1,3 +1,4 @@
+import type { Scope } from "./contract";
 import type { Project, Session } from "./store";
 import { folderName } from "./dom";
 import { placeOfCheckout } from "./family";
@@ -17,3 +18,6 @@ export function placeOf(s: Session, p: Project) {
         title:checkout ? [checkout,...others].map(c => c.path).join("\n") : "",
     };
 }
+/** The folder and the container of a session, for the panels that can do something about them. */
+export const scopeOf = ({project,refs:{cwdRef,environment,profile}}: Session): Scope =>
+    ({project,checkout:cwdRef,...(environment === "docker" && profile ? {profile} : {})});

@@ -1,8 +1,10 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { unaskedPlace } from "../git/adapters/links.js";
+import { redact } from "../git/adapters/process.js";
 import { commandsId, commandsIn, ownPrograms, settingsFrom } from "../git/adapters/settings.js";
 import { code, gitSandbox, type GitSandbox } from "./helpers/git-repository.js";
 
@@ -111,4 +113,19 @@ it("names what is asked about without any login, and tells two logins apart", ()
 it("keeps the order of the programs that give a login, and one that comes twice", () => {
     const listed = [["credential.helper","x"],["credential.https://a.example.helper","y"],["credential.helper",""],["credential.helper","x"]].map(([key,value]) => `global\0${key}\n${value}\0`).join("");
     expect(ownPrograms(settingsFrom(listed))).toEqual([["credential.helper",""],["credential.helper","x"],["credential.https://a.example.helper","y"],["credential.helper",""],["credential.helper","x"]]);
+});
+
+it("shows settings and output of any length without delay", () => {
+    const many = (piece: string) => piece.repeat(Math.ceil(200_000 / piece.length)), began = performance.now();
+    asked([["http.proxy",many("?")],["credential.helper","!" + many("echo ")]]);
+    redact(many("a"));
+    const directory = join(box.home,"other"), path = join(box.home,"place");
+    mkdirSync(directory); mkdirSync(path);
+    const own = (config: string) => { writeFileSync(join(directory,"config"),config); return unaskedPlace(path,directory,directory); };
+    own(many("\n"));
+    expect(performance.now() - began).toBeLessThan(5000);
+    expect(own("[core]\r\n\tworktree = \"" + path.replaceAll("\\","/") + "\"  \r\n")).toEqual([]);
+    expect(own("[core]\n\tworktree = " + directory + "\n")).toHaveLength(1);
+    expect(asked([["http.proxy","http://a/?x=1&?y=2"]])[0][1]).toBe("http://a/?x=•••&?y=•••");
+    expect(redact("push to https://me:pw@a.example/x failed")).toBe("push to https://a.example/x failed");
 });

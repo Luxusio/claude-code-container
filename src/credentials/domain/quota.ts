@@ -12,9 +12,11 @@ export interface Quota {
     state: "ready" | "unsupported" | "login" | "waiting";
 }
 
-/** Whether a new session would hit a limit now. Missing or outdated usage is not exhaustion. */
-export function exhausted(windows: readonly QuotaWindow[], now: number): {until?: number} | undefined {
-    const empty = (group: readonly QuotaWindow[]) => group.filter(w => w.remaining <= 0 && (w.reset === undefined || w.reset > now));
+/** How long a used up window counts that does not say when it resets. Only a CLI that runs could tell that there is room again. */
+const unnamed = 5 * 3600000;
+/** Whether a new session would hit a limit now. Missing or outdated usage is not exhaustion. `told`: when the CLI said this. */
+export function exhausted(windows: readonly QuotaWindow[], now: number, told = now): {until?: number} | undefined {
+    const empty = (group: readonly QuotaWindow[]) => group.filter(w => w.remaining <= 0 && (w.reset === undefined ? now - told < unnamed : w.reset > now));
     // Every empty window has to reset, so the last reset counts. Unknown resets make the time unknown.
     const until = (group: readonly QuotaWindow[]) => group.some(w => w.reset === undefined) ? undefined : Math.max(...group.map(w => w.reset!));
     const account = windows.filter(w => w.models === undefined), used = empty(account);

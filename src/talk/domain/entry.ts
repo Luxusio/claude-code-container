@@ -8,8 +8,8 @@ export type TalkEntry = {id: string; at: number} & (
     | {kind: "answer"; text: string}
     /** Something the agent did. `about`: the file, command or question it was about. */
     | {kind: "step"; tool: string; about: string; state: "running" | "done" | "failed"}
-    /** `summary`: the CLI shortened its own memory. `stopped`: the user ended the turn. */
-    | {kind: "note"; what: "summary" | "stopped"});
+    /** `summary`: the CLI shortened its own memory. `stopped`: the user ended the turn. `left`: steps before this place are left out. */
+    | {kind: "note"; what: "summary" | "stopped" | "left"});
 
 /** What one line of a file says. `ends`: the result of a step that began before. `gone`: other steps say what it did. */
 export type Told = TalkEntry | {ends: string; failed: boolean; gone?: true} | typeof unknown;
@@ -35,27 +35,37 @@ export function finder(entries: readonly TalkEntry[]) {
         return i >= 0 && there.splice(i,1).length > 0;
     };
 }
-/** The conversation so far. It takes lines in the order of the file and forgets the oldest entries. */
+/** The conversation so far. It takes lines in the order of the file and forgets the oldest entries. What was said and what the agent did
+ *  count apart, or a long piece of work would push out the words that it began with. */
 export function talk(kept = 400) {
-    const entries = new Map<string,TalkEntry>();
-    let dropped = false, missed = 0;
+    interface Placed { place: number; entry: TalkEntry }
+    const words = new Map<string,Placed>(), steps = new Map<string,Placed>();
+    /** `left`: the place of the newest step that was forgotten. */
+    let next = 0, left = -1, dropped = false, missed = 0;
     return {
         take(told: Told) {
             if ("unknown" in told) { missed++; return; }
             if ("ends" in told) {
-                if (told.gone) return void entries.delete(told.ends);
-                const step = entries.get(told.ends);
-                if (step?.kind === "step") entries.set(told.ends,{...step,state:told.failed ? "failed" : "done"});
+                if (told.gone) return void steps.delete(told.ends);
+                const step = steps.get(told.ends);
+                if (step?.entry.kind === "step") step.entry = {...step.entry,state:told.failed ? "failed" : "done"};
                 return;
             }
-            entries.set(told.id,told);
-            for (const id of entries.keys()) {
-                if (entries.size <= kept) break;
-                entries.delete(id);
-                dropped = true;
-            }
+            const same = told.kind === "step" ? steps : words;
+            same.set(told.id,{place:same.get(told.id)?.place ?? next++,entry:told});
+            if (same.size <= kept) return;
+            const [id,{place}] = same.entries().next().value!;
+            same.delete(id);
+            if (same === steps) { left = place; return; }
+            dropped = true;
+            // Without the words before them these steps say nothing.
+            for (const [step,s] of steps) if (s.place < place) steps.delete(step); else break;
         },
         /** `more`: something came before the first entry. `missed`: parts that were not understood. */
-        read:() => ({entries:[...entries.values()],more:dropped,missed}),
+        read() {
+            const all = [...words.values(),...steps.values()].sort((a,b) => a.place - b.place), entries = all.map(p => p.entry), isBetween = left > (words.values().next().value?.place ?? Infinity);
+            if (isBetween) { const i = all.findIndex(p => p.place > left); entries.splice(i,0,{id:"left",at:entries[i].at,kind:"note",what:"left"}); }
+            return {entries,more:dropped || left >= 0 && !isBetween,missed};
+        },
     };
 }

@@ -84,7 +84,7 @@ export const commands = {
     "var":{kind:"safe",real:true,known:["GIT_AUTHOR_IDENT"]}, "cat-file -e":{kind:"safe",known:["*"]}, "cat-file blob":{kind:"safe",known:["*"]},
     "cat-file --batch":{kind:"safe",known:[]}, "ls-files --stage":{kind:"safe",known:["-z"]}, "merge-base":{kind:"safe",known:["--is-ancestor","--fork-point","*"]},
     "ls-tree":{kind:"safe",known:["-r","-z","-l","--full-tree","--name-only","--format=%(objectmode) %(objectname) %(path)","*"]},
-    "check-ref-format":{kind:"safe",known:["*"]},
+    "check-ref-format":{kind:"safe",known:["*"]}, "check-attr":{kind:"safe",known:["-z","--stdin","conflict-marker-size"]},
 
     "status":{kind:"question",options:[outside]}, "diff":{kind:"question",options:[...plain,outside]}, "diff-index":{kind:"question",options:[...plain,outside]},
     "diff-tree":{kind:"question",options:plain}, "log":{kind:"question",options:[...plain,unsigned]}, "rev-list":{kind:"question"}, "ls-files":{kind:"question"},
@@ -129,7 +129,7 @@ const own = process.platform !== "win32";
 /** Windows gives the number of a program that has ended to another one, which must not be ended in its place. */
 const endAll = (child: ChildProcess, signal: NodeJS.Signals) => own || (child.exitCode === null && child.signalCode === null) ? endTree(child.pid,signal) : Promise.resolve();
 /** Addresses may carry a login. */
-export const redact = (value: string) => value.replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@]*@/gi,"$1");
+export const redact = (value: string) => value.replace(/([a-z0-9+.-]:\/\/)[^\s/@]*@/gi,"$1");
 
 export interface Question {
     cwd: string;
@@ -192,7 +192,7 @@ export function ask(args: Args, {cwd,env,config = [],input,limit = 4 * 1024 * 10
 export const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT";
 
 export interface WriteOptions { input?: string | Buffer; env?: NodeJS.ProcessEnv; timeout?: number; config?: string[];
-    /** Ends a command that prints nothing for this long. Only for commands that report progress. */
+    /** Ends a command that prints nothing for this long, however long it works otherwise. Only for commands that report progress. */
     idle?: number; signal?: AbortSignal;
     /** The folder that this change deletes. */
     removes?: string;
@@ -229,7 +229,7 @@ function sink() {
 export function change(cwd: string, args: New, options?: WriteOptions): Promise<Written>;
 export function change(cwd: string, args: Args, options: WriteOptions & {closed: Closed}): Promise<Written>;
 export function change(cwd: string, args: Args, options: WriteOptions = {}): Promise<Written> {
-    const {input,env = {},timeout = 15 * 60000,config = [],idle = Infinity,signal} = options, record = recorder.getStore();
+    const {input,env = {},idle = Infinity,timeout = idle === Infinity ? 15 * 60000 : 24 * 3600000,config = [],signal} = options, record = recorder.getStore();
     const output = sink(), answer = options.answer ? sink() : undefined;
     const release = () => { output.close(); answer?.close(); };
     return new Promise((ok,fail) => {
@@ -266,7 +266,7 @@ export function change(cwd: string, args: Args, options: WriteOptions = {}): Pro
             const said = answer?.read(0), all = output.read(Math.max(0,output.size() - outputLimit)) + (said ?? "");
             release();
             // Of a progress line only its last state is worth reading.
-            ok({code,timedOut,cancelled,output:redact(all).replace(/[^\n]*\r(?!\n)/g,"").trim(),...(said === undefined ? {} : {answer:said})});
+            ok({code,timedOut,cancelled,output:redact(all).replace(/(?<![^\n])[^\n]*\r(?!\n)/g,"").trim(),...(said === undefined ? {} : {answer:said})});
         });
     });
 }

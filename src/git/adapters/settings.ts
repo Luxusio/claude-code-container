@@ -75,10 +75,10 @@ const partsOf = (key: string) => /^([^.]+)\.(?:(.*)\.)?([^.]+)$/s.exec(key) ?? [
 const hidden = "•••";
 /** An address without its login and without the values of its query. */
 const openAddress = (value: string) => value.replace(/(:\/\/)[^/?#]*@/g,"$1" + hidden + "@").replace(/^[^/?#:@]*:[^/?#]*@/,hidden + "@")
-    .replace(/([?&][^=&#]*=)[^&#]+/g,"$1" + hidden);
+    .replace(/([?&][^?=&#]*=)[^&#]+/g,"$1" + hidden);
 /** Only plain words of an address or of a printed text are left out of a command, so that no part of a program can hide there. */
 const openCommand = (value: string) => value.replace(/(:\/\/)[\w.~%:+=-]+@/g,"$1" + hidden + "@")
-    .replace(/(\b(?:echo|printf)\b[^;&|`$()<>\n]*?password=)[^\s"'\\;&|`$()<>]+/g,"$1" + hidden);
+    .replace(/(\b(?:echo|printf)\b(?:(?!\b(?:echo|printf)\b)[^;&|`$()<>\n])*?password=)[^\s"'\\;&|`$()<>]+/g,"$1" + hidden);
 const openKey = (key: string) => {
     const [,section,sub,name] = partsOf(key);
     return sub === undefined ? key : [section,openAddress(sub),name].join(".");
@@ -307,14 +307,17 @@ export function clearPlaces(folder: string) {
         // An earlier server can have had the number of this one.
         if (!pid || mine.has(name)) continue;
         const processes = new Map([[pid,""]]);
+        let isOlder = false;
         try {
+            // Then its server had the number that this one has now.
+            isOlder = pid === process.pid && lstatSync(join(folder,name)).mtimeMs < performance.timeOrigin;
             for (const note of readdirSync(join(folder,name))) {
                 const found = /^process-(\d+)$/.exec(note);
                 if (found) processes.set(Number(found[1]),text(join(folder,name,note)));
             }
         } catch { continue; /* It belongs to somebody else, or is just gone. */ }
         // Git goes on without the server that started it. Until both have ended, there can be something to bring back.
-        if (![...processes].every(([number,started]) => hasEnded(number,started))) {
+        if (![...processes].every(([number,started]) => (isOlder && number === pid) || hasEnded(number,started))) {
             isDone = false;
             continue;
         }

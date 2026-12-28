@@ -1,3 +1,4 @@
+import { knownHostsOption } from "./helpers/ssh-options.js";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -27,7 +28,7 @@ const failure = (extra: Partial<NativeReceipt> = {}): NativeReceipt => ({
 });
 const device = { id: "macos-failure-evidence", name: "Private Evidence Fixture", provider: "tart", status: "running",
     ssh: { host: "PRIVATE-HOST", user: "PRIVATE-USER" }, helper: { remoteScriptPath: "/tmp/PRIVATE-HELPER.sh" } };
-const ownKnownHosts = (home: string) => ["-o", `UserKnownHostsFile=${join(home, ".ccc/devices/owners", ownerId(), "macos", device.id, "known_hosts")}`, "-o", `HostKeyAlias=${device.id}`];
+const ownKnownHosts = (home: string) => ["-o", knownHostsOption(join(home, ".ccc/devices/owners", ownerId(), "macos", device.id, "known_hosts")), "-o", `HostKeyAlias=${device.id}`];
 const start = () => jsonResult({ device: { id: device.id, backend: "macos-vm" } });
 
 describe("Mac desktop native failures through public presentation and readiness", () => {

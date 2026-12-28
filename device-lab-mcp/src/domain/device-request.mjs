@@ -306,7 +306,8 @@ export function selectBackendCatalog(catalog, backend) {
 }
 
 /** @typedef {(
- * {kind:'read-source'|'capture-screenshot'|'back'|'home'|'forward'|'recents'|'power'|'lock'|'unlock'|'read-clipboard'} |
+ * {kind:'read-source',pixels?:boolean} |
+ * {kind:'capture-screenshot'|'back'|'home'|'forward'|'recents'|'power'|'lock'|'unlock'|'read-clipboard'} |
  * {kind:'tap'|'double-tap',x:number,y:number} |
  * {kind:'long-press',x:number,y:number,durationMs:number} |
  * {kind:'swipe'|'drag',x1:number,y1:number,x2:number,y2:number,durationMs:number} |
@@ -325,7 +326,7 @@ export function selectBackendCatalog(catalog, backend) {
  * @returns {MobileEffectSelection} */
 export function selectMobileEffects(name, args, backend) {
     const android = backend.startsWith('android');
-    if (name === 'mobile_dump_ui') return {effects:[{kind:'read-source'}]};
+    if (name === 'mobile_dump_ui') return {effects:[{kind:'read-source',...(android ? {} : {pixels:true})}]};
     if (name === 'mobile_screenshot') return {effects:[{kind:'capture-screenshot'}]};
     if (name === 'mobile_tap' || name === 'mobile_double_tap') return {effects:[{
         kind:name === 'mobile_tap' ? 'tap' : 'double-tap',x:/** @type {number} */(args.x),y:/** @type {number} */(args.y)}]};

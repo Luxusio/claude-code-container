@@ -63,8 +63,7 @@ function noticeUnlinked(path: string): void {
 }
 
 /** `root`: the folder that gets a copy of its own. Without it, everything only moves on. */
-function copyDirRecursive(src: string, dest: string, depth: number = 0, root?: string): void {
-    if (depth > 20) throw new Error(`Source entry nesting is too deep to copy safely: ${src}`);
+function copyDirRecursive(src: string, dest: string, root?: string): void {
     const stat = lstatSync(src);
     if (stat.isSymbolicLink()) {
         copyLink(src, dest);
@@ -73,7 +72,7 @@ function copyDirRecursive(src: string, dest: string, depth: number = 0, root?: s
     } else if (stat.isDirectory()) {
         mkdirSync(dest, { recursive: true, mode: 0o700 });
         for (const entry of readdirSync(src)) {
-            copyDirRecursive(join(src, entry), join(dest, entry), depth + 1, root);
+            copyDirRecursive(join(src, entry), join(dest, entry), root);
         }
         // Its owner can always delete the copy again.
         chmodSync(dest, stat.mode & 0o777 | 0o700);
@@ -88,10 +87,10 @@ function copyDirRecursive(src: string, dest: string, depth: number = 0, root?: s
 
 /** Gives the copy its name when it is whole, as nobody could tell later who made a part of one. */
 export function copyEntry(src: string, dest: string): void {
-    const unfinished = join(dirname(dest), unfinishedCopy + basename(dest));
+    const unfinished = join(dirname(dest), unfinishedCopy + "entry");
     if (pathExistsStrict(dest)) throw new Error(`Something is already in this place: ${dest}`);
     try {
-        copyDirRecursive(src, unfinished, 0, src);
+        copyDirRecursive(src, unfinished, src);
         if (pathExistsStrict(unfinished)) renameSync(unfinished, dest);
     } catch (error) {
         try { rmSync(unfinished, { recursive: true, force: true }); } catch { /* The caller sees that the workspace is not empty. */ }

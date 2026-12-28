@@ -22,6 +22,8 @@ export interface ListedSession {
 export interface PastTalk { id: string; at: number; title?: string; runtime: string; environment: "local" | "docker"; profile: string; checkout?: string; project?: string; folder?: PlacedFolder; app?: true; open?: true; archived?: true }
 interface Reached {
     prompted(id: string): number | undefined;
+    /** When the user wrote in it last. */
+    wrote(id: string): number | undefined;
     askedByUser(id: string): boolean;
     mayLeaveTo(id: string, environment: string): boolean;
     instruct(id: string, text: string, message: string): unknown;
@@ -34,7 +36,7 @@ interface Ports {
     /** A project here is the one that the user sees. Its sessions can belong to one that was made for another working tree. */
     store(project: string): {read(): State; update<R>(change: (state: State) => R): R};
     list(project: string): Promise<ListedSession[]>;
-    past(project: string): Promise<{talks: PastTalk[]; incomplete: boolean}>;
+    past(project: string): Promise<{talks: PastTalk[]; incomplete: boolean; /** There are earlier ones. */ older?: boolean}>;
     /** The conversation that each session showed last. */
     conversations(sessions: string[]): Map<string,string>;
     kept: {read(place: KeptPlace, id: string): Promise<KeptTalk | undefined>};
@@ -79,7 +81,7 @@ const nameOf = ({title,label}: ListedSession) => label !== undefined && title.en
 /** `work`: what its session has from the main one. */
 interface Found extends Thread { work?: Work; keys: string[]; from: {session?: ListedSession; talk?: PastTalk}; standing?: Standing; activity?: ListedSession["activity"] }
 /** `talk`: no session shows the main conversation any more, but it goes on from its record. */
-interface Look { main?: {tool: string} & ({session: ListedSession; talk?: undefined; runs: boolean} | {session?: undefined; talk: PastTalk; runs: false}); threads: Found[]; /** Every session, also those that are no threads. */ sessions: ListedSession[]; incomplete: boolean }
+interface Look { main?: {tool: string} & ({session: ListedSession; talk?: undefined; runs: boolean} | {session?: undefined; talk: PastTalk; runs: false}); threads: Found[]; /** Every session, also those that are no threads. */ sessions: ListedSession[]; incomplete: boolean; older: boolean }
 
 export function createThreads(ports: Ports) {
     const {now,report} = ports, words = new Map<string,{at: number; words: Words}>(), looking = new Map<string,{again: boolean}>(), filling = new Set<string>();
@@ -149,7 +151,7 @@ export function createThreads(ports: Ports) {
                 ...(known?.byMain ? {byMain:true} : {}),...(talk.app ? {app:true} : {}),...(talk.open ? {open:true} : {}),...(said ? {words:said} : {})});
         }
         const kept = main ? undefined : past.talks.find(t => t.id === mainTalk && !t.archived);
-        return {...(main ? {main:{session:main,tool:main.refs.runtime,runs:runs(main)}} : kept ? {main:{talk:kept,tool:kept.runtime,runs:false as const}} : {}),threads:threads.sort((a,b) => b.at - a.at),sessions:all,incomplete:past.incomplete};
+        return {...(main ? {main:{session:main,tool:main.refs.runtime,runs:runs(main)}} : kept ? {main:{talk:kept,tool:kept.runtime,runs:false as const}} : {}),threads:threads.sort((a,b) => b.at - a.at),sessions:all,incomplete:past.incomplete,older:past.older === true};
     }
     const placeOf = ({session,talk}: Found["from"]): KeptPlace => talk ?? {runtime:session!.refs.runtime,environment:session!.refs.environment ?? "local",profile:session!.refs.profile ?? "default"};
     /** Another one after something was said, and after a run has ended, which has no later time of its own. */
@@ -253,7 +255,7 @@ export function createThreads(ports: Ports) {
     /** The user wrote in the main session since its turns were filled up last. */
     function refill(project: string, state: State) {
         const {main,filled = 0} = state, registry = ports.registry(project);
-        const at = main && registry?.askedByUser(main.session) ? registry.prompted(main.session) ?? 0 : 0;
+        const at = main && registry ? registry.wrote(main.session) ?? 0 : 0;
         if (at <= filled) return state;
         return store(project).update(s => { s.turns = automaticTurns; s.filled = at; return {...s}; });
     }
@@ -296,14 +298,14 @@ export function createThreads(ports: Ports) {
         },
         /** For the page. The last words follow with the next reading. */
         async read(project: string) {
-            const {main,threads,incomplete} = await look(project), state = refill(project,store(project).read()), newest = threads.slice(0,limits.index);
+            const {main,threads,incomplete,older} = await look(project), state = refill(project,store(project).read()), newest = threads.slice(0,limits.index);
             if (!filling.has(project)) {
                 filling.add(project);
                 void fill(newest).then(isNew => { if (isNew) ports.changed(project); }).catch(report).finally(() => filling.delete(project));
             }
             const names = new Map(threads.flatMap(t => t.keys.map(k => [k,t.title] as const)));
             const asks = new Map(threads.flatMap(t => t.state === "waiting" && t.session !== undefined ? [[t.id,ports.asks(t.project ?? project,t.session)] as const] : []));
-            return {main:main && {...(main.session ? {session:main.session.id} : {talk:{id:main.talk.id,runtime:main.talk.runtime,environment:main.talk.environment,profile:main.talk.profile,checkout:main.talk.checkout}}),tool:main.tool,runs:main.runs},had:state.main !== undefined,turns:state.turns,stopped:state.stopped === true,most:state.most,...(incomplete ? {incomplete:true} : {}),
+            return {main:main && {...(main.session ? {session:main.session.id} : {talk:{id:main.talk.id,runtime:main.talk.runtime,environment:main.talk.environment,profile:main.talk.profile,checkout:main.talk.checkout}}),tool:main.tool,runs:main.runs},had:state.main !== undefined,turns:state.turns,stopped:state.stopped === true,most:state.most,...(incomplete ? {incomplete:true} : {}),...(older ? {older:true} : {}),
                 threads:threads.map(({keys:_keys,from:_from,standing,activity:_activity,work:_work,...t}) => ({...t,...(standing?.why ? {why:standing.why} : {}),...(asks.get(t.id)?.length ? {asks:asks.get(t.id)} : {})})),
                 decisions:state.decisions.filter(d => !d.over).reverse().map(({over:_over,inside:_inside,...d}) => ({...d,...(names.has(d.by) ? {thread:names.get(d.by)} : {})}))};
         },
@@ -352,7 +354,7 @@ export function createThreads(ports: Ports) {
             if (isAsked && thread.runs) throw new ThreadError("conflict","It still works on the last question, and takes the next one after that. Wait until CCC reports its answer.");
             if (!isAsked && !takesMessages(thread.tool)) throw new ThreadError("unsupported","This tool takes no messages of CCC. The user can go on there, or you start a new thread and give it what it needs to know from thread_read.");
             if (thread.open && !thread.runs) throw new ThreadError("conversation-open","This conversation is open in another program. Ask the user to go on there or to close it first.");
-            if (!thread.byMain && await isBeyond(project,placeOf(thread.from).environment))
+            if (await isBeyond(project,placeOf(thread.from).environment))
                 throw new ThreadError("not-permitted","This thread works on the computer of the user, outside of your container, and you may not give work there. Nothing was sent. Tell the user, who can go on in that thread, or allow this session the environment \"local\" on its page in CCC.");
             // One that works already takes no place of others.
             return thread.state === "working" ? hand() : room(project,thread.session,hand);
@@ -402,14 +404,23 @@ export function createThreads(ports: Ports) {
             const made = store(project).update(s => {
                 const known = s.decisions.find(d => d.id === id);
                 if (known) return known;
+                // A container proves nothing about the user outside of it, so there it takes the place of its own decisions only.
+                const kept = confined ? s.decisions.filter(d => !d.over && !d.inside && (replaces.includes(d.id) || contradicted(s,topic,[]).includes(d))) : [];
+                if (kept.length) throw new ThreadError("not-permitted","This topic has a decision that was recorded outside of a container, and a session in a container cannot replace it: " + JSON.stringify(kept.map(({id,text}) => ({id,text})))
+                    + ". Nothing was recorded. If the user wants to change it, tell them to remove it on the page or to say so in a conversation on this computer.");
                 const against = contradicted(s,topic,replaces);
                 if (against.length) throw new ThreadError("conflict","There is already a decision about this topic: " + JSON.stringify(against.map(({id,text}) => ({id,text})))
                     + ". Nothing was recorded. If it says the same, leave it. Otherwise tell the user about it and ask which one counts. If the new one does, call decision_add again with the old ID in `replaces`.");
                 for (const d of s.decisions) if (replaces.includes(d.id)) d.over = true;
+                if (confined && s.decisions.length >= limits.decisions && !s.decisions.some(d => d.over || d.inside))
+                    throw new ThreadError("limit","The list of decisions is full, and a session in a container cannot take out one that was recorded outside of it. Nothing was recorded. Tell the user to remove one on the page that no longer counts, and record it then.");
                 const decision: Decision = {id,topic,text,by,at:now(),...(confined ? {inside:true} : {})};
                 s.decisions.push(decision);
                 // Those that no longer hold go first.
-                while (s.decisions.length > limits.decisions) s.decisions.splice(Math.max(0,s.decisions.findIndex(d => d.over)),1);
+                while (s.decisions.length > limits.decisions) {
+                    const over = s.decisions.findIndex(d => d.over);
+                    s.decisions.splice(over >= 0 ? over : confined ? s.decisions.findIndex(d => d.inside) : 0,1);
+                }
                 return decision;
             });
             ports.changed(project);

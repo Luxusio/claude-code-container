@@ -8,7 +8,7 @@ import type { Git } from "./git";
 
 /** Solving conflicts, and what the user typed for it. An unfinished edit waits here while another file or folder is shown. */
 export class Conflicts {
-    private readonly edits = createDrafts<{seen: string; text: string} | undefined>({fresh:() => undefined,written:Boolean,join:mine => mine});
+    private readonly edits = createDrafts<{path: string; seen: string; text: string} | undefined>({fresh:() => undefined,written:Boolean,join:mine => mine});
     readonly root = h("div",{class:"git-conflict",hidden:true});
     private readonly view = new ConflictView(this.root,(conflict,how) => this.resolve(conflict,how));
     constructor(private readonly git: Git) {}
@@ -23,10 +23,16 @@ export class Conflicts {
         if (id !== undefined && this.view.dirty) this.edits.set(this.key(id),this.view.edit);
         if (id !== next?.id) this.clear();
     }
-    /** Edits of files without a conflict are of no use any more. */
+    /** Edits of files without a conflict cannot be saved any more, so the user gets them back. */
     keep(rows: Row[]) {
-        const place = this.key(""), present = new Set(rows.map(r => this.key(r.id)));
-        this.edits.keep(key => !key.startsWith(place) || present.has(key));
+        const place = this.key(""), present = new Set(rows.map(r => this.key(r.id))), left: {path: string; text: string}[] = [];
+        this.edits.keep((key,edit) => {
+            const stays = !key.startsWith(place) || present.has(key);
+            if (!stays && edit) left.push(edit);
+            return stays;
+        });
+        if (left.length) this.git.message.say("편집하던 파일의 충돌이 그 사이 없어져 편집 내용을 파일에 넣지 않았습니다. 필요하면 아래에서 복사하세요.",
+            {kind:"state",output:left.map(({path,text}) => path + "\n" + text).join("\n\n")});
     }
     end() { this.edits.end(); }
     clear() { this.view.show(undefined); }
@@ -46,7 +52,7 @@ export class Conflicts {
     private async resolve(conflict: Conflict, how: Resolution): Promise<void> {
         const {app,folder,message,compare} = this.git, here = this.git.choices.now("folder");
         // What was typed is in no file yet, and a resolved conflict does not open again.
-        const shown = () => this.view.id === conflict.id, before = shown() ? this.view.edit.text : undefined;
+        const key = this.key(conflict.id), shown = () => this.view.id === conflict.id, before = shown() ? this.view.edit.text : undefined;
         const typed = how.choice !== "content" && this.view.dirty ? this.view.edit.text : undefined;
         if (typed !== undefined && !how.markers) {
             const instead = how.choice === "file" ? "작업 폴더에 있는 파일" : "선택한 쪽의 내용";
@@ -56,9 +62,13 @@ export class Conflicts {
         }
         try {
             const {told} = await folder.write([{request:{kind:"resolve",file:conflict.id,...how},seen:{[conflict.id]:conflict.seen}}],{done:() => "해결했습니다."});
+            // The user can have gone to another file or folder, and the edit was put aside.
+            const aside = this.edits.known(key)?.text;
+            if (aside === before) this.edits.forget(key);
             // The lines of another folder or of another file are nothing to close.
             if (!here()) return;
-            const now = shown() ? this.view.edit.text : before, later = now === before ? undefined : now;
+            this.edits.forget(key);
+            const now = shown() ? this.view.edit.text : aside ?? before, later = now === before ? undefined : now;
             if (shown()) { this.clear(); compare.close(); }
             if (later !== undefined) message.say("해결하는 동안 결과 칸에서 더 고친 내용은 파일에 들어가지 않았습니다. 필요하면 아래에서 복사하세요.",{output:later});
             else if (!told && typed !== undefined) message.say("결과 칸에서 고친 내용은 쓰지 않았습니다. 필요하면 아래에서 복사하세요.",{output:typed});

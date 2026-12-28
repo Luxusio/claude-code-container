@@ -1,0 +1,2 @@
+export const DEVICE_SCREENSHOT_LIMIT_BYTES: number;
+export const DEVICE_SCREENSHOT_ANSWER_LIMIT_BYTES: number;

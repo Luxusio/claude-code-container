@@ -527,7 +527,11 @@ export function createHyperVImagePreparation(ports: HyperVImagePreparationPorts)
                     ? "review the Microsoft Windows Server evaluation terms, then run ccc devices setup hyper-v --confirm --accept-windows-evaluation-license"
                     : notPrepared
                         ? "provide --source-image with a generalized Windows 11 VHDX, or use the automatic windows-server profile"
-                        : profileConflict ? conflictRemedy(detail, Boolean(sourceImage), profile, ownerId) : undefined,
+                       
+                        : profileConflict ? conflictRemedy(detail, Boolean(sourceImage), profile, ownerId)
+                            : detail.includes("hyper-v-host-disk-capacity-exceeded")
+                                ? "free disk space on the drive of the CCC folder (the image and 10 GB on top of it have to fit), then try again"
+                                : undefined,
             };
         }
     }

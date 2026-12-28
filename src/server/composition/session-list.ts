@@ -42,7 +42,7 @@ export function sessionList({projects,owner,agentsOf,conversations,names,closed,
         const all = await listSessions(owner,project), registry = agentsOf(project);
         for (const s of all) if (hasEnded(s)) registry?.over(s.id);
         const gone = all.filter(s => s.state === "lost").map(s => s.id);
-        if (gone.length) try { lost?.(project,gone); } catch (error) { report?.(error); }
+        try { lost?.(project,gone); } catch (error) { report?.(error); }
         return all;
     }
     /** The same for a start. What cannot be read cannot be repeated either: the new owner sets that file aside and begins an empty list. */
@@ -59,9 +59,10 @@ export function sessionList({projects,owner,agentsOf,conversations,names,closed,
         const isFinished = (a: Agent) => a.mode === "terminal" && agentsOf(project)?.place(a.id)?.checkouts !== undefined && (a.over || a.phase === "completed");
         return agents.filter(a => !a.removed && !hosted.some(s => s.id === a.id) && !isFinished(a));
     }
+    const checkoutsOf = (project: string) => projects.list(true).find(p => p.id === project)?.checkouts ?? [];
     /** Before the terminals are read: a session that starts meanwhile would look like one of another terminal. */
     async function commands(project: string) {
-        const folders = projects.list(true).find(p => p.id === project)?.checkouts.filter(c => c.state === "ready") ?? [];
+        const folders = checkoutsOf(project).filter(c => c.state === "ready");
         if (!commandsIn) return [];
         try { return (await Promise.all(folders.map(async ({id,path}) => (await commandsIn(path)).map(command => ({...command,checkout:id}))))).flat(); }
         catch (error) { report?.(error); return []; }
@@ -92,8 +93,9 @@ export function sessionList({projects,owner,agentsOf,conversations,names,closed,
         const isKnown = (c: typeof claimed[number]) => about.has(c.session) || hosted.some(s => s.id === c.session || s.pid === c.pid);
         const outside = claimed.filter(c => !isKnown(c));
         // An earlier server may know sessions that this one does not see, so nothing is forgotten then.
-        const listed = agentsOf(project) && new Set([...[...hosted,...elsewhere].map(s => s.id),...outside.map(c => c.session)]);
-        const given = names?.read(project,listed) ?? new Map<string,string>(), pinned = names?.pinned(project) ?? new Set<string>();
+        // Nor does anybody see the commands in a folder whose drive does not answer.
+        const listed = agentsOf(project) && !checkoutsOf(project).some(c => c.state === "away") && new Set([...[...hosted,...elsewhere].map(s => s.id),...outside.map(c => c.session)]);
+        const given = names?.read(project,listed || undefined) ?? new Map<string,string>(), pinned = names?.pinned(project) ?? new Set<string>();
         const shut = known(() => closed?.of(project,listed || undefined)), next = known(() => restored?.followed(project));
         const before = new Map([...next].map(([earlier,id]) => [id,earlier]));
         /** The session that goes on with one that the user knew. */

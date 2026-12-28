@@ -108,3 +108,17 @@ it("keeps a visit for the next question when the one before was given up", async
         expect(await visit).toMatchObject({status:200,body:"done"});
     } finally { own.close(); }
 });
+
+it("does not end a sign-in for which the container came in time, whether or not the browser waited", async () => {
+    const own = createSignInReturns(60_000,300,{alone:80,asked:5_000});
+    try {
+        const port = await free(), id = await wait(at(`http://localhost:${port}/callback`),own);
+        const gone = get({host:"127.0.0.1",port,path:"/callback?code=a",headers:{Host:`localhost:${port}`},agent:closingAgent}).on("error",() => { /* given up below */ });
+        await new Promise(done => setTimeout(done,30));
+        gone.destroy();
+        await new Promise(done => setTimeout(done,20));
+        // Longer than the time for a visit that nobody comes for.
+        expect(await own.next(id)).toBeNull();
+        expect(await own.next(id)).toBeNull();
+    } finally { own.close(); }
+});

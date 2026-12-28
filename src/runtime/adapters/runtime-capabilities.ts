@@ -2,7 +2,7 @@ import { spawnSync, type SpawnSyncOptionsWithStringEncoding } from "child_proces
 import { existsSync } from "fs";
 import { join } from "path";
 import type { RuntimeCapabilitiesObservationPorts } from "../ports/runtime-capabilities.js";
-import type { RuntimeName } from "../domain/container-runtime.js";
+import { ContainerEngineUnavailableError, type RuntimeName } from "../domain/container-runtime.js";
 import type { BoundNativeRuntimeRunner } from "./container-runtime-invocation.js";
 
 function decodeDockerRootlessOptions(raw: string): boolean {
@@ -29,7 +29,7 @@ export function createNativeRuntimeCapabilitiesObservations(
             encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"], timeout: 30_000, killSignal: "SIGKILL",
         });
         if ((result.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT") {
-            throw new Error(`${runtime} did not answer within 30 seconds, so nothing was started or changed. `
+            throw new ContainerEngineUnavailableError(`${runtime} did not answer within 30 seconds, so nothing was started or changed. `
                 + `Check it with: ${runtime} info. If that hangs, too, restart ${runtime === "docker" ? "Docker" : "Podman"}.`);
         }
         return result;

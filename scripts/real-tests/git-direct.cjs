@@ -109,6 +109,8 @@ sandbox(async t => {
     await panel.locator(".git-group",{hasText:"스테이징됨 1"}).waitFor();
     await panel.getByRole("button",{name:"파일 1개 커밋",exact:true}).click();
     await until(() => git("log","-1","--format=%s") === "바로 커밋","committed with the hook");
+    // The panel empties the message once it has the answer, and would take the next one with it.
+    await until(async () => await message.inputValue() === "","the panel knows of the commit with the hook");
     put("a.txt","3\n");
     git("add","a.txt");
     await panel.locator(".git-group",{hasText:"스테이징됨 1"}).waitFor();

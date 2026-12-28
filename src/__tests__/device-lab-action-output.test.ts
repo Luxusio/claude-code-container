@@ -60,6 +60,8 @@ describe("action-first output", () => {
         expect(actionResult("click", "device_click", raw, { detail: true })).toBe(raw);
     });
     it("keeps diagnostic provider capabilities callable without rewriting opaque payloads", () => {
+        expect(parse(actionResult("devices", "device_list", json({ devices: [{ id: "d", runtimeState: "running" }], partial: true, errors: [{ error: "broker-rpc-unavailable" }] }))))
+            .toEqual({ devices: [{ deviceId: "d", state: "running" }], partial: true, errors: [{ error: "broker-rpc-unavailable" }] });
         const result = parse(actionResult("devices", "device_backends", json({
             localBackends: [{ capabilities: ["device_screenshot", "mobile_tap"] }],
             output: { capabilities: ["opaque_device_token"] },

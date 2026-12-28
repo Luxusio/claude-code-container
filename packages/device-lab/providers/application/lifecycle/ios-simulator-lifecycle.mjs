@@ -1,3 +1,4 @@
+import { newDeviceFault } from "../../domain/device-name.mjs";
 import { bootLimitMs } from "../../domain/operation-limits.mjs";
 import { endedRecording } from "../../domain/lifecycle/machine-state.mjs";
 import { iosLifecycleClaimStatus, selectIosSimulatorMatches } from "../../domain/lifecycle/ios-simulator-lifecycle.mjs";
@@ -117,9 +118,8 @@ export function createIosSimulatorLifecycle(ports) {
 
         const id = deviceId || ports.iosDeviceId(deviceName);
         const devices = ports.readIosDevices();
-        if (devices.some((device) => device.id === id)) {
-            return textOutcome(`Device already exists for this owner: ${id}`);
-        }
+        const fault = newDeviceFault(devices, id);
+        if (fault) return textOutcome(fault);
 
         const simulatorDisplayName = simulatorName || `${ports.ownerSimulatorPrefix()}${ports.slug(deviceName)}`;
         let createdUdid = udid || null;
@@ -203,6 +203,11 @@ export function createIosSimulatorLifecycle(ports) {
             if (!discovery.available) return textOutcome(`iOS Simulator backend missing prerequisites: ${discovery.missing.join(", ")}`);
             ownedTarget = resolveOwnedSimulatorTarget(discovery.xcrun, device);
             if (ownedTarget.error !== undefined) return textOutcome(ownedTarget.error);
+        } else if (device.status !== "stopped") {
+            // Without its record nobody would turn it off. One that cannot be found or is not ours stays as it is.
+            discovery = ports.iosDiscovery();
+            const found = discovery.available ? resolveOwnedSimulatorTarget(discovery.xcrun, device) : null;
+            if (found?.error === undefined) ownedTarget = found;
         }
         const claim = claimIosLifecycle(deviceId, device, "delete");
         if (!claim.transition.matched) return iosLifecycleConflict(deviceId, "delete-claim", claim.transition);
@@ -231,14 +236,17 @@ export function createIosSimulatorLifecycle(ports) {
         }
         actual.appium = null;
 
-        if (deleteSimulator) {
-            if (force && device.status !== "stopped") {
-                const shutdown = ports.simulatorOperation(/** @type {IosSimulatorDiscovery} */ (discovery).xcrun, "shutdown", /** @type {{target: string}} */ (ownedTarget).target);
-                if (shutdown.kind === "succeeded") {
-                    actual.status = "stopped";
-                    actual.bootReady = false;
-                }
+        if (ownedTarget && force && device.status !== "stopped") {
+            const shutdown = ports.simulatorOperation(/** @type {IosSimulatorDiscovery} */ (discovery).xcrun, "shutdown", /** @type {{target: string}} */ (ownedTarget).target);
+            if (shutdown.kind === "succeeded") {
+                actual.status = "stopped";
+                actual.bootReady = false;
+            } else if (!deleteSimulator) {
+                abortIosLifecycle(deviceId, claim.lifecycle, device, actual);
+                return commandOutcome(shutdown.receipt);
             }
+        }
+        if (deleteSimulator) {
             const r = ports.simulatorOperation(/** @type {IosSimulatorDiscovery} */ (discovery).xcrun, "delete", /** @type {{target: string}} */ (ownedTarget).target);
             if (r.kind === "failed") {
                 abortIosLifecycle(deviceId, claim.lifecycle, device, actual);

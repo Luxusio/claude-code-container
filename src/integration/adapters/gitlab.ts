@@ -3,7 +3,7 @@ import { httpClient, maxPages, plain, readable, timeOf, wherever, type Call, typ
 import type { Service } from "./service.js";
 
 interface RawIssue { description?: unknown; id?: unknown; moved_to_id?: unknown; iid?: unknown; title?: unknown; state?: unknown; references?: {full?: unknown}; labels?: unknown; milestone?: {title?: unknown} | null; created_at?: unknown; author?: {username?: unknown} | null; assignees?: {id?: unknown; username?: unknown}[] }
-interface RawMerge { title?: unknown; author?: {name?: unknown; username?: unknown} | null; references?: {full?: unknown}; changes_count?: unknown; iid?: unknown; state?: unknown; source_branch?: unknown; target_branch?: unknown }
+interface RawMerge { title?: unknown; author?: {name?: unknown; username?: unknown} | null; references?: {full?: unknown}; changes_count?: unknown; iid?: unknown; state?: unknown; source_branch?: unknown; target_branch?: unknown; source_project_id?: unknown; target_project_id?: unknown }
 interface RawProject { id?: unknown; path_with_namespace?: unknown; default_branch?: unknown }
 const list = <T>(value: unknown) => (Array.isArray(value) ? value : []) as T[];
 const texts = (all: unknown[]) => all.map(v => plain(v,200)).filter(Boolean);
@@ -138,10 +138,17 @@ export function gitlab(connection: Connection, token: () => string, options?: Ht
                 return validRepository("gitlab",name) ? [{id:String(p.id),name,cloneUrl:baseUrl + "/" + name + ".git",defaultBranch:plain(p.default_branch),url:baseUrl + "/" + name}] : [];
             });
         },
+        mayWrite:(repository, signal) => inside(repository,signal,async now => {
+            const {value} = await call({path:"/projects/{0}",segments:[now],signal});
+            const {project_access:own,group_access:group} = (value as {permissions?: Record<string,{access_level?: unknown} | null>})?.permissions ?? {};
+            // From this level on, a member may push.
+            return [own,group].some(a => Number(a?.access_level) >= 30);
+        }),
         mergeRequests:signal => ({
             list:(repository, source, target) => inside(repository,signal,async now => {
                 const {value} = await call({path:"/projects/{0}/merge_requests",segments:[now],query:{source_branch:source,target_branch:target,state:"all",order_by:"created_at",sort:"desc",per_page:"100"},signal});
-                return list<RawMerge>(value).map(raw => merge(now,raw)).filter(m => m.source === source && (target === undefined || m.target === target));
+                // Anybody may propose a branch of the same name from a fork.
+                return list<RawMerge>(value).filter(raw => raw?.source_project_id === raw?.target_project_id).map(raw => merge(now,raw)).filter(m => m.source === source && (target === undefined || m.target === target));
             }),
             create:({repository,source,target,title,body}) => inside(repository,signal,async now =>
                 merge(now,(await call({path:"/projects/{0}/merge_requests",segments:[now],body:{source_branch:source,target_branch:target,title,description:body},write:true,signal})).value as RawMerge)),
@@ -149,9 +156,13 @@ export function gitlab(connection: Connection, token: () => string, options?: Ht
                 const request = {path:"/projects/{0}/merge_requests/{1}",segments:[now,id],signal};
                 const wanted = await Promise.all(people.map(p => personOf(p,signal)));
                 // GitLab replaces the whole list, and somebody may have asked others already.
-                const asked = list<{id?: unknown}>(((await call(request)).value as {reviewers?: unknown})?.reviewers).flatMap(r => typeof r?.id === "number" ? [r.id] : []);
+                const reviewersOf = (raw: unknown) => list<{id?: unknown}>((raw as {reviewers?: unknown})?.reviewers).flatMap(r => typeof r?.id === "number" ? [r.id] : []);
+                const asked = reviewersOf((await call(request)).value);
                 const reviewer_ids = [...new Set([...asked,...wanted])];
-                if (reviewer_ids.length > asked.length) await call({...request,method:"PUT",body:{reviewer_ids},write:true});
+                if (reviewer_ids.length === asked.length) return;
+                // GitLab leaves out whoever it does not take, without a word. An edition that allows only one person takes the first.
+                const taken = reviewersOf((await call({...request,method:"PUT",body:{reviewer_ids},write:true})).value), left = people.filter((_p,i) => !taken.includes(wanted[i]));
+                if (left.length) throw new IntegrationError("refused","GitLab이 받지 않은 사람: " + left.map(p => plain(p,100)).join(", ") + ". 이 GitLab에서 리뷰어를 여러 명 지정할 수 있는지, 프로젝트의 구성원인지 확인하세요.");
             }),
         }),
     };

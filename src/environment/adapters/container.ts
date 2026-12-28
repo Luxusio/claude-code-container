@@ -3,16 +3,17 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { z } from "zod";
 import { hostProgram, refreshProgramFolders } from "@ccc/device-lab/program-search.js";
-import { getRuntimeInvocation, resolveRuntime, runtimeSpawnSync } from "../../container-runtime.js";
+import { containerEngineCause, getRuntimeInvocation, resolveRuntime, runtimeSpawnSync } from "../../container-runtime.js";
 import { ATTACHED, FOLDERS_LABEL, hasFolders } from "../../container/adapters/attached-folders.js";
 import { containerChanges } from "../../container/adapters/container-changes.js";
 import { containerGitConfig, writtenGitConfig } from "../../container/domain/git-config.js";
-import { getContainerName, getCurrentImageId, inspectSessionContainerOwnership, isDockerRunning } from "../../docker.js";
+import { askEngine, getContainerName, getCurrentImageId, inspectSessionContainerOwnership } from "../../docker.js";
 import { placeInContainer } from "../../folder-access.js";
 import { locksDir, normalizeProfile } from "../../home-layout.js";
 import { observeActiveSessionsForContainer } from "../../session.js";
 import { createNativeSessionClaimObservationStore } from "../../session/adapters/session-claim-observation.js";
 import { captureNativeSessionOwnership } from "../../session/adapters/session-ownership.js";
+import { ContainerEngineUnavailableError } from "../../runtime/domain/container-runtime.js";
 import { sessionClaimPrefix } from "../../session/domain/session-claims.js";
 import { sessionLockOwner } from "../../session/domain/session-lock.js";
 import { getProjectId } from "../../utils.js";
@@ -97,17 +98,20 @@ export function leftContainer(root: string, profile: string): {containerId: stri
     return labels?.["ccc.managed"] === "true" && labels["ccc.project.path"] === root ? {containerId:details.Id,running:details.State.Running} : undefined;
 }
 
-/** After Docker failed. CCC_RUNTIME names it without a look whether it is there. */
-export function dockerProblem(): EngineProblem {
+/** After Docker failed. CCC_RUNTIME names it without a look whether it is there. `said`: its answer to `askEngine`. */
+export function dockerProblem(said: string): EngineProblem {
     refreshProgramFolders();
     const {error} = spawnSync(hostProgram("docker"),["--version"],{windowsHide:true,stdio:"ignore",timeout:5000,killSignal:"SIGKILL"});
-    return (error as NodeJS.ErrnoException | undefined)?.code === "ENOENT" ? "engine-missing" : "engine-unavailable";
+    if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return "engine-missing";
+    const cause = containerEngineCause(said);
+    return cause ? `engine-${cause}` : "engine-unavailable";
 }
-/** After the engine failed: which one was asked, if there is any. */
-export function engineProblem(): EngineProblem {
+/** After no engine was found with `failure`: which one was asked, if there is any. */
+export function engineProblem(failure: unknown): EngineProblem {
+    if (failure instanceof ContainerEngineUnavailableError && failure.lostContext) return "engine-context-missing";
     let runtime: string;
     try { runtime = resolveRuntime(); } catch { return "engine-missing"; }
-    return runtime === "docker" ? dockerProblem() : "engine-unsupported";
+    return runtime === "docker" ? dockerProblem("") : "engine-unsupported";
 }
 
 /** Waits synchronously. Only for the separate process. `left`: see `leftContainer`. */
@@ -118,8 +122,9 @@ export function observeContainer(root: string, profile: string, left = false): O
     const kept = isKept(all);
     try {
         if (getRuntimeInvocation().runtime !== "docker") return {state:"unavailable",reason:"engine-unsupported",claims,kept};
-        if (!isDockerRunning()) return {state:"unavailable",reason:dockerProblem(),claims,kept};
-    } catch { return {state:"unavailable",reason:engineProblem(),claims,kept}; }
+        const {runs,said} = askEngine();
+        if (!runs) return {state:"unavailable",reason:dockerProblem(said),claims,kept};
+    } catch (error) { return {state:"unavailable",reason:engineProblem(error),claims,kept}; }
     if (left) {
         const found = leftContainer(root,profile);
         if (found === undefined) return {state:"unverified",reason:"container-inspection-unavailable",claims,kept};

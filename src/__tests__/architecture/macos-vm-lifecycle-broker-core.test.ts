@@ -91,6 +91,43 @@ describe("broker macOS VM of somebody else", () => {
     });
 });
 
+describe("broker macOS snapshots of a deleted machine", () => {
+    const withSnapshots = () => ({ ...device(),
+        snapshots: [{ id: "a", provider: "tart", providerInstance: "ccc-owner-unit-snapshot-a" }, { id: "b", provider: "tart", providerInstance: "ccc-owner-unit-snapshot-b" }, { id: "c", provider: "tart", providerInstance: "my-own-mac" }],
+        restoreRecovery: { snapshotId: "a", candidateProviderInstance: "ccc-owner-unit-restore-1", supersededCandidateProviderInstances: ["ccc-owner-unit-restore-0"] } });
+    const deletions = (f: ReturnType<typeof fixture>, refuse: string[] = []) => {
+        const deleted: string[] = [];
+        f.ports.execute = effect => { if (refuse.includes(effect.target)) return native(false); deleted.push(effect.target); return native(); };
+        return deleted;
+    };
+
+    it("go with it, and a VM of somebody else stays", async () => {
+        const f = fixture(withSnapshots()), deleted = deletions(f);
+        expect(await createBrokerMacosVmLifecycle(f.ports).delete(f.input("device_delete"))).toMatchObject({ kind: "completed", success: true });
+        expect(deleted).toEqual(["ccc-owner-unit", "ccc-owner-unit-snapshot-a", "ccc-owner-unit-snapshot-b", "ccc-owner-unit-restore-1", "ccc-owner-unit-restore-0"]);
+        expect(f.current()).toBeNull();
+    });
+
+    it("all stay when the machine itself cannot be deleted", async () => {
+        const f = fixture(withSnapshots()), before = f.current(), deleted = deletions(f, ["ccc-owner-unit"]);
+        expect(await createBrokerMacosVmLifecycle(f.ports).delete(f.input("device_delete"))).toMatchObject({ kind: "operation-failed" });
+        expect(deleted).toEqual([]);
+        expect(f.current()).toBe(before);
+    });
+
+    it("stay in the record until they are gone, so that a repeated delete finishes", async () => {
+        const f = fixture(withSnapshots()), app = createBrokerMacosVmLifecycle(f.ports);
+        deletions(f, ["ccc-owner-unit-snapshot-b"]);
+        expect(await app.delete(f.input("device_delete"))).toMatchObject({ kind: "operation-failed", success: false });
+        expect(f.current()).toMatchObject({ snapshots: [{ id: "b" }, { id: "c" }], restoreRecovery: { candidateProviderInstance: "ccc-owner-unit-restore-1" } });
+        const deleted = deletions(f, ["ccc-owner-unit"]);
+        f.ports.observeMachine = () => "absent";
+        expect(await app.delete(f.input("device_delete"))).toMatchObject({ kind: "completed" });
+        expect(deleted).toEqual(["ccc-owner-unit-snapshot-b", "ccc-owner-unit-restore-1", "ccc-owner-unit-restore-0"]);
+        expect(f.current()).toBeNull();
+    });
+});
+
 describe("broker macOS SSH target", () => {
     it.each([["user", { sshUser: "-guest" }], ["host", { sshHost: "-host", sshUser: "guest" }]])("refuses creation with an unfit %s, for an image and for a definition alone", async (part, target) => {
         for (const more of [{ image: "base" }, {}, { provider: "vz" }]) {
@@ -259,6 +296,15 @@ describe("broker macOS launch reservation and recovery", () => {
         expect(await createBrokerMacosVmLifecycle(f.ports).start(f.input("device_start", { waitForBoot: true, bootTimeoutMs: 60000 })))
             .toMatchObject({ kind: "operation-failed", boot: { ok: false, reason: "machine-ended" } });
         expect(f.trace.filter(step => step.startsWith("sleep:"))).toHaveLength(1);
+    });
+
+    it("says why the machine ended while it booted", async () => {
+        const f = fixture();
+        f.ports.observeIp = () => ip(null, false);
+        f.ports.observeMachine = () => "stopped";
+        f.ports.endedStart = (_effect, started) => ({ ...started, ok: false, receipt: "the reason" });
+        expect(await createBrokerMacosVmLifecycle(f.ports).start(f.input("device_start", { waitForBoot: true, bootTimeoutMs: 60000 })))
+            .toMatchObject({ kind: "operation-failed", execution: { ok: false, receipt: "the reason" } });
     });
 
     it("uses a fresh operation identity for a new launch after confirmed recovery", async () => {

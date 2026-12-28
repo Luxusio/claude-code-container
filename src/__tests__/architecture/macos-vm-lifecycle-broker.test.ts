@@ -463,6 +463,17 @@ describe("authenticated macOS broker lifecycle", () => {
             expect((devices()[0].lifecycle as {runtimeId: string}).runtimeId).not.toBe((pending.lifecycle as {runtimeId: string}).runtimeId);
         } else expect(devices()).toEqual([pending]);
     });
+    it.skipIf(process.platform === "win32").each([false, true])("reports a Mac that Tart refuses to run, with its reason (waitForBoot=%s)", async waitForBoot => {
+        const tart = join(home, "tart");
+        writeFileSync(tart, `#!/bin/sh\ncase "$1" in run) sleep 0.3; echo "The number of VMs exceeds the system limit" >&2; exit 1;; list) echo '[{"Name":"ccc-${owner}-unit","State":"stopped","Running":false}]';; esac\n`);
+        chmodSync(tart, 0o755);
+        const base = await start(undefined, { providerPaths: { tart } });
+        writeBrokerDevices(owner, "macos", [device()]);
+        const started = await invoke(base, "device_start", { waitForBoot });
+        expect(started).toMatchObject({ status: 502, body: { ok: false, detail: expect.stringContaining("The number of VMs exceeds the system limit") } });
+        expect(devices()).toMatchObject([{ status: "starting" }]);
+    });
+
     it("redacts an unknown native start throw while retaining dispatched recovery facts", async () => {
         writeBrokerDevices(owner, "macos", [device()]);
         const base = await start(() => { throw Error("private-macos-native-launch-secret"); });
