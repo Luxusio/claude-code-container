@@ -41,7 +41,7 @@ const table = {
     "owner-incompatible":environment("user","열려 있는 터미널이 이 서버와 연결할 수 없는 다른 버전의 CCC에 속합니다. 그 세션을 끝내세요."),
     "older-server":environment("user","이전 버전의 CCC 서버가 이 프로젝트를 쓰고 있습니다. 그 서버를 끝내세요."),
     "restart-needed":environment("user","새로 설치한 CCC를 쓰려면 설정의 서버에서 서버를 다시 시작하세요."),
-    "runtime-missing":environment("user","선택한 CLI가 이 컴퓨터에 없습니다. 설치하세요."),
+    "runtime-missing":environment("user","선택한 AI 도구가 이 컴퓨터에 없습니다. 설치하세요."),
     "account-limit":account("event","limit"),
     "account-login":account("user","login"),
     "account-changed":account("user","changed"),

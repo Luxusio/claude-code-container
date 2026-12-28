@@ -284,10 +284,12 @@ sandbox(async t => {
     // 2026-12-28: 41227, because of the conversations of other agents in the list on the left, the threads, the drawn icons and what to do after a failure.
     // The same day: 44446, because the notices choose with the list of CCC, which the browser had drawn before, and every tip is one of CCC.
     // Later that day: 46735, because the search finds Korean names however they were typed, a late drawing leaves the field alone, and a button stays busy when it is drawn anew.
-    assert(first < 47800,"the first screen grew to " + first);
+    // In the night to 2026-12-29: 49372, because what was typed and not sent outlives the page, and is there before the first drawing.
+    assert(first < 50400,"the first screen grew to " + first);
     assert(later > 0 && later < 4000,"what follows the first screen by itself grew to " + later);
     // The conversation with the main agent stands there first, and beside it every list, so they come with the page.
     // 2026-12-28: 90181, 86300 before, because the lists, tips and checkboxes there are drawn by CCC and not by the browser.
     // Later that day: 95230, because of the same, and because a dialog of a task or an app keeps what the user wrote when somebody else changed it meanwhile.
-    assert(homeSize < 97000,"the home page grew to " + homeSize);
+    // In the night to 2026-12-29: 99582, for the same reason as the first screen.
+    assert(homeSize < 101000,"the home page grew to " + homeSize);
 });
