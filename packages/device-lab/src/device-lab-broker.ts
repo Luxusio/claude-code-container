@@ -70,6 +70,7 @@ import { desktopGuestCommand, desktopRemoteReadCommand, desktopRemoteReadOutputL
 import { spawn, spawnSync } from "child_process";
 import { accessSync, closeSync, constants as fsConstants, existsSync, fchmodSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, opendirSync, readFileSync, readlinkSync, readdirSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync, writeSync } from "fs";
 import { Agent as HttpAgent, createServer, request as httpRequest, type IncomingMessage, type Server, type ServerResponse } from "http";
+import { createServer as createTcpServer } from "net";
 import { constants as osConstants, homedir, hostname, uptime } from "os";
 import { basename, delimiter, dirname, isAbsolute, join, posix, relative, resolve, sep, win32 } from "path";
 import { fileURLToPath, pathToFileURL } from "url";
@@ -172,7 +173,7 @@ import {
 import { assertHyperVPrivateDeviceRoot, cleanupHyperVDeviceArtifacts, ensureHyperVPrivateDeviceRoot, hyperVDeviceIncarnationId, hyperVDeviceRoot, hyperVPrivateDeviceRoot, readHyperVIncarnationRecord, validHyperVIncarnationId, writeHyperVIncarnationRecord } from "./device-lab/broker/hyper-v/state.js";
 import { decodeHyperVLinuxSeedObservation, hyperVCreateCommand, hyperVCreateCompensationCommand, hyperVCreatePrologueCommand, hyperVDeleteCommand, hyperVGuestProvisionMediaCommand, hyperVLinuxGuiPrepareCommand, hyperVLinuxGuiReadyCommand, hyperVLinuxNetworkFinalizeCommand, hyperVLinuxScpUploadCommand, hyperVLinuxSeedCommand, hyperVLinuxSshExecCommand, hyperVLinuxSshReadyCommand, hyperVReadinessCommand, hyperVRebootCommand, hyperVSnapshotName, hyperVStartCommand, hyperVStatusCommand, hyperVStopCommand, hyperVVmName, parseHyperVCreatePrologueFailure, parseHyperVCreatePrologueObservation, parseHyperVDeleteObservation, parseHyperVReadiness, parseHyperVVmObservation, ownershipMarker } from "./host-control/hyper-v/index.js";
 import { iosSimulatorCreateCommand, iosSimulatorCreatedUdid, iosSimulatorDeleteCommand } from "@ccc/device-lab/device-lab/providers/ios-simulator.js";
-import { endUnusedBroker } from "./device-lab/broker/launch/adapters/unused-broker.js";
+import { countedRequests, endUnusedBroker } from "./device-lab/broker/launch/adapters/unused-broker.js";
 import { DEVICE_LAB_VERSION } from "./version.js";
 
 export const DEVICE_BROKER_DEFAULT_HOST = "127.0.0.1";
@@ -188,6 +189,8 @@ export const DEVICE_BROKER_ERROR_RESPONSE_LIMIT = 256 * 1024;
 export const DEVICE_BROKER_CONTROL_RESPONSE_LIMIT_BYTES = 1024 * 1024;
 export const DEVICE_BROKER_RPC_RESPONSE_LIMIT_BYTES = 64 * 1024 * 1024;
 const DEVICE_BROKER_STATUS_PROBE_TIMEOUT_MS = 5000;
+/** How much longer a broker of this CCC may leave a question unanswered before it counts as hung and is replaced. */
+const DEVICE_BROKER_SILENCE_MS = 10_000;
 const DEVICE_BROKER_INVALID_RESPONSE_RAW_LIMIT_BYTES = 32 * 1024;
 export const DEVICE_BROKER_INVENTORY_FILE_LIMIT = 256 * 1024;
 export const DEVICE_BROKER_INVENTORY_DEVICE_LIMIT = 200;
@@ -2325,10 +2328,11 @@ function retainRecentBrokerAttempt(attempts: unknown[], attempt: unknown) {
 
 export const retainRecentBrokerAttemptForTest = retainRecentBrokerAttempt;
 
-async function waitForHostBrokerReady(host: string, port: number, timeoutMs: number, cwd: string, expectedOwnerId: string, profile: string | undefined, statusTimeoutMs: number, healthTimeoutMs: number) {
+async function waitForHostBrokerReady(host: string, port: number, timeoutMs: number, cwd: string, expectedOwnerId: string, profile: string | undefined, statusTimeoutMs: number, healthTimeoutMs: number, ended: () => boolean) {
     const deadline = Date.now() + Math.max(1, timeoutMs);
     const attempts: unknown[] = [];
-    while (Date.now() < deadline) {
+    for (let last = false; Date.now() < deadline && !last;) {
+        last = ended();
         const remaining = Math.min(healthTimeoutMs, Math.max(1, deadline - Date.now()));
         const health = await probeHostBrokerHealth(host, port, remaining);
         retainRecentBrokerAttempt(attempts, health);
@@ -2368,10 +2372,9 @@ export async function ensureHostDeviceBroker(options: HostDeviceBrokerOptions = 
         env: {
             ...options.env,
             CCC_DEVICE_BROKER_PORT: String(port),
-            ...(options.sessionsDirectory ? { [DEVICE_BROKER_SESSIONS_VARIABLE]: options.sessionsDirectory } : {}),
         },
     });
-    const taken = (result: object) => "error" in result && result.error === "host-broker-incompatible";
+    const taken = (result: object) => "error" in result && (result.error === "host-broker-incompatible" || result.error === "host-broker-port-taken");
     const own = options.enabled === false || env.CCC_DEVICE_BROKER_AUTO_START === "0" ? undefined : ownSideBrokerPort(options);
     if (own !== undefined) {
         const result = await at(own);
@@ -2387,7 +2390,16 @@ export async function ensureHostDeviceBroker(options: HostDeviceBrokerOptions = 
     return usual;
 }
 
-async function ensureHostDeviceBrokerAt(options: HostDeviceBrokerOptions) {
+/** Whether a program has the port that a broker would listen at, or the system keeps it for something else. */
+function brokerPortTaken(host: string, port: number): Promise<boolean> {
+    return new Promise(resolve => {
+        const probe = createTcpServer();
+        probe.once("error", error => { resolve(["EADDRINUSE", "EACCES"].includes(String((error as NodeJS.ErrnoException).code))); });
+        probe.listen({ host, port, exclusive: true }, () => { probe.close(() => { resolve(false); }); });
+    });
+}
+
+async function ensureHostDeviceBrokerAt(options: HostDeviceBrokerOptions, again = false) {
     const bindHost = options.bindHost || options.host || DEVICE_BROKER_DEFAULT_HOST;
     const initial = normalizeBrokerOptions({ ...options, host: bindHost });
     const env = initial.env;
@@ -2436,6 +2448,12 @@ async function ensureHostDeviceBrokerAt(options: HostDeviceBrokerOptions) {
         // A broker that works for another session at this moment answers late. That does not make it broken.
         before = await probeHostBrokerHealth(probeHost, port, statusProbeTimeoutMs);
         prelaunchAttempts.push(before);
+        const patience = Date.now() + DEVICE_BROKER_SILENCE_MS;
+        while (!before.available && runtime?.pid === listener.pid && Date.now() < patience && options.mayReplace?.() !== false) {
+            await sleep(250);
+            before = await probeHostBrokerHealth(probeHost, port, Math.max(1, patience - Date.now()));
+            retainRecentBrokerAttempt(prelaunchAttempts, before);
+        }
     }
     const replace = (reason: unknown) => {
         const newer = typeof reason === "object" && (reason as { brokerNewerThanCli?: unknown } | null)?.brokerNewerThanCli === true;
@@ -2551,6 +2569,7 @@ async function ensureHostDeviceBrokerAt(options: HostDeviceBrokerOptions) {
     let logPath = join(brokerRoot(), "broker", "logs", "host-broker-pending.log");
     const spawnImpl = options.spawnImpl || spawn;
     if (options.profile && !env.CCC_PROFILE) env.CCC_PROFILE = options.profile;
+    if (options.sessionsDirectory) env[DEVICE_BROKER_SESSIONS_VARIABLE] = options.sessionsDirectory;
 
     let logFd: number | null = null;
     let discardUnspawned: (() => void) | undefined;
@@ -2593,15 +2612,21 @@ async function ensureHostDeviceBrokerAt(options: HostDeviceBrokerOptions) {
         const spawnedProcessStartToken = generation?.token ?? null;
         child.unref();
 
-        const ready = await waitForHostBrokerReady(probeHost, port, startupTimeoutMs, normalized.cwd, ownerId, options.profile, statusProbeTimeoutMs, probeTimeoutMs);
+        const ready = await waitForHostBrokerReady(probeHost, port, startupTimeoutMs, normalized.cwd, ownerId, options.profile, statusProbeTimeoutMs, probeTimeoutMs, () => exited);
         if (!ready.available) {
             const startupCleanup = startup.cleanup(generation);
+            if (exited && !again) {
+                // Its port was free a moment ago. Whoever has it now may be the broker of a start at the same time.
+                const now = await probeHostBrokerHealth(probeHost, port, statusProbeTimeoutMs);
+                if (now.available) return await ensureHostDeviceBrokerAt(options, true);
+            }
+            const portTaken = exited && await brokerPortTaken(bindHost, port);
             return {
                 ok: false,
                 ownerId,
                 launched: true,
                 reused: false,
-                error: "host-broker-health-timeout",
+                error: portTaken ? "host-broker-port-taken" : "host-broker-health-timeout",
                 host: bindHost,
                 probeHost,
                 port,
@@ -2635,6 +2660,8 @@ async function ensureHostDeviceBrokerAt(options: HostDeviceBrokerOptions) {
         );
         if (exited || !listenerVerified || !verifiedIdentity || verifiedIdentity.pid !== pid) {
             const startupCleanup = startup.cleanup(generation);
+            // The answer came from the broker of a start at the same time.
+            if (!again && (exited || (verifiedIdentity && verifiedIdentity.pid !== pid))) return await ensureHostDeviceBrokerAt(options, true);
             return {
                 ok: false,
                 ownerId,
@@ -11460,7 +11487,7 @@ export function createDeviceBrokerServer(options: DeviceBrokerOptions = {}): Ser
     const normalized = normalizeBrokerOptions(options);
     const startedAt = normalized.startedAt;
     const launchOwner = registerDeviceBrokerOwner(normalized.cwd, normalized.profile, options.ownerId);
-    const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
+    const server = createServer(countedRequests(async (req: IncomingMessage, res: ServerResponse) => {
         try {
             const url = new URL(req.url || "/", `http://${req.headers.host || `${normalized.host}:${normalized.port}`}`);
             if (url.pathname === "/health") {
@@ -11575,7 +11602,7 @@ export function createDeviceBrokerServer(options: DeviceBrokerOptions = {}): Ser
                 res.destroy();
             }
         }
-    });
+    }));
     server.once("close", stopAllBrokerPhysicalLeaseHeartbeats);
     // A reused PowerShell session outliving its broker holds a loaded Hyper-V module and a host
     // handle, which is worse than paying startup again. Tied to the same close event, but reference
@@ -11718,7 +11745,7 @@ export function startDeviceBrokerServe(
     const { runtimeFile } = normalizeBrokerOptions({ cwd, profile, host, port, startedAt, cliPath });
     const server = factory({ cwd, profile, host, port, startedAt, cliPath });
     deviceBrokerOwnerToken(ownerId);
-    if (sessions && DEVICE_BROKER_SIDE_PORTS.includes(port)) {
+    if (sessions) {
         endUnusedBroker(server, sessions, () => {
             if (readHostBrokerRuntime(runtimeFile)?.pid === process.pid) removeHostBrokerRuntime(runtimeFile);
             process.exit(0);
