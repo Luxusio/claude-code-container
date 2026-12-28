@@ -1,6 +1,9 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { devNull } from "node:os";
 import { dirname } from "node:path";
 import { ServerError } from "../../server/adapters/errors.js";
+import { freeze, type Seen } from "./frozen.js";
+import { closed } from "./links.js";
 import { ask, change, missing, ruleOf, type Args, type Question, type WriteOptions } from "./process.js";
 
 export { redact, type WriteOptions, type Written } from "./process.js";
@@ -23,9 +26,11 @@ export interface Result { code: number | null; out: Buffer; truncated: boolean }
 export interface ReadOptions extends Pick<Question,"input" | "config" | "limit" | "timeout" | "env" | "onData"> { codes?: number[] }
 /** A folder, and how Git reads it without the commands that the user has not allowed. */
 export interface Place { cwd: string; view: NodeJS.ProcessEnv }
+/** What a change needs to know of a repository, all from one moment. */
+export interface Source extends Place, Seen {}
 declare const asked: unique symbol;
-/** The user has allowed every command that this repository names. */
-export type Trusted<P extends Place = Place> = P & {readonly [asked]: true};
+/** The user has allowed every command that this repository names, and every hook in it. */
+export type Trusted<P extends Source = Source> = P & {readonly [asked]: true};
 /** In a folder that nobody has checked, only a command that starts no program. */
 type Asking = [place: Place, args: Args<"safe" | "question">, options?: ReadOptions] | [place: {cwd: string}, args: Args<"safe">, options?: ReadOptions];
 
@@ -46,13 +51,21 @@ export async function maybe(...[place,args,options]: Asking) {
     const {code,out} = await read(...[place,args,{...options,codes:[0,1]}] as Asking);
     return code === 0 ? out.toString("utf8").trimEnd() : undefined;
 }
-function begin(...asked: Parameters<typeof change>) {
-    const state = changes.getStore();
-    if (state) state.begun = true;
-    return change(...asked);
-}
 type Writing = Args<"change" | "note">;
-/** A change runs with the real settings, so the user must have allowed what they name. */
-export const write = ({cwd}: Trusted, args: Writing, options?: WriteOptions) => begin(cwd,args,options);
-/** A change without the commands that are not allowed. */
-export const writeWithout = ({cwd,view}: Place, args: Writing) => begin(cwd,args,{env:view});
+export const strayText = (path: string) => "이 저장소의 .git 안에 있는 링크 때문에 Git이 저장소 밖의 파일을 바꾸게 됩니다. 바꾼 것은 없습니다. "
+    + "링크를 지우거나 실제 파일로 바꾼 뒤 다시 시도하세요: " + path;
+async function begin(source: Source, args: Writing, options: WriteOptions, hooks: boolean) {
+    const {cwd,commonDir} = source, state = changes.getStore(), isNote = ruleOf(args).kind === "note";
+    // A note is for the real settings and starts nothing.
+    const frozen = isNote ? undefined : freeze(source,args,hooks);
+    try {
+        const look = closed(commonDir,path => new ServerError("not-permitted",strayText(path),{path}));
+        if (state) state.begun = true;
+        return await change(cwd,args,{...options,closed:look,started:frozen?.started,env:{...frozen?.env,...options.env},
+            config:[...(frozen?.config ?? ["core.hooksPath=" + devNull]),...(options.config ?? [])]});
+    } finally { frozen?.done(); }
+}
+/** A change with what the user has allowed, as it was when the repository was opened. */
+export const write = (repo: Trusted, args: Writing, options: WriteOptions = {}) => begin(repo,args,options,true);
+/** A change without the commands that are not allowed, and without any hook. */
+export const writeWithout = (repo: Source, args: Writing, options: WriteOptions = {}) => begin(repo,args,options,false);

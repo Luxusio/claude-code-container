@@ -18,14 +18,15 @@ import { inTurn, outcomeOf, planFor } from "../adapters/plans.js";
 import { destination } from "../adapters/remotes.js";
 import { pointState, pointStore } from "../adapters/points.js";
 import { allow, openRepository, operation, publicStatus, requireCommit, snapshot, trusted, type Repository, type Snapshot } from "../adapters/repository.js";
-import { changing, read, writeWithout } from "../adapters/run.js";
+import { changing, read, strayText, writeWithout, type Trusted } from "../adapters/run.js";
+import { strayIn } from "../adapters/links.js";
 import { worktrees } from "../adapters/worktrees.js";
 import { differences } from "../application/guard.js";
 import { createQueue } from "../application/queue.js";
 import type { Point, RepositorySummary, Request, Worktree } from "../domain/model.js";
 import { schemas } from "./schemas.js";
 
-const notAllowed = "이 저장소의 설정에 허용하지 않은 명령이 있습니다. 먼저 내용을 확인하고 허용하세요.";
+const notAllowed = "이 저장소의 설정이나 훅에 허용하지 않은 명령이 있습니다. 먼저 내용을 확인하고 허용하세요.";
 /** The shared part for working copies speaks to several pages, so it only gives a code and the words of Git. */
 async function inKorean<T>(work: () => Promise<T>): Promise<T> {
     try { return await work(); }
@@ -168,7 +169,12 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
     async function planned(place: Place, repo: Repository, id: string, request: Request, signal?: AbortSignal): Promise<Plan> {
         // A plan may run filters and merge drivers, so the question whether they are allowed comes first.
         const stop = (code: string, message: string): Plan => ({preview:{ids:{},facts:{},warnings:[],blocked:{code,message}}});
-        if (!trusted(repo)) return stop("untrusted",notAllowed);
+        // No hook runs in a push that nobody looks at.
+        const settled = (found: Repository): found is Trusted<Repository> =>
+            trusted(found) || (!found.refused.length && request.kind === "push" && !!request.unattended);
+        if (!settled(repo)) return stop("untrusted",notAllowed);
+        const stray = strayIn(repo.commonDir);
+        if (stray) return stop("not-permitted",strayText(stray));
         const now = await prepare(place,repo,id);
         if (now.now.running) return stop("running","Git이 이 폴더에서 아직 작업 중입니다. 끝난 뒤 다시 확인하세요.");
         const plan = await inKorean(() => planFor({...now,signal},request)), {run} = plan;
@@ -229,7 +235,7 @@ export const gitFeature = (outside = outsideUsers): FeatureFactory => context =>
     context.services.git.publish = async (project,checkout) => {
         const place = {project,checkout}, {id,repo} = await locate(place);
         // Even the question which branch is the default one goes to an address that these settings name.
-        if (!trusted(repo)) throw new ServerError("untrusted",notAllowed);
+        if (repo.refused.length) throw new ServerError("untrusted",notAllowed);
         const now = await look(repo);
         if (!now.branch || !now.head) throw new ServerError("no-branch","커밋이 있는 브랜치로 먼저 전환하세요.");
         const {remote,base} = await destination(repo,now.branch), request = {kind:"push" as const,remote,target:now.branch,upstream:true,unattended:true};

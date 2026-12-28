@@ -1,11 +1,13 @@
-import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { z } from "zod";
 import { nativeFolders } from "../../project/adapters/folders.js";
 import { ServerError } from "../../server/adapters/errors.js";
-import { jsonStore } from "../../server/adapters/json-store.js";
+import { featureDirectory, jsonStore } from "../../server/adapters/json-store.js";
 import { digest, fileState, readLink, text } from "./files.js";
+import { isHook } from "./hooks.js";
 import { read, text as answer } from "./run.js";
 
 /**
@@ -36,7 +38,9 @@ const hint = new RegExp("\\[(http|url|credential|protocol|ssh|transfer|fetch)|in
     + "|program|filter|driver|textconv|external|uploadpack|receivepack|vcs|update|lfs","i");
 const sizeLimit = 1024 * 1024;
 
-export interface Settings { own: Setting[]; user: Set<string> }
+export interface Settings { own: Setting[]; user: Set<string>;
+    /** The folder of the hooks, if a setting names one. `own`: only the repository does. */
+    hooksPath?: {value: string; own: boolean} }
 const same = (key: string, value: string) => key + "\n" + value;
 /** All settings in one moment, those of the repository apart. Undefined if Git refuses the folder. */
 export async function settingsOf(cwd: string): Promise<Settings | undefined> {
@@ -50,12 +54,17 @@ export async function settingsOf(cwd: string): Promise<Settings | undefined> {
 /** From what `git config --list --show-scope --null` prints. */
 export function settingsFrom(listed: string): Settings {
     const parts = listed.split("\0"), user = new Set<string>(), own: Setting[] = [];
+    let hooksPath: Settings["hooksPath"];
     for (let i = 0; i + 1 < parts.length; i += 2) {
         const entry = parts[i + 1], end = entry.indexOf("\n");
         const [key,value] = end < 0 ? [entry,"true"] : [entry.slice(0,end),entry.slice(end + 1)];
-        if (["local","worktree"].includes(parts[i])) own.push([key,value]); else user.add(same(key,value));
+        // These options are from CCC itself.
+        if (parts[i] === "command") continue;
+        const isOwn = ["local","worktree"].includes(parts[i]);
+        if (isOwn) own.push([key,value]); else user.add(same(key,value));
+        if (key === "core.hookspath") hooksPath = {value,own:isOwn && !user.has(same(key,value))};
     }
-    return {own,user};
+    return {own,user,...(hooksPath ? {hooksPath} : {})};
 }
 const partsOf = (key: string) => /^([^.]+)\.(?:(.*)\.)?([^.]+)$/s.exec(key) ?? [];
 const hidden = "•••";
@@ -137,16 +146,18 @@ function permitted(common: string) {
     return new Set(key ? store.read()[key]?.split(" ") : []);
 }
 export const commandsId = (commands: Setting[]) => digest(...commands.flat() as string[]);
+/** A session can make as many files as it wants, so for a hook only the whole hash of its content counts. */
+const permission = (command: Setting) => isHook(command) ? createHash("sha256").update(command[0] + "\0" + command[2]).digest("hex") : commandsId([command]);
 /** Working copies of one repository can have different commands, so each one is remembered on its own. */
 export function notAllowed(common: string, commands: Setting[]) {
     if (!commands.length) return [];
     const known = permitted(common);
-    return commands.filter(command => !known.has(commandsId([command])));
+    return commands.filter(command => !known.has(permission(command)));
 }
 export function trust(common: string, commands: Setting[]) {
     const key = permissionKey(common);
     if (!key) throw new ServerError("not-readable","저장소의 .git 폴더를 읽을 수 없어 허용을 저장하지 못했습니다.");
-    store.update(all => { all[key] = [...new Set([...all[key]?.split(" ") ?? [],...commands.map(command => commandsId([command]))])].join(" "); });
+    store.update(all => { all[key] = [...new Set([...all[key]?.split(" ") ?? [],...commands.map(permission)])].join(" "); });
 }
 /** What Git may see. Of a filter that is not allowed nothing is left: `required` without its command would make Git give up. */
 function without(own: Setting[], refused: Setting[]) {
@@ -190,39 +201,61 @@ export function writeSettings(settings: Setting[], place: string, base: string):
     }
     return files;
 }
-/** Makes `place` stand for the shared Git directory: other settings, everything else is the real one, also for writing. */
-export function fillPlace(place: string, common: string, files: PrivateFiles) {
+/** Git replaces these files, so a link can be there before they are. */
+const singles = ["packed-refs","shallow","HEAD"];
+/** Windows allows links to files only with an extra right. Without it these are copies, which have to follow the real ones. */
+function followCopies(place: string, common: string) {
+    for (const name of singles) {
+        const at = join(place,name), from = join(common,name), copy = lstatSync(at,{throwIfNoEntry:false}), now = lstatSync(from,{throwIfNoEntry:false});
+        if (copy?.isSymbolicLink()) continue;
+        if (!now) rmSync(at,{force:true});
+        else if (!copy || copy.size !== now.size || copy.mtimeMs !== now.mtimeMs) { copyFileSync(from,at); utimesSync(at,now.atime,now.mtime); }
+    }
+}
+/** Makes `place` stand for the shared Git directory: other settings, everything else is the real one, also for writing.
+ *  Answers false if some files are only copies. */
+export function fillPlace(place: string, common: string, files: PrivateFiles, more: readonly string[] = []) {
+    let linked = true;
     for (const [name,patterns] of files.lists) writeFileSync(join(place,name),patterns);
     writeFileSync(join(place,"config"),files.config);
-    for (const name of ["objects","refs","reftable","packed-refs","shallow","HEAD","logs","worktrees","info","lfs"]) {
-        const target = join(common,name), file = ["packed-refs","shallow","HEAD"].includes(name);
-        // Git may create the files later. Through the link they end up in the real directory.
+    for (const name of ["objects","refs","reftable",...singles,"logs","worktrees","info","lfs",...more]) {
+        const target = join(common,name), file = singles.includes(name);
+        // What Git creates later ends up in the real directory through the link.
         if (!file && !existsSync(target)) continue;
         try { symlinkSync(target,join(place,name),file ? "file" : "junction"); }
-        // Windows allows links to files only with an extra right.
-        catch (error) { if (process.platform !== "win32" || !file) throw error; if (existsSync(target)) copyFileSync(target,join(place,name)); }
+        catch (error) { if (process.platform !== "win32" || !file) throw error; linked = false; }
     }
+    if (!linked) followCopies(place,common);
+    return linked;
 }
 
+const isRunning = (pid: number) => { try { process.kill(pid,0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code !== "ESRCH"; } };
 /** Removes the settings that a killed process left behind: they can hold a login. */
-function clearPlaces() {
-    for (const name of readdirSync(tmpdir())) {
-        const pid = Number(/^ccc-git-(?:view|copy)-(\d+)-/.exec(name)?.[1]);
-        if (!pid) continue;
-        try { process.kill(pid,0); }
-        catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== "ESRCH") continue;
-            try { rmSync(join(tmpdir(),name),{recursive:true,force:true}); } catch { /* It belongs to somebody else. */ }
-        }
+function clearPlaces(folder: string) {
+    for (const name of readdirSync(folder)) {
+        const pid = Number(/^ccc-git-(?:view|copy|change)-(\d+)-/.exec(name)?.[1]);
+        if (!pid || isRunning(pid)) continue;
+        // Git goes on without the server that started it.
+        let git = 0;
+        try { git = Number(text(join(folder,name,"pid"))); } catch { /* Git had not begun, or this is of another kind. */ }
+        if (git && isRunning(git)) continue;
+        try { rmSync(join(folder,name),{recursive:true,force:true}); } catch { /* It belongs to somebody else. */ }
     }
 }
-let cleared = false;
-/** A folder for copies of settings: a view stays while this process runs, a copy only for one piece of work. */
-export function temporaryPlace(kind: "view" | "copy") {
-    if (!cleared) clearPlaces();
-    cleared = true;
-    return mkdtempSync(join(tmpdir(),`ccc-git-${kind}-${process.pid}-`));
+const cleared = new Set<string>();
+/** A folder for copies of settings: a view stays while this process runs, a copy only for one piece of work, and a change for one
+ *  run of Git. That one also holds programs, which some systems do not start from their folder for temporary files. */
+export function temporaryPlace(kind: "view" | "copy" | "change") {
+    const folder = kind === "change" ? featureDirectory("git-changes") : tmpdir();
+    if (!cleared.has(folder)) clearPlaces(folder);
+    cleared.add(folder);
+    return mkdtempSync(join(folder,`ccc-git-${kind}-${process.pid}-`));
 }
+
+/** What may stand in a private copy. The rest is an alias, names a file whose content is in the list already, would let the repository
+ *  choose the folder in which Git writes, or names hooks: those come from hooks.ts or not at all. */
+export const visible = (own: Setting[], refused: Setting[]) => without(own,refused)
+    .filter(([key]) => !/^(include(if\..*)?\.path|alias\..*)$/s.test(key) && !["core.worktree","extensions.worktreeconfig","core.hookspath"].includes(key));
 
 const views = new Map<string,number>(), unusedMs = 10 * 60000;
 let root: string | undefined;
@@ -231,12 +264,12 @@ let root: string | undefined;
  * allowed. An alias is one too: CCC uses none, but Git looks for one when it lacks a program. A command that is added a moment later has no effect. The place of the settings is kept for the next question.
  */
 export function viewOf({directory,common}: {directory: string; common: string}, cwd: string, own: Setting[], refused: Setting[]): NodeJS.ProcessEnv {
-    const kept = without(own,refused).filter(([key]) => !/^(include(if\..*)?\.path|alias\..*)$/s.test(key) && !["core.worktree","extensions.worktreeconfig"].includes(key));
+    const kept = visible(own,refused);
     if (!root) {
         const made = root = temporaryPlace("view");
         process.once("exit",() => rmSync(made,{recursive:true,force:true}));
     }
-    const links = ["objects","reftable","logs","worktrees","info","lfs"].filter(name => existsSync(join(common,name)));
+    const links = ["objects","reftable","logs","worktrees","info","lfs","remotes","branches"].filter(name => existsSync(join(common,name)));
     const files = writeSettings(kept,"@",cwd), place = join(root,digest(directory,cwd,...links,files.config,...files.lists.values()));
     const now = Date.now();
     for (const [old,used] of views) if (old !== place && now - used > unusedMs) { views.delete(old); rmSync(old,{recursive:true,force:true}); }
@@ -245,6 +278,7 @@ export function viewOf({directory,common}: {directory: string; common: string}, 
         mkdirSync(place,{recursive:true,mode:0o700});
         fillPlace(place,common,writeSettings(kept,place,cwd));
     }
+    if (process.platform === "win32") followCopies(place,common);
     // After it has removed a working tree Git tries to remove the folder of all of them. Windows then removes the link to it, even if others are left.
     for (const name of links) if (!existsSync(join(place,name))) symlinkSync(join(common,name),join(place,name),"junction");
     views.set(place,now);

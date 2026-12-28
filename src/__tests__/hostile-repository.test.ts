@@ -8,6 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as extensionSource from "../plugin/adapters/git-source.js";
 import type { References, Request, Worktree } from "../git/domain/model.js";
 import { schemas } from "../git/presentation/schemas.js";
+import { closed } from "../git/adapters/links.js";
 import { ask, change as changeWith } from "../git/adapters/process.js";
 import * as checkouts from "../integration/adapters/checkout.js";
 import * as talkNames from "../talk/adapters/find.js";
@@ -208,7 +209,7 @@ async function changeEverything() {
         const {value:look} = await quietly("preview " + request.kind,f.preview(request));
         expect(look?.blocked,request.kind).toBeUndefined();
         const answer = await f.run({...request,...(look!.confirm ? {[look!.confirm.field]:true} : {})} as Request,look!.ids);
-        // The page names the hooks in `.git/hooks`, and the user starts them with the change. Everything else needs an answer of its own.
+        // The user has allowed the hooks in `.git/hooks`. Everything else needs an answer of its own.
         expect(ran().filter(name => !name.startsWith("own-")),"run " + request.kind).toEqual([]);
         done.set(request.kind,request);
         return answer;
@@ -290,8 +291,11 @@ it("starts none of its programs for any request of the page before the user has 
     plant(silent());
     change();
     ran();
-    expect((await quietly("gitStatus",f.status())).value!.untrusted).toBeUndefined();
+    const asks = (await quietly("gitStatus",f.status())).value!.untrusted!;
+    // Only the hooks, which then run with the changes.
+    expect(asks.commands.filter(command => !command.startsWith("훅 "))).toEqual([]);
     await lookAtEverything();
+    await quietly("gitTrust",f.api("gitTrust",{id:asks.id}));
     const requests = await changeEverything();
     expect([...requests.keys()].sort()).toEqual(kinds());
 
@@ -471,7 +475,8 @@ it("starts none of its programs for any single use of Git by repositories, integ
             },
         },
     };
-    expect(Object.keys(repositoryGit)).toEqual(["nativeGit"]);
+    // `fill` uses the other one.
+    expect(Object.keys(repositoryGit)).toEqual(["handOver","nativeGit"]);
     const present = {worktrees:fromWorktrees(),nativeGit:Object.keys(nativeGit),checkouts:Object.keys(checkouts),talkNames:Object.keys(talkNames),extensionSource:Object.keys(extensionSource)};
     for (const [area,names] of Object.entries(present)) {
         expect(Object.keys(uses[area]).sort(),area).toEqual(names.sort());
@@ -509,7 +514,7 @@ it("starts no alias in the place of a program for a made-up kind of address",asy
     expect(await started()).toEqual(["alias"]);
     try { worktrees.createWorkspace(box.root,"task"); } catch { /* one file cannot be written */ }
     expect(await started(),"create").toEqual([]);
-    await changeWith(box.root,["fetch","origin"]);
+    await changeWith(box.root,["fetch","origin"],{closed:closed(join(box.root,".git"),path => new Error(path))});
     expect(await started(),"fetch").toEqual([]);
     await ask(["ls-remote","--","origin"],{cwd:box.root,env:{GIT_ALLOW_PROTOCOL:undefined}});
     expect(await started(),"ls-remote").toEqual([]);
@@ -523,7 +528,7 @@ it("knows every file that starts Git or uses the part that does",() => {
     // The page reaches only a part of `worktree.ts`, which is compared above. The rest is for `ccc` in a terminal, in a folder that the user opened there.
     expect(having(/\b(spawn|spawnSync|exec|execSync|execFile|execFileSync|startProgram|runner)\(\s*(?:hostProgram\()?["'`]git\b/))
         // The one in `credentials` reads only the settings of the computer, in the home folder.
-        .toEqual(["credentials/adapters/system-line-ends.ts","git/adapters/process.ts","worktree.ts"]);
+        .toEqual(["credentials/adapters/system-line-ends.ts","git/adapters/host-git.ts","git/adapters/process.ts","worktree.ts"]);
     // `files.js` only reads files, and `lock.js` only keeps others waiting.
     expect(having(/from "[^"]*git\/adapters\/(?!(files|lock)\.js)/))
         .toEqual(["integration/adapters/checkout.ts","plugin/adapters/git-source.ts",
@@ -534,7 +539,7 @@ it("knows every file that starts Git or uses the part that does",() => {
             "server/composition/past-talks.ts",
             // Makes a repository in the empty folder of a new project.
             "server/presentation/api.ts","talk/adapters/find.ts",
-            // Uses only the rule about commands.
+            // Uses only host-git.ts, which stands in the place of `spawnSync` there.
             "worktree.ts"]);
     // `safe-git.ts` passes on what starts Git. Everything that `git.ts` makes of it is compared above.
     expect(having(/["'][^"']*\/safe-git\.js["']/)).toEqual(["repository/adapters/git.ts"]);

@@ -7,6 +7,7 @@ import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { readStableProcessStart } from "@ccc/device-lab/device-lab-process-identity.js";
 import { surviving } from "../git/adapters/lock.js";
+import { closed } from "../git/adapters/links.js";
 import { change } from "../git/adapters/process.js";
 import type { LostCommit, References, Request, Status } from "../git/domain/model.js";
 import { code, gitSandbox, type GitSandbox } from "./helpers/git-repository.js";
@@ -17,7 +18,7 @@ afterEach(() => { process.env.PATH = path; box.close(); });
 
 const save = (name: string, content: string, message = name) => { box.put(name,content); box.git("add","-f",name); box.git("commit","-qm",message); return box.git("rev-parse","HEAD"); };
 const at = (cwd: string) => (...args: string[]) => execFileSync("git",args,{cwd,encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trimEnd();
-const hook = (name: string, body: string) => { const file = join(box.root,".git/hooks",name); mkdirSync(join(box.root,".git/hooks"),{recursive:true}); writeFileSync(file,"#!/bin/sh\n" + body); chmodSync(file,0o755); };
+const hook = (name: string, body: string) => box.hook(name,body);
 /** Another program that acts directly before CCC's own Git command, once. */
 function before(command: string, script: string) {
     const bin = join(box.home,"bin"), real = realProgram("git");
@@ -304,7 +305,7 @@ it("does not let a silent remote hold up local work, and stops it on request", a
         // Only a command that prints nothing at all is given up.
         const run = (script: string) => {
             writeFileSync(join(box.root,".git/hooks/pre-commit"),"#!/bin/sh\n" + script + "\n",{mode:0o755});
-            return change(box.root,["commit","-q","--allow-empty","-m","x"],{idle:1500});
+            return change(box.root,["commit","-q","--allow-empty","-m","x"],{idle:1500,closed:closed(join(box.root,".git"),path => new Error(path))});
         };
         expect(await run("sleep 20")).toMatchObject({timedOut:true}); expect(await run("for i in 1 2 3 4 5; do printf \"$i%%\\r\"; sleep 0.6; done; echo end")).toMatchObject({code:0,timedOut:false,output:"end"});
     } finally { server.close(); for (const s of sockets) s.destroy(); }

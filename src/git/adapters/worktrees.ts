@@ -6,12 +6,14 @@ import type { Outcome, Worktree } from "../domain/model.js";
 import { realBranch, usedBy } from "./branches.js";
 import type { LookOptions, Seen } from "../../repository/application/working-copies.js";
 import { objections } from "../../repository/domain/index.js";
-import { readLink } from "./files.js";
+import { correctMarker, readLink } from "./files.js";
+import { handOver } from "../../repository/adapters/git.js";
 import { surviving } from "./lock.js";
 import { blocked, branchName, late, must, names, plan, refusal, refused, sessionIds, type Context, type Of, type Plan, type Surroundings } from "./plan.js";
 import { worktreeList } from "./reading.js";
+import type { Settings } from "./settings.js";
 import { commitOf, digest, openRepository, snapshot, type Repository } from "./repository.js";
-import { maybe, read, text, write, writeWithout, type Written } from "./run.js";
+import { maybe, read, text, write, writeWithout, type Trusted, type Written } from "./run.js";
 
 export type Found = Pick<Worktree,"id" | "path" | "name" | "main" | "here" | "head" | "branch" | "locked" | "missing" | "container" | "holds">;
 const content = (file: string) => readFile(file,"utf8").then(value => value.trim(),() => "");
@@ -76,13 +78,13 @@ export async function addedWorktree(repo: Repository, around: Surroundings, requ
 /**
  * Settings can count for this folder or its branch only (`includeIf`), so the user may never have been asked about their
  * commands. They show in the new copy while it has no files. If there are such commands, the files are written without them.
- * Answers what the user has to know, or undefined if Git may do the rest with all settings.
+ * Answers what the user has to know, or the settings with which Git may do the rest.
  */
-async function guardedFiles(path: string): Promise<string | undefined> {
+async function guardedFiles(path: string): Promise<string | Settings> {
     const opened = await openRepository(path).catch(() => undefined);
     if (!opened) return noFiles;
-    const {refused} = opened;
-    if (!refused.length) return undefined;
+    const {refused,settings} = opened;
+    if (!refused.length) return settings;
     await writeWithout(opened,["reset","--hard","--quiet","--no-recurse-submodules"]);
     if (!filled(path)) return noFiles;
     return "저장소 설정에 이 사본에서만 쓰이는 명령이 있습니다. 실행하지 않고 파일을 만들었으니 사본을 열어 확인하세요: " + names(refused.map(([key]) => key));
@@ -97,12 +99,16 @@ export async function addWorktree({repo,around}: Context, request: Of<"worktree-
     const label = (name ?? from?.slice(0,8) ?? "copy").replace(/[^\p{L}\p{N}._-]+/gu,"-");
     const path = around.copies.vacant(repo.commonDir,label,list.map(w => w.path));
     return plan({from:from ?? "gone",branch:existing ?? "new",path},{target:name,targetSha:from,path},async () => {
-        const add = (options: string[], config: string[] = []) => write(repo,["worktree","add","--no-guess-remote",...options],{config});
+        /** The hooks are always those of this folder, which the user has allowed. */
+        const add = async (options: string[], from: Trusted<Repository> = repo) => {
+            const written = await write(from,["worktree","add","--no-guess-remote",...options]);
+            // Git has written these with the private settings that only this command had.
+            if (existsSync(join(path,".git"))) { correctMarker(path,repo.commonDir); await handOver(path); }
+            return written;
+        };
         const failed = (written?: Pick<Written,"output" | "timedOut">) =>
             refused("worktree-failed","작업 사본을 만들지 못했습니다.",written ?? {output:"",timedOut:false});
-        // Older versions start another Git inside the new folder already here, where other hooks could count.
-        const hooks = await maybe(repo,["config","--get","core.hooksPath"]) ?? join(repo.commonDir,"hooks");
-        const empty = (start: string[], commit: string) => add(["--no-checkout",...start,"--",path,commit],["core.hooksPath=" + hooks]);
+        const empty = (start: string[], commit: string) => add(["--no-checkout",...start,"--",path,commit]);
         const start = name ? [] : ["--detach"], again = name ?? from!;
         const own = around.copies.maker(repo.commonDir);
         await own.addFolder(path,async () => {
@@ -111,11 +117,12 @@ export async function addWorktree({repo,around}: Context, request: Of<"worktree-
         });
         // As `git worktree list` names it: the name can stand for another branch.
         const branch = name && await realBranch(repo,ref);
-        let note = await guardedFiles(path);
-        if (note === undefined) {
+        const allowed = await guardedFiles(path);
+        let note = typeof allowed === "string" ? allowed : undefined;
+        if (typeof allowed !== "string") {
             // Only `git worktree add` runs the hook with the right variables, so the empty copy makes room for a complete one.
             const cleared = await own.takeBack(true).then(() => true,() => false);
-            const whole = cleared ? await add([...start,"--",path,again]) : undefined;
+            const whole = cleared ? await add([...start,"--",path,again],{...repo,settings:allowed}) : undefined;
             // Git takes the copy away again if a filter fails. A hook may fail after everything was made.
             if (whole?.code !== 0 && !existsSync(path) && (await empty(start,again)).code !== 0) throw failed(whole);
             if (!filled(path)) note = noFiles;
@@ -175,7 +182,7 @@ export async function changeWorktree({repo,around}: Context, request: Of<"worktr
                 + [...(seen.tags.length ? [tagText(seen)] : []),...unlocatedText(seen)].map(text => " " + text).join("")}});
     }
     const target = await openRepository(path), links = readLink(path);
-    if (target.untrusted) return refusal(ids,facts,blocked("untrusted","이 사본의 설정에 허용하지 않은 명령이 있습니다. 그 사본을 열어 먼저 확인하세요."));
+    if (target.refused.length) return refusal(ids,facts,blocked("untrusted","이 사본의 설정에 허용하지 않은 명령이 있습니다. 그 사본을 열어 먼저 확인하세요."));
     if (links.kind !== "worktree") return refusal(ids,facts,blocked("links-broken","폴더 위치와 Git 연결 정보가 다릅니다. 그 폴더에서 git worktree repair를 실행한 뒤 다시 시도하세요."));
     const options = {links};
     const [seen,state] = await Promise.all([around.copies.look(path,options),snapshot(target)]);

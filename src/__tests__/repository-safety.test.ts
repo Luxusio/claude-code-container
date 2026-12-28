@@ -363,11 +363,11 @@ describe("what Git passes on to a new worktree", () => {
     });
     it("is never a file elsewhere on this computer that a session linked there", async context => {
         writeFileSync(at("secret"),"[user]\n\tname = secret\n");
-        for (const name of ["config.worktree","info/sparse-checkout"]) {
+        for (const [name,refused] of [["config.worktree","not-permitted"],["info/sparse-checkout","git-failed"]]) {
             const work = repository("work-" + name.length), {projects,repositories} = client(), p = projects.open(work).project.id;
             git(work,"config","extensions.worktreeConfig","true");mkdirSync(join(work,".git/info"),{recursive:true});
             fileSymlinkOrSkip(context,at("secret"),join(work,".git",name));
-            expect((await refusal(prepare(repositories,p,{repository:repositories.list(p)[0].id,mode:"fork",branch:"job"}))).code,name).toBe("git-failed");
+            expect((await refusal(prepare(repositories,p,{repository:repositories.list(p)[0].id,mode:"fork",branch:"job"}))).code,name).toBe(refused);
             expect([existsSync(work + "--job"),git(work,"branch","--format=%(refname:short)")],name).toEqual([false,"main"]);
         }
     });

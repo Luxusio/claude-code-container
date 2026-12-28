@@ -48,7 +48,7 @@ const plain = ({blocked,confirm,warnings,facts:{lost,conflicts,ignored}}: Previe
     !blocked && !confirm && !warnings.length && !lost?.length && !conflicts?.length && !ignored?.length;
 
 /** Looks at a request like the dialog does and runs exactly that, if there is nothing to read first. `known`: the user has agreed to
- *  these hooks before. Answers what the dialog has to point out if it is needed after all, or nothing if it is not. */
+ *  this address before. Answers what the dialog has to point out if it is needed after all, or nothing if it is not. */
 export async function runDirectly(host: SheetHost, options: SheetOptions, known: (preview: Preview) => boolean): Promise<{shown?: Seen} | undefined> {
     const {shown} = options, request = options.request();
     if (!request) return {shown};

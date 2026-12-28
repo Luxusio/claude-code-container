@@ -382,14 +382,14 @@ it.each(["gitdir:**/worktrees/**","onbranch:evil"])("runs no command that counts
     // The new copy asks.
     f.base.checkout = done.checkout!;
     const {untrusted,changes} = await f.status();
-    expect([untrusted?.commands.length,changes]).toEqual([2,[]]);
+    // Two settings, and three hooks in the folder that one of them names.
+    expect([untrusted?.commands.length,changes]).toEqual([5,[]]);
     expect(existsSync(ran)).toBe(false);
 },180000);
 
 it("runs the hook of the user in a new copy like Git does, also with a Git that cannot run hooks by itself", async () => {
     const log = join(box.home,"log"), head = save("a","1\n"), real = realProgram("git");
-    box.put(".git/hooks/post-checkout",`#!/bin/sh\necho "$1 $2 $3 $(cat a)" >> "${log}"\n`);
-    chmodSync(join(box.root,".git/hooks/post-checkout"),0o755);
+    box.hook("post-checkout",`echo "$1 $2 $3 $(cat a)" >> "${log}"\n`);
     await copy("one",head);
     expect(readFileSync(log,"utf8")).toBe("0".repeat(40) + " " + head + " 1 1\n");
     rmSync(log);
@@ -416,8 +416,7 @@ function hookWithTools(body: string) {
     inTools("branch","stable");
     // The guard ends a hook that starts itself again.
     const guard = `echo "GIT_DIR=$GIT_DIR GIT_WORK_TREE=$GIT_WORK_TREE" >> "${count}"\n[ $(wc -l < "${count}") -gt 5 ] && exit 0\n`;
-    box.put(".git/hooks/post-checkout","#!/bin/sh\n" + guard + body.replace("TOOLS",tools) + "\n");
-    chmodSync(join(box.root,".git/hooks/post-checkout"),0o755);
+    box.hook("post-checkout",guard + body.replace("TOOLS",tools) + "\n");
     return {inTools,runs:() => readFileSync(count,"utf8")};
 }
 

@@ -1,8 +1,10 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Outcome, Preview, Request, Row, Status } from "../../git/domain/model.js";
+import { commandsOf, hooksOf } from "../../git/adapters/hooks.js";
+import { trust } from "../../git/adapters/settings.js";
 import { gitFeature } from "../../git/presentation/feature.js";
 import { nativeProjects } from "../../project/composition/native.js";
 import { nativeOperations } from "../../server/composition/operations.js";
@@ -24,6 +26,17 @@ export function gitSandbox(name = "app") {
     const put = (name: string, content: string | Buffer) => { mkdirSync(dirname(join(root,name)),{recursive:true}); writeFileSync(join(root,name),content); };
     const get = (name: string) => readFileSync(join(root,name),"utf8");
     git("init","-q");
+    /** What is in `.git/hooks` now, as if the user had read and allowed it. */
+    const allowHooks = () => trust(join(root,".git"),commandsOf(hooksOf({own:[],user:new Set()},root,join(root,".git"))));
+    /** A hook that the user has allowed. */
+    const hook = (name: string, body: string) => {
+        const file = join(root,".git/hooks",name);
+        mkdirSync(dirname(file),{recursive:true});
+        writeFileSync(file,"#!/bin/sh\n" + body);
+        chmodSync(file,0o755);
+        allowHooks();
+        return file;
+    };
     const running: {id: string; title: string; state: string; refs: object}[] = [];
     const seen: ServerEvent[] = [], outside = new Set<string>();
     function feature() {
@@ -47,7 +60,7 @@ export function gitSandbox(name = "app") {
             async go(request: Request) { return run(request,(await preview(request)).ids); },
             async stage(list: Row[], kind: "stage" | "unstage" = "stage") { return run({kind,files:list.map(r => r.id)},Object.fromEntries(list.map(r => [r.id,r.seen]))); }};
     }
-    return {home,root,git,put,get,running,outside,seen,feature,
+    return {home,root,git,put,get,hook,allowHooks,running,outside,seen,feature,
         close() { for (const [k,v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v; rmSync(home,{recursive:true,force:true}); }};
 }
 export type GitSandbox = ReturnType<typeof gitSandbox>;

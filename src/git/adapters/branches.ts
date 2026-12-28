@@ -72,6 +72,9 @@ export async function renameBranch({repo}: Context, request: Of<"branch-rename">
     const name = await branchName(repo,request.name), [sha,taken] = await Promise.all([commitOf(repo,request.branch),commitOf(repo,"refs/heads/" + name)]);
     return plan({branch:sha ?? "gone",name:taken ?? "free"},{branch:short(request.branch),target:name},async () => {
         await must(repo,["branch","-m","--",short(request.branch),name],"branch-failed","브랜치 이름을 바꾸지 못했습니다.");
+        const old = "branch." + short(request.branch) + ".";
+        // Git moves them only in the settings that it was given.
+        if (repo.settings.own.some(([key]) => key.startsWith(old))) await write(repo,["config","--rename-section",old.slice(0,-1),"branch." + name]);
         return {state:"done",branch:name,head:sha};
     },{...(!sha || !request.branch.startsWith("refs/heads/") ? blocked("missing","브랜치가 더 이상 없습니다.") : taken ? blocked("name-taken","같은 이름의 브랜치가 있습니다.") : {}),warnings:["원격에 있는 브랜치 이름은 바뀌지 않습니다."]});
 }

@@ -5,6 +5,7 @@ import { createServer, type Server } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { References } from "../git/domain/model.js";
+import { closed } from "../git/adapters/links.js";
 import { ask, change } from "../git/adapters/process.js";
 import { code, gitSandbox, type GitSandbox } from "./helpers/git-repository.js";
 
@@ -147,7 +148,7 @@ windows("ends Git with everything it started, at the limit and when the user can
     const stop = new AbortController();
     setTimeout(() => stop.abort(),1500);
     from = Date.now();
-    expect((await change(box.root,["fetch",url],{signal:stop.signal})).cancelled).toBe(true);
+    expect((await change(box.root,["fetch",url],{signal:stop.signal,closed:closed(join(box.root,".git"),path => new Error(path))})).cancelled).toBe(true);
     expect(Date.now() - from).toBeLessThan(10000);
     expect(await running()).toBe(0);
 });

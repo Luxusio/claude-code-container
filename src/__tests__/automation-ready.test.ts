@@ -31,6 +31,9 @@ beforeEach(async () => {
     root = join(home,"app"); bare = join(home,"remote.git");
     mkdirSync(root); mkdirSync(bare);
     run(bare,"init","-q","--bare"); git("init","-q"); git("commit","-q","--allow-empty","-m","first"); git("push","-q",bare,"main");
+    // The other computer. Nothing is sent to a folder of this one without a question.
+    writeFileSync(join(home,"ssh"),`#!/bin/sh\nfor last; do :; done\ncase $last in *receive-pack*) exec git receive-pack "${bare.replaceAll("\\","/")}";; esac\nexec git upload-pack "${bare.replaceAll("\\","/")}"\n`);
+    vi.stubEnv("GIT_SSH_COMMAND",`sh "${join(home,"ssh").replaceAll("\\","/")}"`); vi.stubEnv("GIT_SSH_VARIANT","ssh");
     const projects = nativeProjects();
     ({project:{id:project},checkout:{id:checkout}} = projects.open(root));
     projects.trust(project,true);
@@ -83,7 +86,7 @@ const done = async () => { const {runs:[first]} = await call("automationRuns"), 
 async function hub() {
     const service = await github(token);
     await connect("github","GitHub",service);
-    git("remote","add","origin",service.url + "/team/app.git"); git("remote","set-url","--push","origin",bare);
+    git("remote","add","origin",service.url + "/team/app.git"); git("remote","set-url","--push","origin","ssh://git.example/app.git");
     return service;
 }
 
@@ -112,6 +115,18 @@ it.each([true,false])("answers an alert in its thread, and proposes a fix only f
     expect(posted[0]).toEqual({id:"reply",input:{channel:"C1",thread:"1700000000.000100",text:"원인 (확실함): 토큰 만료\n근거: 로그"}});
     expect([works.length,g.merges.length,posted.length]).toEqual(fixable ? [2,1,2] : [1,0,1]);
     if (fixable) expect(posted[1].input.text).toContain(g.url);
+});
+
+it("sends nothing to a folder of this computer, whose programs a session could have written", async () => {
+    await hub();
+    agent = () => ({answer:""});
+    git("remote","set-url","--push","origin",bare);
+    git("switch","-qc","work"); git("commit","-q","--allow-empty","-m","mine");
+    const ran = join(home,"ran");
+    mkdirSync(join(bare,"hooks"),{recursive:true});
+    writeFileSync(join(bare,"hooks/pre-receive"),`#!/bin/sh\necho x >> '${ran}'\n`,{mode:0o755});
+    expect(JSON.stringify(await push())).toContain("이 컴퓨터의 폴더로 보내는 원격");
+    expect(existsSync(ran)).toBe(false);
 });
 
 /** Runs only the step that sends the branch. */

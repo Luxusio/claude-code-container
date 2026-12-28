@@ -7,14 +7,15 @@ import type { FileChange, Layer, Operation, OperationKind, Row, Status } from ".
 import { conflicted, parseRaw, parseStatus2, parseTodo, type Entry } from "../domain/porcelain.js";
 import { surviving } from "./lock.js";
 import { digest, fileState } from "./files.js";
-import { maybe, read, text, type Place, type Trusted } from "./run.js";
+import { maybe, read, text, type Source, type Trusted } from "./run.js";
+import { commandsOf, hooksOf } from "./hooks.js";
 import { commandsId, commandsIn, notAllowed, settingsOf, submoduleCommands, trust, viewOf, type Setting } from "./settings.js";
 
 export { digest, fileState } from "./files.js";
 
-export interface Repository extends Place { gitDir: string; commonDir: string; name: string; common: string;
-    /** Commands of the settings that the user has not allowed yet. */
-    refused: Setting[]; untrusted?: Status["untrusted"] }
+export interface Repository extends Source { name: string; common: string;
+    /** Hooks that the user has not allowed yet. */
+    refusedHooks: Setting[]; untrusted?: Status["untrusted"] }
 export interface Item extends Row { entry: Entry }
 export type Unseen = Omit<Item,"seen">;
 export interface Snapshot extends Omit<Status,"changes"> {
@@ -33,9 +34,15 @@ const rowId = (layer: Layer, path: string) => digest(layer,path);
 export const trusted = (repo: Repository): repo is Trusted<Repository> => !repo.untrusted;
 export function allow(repo: Repository, id: string) {
     if (repo.untrusted?.id !== id) throw new ServerError("changed","저장소 설정이 바뀌었습니다. 명령을 다시 확인하세요.");
-    trust(repo.commonDir,repo.refused);
+    trust(repo.commonDir,[...repo.refused,...repo.refusedHooks]);
 }
 
+/** Tools such as husky put the same few lines behind every name. */
+function shownHooks(hooks: Setting[]) {
+    const same = new Map<string,string[]>();
+    for (const [key,value] of hooks) same.set(value,[...same.get(value) ?? [],key.slice("hooks/".length)]);
+    return [...same].map(([value,names]) => "훅 " + names.join(", ") + ":\n" + value);
+}
 /** The folder itself must be the top of a working copy. A repository further up is not used silently. */
 export async function openRepository(folder: string): Promise<Repository> {
     const none = () => new ServerError("not-a-repository","이 폴더는 Git 저장소의 최상위 폴더가 아닙니다.");
@@ -50,8 +57,9 @@ export async function openRepository(folder: string): Promise<Repository> {
     if (!commonDir || !settings) throw new ServerError("not-readable","Git이 이 폴더를 사용할 수 없습니다. 폴더 소유자와 .git 항목을 확인하세요.");
     const [gitDir,real] = await Promise.all([realpath(directory),realpath(commonDir)]), common = digest(real);
     const refused = notAllowed(real,[...commandsIn(settings),...await submoduleCommands(cwd,gitDir)]);
-    return {cwd,gitDir,commonDir:real,name:basename(cwd),common,refused,view:viewOf({directory:gitDir,common:real},cwd,settings.own,refused),
-        ...(refused.length ? {untrusted:{id:commandsId(refused),commands:refused.map(([key,value]) => key + " = " + value)}} : {})};
+    const hooks = hooksOf(settings,cwd,real), refusedHooks = notAllowed(real,commandsOf(hooks)), asks = [...refused,...refusedHooks];
+    return {cwd,gitDir,commonDir:real,name:basename(cwd),common,settings,hooks,refused,refusedHooks,view:viewOf({directory:gitDir,common:real},cwd,settings.own,refused),
+        ...(asks.length ? {untrusted:{id:commandsId(asks),commands:[...refused.map(([key,value]) => key + " = " + value),...shownHooks(refusedHooks)]}} : {})};
 }
 
 const indexes = new Map<string,{state: string; hash: string}>();

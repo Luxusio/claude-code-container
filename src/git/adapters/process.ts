@@ -2,10 +2,11 @@ import { spawn, type ChildProcess, type StdioOptions } from "node:child_process"
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { closeSync, fstatSync, openSync, readSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { devNull, tmpdir } from "node:os";
 import { join } from "node:path";
 import { hostProgram } from "@ccc/device-lab/program-search.js";
 import { endTree } from "../../process-tree.js";
+import type { Closed } from "./links.js";
 
 /**
  * The only place that starts Git for the Git panel, the working copies, extensions and integrations. The callers add
@@ -68,7 +69,7 @@ export const commands = {
     "config --get":{kind:"safe",real:true,known:["--file","--no-includes","--type=bool","*"]},
     "config --get-regexp":{kind:"safe",real:true,known:["*"]},
     "config --list":{kind:"safe",real:true,known:["--file","--no-includes","--show-scope","--null","-z","*"]},
-    "remote":{kind:"safe",real:true,known:[]}, "remote get-url":{kind:"safe",real:true,known:["--push","--all","*"]},
+    "remote":{kind:"safe",known:[]}, "remote get-url":{kind:"safe",known:["--push","--all","*"]},
     "worktree list":{kind:"safe",real:true,known:["--porcelain","-z"]}, "symbolic-ref --quiet":{kind:"safe",real:true,known:["*"],single:true},
     "rev-parse":{kind:"safe",real:true,known:["--verify","--quiet","--symbolic-full-name","--path-format=absolute","--git-dir","--git-common-dir",
         "--absolute-git-dir","--git-path","--show-toplevel","--end-of-options","*"]},
@@ -90,7 +91,7 @@ export const commands = {
     "fsck":{kind:"question"}, "patch-id":{kind:"question"}, "hash-object":{kind:"question"}, "merge-tree":{kind:"question"}, "write-tree":{kind:"question"},
     "ls-remote":{kind:"question"},
 
-    "config --replace-all":{kind:"note"}, "config --global":{kind:"note"}, "config --unset-all":{kind:"note"}, "config --remove-section":{kind:"note"}, "branch --set-upstream-to":{kind:"note"},
+    "config --replace-all":{kind:"note"}, "config --global":{kind:"note"}, "config --unset-all":{kind:"note"}, "config --rename-section":{kind:"note"}, "config --remove-section":{kind:"note"}, "branch --set-upstream-to":{kind:"note"},
 
     // Without the option Git follows a name that stands for another branch, and changes or deletes that one.
     "update-ref":{kind:"change",options:["--no-deref"]},
@@ -108,6 +109,8 @@ type Rest<R> = R extends {known: readonly (infer K)[]} ? R extends {single: true
 type Call<C> = C extends Command ? readonly [...Name<C>,...Rest<Commands[C]>] : never;
 /** The arguments of the commands of these kinds. */
 export type Args<K extends Rule["kind"] = Rule["kind"]> = Call<{[C in Command]: Commands[C]["kind"] extends K ? C : never}[Command]>;
+/** They make a new repository, in which nobody could have put anything yet. */
+export type New = Call<"init" | "clone">;
 const fits = (arg: string, known: string) => known === "*" ? !arg.startsWith("-") : known.endsWith("*") ? arg.startsWith(known.slice(0,-1)) : arg === known;
 export function ruleOf(args: Args): Rule {
     const all: Record<string,Rule | undefined> = commands, both = all[args[0] + " " + args[1]], rule = both ?? all[args[0]];
@@ -151,7 +154,7 @@ export interface Answer {
  * protocols. Rejects only if Git cannot be started.
  */
 export function ask(args: Args, {cwd,env,config = [],input,limit = 4 * 1024 * 1024,timeout = 20000,signal,onData}: Question): Promise<Answer> {
-    const base = ["--no-pager",...settings([...never,"core.untrackedCache=false","log.showSignature=false","gc.auto=0","maintenance.auto=false",...config])];
+    const base = ["--no-pager",...settings([...never,"core.untrackedCache=false","log.showSignature=false","core.hooksPath=" + devNull,"gc.auto=0","maintenance.auto=false",...config])];
     return new Promise((ok,fail) => {
         // Its own session: ssh cannot reach the terminal of the server, and Ctrl+C there does not break a clone in half.
         const child = spawn(hostProgram("git"),[...base,...given(args)],{cwd,shell:false,windowsHide:true,detached:own,stdio:["pipe","pipe","pipe"],
@@ -191,6 +194,8 @@ export interface WriteOptions { input?: string | Buffer; env?: NodeJS.ProcessEnv
     idle?: number; signal?: AbortSignal;
     /** The folder that this change deletes. */
     removes?: string;
+    /** Hears the number of the process, which can outlive this server. */
+    started?(pid: number): void;
     /** Also gives back what Git itself printed. Hooks and everything they start only reach the other stream. */
     answer?: true }
 export interface Written { code: number | null; output: string; timedOut: boolean; cancelled: boolean;
@@ -217,7 +222,10 @@ function sink() {
 /**
  * Runs a change with the user's own hooks, signing, helpers and settings. Its output goes to a file that already
  * has no name, so the change is not broken off when this server ends. Never throws for a failed change.
+ * `closed`: in an existing repository somebody has just looked for links through which Git would write elsewhere.
  */
+export function change(cwd: string, args: New, options?: WriteOptions): Promise<Written>;
+export function change(cwd: string, args: Args, options: WriteOptions & {closed: Closed}): Promise<Written>;
 export function change(cwd: string, args: Args, options: WriteOptions = {}): Promise<Written> {
     const {input,env = {},timeout = 15 * 60000,config = [],idle = Infinity,signal} = options, record = recorder.getStore();
     const output = sink(), answer = options.answer ? sink() : undefined;
@@ -228,7 +236,7 @@ export function change(cwd: string, args: Args, options: WriteOptions = {}): Pro
         // Global options and configuration given here reach the hooks too, so there are as few as possible.
         const child = spawn(hostProgram("git"),["--no-pager",...settings(["gc.worktreePruneExpire=never",...never,...config]),...given(args)],
             {cwd,shell:false,windowsHide:true,detached:own,stdio,env:environment(env)});
-        if (child.pid) record?.begin(cwd,child.pid,options.removes);
+        if (child.pid) { record?.begin(cwd,child.pid,options.removes); options.started?.(child.pid); }
         let timedOut = false, cancelled = false, size = 0, last = performance.now(), stopping: Promise<void> | undefined;
         // Windows knows only one way to end a program.
         const stop = () => {

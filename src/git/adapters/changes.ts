@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { constants, existsSync } from "node:fs";
-import { access, copyFile, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { copyFile, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { Conflict, ConflictSide, Outcome } from "../domain/model.js";
 import { parsePatch, selectLines } from "../domain/patch.js";
 import { canSplit, patchId, rawDiff } from "./diff.js";
-import { digest, fileState } from "./files.js";
+import { digest } from "./files.js";
 import { compare, stashList } from "./history.js";
 import { aftermath, blocked, headOf, listed, literal, must, names, plan, refused, rowsOf, unfinished, unmerged, type Context, type Of, type Plan } from "./plan.js";
 import {
@@ -101,24 +101,18 @@ export async function authorOf(repo: Repository) {
     const {code,out} = await read(repo,["var","GIT_AUTHOR_IDENT"],{codes:[0,128]});
     return code === 0 ? out.toString("utf8").trimEnd() : undefined;
 }
-const hookNames = ["pre-commit","prepare-commit-msg","commit-msg","post-commit"];
-async function hooksOf(repo: Repository) {
-    const folder = await maybe(repo,["rev-parse","--path-format=absolute","--git-path","hooks"]);
-    const there = await Promise.all(hookNames.map(name => folder ? access(join(folder,name),constants.X_OK).then(() => true,() => false) : false));
-    const names = hookNames.filter((_,i) => there[i]);
-    // A session can write these files. Who agreed to them has to be asked again once one of them is another file.
-    const states = await Promise.all(names.map(async name => {
-        const path = join(folder!,name), real = await realpath(path).catch(() => path);
-        return [name,real,await fileState(dirname(path),name),await fileState(dirname(real),basename(real))].join("\0");
-    }));
-    return {names,state:names.length ? digest(...states) : ""};
+const hookNames: string[] = ["pre-commit","prepare-commit-msg","commit-msg","post-commit"];
+/** What the panel shows before a commit. The user has allowed their content already, see hooks.ts. */
+function commitHooks({hooks}: Repository) {
+    const used = hooks.list.filter(({name}) => hookNames.includes(name));
+    return {names:used.map(({name}) => name),state:used.length ? digest(...used.flatMap(({name,path,hash}) => [name,path,hash ?? ""])) : ""};
 }
 
 export async function commit({repo,now}: Context, request: Of<"commit">): Promise<Plan> {
     const {message,amend = false} = request, active = now.operation;
-    const [staged,hooks,identity,shared] = await Promise.all([
+    const hooks = commitHooks(repo);
+    const [staged,identity,shared] = await Promise.all([
         now.conflicts ? [] : stagedFiles(repo,now.head),
-        hooksOf(repo),
         authorOf(repo),
         amend && now.head ? published(repo,now.head) : false,
     ]);

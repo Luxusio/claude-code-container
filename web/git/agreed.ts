@@ -1,10 +1,9 @@
 import type { Preview } from "../../src/git/domain/model";
 
-/** What the user has read in a dialog and agreed to, kept in this browser for each repository: the hooks of a commit and the address
- *  of a push. A session can change both, so the identity from the preview is kept and not the name. */
+/** What the user has read in a dialog and agreed to, kept in this browser for each repository: the address of a push. A session can
+ *  change it, so the identity from the preview is kept and not the name. Hooks are allowed on the server, like commands in the settings. */
 const key = "ccc-git-agreed", most = 200;
-const termsOf = (common: string, {ids,facts}: Preview) => [facts.hooks?.length && "hooks " + ids.hooks,facts.remoteUrl && "address " + ids.address]
-    .filter(term => typeof term === "string").map(term => common + " " + term);
+const termsOf = (common: string, {ids,facts}: Preview) => facts.remoteUrl ? [common + " address " + ids.address] : [];
 let kept: string[] | undefined;
 function all() {
     if (kept) return kept;
