@@ -588,6 +588,12 @@ and never chooses among accounts: with several names the command stops and lists
 versions, now means the profile `default`, where the tool asks for its own sign-in if it has none.
 [Details](doc/account/GUIDE__profiles-and-accounts.md)
 
+A sign-in inside a container opens the browser of your computer. Claude and Codex then wait on a port of `localhost`,
+so CCC listens on that port of your computer until the browser comes back, ten minutes at most, and hands the visit to the
+container. It does not store or log what the visit carries. If your computer keeps that port for something else, CCC
+leaves the browser closed: open the address in the terminal yourself. Claude's ends on a page with a code to paste; for Codex
+use `codex login --device-auth`.
+
 ### Files on the host
 
 Everything ccc keeps on the host lives in `~/.ccc`:

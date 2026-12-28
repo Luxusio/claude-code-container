@@ -50,7 +50,9 @@ export type { RuntimeName } from "./runtime/domain/container-runtime.js";
 /** Transport diagnostics describe an unavailable engine, not a stopped container. */
 export function containerEngineFailureHint(stderr: unknown): string | undefined {
     if (typeof stderr !== "string" || !/(?:request returned 5\d\d .*for API route and version|cannot connect to the docker daemon|error during connect:|connection refused.*(?:docker|podman)|(?:docker|podman).*connection refused)/i.test(stderr)) return undefined;
-    return "Container engine is unavailable. Docker Desktop returned a transport/server error; CCC stopped without restarting or replacing the container. Check Docker Desktop engine diagnostics, then retry when the engine is healthy. The API-version text alone does not establish a version mismatch.";
+    return "Container engine is unavailable: Docker or Podman stopped answering. CCC stopped and left your container as it is. "
+        + (process.platform === "linux" ? "Check that Docker or Podman runs" : "Open Docker Desktop and wait until it says that the engine is running")
+        + ", then run the same command again. If it keeps happening, restart it. That ends everything that runs in containers.";
 }
 
 export type { RuntimeFlavor, RuntimeInfo } from "./runtime/domain/runtime-capabilities.js";

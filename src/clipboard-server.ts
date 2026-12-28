@@ -52,6 +52,7 @@ import { probeDeviceRuntimeProcessLiveness } from "@ccc/device-lab/device-lab-pr
 import { canonicalWindowsPowerShellPath, hiddenWindowsPowerShellArgs } from "@ccc/device-lab/windows-system-powershell.js";
 
 import { linuxClipboard, linuxDisplay, MAX_CLIPBOARD_READ_BYTES, openDetached, readHostProgram, untilLine, utf8Environment, type LinuxClipboard, type Question } from "./clipboard/adapters/host-programs.js";
+import { createSignInReturns, type Answer } from "./clipboard/adapters/sign-in-return.js";
 import { createClipboardChangeFeed } from "./clipboard/application/change-feed.js";
 import { createClipboardSnapshotReader, createClipboardSnapshotState, queueClipboardRead, buildImageFileClipboardFallbackFromPaths as buildImageFileFallback } from "./clipboard/application/snapshot.js";
 import { createClipboardTextWriter } from "./clipboard/application/text-write.js";
@@ -83,6 +84,7 @@ function getServerHash(): string {
             "clipboard/domain/snapshot.js",
             "clipboard/domain/text-write.js",
             "clipboard/domain/server-lifecycle.js",
+            "clipboard/adapters/sign-in-return.js",
             "clipboard/application/snapshot.js",
             "clipboard/application/change-feed.js",
             "clipboard/application/text-write.js",
@@ -290,6 +292,16 @@ function executeHostCommand(
 }
 
 const MAX_HOST_OPEN_URL_BYTES = 8192;
+/** A page that a CLI shows after a sign-in, encoded. */
+const MAX_SIGN_IN_ANSWER_BYTES = 512 * 1024;
+
+function parseSignInAnswer(text: string): Answer | null {
+    try {
+        const { status, location, type, body } = JSON.parse(text) as Record<string, unknown>;
+        const isText = (value: unknown): value is string | undefined => value === undefined || typeof value === "string";
+        return typeof status === "number" && Number.isInteger(status) && isText(location) && isText(type) && isText(body) ? { status, location, type, body } : null;
+    } catch { return null; }
+}
 
 function parseHostOpenUrl(text: string): string | null {
     try {
@@ -1263,6 +1275,7 @@ export function createClipboardServer(token: string, plat: ClipboardPlatform, op
             return () => clearTimeout(timer);
         },
     });
+    const signIns = createSignInReturns();
     let noActiveSessionsSince: number | null = null;
     let idleTimer: ReturnType<typeof setInterval>;
     let retiring = false;
@@ -1274,6 +1287,7 @@ export function createClipboardServer(token: string, plat: ClipboardPlatform, op
         if (!retiring) {
             retiring = true;
             changes.close();
+            signIns.close();
             options.disablePublication?.();
             clearInterval(idleTimer);
             killPersistentPS();
@@ -1389,14 +1403,35 @@ export function createClipboardServer(token: string, plat: ClipboardPlatform, op
                 try {
                     const target = parseHostOpenUrl(await readClipboardUpload(req, MAX_HOST_OPEN_URL_BYTES));
                     if (!target) { rejectOpen(400); return; }
+                    // The port has to be open before the browser can come back to it.
+                    const signIn = await signIns.expect(target).catch(() => undefined);
+                    if (signIn === "unreachable") { rejectOpen(409); return; }
                     const opening = openHostUrl(target, plat);
                     if (!opening) { rejectOpen(501); return; }
                     if (!await opening) { rejectOpen(502); return; }
-                    res.writeHead(204);
+                    res.writeHead(204, signIn ? { "X-CCC-Sign-In": signIn.id } : {});
                     res.end();
                 } catch (error) {
                     rejectOpen(error instanceof ClipboardUploadError ? error.status : 502);
                 }
+                return;
+            }
+
+            const signIn = /^\/host\/sign-in\/([a-f0-9]{32})$/.exec(url)?.[1];
+            if (signIn && method === "GET") {
+                const visit = await signIns.next(signIn);
+                res.writeHead(visit ? 200 : visit === null ? 204 : 410, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+                res.end(visit ? JSON.stringify(visit) : undefined);
+                return;
+            }
+            if (signIn && method === "POST") {
+                try {
+                    const answer = parseSignInAnswer(await readClipboardUpload(req, MAX_SIGN_IN_ANSWER_BYTES));
+                    if (!answer) { refuseUpload(req, res, 400, "Invalid answer"); return; }
+                    signIns.answer(signIn, answer);
+                    res.writeHead(204);
+                    res.end();
+                } catch (error) { refuseUpload(req, res, error instanceof ClipboardUploadError ? error.status : 500, "Invalid answer"); }
                 return;
             }
 

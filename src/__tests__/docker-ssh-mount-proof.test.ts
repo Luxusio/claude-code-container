@@ -2,6 +2,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as runtime from "../container-runtime.js";
 import { normalizeNativeRuntimeCall, preloadNativeRuntimeFixture } from "./helpers/native-runtime-fixture.js";
 const native = vi.hoisted(() => ({ spawnSync: vi.fn() }));
+// The one short wait for the engine has its own tests, engine-wait.
+vi.mock("../runtime/adapters/engine-wait.js", () => ({ readFromEngine: (read: () => unknown) => read() }));
 vi.mock("child_process", async () => ({ ...await vi.importActual("child_process"), spawnSync: native.spawnSync }));
 vi.mock("../container-runtime.js", async () => ({ ...await vi.importActual("../container-runtime.js"), runtimeCli: () => "docker" }));
 import { readDirectoryMountMarker } from "../docker.js";

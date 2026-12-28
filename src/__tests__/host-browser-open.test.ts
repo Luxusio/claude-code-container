@@ -7,6 +7,7 @@ import {mkdtempSync, rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {fileURLToPath} from "node:url";
+import {closingAgent} from "../closing-agent.js";
 
 const native = vi.hoisted(() => ({home: "", inputs: [] as Buffer[], spawn: vi.fn(), spawnSync: vi.fn()}));
 vi.mock("os", async original => ({...await original<typeof import("os")>(), homedir: () => native.home}));
@@ -203,5 +204,38 @@ describe.skipIf(process.platform === "win32")("actual container host-browser she
     it("returns nonzero when the private HTTP endpoint never responds", async () => {
         neverRespond = true; const result = await run([literalUrl]);
         expect(result.code).not.toBe(0); expect(requests).toHaveLength(1); expect(result.stderr).not.toContain(token);
+    });
+});
+
+describe("a sign-in that comes back to a port of the container", () => {
+    const freePort = () => new Promise<number>(done => { const probe = createServer().listen(0, "127.0.0.1", () => { const own = (probe.address() as {port: number}).port; probe.close(() => done(own)); }); });
+    const ask = (path: string, method = "GET", body = "") => new Promise<{status?: number; id?: unknown; body: string}>((resolve, reject) => {
+        const req = request({hostname: "127.0.0.1", port, path, method, agent: closingAgent, headers: {Authorization: `Bearer ${token}`, "Content-Type": "application/json;charset=utf-8"}}, res => {
+            let output = ""; res.on("data", chunk => {output += chunk;}); res.once("end", () => resolve({status: res.statusCode, id: res.headers["x-ccc-sign-in"], body: output}));
+        });
+        req.once("error", reject); req.end(body);
+    });
+
+    it("carries the visit of the browser to the shim and the answer back, only with the token", async () => {
+        await start(); const own = await freePort();
+        const opened = await ask("/host/open-url", "POST", JSON.stringify({url: `https://login.invalid/a?redirect_uri=${encodeURIComponent(`http://localhost:${own}/callback`)}`}));
+        expect(opened).toMatchObject({status: 204, id: expect.stringMatching(/^[a-f0-9]{32}$/)});
+        const path = `/host/sign-in/${String(opened.id)}`;
+        expect((await send("", {Authorization: "Bearer other"}, "GET", path)).status).toBe(401);
+        const visit = new Promise<string>((resolve, reject) => {
+            request({hostname: "127.0.0.1", port: own, path: "/callback?code=fake", headers: {Host: `localhost:${own}`}, agent: closingAgent}, res => {
+                let output = ""; res.on("data", chunk => {output += chunk;}); res.once("end", () => resolve(`${res.statusCode} ${output}`));
+            }).once("error", reject).end();
+        });
+        expect(JSON.parse((await ask(path)).body)).toEqual({port: own, target: "/callback?code=fake"});
+        expect((await ask(path, "POST", "{}")).status).toBe(400);
+        expect((await ask(path, "POST", JSON.stringify({status: 200, body: Buffer.from("done").toString("base64")}))).status).toBe(204);
+        expect(await visit).toBe("200 done");
+        expect((await ask(path)).status).toBe(410);
+    });
+
+    it("gives no ID for a page that does not come back here", async () => {
+        await start();
+        expect(await ask("/host/open-url", "POST", JSON.stringify({url: literalUrl}))).toMatchObject({status: 204, id: undefined});
     });
 });

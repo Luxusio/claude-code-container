@@ -8,6 +8,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getProjectId } from "../utils.js";
 const native = vi.hoisted(() => ({ spawnSync: vi.fn() }));
+// The one short wait for the engine has its own tests, engine-wait. Nothing else may repeat on top of it.
+vi.mock("../runtime/adapters/engine-wait.js", () => ({ readFromEngine: (read: () => unknown) => read() }));
 vi.mock("child_process", async () => ({ ...await vi.importActual("child_process"), spawnSync: native.spawnSync }));
 vi.mock("../container-runtime.js", async () => ({ ...await vi.importActual("../container-runtime.js"), runtimeCli: () => "docker" }));
 import { getManagedProjectContainerIdentity, getContainerIdentity } from "../docker.js";
