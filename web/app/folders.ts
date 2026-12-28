@@ -1,5 +1,5 @@
 import type { Answers } from "./answers";
-import type { App } from "./contract";
+import { RequestError, type App } from "./contract";
 import { button, h, icon, iconButton, input, loading, setButton, bare } from "../ui";
 import { newId } from "../ui/element";
 import { folderName, setText } from "./dom";
@@ -40,6 +40,10 @@ function mainOnes(folders: Used[]) {
     const paths = [...new Set(folders.filter(f => !f.loose).map(f => f.origin ?? f.path))];
     return paths.map((path): Used => folders.find(f => f.path === path) ?? {path});
 }
+
+/** Why a folder that was chosen or typed can not be used. For a connected one the same refusal means that it was moved. */
+export const folderFailure = (app: Pick<App,"open">, error: unknown) => failure(app,error,error instanceof RequestError && error.code === "folder-missing"
+    ? {why:"이 경로에는 폴더가 없습니다. 경로를 확인하거나 목록에서 고르세요."} : {});
 
 /** Choosing a folder of this computer: walking through the list, or typing the path. The folder that is open is the choice. */
 export function createFolders(app: App, changed: () => void) {
@@ -90,7 +94,7 @@ export function createFolders(app: App, changed: () => void) {
         row?.setAttribute("aria-busy","true");
     }
     function failed(error: unknown) {
-        trouble.replaceChildren(failure(app,error) ?? "");
+        trouble.replaceChildren(folderFailure(app,error) ?? "");
         wait();
         if (shown) return;
         // Without a first list there is nothing to click, so offer it again, also by itself once the server is back.

@@ -1,7 +1,6 @@
 import { button, h, setButton } from "../ui";
 import type { App } from "./contract";
-import { failure } from "./failure";
-import { createFolders } from "./folders";
+import { createFolders, folderFailure } from "./folders";
 
 /** The first screen of a new installation: one folder, and then its first session. */
 export function mountStart(root: HTMLElement, app: App, actions: {open(path: string): Promise<{id: string; opened?: string}>; newSession(project?: string, checkout?: string): void}) {
@@ -21,7 +20,7 @@ export function mountStart(root: HTMLElement, app: App, actions: {open(path: str
             const project = await actions.open(choice.path);
             app.select({project:project.id});
             actions.newSession(project.id,project.opened);
-        } catch (error) { trouble.replaceChildren(failure(app,error) ?? ""); }
+        } catch (error) { trouble.replaceChildren(folderFailure(app,error) ?? ""); }
         finally { setButton(accept,{busy:false}); }
     }
     update();

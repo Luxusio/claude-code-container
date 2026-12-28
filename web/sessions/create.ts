@@ -6,7 +6,7 @@ import type { App } from "../app/contract";
 import { folderName, setText } from "../app/dom";
 import { pluginRuntimes, type Choice } from "../app/plugins";
 import { failure } from "../app/failure";
-import { createFolders } from "../app/folders";
+import { createFolders, folderFailure } from "../app/folders";
 import { installs, lacking } from "../app/installs";
 import { runtimes } from "../app/labels";
 import { looseFolder } from "../app/loose";
@@ -32,7 +32,7 @@ async function chooseFolder(app: App, options: {title: string; about: string; no
     const folders = createFolders(app,update);
     return form({title:options.title,about:options.about,action:"연결",back:options.back,body:[h("p",{class:"ui-quiet"},options.note),folders.root],
         opened(own) { main = own; update(); },
-        failed:error => failure(app,error),
+        failed:error => folderFailure(app,error),
         async submit() {
             const choice = folders.choice();
             if ("path" in choice) await options.submit(choice.path);
@@ -55,7 +55,7 @@ export async function createProject(app: App, back?: Element | null) {
     }
     await form({title:"프로젝트 만들기",about:"",action:"프로젝트 만들기",back,body:[h("div",{class:"project-name"},icon("folder"),name),source.root],
         opened(own) { main = own; changed(); },
-        failed:error => failure(app,error),
+        failed:error => folderFailure(app,error),
         async submit() {
             const path = source.folder(), called = name.value.trim();
             made = (await app.change({about:called + " 프로젝트",done:() => "만들었습니다.",
