@@ -464,7 +464,7 @@ describe("Hyper-V provider adapter", () => {
                 "$ErrorActionPreference = 'Stop'",
                 `$Archive = '${escapedArchive}'`,
                 "$Handle = [IO.File]::Open($Archive, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)",
-                "try { & tar.exe -tf $Archive; if ($LASTEXITCODE -ne 0) { throw 'tar-read-failed' } } finally { $Handle.Dispose() }",
+                "try { & (Join-Path $env:SystemRoot 'System32\\tar.exe') -tf $Archive; if ($LASTEXITCODE -ne 0) { throw 'tar-read-failed' } } finally { $Handle.Dispose() }",
             ].join("\n");
             const result = spawnPowerShell([
                 "-WindowStyle",

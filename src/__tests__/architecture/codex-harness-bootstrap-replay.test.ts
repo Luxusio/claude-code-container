@@ -84,8 +84,8 @@ function execute(options: Options = {}) {
     const f = fixture(options);
     const result = spawnSync(hostPython, ["-"], {
         input: CODEX_HARNESS_BOOTSTRAP.replaceAll('"/usr/bin/python3"', JSON.stringify(hostPython)), encoding: "utf8", cwd: f.home,
-        // On Windows the home has another name, and the stand-in for Git is started by a program that has to find the shell.
-        env: { HOME: f.home, USERPROFILE: f.home, ...(process.env.CCC_TEST_SH ? { CCC_TEST_SH: process.env.CCC_TEST_SH } : {}), TMPDIR: f.temporary, PATH: f.bin, PYTHONDONTWRITEBYTECODE: "1" },
+        // On Windows the home has another name, Python reads its program in the letters of the computer's language, and the stand-in for Git is started by a program that has to find the shell.
+        env: { HOME: f.home, USERPROFILE: f.home, ...(process.env.CCC_TEST_SH ? { CCC_TEST_SH: process.env.CCC_TEST_SH } : {}), TMPDIR: f.temporary, PATH: f.bin, PYTHONDONTWRITEBYTECODE: "1", PYTHONUTF8: "1" },
         timeout: 120000, maxBuffer: 1024 * 1024,
     });
     expect(result.error).toBeUndefined(); expect(result.signal).toBeNull();

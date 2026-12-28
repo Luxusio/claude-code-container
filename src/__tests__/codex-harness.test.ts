@@ -36,7 +36,8 @@ const temporary: string[] = [];
 const pin = "90a7afe02a9377d9e20cedd62e2c0d88e426d814";
 
 function fixture(hookPrefix = "", managedVersion?: string) {
-    const home = mkdtempSync(join(tmpdir(), "ccc-harness-test-"));
+    // Codex and the script have to agree on the trust of a hook in such a folder too.
+    const home = mkdtempSync(join(tmpdir(), "ccc-harness-시험 test-"));
     temporary.push(home);
     mkdirSync(join(home, ".codex"));
     mkdirSync(join(home, "bin"));
@@ -78,7 +79,8 @@ function fixture(hookPrefix = "", managedVersion?: string) {
     const run = (env: Record<string, string> = {}, script = CODEX_HARNESS_BOOTSTRAP) => realSpawn(hostPython, ["-"], {
         // Only the host fixture substitutes the image's fixed installer interpreter.
         input: script.replaceAll('"/usr/bin/python3"', JSON.stringify(hostPython)), encoding: "utf-8", timeout: 10000,
-        env: { ...process.env, HOME: home, TMPDIR: workspace, PATH: `${join(home, "bin")}${delimiter}${process.env.PATH}`, ...env },
+        // Python on Windows has another name for the home, and reads its program in the letters of the computer's language.
+        env: { ...process.env, HOME: home, USERPROFILE: home, PYTHONUTF8: "1", TMPDIR: workspace, PATH: `${join(home, "bin")}${delimiter}${process.env.PATH}`, ...env },
     });
     return { home, config, cache, run, interpreter, workspace };
 }

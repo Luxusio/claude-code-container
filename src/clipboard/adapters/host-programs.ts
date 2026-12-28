@@ -8,6 +8,8 @@ export interface HostRead {
     status: number;
     /** There was no answer in time. That does not mean that the clipboard is empty. */
     late?: true;
+    /** There is more than was asked for. */
+    large?: true;
 }
 export interface HostReadLimits { timeout?: number; most?: number; env?: NodeJS.ProcessEnv }
 
@@ -28,7 +30,7 @@ export function readHostProgram(command: string, args: readonly string[], { time
             const timer = setTimeout(() => abandon({ ...nothing, late: true }), timeout);
             child.stdout!.on("data", (chunk: Buffer) => {
                 size += chunk.length;
-                if (size > most) abandon(nothing); else chunks.push(chunk);
+                if (size > most) abandon({ ...nothing, large: true }); else chunks.push(chunk);
             });
             child.on("close", code => { clearTimeout(timer); resolve({ stdout: Buffer.concat(chunks), status: code ?? 1 }); });
             child.on("error", () => { clearTimeout(timer); resolve(nothing); });

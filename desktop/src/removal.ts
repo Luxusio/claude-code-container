@@ -1,4 +1,4 @@
-import type { Prepared } from "./containers.js";
+import type { Found, Prepared } from "./containers.js";
 import type { Session, State } from "./server.js";
 
 export interface RemovalPorts {
@@ -11,9 +11,9 @@ export interface RemovalPorts {
     /** Resolves with the sessions that are still there. */
     end(sessions: Session[]): Promise<Session[]>;
     /** Containers that go on without a session. `ending`: those of the sessions that end before. */
-    prepared?(ending: Session[]): Promise<Prepared[]>;
-    /** Whether they are stopped as well. */
-    askPrepared?(prepared: Prepared[]): Promise<"stop" | "leave" | "cancel">;
+    prepared?(ending: Session[]): Promise<Found>;
+    /** Whether they are stopped as well. Asked too if none was found, but some could not be looked at. */
+    askPrepared?(found: Found): Promise<"stop" | "leave" | "cancel">;
     /** Resolves with those that may still run. */
     stopPrepared?(prepared: Prepared[]): Promise<Prepared[]>;
     /** Server and owner of the terminals. */
@@ -38,10 +38,11 @@ export async function prepareRemoval({inUse,state,ask,end,prepared,askPrepared,s
     if (!inUse()) return removal.ready;
     const {sessions} = await state();
     if (sessions.length && (!ask || !await ask(sessions))) return removal.refused;
-    // Without Docker nobody can tell, and that is no reason to keep CCC. With nobody to ask they stay as they are.
-    let idle = askPrepared && prepared ? await prepared(sessions).catch(() => []) : [];
-    if (idle.length) {
-        const answer = await askPrepared!(idle);
+    // With nobody to ask they stay as they are.
+    const found = askPrepared && await prepared?.(sessions);
+    let idle = found ? found.prepared : [];
+    if (found && (idle.length || found.unknown.length)) {
+        const answer = await askPrepared!(found);
         if (answer === "cancel") return removal.refused;
         if (answer === "leave") idle = [];
     }

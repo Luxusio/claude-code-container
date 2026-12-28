@@ -285,7 +285,9 @@ export function startTokenAgrees(pid, recorded, observed) {
 }
 
 export async function waitForProcessIdentity(pid, timeoutMs = 1000, options = {}) {
-    const remainingMs = captureRemainingMs(requestedWaitMs(timeoutMs), options);
+    const requested = requestedWaitMs(timeoutMs);
+    // One look at a process that runs must be able to finish, however short the wait for it to appear is.
+    const remainingMs = captureRemainingMs(requested > 0 && process.platform === "win32" && !options.readIdentity ? Math.max(requested, processAnswerMs("win32")) : requested, options);
     const readIdentity = options.readIdentity || ((pid) => readNativeProcessIdentity(pid, remainingMs));
     const sleep = options.sleep || ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
     while (remainingMs() >= 1) {
@@ -423,7 +425,7 @@ async function waitForRuntimeProcessExit(pid, timeoutMs, options = {}) {
 
 export async function terminateOwnedRuntimeProcess(runtime, label, options = {}) {
     const timeoutMs = requestedWaitMs(options.timeoutMs ?? 1000);
-    const remainingMs = captureRemainingMs(terminationAllowance(timeoutMs, 3, 30_000), options);
+    const remainingMs = captureRemainingMs(terminationAllowance(timeoutMs, 3, 2 * 3 * processAnswerMs(process.platform)), options);
     return terminateRuntimeProcess(runtime, label, timeoutMs, { ...options, remainingMs });
 }
 
@@ -490,7 +492,7 @@ async function terminateRuntimeProcess(runtime, label, timeoutMs, options) {
 export async function terminateOwnedRuntimeProcessTree(runtime, label, options = {}) {
     const timeoutMs = requestedWaitMs(options.timeoutMs ?? 1000);
     const windows = (options.platform || process.platform) === "win32";
-    const remainingMs = captureRemainingMs(terminationAllowance(timeoutMs, windows ? 1 : 3, windows ? 20_000 : 40_000), options);
+    const remainingMs = captureRemainingMs(terminationAllowance(timeoutMs, windows ? 1 : 3, windows ? processAnswerMs("win32") + 10_000 : 40_000), options);
     const observation = inspectProcessIdentity(runtime?.processIdentity, runtime?.pid, { ...options, remainingMs });
     if (observation.status !== "match") {
         const reason = observation.status === "mismatch"

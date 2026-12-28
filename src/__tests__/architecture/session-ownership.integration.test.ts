@@ -314,7 +314,7 @@ interface Owner {
     ready?: Ready;
 }
 
-async function eventually(predicate: () => boolean, description: string, timeout = 15_000): Promise<void> {
+async function eventually(predicate: () => boolean, description: string, timeout = process.platform === "win32" ? 60_000 : 15_000): Promise<void> {
     const deadline = Date.now() + timeout;
     while (!predicate()) {
         if (Date.now() >= deadline) throw new Error(`Timed out waiting for ${description}`);
