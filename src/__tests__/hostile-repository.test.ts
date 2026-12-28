@@ -376,6 +376,13 @@ it("starts none of its programs for the repositories, which leave them out witho
     set(join(common,"config"),[...silent(),...named(),...connecting(http.url)].filter(([key]) => !key.startsWith("filter.")));
     hooks(join(common,"hooks"),"own-");
     ran();
+    // The server moves it. Another repository at the new address is looked at and refused.
+    box.git("clone","-q","--bare",join(box.home,"server.git"),join(box.home,"moved.git"));
+    ran();
+    const move = (path: string) => go("repositoryAddress",{project,repository:added.value.repository,url:http!.url + path});
+    expect((await move("/module/.git")).code).toBe("address-other");
+    expect((await move("/moved.git")).code).toBe("done");
+    expect(await nativeGit.origin(common)).toMatchObject({url:http.url + "/moved.git"});
     const forked = await go("repositoryFork",{project,requestId:requestId(),repository:added.value.repository,base:"side",branch:"task"});
     expect(forked.code).toBe("done");
     const {checkout,path} = forked.value, {folders} = (await go("repositoryList",{project})).value, {copy} = folders.find((x: {checkout: string}) => x.checkout === checkout);
@@ -435,6 +442,7 @@ it("starts none of its programs for any single use of Git by repositories, integ
             clone:() => nativeGit.clone(server,join(box.home,"--clone of it")),
             origin:() => nativeGit.origin(common),
             refresh:() => nativeGit.refresh(common,server),
+            serves:async () => expect([await nativeGit.serves(common,server),await nativeGit.serves(common,http!.url + "/module/.git")]).toEqual([true,false]),
             candidates:() => nativeGit.candidates(common,"side"),
             ancestor:() => nativeGit.ancestor(common,main,"main"),
             worktrees:() => nativeGit.worktrees(common),
@@ -448,6 +456,7 @@ it("starts none of its programs for any single use of Git by repositories, integ
             complete:() => nativeGit.complete(directory),
             removeWorktree:() => nativeGit.removeWorktree(common,place,true),
             deleteBranch:async () => expect(await nativeGit.deleteBranch(common,"made",main)).toBe(true),
+            setOrigin:async () => { await nativeGit.setOrigin(common,server); expect((await nativeGit.origin(common)).url).toBe(server); },
             registeredWork:() => { rmSync(copy,{recursive:true}); return nativeGit.registeredWork(common,copy); },
         },
         talkNames:{projectFiles:async () => expect(await talkNames.projectFiles()(box.root)).not.toEqual([])},
