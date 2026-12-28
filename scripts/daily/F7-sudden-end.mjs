@@ -59,9 +59,7 @@ await task("F7","일하는 중에 갑자기 끝남",async t => {
         await t.picture(later,"talk-after");
     });
     await t.also("the words that were typed before are there",async () => {
-        const kept = await field(later).inputValue();
-        await field(later).fill("");
-        assert.equal(kept,"전기가 나가기 전에 쓴 글");
+        await until(async () => await field(later).inputValue() === "전기가 나가기 전에 쓴 글","the field has the words",5000).finally(() => field(later).fill(""));
     });
     await t.step("the talk goes on, and nothing is sent twice",async () => {
         await say(later,"전기가 돌아온 뒤");

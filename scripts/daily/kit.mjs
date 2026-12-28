@@ -55,9 +55,9 @@ function running(...folders) {
 }
 
 /** Programs of one user: they name the home, or have it in their environment. Several users of one computer can share an installed CCC. */
-function ownedBy(home, prefix) {
+function ownedBy(home, ...folders) {
     // Windows shows no environment of others. There every run has its own prefix.
-    if (windows) return running(home,prefix);
+    if (windows) return running(home,...folders);
     const named = running(home), has = text => new RegExp("(^|[\\s\\0])HOME=" + RegExp.escape(home) + "($|[\\s\\0])").test(text);
     const others = process.platform === "linux"
         ? readdirSync("/proc").filter(name => /^\d+$/.test(name)).filter(pid => { try { return has(readFileSync(`/proc/${pid}/environ`,"utf8")); } catch { return false; } }).map(pid => ({pid:Number(pid),command:""}))

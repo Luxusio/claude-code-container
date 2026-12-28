@@ -62,7 +62,7 @@ await task("B8","세션 정리",async t => {
         await find.fill("가격"); await delay(700); await look("ended search");
         await page.locator(".tree").getByText("지난 세션").click(); await page.locator(".tree").getByText("가격 고치기").first().click(); await delay(1500); await look("ended");
         await page.getByRole("button",{name:/이어/}).filter({visible:true}).first().click(); await field.waitFor(); await delay(1500); await look("resumed");
-        await field.click(); await page.keyboard.press("ControlOrMeta+A"); await say("다시 하자"); await look("goes on");
+        await field.fill(""); await say("다시 하자"); await look("goes on");
         assert.ok(await log.getByText("답: 가격 고치기").count(),"the earlier words are there");
         await find.fill(""); await list(); await row("가격 고치기").waitFor(); await look("back in the list");
     });
