@@ -1,9 +1,11 @@
+import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { copies } from "../plugin/adapters/copies.js";
+import { endLeftovers, noteProgram, runningServers } from "../plugin/adapters/leftovers.js";
 import { pluginServer, type RunningServer } from "../plugin/adapters/server.js";
 import { placeSkills, type CliPlace } from "../plugin/adapters/skill-copies.js";
 import { toolsOf } from "../plugin/adapters/tools.js";
@@ -113,6 +115,31 @@ ${program().replace("#!/usr/bin/env node","")}`);
         await server.stop();
         await vi.waitFor(() => { expect(alive(pid)).toBe(false); },2000);
     },20000);
+    it.skipIf(windows)("is ended by the next CCC if one was killed, but no other program with its number", async () => {
+        const at = Date.now(), args = ["-e","setInterval(() => undefined,1000)"], ended = (code: string) => {
+            // `spawnSync` starts no group of its own.
+            return Number(spawnSync(process.execPath,["-e",`const c = require("child_process").spawn(process.execPath,["-e",${JSON.stringify(code)}],{stdio:"ignore",detached:true}); c.on("exit",() => console.log(c.pid))`],{encoding:"utf8"}).stdout);
+        }, gone = ended("");
+        const [left,other,ofLiving] = [0,1,2].map(() => spawn(process.execPath,args,{detached:true,stdio:"ignore"}).pid!);
+        // It has started a program and ended itself.
+        const outer = ended(`require("child_process").spawn(process.execPath,${JSON.stringify(args)},{stdio:"ignore"}).unref()`);
+        const isRunning = (group: number) => { try { process.kill(-group,0); return true; } catch { return false; } };
+        try {
+            expect(isRunning(outer)).toBe(true);
+            runningServers().update(all => { all.push({pid:left,by:gone,at},{pid:other,by:gone,at:at - 3600_000},{pid:outer,by:gone,at},{pid:ofLiving,by:process.ppid,at}); });
+            await endLeftovers();
+            await vi.waitFor(() => { expect([left,outer,other,ofLiving].map(isRunning)).toEqual([false,false,true,true]); },2000);
+            expect(runningServers().read().map(r => r.pid)).toEqual([ofLiving]);
+        } finally { for (const pid of [left,other,ofLiving,outer]) try { process.kill(-pid,"SIGKILL"); } catch { /* ended */ } }
+    });
+
+    it("is written down as long as it runs", async () => {
+        const server = start(program({call:"process.pid"}),{},{started:(pid: number) => noteProgram(pid,vi.fn())}), pid = Number(await said(server));
+        expect(runningServers().read()).toEqual([{pid,by:process.pid,at:expect.any(Number)}]);
+        await server.stop();
+        await vi.waitFor(() => { expect(runningServers().read()).toEqual([]); },2000);
+    });
+
     it("says what it printed when it does not start, without the secrets of the user", async () => {
         const server = start(`console.error("no module named x, key " + process.env.KEY); process.exit(1);`,{},{env:{KEY:"hidden-value"},secrets:() => ["hidden-value"]});
         await expect(server.connect()).rejects.toThrow(/no module named x, key \*\*\*/);

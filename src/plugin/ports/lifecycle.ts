@@ -29,6 +29,8 @@ export interface LifecyclePorts {
     /** Ends all of them for good. */
     unfollow(): void;
     now(): number;
+    /** Waits before a version that the user confirmed is started again after its start failed. */
+    restart: readonly number[];
     changed(plugin: string): void;
     report(error: unknown): void;
     /** The known cause of an exception that arose in CCC itself, such as a full disk. */

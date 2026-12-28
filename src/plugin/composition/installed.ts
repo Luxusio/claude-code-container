@@ -17,6 +17,7 @@ import { emptyHost, pluginHost } from "../adapters/host.js";
 import { defaultLimits, type Launcher, type Limits } from "../adapters/process.js";
 import { placeSkills, removeSkills, type CliPlace } from "../adapters/skill-copies.js";
 import { readYaml } from "../adapters/yaml.js";
+import { endLeftovers, noteProgram } from "../adapters/leftovers.js";
 import { secretStore, stateStore } from "../adapters/state.js";
 import { createLifecycle, createRegistry, problemOf, type Lifecycle } from "../application/index.js";
 import { admit, checkApi, describeSkill, PluginError, parsePlugin, settingValues, versionOf, writes, type Installed, type SkillEntry, type State, type Version } from "../domain/index.js";
@@ -92,7 +93,7 @@ export function createInstalled(context: Pick<FeatureContext,"projects" | "sessi
         const state = lifecycle.view();
         return state.plugins.filter(e => e.projects === "all" || project !== undefined && e.projects.includes(project)).flatMap(e => enabledOne(e.id,state) ?? []);
     };
-    const servers = createServers({enabled,space,data:() => join(featureDirectory("plugins"),"data"),report,
+    const servers = createServers({enabled,space,data:() => join(featureDirectory("plugins"),"data"),ready:endLeftovers().catch(report),started:pid => noteProgram(pid,report),report,
         changed:(plugin,uri) => events.publish({type:"plugin.state",data:{plugin,uri}}),
         failed:(plugin,revision,error) => lifecycle.failed(plugin,revision,error)});
     const folders = folderWatches(id => void renew(id,true).catch(() => undefined /* recorded as its problem, for example that the folder is gone */));
@@ -112,7 +113,7 @@ export function createInstalled(context: Pick<FeatureContext,"projects" | "sessi
         } catch (error) { report(error); return undefined; }
     }
     const lifecycle: Lifecycle = createLifecycle({
-        store:stateStore(),secrets,copies:stored,parse:files => parsePlugin(files,process.platform),bind,report,foreseen,now:Date.now,
+        store:stateStore(),secrets,copies:stored,parse:files => parsePlugin(files,process.platform),bind,report,foreseen,now:Date.now,restart:limits.restart,
         open(id,version,settings,hostEvents) {
             const {revision,manifest} = version, {main} = manifest;
             // Skills, servers and views need no process of CCC. Their copy is checked all the same.

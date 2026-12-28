@@ -5,6 +5,7 @@ import type { StepContext } from "@ccc/plugin-sdk";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { recordContainerFolders } from "../container-folders.js";
 import { allowFolder } from "../folder-access.js";
+import { stateStore } from "../plugin/adapters/state.js";
 import { copySample, edit, serverWith, until, writePlugin } from "./helpers/plugins.js";
 import { alive, gone, temporaryHome } from "./helpers/terminal-owner.js";
 
@@ -355,6 +356,39 @@ it("does not take a process that still starts for a hanging one", async () => {
     await s.connect(folder);
     expect(await s.find("test.one")).toMatchObject({state:"running"});
     expect((await s.find("test.one")).problem).toBeUndefined();
+});
+
+it("starts what the user confirmed again after a start that failed, now and with the next server", async () => {
+    const flag = join(home,"fails"), failing = reporter("a").replace("export",`import { existsSync } from "node:fs"; if (existsSync(${JSON.stringify(flag)})) throw new Error("busy");\nexport`);
+    const first = server(), folder = writePlugin(join(home,"one"),failing);
+    writeFileSync(flag,"");
+    await first.call("pluginConnect",{path:folder});
+    const {revision,permissions} = (await first.find("test.one")).waiting!;
+    expect(await first.call("pluginApprove",{plugin:"test.one",revision,permissions})).toMatchObject({code:"activation-failed"});
+    rmSync(flag);
+    await until(async () => (await first.find("test.one")).state === "running","another try");
+    expect((await first.find("test.one")).problem).toBeUndefined();
+    await first.feature.stop?.();
+    // The same at the start of a server.
+    writeFileSync(flag,"");
+    const second = server();
+    await second.feature.start?.();
+    await until(async () => (await second.find("test.one")).problem?.code === "activation-failed","the failure");
+    rmSync(flag);
+    await until(async () => (await second.find("test.one")).state === "running","another try");
+});
+
+it("keeps a yes when the server ends during the first start", async () => {
+    const first = server(), folder = writePlugin(join(home,"one"),reporter("a"));
+    await first.call("pluginConnect",{path:folder});
+    const {revision} = (await first.find("test.one")).waiting!;
+    await first.feature.stop?.();
+    // As it was written down before the start.
+    stateStore().update(({plugins:[one]}) => { one.versions[0].approved = true; delete one.waiting; });
+    const second = server();
+    await second.feature.start?.();
+    await until(async () => (await second.find("test.one")).state === "running","the confirmed version");
+    expect((await second.find("test.one")).active).toBe(revision);
 });
 
 it("turns a plugin off after repeated crashes and on again when asked", async () => {

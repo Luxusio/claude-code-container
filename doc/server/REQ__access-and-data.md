@@ -76,6 +76,7 @@ Every change of a schema counts, also a new optional field, one more allowed val
 | `environment/settings.json` | Chosen environment and profile of each project | No |
 | `plugins/copies/`, `plugins/skills/` | Installed code, and the skills as Claude reads them | No. Skills for a container and for Codex are in the folder of the profile or of Codex |
 | `plugins/data/<space>/`, `plugins/main/` | What the servers of a plugin keep; the working folder of its `main` | What a plugin writes there is its own. CCC does not read it |
+| `plugins/running.json` | Process numbers and start times of the servers of plugins, so that the next CCC ends what a crash left | No |
 | `plugins/secrets.json` | Secrets that the user entered for a plugin | Secret. [The plugin needs it at its next start](../integration/GUIDE__integrations.md) |
 | `plugins/state.json` | Installed versions, permissions, settings, last problem | No |
 | `git/points.json` | Commits and branches at a moment that the user marked, with the user's note | The note only |
