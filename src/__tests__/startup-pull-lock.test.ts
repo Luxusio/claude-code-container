@@ -21,7 +21,8 @@ else process.exit(93);
 `, { mode: 0o700 });
     const module = new URL("../docker.ts", import.meta.url).href;
     const imageBuilder = fileURLToPath(new URL("../../scripts/build-distribution-image.mjs", import.meta.url));
-    const buildInstruction = `node '${imageBuilder.replaceAll("'", "'\\''")}' --runtime docker`;
+    // In quotes only if the path needs them.
+    const buildInstructions = ['', '"'].map(quote => `node ${quote}${imageBuilder}${quote} --runtime docker`);
     const script = `
         import { startProjectContainer } from ${JSON.stringify(module)};
         import { existsSync } from 'node:fs';
@@ -45,7 +46,7 @@ else process.exit(93);
             });
             expect(child.error).toBeUndefined();
             expect(child.status, child.stderr).toBe(17);
-            expect(child.stderr).toContain(buildInstruction);
+            expect(buildInstructions.some(text => child.stderr.includes(text)), child.stderr).toBe(true);
             expect(existsSync(join(home, ".ccc", "codex-state.lock"))).toBe(false);
         }
         expect(readFileSync(join(home, "calls"), "utf8")).toBe("pull\npull\n");
