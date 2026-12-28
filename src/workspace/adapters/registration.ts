@@ -5,10 +5,10 @@ import { hostGit } from "../../git/adapters/host-git.js";
 import { namedPlace } from "../../real-path.js";
 import {
     assertDirectoryIdentity, assertFileIdentity, captureDirectoryIdentity, captureFileIdentity, type DirectoryIdentity,
-    type FileIdentity, observedRealpath, pathExistsStrict, sameObservedPath,
+    type FileIdentity, observedRealpath, pathExistsStrict, sameObservedPath, spellingOfGit,
 } from "./file-identity.js";
 import {
-    captureWorktreeMetadata, normalizeWorktreeMetadataFile, portableWorktreeBackpointer, portableWorktreeGitDirectory,
+    captureWorktreeMetadata, gitDirectoryForRemoval, normalizeWorktreeMetadataFile, portableWorktreeBackpointer,
     worktreeMetadataMatches, type WorktreeMetadataPublication,
 } from "./git-link-files.js";
 import { isSourceWorktreeManagementRoot, isValidWorktree, managementGitdirBackpointer } from "./git-links.js";
@@ -151,7 +151,7 @@ export function removeRegisteredWorktree(
         // two admitted target links, retaining the exact generations for rollback.
         gitFilePublication = normalizeWorktreeMetadataFile(
             join(currentPath, ".git"),
-            `gitdir: ${portableWorktreeGitDirectory(currentIdentity.realpath, managementDirectory)}\n`,
+            `gitdir: ${gitDirectoryForRemoval(currentIdentity.realpath, managementDirectory)}\n`,
             currentGitFile.identity,
             currentGitFile.content,
         );
@@ -184,7 +184,7 @@ export function removeRegisteredWorktree(
             throw new Error(`Worktree registration ownership changed before deletion: ${worktreePath}`);
         }
         assertTargetGeneration();
-        const args = ["worktree", "remove", slashes(quarantine.path)];
+        const args = ["worktree", "remove", slashes(spellingOfGit(quarantine.path))];
         if (force) args.push("--force");
         quarantine.note.change({ state: "deleting" });
         const removed = hostGit(

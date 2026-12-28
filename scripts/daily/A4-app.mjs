@@ -4,12 +4,13 @@ import { strict as assert } from "node:assert";
 import { execFileSync, spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { alive, delay, task, until } from "./kit.mjs";
+import { trialHome } from "../real-tests/trial-home.cjs";
 
 await task("A4","Mac 앱 열기",async t => {
     if (process.platform !== "darwin") return t.skip("all",process.platform === "win32" ? "see A3" : "there is no app for Linux");
     const desktop = join(import.meta.dirname,"../../desktop"), bundle = join(desktop,`out/CCC-darwin-${process.arch}/CCC.app`), shots = join(process.env.DAILY_OUT,"pictures");
     const project = t.folder("가게 shop",{git:true}), screen = name => spawnSync("screencapture",["-x",join(shots,`A4-darwin-${name}.png`)]);
-    const open = () => execFileSync("open",["-n","--env","HOME=" + t.home,"--env","ZDOTDIR=" + t.home,bundle,"--args","--user-data-dir=" + join(t.home,"app")]);
+    const open = () => execFileSync("open",["-n",...Object.entries(trialHome(t.home)).flatMap(([name,value]) => ["--env",name + "=" + value]),"--env","ZDOTDIR=" + t.home,bundle,"--args","--user-data-dir=" + join(t.home,"app")]);
     const app = () => t.running().filter(({command}) => command.includes("MacOS/CCC") && command.includes("--user-data-dir=" + t.home) && !command.includes("--type="));
     let first;
     await t.step("a double click opens CCC",async () => {

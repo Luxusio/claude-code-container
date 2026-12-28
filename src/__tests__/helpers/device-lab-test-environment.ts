@@ -1,5 +1,6 @@
 import { mkdirSync, realpathSync } from "node:fs";
 import { join, win32 } from "node:path";
+import { trialHome } from "../../../scripts/real-tests/trial-home.cjs";
 
 /** Override home and private temp locations, including the MCP SDK's minimal child env. */
 export function deviceLabTestHomeEnvironment(homeDir: string): Record<string, string> {
@@ -8,12 +9,9 @@ export function deviceLabTestHomeEnvironment(homeDir: string): Record<string, st
     const tempRoot = realpathSync(temporary);
     const drive = win32.parse(homeDir).root.replace(/[\\/]$/, "");
     return {
-        HOME: homeDir,
-        USERPROFILE: homeDir,
+        ...trialHome(homeDir),
         HOMEDRIVE: /^[A-Za-z]:$/.test(drive) ? drive : "",
         HOMEPATH: /^[A-Za-z]:$/.test(drive) ? homeDir.slice(drive.length) : homeDir,
-        APPDATA: join(homeDir, "AppData", "Roaming"),
-        LOCALAPPDATA: join(homeDir, "AppData", "Local"),
         TMPDIR: tempRoot,
         TMP: tempRoot,
         TEMP: tempRoot,

@@ -140,6 +140,16 @@ await sandbox(async ({home,root,env,serve}) => {
             await row(path).getByText("세션 1").waitFor();
             await refused(path,"실행 중인 세션 1개를 먼저 끝내세요.");
         }
+        // Closed by the user, but its program goes on for a moment. Nobody has to end it once more.
+        await server.api("sessionClose",{project,id:first.id});
+        await ask(outside);
+        await sheet.getByText("방금 닫은 세션이 끝나기를 기다리는 중입니다.").waitFor();
+        assert(await remove.isDisabled());
+        await shot("folders-closing");
+        await server.api("sessionReopen",{project,id:first.id});
+        // The open question notices by itself how it goes on.
+        await sheet.getByText("실행 중인 세션 1개를 먼저 끝내세요.").waitFor();
+        await sheet.getByRole("button",{name:"닫기"}).click();
         await stop(fifth);
         await ask(again);
         await remove.click();

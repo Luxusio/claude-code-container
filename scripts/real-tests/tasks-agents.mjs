@@ -5,12 +5,13 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { trialHome } from "./trial-home.cjs";
 
-const home = homedir(), data = mkdtempSync(join(tmpdir(),"ccc-tasks-")), project = randomUUID(), rounds = Number(process.argv[2] ?? 1);
-// The modules of CCC look for ~/.ccc through HOME. The CLIs get the real one for their logins.
-process.env.HOME = data;
+const own = {...process.env}, data = mkdtempSync(join(tmpdir(),"ccc-tasks-")), project = randomUUID(), rounds = Number(process.argv[2] ?? 1);
+// The modules of CCC look for ~/.ccc in the home folder. The CLIs get the real one for their logins.
+Object.assign(process.env,trialHome(data));
 const { agentIdentity, hostUrl } = await import("../../dist/agent/adapters/launch.js");
 const { finalText, nativeArguments } = await import("../../dist/agent/adapters/native.js");
 const { coordinator } = await import("../../dist/agent/adapters/server.js");
@@ -31,7 +32,7 @@ async function ask(provider, prompt, extra) {
     writeFileSync(join(folder,"sum.js"),"export const sum = (a, b) => a - b;\n");
     const [program,...args] = nativeArguments(provider,url,undefined,{text:prompt,mode:"job"});
     const command = [...args.splice(0,provider === "codex" ? 1 : 0),...extra,...args];
-    const child = spawn(program,command,{cwd:folder,env:{...process.env,HOME:home,...agentIdentity(key,url)},stdio:["ignore","pipe","pipe"]});
+    const child = spawn(program,command,{cwd:folder,env:{...own,...agentIdentity(key,url)},stdio:["ignore","pipe","pipe"]});
     let output = "", errors = "";
     child.stdout.on("data",chunk => { output += chunk; });
     child.stderr.on("data",chunk => { errors += chunk; });

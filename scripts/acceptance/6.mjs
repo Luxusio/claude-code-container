@@ -13,6 +13,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gitlab, jira } from "../real-tests/integration-standins.mjs";
+import { trialHome } from "../real-tests/trial-home.cjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)),"../..");
 process.env.PW ??= "/opt/homebrew/lib/node_modules/openclaw/node_modules/playwright-core";
@@ -39,7 +40,7 @@ await sandbox(async t => {
     const app = t.folder("app"), bare = join(home,"remote.git"), day = 26 * 3600000;
     const issue = (n, more = {}) => ({key:"AB-" + n,title:"이슈 " + n,versions:["TMF 5.1"],cycle:"정기",...more});
     const tracker = await jira(token,[]), lab = await gitlab(token);
-    const env = {HOME:home,CCC_PROFILE:"default",PATH:join(home,"bin") + ":/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",GIT_CONFIG_NOSYSTEM:"1",CCC_DEVICE_BROKER_AUTO_START:"0"};
+    const env = {...trialHome(home),CCC_PROFILE:"default",PATH:join(home,"bin") + ":/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",GIT_CONFIG_NOSYSTEM:"1",CCC_DEVICE_BROKER_AUTO_START:"0"};
     const git = (cwd, ...args) => execFileSync("/usr/bin/git",args,{cwd,env,encoding:"utf8"}).trim();
     let server, offset = 0;
     try {

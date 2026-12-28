@@ -7,6 +7,7 @@ const { randomUUID } = require("node:crypto");
 const { readFileSync, readdirSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { sandbox, section } = require("./web-support.cjs");
+const { trialHome } = require("./trial-home.cjs");
 
 const shots = process.env.CCC_WEB_TEST_ARTIFACTS;
 /** Whether the settings take the focus or a click, by default those that the server keeps. Fails if they are only partly blocked. */
@@ -30,7 +31,7 @@ void sandbox(async t => {
     const json = path => JSON.parse(readFileSync(path,"utf8")), notices = async () => (await server.api("inboxList")).notices.filter(n => n.state === "open");
     const start = runtime => server.api("sessionStart",{project,environment:"local",runtime,client:randomUUID(),cols:80,rows:24,requestId:randomUUID()});
     const ready = () => JSON.parse(execFileSync(process.execPath,[join(process.cwd(),"dist/system/composition/server-process.js"),"check"],
-        {encoding:"utf8",env:{HOME:t.home,PATH:"/usr/bin:/bin",SHELL:"/bin/sh"}}).trim().split("\n").pop()).state;
+        {encoding:"utf8",env:{...trialHome(t.home),PATH:"/usr/bin:/bin",SHELL:"/bin/sh"}}).trim().split("\n").pop()).state;
     const {port,version} = json(file);
     assert(version >= 1);
     assert.equal(ready(),"readable");

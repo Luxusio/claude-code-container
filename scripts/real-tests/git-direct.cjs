@@ -5,12 +5,13 @@ const { execFileSync } = require("node:child_process");
 const { mkdirSync, writeFileSync, readFileSync, chmodSync, existsSync } = require("node:fs");
 const { join } = require("node:path");
 const { sandbox } = require("./web-support.cjs");
+const { trialHome } = require("./trial-home.cjs");
 
 const pictures = process.argv[2];
 sandbox(async t => {
     const seconds = 15000;
     writeFileSync(join(t.home,".gitconfig"),"[user]\n\tname = 김 개발\n\temail = dev@example.org\n[init]\n\tdefaultBranch = main\n[advice]\n\tdetachedHead = false\n");
-    const env = {...process.env,HOME:t.home,GIT_CONFIG_NOSYSTEM:"1"};
+    const env = {...process.env,...trialHome(t.home),GIT_CONFIG_NOSYSTEM:"1"};
     const gitIn = cwd => (...args) => execFileSync("git",args,{cwd,env,encoding:"utf8"}).trim();
     const root = t.folder("app"), git = gitIn(root), file = name => join(root,name), read = name => readFileSync(file(name),"utf8");
     const put = (name,text) => { mkdirSync(join(file(name),".."),{recursive:true}); writeFileSync(file(name),text); };

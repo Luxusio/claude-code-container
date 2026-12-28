@@ -2,8 +2,8 @@ import { addAndroidEmulatorUsedPorts, selectAndroidEmulatorPort, validateAndroid
 export { ANDROID_EMULATOR_PORT_MIN, ANDROID_EMULATOR_PORT_MAX, validAndroidEmulatorPort } from "../domain/lifecycle/android-emulator-lifecycle.mjs";
 import { createHash } from "crypto";
 import { readdirSync } from "fs";
-import { homedir } from "os";
 import { join } from "path";
+import { cccHome } from "./ccc-home.mjs";
 import { sameFile, statOfPath } from "../adapters/state/file-identity.mjs";
 import { readOwnerDeviceStateFile } from "./owner-device-state.mjs";
 import { withSharedMutationLockAsync } from "./shared-mutation-lock.mjs";
@@ -20,7 +20,7 @@ export class DeviceProjectEnumerationError extends Error {
 }
 
 function deviceStateRoot() {
-    return join(homedir(), ".ccc", "devices");
+    return join(cccHome(), "devices");
 }
 
 export function androidEmulatorPortAllocationLockFile() {

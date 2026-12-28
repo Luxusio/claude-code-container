@@ -1,10 +1,10 @@
-// F6: the morning of somebody who plans events and writes no programs: a folder with office files, no Git, no Docker, two questions at once.
+// G7: the morning of somebody who plans events and writes no programs: a folder with office files, no Git, no Docker, two questions at once.
 import { strict as assert } from "node:assert";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { delay, task, until } from "./kit.mjs";
 
-await task("F6","기획자의 오전",async t => {
+await task("G7","기획자의 오전",async t => {
     const name = "2026 여름 행사", project = t.folder(name,{files:{"회의 메모.txt":"7/2 회의\n- 경품은 커피 쿠폰으로\n"}});
     // An office file is packed, so it is no text. What is in it does not matter here.
     const table = Buffer.from([0x50,0x4b,3,4,0,0,0xff,0xfe,0,0]);

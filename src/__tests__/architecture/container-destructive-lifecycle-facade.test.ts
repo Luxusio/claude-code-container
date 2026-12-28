@@ -10,6 +10,7 @@ import {
     getContainerName, removeProjectContainer, stopProjectContainer,
 } from "../../docker.js";
 import { getProjectId } from "../../utils.js";
+import { trialHome } from "../../../scripts/real-tests/trial-home.cjs";
 
 const native = vi.hoisted(() => ({
     spawn: vi.fn(), runtime: vi.fn(), cleanup: vi.fn(), claims: vi.fn(), lock: vi.fn(),
@@ -439,7 +440,7 @@ process.stdout.write('emitted destructive outcomes verified');
 `;
             expect(execFileSync(process.execPath, ["--input-type=module", "--eval", program], {
                 cwd: root, encoding: "utf8", timeout: 10_000,
-                env: { ...process.env, HOME: root, USERPROFILE: root, TMPDIR: root, TMP: root, TEMP: root,
+                env: { ...process.env, ...trialHome(root), TMPDIR: root, TMP: root, TEMP: root,
                     CCC_HOME: undefined, CCC_PROFILE: undefined },
             })).toBe("emitted destructive outcomes verified");
         } finally { rmSync(root, { recursive: true, force: true }); }

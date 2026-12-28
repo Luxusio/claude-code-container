@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { materializeUnixInstallPayload, unixWrapperContent } from "../../scripts/install.js";
 import { deviceLabTestHomeEnvironment } from "./helpers/device-lab-test-environment.js";
 import { fileSymlinkOrSkip } from "./helpers/file-symlink-fixture.js";
+import { trialHome } from "../../scripts/real-tests/trial-home.cjs";
 
 const repoRoot = join(__dirname, "../..");
 const HIDDEN_LEGACY_TRANSPORT_KEYS = new Set([
@@ -270,8 +271,7 @@ describe("npm package contents", () => {
         const env = Object.fromEntries(
             Object.entries(process.env).filter(([key, value]) => value !== undefined && key !== "VITEST" && !key.startsWith("VITEST_")),
         ) as NodeJS.ProcessEnv;
-        env.HOME = homeDir;
-        env.USERPROFILE = homeDir;
+        Object.assign(env, trialHome(homeDir));
         try {
             const version = execFileSync(process.execPath, [join(repoRoot, "dist", "index.js"), "--version"], {
                 cwd: homeDir,
@@ -309,8 +309,7 @@ describe("npm package contents", () => {
         const env = Object.fromEntries(
             Object.entries(process.env).filter(([key, value]) => value !== undefined && key !== "VITEST" && !key.startsWith("VITEST_")),
         ) as NodeJS.ProcessEnv;
-        env.HOME = homeDir;
-        env.USERPROFILE = homeDir;
+        Object.assign(env, trialHome(homeDir));
 
         const children = Array.from({ length: 16 }, () => new Promise<string>((resolve, reject) => {
             const child = spawn(process.execPath, ["--input-type=module", "-e", script], {
@@ -363,8 +362,7 @@ describe("npm package contents", () => {
         const env = Object.fromEntries(
             Object.entries(process.env).filter(([key, value]) => value !== undefined && key !== "VITEST" && !key.startsWith("VITEST_")),
         ) as NodeJS.ProcessEnv;
-        env.HOME = homeDir;
-        env.USERPROFILE = homeDir;
+        Object.assign(env, trialHome(homeDir));
         const children = Array.from({ length: 16 }, (_, index) => {
             const id = `writer-${index}`;
             const payloadLength = (index + 1) * 4096;
@@ -425,8 +423,7 @@ describe("npm package contents", () => {
         const env = Object.fromEntries(
             Object.entries(process.env).filter(([key, value]) => value !== undefined && key !== "VITEST" && !key.startsWith("VITEST_")),
         ) as NodeJS.ProcessEnv;
-        env.HOME = homeDir;
-        env.USERPROFILE = homeDir;
+        Object.assign(env, trialHome(homeDir));
         const children = Array.from({ length: 16 }, (_, index) => {
             const id = `device-${index}`;
             const script = [
@@ -486,8 +483,7 @@ describe("npm package contents", () => {
         const env = Object.fromEntries(
             Object.entries(process.env).filter(([key, value]) => value !== undefined && key !== "VITEST" && !key.startsWith("VITEST_")),
         ) as NodeJS.ProcessEnv;
-        env.HOME = homeDir;
-        env.USERPROFILE = homeDir;
+        Object.assign(env, trialHome(homeDir));
         const children = Array.from({ length: 16 }, (_, index) => {
             const script = [
                 `import { existsSync } from ${JSON.stringify("fs")};`,

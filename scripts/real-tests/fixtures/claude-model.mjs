@@ -85,7 +85,7 @@ export async function model(script) {
                 res.writeHead(200,{"content-type":"text/event-stream"});
                 for (const [type,data] of events) res.write(`event: ${type}\ndata: ${JSON.stringify({type,...data})}\n\n`);
                 res.end();
-            },text.includes("오래") && request.tools?.length ? Number(process.env.STAND_IN_LONG) || 8000 : 50);
+            },text.includes("오래") && request.tools?.length ? text.includes("할 일: ") && Number(process.env.STAND_IN_LONG) || 8000 : 50);
         });
     });
     await new Promise(done => server.listen(0,"127.0.0.1",done));

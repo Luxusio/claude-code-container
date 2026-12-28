@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, readdirSync, renameSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { existsSync, lstatSync, readdirSync, renameSync } from "node:fs";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { readBelow, replaceBelow } from "@ccc/safe-files";
 import { RepositoryError } from "../domain/index.js";
 import { line } from "../../git/adapters/files.js";
 import { namedPlace } from "../../real-path.js";
@@ -33,4 +34,15 @@ export function movedBack(path: string) {
         } catch { /* Not one of these copies, or in use. */ }
     }
     return false;
+}
+/**
+ * Git on a Mac starts a relative link at the folder with the syllables of its name put together, and compares the text of the whole path with the place
+ * of the repository. Answers with a function that puts the link back.
+ */
+export function wholeLink(path: string): () => void {
+    // The files of a project can change at any moment, so only the link itself is replaced, never what something in its place leads to.
+    const before = readBelow(path,".git",4096), to = before.toString().trim().replace(/^gitdir: /,"");
+    if (isAbsolute(to)) return () => undefined;
+    replaceBelow(path,".git","gitdir: " + resolve(path,to) + "\n");
+    return () => { if (lstatSync(join(path,".git"),{throwIfNoEntry:false})) replaceBelow(path,".git",before); };
 }

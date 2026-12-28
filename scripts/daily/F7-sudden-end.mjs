@@ -31,7 +31,11 @@ await task("F7","일하는 중에 갑자기 끝남",async t => {
     });
     else { server.terminal.close(); server = await t.step("ccc agent serve starts again",() => t.serve(project)); }
     await t.also("the open page comes back by itself, with the words that were typed",async () => {
+        const from = Date.now();
+        await page.getByText("서버 연결 끊김").waitFor({state:"hidden"});
+        t.note("connected again after " + (Date.now() - from) + " ms");
         await answered(page,"오래 걸리는 첫 일",20000);
+        t.note("with the answer after " + (Date.now() - from) + " ms");
         await t.picture(page,"server-back");
         assert.equal(await field(page).inputValue(),"쓰다 만 글");
         await field(page).fill("");

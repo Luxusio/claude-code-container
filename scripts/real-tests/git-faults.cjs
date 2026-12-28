@@ -9,6 +9,7 @@ const { rmSync, writeFileSync } = require("node:fs");
 const { createServer } = require("node:net");
 const { join } = require("node:path");
 const { sandbox } = require("./web-support.cjs");
+const { trialHome } = require("./trial-home.cjs");
 
 const refused = "지금은 할 수 없습니다", patience = Number(process.env.WAIT ?? 70000);
 const json = (route, body, status) => route.fulfill({status,contentType:"application/json",body:JSON.stringify(body)});
@@ -32,7 +33,7 @@ function holding(answered = false) {
 }
 
 sandbox(async t => {
-    const env = {HOME:t.home,PATH:"/usr/bin:/bin",GIT_CONFIG_NOSYSTEM:"1"};
+    const env = {...trialHome(t.home),PATH:"/usr/bin:/bin",GIT_CONFIG_NOSYSTEM:"1"};
     writeFileSync(join(t.home,".gitconfig"),"[user]\n\tname = T\n\temail = t@example.org\n[init]\n\tdefaultBranch = main\n");
     const at = cwd => (...args) => execFileSync("git",args,{cwd,env,encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trimEnd();
     const lines = Array.from({length:40},(_,i) => "line " + i);

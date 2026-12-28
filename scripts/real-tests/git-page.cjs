@@ -7,9 +7,10 @@ const { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writ
 const { createServer } = require("node:net");
 const { join } = require("node:path");
 const { sandbox, center } = require("./web-support.cjs");
+const { trialHome } = require("./trial-home.cjs");
 
 sandbox(async t => {
-    const root = t.folder("app"), env = {...process.env,HOME:t.home,GIT_CONFIG_NOSYSTEM:"1"}, put = (name,text) => { mkdirSync(join(root,name,".."),{recursive:true}); writeFileSync(join(root,name),text); };
+    const root = t.folder("app"), env = {...process.env,...trialHome(t.home),GIT_CONFIG_NOSYSTEM:"1"}, put = (name,text) => { mkdirSync(join(root,name,".."),{recursive:true}); writeFileSync(join(root,name),text); };
     const git = (...args) => execFileSync("git",args,{cwd:root,env,encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trimEnd();
     writeFileSync(join(t.home,".gitconfig"),"[user]\n\tname = 김 개발\n\temail = dev@example.org\n[init]\n\tdefaultBranch = main\n");
     const lines = Array.from({length:40},(_,i) => `const value${i} = ${i};`);
@@ -92,7 +93,7 @@ sandbox(async t => {
     // A conflict that another program left behind, here and in the wide tab.
     git("branch","clash","HEAD~4"); const merge = () => { const head = git("rev-parse","HEAD"), copy = join(t.home,"copy"); if (!existsSync(copy)) { git("worktree","add","-q",copy,"clash"); writeFileSync(join(copy,"src/login.ts"),lines.join("\n").replace("value7 = 7","value7 = 'other'") + "\n"); execFileSync("git",["commit","-qam","다른 값"],{cwd:copy,env}); } try { git("merge","clash"); } catch { /* conflict */ } return head; };
     const conflict = async name => { const head = merge(); await panel.getByText("병합 진행 중").waitFor(); await row("login.ts").first().click(); await panel.locator(".git-conflict textarea").waitFor(); await fits("conflict"); await shot(name);
-        const parts = await panel.locator(".git-sides :is(h4,pre,button),.git-conflict textarea").evaluateAll(all => all.map(e => e.getBoundingClientRect())); for (const [i,a] of parts.entries()) for (const b of parts.slice(i + 1)) assert(a.bottom <= b.top + 1 || b.bottom <= a.top + 1 || a.right <= b.left + 1 || b.right <= a.left + 1,"no part of the conflict covers another");
+        const parts = await panel.locator(".git-sides :is(h4,pre,button),.git-conflict textarea").evaluateAll(all => all.map(e => e.getBoundingClientRect())); for (const [i,a] of parts.entries()) for (const b of parts.slice(i + 1)) assert(a.bottom <= b.top + 1 || b.bottom <= a.top + 1 || a.right <= b.left + 1 || b.right <= a.left + 1,"no part of the conflict covers another"); assert((await panel.locator(".git-sides pre").first().boundingBox()).height >= 120,"six lines of each side can be read");
         // An own file in the place of the folder: neither one side nor the abort may replace it.
         const aside = join(t.home,"aside"); renameSync(join(root,"src"),aside); put("src","MINE"); await panel.getByText("파일이 바뀌어 다시 읽었습니다").waitFor(); await panel.getByRole("button",{name:"이쪽 전체 사용"}).first().click(); await panel.getByText("폴더가 있던 자리에 파일이 있습니다. 먼저 다른 곳으로 옮기세요: src").waitFor(); await fits("refused side"); await shot(name + "-side-refused");
         await button("중단").click(); await sheet.getByText(/덮어쓰게 됩니다.*: src$/).waitFor(); assert(await sheet.getByRole("button",{name:"중단"}).isDisabled()); await fits("refused abort"); await shot(name + "-abort-refused"); await page.keyboard.press("Escape"); await sheet.waitFor({state:"detached"});

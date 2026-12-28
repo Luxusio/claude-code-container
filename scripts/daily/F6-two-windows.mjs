@@ -96,6 +96,7 @@ await task("F6","CCC 창 두 개",async t => {
     if (t.app) await t.step("the app opens again after that, beside the browser",async () => {
         await t.serve(null);
         await t.app.page.locator(".tree .project").filter({hasText:"가게 shop"}).first().waitFor();
+        await delay(2500);
         await t.picture(t.app.page,"app-again");
         await t.app.stop();
     });

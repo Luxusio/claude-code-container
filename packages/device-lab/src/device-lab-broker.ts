@@ -87,6 +87,7 @@ import { Agent as HttpAgent, createServer, request as httpRequest, type Incoming
 import { createServer as createTcpServer, isIP } from "net";
 import { constants as osConstants, homedir, hostname, uptime } from "os";
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep, win32 } from "path";
+import { cccHome } from "../providers/state/ccc-home.mjs";
 import { fileURLToPath, pathToFileURL } from "url";
 import { createBrokerStartup, createHostBrokerLogFile } from "./device-lab/broker/launch/index.js";
 import { isDeepStrictEqual } from "util";
@@ -874,11 +875,11 @@ export type HostDeviceBrokerOwnerRpcResult = {
 };
 
 function brokerRoot(): string {
-    return join(homedir(), ".ccc/devices");
+    return join(cccHome(), "devices");
 }
 
 function brokerPrivateRoot(): string {
-    return join(homedir(), ".ccc/device-broker-private");
+    return join(cccHome(), "device-broker-private");
 }
 
 function brokerRuntimeFile(env: NodeJS.ProcessEnv): string {

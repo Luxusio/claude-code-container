@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
 import { settled } from "../real-tests/fixtures/claude-model.mjs";
 import { cleanUp, containers, engine, run } from "./containers.mjs";
-import { gitOf } from "./git-page.mjs";
+import { gitIn, gitOf } from "./git-page.mjs";
 import { delay, task, until } from "./kit.mjs";
 
 const ccc = "mcp__ccc_agent__", reports = [], pictures = [], here = spawnSync(engine,["info"]).status !== 0;
@@ -126,6 +126,8 @@ async function day(t) {
     await t.step("a session works in the copy" + (here ? "" : ", in a container of its own"),async () => {
         await project("가게 shop").click({button:"right"}); await page.locator("[data-action=new]:visible").click();
         await dialog.locator("label:has(input[name=runtime][value=claude])").click(); await dialog.locator(".further summary").click(); await shot("new-dialog");
+        // The computer may have Docker although this day goes without it.
+        if (here) { await dialog.getByLabel("실행 위치").click(); await page.locator("button[role=option]").filter({hasText:"이 컴퓨터"}).click(); }
         await dialog.getByLabel("작업 사본").click(); await page.locator("button[role=option]").filter({hasText:"새-메뉴"}).click(); await shot("new-session");
         await dialog.locator("button[type=submit]").click(); await dialog.waitFor({state:"detached",timeout:60000}); 
         // The copy is a new folder for Claude, so it asks once more.
@@ -154,8 +156,10 @@ async function day(t) {
     await t.step("the server starts again in the middle, and the page left open goes on",async () => {
         await server.stop(); await delay(3000); await shot("server-away");
         server = await t.serve(shop); await delay(6000);
-        if (t.app) { await look(); await project("가게 shop").waitFor(); git = await gitOf(page,"가게 shop"); }
+        // The app opens with the session that was on screen when it closed.
+        if (t.app) { await look(); git = gitIn(page); }
         await shot("server-back");
+        if (t.app && !await git.panel.isVisible()) { await page.getByRole("button",{name:"변경",exact:true}).first().click(); await shot("changes-back"); }
         await type(words,"다시 왔어"); await page.keyboard.press("Enter"); await talkLog.getByText("답: 다시 왔어").waitFor(); await shot("goes-on");
     });
     await t.step("the diff of the copy is read and committed, and the copy is merged and pushed",async () => {

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { sessionLockOwner } from "../../session/domain/session-lock.js";
+import { trialHome } from "../../../scripts/real-tests/trial-home.cjs";
 
 // Real plain-Node consumers of the built public facade. The coordinator builds
 // in the private execution copy before this suite; no Docker/VM is started.
@@ -14,7 +15,7 @@ const children: Array<{ child: ChildProcess; completed: Promise<{ code: number |
 function launch(root: string, program: string) {
     const child = spawn(process.execPath, ["--input-type=module", "-e", program], {
         cwd: root,
-        env: { ...process.env, HOME: root, USERPROFILE: root, CCC_HOME: undefined, CCC_PROFILE: undefined },
+        env: { ...process.env, ...trialHome(root), CCC_HOME: undefined, CCC_PROFILE: undefined },
         stdio: ["ignore", "pipe", "pipe", "ipc"],
     });
     let stderr = "";

@@ -6,12 +6,13 @@ const { randomUUID } = require("node:crypto");
 const { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { sandbox } = require("./web-support.cjs");
+const { trialHome } = require("./trial-home.cjs");
 
 const shots = process.env.CCC_WEB_TEST_ARTIFACTS;
 
 void sandbox(async t => {
     const root = t.folder("app"), real = "/usr/bin/git", ran = join(t.home,"ran"), once = join(t.home,"once");
-    const env = {HOME:t.home,PATH:"/usr/bin:/bin",GIT_CONFIG_NOSYSTEM:"1"};
+    const env = {...trialHome(t.home),PATH:"/usr/bin:/bin",GIT_CONFIG_NOSYSTEM:"1"};
     const git = (...args) => execFileSync(real,args,{cwd:root,env,encoding:"utf8"}).trim();
     const edit = text => {
         writeFileSync(join(root,"a"),text);

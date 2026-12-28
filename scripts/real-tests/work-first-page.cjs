@@ -5,12 +5,13 @@ const { execFileSync } = require("node:child_process");
 const { writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { sandbox, center, choose } = require("./web-support.cjs");
+const { trialHome } = require("./trial-home.cjs");
 
 sandbox(async t => {
     const root = t.folder("work/shop-api");
     for (const name of ["work/notes","Documents",".hidden"]) t.folder(name);
     const git = (...args) => execFileSync("git",args,{cwd:root,encoding:"utf8",env:{
-        PATH:"/usr/bin:/bin",HOME:t.home,GIT_AUTHOR_NAME:"t",GIT_AUTHOR_EMAIL:"t@example.com",
+        PATH:"/usr/bin:/bin",...trialHome(t.home),GIT_AUTHOR_NAME:"t",GIT_AUTHOR_EMAIL:"t@example.com",
         GIT_COMMITTER_NAME:"t",GIT_COMMITTER_EMAIL:"t@example.com"}});
     git("init","-qb","main");
     for (const n of [1,2,3]) { writeFileSync(join(root,"order.ts"),"value " + n + "\n"); git("add","."); git("commit","-qm","commit " + n); }
@@ -145,7 +146,7 @@ sandbox(async t => {
     await field.waitFor({state:"detached"});
     // Going to a session leads straight into its terminal.
     await press("Control+k");
-    await page.keyboard.type("shell");
+    await page.keyboard.type("터미널");
     await press("Enter");
     await t.until(() => page.evaluate(() => !!document.activeElement.closest(".term-screen")),"typing goes to the chosen session");
     console.log("PASS the command list");

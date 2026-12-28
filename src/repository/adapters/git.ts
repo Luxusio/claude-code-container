@@ -11,7 +11,7 @@ import { parseTodo } from "../../git/domain/porcelain.js";
 import { RepositoryError, type Base } from "../domain/index.js";
 import { drives } from "../../project/adapters/drives.js";
 import type { Git, Status } from "../ports/index.js";
-import { movedBack, tryMove } from "./moving.js";
+import { movedBack, tryMove, wholeLink } from "./moving.js";
 import { clone, correctMarker, explain, line, linked, named, output, readLink, real, run, slashes, temporaryPlace, text, view, type Result, type View } from "./safe-git.js";
 
 /** The real settings, only for questions that never run a hook, a filter, a transport or another program named in the repository. */
@@ -522,7 +522,9 @@ export const nativeGit: Git = {
             await tryMove(path);
             absoluteLink(path);
         }
-        const answer = await lasting(["worktree","remove",...(force ? ["--force"] : []),slashes(path)],10 * 60000,path);
+        const putBack = process.platform === "darwin" && path.normalize("NFC") !== path && existsSync(path) ? wholeLink(path) : undefined;
+        const answer = await lasting(["worktree","remove",...(force ? ["--force"] : []),slashes(path)],10 * 60000,path).catch((error: unknown) => { putBack?.(); throw error; });
+        if (answer.code !== 0) putBack?.();
         // Git for Windows leaves long paths and links to folders behind, some without an error, and forgets the copy all the same.
         if (windows && existsSync(path) && !existsSync(join(path,".git")) && !(await worktrees(args => inside(common,args as Args<"safe">))).some(w => w.path === path)) {
             try { rmSync(path,{recursive:true,force:true,maxRetries:5,retryDelay:200}); }

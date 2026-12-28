@@ -8,6 +8,8 @@ import { short } from "./words";
 const messageOf = ({subject,body}: Pick<CommitDetail,"subject" | "body">) => subject + (body ? "\n\n" + body : "");
 const plain = (text: string) => text.replace(/\s+/g," ").trim();
 
+/** What the empty box already says. */
+const unwritten = {simple:"무엇을 바꿨는지 적으세요.",full:"커밋 메시지를 입력하세요."};
 const saved = "저장을 취소했습니다. 바뀐 파일과 적은 내용은 그대로 있습니다.";
 
 /** The message, and the commit of what is staged. */
@@ -74,7 +76,9 @@ export class CommitBox {
         this.root.hidden = !full && !!status && !status.changes.length && !this.message.value.trim();
         this.message.placeholder = this.message.ariaLabel = full ? "커밋 메시지" : "무엇을 바꿨는지 적어 두세요";
         const missing = blocked ? "" : this.missing();
-        setButton(this.commitButton,{label:missing || this.action(),blocked:blocked || missing});
+        // The empty box above says the same, and the button then says what it is for.
+        const isOnlyEmpty = missing === unwritten.simple || missing === unwritten.full;
+        setButton(this.commitButton,{label:isOnlyEmpty ? this.action() : missing || this.action(),blocked:blocked || missing});
         setButton(this.lookButton,{blocked:blocked || missing});
     }
     /** What the button does now. */
@@ -90,11 +94,11 @@ export class CommitBox {
         const status = this.git.folder.status!;
         if (!this.git.full) return status.conflicts || status.operation ? "Git 전체 보기에서 진행 중인 작업을 먼저 마치세요."
             : status.truncated ? "파일이 너무 많습니다. Git 전체 보기에서 저장하세요." : !status.changes.some(isWork) ? status.changes.length ? "업데이트 전인 서브모듈뿐이라 저장할 변경이 없습니다." : "저장할 변경이 없습니다."
-            : this.message.value.trim() ? "" : "무엇을 바꿨는지 적으세요.";
+            : this.message.value.trim() ? "" : unwritten.simple;
         const staged = isPartial(status) || status.changes.some(r => r.layer === "staged");
         if (status.conflicts) return "충돌을 먼저 해결하세요.";
         if (!staged && !this.amend.checked && status.operation?.kind !== "merge") return "스테이징한 변경이 없습니다.";
-        return this.message.value.trim() ? "" : "커밋 메시지를 입력하세요.";
+        return this.message.value.trim() ? "" : unwritten.full;
     }
     /** The box was changed. An empty message becomes the last one, unless the user goes on typing or changes the box again. */
     private async fillAmend() {

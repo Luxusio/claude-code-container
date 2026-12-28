@@ -61,8 +61,8 @@ import type { Backend, CommandResult, OwnerDeviceMatch, PhysicalLeaseRecord } fr
 export { DEVICE_BACKENDS, deviceLabOwnerIdentity, deviceLabOwnerId, cleanupOwnerDevices } from "./device-lab-cleanup.js";
 import { existsSync, lstatSync, mkdirSync } from "fs";
 
-import { homedir } from "os";
 import { dirname, join, resolve } from "path";
+import { cccHome } from "./home-layout.js";
 import { spawnSync } from "child_process";
 import { fileURLToPath } from "url";
 import { isDeepStrictEqual } from "util";
@@ -150,7 +150,7 @@ function assertPlainDirectoryPath(path: string, label: string): void {
 }
 
 function ownersRoot(): string {
-    return join(homedir(), ".ccc/devices/owners");
+    return join(cccHome(), "devices/owners");
 }
 
 function readPhysicalLeaseLock(stateKey: string, hardwareId: string): PhysicalLeaseRecord | null {
@@ -808,7 +808,7 @@ function installedMcpSurfaceSmoke(timeoutMs: number, options: SmokeFormatOptions
 
 
 function deviceLabWiringDiagnostic(_cwd = process.cwd(), _profile?: string): DeviceLabWiringDiagnostic {
-    const stateRoot = join(homedir(), ".ccc/devices");
+    const stateRoot = join(cccHome(), "devices");
     const stateExists = existsSync(stateRoot);
     const context = process.env.container === "docker" ? "container" : "host";
     return { stateRoot, stateExists, context,
@@ -894,7 +894,7 @@ function deviceAdminDiagnosticsNative(options: SmokeFormatOptions = {}): DeviceA
                 evidence: { commands: result.commands, detail: result.detail } };
         },
         linuxImage(ownerId, readiness) {
-            const result = hyperVLinuxSmokeImageResult(readiness, inspectHyperVUbuntuImageCache(join(homedir(), ".ccc/device-broker-private"), ownerId));
+            const result = hyperVLinuxSmokeImageResult(readiness, inspectHyperVUbuntuImageCache(join(cccHome(), "device-broker-private"), ownerId));
             return { available: result.status === "PASS", evidence: { detail: result.detail } };
         },
     };
@@ -1179,7 +1179,7 @@ export async function setupHyperVHost(confirm: boolean, options: HyperVSetupHost
                     : options.powershell;
             if (!executable) return { ok: false, reason: "powershell-missing" };
             powershell = executable;
-            setupRoot = resolve(options.stateRoot || join(homedir(), ".ccc/device-broker-private/setup"));
+            setupRoot = resolve(options.stateRoot || join(cccHome(), "device-broker-private/setup"));
             try { assertPlainDirectoryPath(setupRoot, "hyper-v-setup-root"); }
             catch (error) { return { ok: false, reason: "root-invalid", evidence: { detail: error instanceof Error ? error.message : String(error) } }; }
             return { ok: true };
@@ -1190,7 +1190,7 @@ export async function setupHyperVHost(confirm: boolean, options: HyperVSetupHost
             catch (error) { return { ok: false, reason: "root-invalid", evidence: { detail: error instanceof Error ? error.message : String(error) } }; }
             mutationLockFile = resolve(options.mutationLockFile || (options.stateRoot
                 ? join(setupRoot, "host-locks", "hyper-v.mutation.lock")
-                : join(homedir(), ".ccc/devices/host-locks/hyper-v.mutation.lock")));
+                : join(cccHome(), "devices/host-locks/hyper-v.mutation.lock")));
             return { ok: true };
         },
         now: () => Date.now(),

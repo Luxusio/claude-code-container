@@ -8,11 +8,12 @@ import { createRequire } from "node:module";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { sandbox, terminals, until } from "./messages-support.mjs";
+import { trialHome } from "./trial-home.cjs";
 
 const {chromium} = createRequire(import.meta.url)(process.env.PW ?? "playwright-core"), pictures = process.argv[2];
 await sandbox(async ({serve,home,root}) => {
     writeFileSync(join(home,".gitconfig"),"[user]\n\tname = 김 기획\n\temail = plan@example.org\n[init]\n\tdefaultBranch = main\n");
-    const folder = root ?? join(home,"work/app"), env = {HOME:home,PATH:process.env.PATH,GIT_CONFIG_NOSYSTEM:"1"};
+    const folder = root ?? join(home,"work/app"), env = {...trialHome(home),PATH:process.env.PATH,GIT_CONFIG_NOSYSTEM:"1"};
     let day = 1;
     const git = (...args) => execFileSync("git",args,{cwd:folder,env:{...env,GIT_AUTHOR_DATE:`2026-12-0${day} 10:00`,GIT_COMMITTER_DATE:`2026-12-0${day} 10:00`},encoding:"utf8"}).trim();
     const put = (name,text) => { mkdirSync(dirname(join(folder,name)),{recursive:true}); writeFileSync(join(folder,name),text); };

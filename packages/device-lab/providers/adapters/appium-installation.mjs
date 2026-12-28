@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { cccHome } from "../state/ccc-home.mjs";
 import { commandPath } from "../commands.mjs";
 import { PACKAGE_ROOT } from "../context.mjs";
 
@@ -10,7 +11,7 @@ import { PACKAGE_ROOT } from "../context.mjs";
  * in the folder in which it is started.
  * @param {string} driverPackage @returns {AppiumInstallation} */
 export function appiumInstallation(driverPackage) {
-    const managed = join(homedir(), ".ccc/devices/broker/appium-runtime");
+    const managed = join(cccHome(), "devices/broker/appium-runtime");
     // The broker writes the marker when its installation is complete.
     const roots = [...(existsSync(join(managed, ".ccc-runtime.json")) ? [managed] : []), join(PACKAGE_ROOT, "appium-runtime"), PACKAGE_ROOT];
     for (const root of roots) {

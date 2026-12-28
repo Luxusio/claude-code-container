@@ -1,3 +1,4 @@
+import { trialHome } from "../../scripts/real-tests/trial-home.cjs";
 import { workspaceMark } from "../workspace/adapters/workspace-command.js";
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from "vitest";
 import { gitFixturePath, isolateGitFixture, overwriteGitFixtureFile } from "./helpers/git-fixture.js";
@@ -59,6 +60,7 @@ import {
     WorktreeContentConflictError,
     getWorktreeGitMounts,
     containerGitSourceMountPath,
+    gitDirectoryForRemoval,
     portableWorktreeGitDirectory,
     portableWorktreeBackpointer,
     assertWorkspaceBranch,
@@ -8399,6 +8401,17 @@ describe("getWorktreeGitMounts", () => {
             .toThrow("absolute path");
     });
 
+    it("writes backpointers on a Mac as Git writes them, with the syllables put together", () => {
+        const apart = "/work/가게".normalize("NFD");
+        expect(portableWorktreeBackpointer(apart, "darwin")).toBe("/work/가게".normalize("NFC"));
+        expect(portableWorktreeBackpointer(apart, "linux")).toBe(apart);
+        // Git would start a relative link at its own spelling of the folder.
+        const directory = `${apart}/repo/.git/worktrees/x`;
+        expect(gitDirectoryForRemoval(`${apart}/repo--x`, directory, "darwin")).toBe(directory);
+        expect(gitDirectoryForRemoval(`${apart}/repo--x`, directory, "linux")).toBe("../repo/.git/worktrees/x");
+        expect(gitDirectoryForRemoval("/work/repo--x", "/work/repo/.git/worktrees/x", "darwin")).toBe("../repo/.git/worktrees/x");
+    });
+
     it("normalizes worktree metadata for host and container portability", () => {
         const repoPath = join(tmpDir, "portable-source");
         initRepo(repoPath);
@@ -10644,8 +10657,7 @@ require("node:module").syncBuiltinESMExports();
             }),
             ["GIT_ALLOW_PROTOCOL", "file"],
             // Keep lifecycle locks and any migration state inside this fixture too.
-            ["HOME", root],
-            ["USERPROFILE", root],
+            ...Object.entries(trialHome(root)),
             ["PATH", [runtimeBin, process.env.PATH ?? ""].join(delimiter)],
             ["DOCKER_CONFIG", runtimeConfig],
             ["CCC_RUNTIME", "docker"],

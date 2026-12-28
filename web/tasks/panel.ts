@@ -54,7 +54,7 @@ function mountList(root: HTMLElement, app: App, tell: (tasks: ReadonlySet<string
         const done = group("done"), listed = allDone ? done : done.slice(0,keptOpen);
         if (done.length) parts.push(h("h3",{},states.done.label),...listed.flatMap(t => entry(t,names)));
         if (listed.length < done.length) parts.push(button("이전 작업 " + (done.length - listed.length) + "개 더 보기",() => { allDone = true; draw(found.value()); },{kind:"quiet"}));
-        list.replaceChildren(...(parts.length ? parts : [h("p",{class:"ui-quiet"},"작업이 없습니다. 에이전트가 여러 단계의 일을 시작하면 여기에 표시됩니다.")]));
+        list.replaceChildren(...(parts.length ? parts : [h("p",{class:"ui-quiet"},"작업이 없습니다. AI가 여러 단계로 나눈 일을 시작하면 여기에 표시됩니다. 대화는 홈에 있습니다.")]));
         if (focused) list.querySelector<HTMLElement>(`[data-key="${CSS.escape(focused)}"]`)?.focus({preventScroll:true});
     }
     return reading.panel({dispose() { root.replaceChildren(); }});

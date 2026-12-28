@@ -58,9 +58,11 @@ export async function createProject(app: App, back?: Element | null) {
         failed:error => folderFailure(app,error),
         async submit() {
             const path = source.folder(), called = name.value.trim();
+            // The news of a new project can arrive before the answer that made it.
+            const before = new Set(page().store.projects().map(p => p.id));
             made = (await app.change({about:called + " 프로젝트",done:() => "만들었습니다.",
                 run:send => path ? send<Project>("projectOpen",{path,name:called}) : making.run(called,requestId => send<Project>("projectCreate",{name:called,requestId}))})).value;
-            isKnown = !!page().store.project(made.id);
+            isKnown = before.has(made.id);
             page().store.put(made);
             await page().store.load();
         }});

@@ -43,7 +43,7 @@ sandbox(async t => {
     console.log("PASS the file list follows changes of other programs and keeps open folders and the focus");
 
     // Unsaved text of a file that another program deletes, also with its folder, can become a file again.
-    const status = page.locator('[data-panel="editor"] .file-status'), action = name => status.locator(`[data-action="${name}"]`), text = page.locator(".document:not([hidden]) .cm-content");
+    const status = page.locator('[data-panel="editor"] .file-status:not([hidden])'), action = name => status.locator(`[data-action="${name}"]`), text = page.locator(".document:not([hidden]) .cm-content");
     // Read again without edits: the user hears about it.
     writeFileSync(join(one,"c.txt"),"outside\n");
     await status.getByText("다른 프로그램의 변경을 다시 읽었습니다.").waitFor();

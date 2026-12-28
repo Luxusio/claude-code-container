@@ -123,6 +123,17 @@ it("finds the server again for a hidden page that still asks", async () => {
     expect(await outcome(connection.request("x"))).toBe("ok");
 });
 
+it("asks for the server once more before it refuses what the user just sent", async () => {
+    const first = await serve(), {connection} = await visit(first);
+    // The next look by itself is still some time away.
+    vi.stubGlobal("window",{addEventListener:vi.fn(),setTimeout:() => 0});
+    await first.end();
+    expect(await outcome(connection.request("x"))).toBe("unconfirmed");
+    expect(await outcome(connection.request("x"))).toBe("offline");
+    await serve(first.address);
+    expect(await outcome(connection.request("x"))).toBe("ok");
+});
+
 it("says when a limit ends, if the server knows it", async () => {
     const {connection} = await visit(await serve());
     const refused = (details: object) => vi.stubGlobal("fetch",async () => Response.json({code:"account-limit",message:"reached",...details},{status:409}));

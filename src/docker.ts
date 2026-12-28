@@ -1780,7 +1780,7 @@ function startProjectContainerLocked(
         }
     };
     const cli = runtimeCli();
-    const requestedDeviceLabStateHostDir = join(homedir(), ".ccc", "devices");
+    const requestedDeviceLabStateHostDir = join(cccHome(), "devices");
     const currentDeviceLabOwnerId = deviceLabOwnerId(fullPath, profile);
     const preparedDeviceLabSources = prepareDeviceLabMountSources(requestedDeviceLabStateHostDir, currentDeviceLabOwnerId);
     const deviceLabStateHostDir = preparedDeviceLabSources.stateRoot.path;

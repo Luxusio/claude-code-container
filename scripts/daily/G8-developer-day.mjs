@@ -1,4 +1,4 @@
-// F8: a day of a web developer. Two branches in copies of their own, Claude in one and Codex in the other, tests in a shell, commits,
+// G8: a day of a web developer. Two branches in copies of their own, Claude in one and Codex in the other, tests in a shell, commits,
 // an urgent branch in between, a computer that goes off, yesterday's talk, merge and tidying up.
 import { strict as assert } from "node:assert";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { task, until } from "./kit.mjs";
 
 const cart = "exports.total = items => items.reduce((sum,i) => sum + i.price,0);\n";
-await task("F8","개발자의 하루",async t => {
+await task("G8","개발자의 하루",async t => {
     // A clone, as a colleague would make it.
     const origin = t.folder("origin/shop",{git:true,files:{"packages/cart/cart.js":cart,"packages/cart/cart.test.js":"const {total} = require('./cart');\nrequire('node:assert').equal(total([{price:2},{price:3}]),5);\nconsole.log('cart ok');\n","packages/web/theme.css":"body{color:black}\n"}});
     const shop = join(t.folder("work"),"shop");

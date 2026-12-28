@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { collectHostBrokerObservations } from "./host-broker-observations.mjs";
+import { trialHome } from "./trial-home.cjs";
 
 const script = fileURLToPath(new URL("./host-broker-observations.mjs", import.meta.url));
 const lsofArgs = ["-nP", "-iTCP:17373", "-sTCP:LISTEN", "-Fp"];
@@ -244,7 +245,7 @@ describe("read-only host broker observations", () => {
         const invoke = (args) => spawnSync(process.execPath, [
             "--import", `data:text/javascript,${encodeURIComponent(preload)}`, script, ...args,
         ], {
-            cwd, env: { ...process.env, HOME: home, USERPROFILE: home },
+            cwd, env: { ...process.env, ...trialHome(home) },
             encoding: "utf8", timeout: 5000, maxBuffer: 262144, windowsHide: true,
         });
 
