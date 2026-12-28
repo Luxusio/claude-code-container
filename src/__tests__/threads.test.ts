@@ -64,6 +64,11 @@ it("keeps the main conversation out of the threads, also after its session was o
     expect(t.isMain(project,"main2")).toBe(true);
 });
 
+it("does not keep a main conversation that ended before anything was said", async () => {
+    const t = withMain(), title = "메인 대화 · Claude"; session("empty",{title,state:"exited"}); session("asks",{title}); session("spoken",{title,state:"exited"}); talks.set("spoken","talk");
+    expect((await shown(t)).map(([id]) => id).sort()).toEqual(["asks","talk"]);
+});
+
 it("goes on with the main conversation after its session has left the list", async () => {
     const t = withMain(); talks.set("main","talk"); past = [talk("talk"),talk("other")];
     await t.read(project);
