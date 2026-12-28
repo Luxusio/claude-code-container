@@ -1,10 +1,11 @@
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { basename, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { readStableProcessStart } from "@ccc/device-lab/device-lab-process-identity.js";
 import { strayIn } from "../git/adapters/links.js";
-import { clearPlaces, noteAdded } from "../git/adapters/settings.js";
+import { clearPlaces, noteAdded, temporaryPlace } from "../git/adapters/settings.js";
 import { holdState, restIn } from "../git/adapters/stopped.js";
 import type { Request } from "../git/domain/model.js";
 import { code, gitSandbox, type GitSandbox } from "./helpers/git-repository.js";
@@ -61,12 +62,12 @@ describe("hooks", () => {
 
     it("asks for those in a folder of the repository also if the user's own settings name it", async () => {
         save("a","1\n");
-        box.git("config","--global","core.hooksPath",".githooks");
-        plant("post-commit",trap(),".githooks");
+        box.git("config","--global","core.hooksPath","tools/hooks");
+        plant("post-commit",trap(),"tools/hooks");
         expect((await f.status()).untrusted?.commands).toHaveLength(1);
         // A folder outside belongs to the user, and is never asked about.
-        const own = join(box.home,"own");
-        mkdirSync(own);
+        const own = join(box.home,"own/hooks");
+        mkdirSync(own,{recursive:true});
         writeFileSync(join(own,"post-commit"),trap());
         chmodSync(join(own,"post-commit"),0o755);
         box.git("config","--global","core.hooksPath",own);
@@ -94,7 +95,7 @@ describe("hooks", () => {
     it("gives a hook its own path and the variables of Git", async () => {
         const head = save("a","1\n"), log = join(box.home,"log").replaceAll("\\","/");
         const body = `echo "$(basename "$0") $(dirname "$0") [$GIT_DIR] [$GIT_WORK_TREE] [$GIT_COMMON_DIR] $(git rev-parse --git-common-dir)" >> "${log}"\n`;
-        const told = () => { const text = readFileSync(log,"utf8"); rmSync(log); return text.trimEnd().split("\n").map(line => line.replace(/ \S*\.git\/hooks /," .git/hooks ")); };
+        const told = () => { const text = readFileSync(log,"utf8"); rmSync(log); return text.trimEnd().split("\n").map(line => line.replace(/ [^[]*\.git\/hooks /," .git/hooks ")); };
         plant("post-checkout","#!/bin/sh -e\n" + body);
         await allow();
         await f.go({kind:"branch-create",name:"x",from:head,switch:true});
@@ -375,6 +376,16 @@ describe("a stopped rebase", () => {
         expect(left()).toEqual([]);
     });
 
+    it("goes on when a hook or a command of its list moves what Git remembers", async () => {
+        await stop();
+        plant("post-commit","#!/bin/sh\ngit update-ref ORIG_HEAD HEAD\n");
+        writeFileSync(todo(),readFileSync(todo(),"utf8").replace(/^(pick .* b)$/m,(_,entry: string) => entry + "\nx git update-ref ORIG_HEAD side"));
+        await allow();
+        await f.api("gitTrust",{id:(await f.preview({kind:"continue"})).untrusted!.id,request:{kind:"continue"}});
+        expect((await f.go({kind:"continue"})).state).toBe("done");
+        expect([log(),(await f.status()).operation,(await f.status()).kept,left()]).toEqual([["c","b","a","a","a"],undefined,undefined,[]]);
+    });
+
     it("keeps the settings of the user that count for this Git directory only, also for a hook", async () => {
         const own = join(box.home,"work"), before = box.git("config","--global","--list");
         box.git("config","--file",own,"user.name","Work");
@@ -483,11 +494,23 @@ describe("the main folder and its copies", () => {
         expect(strayIn({commonDir:join(box.root,".git"),gitDir:directory})?.path).toBe(join(directory,"COMMIT_EDITMSG"));
     });
 
+    it("clears the place of an ended server that had the number of this one, but none of its own", () => {
+        const folder = join(box.home,".ccc/server/git-changes"), own = temporaryPlace("change"), old = join(folder,`ccc-git-change-${process.pid}-x`), unknown = join(folder,`ccc-git-change-${process.pid}-y`);
+        // Any process that has begun at another time.
+        const later = spawn(process.execPath,["-e","setInterval(() => {},1000)"],{stdio:"ignore",windowsHide:true}), started = readStableProcessStart(later.pid!)!;
+        later.kill();
+        for (const [place,note] of [[old,started],[unknown,""]]) { mkdirSync(place); writeFileSync(join(place,"process-" + process.pid),note); }
+        clearPlaces(folder);
+        expect([own,old,unknown].map(place => existsSync(place))).toEqual([true,false,true]);
+    });
+
     it("corrects a new copy whose server was killed before it could", () => {
         const head = save("a","1\n"), copy = join(box.home,"copy"), folder = join(box.home,".ccc/server/git-changes"), place = join(folder,"ccc-git-change-999999999-x");
         box.git("worktree","add","-q","--detach",copy,head);
         mkdirSync(join(place,"worktrees"),{recursive:true});
         const marker = readFileSync(join(copy,".git"),"utf8");
+        // Git hides this file on Windows, and there a hidden one cannot be created anew.
+        rmSync(join(copy,".git"));
         writeFileSync(join(copy,".git"),"gitdir: " + join(place,"worktrees/copy") + "\n");
         noteAdded(place,["worktree","add","--",copy,head],join(box.root,".git"));
         clearPlaces(folder);

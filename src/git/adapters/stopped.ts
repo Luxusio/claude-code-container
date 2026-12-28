@@ -128,7 +128,7 @@ export function holdState(place: string, {cwd,gitDir,commonDir}: {cwd: string; g
         writeFileSync(script,decoded(command + "\n"),{mode:0o600});
         writeFileSync(run,starter(script,around,"/bin/sh"),{mode:0o700});
         chmodSync(run,0o700);
-        commands[command] = quoted(slashes(run));
+        commands[command] = Buffer.from(quoted(slashes(run))).toString("latin1");
     });
     if (rest.commands.length) writeFileSync(join(state,list),bytes(join(state,list)).split("\n").map(entry => {
         const [,start,command,end] = exec.exec(entry) ?? [];
@@ -142,7 +142,7 @@ export function holdState(place: string, {cwd,gitDir,commonDir}: {cwd: string; g
 /** The names under which Git started commands, as the user knows them. */
 export function withCommands(place: string, words: string) {
     if (!existsSync(file(place))) return words;
-    return Object.entries(record.parse(JSON.parse(readFileSync(file(place),"utf8"))).commands).reduce((all,[command,run]) => all.replaceAll(run,() => decoded(command).toString("utf8")),words);
+    return Object.entries(record.parse(JSON.parse(readFileSync(file(place),"utf8"))).commands).reduce((all,[command,run]) => all.replaceAll(decoded(run).toString("utf8"),() => decoded(command).toString("utf8")),words);
 }
 /** Puts what Git has written into the real place. It can be done again after it was broken off. `isLive`: Git has ended just now.
  *  Throws `MovedOn` and changes nothing if somebody else has worked there since. */

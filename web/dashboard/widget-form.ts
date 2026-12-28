@@ -70,6 +70,6 @@ export async function askWidget(entry: WidgetEntry, catalog: Catalog): Promise<P
         }
     }
     const invalid = new Error("The field says it.");
-    const yes = await form({title:"위젯 설정",action:"적용",body:fields,submit() { if (limitProblem()) throw invalid; },failed:() => undefined});
+    const yes = await form({title:"위젯 설정",about:entry.id,action:"적용",body:fields,submit() { if (limitProblem()) throw invalid; },failed:() => undefined});
     return yes && Object.keys(next).length ? next : undefined;
 }

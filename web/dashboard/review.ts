@@ -102,7 +102,7 @@ export async function importFile(app: App, taken: (kind: Kind) => string[], cata
         !i.blocked && !i.exists && h("ul",{class:"dash-list",ariaLabel:"들어 있는 항목"},...contents(i,catalog).map(text => h("li",{},text))),
         !i.blocked && details(i.kind === "dashboard" ? "예시 데이터로 미리보기" : "미리보기",[h("div",{class:"dash-sample"},preview(i,app,catalog))]),
     ],{actions:[i.use]});
-    const applied = await form({title:"가져올 내용 확인",action:"적용",wide:true,submit:apply,
+    const applied = await form({title:"가져올 내용 확인",about:"",action:"적용",wide:true,submit:apply,
         failed(error) { const failure = explain(error); return failure && notice(failure); },body:[
             h("p",{class:"ui-quiet"},"적용하기 전에는 아무것도 저장하거나 실행하지 않습니다. 파일에 있는 플러그인이나 자동화를 설치하거나 켜지 않습니다."),
             general.length > 0 && section("일반 설정",[

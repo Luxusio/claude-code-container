@@ -1,3 +1,4 @@
+import { fakePng } from "./helpers/fake-png.js";
 import { createHash } from "crypto";
 import { spawn } from "child_process";
 import { performance } from "node:perf_hooks";
@@ -646,7 +647,7 @@ describe("device-lab MCP Android emulator lifecycle with fake SDK", () => {
                 arguments: { deviceId: "android-pixel-owned" },
             });
             expect(screenshot.isError).not.toBe(true);
-            const expectedAndroidPng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...Buffer.from("FAKEPNG")]).toString("base64");
+            const expectedAndroidPng = fakePng().toString("base64");
             expect((screenshot.content as Array<{ type: string; data: string; mimeType: string }>)[0]).toEqual({
                 type: "image",
                 data: expectedAndroidPng,

@@ -397,7 +397,7 @@ it("places a copy of a nested repository outside the repository around it", asyn
 
 it("places it by its real path when the home folder is reached through a link", async () => {
     mkdirSync(at("real"));renameSync(at(".gitconfig"),at("real/.gitconfig"));symlinkSync(at("real"),at("link"));
-    vi.stubEnv("HOME",at("link"));
+    vi.stubEnv("HOME",at("link"));vi.stubEnv("GIT_CONFIG_GLOBAL",at("real/.gitconfig"));
     repository("real/outer");
     const inner = repository("real/outer/inner"), {projects,repositories} = client(), p = projects.open(inner).project.id;
     // The first time nothing exists below ~/.ccc yet, the second time it does.

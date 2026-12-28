@@ -12,6 +12,7 @@ import type { SavedMessage } from "../domain/message.js";
 import type { AgentFact, AgentHost, Finish, LaunchRequest, TerminalRequest } from "../ports/host.js";
 import { createRegistry } from "../application/registry.js";
 import { createAsks } from "../application/asks.js";
+import { asWords, isCommand } from "../../slash-words.js";
 import { wakingWords } from "../domain/message.js";
 import { createSaid, type SaidStore } from "../application/said.js";
 import { isCoordinatorHost } from "./launch.js";
@@ -161,7 +162,12 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
     const askedLimits = new Map<string, number>();
     /** Linked CLIs that wait for a message. */
     const links = new Map<string, () => void>();
-    const said = createSaid(Date.now, id => links.get(id)?.(), continuity?.said, id => continuity?.saved?.sessions.some(s => s.id === id && s.phase === "open") === true);
+    const said = createSaid(Date.now, id => links.get(id)?.(), continuity?.said, id => continuity?.saved?.sessions.some(s => s.id === id && s.phase === "open") === true,
+        (id, text) => {
+            if (registry.list().find(s => s.id === id)?.provider !== "claude") return text;
+            if (isCommand(text)) throw new AgentError("is-command","Only the terminal of this session runs commands.");
+            return asWords(text);
+        });
     /** The last turns whose end each main agent reported. */
     const ended = new Map<string, string[]>();
     /** What CLIs ask the user in their terminals and here. */
@@ -381,7 +387,8 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
                     return reply(answer ?? {});
                 }
                 if (path === "next") return reply(noted(caller, await nextOf(caller, data?.busy === true, signal)));
-                if (path === "entered" || path === "refused") said[path](caller, z.array(z.string()).max(64).parse(data?.ids));
+                if (path === "entered") said.entered(caller, z.array(z.string()).max(64).parse(data?.ids));
+                if (path === "refused") said.refused(caller, z.array(z.string()).max(64).parse(data?.ids), data?.unsure === true);
                 reply({});
                 // What waits comes with its next question.
                 return links.get(caller)?.();

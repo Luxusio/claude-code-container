@@ -247,7 +247,7 @@ export function register(registry: Pick<ContributionService,"registerBuiltin">, 
     async function wantedMerge(input: unknown, {project}: StepContext) {
         const {connection:name,reviewers:people,checkout,repository,source,...rest} = mergeInput.parse(input);
         if (checkout === undefined) return {c:choose(name,hosts),people,request:{...rest,repository:repository!,source:source!}};
-        const at = await integration.placeOf(project,checkout);
+        const at = await integration.placeOf(project,checkout,name);
         return {c:at.connection,people,request:{...rest,repository:repository ?? at.repository,source:source ?? at.branch}};
     }
     const merge: AutomationStep = {id:"merge-request.create",title:"병합 요청 만들기",effect:"write",

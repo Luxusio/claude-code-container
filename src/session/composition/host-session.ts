@@ -412,6 +412,10 @@ function composeSession(events: SessionEvents) {
         return sessionClaims.getActiveSessionsForContainer(containerPrefix, currentLockFile);
     }
 
+    function getSessionsHoldingContainer(containerPrefix: string, currentLockFile: string): string[] {
+        return sessionClaims.getSessionsHoldingContainer(containerPrefix, currentLockFile);
+    }
+
     function observeActiveSessionsForContainer(
         containerPrefix: string,
         currentLockFile?: string,
@@ -564,6 +568,7 @@ function composeSession(events: SessionEvents) {
         removeSessionLock,
         removeSessionLockInHeldLifecycleLock,
         getActiveSessionsForContainer,
+        getSessionsHoldingContainer,
         observeActiveSessionsForContainer,
         getSessionLockClaimsForContainer,
         getSessionLockClaimsForProjectFamily,

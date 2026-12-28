@@ -4,6 +4,7 @@ export const TRANSFER_USUAL_MS: number;
 export const OPERATION_PROCESS_MARGIN_MS: number;
 export const OPERATION_REQUEST_MARGIN_MS: number;
 export const BOOT_MAXIMUM_MS: number;
+export const MACHINE_COMMAND_MS: number;
 export const ANDROID_STOP_CONFIRMATION_MS: number;
 export const HYPER_V_STOP_LIMIT_MS: number;
 export function operationUsualMs(tool: string): number;
@@ -11,4 +12,4 @@ export function operationLimitMs(requestedMs: unknown, usualMs?: number): number
 export function operationProcessLimitMs(tool: string, requestedMs: unknown): number;
 export function operationRequestLimitMs(tool: string, requestedMs: unknown): number;
 export function bootLimitMs(backend: string | null | undefined, requestedMs: unknown): number;
-export function deviceStopLimitMs(stateKey: string, commandTimeoutMs: number): number;
+export function deviceStopLimitMs(stateKey: string, commandTimeoutMs: number, machineCommandMs?: number): number;

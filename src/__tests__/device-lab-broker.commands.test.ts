@@ -10,6 +10,7 @@ vi.mock("crypto", async original => {
     const actual = await original<typeof import("crypto")>();
     return { ...actual, randomUUID: () => vmBirthEntropy.uuid ?? actual.randomUUID() };
 });
+import { knownHostsOption } from "./helpers/ssh-options.js";
 import { brokerEmulatorInventory } from "./helpers/android-process-inventory.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import * as fixtureFs from "fs";
@@ -245,7 +246,7 @@ function isHyperVNetworkCleanupScript(script: string): boolean {
 }
 
 const macosSshOptions = (ownerId: string, deviceId: string) => ["-F", "none", "-o", "IdentityAgent=none", "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no",
-    "-o", `UserKnownHostsFile=${join(backendRoot(ownerId, "macos"), deviceId, "known_hosts")}`, "-o", `HostKeyAlias=${deviceId}`, "--"];
+    "-o", knownHostsOption(join(backendRoot(ownerId, "macos"), deviceId, "known_hosts")), "-o", `HostKeyAlias=${deviceId}`, "--"];
 
 /** CCC asks Tart where a Mac is before it connects. */
 function writeFakeTartAddress(binDir: string, address: string) {
@@ -325,6 +326,29 @@ describe("device-lab host broker lifecycle commands", () => {
             expect(await deleted.json()).toMatchObject({ result: { idempotent: true, alreadyMissing: true, invoked: false } });
             expect(commandRunner).not.toHaveBeenCalled();
             protectedFiles.forEach((file, index) => expect(readFileSync(file)).toEqual(original[index]));
+        } finally { await close(server); cleanupOwner(ownerId); }
+    });
+
+    it("refuses a new sandbox whose id leads to files of CCC or of another sandbox, and changes nothing", async () => {
+        const cwd = "/project/broker-new-sandbox-ids", ownerId = deviceLabOwnerId(cwd);
+        const stateRoot = writeBrokerDevices(ownerId, "windows", [{ id: "Work", name: "Work", backend: "windows-sandbox", ownerId, status: "stopped" }]);
+        const stateFile = join(stateRoot, "devices.json"), before = readFileSync(stateFile, "utf8"), files = readdirSync(stateRoot);
+        const commandRunner = vi.fn();
+        const server = createDeviceBrokerServer({ cwd, host: "127.0.0.1", port: 0, platform: "win32", providerPaths: { "powershell.exe": "/fake/powershell.exe", "WindowsSandbox.exe": "/fake/WindowsSandbox.exe" }, commandRunner });
+        const baseUrl = await listen(server);
+        const create = async (deviceId: string) => {
+            const response = await fetch(ownerRpcEndpoint(baseUrl, ownerId), { method: "POST", headers: ownerRpcHeaders(ownerId),
+                body: JSON.stringify({ method: "broker.command.invoke", params: { backend: "windows-sandbox", command: "device_create", deviceId, name: "new" } }) });
+            return { status: response.status, body: await response.json() };
+        };
+        try {
+            for (const id of ["operations", "devices.json", "a:b"]) {
+                expect(await create(id), id).toMatchObject({ status: 400, body: { ok: false, error: "invalid-device-id", detail: expect.stringContaining("Choose another one") } });
+            }
+            expect(await create("work")).toMatchObject({ status: 409, body: { ok: false } });
+            expect(readFileSync(stateFile, "utf8")).toBe(before);
+            expect(readdirSync(stateRoot).filter(name => name !== "operations")).toEqual(files);
+            expect(commandRunner).not.toHaveBeenCalled();
         } finally { await close(server); cleanupOwner(ownerId); }
     });
 

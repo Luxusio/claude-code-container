@@ -1,3 +1,4 @@
+import { fakePng } from "./helpers/fake-png.js";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -83,7 +84,7 @@ describe("device-lab MCP Android real-device flows with fake SDK", () => {
 
     it("emitted physical status cannot convert a mismatched recorder into permission to finalize a running guest", { timeout: TIMEOUT }, async () => {
         const f = await startSettlementRecording("/sdcard/emitted-mismatch-real-recording.mp4");
-        const mismatched = { ...f.recording, processIdentity: { ...(f.recording.processIdentity as Record<string, unknown>), startToken: "successor-start" } };
+        const mismatched = { ...f.recording, processIdentity: { ...(f.recording.processIdentity as Record<string, unknown>), startToken: "successor-start", stable: undefined } };
         f.replaceRecording(mismatched);
         const status = await client.callTool({ name: "record_video", arguments: { action: "status", deviceId: f.deviceId } });
         expect(status.isError, JSON.stringify(status.content)).not.toBe(true); expect(parseToolJson(status).recording).toEqual(mismatched);
@@ -445,7 +446,7 @@ describe("device-lab MCP Android real-device flows with fake SDK", () => {
         expect(statusPayload.hostState.stdout).toBe("device");
         expect(statusPayload.backend).toEqual(expect.objectContaining({ name: "android-device", attachable: true }));
 
-        const expectedAndroidPng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...Buffer.from("FAKEPNG")]).toString("base64");
+        const expectedAndroidPng = fakePng().toString("base64");
         for (const [tool, args, expectedPayload] of [
             ["exec", { deviceId: "android-device-real-pixel", command: "echo ok" }, { stdout: "ok\n", stderr: "", status: 0 }],
             ["click", { deviceId: "android-device-real-pixel", x: 10, y: 20 }, { provider: "adb", tapped: { x: 10, y: 20 } }],
@@ -821,7 +822,7 @@ require(${JSON.stringify(originalAdbPath)});
             expect(originalRecording.active).toBe(true);
             const mismatchedRecording = {
                 ...originalRecording,
-                processIdentity: { ...(originalRecording.processIdentity as Record<string, unknown>), startToken: "mismatched" },
+                processIdentity: { ...(originalRecording.processIdentity as Record<string, unknown>), startToken: "mismatched", stable: undefined },
             };
             writeFileSync(statePath, JSON.stringify({
                 devices: state.devices.map((device) => device.id === deviceId ? { ...device, recording: mismatchedRecording } : device),

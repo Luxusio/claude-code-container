@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createUnifiedWorkspaceCreation } from "../../workspace/application/unified-creation.js";
 import type { UnifiedCreationPorts, UnifiedCreationRequest } from "../../workspace/ports/unified-creation.js";
 import type { WorktreeAdditionRequest } from "../../workspace/ports/worktree-addition.js";
-import type { WorktreeRepoResult } from "../../workspace/domain/creation-result.js";
+import type { WorktreeCreationAction, WorktreeRepoResult } from "../../workspace/domain/creation-result.js";
 
 const request: UnifiedCreationRequest = Object.freeze({ repositoryPath: "source", destinationPath: "destination", branch: "topic" });
 const names = ["observeBranch", "prepareAddition", "addPrepared", "compensateFailedAddition", "requireRootRegistration", "sourceWorkspaceName", "repairNestedWorktrees", "rootWorktreeMatches", "removeRegisteredRoot", "rollbackCreatedRootBranch"] as const;
@@ -26,7 +26,7 @@ function fixture(existence: "local" | "remote" | "none" = "none") {
         compensateFailedAddition(actual, actualAction, actualPrepared, actualReceipt) { trace.push("addition-rollback"); expect(actual).toBe(additionRequest); expect(actualAction).toBe(action); expect(actualPrepared).toBe(prepared); expect(actualReceipt).toBe(receipt); },
         requireRootRegistration(actualReceipt, actual) { trace.push("registration"); parent(actual); expect(actualReceipt).toBe(receipt); return registration; },
         sourceWorkspaceName(actual) { trace.push("name"); parent(actual); return "source-name"; },
-        repairNestedWorktrees(actual) { trace.push("repair"); parent(actual); return nested; },
+        repairNestedWorktrees(actual, actualAction) { trace.push("repair"); parent(actual); expect(actualAction).toBe(action); return nested; },
         rootWorktreeMatches(actual) { trace.push("matches"); parent(actual); return true; },
         removeRegisteredRoot(actual, actualRegistration) { trace.push("remove"); parent(actual); expect(actualRegistration).toBe(registration); },
         rollbackCreatedRootBranch(actual, actualAction, actualPrepared) { trace.push("branch"); parent(actual); expect(actualAction).toBe(action); expect(actualPrepared).toBe(prepared); },
@@ -98,7 +98,7 @@ describe("unified workspace creation orchestration", () => {
     it.each(["local", "remote", "none"] as const)("compensates repair failure in exact order for %s then rethrows original identity", existence => {
         const f = fixture(existence);
         const original = new Error("repair failed");
-        const ports = { ...f.ports, repairNestedWorktrees: (actual: UnifiedCreationRequest): WorktreeRepoResult[] => { f.ports.repairNestedWorktrees(actual); throw original; } };
+        const ports = { ...f.ports, repairNestedWorktrees: (actual: UnifiedCreationRequest, action: WorktreeCreationAction): WorktreeRepoResult[] => { f.ports.repairNestedWorktrees(actual, action); throw original; } };
         expect(thrown(() => createUnifiedWorkspaceCreation(ports)(request))).toBe(original);
         expect(f.trace).toEqual(["observe", "prepare", "add", "registration", "name", "repair", "matches", "remove", "branch"]);
     });

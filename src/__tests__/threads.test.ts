@@ -33,13 +33,14 @@ const ports = (): Parameters<typeof createThreads>[0] => ({store:threadStore,now
     list:async () => sessions,past:async () => ({talks:past,incomplete:false}),conversations:ids => new Map(ids.flatMap(id => talks.has(id) ? [[id,talks.get(id)!]] : [])),
     kept:{read},asks:() => [],work:async (_,all) => all.map(s => ({session:s.id,project:s.project ?? project,asks:false,tasks:[],begun:true,...work.get(s.id)}) as Seen),
     registry:of => ({prompted:id => byUser.get(id),askedByUser:id => byUser.has(id),mayLeaveTo:() => leaves,reached:id => reach.get(id) ?? "received",instruct:(...given) => { asked.push(of); instructed(...given); },tell:told,notifications:() => []}),
+    place:() => place,
     begin:async request => { begun(request); const id = "new" + begun.mock.calls.length; session(id,{createdAt:now}); return id; },
     hand:async (_,_from,text) => text,shown:(_,id) => showed.get(id) ?? [],
     rest:async (_,id) => { rested.push(id); if (heldByWindow.has(id)) return false; sessions.find(s => s.id === id)!.state = "exited"; return true; },
     ask:async (_,_from,text) => { begun(text); const id = "run" + begun.mock.calls.length; session(id,{createdAt:now,mode:"pipe",refs:{runtime:"antigravity"}}); talks.set(id,"agy"); return id; },
     resume:async (_,from,request) => { resumed(from,request); session("again",{createdAt:now}); talks.set("again",from.talk?.id ?? talks.get(from.session!.id)!); return "again"; }});
-let reach = new Map<string,Reach>(), leaves = false, rested: string[] = [], heldByWindow = new Set<string>();
-const start = () => { reach = new Map(); leaves = false; rested = []; heldByWindow = new Set(); return createThreads(ports()); };
+let reach = new Map<string,Reach>(), leaves = false, place = "local", rested: string[] = [], heldByWindow = new Set<string>();
+const start = () => { reach = new Map(); leaves = false; place = "local"; rested = []; heldByWindow = new Set(); return createThreads(ports()); };
 type Threads = ReturnType<typeof start>;
 const withMain = () => { const t = start(); session("main"); t.setMain(project,"main","claude"); return t; };
 const shown = async (t: Threads) => (await t.read(project)).threads.map(({id,state}) => [id,state]);
@@ -203,6 +204,14 @@ it("tells the other conversations what was decided in one of them, once", () => 
     expect(told).toHaveBeenCalledTimes(1); expect(t.briefing(project,"main",false)).toContain("실패할 때마다 알린다");
 });
 
+it("says outside of a container that a decision from inside of one is no proof", () => {
+    const t = withMain(); session("a"); session("b"); session("c");
+    t.decide(project,"a",() => true,{topic:"실패 알림",text:"하루 한 번만 보낸다",id:"d1",confined:true});
+    expect(t.briefing(project,"b",true,undefined,false)).toMatch(/하루 한 번만 보낸다.*recorded in a container/);
+    // Those that cannot leave their own container either take it as it is.
+    expect(t.briefing(project,"c",true,undefined,true)).toMatch(/하루 한 번만 보낸다(?!.*recorded in a container)/);
+});
+
 it("records no second decision about the same topic unless it takes the place of the first", () => {
     const t = withMain(), decide = (id: string, text: string, replaces?: string[]) => t.decide(project,"a",() => true,{topic:id === "d1" ? "실패 알림" : "실패알림.",text,id,replaces});
     decide("d1","하루 한 번"); expect(() => decide("d2","매번")).toThrow(/d1/);
@@ -222,6 +231,15 @@ it("gives no work to a conversation outside of the container of the main one, un
     for (const id of ["here","old"]) await expect(t.message(project,id,"일","m1")).rejects.toMatchObject({code:"not-permitted"});
     expect(instructed).not.toHaveBeenCalled(); expect(resumed).not.toHaveBeenCalled();
     await t.message(project,"inside","일","m2"); leaves = true; await t.message(project,"here","일","m3"); expect(instructed).toHaveBeenCalledTimes(2);
+});
+
+it("starts no thread outside of the container of the main conversation, unless the user allows it", async () => {
+    const t = start(), wanted = {title:"일",task:"일",tool:"claude" as const}; session("main",{refs:{runtime:"claude",environment:"docker",profile:"default"}}); t.setMain(project,"main","claude");
+    await expect(t.start(project,{...wanted,requestId:"r1"})).rejects.toMatchObject({code:"not-permitted"}); expect(begun).not.toHaveBeenCalled();
+    leaves = true; const {thread} = await t.start(project,{...wanted,requestId:"r1"});
+    // The same request gets its answer again, also if the user has taken the permission back.
+    leaves = false; expect(await t.start(project,{...wanted,requestId:"r1"})).toEqual({thread});
+    place = "docker"; await t.start(project,{...wanted,requestId:"r2"}); expect(begun).toHaveBeenCalledTimes(2);
 });
 
 it("changes nothing for a project whose main conversation was never used", () => { expect(start().briefing(project,"a",true)).toBe(""); });
@@ -402,7 +420,7 @@ function feature(shared: {sessions: ListedSession[]; begins: string[]}) {
             const id = "s" + shared.begins.push(requestId); shared.sessions.push({...session(id),requestId} as never); return {id};
         }}} as unknown as FeatureContext;
     const made = createThreadFeature(context);
-    return {made,say:async (requestId: string) => await made.actions!.threadSay.run({project,tool:"claude",text:"안녕",requestId} as never) as {session: string}};
+    return {made,say:async (requestId: string, text = "안녕") => await made.actions!.threadSay.run({project,tool:"claude",text,requestId} as never) as {session: string}};
 }
 it("finds the session that a repeated request opened for a server that ended before it could answer", async () => {
     const shared = {sessions:[] as ListedSession[],begins:[] as string[]}, first = await feature(shared).say("r1");
@@ -410,6 +428,12 @@ it("finds the session that a repeated request opened for a server that ended bef
     // It ended before it noted which session is the main one.
     threadStore(project).update(state => { delete state.main; });
     expect(await feature(shared).say("r1")).toEqual(first); expect(threadStore(project).read().main?.session).toBe(first.session);
+});
+
+it("opens nothing for a command, which only a terminal runs", async () => {
+    const shared = {sessions:[] as ListedSession[],begins:[] as string[]}, {say} = feature(shared);
+    await expect(say("r1","/compact")).rejects.toMatchObject({code:"is-command"}); expect(shared.begins).toEqual([]);
+    await expect(say("r1","/a/b.ts 봐 줘")).rejects.not.toMatchObject({code:"is-command"});
 });
 
 it("looks after a server start at the work that the last one wanted to look at later", async () => {
