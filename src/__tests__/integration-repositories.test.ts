@@ -257,6 +257,8 @@ it("reads the folder it was asked for, also when Git variables point elsewhere o
     vi.stubEnv("GIT_DIR",join(home,"two/.git"));
     expect(await describeCheckout(join(home,"one"))).toEqual({remote:"https://h/x/one",branch:"main"});
     vi.stubEnv("GIT_DIR",undefined);
+    git("one","config","url.https://github.com/.insteadOf","https://h/");
+    expect(await describeCheckout(join(home,"one"))).toMatchObject({remote:"https://github.com/x/one"});
     appendFileSync(join(home,"two/.git/config"),"[remote \"origin\"]\n url = https://h/" + "a".repeat(200000) + "\n");
     expect(await describeCheckout(join(home,"two"))).toEqual({branch:"main"});
 });

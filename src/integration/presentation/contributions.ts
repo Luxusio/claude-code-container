@@ -71,8 +71,9 @@ export function register(registry: Pick<ContributionService,"registerBuiltin">, 
         output:{type:"object",required:["issue","connection"],properties:{issue:issueSchema,connection:text("연결")}},
         async past(settings,limit,signal) {
             const {connection:name,query} = triggerInput.parse(settings), at = choose(name,tracks);
-            const {issues} = await open(at).search(query,wanted(at.id),limit,signal);
-            return issues.map(issue => ({id:at.id + ":" + issue.key,data:{issue,connection:at.id},...(issue.created === undefined ? {} : {at:issue.created})}));
+            const service = open(at), me = (await service.me?.(signal))?.id, {issues} = await service.search(query,wanted(at.id),limit,signal);
+            // The same ID as below, so that one that already came is not shown twice.
+            return issues.map(issue => ({id:assignmentId(at,issue,me),data:{issue,connection:at.id},...(issue.created === undefined ? {} : {at:issue.created})}));
         },
         watch(settings,emit,signal,told) {
             const given = triggerInput.safeParse(settings);
@@ -115,10 +116,10 @@ export function register(registry: Pick<ContributionService,"registerBuiltin">, 
             }).catch(integration.report);
         }};
     /** Without a clear answer of the service nothing is decided, and trying again adds nothing twice. So the run looks again instead of ending. */
-    function later(error: unknown, run: string, c: Connection) {
+    function later(error: unknown, run: string, c?: Connection) {
         if (!(error instanceof IntegrationError) || !undecided.has(error.code)) throw error;
         // Only the user can end these, so they have to be told.
-        return repair("integration:" + run + ":" + c.id,error.message,repairOf(error.code),error.retryAt);
+        return repair("integration:" + run + (c ? ":" + c.id : ""),error.message,repairOf(error.code),error.retryAt);
     }
     const repair = (key: string, question: string, cause: Repair | undefined, until = 0) =>
         ({wait:{reason:cause ? "limit" as const : "time" as const,...(cause ? {cause} : {}),key,question,until:Math.max(until,integration.now() + 60000)}});
@@ -171,10 +172,9 @@ export function register(registry: Pick<ContributionService,"registerBuiltin">, 
         if (!changes) throw new IntegrationError("unsupported",c.name + "의 이슈는 CCC에서 바꿀 수 없습니다.");
         return {c,key,changes};
     }
-    /** A service that asks for patience did nothing yet. */
+    /** A change whose answer was lost is `unconfirmed`, and that ends the wait. After everything that `later` accepts nothing was done yet. */
     async function patient(run: string, c: Connection, work: () => Promise<unknown>) {
-        try { return {output:await work()}; }
-        catch (error) { return error instanceof IntegrationError && (error.code === "limited" || error.code === "login" || error.code === "not-configured") ? later(error,run,c) : Promise.reject(error); }
+        try { return {output:await work()}; } catch (error) { return later(error,run,c); }
     }
     const longest = 20000;
     const read: AutomationStep = {id:"issue.read",title:"이슈 내용 읽기",effect:"read",
@@ -238,8 +238,12 @@ export function register(registry: Pick<ContributionService,"registerBuiltin">, 
     const merge: AutomationStep = {id:"merge-request.create",title:"병합 요청 만들기",effect:"write",
         input:{type:"object",required:["target","title"],properties:{checkout:text("작업 폴더",{description:"저장소와 작업 브랜치를 이 폴더에서 찾습니다."}),repository:text("저장소",{description:"작업 폴더가 없을 때 필요합니다. 예: 그룹/이름"}),source:text("작업 브랜치",{description:"작업 폴더가 없을 때 필요합니다."}),target:branches.target,...written,reviewers,connection:connectionInput}},output:mergeSchema,
         async execute(input,context) {
-            const {c,people,request} = await wantedMerge(input,context);
-            return {output:await finished(context,c,request.repository,await integration.mergeRequest(asker(context),c,request),people)};
+            const {run,signal} = context;
+            let wish: Awaited<ReturnType<typeof wantedMerge>>;
+            try { wish = await wantedMerge(input,context); } catch (error) { return later(error,run); }
+            const {c,people,request} = wish;
+            // An open request for the same branches is looked up first, so a repetition adds nothing.
+            return patient(run,c,async () => finished(context,c,request.repository,await creation.ensure(c,request,asker(context),beforeLook(signal),signal),people));
         },
         async reconcile(input,context) {
             const {c,people,request} = await wantedMerge(input,context);

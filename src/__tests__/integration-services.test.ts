@@ -317,6 +317,45 @@ it("changes issues of GitHub and GitLab, where any other status is a label", asy
         expect([await at.commented(key,"안녕\n둘째 줄",since),await at.commented(key,"다른 글",since)]).toEqual([true,false]);
     }
 });
+it("adds the people who should review, and keeps those who were asked already", async () => {
+    const lab = await gitlab(token);
+    open.push(lab);
+    lab.people.push({id:8,username:"kim"});
+    lab.merges.push({iid:1,state:"opened",source:"a",target:"main",reviewers:[5]});
+    const review = connect("gitlab",lab.url).mergeRequests!().review!;
+    await review("group/sub/app","1",["kim"]);
+    expect(lab.merges[0].reviewers).toEqual([5,8]);
+    await review("group/sub/app","1",["kim"]);
+    expect(lab.requests.filter(r => r.method === "PUT")).toHaveLength(1);
+});
+it("reads lists, tables, breaks, links and people of a Jira document", async () => {
+    const s = await jira(token,[{key:"AB-1"}],true), t = (text: string) => ({type:"text",text}), p = (...content: object[]) => ({type:"paragraph",content});
+    open.push(s);
+    const cell = (text: string) => ({type:"tableCell",content:[p(t(text))]});
+    const description = {type:"doc",content:[{type:"heading",content:[t("할 일")]},{type:"bulletList",content:[{type:"listItem",content:[p(t("로그인 수정"))]},{type:"listItem",content:[p(t("테스트 추가"))]}]},
+        p(t("첫 줄"),{type:"hardBreak"},t("둘째 줄 "),{type:"mention",attrs:{id:"1",text:"@Kim"}},t(" "),{type:"inlineCard",attrs:{url:"https://x.example/1"}}),
+        {type:"table",content:[{type:"tableRow",content:[cell("가"),cell("나")]}]}]};
+    s.faults.push({match:"/issue/AB-1",status:200,body:{key:"AB-1",fields:{description}}});
+    expect(await connect("jira-cloud",s.url).changes!().text("AB-1")).toBe("할 일\n로그인 수정\n테스트 추가\n첫 줄\n둘째 줄 @Kim https://x.example/1\n가\n나");
+});
+it("tells the reason of a refusal in every form in which services give it", async () => {
+    const s = await jira(token,[]), c = connect("jira-server",s.url);
+    open.push(s);
+    for (const [body,words] of [[{errorMessages:[],errors:{resolution:"필요합니다"}},"resolution: 필요합니다"],[{message:{base:["닫혔습니다"],title:["too long"]}},"닫혔습니다 title: too long"],
+        [{message:"Validation Failed",errors:[{resource:"PullRequest",field:"head",code:"invalid"}]},"Validation Failed 작업 브랜치가 원격 저장소에 없습니다. 브랜치를 먼저 push하세요."],
+        [{message:"Validation Failed",errors:[{field:"base",code:"missing"}]},"Validation Failed base: missing"],[{message:"m",errors:[{message:"n"}]},"m n"]] as const) {
+        s.faults.push({match:"/myself",status:400,body});
+        await expect(c.me()).rejects.toMatchObject({message:"테스트: " + words});
+    }
+});
+it("takes a plus in a filter of GitLab for a plus", async () => {
+    const lab = await gitlab(token), gl = connect("gitlab",lab.url), asked = () => lab.requests.at(-1)!.query.get("labels");
+    open.push(lab);
+    await gl.search("labels=C++",[],10);
+    expect(asked()).toBe("C++");
+    await gl.search(createdQuery({kind:"gitlab"},"a/b","labels=C++,두 단어",0,at => new Date(at).toISOString()),[],10);
+    expect(asked()).toBe("C++,두 단어");
+});
 it("asks for the new issues of one place, and refuses to watch everything", () => {
     const at = Date.parse("2026-12-21T00:00:00Z");
     const iso = (ms: number) => new Date(ms).toISOString();

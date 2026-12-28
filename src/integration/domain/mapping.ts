@@ -124,5 +124,7 @@ export function startPrompt(mapping: Mapping, plan: StartPlan, issue: Pick<Issue
     const template = (mapping.solutions.find(s => s.id === plan.solution)?.prompt ?? mapping.prompt).trim();
     return template && (plan.runtime === "claude" || plan.runtime === "codex") ? expandPrompt(template,issue) : undefined;
 }
-/** Branch of a separate working copy. The key contains no other special characters. */
-export const issueBranch = (key: string, copy = 1) => "feature/" + key.replaceAll("#","-") + (copy > 1 ? "-" + copy : "");
+/** Branch of a separate working copy. Git takes no part that begins with a dot or ends with one or with `.lock`, and no two dots in a row,
+ *  but a repository can have such a name. The key contains no other special characters. */
+export const issueBranch = (key: string, copy = 1) => "feature/" + key.replaceAll("#","-").split("/").map(part => part.replace(/^\.|\.(?=\.|$|lock$)/g,"_")).join("/")
+    + (copy > 1 ? "-" + copy : "");
