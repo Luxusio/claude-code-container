@@ -436,10 +436,10 @@ function readBrokerRuntime() {
 export function implicitBrokerProbeOptions(options = {}, behavior = {}) {
     const endpoint = brokerEndpoints.getStore() || selectedBrokerEndpoint(options);
     const allowDefault = behavior?.allowDefault !== false;
-    // Public operation args are later merged with this route. Keep their deadline intact.
-    const probeTimeout = Number.isFinite(options.brokerProbeTimeoutMs)
-        ? { brokerProbeTimeoutMs: normalizeProbeOptions(options).timeoutMs }
-        : { timeoutMs: Number.isFinite(options.timeoutMs) ? normalizeProbeOptions(options).timeoutMs : 1000 };
+    // Operation args are merged with this route, so the time of a look for the broker has a name of its own:
+    // as `timeoutMs` it would become the time of the operation.
+    const asked = Number.isFinite(options.brokerProbeTimeoutMs) || Number.isFinite(options.timeoutMs);
+    const probeTimeout = { brokerProbeTimeoutMs: asked ? normalizeProbeOptions(options).timeoutMs : 1000 };
     const defaultProbe = (autolaunchDefault = true) => {
         const probe = normalizeProbeOptions({ ...options, probe: true });
         return {
@@ -2350,7 +2350,6 @@ export const BROKER_DEVICE_TOOL_PARAM_KEYS = [
     "action",
     "serial",
     "host",
-    "port",
     "pairHost",
     "udid",
     "pairPort",
@@ -2421,10 +2420,9 @@ export const BROKER_DEVICE_TOOL_PARAM_KEYS = [
 function brokerDeviceToolParams(tool, options = {}) {
     return {
         tool,
-        ...Object.fromEntries(BROKER_DEVICE_TOOL_PARAM_KEYS.map((key) => [
-            key,
-            key === "port" && Number.isInteger(options.devicePort) ? options.devicePort : options[key],
-        ])),
+        ...Object.fromEntries(BROKER_DEVICE_TOOL_PARAM_KEYS.map((key) => [key, options[key]])),
+        // `port` is the way to the broker. A port of the device has its own name on this side.
+        port: options.devicePort,
     };
 }
 

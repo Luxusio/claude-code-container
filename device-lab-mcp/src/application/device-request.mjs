@@ -312,6 +312,7 @@ export function createDeviceRequest(ports) {
             launchHost: args?.launchHost,
             port: args?.port,
             timeoutMs: args?.timeoutMs,
+            brokerProbeTimeoutMs: args?.brokerProbeTimeoutMs,
             rpcTimeoutMs: args?.rpcTimeoutMs,
             launchTimeoutMs: args?.launchTimeoutMs,
             appiumPort: args?.appiumPort,
@@ -390,7 +391,6 @@ export function createDeviceRequest(ports) {
             const probe = ports.implicitBrokerProbeOptions({ ...routeArgs, port: args.port ?? args.brokerPort });
             if (!probe) return implicitBrokerUnavailableResult("device-lifecycle-broker");
             brokerArgs = { ...routeArgs, ...probe,
-                ...(ports.macosTartCreateRpcTimeoutMs({...args, command: name}) !== null ? {timeoutMs: args.timeoutMs, brokerProbeTimeoutMs: probe.brokerProbeTimeoutMs ?? probe.timeoutMs} : {}),
                 devicePort: args.devicePort };
         }
         const result = await ports.invokeBrokerLifecycle({
@@ -427,7 +427,6 @@ export function createDeviceRequest(ports) {
             const result = await ports.invokeBrokerLifecycle({
                 ...args,
                 ...probe,
-                ...(ports.macosTartCreateRpcTimeoutMs({...args, command: name}) !== null ? {timeoutMs: args.timeoutMs, brokerProbeTimeoutMs: probe.brokerProbeTimeoutMs ?? probe.timeoutMs} : {}),
                 ...brokerLifecycleExecutionTimeout({ ...args, backend: requestedBackend, command: name }),
                 devicePort: args?.port,
                 action: "invoke",

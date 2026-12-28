@@ -307,7 +307,7 @@ describe("creation broker endpoint selection without native effects", () => {
         ports.handleLinuxVmManagementTool = () => null;
         ports.handleLinuxVmTool = () => null;
         ports.invokeBrokerLifecycle = vi.fn(async () => ({ ok: true, receipt: { ok: true, result: { device: { id: "fixture-returned-id" } } } }));
-        ports.implicitBrokerProbeOptions = vi.fn(options => ({ hostCandidates: ["127.0.0.1"], port: options.port ?? 23123, autolaunch: false, timeoutMs: 100 }));
+        ports.implicitBrokerProbeOptions = vi.fn(options => ({ hostCandidates: ["127.0.0.1"], port: options.port ?? 23123, autolaunch: false, brokerProbeTimeoutMs: 100 }));
         ports.observeBrokerBackends = vi.fn(async () => ({ ok: true, selection: { host: "127.0.0.1", port: 24123 }, backends: [{ name: "linux-vm", provider: "hyper-v" }], payloadReceipt: {}, receipt: { ok: true } }));
         return { ports, run: () => createDeviceRequest(ports).dispatchDevice("device_create", args) };
     }
