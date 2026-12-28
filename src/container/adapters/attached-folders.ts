@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:f
 import { join } from "node:path";
 import { writeJsonFileAtomically } from "@ccc/device-lab/device-lab-shared-state.js";
 import { bindMountArgs, runtimeCli, runtimeSpawnSync } from "../../container-runtime.js";
+import { recordContainerFolders } from "./container-folders.js";
 import { runDir } from "../../home-layout.js";
 import { assertBindMountSourceIdentity, bindMountSourceIdentityDigest, captureBindMountSourceIdentity } from "./container-mount-observations.js";
 import { changesFor, mountedAt, type AttachedFolder, type Recorded } from "../domain/attached-folders.js";
@@ -218,6 +219,7 @@ function change(id: string, now: NonNullable<ReturnType<typeof look>>, folders: 
         ...before.held.map((h): Step => ({how:"?",...h})),
         ...add.map((f): Step => ({how:f.readonly ? "ro" : "rw",target:f.target,host:f.host})),
         ...[...now.own,...wanted.map(w => w.target)].map((target): Step => ({how:"~",target}))];
+    recordContainerFolders(add.flatMap(f => f.readonly ? [] : [f.host]));
     // Whatever happens now, nothing of it may count as attached before it is.
     record(id,now.started,{folders:before.folders.filter(b => !gone.includes(b.target)),held:before.held,
         unsure:[...unsure,...gone.map((target): Place => ({target,mount:before.folders.find(b => b.target === target)?.mount}))]});
