@@ -24,7 +24,7 @@ export const mount: PanelModule["mount"] = (root,app) => {
     const change = (tool: string, file: string | null) => tools.during(() => app.request("toolChoose",{tool,file}));
     async function pick({tool,found,looked}: Search) {
         const own = looked.find(l => l.source === "chosen")?.where, path = input({label:"파일 경로",value:own ?? found?.path ?? ""});
-        await form({title:toolName(tool) + " 파일 고르기",action:"이 파일 쓰기",wide:true,failed:error => failure(app,error),
+        await form({title:toolName(tool) + " 파일 고르기",about:tool,action:"이 파일 쓰기",wide:true,failed:error => failure(app,error),
             body:[h("p",{},"CCC가 이 파일을 한 번 실행해 확인한 뒤 저장합니다. 고른 뒤에는 이 파일만 씁니다."),field("파일 경로",path,{hint:"탐색기에서 파일을 오른쪽 클릭해 ‘경로로 복사’를 누르면 그대로 붙여 넣을 수 있습니다."}).root],
             submit:() => change(tool,path.value)});
     }

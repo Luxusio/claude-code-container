@@ -23,8 +23,9 @@ export interface LifecyclePorts {
     follow(plugin: string, path: string | undefined): void;
     /** Where a connected folder is now, if it came with an earlier CCC. */
     located(plugin: string, path: string): string;
-    /** Whether a session in a container works or worked there, so that programs in it could change the files. Undefined: nobody knows now. */
-    contained(path: string): Promise<boolean | undefined>;
+    /** Whether a container has or had this folder, so that programs in it could change the files. Undefined: nobody knows, now or for the
+     *  time since `from`. */
+    contained(path: string, from: number): Promise<boolean | undefined>;
     /** Ends all of them for good. */
     unfollow(): void;
     now(): number;

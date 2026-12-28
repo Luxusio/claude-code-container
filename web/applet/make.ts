@@ -46,7 +46,7 @@ export const fromSkill = ({plugin,skill,command,hint}: Skill, project: string, r
     inputs:[{name:"입력",kind:"long",optional:true,bare:true,...(hint ? {hint} : {})}]});
 export async function addFromSkill(app: App, skill: Skill, project: string) {
     const create = creator();
-    await editApplet(app,fromSkill(skill,project,usual()),{title:"홈에 앱 추가",action:"홈에 추가",save:draft => app.change({about:"앱 ‘" + draft.name + "’",done:() => "홈에 추가했습니다.",
+    await editApplet(app,fromSkill(skill,project,usual()),{title:"홈에 앱 추가",about:project + " " + skill.plugin + " " + skill.skill,action:"홈에 추가",save:draft => app.change({about:"앱 ‘" + draft.name + "’",done:() => "홈에 추가했습니다.",
         async run(send) { await place(send,{applet:await create(send,draft)}); }})});
 }
 
@@ -110,7 +110,7 @@ export function mountMaking(root: HTMLElement, app: App, making: Making, {replac
             // The agent that designs it says nothing about who will do the work.
             const draft = s.draft && {...s.draft,runtime:usual()};
             if (draft) return body.replaceChildren(picture(draft),h("div",{class:"applet-foot"},button("버리기",remove,{kind:"quiet"}),
-                button("고치기",() => void editApplet(app,draft,{title:"홈에 앱 추가",action:"홈에 추가",open:true,save:add})),
+                button("고치기",() => void editApplet(app,draft,{title:"홈에 앱 추가",about:session,action:"홈에 추가",open:true,save:add})),
                 button("홈에 추가",async () => { try { await add(draft); } catch (error) { if (!(error instanceof RequestError && error.code === "trust-needed")) app.failed(error); } },{kind:"main"})));
             if (s.state === "running" || s.state === undefined) return body.replaceChildren(h("p",{class:"applet-said"},text),s.waiting ? notice({kind:"input",text:"AI가 확인을 기다립니다. 세션에서 답하면 이어서 만듭니다."}) : loading("AI가 앱을 만들고 있습니다"),
                 h("div",{class:"applet-foot"},see()));

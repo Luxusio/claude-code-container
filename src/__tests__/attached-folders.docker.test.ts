@@ -1,15 +1,15 @@
 // Runs the real helper with a real Docker engine. Without one, or without an image that has Perl, there is nothing to check.
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { attachFolders, changeAttached, FolderInUseError, hasFolders } from "../container/adapters/attached-folders.js";
-import { runtimeSpawnSync } from "../container-runtime.js";
+import { isContainerHostRemote, runtimeSpawnSync } from "../container-runtime.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
 vi.mock("../container-runtime.js",async original => {
     const actual = await original<typeof import("../container-runtime.js")>();
-    return {...actual,runtimeSpawnSync:vi.fn(actual.runtimeSpawnSync)};
+    return {...actual,runtimeSpawnSync:vi.fn(actual.runtimeSpawnSync),isContainerHostRemote:vi.fn(actual.isContainerHostRemote)};
 });
 const docker = (...args: string[]) => execFileSync("docker",args,{encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trim();
 const image = process.platform !== "linux" ? undefined : ["ccc","ubuntu:24.04"].find(name => spawnSync("docker",["image","inspect",name],{stdio:"ignore",timeout:20_000}).status === 0);
@@ -123,6 +123,44 @@ describe.runIf(image)("folders of a running container",{timeout:120_000},() => {
         attachFolders(id,[at(photos,"/project/photos")]);
         expect(inside("ls /project/photos/file").status).toBe(0);
         expect(inside("ls /project/music/file").status).not.toBe(0);
+    });
+    it("attaches no other folder than the one that CCC saw",() => {
+        const below = join(photos,"album"), other = join(photos,"other");
+        for (const path of [below,other]) mkdirSync(path,{recursive:true});
+        const run = vi.mocked(runtimeSpawnSync), ask = run.getMockImplementation()!;
+        // A program that can write in the folder around it changes it at the last moment, and puts it back.
+        run.mockImplementation((args,options) => {
+            if (args[0] !== "run") return ask(args,options);
+            rmSync(below,{recursive:true}); symlinkSync("other",below);
+            try { return ask(args,options); } finally { rmSync(below); mkdirSync(below); }
+        });
+        try { expect(() => { attachFolders(id,[at(below,"/project/album")]); }).toThrow("another folder is in its place"); }
+        finally { run.mockImplementation(ask); }
+        expect(inside("ls -A /project").stdout).toBe("");
+        attachFolders(id,[at(below,"/project/album")]);
+        expect(hasFolders(id,["/project/album"])).toBe(true);
+    });
+    it("knows a folder by its name where the engine numbers files in another way",() => {
+        const remote = vi.mocked(isContainerHostRemote).mockReturnValue(true), below = join(photos,"앨범 One".normalize("NFD")), run = vi.mocked(runtimeSpawnSync), ask = run.getMockImplementation()!;
+        mkdirSync(below,{recursive:true});
+        // The inode of another system.
+        let path = (name: string) => name;
+        run.mockImplementation((args,options) => ask(args.map(a => a.replace(/^0 \d+ \d+ ([^]*)$/,(_,name: string) => "0 1 1 " + path(name))),options));
+        try {
+            attachFolders(id,[at(below,"/project/album")]);
+            path = name => name.replaceAll("One","Two");
+            expect(() => { attachFolders(id,[at(below,"/project/album"),at(music,"/project/music")]); }).not.toThrow();
+            expect(() => { attachFolders(id,[at(below,"/project/second")]); }).toThrow("another folder is in its place");
+        } finally { run.mockImplementation(ask); remote.mockReset(); }
+    });
+    it("takes a folder back also when another one is gone from the computer",() => {
+        const gone = join(home,"gone");
+        mkdirSync(gone);
+        attachFolders(id,[at(photos,"/project/photos"),at(gone,"/project/gone")]);
+        rmSync(gone,{recursive:true});
+        changeAttached(id,before => before.filter(f => f.host !== photos),"/project/photos");
+        expect(inside("ls /project/photos/file").status).not.toBe(0);
+        expect(hasFolders(id,["/project/gone"])).toBe(true);
     });
     it("takes a withdrawn folder away also if nothing was written down about it",() => {
         attachFolders(id,[at(photos,"/project/photos")]);

@@ -182,4 +182,15 @@ sandbox(async t => {
         return b && b.y > 40 && b.y < 120 && b.height > 400;
     },"the panel in a narrow window");
     console.log("PASS from a wide to a narrow window");
+
+    // The side bar goes away for whatever the user chooses, and the keys go on to it.
+    await l('main>header [data-tip="사이드바"]').click();
+    await l("body.menu>aside").waitFor();
+    await press("Control+k");
+    await page.keyboard.type("설정 파일");
+    await press("Enter");
+    await t.until(() => page.evaluate(() => location.hash === "#v/settings-file"),"a page by its name");
+    await l("body.menu").waitFor({state:"detached"});
+    assert.equal(await page.evaluate(() => !!document.activeElement.closest(".content")),true);
+    console.log("PASS a choice from the command list in a narrow window");
 });
