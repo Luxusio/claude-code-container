@@ -5,9 +5,6 @@
   "src/git/adapters/run.ts": {
     "change": 1
   },
-  "src/git/presentation/feature.ts": {
-    "change": 1
-  },
   "src/integration/adapters/checkout.ts": {
     "ask": 1
   },

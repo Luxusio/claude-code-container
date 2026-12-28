@@ -109,7 +109,7 @@ await sandbox(async ({serve,root,runs}) => {
         await panel.getByRole("button",{name:"권한 저장"}).scrollIntoViewIfNeeded();
         await shot("messages-page-permission");
         await select(shell.id);
-        await shows("Shell에는 메시지를 받을 통로가 없습니다.");
+        await shows("터미널에는 메시지를 받을 통로가 없습니다.");
         await shot("messages-page-shell");
         await select(claude.id);
         await page.setViewportSize({width:420,height:860});

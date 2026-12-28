@@ -6,6 +6,7 @@ import { terminalsOf } from "../../web/threads/model.js";
 import { openingQuestion } from "../../web/terminal/opening.js";
 import { EditorState } from "@codemirror/state";
 import { decode, differences, encode } from "../../web/files/text.js";
+import { meansFiles } from "../../web/app/pasted.js";
 import { automaticAnswer, createInput, droppedPath, lineAfter, pastedContent, pastedText, type InputPorts, type Line } from "../../web/terminal/input.js";
 
 const s = (id: string, parent?: string, extra: Partial<TreeSession> = {}): TreeSession => ({id,parent,state:"running",source:"ccc",...extra});
@@ -277,6 +278,10 @@ it("pastes the text of copied cells and the picture of a copied image", () => {
     // A file manager gives the name of the file as text.
     expect(pastedContent("내 사진.png",[file])).toEqual({images:[file]});
     expect(pastedContent("내 사진.png\rimage.png",[file,picture])).toEqual({images:[file,picture]});
+    expect(pastedContent("파일\t크기\nimage.png\t12",[picture])).toEqual({text:"파일\t크기\nimage.png\t12"});
+    expect(meansFiles("image.png 을 봐줘",[picture])).toBe(false);
+    expect(meansFiles("/집/a.pdf",[{name:"a.pdf"}])).toBe(true);
+    expect(meansFiles("글",[])).toBe(false);
     expect(pastedContent("text",[{name:"a.pdf",type:"application/pdf"}])).toEqual({text:"text"});
 });
 

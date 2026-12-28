@@ -1,10 +1,18 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
+import { drives } from "../project/adapters/drives.js";
 import { nativeGit } from "../repository/adapters/git.js";
+import { watchCopies } from "../repository/composition/working-copies.js";
 import { client } from "./helpers/repository-client.js";
 import { at, git, id, refusal, repository, useRepositoryHome } from "./helpers/repository-home.js";
 
+/** What the drives below /gone answer once they do. */
+const gone = vi.hoisted(() => { let answer!: (stat: {dev: bigint}) => void; return {stat:new Promise<{dev: bigint}>(done => { answer = done; }),back:() => answer({dev:9n})}; });
+vi.mock("node:fs/promises",async original => {
+    const real = await original<typeof import("node:fs/promises")>();
+    return {...real,stat:(path: string,options: object) => path.startsWith("/gone/") ? gone.stat : real.stat(path,options)};
+});
 /** Somebody else acts exactly between two steps of CCC. Real Git and files. */
 useRepositoryHome();
 afterEach(() => { vi.restoreAllMocks(); });
@@ -74,4 +82,23 @@ it("keeps a copy usable whose removal Git refused", async () => {
     renameSync(join(path,"new.txt"),at("new.txt"));
     expect(await clean()).toEqual({removed:path,branch:"deleted"});
     expect(await state()).toEqual([]);
+});
+
+it("connects a copy that it made while the drives of other folders did not answer", async () => {
+    const {projects,project,fork} = forking(), {addWorktree} = nativeGit;
+    let looked: Promise<void> | undefined;
+    vi.spyOn(nativeGit,"addWorktree").mockImplementationOnce(async (common,path,branch) => {
+        watchCopies();
+        looked = drives.look(["1","2"].map(name => ({path:"/gone/" + name,identity:{device:name,inode:name,born:"1"}})));
+        // Both questions are taken, and the copy waits for one.
+        await vi.waitFor(() => expect(drives.isAway(path)).toBe(true));
+        await addWorktree(common,path,branch);
+    });
+    try {
+        const {path} = await fork("mine");
+        expect(projects.list().find(p => p.id === project)!.checkouts).toContainEqual(expect.objectContaining({path,state:"ready"}));
+    } finally {
+        gone.back();
+        await looked;
+    }
 });

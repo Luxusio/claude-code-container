@@ -126,7 +126,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
     }
     function changed() {
         save();
-        const why = tooLong(field.value,8192);
+        const why = tooLong(field.value.trim(),8192);
         setButton(submit,{blocked:why || (field.value.trim() ? "" : "부탁할 일을 입력하세요.")});
         setText(over,why);
         over.hidden = !why;

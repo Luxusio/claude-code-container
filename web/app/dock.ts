@@ -11,7 +11,7 @@ import "./icons";
 import { setTip } from "../ui/atoms/tip";
 import { bare } from "../ui/atoms/bare";
 
-const sessionPanel: Pick<PanelEntry,"id" | "title" | "load"> = {id:"session",title:"세션",load:() => import("../sessions/view")};
+const sessionPanel: Pick<PanelEntry,"id" | "title" | "load"> = {id:"session",title:"대화",load:() => import("../sessions/view")};
 
 /** Groups, tabs and rough proportions. Resizing the window is not a change of the user. */
 const shape = (node?: LayoutNode): string => !node ? "" : "tabs" in node ? node.tabs + "*" + node.active

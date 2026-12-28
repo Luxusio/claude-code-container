@@ -1,7 +1,7 @@
 // A stand-in for the model behind the real Claude CLI, so that a test spends nothing of an account. It chooses by the words of the user.
 import { createServer } from "node:http";
 
-/** What the CLI sent. Of files that it read only the kinds of their parts are kept. */
+/** What the CLI sent. `raw`: every text with the space around it. Of files that it read only the kinds of their parts are kept. */
 export const seen = [];
 /** Every picture that reached the model, in order: its kind and its bytes. */
 export const pictures = [];
@@ -9,8 +9,8 @@ export const key = "sk-ant-api03-" + "stand-in-".repeat(9) + "AA";
 /** Answers of one test, asked before the usual ones: `({text, results, tools, use})` gives the parts of an answer, `{status, message}` for a failure, or nothing. */
 export const replies = [];
 /** A new home in which the CLI asks nothing before its first turn. */
+/** Claude Code names a folder with / on every system. */
 export const settled = folder => ({hasCompletedOnboarding:true,lastOnboardingVersion:"9.9.9",theme:"light",customApiKeyResponses:{approved:[key.slice(-20)],rejected:[]},
-    // On Windows the CLI writes folders with "/".
     projects:{[folder.replaceAll("\\","/")]:{hasTrustDialogAccepted:true,hasCompletedProjectOnboarding:true}}});
 export const environment = port => ({ANTHROPIC_BASE_URL:"http://127.0.0.1:" + port,ANTHROPIC_API_KEY:key,DISABLE_AUTOUPDATER:"1",CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:"1"});
 
@@ -31,11 +31,11 @@ function settingUp(request, use) {
 function answerTo(request, script) {
     const from = request.messages.findLastIndex(m => m.role === "assistant") + 1;
     const blocks = request.messages.slice(from).filter(m => m.role === "user").flatMap(m => typeof m.content === "string" ? [{type:"text",text:m.content}] : m.content);
-    const text = blocks.filter(b => b.type === "text").map(b => b.text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g,"")).filter(t => t.trim()).join("\n").trim();
+    const raw = blocks.filter(b => b.type === "text").map(b => b.text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g,"")).filter(t => t.trim()), text = raw.join("\n").trim();
     const results = blocks.filter(b => b.type === "tool_result").map(r => Array.isArray(r.content) ? r.content.map(c => c.type).join("+") : String(r.content).slice(0,300));
     const files = [...text.matchAll(/^- ((?:\/|[A-Za-z]:[\\/]).*)$/gm)].map(m => m[1]), use = (name,input,i = 0) => ({type:"tool_use",id:"toolu_" + Date.now() + i,name,input});
     const shown = blocks.flatMap(b => b.type === "tool_result" && Array.isArray(b.content) ? b.content : [b]).filter(b => b.type === "image");
-    if (request.tools?.length) { seen.push({text,results}); pictures.push(...shown.map(({source}) => ({type:source.media_type,data:Buffer.from(source.data ?? "","base64")}))); }
+    if (request.tools?.length) { seen.push({text,results,raw}); pictures.push(...shown.map(({source}) => ({type:source.media_type,data:Buffer.from(source.data ?? "","base64")}))); }
     if (!request.tools?.length) return {text,out:[{type:"text",text:"제목"}]};
     const given = blocks.filter(b => b.type === "tool_result").flatMap(r => Array.isArray(r.content) ? r.content.map(c => c.text ?? "") : [String(r.content)]);
     const own = script?.({text,results:given,request,use});
@@ -61,7 +61,8 @@ function answerTo(request, script) {
 export async function model(script) {
     const server = createServer((req,res) => {
         let body = "";
-        req.on("data",d => { body += d; }).on("end",() => {
+        // A character can come in two pieces.
+        req.setEncoding("utf8").on("data",d => { body += d; }).on("end",() => {
             const json = (status,value) => res.writeHead(status,{"content-type":"application/json"}).end(JSON.stringify(value));
             if (req.url.includes("count_tokens")) return json(200,{input_tokens:10});
             if (!req.url.startsWith("/v1/messages")) return json(404,{});

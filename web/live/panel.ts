@@ -13,12 +13,15 @@ import { openView, type Question, type Spot } from "./view";
 addIcons({live:["M4 5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1M9 21h6M12 17v4"],
     aim:["M5 12a7 7 0 1 0 14 0a7 7 0 1 0-14 0M12 2v5M12 17v5M2 12h5M17 12h5"]});
 interface Screen { id: string; kind: string; title: string; address: string }
-interface List { screens: Screen[]; reason?: "local" | "older" }
+interface List { screens: Screen[]; reason?: "local" | "older" | "shared" }
 type View = ReturnType<typeof openView>;
 type Place = {x: number; y: number};
 const sizes = {computer:{width:1280,height:800},phone:{width:390,height:844}};
 const none = {local:"컨테이너에서 실행하는 세션의 앱만 볼 수 있습니다. 이 세션은 이 컴퓨터에서 직접 실행됩니다.",
-    older:"이 세션의 컨테이너는 화면을 보여 줄 수 없는 이전 버전입니다. 실행 환경에서 새로 만들면 볼 수 있습니다."};
+    older:"이 세션의 컨테이너는 화면을 보여 줄 수 없는 이전 버전입니다. 실행 환경에서 새로 만들면 볼 수 있습니다.",
+    shared:"이 컨테이너는 컴퓨터의 네트워크를 함께 써서 AI가 브라우저로 연 페이지는 여기에 나오지 않습니다. 웹 앱은 그 주소를 이 컴퓨터의 브라우저에서 여세요. 리눅스 앱을 켜면 여기에서 보고 누를 수 있습니다."};
+/** Nothing tells when an app starts. Who waits for one before an empty panel sees it soon. */
+const looks = {waiting:3000,shown:15_000};
 const endings: Record<string,string> = {taken:"다른 창에서 이 화면을 열었습니다.","page-closed":"앱의 페이지가 닫혔습니다.","page-crashed":"앱의 페이지가 멈췄습니다."};
 const nameOf = (s: Screen) => s.title || s.address || (s.kind === "x11" ? "리눅스 화면" : "이름 없는 화면");
 
@@ -51,7 +54,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     root.replaceChildren(problem,nothing,body);
 
     const list = reading.reader<{project: string; session: string},List>({of:() => scope.project && scope.session ? {project:scope.project,session:scope.session} : undefined,
-        place:problem,events:["session.*"],every:15_000,read:(of,signal) => app.request<List>("liveList",of,signal),draw});
+        place:problem,events:["session.*"],every:(): number => awaited(list.value()) ? looks.waiting : looks.shown,read:(of,signal) => app.request<List>("liveList",of,signal),draw});
+    const awaited = (value?: List) => !!value && !value.screens.length && (!value.reason || value.reason === "shared");
     const session = () => store.sessions(scope.project ?? "").find(s => s.id === scope.session);
 
     function draw(value: List | undefined) {
@@ -68,7 +72,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         body.hidden = !chosen;
         if (!scope.session) nothing.replaceChildren(empty("세션을 선택하세요."));
         else if (value && !chosen) nothing.replaceChildren(value.reason === "older" ? empty(none.older,{action:{label:"실행 환경 열기",run:() => app.open("environments",{project:scope.project})}})
-            : empty(value.reason ? none[value.reason] : "AI가 브라우저나 리눅스 앱을 켜면 여기에서 같은 화면을 보고 직접 누를 수 있습니다.",value.reason ? {} : {title:"켜져 있는 앱이 없습니다"}));
+            : empty(value.reason ? none[value.reason] : "AI가 브라우저나 리눅스 앱을 켜면 여기에서 같은 화면을 보고 직접 누를 수 있습니다.",!awaited(value) ? {} : {title:"켜져 있는 앱이 없습니다"}));
         look();
     }
     /** Shows what is chosen, or nothing while nobody looks. */

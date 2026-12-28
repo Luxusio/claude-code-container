@@ -11,7 +11,7 @@ export interface Review { container: Container; sessions: Affected[]; files?: {t
 export interface Consent { container?: string; accepted: string[]; requestId: string }
 export type Ending = "stop" | "replace";
 
-const tools: Record<string,string> = {shell:"Shell",claude:"Claude",codex:"Codex",agy:"Antigravity",antigravity:"Antigravity",opencode:"OpenCode",command:"명령"};
+const tools: Record<string,string> = {shell:"터미널",claude:"Claude",codex:"Codex",agy:"Antigravity",antigravity:"Antigravity",opencode:"OpenCode",command:"명령"};
 const conversations = {kept:"진행 중인 작업은 끊기고 대화 기록은 남습니다",lost:"다시 이어서 열 수 없습니다",unknown:"이어서 열 수 있는지 알 수 없습니다"};
 const unsure = (error: unknown) => error instanceof RequestError && ["unsure","defect"].includes(error.kind);
 

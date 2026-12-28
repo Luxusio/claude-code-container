@@ -76,12 +76,16 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     const talk = createTalk(app,{terminal:() => { const s = store.session(scope.project,scope.session); if (s) choose(s.id,"terminal"); },changed:() => draw()});
     const terminal = h("div",{class:"term"},path,bar,work.root,body,talk.own,talk.root,...surface.nodes);
     const talks = (s: Session) => s.source === "ccc" && s.mode !== "pipe" && (s.refs.runtime === "claude" || s.refs.runtime === "codex");
-    /** The conversation comes first wherever its CLI listens to it. Before that it can ask something that only its terminal shows. */
+    /** The conversation comes first wherever its CLI listens to it. Before that it can ask something that only its terminal shows.
+     *  One that ended listens no more. After the page was opened anew its conversation is still what the user wants to see, not the last lines of its program.
+     *  If the program gave up by itself, those lines say why. A conversation that was to go on has its earlier words also when that failed. */
+    const silent = new Set<string>(), hasTalk = (s: Session) => talk.listens(s.id) || s.state !== "running" && !s.exitCode && !silent.has(s.id) && talk.known(s.id);
     function showsTalk(s: Session) {
         if (!talks(s)) return false;
+        if (s.state === "running" && !talk.listens(s.id)) silent.add(s.id);
         const wanted = choice(s.id);
         // What the user is typing or answering right now stays in front of them.
-        return wanted ? wanted === "talk" : talk.listens(s.id) && !surface.typing(s.id) && !surface.asks(s.id);
+        return wanted ? wanted === "talk" : hasTalk(s) && !surface.typing(s.id) && !surface.asks(s.id);
     }
     const threads = createProjectTalk(app,p => overview(app,p,() => scope.project === p.id && !scope.session)), missing = empty("이 프로젝트를 찾을 수 없습니다.");
     const project = h("div",{class:"project-view",hidden:true},threads.root,missing);

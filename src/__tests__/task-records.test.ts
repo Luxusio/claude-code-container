@@ -27,7 +27,7 @@ afterEach(() => {
     rmSync(home,{recursive:true,force:true});
 });
 async function server(folder = "/nowhere") {
-    const starts: {requestId: string; client: string; prompt: {text: string}}[] = [], ended: object[] = [];
+    const starts: {requestId: string; prompt: {text: string}}[] = [], ended: object[] = [];
     const sessions: Listed[] = [], services: FeatureContext["services"] = {}, events = createEvents(Date.now,e => { throw e; }), report = vi.fn();
     let readable = true;
     /** What happens elsewhere while a new session starts. */
@@ -257,8 +257,8 @@ it("keeps what the user or another session did with a task while its new session
         await expect(s.call("taskGive",{project,id:task.id,revision:task.revision})).rejects.toMatchObject({code:"changed"});
         delete s.meanwhile.act;
         // The new one would report on it as well, and so open it again.
-        const {requestId,client} = s.starts.at(-1)!;
-        expect(s.ended.splice(0)).toEqual([{method:"stop",project,id:"given-" + requestId,client}]);
+        const {requestId} = s.starts.at(-1)!;
+        expect(s.ended.splice(0)).toEqual([{method:"claim",project,id:"given-" + requestId,client:expect.any(String),open:[]},{method:"stop",project,id:"given-" + requestId,client:expect.any(String)}]);
         const now = (await s.list()).find(t => t.id === task.id)!;
         expect(now.session?.startsWith("given-") ?? false).toBe(false);
         expect(now.state).not.toBe("todo");

@@ -2,7 +2,7 @@ import { movePanel, panelsOf, removePanel, type LayoutDocument, type LayoutNode,
 import { panels } from "../app/panels";
 import { h, bare } from "../ui";
 
-const own = new Map([["session","세션"],["files","파일"],["editor","에디터"],["terminal","터미널"]]);
+const own = new Map([["session","대화"],["files","파일"],["editor","에디터"],["terminal","터미널"]]);
 /** Panels a screen layout can hold here. */
 export const panelTitles = (external: {id: string; title: string}[] = []) => new Map([...own,
     ...panels.filter(p => p.entry === "session" || p.place !== "settings").map(p => [p.id,p.title] as const),...external.map(p => [p.id,p.title] as const)]);

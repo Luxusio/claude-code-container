@@ -5,7 +5,9 @@ import { openConversations } from "../../agent/adapters/past-open.js";
 import { pastConversations, type PastConversation } from "../../agent/adapters/past.js";
 import { talkRuntimes, type TalkRuntime } from "../../agent/domain/index.js";
 import { around, treeOf, treesOf } from "../../git/adapters/origins.js";
+import { noteEarlierContainers, sharedTools } from "../../credentials/adapters/tool-folders.js";
 import { ownToolFolder, profileClaudeDir, profileCodexDir } from "../../home-layout.js";
+import { listProfiles } from "../../profile.js";
 import type { Projects } from "../../project/application/projects.js";
 import { realPath, realPathAsync, sameSpelling } from "../../real-path.js";
 import { getProjectId } from "../../utils.js";
@@ -57,8 +59,10 @@ function belongs(path: string): Pick<TalkFolder,"origin" | "tree" | "branch" | "
     return outer && !sameSpelling(outer.root,realHome()) ? {origin:outer.root,inner:true} : {};
 }
 const isInside = (cwd: string) => /^\/project\/[^/]+-[0-9a-f]{12}(?:\/|$)/.test(cwd);
-/** OpenCode in a container has a database of its own since then. It neither opens nor archives what is in the one of this computer. */
-const left = ({archives,...talk}: PastConversation): PastConversation => isInside(talk.cwd) ? {...talk,unopenable:true} : {...talk,...(archives ? {archives} : {})};
+/** The project of a conversation in a container, as its container is named. */
+const projectOf = (cwd: string) => cwd.split("/")[2];
+/** OpenCode in a container has a database of its own since then. Only a container of an earlier version opens or archives what is in the one of this computer. */
+const left = ({archives,...talk}: PastConversation): PastConversation => ({...talk,unopenable:true});
 const shown = 200;
 const inContainer = (path: string) => "/project/" + getProjectId(path);
 /** Those that are archived take no room from the others. */
@@ -76,10 +80,12 @@ interface Ports {
     /** A container that runs for a folder, in which its CLI can be asked. */
     container?: FindContainer;
     archive?(request: ToolArchive): Promise<boolean>;
+    /** The containers that go on with the folders of this computer. Undefined: the engine does not answer. */
+    earlier?(): Promise<Parameters<typeof noteEarlierContainers>[0] | undefined>;
 }
 
 /** Conversations from before, whether CCC opened them or not. Their files are only read. What is kept is which ones the user archived here. */
-export function pastTalks({projects,profiles,report,container,archive = archiveInTool}: Ports) {
+export function pastTalks({projects,profiles,report,container,archive = archiveInTool,earlier}: Ports) {
     /** How many files were there and not opened, for example a link in a folder that containers share. */
     let leftOut = 0;
     const files = pastConversations(() => { leftOut++; }), open = openConversations(), archived = archivedTalks();
@@ -97,23 +103,39 @@ export function pastTalks({projects,profiles,report,container,archive = archiveI
                 talk:{...talk,...place,...(opened?.has(talk.id) ? {open:true as const} : {}),...(hidden ? {archived:true as const} : {})}};
         });
     }
+    /** Until the engine has said which containers are left, nothing counts as lost. It can start after CCC, so it is asked again. */
+    let isKnown = false, askedAt = -Infinity;
+    function ask() {
+        if (isKnown || !earlier || Date.now() - askedAt < 30_000) return;
+        askedAt = Date.now();
+        void earlier().then(left => { if (left) { noteEarlierContainers(left,listProfiles()); isKnown = true; } }).catch((error: unknown) => report?.(error));
+    }
+    ask();
     /** Containers of each profile have folders of their own, which for Gemini and Antigravity lie elsewhere if the profile has settings of its own. */
     async function shared(runtime: Shared): Promise<Kept[]> {
+        ask();
         const look = ++clock, all = profiles(), own = all.flatMap(profile => {
             const folder = runtime === "opencode" ? undefined : separateFolder(".gemini",profile);
             return folder === undefined ? [] : [{profile,folder}];
         });
         const listed = all.filter(profile => !own.some(o => o.profile === profile)), place = runtime === "opencode" ? ".local/share/opencode" : ".gemini";
         const others = all.find(p => !own.some(o => o.profile === p)) ?? "default";
+        const notes = listed.map(profile => ({profile,projects:sharedTools(profile)}));
+        const sharedBy = (cwd: string, isNow = true) => notes.find(({projects}) => projects.get(projectOf(cwd)) === isNow)?.profile;
+        const holder = (cwd: string) => sharedBy(cwd) ?? sharedBy(cwd,false) ?? others;
         const local = {runtime,environment:"local" as const,profile:"default"}, inside = (profile: string) => ({runtime,environment:"docker" as const,profile});
         const found = await Promise.all([
             ...listed.map(profile => files[runtime](ownToolFolder(place,profile)).then(found => kept(look,found.filter(talk => isInside(talk.cwd)),() => inside(profile)))),
-            files[runtime](sharedFolders[runtime]()).then(found => kept(look,runtime === "opencode" ? found.map(left) : found,cwd => isInside(cwd) ? inside(others) : local)),
+            files[runtime](sharedFolders[runtime]()).then(found => kept(look,runtime === "opencode" ? found.map(talk => isKnown && isInside(talk.cwd) && !sharedBy(talk.cwd) ? left(talk) : talk) : found,
+                cwd => isInside(cwd) ? inside(holder(cwd)) : local)),
             ...own.map(({profile,folder}) => files[runtime](folder).then(found => kept(look,found,() => inside(profile)))),
         ]);
-        // A profile began with copies of what this computer had. The one with which somebody went on counts.
-        const newest = new Map<string,Kept>();
-        for (const one of found.flat()) if (one.talk.at > (newest.get(one.talk.id)?.talk.at ?? -Infinity)) newest.set(one.talk.id,one);
+        // A profile began with copies of what this computer had. The one with which somebody went on counts, and before that the one whose container held it.
+        const newest = new Map<string,Kept>(), isHeld = ({talk,cwd}: Kept) => isInside(cwd) && talk.profile === holder(cwd);
+        for (const one of found.flat()) {
+            const other = newest.get(one.talk.id);
+            if (!other || one.talk.at > other.talk.at || one.talk.at === other.talk.at && isHeld(one) && !isHeld(other)) newest.set(one.talk.id,one);
+        }
         return [...newest.values()];
     }
     async function at({runtime,environment,profile}: TalkPlace): Promise<Kept[]> {

@@ -12,14 +12,15 @@ import { cleanupOwnerDevices } from "../../device-lab-cleanup.js";
 import { ensureDockerRunning, getContainerName, inspectSessionContainerOwnership, prepareProjectContainerStartup } from "../../docker.js";
 import { hostSocketAllowed } from "../../docker-access.js";
 import { normalizeProfile } from "../../home-layout.js";
-import { getSessionLockClaimsForContainer, observeActiveSessionsForContainer, withContainerLifecycleLock } from "../../session.js";
+import { getSessionLockClaimsForContainer, observeActiveSessionsForContainer, withContainerLifecycleLock, withProjectFamilyLifecycleLock } from "../../session.js";
 import { getProjectId } from "../../utils.js";
 import { runWorktreeLifecycleOperation } from "../../workspace/composition/worktree-lifecycle.js";
+import { createNativeWorkspaceCliContainerRuntime } from "../../workspace/adapters/workspace-cli-container-runtime.js";
 import { isWorktreeWorkspace } from "../../worktree.js";
-import { claimKey, containerPrefix, containerRunning, leftContainer, observeContainer, readClaim } from "../adapters/container.js";
+import { claimKey, containerPrefix, containerRunning, isThere, leftContainer, leftWithName, observeContainer, readClaim } from "../adapters/container.js";
 import { internal, keeper } from "../../session/domain/session-claims.js";
 import { untilEnded } from "../application/keeper.js";
-import type { Job, Phase } from "../domain/environment.js";
+import type { Job, Phase, Undeleted } from "../domain/environment.js";
 
 export class JobError extends CccError {}
 type Progress = (phase: Phase) => void;
@@ -165,4 +166,25 @@ export async function replace(job: Job, progress: Progress, ready: () => void) {
     await released(job);
     try { await prepare(job,progress,ready); }
     catch (error) { throw new JobError("not-recreated","The old container was removed, but the new one could not be prepared. " + (error as Error).message); }
+}
+
+/** Deletes these containers of a folder that is gone, as `ccc @branch rm` does. Answers those that stay. */
+export function discard(root: string, names: string[]): Undeleted[] {
+    const runtime = createNativeWorkspaceCliContainerRuntime(), own = getContainerName(root);
+    /** Why it stays, if it does. */
+    function why(name: string): Undeleted["why"] | undefined {
+        // Somebody made a new folder there, and may have agreed to nothing.
+        if (isThere(root)) return "used";
+        const found = name === own || name.startsWith(own + "--p--") ? leftWithName(root,name) : undefined;
+        if (found === null) return undefined;
+        if (!found) return "unverified";
+        if (found.running) return "runs";
+        try { runtime.remove(found.containerId); }
+        catch (error) { return error instanceof CccError && error.code === "confirm" ? "work" : "failed"; }
+        return undefined;
+    }
+    return withProjectFamilyLifecycleLock(getProjectId(root),() => names.flatMap(name => {
+        const reason = why(name);
+        return reason ? [{name,why:reason}] : [];
+    }));
 }

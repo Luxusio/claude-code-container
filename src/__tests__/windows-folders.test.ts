@@ -152,7 +152,8 @@ describe("a start of Git",() => {
     ] as [string,(main: string, tree: string) => Record<string,string>,string[]][])("does not happen where %s names another computer", async (_,files,folders) => {
         const main = join(home,"app"), tree = join(home,"tree");
         made(main,tree);
-        for (const [path,text] of Object.entries(files(main,tree))) writeFileSync(path,text);
+        // Git hides its file on Windows, and a hidden file cannot be written over.
+        for (const [path,text] of Object.entries(files(main,tree))) { rmSync(path,{force:true}); writeFileSync(path,text); }
         for (const name of folders) {
             const folder = join(home,name), below = join(folder,"below");
             mkdirSync(below);

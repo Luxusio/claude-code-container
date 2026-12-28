@@ -28,6 +28,9 @@ sandbox(async t => {
     await part("work").getByText("진행 중인 일이 없습니다.").waitFor();
     await part("plan").getByText("아직 자동화가 없습니다.").waitFor();
     assert.equal(await l("aside [data-key^='v:']").evaluateAll(all => all.map(e => e.dataset.key).join()),"v:home,v:settings");
+    // Nothing is there to point at yet, so the way to the first one is in sight.
+    await page.mouse.move(2,400);
+    await t.until(() => part("plan").locator("header .ui-button").first().evaluate(b => getComputedStyle(b).opacity === "1"),"the button for the first automation");
     await picture("1-빈 홈");
     console.log("PASS an empty home says what is not there, and the sidebar names one page");
 
@@ -159,6 +162,7 @@ sandbox(async t => {
     await page.setViewportSize({width:390,height:800});
     await page.waitForTimeout(300);
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    assert(await page.evaluate(() => getComputedStyle(document.querySelector("body>footer")).backgroundColor === getComputedStyle(document.querySelector("body>main")).backgroundColor),"a stripe below the tiles");
     await picture("5-좁은 화면");
     console.log("PASS widgets of a home from before stand among the tiles, also in a narrow window");
 });

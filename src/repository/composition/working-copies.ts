@@ -5,7 +5,7 @@ import type { FeatureContext } from "../../server/presentation/feature.js";
 import { nativeGit } from "../adapters/git.js";
 import { nativePlaces } from "../adapters/places.js";
 import { nativeStore } from "../adapters/store.js";
-import { outsideUsers } from "../adapters/users.js";
+import { outsideUsers, stoppedContainers } from "../adapters/users.js";
 import type { Removals } from "../ports/index.js";
 import { createWorkingCopies, type WorkingCopies } from "../application/working-copies.js";
 
@@ -32,7 +32,10 @@ const removals: Removals = {
 export const watchCopies = () => drives.include(() => {
     try { return nativeStore().read().copies; } catch { return []; } // The list of the copies says what is wrong with their file.
 });
-type Guards = Pick<FeatureContext,"holdFolder" | "beforeRemove">;
-export const nativeWorkingCopies = ({projects,sessions,holdFolder,beforeRemove}: Sources & Guards, users = outsideUsers): WorkingCopies =>
+type Guards = Pick<FeatureContext,"holdFolder" | "beforeRemove"> & Partial<Pick<FeatureContext,"services">>;
+export const nativeWorkingCopies = ({projects,sessions,holdFolder,beforeRemove,services}: Sources & Guards, users = outsideUsers): WorkingCopies =>
     createWorkingCopies({git:nativeGit,places:nativePlaces,store:nativeStore(),projects,outsideUsers:users,holdFolder,beforeRemove,removals,
+        // The feature of the environments may be created later than this.
+        containers:{stopped:async paths => services?.environments ? await stoppedContainers(paths) : new Map(),
+            discard:async (path,names) => await services!.environments!.discard(path,names)},
         sessionsIn:(path,known,connections) => sessionsIn(projects,sessions,path,{known,connections})});

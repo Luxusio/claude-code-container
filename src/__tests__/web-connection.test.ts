@@ -131,3 +131,16 @@ it("says when a limit ends, if the server knows it", async () => {
     refused({});
     await expect(connection.request("x")).rejects.toThrow(/^(?!.*(undefined|Invalid|초기화:)).*한도/);
 });
+
+it("knows how much had happened before it read anything", async () => {
+    let events = 7;
+    const page = await startPage({assets:builtAssets(join(home,"assets"))});
+    page.serve({api:async () => ({status:200,body:{}}),happened:() => events});
+    closing(page.server);
+    const {connection} = await visit({...page,end:async () => undefined});
+    expect(connection.happened()).toBe(7);
+    events = 9;
+    await connection.reachable();
+    // What came later is still to be told.
+    expect(connection.happened()).toBe(7);
+});

@@ -23,10 +23,10 @@ if (!env.DAILY_CCC) {
     npm("install","--global","--prefix",env.DAILY_CCC,"--allow-scripts=node-pty",join(env.DAILY_CCC,filename));
     console.log("CCC is installed in " + env.DAILY_CCC);
 }
-const words = process.argv.slice(2), files = readdirSync(import.meta.dirname).filter(f => /^[A-F]\d+.*\.mjs$/.test(f)).sort((a,b) => a.localeCompare(b,"en",{numeric:true}));
-const chosen = words.length ? files.filter(f => words.includes(/^[A-F]\d+/.exec(f)[0])) : files, rows = [];
+const words = process.argv.slice(2), files = readdirSync(import.meta.dirname).filter(f => /^[A-G]\d+.*\.mjs$/.test(f)).sort((a,b) => a.localeCompare(b,"en",{numeric:true}));
+const chosen = words.length ? files.filter(f => words.includes(/^[A-G]\d+/.exec(f)[0])) : files, rows = [];
 for (const file of chosen) {
-    const id = /^[A-F]\d+/.exec(file)[0], saved = join(env.DAILY_OUT,`${id}-${process.platform}.json`);
+    const id = /^[A-G]\d+/.exec(file)[0], saved = join(env.DAILY_OUT,`${id}-${process.platform}.json`);
     rmSync(saved,{force:true});
     console.log("\n=== " + file);
     const child = spawn(process.execPath,[join(import.meta.dirname,file)],{cwd:root,env,stdio:"inherit"}), began = Date.now();

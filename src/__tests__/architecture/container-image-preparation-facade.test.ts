@@ -1,3 +1,4 @@
+import { pasteableArgument } from "../../typed-command.js";
 import { CccError } from "../../failure/domain/index.js";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -29,9 +30,7 @@ const nativeInvocation = await vi.importActual<typeof import("../../runtime/adap
 const nodeChildProcess = await vi.importActual<typeof import("node:child_process")>("node:child_process");
 
 const localBuildScript = fileURLToPath(new URL("../../../scripts/build-distribution-image.mjs", import.meta.url));
-const expectedBuildHint = (runtime: string) => process.platform === "win32"
-    ? `You can build locally instead (PowerShell): node '${localBuildScript.replace(/'/g, "''")}' --runtime ${runtime}`
-    : `You can build locally instead: node '${localBuildScript.replace(/'/g, "'\\''")}' --runtime ${runtime}`;
+const expectedBuildHint = (runtime: string) => `You can build locally instead: node ${pasteableArgument(localBuildScript)} --runtime ${runtime}`;
 const remote = `${DOCKER_REGISTRY_IMAGE}:${CLI_VERSION}`;
 const pulling = `Pulling ccc image v${CLI_VERSION} from registry...`;
 const staleMessage = `Image version mismatch (have v0.9.0, need v${CLI_VERSION}). Pulling update...`;
@@ -559,11 +558,11 @@ describe("packaged image recovery command quoting", () => {
         expect(distributionImageBuildCommand("docker", "/payload/a'b $x; & 雪/script.mjs", "linux"))
             .toBe("node '/payload/a'\\''b $x; & 雪/script.mjs' --runtime docker");
     });
-    it("uses Windows PowerShell literal quotes with an explicit shell label", () => {
+    it("uses the quotes that every shell of Windows reads, unless PowerShell would expand something", () => {
         const command = distributionImageBuildCommand("podman", "C:\\Users\\a'b %PATH% $x & 雪\\script.mjs", "win32");
         expect(command).toBe("node 'C:\\Users\\a''b %PATH% $x & 雪\\script.mjs' --runtime podman");
         expect(distributionImageBuildHint("podman", "C:\\payload space\\script.mjs", "win32"))
-            .toBe("You can build locally instead (PowerShell): node 'C:\\payload space\\script.mjs' --runtime podman");
+            .toBe("You can build locally instead: node \"C:\\payload space\\script.mjs\" --runtime podman");
     });
 });
 

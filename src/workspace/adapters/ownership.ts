@@ -33,7 +33,7 @@ export function assertWorkspaceBranch(
         const commands = sourcePath === undefined ? [] : strandedBranchRegistrations(sourcePath, expectedBranch)
             .flatMap(({ repository }) => commandsToFree(repository, expectedBranch));
         throw new Error(`Workspace for branch '${expectedBranch}' no longer exists.`
-            + (commands.length === 0 ? "" : `\nGit still keeps the branch for the deleted folder. To free it:\n${commands.map(command => `  ${command}`).join("\n")}`));
+            + (commands.length === 0 ? ` To see the workspaces: ccc ${workspaceMark("")}` : `\nGit still keeps the branch for the deleted folder. To free it:\n${commands.map(command => `  ${command}`).join("\n")}`));
     }
     if (sourcePath) {
         assertWorkspaceOwnership(workspacePath, sourcePath, options);

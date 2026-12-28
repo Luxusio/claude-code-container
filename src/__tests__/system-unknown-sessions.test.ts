@@ -25,7 +25,7 @@ it("does not take a list that nobody answered for an owner without sessions", as
         if (name === "list") throw failure;
         return {release:"1",protocol:1};
     }};
-    const context = {projects,owner,events:createEvents(Date.now,vi.fn()),operations:nativeOperations(),services:{},origin:() => "",report:vi.fn(),
+    const context = {projects,owner,sessions:{names:() => new Map()},events:createEvents(Date.now,vi.fn()),operations:nativeOperations(),services:{},origin:() => "",report:vi.fn(),
         server:{id:randomUUID(),release:"1",startedAt:0,entry:join(home,"index.js"),replace,end:vi.fn()}} as unknown as FeatureContext;
     const {actions} = systemFeature({ready:async () => ({release:"2",owner:"reachable",state:"readable"})})(context);
     const ask = (name: string, input: object = {}) => {
