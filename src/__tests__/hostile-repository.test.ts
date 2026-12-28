@@ -8,6 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as extensionSource from "../plugin/adapters/git-source.js";
 import type { References, Request, Worktree } from "../git/domain/model.js";
 import { schemas } from "../git/presentation/schemas.js";
+import { ask, change as changeWith } from "../git/adapters/process.js";
 import * as checkouts from "../integration/adapters/checkout.js";
 import * as talkNames from "../talk/adapters/find.js";
 import * as repositoryGit from "../repository/adapters/git.js";
@@ -492,6 +493,28 @@ it.each(["by its settings","by the environment"])("fetches nothing through a com
     expect(ran()).toEqual(["ext"]);
     try { worktrees.createWorkspace(box.root,"task"); } catch { /* one file cannot be written */ }
     expect(ran()).toEqual([]);
+});
+
+it("starts no alias in the place of a program for a made-up kind of address",async () => {
+    save("big","only here\n");
+    worktrees.createWorkspace(box.root,"old");
+    const lose = (object: string) => { const id = box.git("rev-parse",object); rmSync(join(box.root,".git/objects",id.slice(0,2),id.slice(2))); };
+    lose("HEAD:big");
+    set(join(box.root,".git/config"),[["core.repositoryFormatVersion","1"],["extensions.partialClone","origin"],["remote.origin.promisor","true"],
+        ["remote.origin.url","zz::x"],["protocol.zz.allow","always"],["alias.remote-zz","!" + trap("alias","exit 1")]]);
+    try { at(box.root)("fetch","origin"); } catch { /* the program gives no answer */ }
+    // Git does not wait for the end of the alias.
+    const started = async () => { await new Promise(done => setTimeout(done,400)); return ran(); };
+    expect(await started()).toEqual(["alias"]);
+    try { worktrees.createWorkspace(box.root,"task"); } catch { /* one file cannot be written */ }
+    expect(await started(),"create").toEqual([]);
+    await changeWith(box.root,["fetch","origin"]);
+    expect(await started(),"fetch").toEqual([]);
+    await ask(["ls-remote","--","origin"],{cwd:box.root,env:{GIT_ALLOW_PROTOCOL:undefined}});
+    expect(await started(),"ls-remote").toEqual([]);
+    lose("HEAD^{tree}");
+    try { worktrees.removeWorkspace(box.root,"old",{}); } catch { /* the state is not known */ }
+    expect(await started(),"remove").toEqual([]);
 });
 
 it("knows every file that starts Git or uses the part that does",() => {
