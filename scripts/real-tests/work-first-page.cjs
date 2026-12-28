@@ -145,7 +145,7 @@ sandbox(async t => {
     await field.waitFor({state:"detached"});
     // Going to a session leads straight into its terminal.
     await press("Control+k");
-    await page.keyboard.type("shell");
+    await page.keyboard.type("터미널");
     await press("Enter");
     await t.until(() => page.evaluate(() => !!document.activeElement.closest(".term-screen")),"typing goes to the chosen session");
     console.log("PASS the command list");

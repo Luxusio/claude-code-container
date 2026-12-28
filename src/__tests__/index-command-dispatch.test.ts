@@ -721,9 +721,9 @@ describe("actual CLI workspace removal composition", () => {
         await run(["@feature", "rm"]);
         expect(output()).toContain("Workspace removed.");
         expect(console.error).toHaveBeenCalledTimes(1);
-        const notice = outwardTrace().at(-1)!;
-        expect(notice).toContain("git -C '/source/owner'\\''s $(repo)' worktree unlock -- '/old/worktree $(touch marker)'");
-        expect(notice).toContain("git -C '/source/owner'\\''s $(repo)' worktree remove --force -- '/old/worktree $(touch marker)'");
+        const notice = outwardTrace().at(-1)!, owner = process.platform === "win32" ? "'/source/owner''s $(repo)'" : "'/source/owner'\\''s $(repo)'";
+        expect(notice).toContain("git -C " + owner + " worktree unlock -- '/old/worktree $(touch marker)'");
+        expect(notice).toContain("git -C " + owner + " worktree remove --force -- '/old/worktree $(touch marker)'");
         expect(notice).toContain('git -C "/source/other repo" worktree remove --force -- /old/tree');
         expect(fixture.removalTrace.indexOf("stdout:Workspace removed.")).toBeLessThan(fixture.removalTrace.indexOf(notice));
         expect(process.exit).not.toHaveBeenCalled();
