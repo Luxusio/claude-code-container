@@ -45,7 +45,7 @@ if ($Do -eq "look") {
     exit 0
 }
 if ($Do -eq "front") {
-    foreach ($w in Windows) { if ((Program $w) -eq $A -or $w.Current.Name -match $A -and $A -match "\^") { Front $w; exit 0 } }
+    foreach ($w in Windows) { if ((Program $w) -eq $A -or ($A -match "\^" -and $w.Current.Name -match $A)) { Front $w; exit 0 } }
     "No window of $A"; exit 1
 }
 if ($Do -eq "close") {
