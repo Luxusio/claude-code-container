@@ -314,6 +314,16 @@ it("opens a project after only the letter case of its folder was changed", () =>
     expect(projects.resolve(id,undefined,"src").cwd).toBe(join(path,"src"));
     expect(() => projects.resolve(id,undefined,"..")).toThrow(expect.objectContaining({code:"folder-outside"}));
 });
+it("counts a session as waiting while CCC itself asks something for it", async () => {
+    const projects = nativeProjects(), {id,checkouts} = projects.open(folder("app")).project;
+    const terminal = {id:"s",title:"Claude · 1",state:"running",mode:"pty",createdAt:1,refs:{projectId:id,cwdRef:checkouts[0].id,runtime:"claude",environment:"local"}};
+    let since: number | undefined = 5;
+    const {list} = sessionList({projects,owner:{call:async () => ({sessions:[terminal]})} as never,agentsOf:() => ({list:() => []}) as never,asksOf:() => ({since:() => since}),conversations:{of:() => new Map()}});
+    const activity = async () => (await list(id)).sessions[0].activity;
+    expect(await activity()).toEqual({state:"waiting",since:5});
+    since = undefined;
+    expect(await activity()).toBeUndefined();
+});
 it("forgets nothing about sessions while the folder of a command cannot be asked for", async () => {
     const projects = nativeProjects(), path = folder("app"), {id} = projects.open(path).project, read = vi.fn(() => new Map<string,string>());
     const {list} = sessionList({projects,owner:{call:async () => ({sessions:[]})} as never,agentsOf:() => ({list:() => []}) as never,conversations:{of:() => new Map()},

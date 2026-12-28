@@ -2,7 +2,7 @@ import type { Ask } from "../../src/agent/application/asks.js";
 import { RequestError, type App, type Send } from "../app/contract";
 import { createDrafts } from "../app/drafts";
 import { button, setButton } from "../ui/atoms/button";
-import { input } from "../ui/atoms/input";
+import { input, unsendable } from "../ui/atoms/input";
 import { marked } from "../ui/atoms/marked";
 import { h } from "../ui/element";
 import { commands, verbOf } from "./model";
@@ -50,12 +50,12 @@ export function askCard(ask: Ask, acts: Acts) {
         h("div",{class:"ui-row"},...deciding,more));
     const kept = drafts.of(ask.id), picked = new Map<string,Set<string>>(), own = new Map<string,HTMLInputElement>();
     const answers = () => Object.fromEntries(ask.choices!.map(c => [c.question,[...picked.get(c.question) ?? [],own.get(c.question)!.value.trim()].filter(Boolean).join(", ")]));
-    const send = button("답하기",() => { void decide(true,answers()); },{kind:"main",blocked:"답을 고르거나 쓰세요."});
+    const missing = "답을 고르거나 쓰세요.", send = button("답하기",() => { void decide(true,answers()); },{kind:"main",blocked:missing});
     deciding.push(send);
     const keep = () => { for (const {question} of ask.choices!) kept.set(question,{picked:[...picked.get(question)!],own:own.get(question)!.value}); };
-    const ready = () => { setButton(send,{blocked:Object.values(answers()).every(Boolean) ? "" : "답을 고르거나 쓰세요."}); };
+    const ready = () => { setButton(send,{blocked:Object.values(answers()).map(a => unsendable(a,8000,missing)).find(Boolean) ?? ""}); };
     const parts = ask.choices.map(c => {
-        const mine = new Set<string>(kept.get(c.question)?.picked), field = input({value:kept.get(c.question)?.own,label:c.question + " 직접 쓰기",placeholder:"직접 쓰기",max:4000,oninput() { if (!c.many && field.value.trim()) { mine.clear(); press(); } keep(); ready(); }});
+        const mine = new Set<string>(kept.get(c.question)?.picked), field = input({value:kept.get(c.question)?.own,label:c.question + " 직접 쓰기",placeholder:"직접 쓰기",oninput() { if (!c.many && field.value.trim()) { mine.clear(); press(); } keep(); ready(); }});
         picked.set(c.question,mine);
         own.set(c.question,field);
         const options = c.options.map(o => bare({class:"talk-option",attrs:{"aria-pressed":"false"},data:{option:o.label},onclick() {
