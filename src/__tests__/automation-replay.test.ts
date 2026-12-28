@@ -52,6 +52,23 @@ async function begin(s: Server, code: string) {
     return run;
 }
 
+it("knows its request again to which the rule added its account", async () => {
+    context.services.contributions!.registerBuiltin("own","1",{steps:[{id:"own/work",title:"일",effect:"write",input:{type:"object",properties:{environment:{type:"string"},profile:{type:"string"}}},output:{type:"object"},
+        execute:(...args) => write(...args)}]});
+    const s = await serve(), draft: Definition = {trigger:{type:"manual",settings:{}},profile:"work",limit:3,steps:[{id:"code",type:"code",input:{},grants:["own/work","ask"],
+        code:`export default async function (ccc: any) { await ccc.call("own/work",{environment:"docker"}); await ccc.call("ask",{question:"계속?"}); return {ok:true}; }`}]};
+    const {id} = s.rules.create(randomUUID(),{name:"코드",draft});
+    s.rules.review(id,s.rules.unread(s.rules.read(id),draft).map(u => u.hash));
+    s.rules.activate(id,1);
+    const {run} = s.start(id,randomUUID(),{});
+    await s.engine.idle();
+    expect(write.mock.calls.map(([input]) => input)).toEqual([{environment:"docker",profile:"work"}]);
+    s.engine.answer(run,status(s.run(run)).wait!.id,{text:"네"});
+    await s.engine.idle();
+    expect(s.run(run)).toMatchObject({ended:{outcome:"done"}});
+    expect(write).toHaveBeenCalledTimes(1);
+});
+
 const kinds = ["input","operation"] as const;
 it.each(kinds)("fails once when code asks for another %s than before, instead of giving it the earlier answer", async what => {
     const first = await serve();

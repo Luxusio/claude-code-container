@@ -9,7 +9,10 @@ import {assertBindMountSourceIdentity, captureBindMountSourceIdentity} from "../
 import {inspectSessionContainerOwnership} from "../../docker.js";
 import * as nativeRuntime from "../../container-runtime.js";
 import {getProjectId} from "../../utils.js";
-import {chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync} from "node:fs";
+import {locksDir} from "../../home-layout.js";
+import {getActiveSessionsForContainer} from "../../session.js";
+import {processStartToken} from "../../session-lock-liveness.js";
+import {chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {basename, join} from "node:path";
 import {fileURLToPath} from "node:url";
@@ -58,12 +61,12 @@ function fixture(options: {running?: boolean; replace?: boolean} = {}) {
         publishSessionReadyInHeldLifecycleLock: vi.fn(), setCleanupEnabled: vi.fn(),
         confirmOwnership: vi.fn(async () => { events.push("confirm"); }),
         configLock<T>(operation: () => T): T { return operation(); },
-        containerSetup: () => ({complete: Boolean(options.running), finish: vi.fn()}),
+        containerSetup: vi.fn(() => ({state: options.running ? "complete" as const : "begun" as const, begin: vi.fn(), finish: vi.fn()})),
         restoreConfig: vi.fn(() => { events.push("restore"); }), ensureUv: vi.fn(), buildMcpConfig: vi.fn(async () => []), setupProxy: vi.fn(),
         containerRunning: id => id !== "setup-id", installTools: vi.fn(), ensureClaude: vi.fn(), prepareCodexConfig: vi.fn(), assertCodexState: vi.fn(), ensureCodexHarness: vi.fn(),
         syncClipboard: vi.fn(), ensureSocketAccess: vi.fn(), isRestartRequired: () => false,
         attachClipboardImage: vi.fn(async (_path, args) => { events.push("attach"); return {args}; }),
-        installProjectTools: vi.fn(), startClipboardBridge: vi.fn(() => { events.push("bridge"); }),
+        installProjectTools: vi.fn(() => true), startClipboardBridge: vi.fn(() => { events.push("bridge"); }),
         observeCommandEnvironment: vi.fn(() => ({forwarded, skippedKeys: [], containerMarker: ["container", "docker"] as const, hostLangPresent: true, hostTimezone: "Host/Zone", observedTimezone: "Observed/Zone"})),
         prepareCommand: vi.fn<ContainerExecPorts<symbol>["prepareCommand"]>(() => { events.push("prepare"); return handle; }),
         prepareCodexCommand: vi.fn<ContainerExecPorts<symbol>["prepareCodexCommand"]>(() => ({ok: true})),
@@ -87,6 +90,78 @@ async function settled<T>(promise: Promise<T>) {
     try { return {ok: true as const, value: await promise}; }
     catch (error) { return {ok: false as const, error}; }
 }
+
+describe("setup of a container that runs already", () => {
+    /** The records as versions of CCC wrote them, for a process that lives: this one. */
+    const records = {
+        "first versions": () => String(process.pid),
+        "earlier versions": () => JSON.stringify({version: 2, pid: process.pid, startToken: processStartToken(process.pid)}),
+        "this version": () => JSON.stringify({version: 3, pid: process.pid, startToken: processStartToken(process.pid), ownershipKind: "direct"}),
+    };
+    function joined(state: "unknown" | "begun", others: string[]) {
+        const f = fixture({running: true}), recreate = vi.fn(), setup = {state, begin: vi.fn(), finish: vi.fn()};
+        const directory = locksDir(), prefix = "repo-id";
+        mkdirSync(directory, {recursive: true, mode: 0o700});
+        const files = ["own", ...others.map((_, index) => `other${index}`)].map(name => join(directory, `${prefix}--${name}.lock`));
+        files.forEach((file, index) => { writeFileSync(file, index ? others[index - 1] : records["this version"](), {mode: 0o600}); });
+        f.ports.acquireOwnership = async () => ({lockFile: files[0], existingId: "final-id"});
+        f.ports.sessionClaims = getActiveSessionsForContainer;
+        f.ports.lockName = basename;
+        f.ports.containerSetup = () => setup;
+        // The container no longer matches this version, so the start asks for a new one.
+        const start = f.ports.startContainer;
+        let replaced: boolean | undefined;
+        f.ports.startContainer = (path, ensure, options) => { replaced = options.replacementGuard!(recreate); return start(path, ensure, options); };
+        return {...f, setup, recreate, replaced: () => replaced, remove: () => { files.forEach(file => rmSync(file)); }};
+    }
+
+    it.each(Object.entries(records))("changes nothing under a session of %s, and starts beside it", async (_version, record) => {
+        const f = joined("unknown", [record()]);
+        try { await expect(f.exec("/repo", ["codex"])).resolves.toBe(0); } finally { f.remove(); }
+        expect(f.replaced()).toBe(false);
+        expect(f.recreate).not.toHaveBeenCalled();
+        for (const step of [f.ports.ensureUv, f.ports.setupProxy, f.ports.installProjectTools, f.setup.begin, f.setup.finish]) expect(step).not.toHaveBeenCalled();
+        expect(f.ports.launchCommand).toHaveBeenCalledOnce();
+    });
+
+    it("sets up once nobody else works in it, or when a session of this version was stopped in the middle", async () => {
+        for (const [state, others] of [["unknown", []], ["unknown", ["999999999"]], ["begun", [records["this version"]()]]] as const) {
+            const f = joined(state, [...others]);
+            try { await f.exec("/repo", ["codex"]); } finally { f.remove(); }
+            expect(f.ports.installProjectTools).toHaveBeenCalledOnce();
+            expect(f.setup.begin).toHaveBeenCalled();
+            expect(f.setup.finish).toHaveBeenCalledExactlyOnceWith("final-id");
+        }
+    });
+
+    it("sets up a container that it started itself, although others wait for it", async () => {
+        const f = fixture(), setup = {state: "unknown" as const, begin: vi.fn(), finish: vi.fn()};
+        f.ports.containerSetup = () => setup;
+        f.ports.lockName = path => path === "/owned/session.lock" ? "session.lock" : path;
+        f.ports.sessionClaims = () => ["session.lock", "waiting.lock"];
+        await f.exec("/repo", ["codex"]);
+        expect(setup.begin.mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(f.ports.ensureUv).mock.invocationCallOrder[0]);
+        expect(setup.finish).toHaveBeenCalledOnce();
+    });
+
+    it("does not count an interrupted installation as done", async () => {
+        const f = fixture(), setup = {state: "begun" as const, begin: vi.fn(), finish: vi.fn()};
+        f.ports.containerSetup = () => setup;
+        vi.mocked(f.ports.installProjectTools).mockReturnValue(false);
+        await f.exec("/repo", ["codex"]);
+        expect(setup.finish).not.toHaveBeenCalled();
+
+        const ports = createNativeContainerExecPorts({ensureDirectories: vi.fn(), ensureProjectTools: async () => {}, assetDirectory: "/fixture/dist", trustedCliPath: "/fixture/cli.js"});
+        const answers = [{status: 0, signal: null}, {status: 130, signal: null}, {status: null, signal: "SIGINT"}, {status: null, signal: null, error: new Error("no engine")}];
+        preloadNativeRuntimeFixture(nativeRuntime);
+        try {
+            for (const answer of answers) {
+                stoppedNative.spawnSync.mockReset().mockReturnValue({stdout: "", stderr: "", ...answer});
+                expect(ports.installProjectTools("id", "/project/repo")).toBe(answer === answers[0]);
+            }
+        } finally { nativeRuntime._resetRuntimeCacheForTest(); }
+    });
+});
 
 describe("acquired session lifetime", () => {
     it.each([

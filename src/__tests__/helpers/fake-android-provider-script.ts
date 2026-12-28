@@ -169,13 +169,15 @@ fs.lstatSync = function(file, ...args) {
     }
     return androidLstatSync(file, ...args);
 };
-cp.spawnSync = function(command, args = [], options = {}) {
-    const lookup = command === 'where' ? args[0]
-        : command === '/bin/sh' && args[0] === '-c' && args[1]?.startsWith('command -v ') ? args[1].slice(11) : undefined;
-    if (['adb', 'emulator', 'avdmanager'].includes(lookup)
+const androidStatSync = fs.statSync;
+fs.statSync = function(file, ...args) {
+    if (['adb', 'emulator', 'avdmanager'].some(name => String(file) === path.join(${JSON.stringify(binDir)}, name))
         && fs.existsSync(path.join(process.env.HOME, 'fake-recording-guard-discovery-armed'))) {
-        fs.appendFileSync(process.env.FAKE_ANDROID_LOG, 'recording-guard-discovery ' + lookup + '\n');
+        fs.appendFileSync(process.env.FAKE_ANDROID_LOG, 'recording-guard-discovery ' + path.basename(String(file)) + '\n');
     }
+    return androidStatSync(file, ...args);
+};
+cp.spawnSync = function(command, args = [], options = {}) {
     // This SDK fixture owns no native emulator.exe/qemu processes. Model only
     // the exact AVD liveness probe; process identity probes remain native.
     const avdProbe = "Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $_.Name -match '^(emulator|qemu-system-.*)\\.exe$' } | ForEach-Object { if ([string]::IsNullOrWhiteSpace([string]$_.CommandLine)) { throw 'android-emulator-process-command-unavailable' }; [string]$_.CommandLine }";

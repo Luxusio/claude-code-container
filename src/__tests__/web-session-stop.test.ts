@@ -3,10 +3,12 @@ import type { App } from "../../web/app/contract.js";
 import type { Session } from "../../web/app/store.js";
 
 const terminal = vi.hoisted(() => ({stop:vi.fn(async () => undefined),forget:vi.fn()}));
+const shown = vi.hoisted(() => vi.fn(() => () => undefined));
 const listed = vi.hoisted(() => ({now:[] as Session[],one:undefined as Session | undefined}));
 vi.mock("../../web/terminal/pool",() => ({terminalFor:() => ({stop:terminal.stop}),forget:terminal.forget}));
+vi.mock("../../web/ui",() => ({notice:(shown: {text: string}) => shown,toast:shown}));
 vi.mock("../../web/app/page",() => ({page:() => ({terminal:{},store:{loadSessions:async () => undefined,session:() => listed.one,sessions:() => listed.now}})}));
-import { stopLabel, stopSession } from "../../web/sessions/stop.js";
+import { closeSession, reopenSession, stopLabel, stopSession } from "../../web/sessions/stop.js";
 
 const session = (state: string, runtime = "codex") => ({id:"s",title:"작업",project:"p",state,mode:"pty",refs:{runtime}}) as unknown as Session;
 type Run = {run(send: unknown): Promise<unknown>};
@@ -83,4 +85,43 @@ it("says how much work goes on below a session that ends or is removed, also whe
     await act(ended);
     const texts = app.confirm.mock.calls.map(([question]) => question.text);
     for (const text of texts) expect(text).toContain("하위 작업 1개는 함께 종료되지 않습니다");
+});
+
+const withShell = (more: Partial<Session> = {}) => {
+    const root = {...session("running"),id:"root",source:"ccc",origin:"user"} as Session;
+    const extra = {...session("running","shell"),id:"extra",title:"Shell 2",parent:"root",source:"ccc",origin:"user",...more} as Session;
+    listed.now = [root,extra];
+    return root;
+};
+const closing = (value: Session) => closeSession(app as unknown as App,value);
+const texts = () => app.confirm.mock.calls.map(([question]) => question.text as string);
+
+it("closes the extra shells of a session with it and says so", async () => {
+    expect(await closing(withShell())).toBe(true);
+    expect(app.confirm).not.toHaveBeenCalled();
+    expect(app.request).toHaveBeenCalledExactlyOnceWith("sessionClose",{project:"p",id:"root",along:["extra"]});
+    expect(shown.mock.calls.at(-1)).toMatchObject([{text:"‘작업’ 세션을 터미널 도구의 셸 1개와 함께 닫았습니다."},{}]);
+});
+
+it("asks before it closes a session whose extra shell still works", async () => {
+    const root = withShell({activity:{state:"working",since:1}} as Partial<Session>);
+    app.confirm.mockResolvedValueOnce(false);
+    expect(await closing(root)).toBe(false);
+    expect(app.request).not.toHaveBeenCalled();
+    expect(texts()[0]).toMatch(/^셸 ‘Shell 2’의 상태는 ‘작업 중’입니다.*셸 1개도 함께 닫습니다/);
+});
+
+it("takes back the shells that were closed with the session, and no earlier one", async () => {
+    const root = {...withShell({closed:5}),closed:5} as Session, select = vi.fn();
+    listed.now = [root,listed.now[1],{...listed.now[1],id:"earlier",closed:3} as Session];
+    await reopenSession({...app,select} as unknown as App,root);
+    expect(app.request).toHaveBeenCalledExactlyOnceWith("sessionReopen",{project:"p",id:"root",along:["extra"]});
+});
+
+it("names the extra shells that go on when only the program ends", async () => {
+    await act(withShell());
+    expect(texts()[0]).toContain("터미널 도구의 셸 1개도 계속 실행됩니다");
+    // One that was closed already is over for the user.
+    await act(withShell({closed:5}));
+    expect(texts()[1]).not.toContain("셸");
 });

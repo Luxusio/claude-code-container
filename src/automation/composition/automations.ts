@@ -104,6 +104,8 @@ export function createAutomations(context: FeatureContext, now: () => number = D
     }
     /** Copies that a new run stays with, for its own steps and for those its code may ask for. */
     const revisionsOf = (d: Definition) => Object.fromEntries(allSteps(d).flatMap(s => s.type === "code" ? s.grants ?? [] : [s.type]).flatMap(id => { const source = operation(id)?.source; return source ? [[source.plugin,source.revision]] : []; }));
+    /** Values by which its steps count earlier events. */
+    const comparedIn = (d: Definition) => allSteps(d).filter(s => s.type.startsWith("events.")).flatMap(s => typeof s.input.field === "string" ? [s.input.field] : []);
     const holder = (run: Run) => "automation:" + run.id;
     const hold = (run: Run) => { for (const [plugin,revision] of Object.entries(run.revisions)) try { registry.hold(holder(run),plugin,revision); } catch (error) { report(error); } };
     const release = (run: Run) => { if (Object.keys(run.revisions).length) try { registry.release(holder(run)); } catch (error) { report(error); } };
@@ -128,7 +130,8 @@ export function createAutomations(context: FeatureContext, now: () => number = D
     };
     const code = sandbox(), runs = fileRuns(now,report,kept), aborter = () => new AbortController();
     const rules = createRules({store:ruleStore(),catalog,codeError:source => code.check(source),hash,uuid:stableUuid,now,maxQueued,
-        untrusted(id) { const found = context.projects.list(true).find(p => p.id === id); return found && !found.trusted ? found.name : undefined; }});
+        untrusted(id) { const found = context.projects.list(true).find(p => p.id === id); return found && !found.trusted ? found.name : undefined; },
+        archived:() => new Set(context.projects.list(true).filter(p => p.archived).map(p => p.id))});
     const engine = createEngine({runs,code,operation,invalid,now,uuid:stableUuid,report,aborter,settings,limit:rules.limit,breathe:() => new Promise(setImmediate),
         raise(run,{id,key,...notice}) {
             try { services.inbox?.raise({key,...notice,...(run.project ? {project:run.project} : {}),source:{feature:"automation",id}}); return true; } catch (error) { report(error); return false; }
@@ -184,7 +187,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
             // Times of a clock and what the user starts by hand tell nothing about how often something happens.
             if (event.type === "schedule" || event.type === "manual") return;
             // A memory that cannot be written must not hold up the run.
-            try { pastEvents.keep(rule,{id:event.id,type:event.type,at,data:given.data,...(project ? {project} : {})}); } catch (error) { report(error); }
+            try { pastEvents.keep(rule,{id:event.id,type:event.type,at,data:given.data,...(project ? {project} : {})},comparedIn(activeVersion(rules.read(rule))!.definition)); } catch (error) { report(error); }
         });
         for (const rule of full) drop(rule,event.type);
         if (only !== undefined && full.length) throw new AutomationError("busy","기다리는 실행이 너무 많습니다: " + full[0].name);
@@ -262,6 +265,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         try { services.inbox?.close(troubleKey(rule)); } catch (error) { report(error); }
         if (known) events.publish({type:"automation.rules"});
     }
+    const archived = "보관한 프로젝트의 자동화라 저절로 시작하지 않습니다. 프로젝트를 다시 꺼내면 그때부터 오는 것으로 시작합니다.";
     const unconfirmed = "규칙의 값이 플러그인 설정과 다릅니다. 저장한 비밀 값을 이 값과 함께 써도 되면 '적용하고 켜기'를 눌러 확인하세요.";
     const watchers = new Map<string,{key: string; abort: AbortController}>();
     /** Triggers that did not begin to watch. They are asked again, like the ones that report their trouble themselves. */
@@ -311,8 +315,9 @@ export function createAutomations(context: FeatureContext, now: () => number = D
     interface Watched { key: string; rule: Rule; trigger: Contributed<AutomationTrigger>; type: string; values: ReturnType<typeof triggerValues> }
     /** Plugin triggers run exactly while a rule that uses them is on. */
     function watch() {
-        const wanted = new Map<string,Watched>(), missing = new Map<string,{rule: Rule; type: string}>();
+        const wanted = new Map<string,Watched>(), missing = new Map<string,{rule: Rule; type: string}>(), resting = new Map<string,Rule>();
         for (const rule of rules.list()) {
+            if (rule.enabled && rules.resting(rule)) { resting.set(rule.id,rule); continue; }
             const active = rule.enabled ? activeVersion(rule)?.definition : undefined, given = active?.trigger;
             if (!active || !given || triggers.some(t => t.id === given.type)) continue;
             const trigger = triggerOf(given.type);
@@ -330,7 +335,9 @@ export function createAutomations(context: FeatureContext, now: () => number = D
             abort.abort();
             watchers.delete(id);
         }
-        for (const id of [...troubles.keys()]) if (!wanted.has(id) && !missing.has(id)) works(id);
+        for (const id of [...troubles.keys()]) if (!wanted.has(id) && !missing.has(id) && !(resting.has(id) && troubles.get(id)!.text === archived)) works(id);
+        // The user did this, so the Inbox has nothing to tell.
+        for (const [id,rule] of resting) if (!troubles.has(id)) troubled(rule,archived,Infinity);
         for (const [id,{asked}] of Object.entries(before.read())) if (asked.length && !wanted.has(id) && !missing.has(id)) {
             changeBefore(id,unasked);
             unheard.delete(id);
@@ -410,7 +417,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
     function schedules() {
         for (const rule of rules.list()) {
             const trigger = activeVersion(rule)?.definition.trigger;
-            if (!rule.enabled || trigger?.type !== "schedule") continue;
+            if (!rule.enabled || trigger?.type !== "schedule" || rules.resting(rule)) continue;
             try {
                 const found = dueNow(schedule(trigger.settings),rule.since,now(),zoned);
                 const key = found && rule.active + ":" + found.due;
@@ -547,8 +554,11 @@ export function createAutomations(context: FeatureContext, now: () => number = D
             unread = message;
         });
     }
+    /** A project was archived or is back. What came meanwhile does not count. */
+    function rest() { if (rules.rest()) watch(); }
     function happened(e: ServerEvent) {
         if (e.type.startsWith("automation.")) return;
+        if (e.type === "project.changed") rest();
         // New settings change what a trigger gets, and whether it may run at all.
         if (e.type === "plugin.changed") watch();
         const keys = [e.type,e.type + ":" + e.session,e.type + ":" + e.project,"session:" + e.session,...(typeof e.data?.id === "string" ? [(e.type + ":" + e.data.id).slice(0,200)] : [])];
@@ -589,6 +599,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
     function publishRules() {
         // The user turned it on again, so its notice asks for nothing any more.
         for (const {id,stopped:why} of rules.list()) if (why) halted.add(id); else if (halted.delete(id)) settle(id,["often"]);
+        rules.rest();
         watch();
         // A new limit counts at once, and a rule about Git needs a state to compare with.
         for (const rule of unique(runs.open().filter(r => !r.admitted).map(r => r.rule))) engine.admit(rule);
@@ -597,6 +608,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         events.publish({type:"automation.rules"});
     }
     function round() {
+        rest();
         schedules();
         lookAround();
         for (const id of unheard) { const rule = rules.list().find(r => r.id === id); if (rule?.enabled) askBefore(rule,beforeOf(id)); else unheard.delete(id); }
@@ -658,7 +670,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         },
         nextDue(rule: Rule) {
             const trigger = activeVersion(rule)?.definition.trigger;
-            return rule.enabled && trigger?.type === "schedule" ? nextDue(schedule(trigger.settings),now(),zoned) : undefined;
+            return rule.enabled && trigger?.type === "schedule" && !rules.resting(rule) ? nextDue(schedule(trigger.settings),now(),zoned) : undefined;
         },
         /** `off`: the user tries a rule that is not turned on. */
         start(rule: string, requestId: string, data: Json, project?: string, off = false) {
@@ -695,6 +707,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
                 if (!/^[\x21-\x7e]{1,200}$/.test(sender.delivery)) return {status:400,body:{code:"delivery-missing",message:"Send a delivery ID in X-CCC-Delivery."}};
                 const rule = rules.list().find(r => r.id === path);
                 if (!rule?.enabled || activeVersion(rule)?.definition.trigger.type !== "webhook") return {status:409,body:{code:"disabled"}};
+                if (rules.resting(rule)) return {status:409,body:{code:"archived"}};
                 let data: Json;
                 try { data = body.length ? JSON.parse(body.toString("utf8")) as Json : {}; } catch { return {status:400,body:{code:"invalid"}}; }
                 try { return {status:202,body:begin({id:"webhook:" + sender.delivery,type:"webhook",data},undefined,path)}; }
@@ -737,6 +750,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
             for (const run of runs.list()) if (run.ended) release(run); else hold(run);
             void engine.recover();
             addresses();
+            rules.rest();
             watch();
             schedules();
             lookAround();

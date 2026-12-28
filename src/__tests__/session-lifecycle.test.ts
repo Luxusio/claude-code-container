@@ -39,11 +39,12 @@ afterEach(async () => {
 /** Everything that a server has, as after its start. */
 function server() {
     const names = sessionNames({enabled:() => true,report}), closed = closedSessions(), restored = restoredSessions();
-    const sessions = createSessions({projects,owner,entry:"/ccc.js",names,closed,restored,report,hosted:() => undefined,host:async () => { throw new Error("no agents here"); }});
+    const ends = sessionClosing({owner,closed,client,report,changed:vi.fn()});
+    const sessions = createSessions({projects,owner,entry:"/ccc.js",names,closed,restored,makeRoom:ends.makeRoom,report,hosted:() => undefined,host:async () => { throw new Error("no agents here"); }});
     const closing = (time: number) => sessionClosing({owner,closed,client,report,changed:vi.fn(),time});
     const restore = (enabled = true) => restoreSessions({projects:() => [project],sessions,restored,names,client,enabled:() => enabled,closing:() => false,report});
     const list = async () => (await sessions.list(project)).sessions;
-    return {sessions,closing,restore,list,restored};
+    return {sessions,closing,ends,restore,list,restored};
 }
 const shell = (more: Partial<StartSession> = {}): StartSession => ({project,environment:"local",runtime:"shell",origin:"user",client,cols:90,rows:30,requestId:randomUUID(),...more});
 async function endOwner(signal: NodeJS.Signals = "SIGKILL") {
@@ -67,6 +68,30 @@ local("ends a closed session only after the time in which the user can take it b
     await expect(quick.reopen(project,ended.id)).rejects.toMatchObject({code:"exited"});
     expect(alive(kept.pid)).toBe(true);
     expect(report).not.toHaveBeenCalled();
+});
+
+local("gives the place of a closed session to a new one at once", async () => {
+    const {sessions,ends,list} = server(), all = [];
+    for (let i = 0; i < 8; i++) all.push(await sessions.start(shell()));
+    await expect(sessions.start(shell())).rejects.toMatchObject({code:"limit"});
+    ends.close(project,all[2].id);
+    ends.close(project,all[1].id);
+    expect(await sessions.start(shell())).toMatchObject({state:"running"});
+    const now = await list();
+    expect(now.filter(s => s.state !== "running").map(s => s.id)).toEqual([all[2].id]);
+    ends.stop();
+});
+
+local("closes, takes back and ends the extra shells of a session with it", async () => {
+    const {sessions,ends,list} = server(), root = await sessions.start(shell()), extra = await sessions.start(shell({parent:root.id}));
+    ends.close(project,root.id,[extra.id]);
+    const closed = (await list()).map(s => "closed" in s && s.closed);
+    expect(closed).toEqual([expect.any(Number),closed[0]]);
+    await ends.reopen(project,root.id,[extra.id]);
+    expect((await list()).filter(s => "closed" in s)).toEqual([]);
+    ends.close(project,root.id,[extra.id]);
+    await ends.endAll();
+    expect((await list()).map(s => s.state)).toEqual(["exited","exited"]);
 });
 
 local("the next server ends what the one before had closed", async () => {

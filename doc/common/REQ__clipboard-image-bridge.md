@@ -42,7 +42,9 @@ Codex image paste through CCC must survive host clipboard image type variation a
 - When a Windows image file-copy/file-drop payload can be converted to PNG, the clipboard snapshot must expose image targets and suppress the plain local path text so containerized Codex or Claude paste consumes the image rather than pasting `C:\...` path text.
 - When Windows clipboard data advertises image content through raw `PNG`/`image/png` formats or `Clipboard.GetImage()`, CCC must expose `image/png` only after non-empty bytes have been captured. It must not advertise `image/png` targets with an empty `/clipboard/image/png` response.
 - Windows Explorer file-drop snapshots use a converted PNG first. If conversion fails, the host can read the source bytes using a bounded stream shared with the producing application.
-- macOS Finder, Linux desktop file references and single local image path text use the current authenticated image endpoint. Native clipboard images take priority. A local regular file of up to 32 MiB can supply bytes if the image is absent. Retry a transient read once per group before falling back to the original text or an empty snapshot. Reject remote file URLs and symlink leaves on POSIX.
+- Picture files copied in macOS Finder or a Linux file manager use the current authenticated image endpoint, like those of Windows Explorer. Of several copied files, the first picture counts.
+- A plain text never names a file, on any system: the copied path of a picture is pasted as that text. A file counts only when the clipboard offers it as a file.
+- Native clipboard images take priority. A local regular file of up to 32 MiB can supply bytes if the image is absent. Retry a transient read once per group before falling back to the original text or an empty snapshot. Reject remote file URLs and symlink leaves on POSIX.
 - WebP and AVIF are best-effort image candidates without extra decoder dependencies. When conversion is unavailable, the legacy image endpoint carries the original bytes. No client request can specify a host path, and no shared directory or copied container path is required.
 - If a Windows/WSL image endpoint request sees a cached snapshot with no image, CCC should perform one fresh clipboard read before returning empty so rapid copy/paste does not keep serving a recent negative cache.
 - Clipboard cache invalidation must be request-triggered, not a background polling loop. Windows/WSL should use `GetClipboardSequenceNumber()` as a cheap clipboard marker when available, macOS should use the native helper's `NSPasteboard changeCount` marker when available, and marker-backed cache entries should be reused only while the marker is unchanged. Platforms without an available marker should use a short TTL fallback, and Linux image endpoint reads should force a fresh snapshot to avoid serving stale copied images.
@@ -53,7 +55,7 @@ Codex image paste through CCC must survive host clipboard image type variation a
 - Copied local image files from Windows Explorer paste as image data in containerized Codex/Claude flows, not as local path text, when the file can be read and converted to PNG by the host bridge.
 - Windows clipboard snapshots never advertise `image/png` unless `/clipboard/image/png` can return non-empty bytes for that same snapshot.
 - A failed file read never produces a path into a shared clipboard directory.
-- Finder and Linux file references and local image path text deliver bytes directly over the authenticated snapshot request.
+- Finder and Linux file references deliver bytes directly over the authenticated snapshot request.
 - WebP and AVIF image files are accepted as image-file candidates on a best-effort basis without adding decoder dependencies.
 - Windows/WSL image endpoint reads retry once against a fresh clipboard snapshot when the cached image is empty.
 - Clipboard image paste latency is bounded by request-time marker checks where supported, without background polling. Windows/WSL and macOS marker changes invalidate cache immediately; no-marker platforms use the short TTL/fresh image-read fallback.
@@ -75,7 +77,7 @@ Codex image paste through CCC must survive host clipboard image type variation a
 ## macOS native fallback continuity
 
 A valid native helper snapshot without image bytes must still try the existing
-local converter, pasteboard file reference, and image-path text fallbacks. Keep
+local converter and pasteboard file reference fallbacks. Keep
 the snapshot change marker so a concurrent clipboard change discards fallback
 bytes. Native image snapshots stay on the fast path; failed fallback leaves
 ordinary text intact. No remote image URL fetching is introduced.

@@ -8,7 +8,7 @@
  * @typedef {{ok:boolean,receipt:unknown}} ConnectResult
  * @typedef {{backend?:string,name?:string,deviceId?:string,serial?:string,udid?:string,connection?:string,host?:string,port?:number}} AttachRequest
  * @typedef {{serial:string,attachable:boolean,state:string,connection?:string,details:object}} AndroidHostDevice
- * @typedef {{udid:string,name?:string,connection?:string}} IosHostDevice
+ * @typedef {{udid:string,name?:string,connection?:string,availability?:string}} IosHostDevice
  * @typedef {{kind:'missing'}|{kind:'error',message:string|undefined}|{kind:'command-failure',command:unknown}|{kind:'conflict',backend:'android-device'|'ios-device',deviceId:string,operation:string,found:boolean}|{kind:'attached',device:AttachmentDevice}|{kind:'detached',deviceId:string}} AttachmentOutcome
  * @typedef {{ok:boolean,transition:Transition,rollback?:()=>undefined}} DetachMutation
  * @typedef {{ok:true}|{ok:false,error:string,mutation?:DetachMutation|null}} DetachRelease

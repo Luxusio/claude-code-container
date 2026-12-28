@@ -17,9 +17,6 @@
   "packages/device-lab/providers/commands.mjs": {
     "child_process": 1
   },
-  "packages/device-lab/providers/display/x11-live.mjs": {
-    "child_process": 1
-  },
   "packages/device-lab/providers/state/process-identity.mjs": {
     "child_process": 1
   },

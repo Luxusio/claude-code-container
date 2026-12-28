@@ -74,7 +74,7 @@ describe("device-lab admin smoke diagnostics", () => {
         const effects: string[] = [];
         const routedSpawn = vi.mocked(childProcess.spawnSync).getMockImplementation()!;
         vi.mocked(childProcess.spawnSync).mockImplementation(((command: string, args: string[] = [], options: childProcess.SpawnSyncOptions = {}) => {
-            if (command === join(binDir, "adb.mjs") || (command === process.execPath && args[0] === script)) {
+            if (command === fixture.nodeToolPath(binDir, "adb") || (command === process.execPath && args[0] === script)) {
                 effects.push(command === process.execPath ? "installed" : `adb ${args.join(" ")}`);
                 expect(options.timeout).toBe(command === process.execPath ? Math.max(timeout, 15_000) : timeout);
                 return { status: 0, signal: null, pid: 0, stdout: "ok\n", stderr: "", output: [null, "ok\n", ""] };
@@ -199,7 +199,7 @@ describe("device-lab admin smoke diagnostics", () => {
         expect(smoke).toContain("windows-vm: SKIP - not a Windows host");
         expect(smoke).toContain("linux-vm: SKIP - not a Windows host");
         expect(smoke).toContain("macos-vm: PASS - real provider macOS VM CLI and SSH bridge responded; SCP bridge tool found; no VM started");
-        expect(smoke).toContain(`${join(binDir, "scp.mjs")} path-check -> 0`);
+        expect(smoke).toContain(`${fixture.nodeToolPath(binDir, "scp")} path-check -> 0`);
         const commandLog = readFileSync(logPath, "utf-8");
         expect(commandLog).toContain("adb.mjs version");
         expect(commandLog).toContain("emulator.mjs -list-avds");
@@ -225,7 +225,7 @@ describe("device-lab admin smoke diagnostics", () => {
         const smoke = formatDevicesSmoke(cwd, 5000, undefined, { mode: "real-provider" });
 
         expect(smoke).toContain("macos-vm: PASS - real provider macOS VM CLI and SSH bridge responded; SCP bridge tool found; no VM started");
-        expect(smoke).toContain(`${join(binDir, "tart.mjs")} --version -> 0`);
+        expect(smoke).toContain(`${fixture.nodeToolPath(binDir, "tart")} --version -> 0`);
         expect(smoke).not.toContain("missing tart, vz, utmctl");
     });
 
@@ -240,7 +240,7 @@ describe("device-lab admin smoke diagnostics", () => {
         const smoke = formatDevicesSmoke(cwd, 5000, undefined, { mode: "real-provider" });
 
         expect(smoke).toContain("macos-vm: SKIP - missing ssh, scp");
-        expect(smoke).toContain(`${join(binDir, "tart.mjs")} --version -> 0`);
+        expect(smoke).toContain(`${fixture.nodeToolPath(binDir, "tart")} --version -> 0`);
         expect(smoke).not.toMatch(/\b(tart|vz|utmctl) (start|run|launch|boot|delete|stop|shutdown)\b/);
     });
 
@@ -274,7 +274,7 @@ describe("device-lab admin smoke diagnostics", () => {
         // a 50ms deadline on busy Windows hosts. Other probes still execute.
         const routedSpawn = vi.mocked(childProcess.spawnSync).getMockImplementation()!;
         vi.mocked(childProcess.spawnSync).mockImplementation(((command: string, args: string[] = [], options: childProcess.SpawnSyncOptions = {}) => {
-            if (command === join(binDir, "emulator.mjs") && args[0] === "-list-avds") {
+            if (command === fixture.nodeToolPath(binDir, "emulator") && args[0] === "-list-avds") {
                 const error = Object.assign(new Error("emulator inventory timed out"), { code: "ETIMEDOUT" });
                 return { status: null, signal: "SIGTERM", pid: 0, stdout: "", stderr: "", output: [null, "", ""], error };
             }
@@ -283,7 +283,7 @@ describe("device-lab admin smoke diagnostics", () => {
         const smoke = formatDevicesSmoke(cwd, 5000, undefined, { mode: "real-provider" });
 
         expect(smoke).toContain("android-emulator: SKIP - emulator inventory timed out");
-        expect(smoke).toContain(`${join(binDir, "emulator.mjs")} -list-avds -> unknown`);
+        expect(smoke).toContain(`${fixture.nodeToolPath(binDir, "emulator")} -list-avds -> unknown`);
         expect(smoke).not.toContain("android-emulator: FAIL");
     });
 
@@ -302,7 +302,7 @@ describe("device-lab admin smoke diagnostics", () => {
         const smoke = formatDevicesSmoke(cwd, 5000, undefined, { mode: "real-provider" });
 
         expect(smoke).toContain(`macos-vm: SKIP - ${missingDetail}`);
-        expect(smoke).toContain(`${join(binDir, "tart.mjs")} --version -> 0`);
+        expect(smoke).toContain(`${fixture.nodeToolPath(binDir, "tart")} --version -> 0`);
         expect(smoke).not.toMatch(/\b(tart|vz|utmctl) (start|run|launch|boot|delete|stop|shutdown)\b/);
     });
 
@@ -323,9 +323,9 @@ describe("device-lab admin smoke diagnostics", () => {
         // fixture startup race a 123ms deadline. Real children run in other cases.
         const routedSpawn = vi.mocked(childProcess.spawnSync).getMockImplementation()!;
         const readiness = [
-            [join(binDir, "adb.mjs"), ["version"]],
-            [join(binDir, "emulator.mjs"), ["-list-avds"]],
-            [join(binDir, "adb.mjs"), ["devices", "-l"]],
+            [fixture.nodeToolPath(binDir, "adb"), ["version"]],
+            [fixture.nodeToolPath(binDir, "emulator"), ["-list-avds"]],
+            [fixture.nodeToolPath(binDir, "adb"), ["devices", "-l"]],
         ] as const;
         vi.mocked(childProcess.spawnSync).mockImplementation(((command: string, args: string[] = [], options: childProcess.SpawnSyncOptions = {}) => {
             if (readiness.some(([tool, expectedArgs]) => command === tool && JSON.stringify(args) === JSON.stringify(expectedArgs))) {
@@ -383,13 +383,13 @@ describe("device-lab admin smoke diagnostics", () => {
 
         expect(smoke).toContain("android-emulator: PASS - adb and emulator responded");
         expect(smoke).toContain("android-device: PASS - adb physical-device inventory responded");
-        expect(smoke).toContain(`${join(binDir, "adb.mjs")} version -> 0`);
-        expect(smoke).toContain(`${join(binDir, "emulator.mjs")} -list-avds -> 0`);
+        expect(smoke).toContain(`${fixture.nodeToolPath(binDir, "adb")} version -> 0`);
+        expect(smoke).toContain(`${fixture.nodeToolPath(binDir, "emulator")} -list-avds -> 0`);
         expect(smoke).toContain("ios-simulator: PASS - xcrun simctl inventory responded");
         expect(smoke).toContain("ios-device: PASS - xcrun xctrace physical-device inventory responded");
         expect(smoke).toContain("windows-sandbox: PASS - wsb CLI responded");
         expect(smoke).toContain("macos-vm: FAIL - tart-version");
-        expect(smoke).toContain(`${join(binDir, "tart.mjs")} --version -> 7`);
+        expect(smoke).toContain(`${fixture.nodeToolPath(binDir, "tart")} --version -> 7`);
     });
 
     it("bounds smoke host command execution with a timeout", () => {
@@ -404,7 +404,7 @@ describe("device-lab admin smoke diagnostics", () => {
         const smoke = formatDevicesSmoke(cwd, 50);
 
         expect(smoke).toContain("android-emulator: FAIL -");
-        expect(smoke).toContain(`${join(binDir, "adb.mjs")} version -> unknown`);
+        expect(smoke).toContain(`${fixture.nodeToolPath(binDir, "adb")} version -> unknown`);
         expect(smoke).toMatch(/ETIMEDOUT|timed out|Timeout/i);
     });
 

@@ -49,13 +49,10 @@ export function createClipboardSnapshotReader<Bytes extends ClipboardBytes>(
     async function capture(plat: ClipboardPlatform): Promise<CapturedClipboardSnapshot<Bytes>> {
         const observation = await ports.capture(plat);
         if (observation.kind === "unavailable") throw ports.createReadError();
-        const { snapshot, fileReferences, textImagePaths } = observation;
+        const { snapshot, fileReferences } = observation;
         if (snapshot.imagePng || snapshot.imageBmp) return snapshot;
-        for (const paths of [fileReferences, textImagePaths]) {
-            const fallback = fileFallback(paths);
-            if (fallback.targets.length > 0) return { ...fallback, marker: snapshot.marker };
-        }
-        return snapshot;
+        const fallback = fileFallback(fileReferences);
+        return fallback.targets.length > 0 ? { ...fallback, marker: snapshot.marker } : snapshot;
     }
     async function readClipboardSnapshot(plat: ClipboardPlatform, forceRefresh: boolean): Promise<ClipboardSnapshot<Bytes>> {
         const now = ports.now();

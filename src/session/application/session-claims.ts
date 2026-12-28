@@ -5,7 +5,7 @@ import type { SessionClaimRuntimeEquality } from "../domain/session-claim-observ
 import { isUnfinishedClaim, sessionLockOwner, type SessionLockLiveness, type SessionLockOwner } from "../domain/session-lock.js";
 import type { NativeRuntimeInvocation } from "../../runtime/ports/index.js";
 import type { SessionClaimObservationSnapshot } from "../ports/session-claim-observation.js";
-import type { SessionClaimsPorts, SessionClaimResponsibilityPorts } from "../ports/session-claims.js";
+import type { LeftDuty, SessionClaimsPorts, SessionClaimResponsibilityPorts } from "../ports/session-claims.js";
 import type { SessionCleanupPeerVetoes, SessionCleanupSettlement } from "../ports/session-cleanup.js";
 import type { SessionOwnershipBinding, SessionOwnershipReceipt } from "../ports/session-ownership.js";
 
@@ -88,12 +88,22 @@ export function createSessionClaims(ports: SessionClaimsPorts) {
 
     /** Before the record of an ended session goes. Without it nobody knows this duty, and the guardian of that session does nothing any more. */
     function noteDutyInHeldLifecycleLock(prefix: string, receipt: SessionOwnershipReceipt): void {
-        const { observationStore, leftContainer } = responsibility();
         let snapshot: SessionClaimObservationSnapshot | null = null;
-        try { snapshot = observationStore.read(receipt, { prefix }); }
+        try { snapshot = responsibility().observationStore.read(receipt, { prefix }); }
         catch { /* Damaged history proves no duty. */ }
         const authority = snapshot && currentSessionClaimAuthority(snapshot.observation);
-        if (authority) leftContainer.write(prefix, { containerId: authority.containerId, runtimeInvocation: snapshot!.runtimeInvocation });
+        if (authority) leaveDutyInHeldLifecycleLock(snapshot!, authority.containerId);
+    }
+
+    /** The duties of earlier sessions without the one for this container. */
+    function otherDuties(prefix: string, containerId: string, runtimeInvocation: NativeRuntimeInvocation): LeftDuty[] {
+        return responsibility().leftDuties.read(prefix).filter(duty => duty.containerId !== containerId || !sameRuntime(duty.runtimeInvocation, runtimeInvocation));
+    }
+
+    function leaveDutyInHeldLifecycleLock({ observation, runtimeInvocation }: SessionClaimObservationSnapshot, containerId: string): void {
+        const { prefix, projectPath, profile } = observation.binding;
+        responsibility().leftDuties.write(prefix, [...otherDuties(prefix, containerId, runtimeInvocation),
+            { containerId, runtimeInvocation, projectPath, ...(profile === undefined ? {} : { profile }) }]);
     }
 
     function pruneStaleClaimsInHeldLifecycleLock(prefix: string, ownPath?: string): CleanupResponsibilityIncomplete[] {
@@ -248,9 +258,11 @@ export function createSessionClaims(ports: SessionClaimsPorts) {
                 || (!settlement.containerStopped && !peers?.vetoes.responsibilityTransferred)) {
                 throw incomplete("The current exact cleanup responsibility has neither completed nor transferred.");
             }
-            const { leftContainer } = responsibility();
-            if (peers?.preparing) leftContainer.write(prefix, { containerId: authority.containerId, runtimeInvocation });
-            else if (settlement.containerStopped && leftContainer.read(prefix)?.containerId === authority.containerId) leftContainer.clear(prefix);
+            if (peers?.preparing) leaveDutyInHeldLifecycleLock(snapshot, authority.containerId);
+            else if (settlement.containerStopped) {
+                const others = otherDuties(prefix, authority.containerId, runtimeInvocation), { leftDuties } = responsibility();
+                if (others.length < leftDuties.read(prefix).length) leftDuties.write(prefix, others);
+            }
         } else if (!noObligation(snapshot) || settlement.containerStopped || settlement.responsibilityTransferred) {
             throw incomplete("Pending or uncertain cleanup responsibility cannot be retired.");
         }
@@ -296,16 +308,22 @@ export function createSessionClaims(ports: SessionClaimsPorts) {
         settleSnapshot(qualifiedSnapshot(receipt, binding, runtimeInvocation));
     }
 
-    /** After a session has ended. Its own duty is settled, but an earlier session may have left the container to it before it could stop it. */
-    function stopLeftContainerInHeldLifecycleLock(prefix: string): void {
-        const { leftContainer } = responsibility(), left = leftContainer.read(prefix);
-        if (!left || getActiveSessionsForContainer(prefix).length) return;
-        leftContainer.stop(left);
-        leftContainer.clear(prefix);
+    /** After a session has ended or did not start: does what earlier ones left, unless a session still runs. What fails stays for the next one. */
+    function settleLeftDutiesInHeldLifecycleLock(prefix: string): void {
+        const { leftDuties } = responsibility(), duties = leftDuties.read(prefix);
+        if (!duties.length || getActiveSessionsForContainer(prefix).length) return;
+        const failures: unknown[] = [];
+        for (const duty of duties) {
+            try { leftDuties.settle(duty); }
+            catch (error) { failures.push(error); continue; }
+            leftDuties.write(prefix, otherDuties(prefix, duty.containerId, duty.runtimeInvocation));
+        }
+        if (failures.length > 1) throw new AggregateError(failures, "Several containers of earlier sessions could not be stopped.");
+        if (failures.length) throw failures[0];
     }
 
-    function stopLeftContainer(prefix: string): void {
-        if (responsibility().leftContainer.read(prefix)) ports.withLifecycleLock(prefix, () => stopLeftContainerInHeldLifecycleLock(prefix));
+    function settleLeftDuties(prefix: string): void {
+        if (responsibility().leftDuties.read(prefix).length) ports.withLifecycleLock(prefix, () => settleLeftDutiesInHeldLifecycleLock(prefix));
     }
 
     function reconcileSessionClaimsInHeldLifecycleLock(prefix: string, ownPath?: string): { claims: string[]; error?: Error } {
@@ -370,7 +388,7 @@ export function createSessionClaims(ports: SessionClaimsPorts) {
         hasOtherActiveSessions, hasOtherSessionClaims,
         reconcileForeignClaimsInHeldLifecycleLock,
         recreateContainerWithoutInterruptingSessions, recoverPredecessorsInHeldLifecycleLock, reconcileSessionClaimsInHeldLifecycleLock,
-        stopLeftContainer, stopLeftContainerInHeldLifecycleLock,
+        settleLeftDuties, settleLeftDutiesInHeldLifecycleLock,
         peerVetoesInHeldLifecycleLock, retireOwnedClaimInHeldLifecycleLock,
         settleCapturedResponsibilityInHeldLifecycleLock };
 }

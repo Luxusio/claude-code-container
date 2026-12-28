@@ -39,10 +39,10 @@ export async function cleanupCapturedNativeSessionOwnership(
     await runWithNativeRuntimeInvocation(captured, async () => {
         const prefix = sessionClaimPrefix(getProjectId(binding.projectPath), binding.profile);
         await withLifecycleLockAsync(prefix, () => {
-            if (isNativeSessionOwnershipRevoked(receipt)) return;
             const claims = createNativeSessionClaims(withLifecycleLock);
-            claims.settleCapturedResponsibilityInHeldLifecycleLock(binding, receipt, captured);
-            claims.stopLeftContainerInHeldLifecycleLock(prefix);
+            // Whoever removed the record left its duty, and may have ended before it could do it.
+            if (!isNativeSessionOwnershipRevoked(receipt)) claims.settleCapturedResponsibilityInHeldLifecycleLock(binding, receipt, captured);
+            claims.settleLeftDutiesInHeldLifecycleLock(prefix);
         });
     });
 }

@@ -201,6 +201,13 @@ try {
     await clock.click(); await page.getByRole("option",{name:"09:30"}).click(); await shut();
     assert.equal(await clock.inputValue(),"09:30");
     for (const [typed,time] of [["오후 3시","15:00"],["930","09:30"],["25:00","09:30"],["7","07:00"]]) { await clock.fill(typed); await clock.blur(); assert.equal(await clock.inputValue(),time,typed); }
+    // Enter takes what was written. Only the arrows go to a time of the list.
+    for (const [typed,time] of [["9","09:00"],["9:10","09:10"],["오후 3시","15:00"]]) {
+        await clock.click(); await clock.press("ControlOrMeta+a"); await clock.pressSequentially(typed); await clock.press("Enter");
+        assert.equal(await clock.inputValue(),time,typed + " and Enter");
+    }
+    await clock.press("ControlOrMeta+a"); await clock.pressSequentially("9:10"); await clock.press("ArrowDown"); await clock.press("Enter");
+    assert.equal(await clock.inputValue(),"10:00");
     const words = part("suggest").getByRole("combobox"); await words.click(); await page.keyboard.type("작성"); await page.keyboard.press("ArrowDown"); await page.keyboard.press("Enter"); await shut();
     assert.equal(await words.inputValue(),"{{event.author}}");
     const [chooser] = await Promise.all([page.waitForEvent("filechooser"),part("field").getByRole("button",{name:"파일"}).click()]);

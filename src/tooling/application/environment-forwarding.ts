@@ -20,6 +20,10 @@ export const EXCLUDE_ENV_KEYS = new Set([
     "LC_TERMINAL", "LC_TERMINAL_VERSION", "__CF_USER_TEXT_ENCODING",
     // Claude
     "CLAUDE_CONFIG_DIR",
+    // Which Docker or Podman this computer talks to, and how. The container has its own way or none.
+    "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "DOCKER_TLS", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH", "DOCKER_SSH_COMMAND",
+    "CONTAINER_HOST", "CONTAINER_CONNECTION", "CONTAINER_SSHKEY", "CONTAINER_PROXY", "PODMAN_CONNECTIONS_CONF",
+    "CONTAINERS_CONF", "CONTAINERS_CONF_OVERRIDE", "CONTAINERS_CONF_MODULE", "CONTAINERS_STORAGE_CONF", "STORAGE_DRIVER", "STORAGE_OPTS",
     // CCC internal
     "CCC_TOOL", "CCC_CONTAINER_NAME",
     // Windows system (paths are meaningless inside Linux container)

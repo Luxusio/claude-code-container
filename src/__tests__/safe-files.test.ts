@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from "node:child_process";
-import { appendFileSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -50,7 +50,8 @@ describe.each(Object.entries(readers))("%s",(name,read) => {
         expect((await read("sub/file")).length).toBe(most);
         appendFileSync(join(root,"sub/file"),"x");
         expect(await trouble(() => read("sub/file"))).toBe("large");
-        truncateSync(join(root,"sub/file"),2 ** 40);
+        // Windows sets the space aside at once.
+        truncateSync(join(root,"sub/file"),process.platform === "win32" ? 2 ** 31 : 2 ** 40);
         expect(await trouble(() => read("sub/file"))).toBe("large");
     });
     it.skipIf(windows)("never waits for a pipe",{timeout:5000}, async () => {
@@ -152,8 +153,9 @@ it.skipIf(windows).each(ways)("neither reads nor writes elsewhere while a progra
     const before = process.cwd();
     try {
         as(way);
-        const got: Record<string,Set<string>> = {}, end = Date.now() + 2500;
-        for (let n = 0; Date.now() < end; n++) {
+        const got: Record<string,Set<string>> = {}, start = Date.now(), seen = () => Object.values(got).every(words => words.size);
+        // On a busy computer it takes longer until each one has met the folder once.
+        for (let n = 0; Date.now() < start + 2500 || !seen() && Date.now() < start + 15_000; n++) {
             for (const name of ["readBelow","readFileNow","readFile"] as const) {
                 try { (got[name] ??= new Set()).add(String(await readers[name]("swapped/file"))); } catch { /* it is away right now */ }
             }
@@ -163,6 +165,20 @@ it.skipIf(windows).each(ways)("neither reads nor writes elsewhere while a progra
         expect(readdirSync(outside)).toEqual(["file"]);
         expect(process.cwd()).toBe(before);
     } finally { as(native); swap.kill("SIGKILL"); }
+});
+it.skipIf(windows).each(ways.flatMap(way => (["renamed","deleted"] as const).map(fate => [way,fate] as const)))("does its work and leaves the folder even if the one it started in is gone: %s, %s", (way,fate) => {
+    const before = process.cwd(), start = join(home,"start");
+    mkdirSync(start);
+    try {
+        process.chdir(start);
+        expect(process.cwd()).toBe(start); // Node remembers it from here on
+        if (fate === "renamed") renameSync(start,start + "2"); else rmdirSync(start);
+        as(way);
+        createBelow(root,"sub/new","NEW");
+        expect(String(readBelow(root,"sub/new",most))).toBe("NEW");
+        as(native);
+        if (way === "darwin") expect(process.cwd()).toBe("/");
+    } finally { as(native); process.chdir(before); }
 });
 it.skipIf(windows).each(ways)("deletes folders in folders, names the whole path in errors, and stays where it was: %s", async way => {
     const before = process.cwd();

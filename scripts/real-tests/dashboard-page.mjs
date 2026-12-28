@@ -178,7 +178,7 @@ await sandbox(async t => {
     const chooser = page.waitForEvent("filechooser");
     await page.getByRole("button",{name:"파일 가져오기"}).click();
     await (await chooser).setFiles({name:"x.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify({version:1,defaultTool:"claude",inbox:{showRead:false,refreshSeconds:3},usage:{warningPercent:20}}))});
-    await l("dialog").getByText("프로젝트·세션 목록 갱신 주기(초): 10 → 3",{exact:true}).waitFor();
+    await l("dialog").getByText("목록 갱신 주기: 10초 → 3초",{exact:true}).waitFor();
     await shot("import");
     const asked = page.calls.length, since = name => page.calls.slice(asked).filter(c => c === name).length;
     await l("dialog").getByRole("button",{name:"적용"}).click();

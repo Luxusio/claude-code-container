@@ -52,9 +52,15 @@ function Invoke-CccRequest {
             param($CommandText)
             try {
               $global:LASTEXITCODE = 0
-              $Output = Invoke-Expression $CommandText 2>&1
+              $global:CccSucceeded = $true
+              # Invoke-Expression can lose the errors.
+              $Output = @(& ([scriptblock]::Create($CommandText + "`n" + '$global:CccSucceeded = $?')) 2>&1)
+              $Errors = @($Output | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] })
               $Status = if ($null -ne $global:LASTEXITCODE) { [int]$global:LASTEXITCODE } else { 0 }
-              [pscustomobject][ordered]@{ stdout = (($Output | Out-String) -replace "`r?`n$", ''); stderr = ''; status = $Status }
+              # A program that only writes to its error output has not failed.
+              if ($Status -eq 0 -and -not $global:CccSucceeded -and $Errors.Count -and $Errors[-1].FullyQualifiedErrorId -notlike 'NativeCommandError*') { $Status = 1 }
+              $Texts = @($Output | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] })
+              [pscustomobject][ordered]@{ stdout = (($Texts | Out-String) -replace "`r?`n$", ''); stderr = (($Errors | ForEach-Object { [string]$_ }) -join "`n"); status = $Status }
             } catch {
               [pscustomobject][ordered]@{ stdout = ''; stderr = $_.Exception.Message; status = 1 }
             }
@@ -143,7 +149,8 @@ function Invoke-CccRequest {
           $Amount = if ($Request.amount) { [int]$Request.amount } else { 1 }
           $Direction = if ($Request.direction) { [string]$Request.direction } else { 'down' }
           $WheelData = 120 * $Amount
-          if ($Direction -eq 'down' -or $Direction -eq 'right') { $WheelData = -1 * $WheelData }
+          # Positive is up, but right.
+          if ($Direction -eq 'down' -or $Direction -eq 'left') { $WheelData = -1 * $WheelData }
           $WheelFlag = if ($Direction -eq 'left' -or $Direction -eq 'right') { 0x01000 } else { 0x0800 }
           [CccMouse]::mouse_event($WheelFlag, 0, 0, $WheelData, 0)
           $Response.scrolled = @{ x = [int]$Request.x; y = [int]$Request.y; direction = $Direction; amount = $Amount }
@@ -240,12 +247,12 @@ function Invoke-CccRequest {
           $Response.accessibility = @{ provider = 'windows-uiautomation'; maxDepth = $MaxDepth; maxNodes = $MaxNodes; nodeCount = $script:CccNodeCount; root = $Tree }
         }
         'upload' {
-          Copy-Item -Force -Path $Request.uploadPath -Destination $Request.remotePath
+          Copy-Item -Force -LiteralPath $Request.uploadPath -Destination $Request.remotePath
           $Response.uploaded = @{ remotePath = $Request.remotePath }
         }
         'download' {
           $OutputPath = Join-Path $Downloads ($Request.id + '-' + [IO.Path]::GetFileName($Request.remotePath))
-          Copy-Item -Force -Path $Request.remotePath -Destination $OutputPath
+          Copy-Item -Force -LiteralPath $Request.remotePath -Destination $OutputPath
           $Response.downloadPath = $OutputPath
         }
         'record_start' {

@@ -1080,6 +1080,46 @@ describe("device-lab Linux VM container-QEMU provider", () => {
         expect(reused).toEqual(expect.objectContaining({ ok: true, materialized: false, reused: true }));
     });
 
+    it("keeps the key and the guest commands of a machine whose first start makes its disk", () => {
+        const root = tempRoot(), env = { CCC_PROFILE: "first-start", CCC_LAB_RUNNER: "1", CCC_LAB_RUNNER_STATUS: "ready" };
+        const keyPath = join(root, "owners", ownerId(env), "keys", "id_ed25519");
+        mkdirSync(join(keyPath, ".."), { recursive: true });
+        mkdirSync(join(root, "images"), { recursive: true });
+        writeFileSync(keyPath, "private-key");
+        writeFileSync(join(root, "images", "base.qcow2"), "base");
+        const lab = createLab({ name: "First Start VM", sourceImage: "images/base.qcow2", guestSshHost: "127.0.0.1", guestSshUser: "ccc", guestSshKeyPath: keyPath,
+            guestAgentHealthCommand: "agent health", guestAgentProvisionCommand: "agent install", guestAgentAutoProvision: true }, { env, stateRoot: root }).lab;
+        assert.ok(lab);
+        const guestCommands: string[][] = [];
+        const started = startLab({ labId: lab.id }, { env, stateRoot: root, qemuImgPath: "/usr/bin/qemu-img", qemuPath: "/usr/bin/qemu-system-x86_64", kvmAvailable: true, sshPath: "/usr/bin/ssh",
+            commandRunner: (_command: string, args: string[]) => { if (args[0] === "create") writeFileSync(args[args.length - 1], "overlay"); return { ok: true, pid: 7981 }; },
+            sshCommandRunner: (_command: string, args: string[]) => { guestCommands.push(args); return { ok: true, status: 0 }; } });
+        expect(started).toMatchObject({ ok: true, materialized: { materialized: true } });
+        expect(guestCommands).toEqual([expect.arrayContaining([keyPath, "agent install"])]);
+        expect(JSON.parse(readFileSync(join(lab.paths.labDir, "lab.json"), "utf8"))).toMatchObject({
+            runtimeState: "running", image: { disk: { kind: "qcow2-overlay" } },
+            guest: { ssh: { keyPath, readinessCommand: "true" }, agent: { healthCommand: "agent health", provisionCommand: "agent install" } },
+        });
+        expect(JSON.stringify(started)).not.toContain(JSON.stringify(keyPath).slice(1, -1));
+    });
+
+    it.skipIf(process.platform === "win32")("brings back long output of a guest command, and says what to do when it is too long", () => {
+        const root = tempRoot(), env = { CCC_PROFILE: "long-output", CCC_LAB_RUNNER: "1", CCC_LAB_RUNNER_STATUS: "ready", PATH: process.env.PATH };
+        const sshPath = join(root, "ssh");
+        writeFileSync(sshPath, "#!/bin/sh\nfor bytes; do :; done\nhead -c \"$bytes\" /dev/zero | tr '\\0' a\n");
+        chmodSync(sshPath, 0o755);
+        const lab = createLab({ name: "Long Output VM", guestSshHost: "127.0.0.1", guestSshUser: "ccc" }, { env, stateRoot: root }).lab;
+        assert.ok(lab);
+        const file = join(lab.paths.labDir, "lab.json");
+        writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), runtimeState: "running", runtime: { pid: process.pid } }));
+        const run = (bytes: number) => guestExec({ labId: lab.id, command: String(bytes) }, { env, stateRoot: root, sshPath }) as unknown as { ok: boolean; result: { stdout: string; stderr: string } };
+        const long = run(3_000_000), tooLong = run(9_000_000);
+        expect(long.ok, JSON.stringify(long).slice(0, 300)).toBe(true);
+        expect(long.result.stdout).toHaveLength(3_000_000);
+        expect(tooLong.ok).toBe(false);
+        expect(tooLong.result.stderr).toContain("write to a file");
+    });
+
     it("recovers missing disk directories and keeps dry-run planning zero-config", () => {
         const root = tempRoot();
         const readyEnv = {
@@ -2568,26 +2608,25 @@ describe("device-lab Linux VM container-QEMU provider", () => {
                     "ccc@127.0.0.1", "mkdir -p /workspace/app"], runOptions];
             const copyCall = [receiver,
                 [...hostKey(lab.paths.labDir), "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=5", "-P", "2222", "-i", keyPath, "-r", "--",
-                    ...(action === "push" ? [`${lab.paths.workspaceDir}/.`, "ccc@127.0.0.1:/workspace/app/"]
+                    ...(action === "push" ? [expect.stringMatching(/\.push-\w{6}\/\.$/), "ccc@127.0.0.1:/workspace/app/"]
                         : ["ccc@127.0.0.1:/artifacts/run/.", expect.stringMatching(/\.ccc-pull-[0-9a-f]{16}-[0-9a-f-]{36}\/$/)])], { ...runOptions, timeoutMs: 450000 }];
             expect(execute.mock.calls).toEqual(action === "pull" ? [copyCall] : step === "mkdir" ? [mkdirCall] : [mkdirCall, copyCall]);
             expect(readFileSync(keyPath, "utf8")).toBe("fixture-key");
             if (ok) {
                 expect(parsed).not.toHaveProperty("error");
                 expect(parsed.transport).toMatchObject({ action, guestPath, files: 1, bytes: 5 });
-                expect(parsed).not.toHaveProperty("cleanedStagedPath");
                 expect(parsed).not.toHaveProperty("cleanedDestination");
-                expect(readFileSync(action === "push" ? join(lab.paths.workspaceDir, "README.md") : join(destination, "complete.txt"), "utf8")).toBe("hello");
+                if (action === "pull") expect(readFileSync(join(destination, "complete.txt"), "utf8")).toBe("hello");
             } else {
                 expect(parsed.error).toBe(`guest-${action}-failed`);
-                expect(parsed[action === "push" ? "cleanedStagedPath" : "cleanedDestination"]).toBe(true);
-                if (action === "push") expect(existsSync(lab.paths.workspaceDir)).toBe(false);
-                else expect(readdirSync(destination)).toEqual(["old.txt"]);
+                if (action === "pull") expect(parsed.cleanedDestination).toBe(true);
+                if (action === "pull") expect(readdirSync(destination)).toEqual(["old.txt"]);
                 expect(readdirSync(lab.paths.artifactsDir).filter(name => name.includes("pull-"))).toEqual([]);
             }
+            expect(readdirSync(lab.paths.labDir).filter(name => name.startsWith(".push-"))).toEqual([]);
             const operation = {
                 type: `guest_${action}${ok ? "" : "_failed"}`,
-                ...(action === "push" ? { sourcePath: workspace, stagedPath: lab.paths.workspaceDir, files: 1, bytes: 5 }
+                ...(action === "push" ? { sourcePath: workspace, files: 1, bytes: 5 }
                     : { destinationPath: destination, ...(ok ? { files: 1, bytes: 5 } : {}) }),
                 guestPath, completedAt: now, ...(!ok ? { error: `guest-${action}-failed` } : {}),
             };
@@ -3625,13 +3664,12 @@ describe("device-lab Linux VM container-QEMU provider", () => {
             result: expect.objectContaining({ ok: true, copied: true, message: "ssh token secret <provider-internal>" }),
             transport: expect.objectContaining({ guestPath: "/workspace/app", files: 2, bytes: 26 }),
         }));
-        expect(readFileSync(join(createdLab.paths.workspaceDir, "README.md"), "utf8")).toBe("hello");
         expect(pushed.result).not.toHaveProperty("args");
         expect(JSON.stringify(pushed)).not.toContain("socket");
         expect(calls).toEqual([
             expect.objectContaining({
                 action: "push",
-                stagedPath: createdLab.paths.workspaceDir,
+                stagedPath: expect.stringMatching(/\.push-\w{6}$/),
                 guestPath: "/workspace/app",
                 files: 2,
                 bytes: 26,
@@ -3795,10 +3833,8 @@ describe("device-lab Linux VM container-QEMU provider", () => {
         expect(failedPush).toEqual(expect.objectContaining({
             ok: false,
             error: "guest-push-failed",
-            cleanedStagedPath: true,
             result: { ok: false, message: "failed(path=<provider-internal>)" },
         }));
-        expect(existsSync(startedLab.paths.workspaceDir)).toBe(false);
         expect(failedPush.lab.fileOperations).toEqual(expect.arrayContaining([
             expect.objectContaining({
                 type: "guest_push_failed",

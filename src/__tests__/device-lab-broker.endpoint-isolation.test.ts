@@ -317,7 +317,7 @@ describe("host broker endpoint and runtime isolation", () => {
             const port = (other.address() as AddressInfo).port;
             const started: string[] = [];
             vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("no broker answers"));
-            writeRuntime("runtime.json", { name: "ccc-device-broker", managedBy: "ccc-host", pid: 1, port, platform: process.platform });
+            writeRuntime("runtime.json", { name: "ccc-device-broker", managedBy: "ccc-host", pid: process.pid, port, platform: process.platform });
             try {
                 const began = performance.now();
                 await ensureHostDeviceBroker({ cwd: join(home, "checkout"), cliPath: join(home, "trusted", "broker-entry.js"), timeoutMs: 100,

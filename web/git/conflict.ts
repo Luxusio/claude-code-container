@@ -8,7 +8,11 @@ export function blocks(text: string): Block[] {
     let open: Block | undefined, part: string[] = [];
     text.split("\n").forEach((line,i) => {
         if (/^<{7}( |$)/.test(line)) { open = {from:i,to:i,ours:[],theirs:[]}; part = open.ours; }
-        else if (open && /^\|{7}( |$)/.test(line)) part = open.base = [];
+        else if (open && /^\|{7}( |$)/.test(line)) {
+            // The common version stands once, and before the line between the sides.
+            if (part !== open.ours) open.unclear = true;
+            part = open.base = [];
+        }
         else if (open && /^={7}$/.test(line)) {
             if (part === open.theirs) open.unclear = true;
             part = open.theirs;

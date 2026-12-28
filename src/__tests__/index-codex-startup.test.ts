@@ -168,7 +168,7 @@ vi.mock("../session.js", async original => {
     withContainerLifecycleLock: (_key: string, operation: () => unknown) => operation(),
     withContainerSetupLockAsync: async (_key: string, operation: () => unknown) => operation(),
 }; });
-vi.mock("../container/adapters/setup-record.js", () => ({ observeContainerSetup: () => ({ complete: f.running, finish: vi.fn() }) }));
+vi.mock("../container/adapters/setup-record.js", () => ({ observeContainerSetup: () => ({ state: f.running ? "complete" : "begun", begin: vi.fn(), finish: vi.fn() }) }));
 vi.mock("../container-setup.js", () => ({
     CLAUDE_BIN_PATH: "/home/ccc/.local/bin/claude", ensureUvAvailable: () => f.events.push("uv"),
     ensureClaudeInContainer: f.claude,

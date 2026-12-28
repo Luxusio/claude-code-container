@@ -45,6 +45,11 @@ describe("the conflicts in a file",() => {
         expect(blocks(marks("License\n=======\nMIT","2"))).toMatchObject([{unclear:true}]);
         expect(blocks(marks("1","License\n=======\nMIT") + "\n" + marks("1","2")).map(b => !!b.unclear)).toEqual([true,false]);
     });
+    it("have the common version between them, unless the line stands before it",() => {
+        const three = (ours: string) => blocks(`<<<<<<< a\n${ours}\n||||||| b\n0\n=======\n2\n>>>>>>> c`)[0];
+        expect(three("1")).toEqual({from:0,to:6,ours:["1"],base:["0"],theirs:["2"]});
+        expect(three("License\n=======\nMIT")).toMatchObject({unclear:true});
+    });
 });
 
 describe("what takes an action back",() => {

@@ -20,9 +20,6 @@ export const createPageFeature = (now = Date.now): FeatureFactory => ({sessions,
                 defaultTool,missing:localTools.missing(),refreshSeconds:inbox.refreshSeconds,platform:process.platform};
         }),
         pageSettings:reading(z.strictObject({}),() => ({...portableSettings(),...settingsProblem()})),
-        pageSettingsPreview:reading(z.strictObject({candidate:z.unknown()}),({candidate}) => {
-            try { return previewSettings(candidate); } catch { throw invalid(); }
-        }),
         pageSettingsApply:action(z.strictObject({candidate:z.unknown(),expected:z.unknown()}),({candidate,expected}) => {
             try { previewSettings(candidate); previewSettings(expected); } catch { throw invalid(); }
             try { return applySettings(candidate,expected); }

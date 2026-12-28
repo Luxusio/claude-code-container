@@ -20,6 +20,8 @@ export class CommitBox {
     private unanswered: {place: string; message: string; amend: boolean; head: string} | undefined;
     /** The last message as it was put into the box, which nobody has changed yet. */
     private filled = "";
+    /** The commit that was the last one when the user wanted to correct it. */
+    private amended = "";
     private readonly message = textarea({label:"커밋 메시지",placeholder:"커밋 메시지",oninput:text => {
         this.git.choices.change("draft");
         this.drafts.set(this.place,text);
@@ -57,6 +59,13 @@ export class CommitBox {
         this.follow();
         const {status,blocked} = this.git.folder;
         const {full} = this.git;
+        // Another commit is the last one now, and the message in the box is not about it.
+        if (this.amend.checked && status && status.head !== this.amended && !this.git.folder.busy && !this.unanswered) {
+            this.amend.checked = false;
+            this.dropFilled();
+            this.git.choices.change("draft");
+            this.git.message.say("그 사이 마지막 커밋이 바뀌어 ‘마지막 커밋 고치기’를 껐습니다. 지금의 마지막 커밋을 고치려면 다시 켜세요.",{kind:"state"});
+        }
         this.amendLabel.hidden = !full || !status?.head || !!status.operation;
         this.lookButton.hidden = !full;
         this.root.hidden = !full && !!status && !status.changes.length && !this.message.value.trim();
@@ -87,21 +96,26 @@ export class CommitBox {
     /** The box was changed. An empty message becomes the last one, unless the user goes on typing or changes the box again. */
     private async fillAmend() {
         const {folder} = this.git, choice = this.git.choices.change("draft");
-        // It was only there to be corrected.
-        if (!this.amend.checked && this.filled && this.message.value === this.filled) {
-            this.message.value = "";
-            this.drafts.forget(this.place);
-        }
+        if (!this.amend.checked) this.dropFilled();
         this.filled = "";
+        this.amended = folder.status?.head ?? "";
         this.draw();
-        if (!this.amend.checked || this.message.value.trim() || !folder.status?.head) return;
+        if (!this.amend.checked || this.message.value.trim() || !this.amended) return;
         await this.git.attempt("last message",async current => {
-            const last = await this.detail(folder.status!.head);
+            const last = await this.detail(this.amended);
             if (!current()) return;
             this.message.value = messageOf(last);
             this.filled = this.message.value;
             this.draw();
         },{choice});
+    }
+    /** The last message was only there to be corrected. */
+    private dropFilled() {
+        if (this.filled && this.message.value === this.filled) {
+            this.message.value = "";
+            this.drafts.forget(this.place);
+        }
+        this.filled = "";
     }
     private detail(commit: string) { return this.git.folder.read<CommitDetail>("gitCommitDetail",{commit}); }
     /** Everything that is listed, for who does not choose with Git what goes in. */
@@ -124,7 +138,7 @@ export class CommitBox {
             ...(this.git.full ? {} : {says:() => ({text:"변경을 이 컴퓨터에 저장했습니다."
                 + (status.unlisted ? ` 이름을 읽을 수 없는 파일 ${status.unlisted}개는 제외했습니다. 터미널에서 저장하세요.` : "")})}),
             request:() => ({kind:"commit",message,...(amend ? {amend} : {})}),
-            shown:{ids:{index:status.index,head:status.head,branch:status.branch},...(isPartial(status) ? {} : {files:staged})},
+            shown:{ids:{index:status.index,head:amend ? this.amended : status.head,branch:status.branch},...(isPartial(status) ? {} : {files:staged})},
             done:() => this.forget(place,message),
             lost:() => {
                 this.unanswered = {place,message,amend,head:status.head};

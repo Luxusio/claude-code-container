@@ -15,7 +15,8 @@ export function assertCurrentAndroidLifecycleEmission(): void {
     for (const relative of ["backends/android.mjs", "state/android-emulator-port-allocation.mjs", "domain/lifecycle/android-emulator-lifecycle.mjs", "ports/lifecycle/android-emulator-lifecycle.mjs", "application/lifecycle/android-emulator-lifecycle.mjs"]) {
         const source = join(project, "packages/device-lab/providers", relative), emitted = join(project, "dist/packages/device-lab/providers", relative);
         if (!existsSync(emitted)) throw Error("Mandatory genuine lifecycle emission missing: " + emitted);
-        if (readFileSync(source, "utf8") !== readFileSync(emitted, "utf8")) throw Error("Current lifecycle emission differs: " + emitted);
+        // The build writes the paths of the files that it ships.
+        if (readFileSync(source, "utf8").replaceAll('"@ccc/device-lab/', '"../../dist/') !== readFileSync(emitted, "utf8")) throw Error("Current lifecycle emission differs: " + emitted);
     }
     const adapter = join(project, "dist/device-lab-mcp/server.mjs");
     if (!existsSync(adapter) || !readFileSync(adapter, "utf8").includes("function createAndroidEmulatorLifecycle(")) throw Error("Genuine MCP assembly must include current canonical Android lifecycle");

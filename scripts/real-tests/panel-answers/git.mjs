@@ -13,7 +13,7 @@ async function begin(t,states = {}) {
     await t.on("gitRepositories",{answer:{repositories}});
     await t.on("gitReferences",{answer:{branches:[{name:"main",ref:"refs/heads/main",sha:"1".repeat(40),current:true}],remotes:[],tags:[],stashes:[],worktrees:[],remoteNames:[],truncated:false}});
     await t.on("pluginContributed",{answer:{contributions:{}}});
-    await t.on("gitGraph",{answer:{rows:[],more:false}});
+    await t.on("gitGraph",{answer:{graph:"g",total:0,capped:true,from:0,rows:[]}});
     await t.on("gitPointList",{answer:{points:[]}});
     await t.on("gitDiff",{answer:lines});
     await t.on("gitPreview",{answer:{ids:{},warnings:[],facts:{files:[row("a.txt")]}}});
@@ -174,7 +174,8 @@ export const parts = {
         assert.equal(await message.inputValue(),"새 일");
         const first = "1".repeat(40);
         await t.on("gitCommitDetail",{answer:"=>asked.commit === '" + next + "' ? " + JSON.stringify(detail(next,[first],"새 일")) + " : " + JSON.stringify(detail(first,[],"처음"))});
-        await now({one:status("one",{head:next,changes:[],refs:"r2"})});
+        // Nothing else changes in the folder.
+        await t.on("gitStatus",{answer:{unchanged:true}});
         await t.tell("git.changed",{project});
         await t.page.getByText(/커밋된 것을 확인했습니다/).waitFor();
         assert.equal(await message.inputValue(),"");
@@ -218,5 +219,128 @@ export const parts = {
         await t.answer(stash.number,done);
         const last = await t.open("gitRun");
         assert.deepEqual(last.params.request,{kind:"stage",files:[loose.id]});
+    },
+    async "a branch that follows one of this computer says why there is nothing to pull"(t) {
+        await begin(t,{one:status("one",{branch:"topic",upstream:"main",ahead:0,behind:1})});
+        await t.on("gitReferences",{answer:{branches:[],remotes:[],tags:[],stashes:[],worktrees:[],remoteNames:["origin"],truncated:false}});
+        await t.scope({project,checkout:"two"});
+        await t.settle();
+        await t.scope({project,checkout:"one"});
+        await t.settle();
+        const pull = t.page.getByRole("button",{name:"Pull",exact:true});
+        assert.equal(await pull.getAttribute("aria-disabled"),"true");
+        await pull.click({force:true});
+        assert.equal((await t.calls("gitRun")).length,0);
+    },
+    async "blanks are compared again where nobody can turn that on"(t) {
+        await begin(t);
+        const open = async () => { await t.page.getByText("a.txt",{exact:true}).first().click(); await t.settle(); }, blank = async () => (await t.calls("gitDiff")).at(-1).params.whitespace;
+        await open();
+        await t.page.getByRole("button",{name:"공백 무시"}).click();
+        await t.settle();
+        assert.equal(await blank(),false);
+        await t.page.getByRole("button",{name:"간단히",exact:true}).click();
+        await t.settle();
+        await t.page.locator(".git-graph [role=option]").first().click();
+        await t.settle();
+        await open();
+        assert.equal(await blank(),true);
+    },
+    async "a search says how many commits it leaves out, and an old one is not called lost"(t) {
+        await begin(t);
+        const commits = Array.from({length:25},(_,i) => ({sha:String(i).padStart(40,"a"),subject:"일 " + i,author:"나",at:1}));
+        await t.on("gitSearch",{answer:{commits}});
+        await t.on("gitCommitDetail",{answer:{sha:commits[0].sha,parents:[],subject:"일 0",body:"",files:[]}});
+        await t.page.getByRole("searchbox",{name:"커밋 찾기"}).fill("나의 일");
+        await t.page.keyboard.press("Enter");
+        await t.page.getByRole("menuitem",{name:"5개 더 있음"}).waitFor();
+        await t.page.getByRole("menuitem",{name:/일 0/}).click();
+        await t.page.getByText(/최근 커밋 30만 개에 없습니다/).waitFor();
+    },
+    async "a push goes nowhere by itself once the folder is on another branch than the user saw"(t) {
+        const refs = {branches:[],remotes:[],tags:[],stashes:[],worktrees:[],remoteNames:["origin"],truncated:false}, moved = {branch:"feature",head:"2".repeat(40)};
+        const press = async (behind = 0) => {
+            const {now} = await begin(t,{one:status("one",{upstream:"origin/main",ahead:1,behind})});
+            await t.on("gitReferences",{answer:refs});
+            await t.scope({project,checkout:"two"});
+            await t.scope({project,checkout:"one"});
+            await t.settle();
+            await t.on("gitPreview",{answer:{ids:{address:"a",remote:"r",...moved},warnings:[],facts:{branch:"feature",target:"origin/main",files:[]}}});
+            await t.page.getByRole("button",{name:"Push",exact:true}).click();
+            return now;
+        };
+        const refused = async () => {
+            await t.page.getByRole("dialog").getByText(/확인한 뒤 바뀐 내용이 있습니다/).waitFor();
+            assert.equal((await t.calls("gitRun")).length,0);
+        };
+        await press();
+        await refused();
+        await t.page.keyboard.press("Escape");
+        await t.close();
+        // The question about commits on both sides is open while the agent switches.
+        const now = await press(1);
+        await t.page.getByRole("combobox",{name:"방법"}).click();
+        await t.page.getByRole("option",{name:/내 커밋으로 바꾸기/}).click();
+        await now({one:status("one",{...moved,upstream:"origin/feature",ahead:1,behind:0})});
+        await t.tell("git.changed",{project});
+        await t.page.waitForTimeout(400);
+        await t.page.getByRole("button",{name:"계속",exact:true}).click();
+        await refused();
+        assert.equal(await t.page.getByRole("textbox",{name:"원격 브랜치"}).inputValue(),"main","what the user was asked about");
+    },
+    async "the check mark to correct the last commit goes when another commit is the last one"(t) {
+        const {message,commit,now} = await begin(t), box = t.page.getByRole("checkbox",{name:"마지막 커밋 고치기"}), next = "2".repeat(40);
+        await t.on("gitCommitDetail",{answer:{sha:"1".repeat(40),parents:[],subject:"지난 일",body:"",files:[]}});
+        await box.check();
+        await t.settle();
+        // The agent has committed, and the panel has not looked since.
+        await t.on("gitPreview",{answer:{ids:{index:"i",head:next,branch:"main"},warnings:[],facts:{files:[row("a.txt")]}}});
+        await commit.click();
+        await t.page.getByRole("dialog").getByText(/확인한 뒤 바뀐 내용이 있습니다/).waitFor();
+        assert.equal((await t.calls("gitRun")).length,0);
+        await t.page.keyboard.press("Escape");
+        await now({one:status("one",{head:next})});
+        await t.tell("git.changed",{project});
+        await t.page.getByText(/마지막 커밋이 바뀌어/).waitFor();
+        assert.equal(await box.isChecked(),false);
+        assert.equal(await message.inputValue(),"");
+    },
+    async "a pull goes on from the state after the fetch, also while the panel is hidden"(t) {
+        const refs = {branches:[],remotes:[],tags:[],stashes:[],worktrees:[],remoteNames:["origin"],truncated:false}, tracked = {upstream:"origin/main",ahead:0,behind:0};
+        const press = async () => {
+            const {now} = await begin(t,{one:status("one",tracked)});
+            await t.on("gitReferences",{answer:refs});
+            await t.scope({project,checkout:"two"});
+            await t.scope({project,checkout:"one"});
+            await t.settle();
+            await t.on("gitPreview",{answer:{ids:{head:"1".repeat(40),branch:"main"},warnings:[],facts:{}}});
+            await t.page.getByRole("button",{name:"Pull",exact:true}).click();
+            return {now,fetched:await t.open("gitRun")};
+        };
+        const hidden = await press();
+        await t.visible(false);
+        await hidden.now({one:status("one",{...tracked,behind:2})});
+        await t.answer(hidden.fetched.number,{state:"done"});
+        const merge = await t.open("gitRun");
+        assert.deepEqual([merge.params.request.kind,merge.params.request.source],["merge","refs/remotes/origin/main"]);
+        await t.answer(merge.number,done);
+        await t.settle();
+        await t.close();
+        const {now,fetched} = await press(), before = (await t.calls("gitRun")).length;
+        await now({one:status("one",{branch:"feature",head:"2".repeat(40),upstream:"origin/feature",ahead:0,behind:1})});
+        await t.answer(fetched.number,{state:"done"});
+        await t.page.getByText(/현재 브랜치가 바뀌어 합치지 않았습니다/).waitFor();
+        assert.equal((await t.calls("gitRun")).length,before);
+    },
+    async "a file that became a link shows its lines and the place of the link, and nothing else"(t) {
+        await begin(t);
+        await t.on("gitDiff",{answer:{...lines,lines:["diff --git a/a.txt b/a.txt","deleted file mode 100644","index 1..0","--- a/a.txt","+++ /dev/null","@@ -1 +0,0 @@","-내용",
+            "diff --git a/a.txt b/a.txt","new file mode 120000","index 0..2","--- /dev/null","+++ b/a.txt","@@ -0,0 +1 @@","+다른/곳","\\ No newline at end of file"]}});
+        await t.page.getByText("a.txt",{exact:true}).first().click();
+        await t.page.getByText("다른/곳").waitFor();
+        const text = await t.page.locator(".git-code").innerText();
+        assert.match(text,/내용/);
+        assert.doesNotMatch(text,/dev\/null|b\/a\.txt/);
+        assert.equal(text.split("줄 끝에 줄바꿈 없음").length,2,text);
     },
 };

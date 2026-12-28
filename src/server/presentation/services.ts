@@ -75,7 +75,7 @@ export interface IssueService {
     /** Read from the service now. `data` is what an automation gets about it. */
     get(connection: string, key: string): Promise<TrackedIssue & {data: unknown}>;
     /** Open merge requests that wait for the user, of every connection that can tell. One that gives no answer is listed with the failure. */
-    reviews(): Promise<{connection: string; name: string; failed?: string; reviews: WaitingReview[]}[]>;
+    reviews(): Promise<ReviewsOf[]>;
     /** The `item` of an issue. Asks nobody. */
     item(connection: string, key: string): Promise<string>;
     /** The services that the user has connected, without addresses and tokens. */
@@ -86,6 +86,9 @@ export interface TrackedIssue { item: string; key: string; title: string; status
 
 /** `mark`: how its service writes the number. `project`: a project with a folder of this repository. */
 export interface WaitingReview { item: string; repository: string; mark: string; title: string; author: string; url: string; files?: number; project?: string }
+
+/** `from`: what every `item` of this service starts with. `failed`: why it gave no answer. */
+export interface ReviewsOf { connection: string; name: string; from: string; failed?: string; reviews: WaitingReview[] }
 
 /** src/board. What was started for the items of the lists. */
 export interface BoardService {

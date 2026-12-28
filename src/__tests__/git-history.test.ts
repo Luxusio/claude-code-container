@@ -121,6 +121,15 @@ it("predicts a conflict, keeps it over a server change, resolves by content and 
     expect((await f.status()).operation).toBeUndefined();
 });
 
+it("leaves a file with single carriage returns to an editor, because a text field would rewrite them", async () => {
+    conflicting(); await f.go({kind:"merge",source:"refs/heads/side",mode:"ff"});
+    const editable = async () => { const [row] = (await f.status()).changes.filter(r => r.layer === "conflict"); return (await f.api<Conflict>("gitConflict",{id:row.id})).result.editable; };
+    const text = box.get("f");
+    expect(await editable()).toBe(true);
+    box.put("f",text.replaceAll("\n","\r\n")); expect(await editable()).toBe(true);
+    box.put("f",text + "a\rb\n"); expect(await editable()).toBe(false);
+});
+
 it("aborts a merge and asks again when files changed since", async () => {
     const {main} = conflicting(); await f.go({kind:"merge",source:"refs/heads/side",mode:"ff"});
     f = box.feature();

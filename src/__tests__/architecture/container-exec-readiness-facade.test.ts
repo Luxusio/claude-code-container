@@ -11,6 +11,7 @@ const native = vi.hoisted(() => ({
     root: process.platform === "win32" ? "C:\\ccc-exec-readiness-fixture" : "/ccc-exec-readiness-fixture",
 }));
 // These containers are made with their folders. How folders are attached later has its own tests.
+vi.mock("../../container/adapters/ssh-agent-link.js", () => ({ pointSshAgentLink: () => "/fixture/ssh-agent", keepEarlierAgentPath: () => false }));
 vi.mock("../../container/adapters/attached-folders.js", async original => ({ ...await original<typeof import("../../container/adapters/attached-folders.js")>(), canAttachFolders: () => false, attachedBefore: () => false }));
 vi.mock("../../folder-access.js", async original => ({ ...await original<typeof import("../../folder-access.js")>(), allowedFolders: () => [] }));
 vi.mock("../../container/adapters/isolated-network.js", () => ({ ensureIsolatedNetwork: () => "ccc-isolated" }));
@@ -32,6 +33,12 @@ vi.mock("fs", async original => ({
     closeSync: native.close, rmSync: native.rm, chmodSync: native.chmod,
     readdirSync: native.readdir, unlinkSync: native.unlink, renameSync: native.rename,
     readSync: native.readSync,
+}));
+vi.mock("@ccc/safe-files", async original => ({
+    ...await original<typeof import("@ccc/safe-files")>(),
+    createBelow: (root: string, selected: string, content: string) => native.write(path.join(root, selected), content),
+    readBelow: (root: string, selected: string) => native.read(path.join(root, selected)),
+    removeBelow: () => undefined,
 }));
 // This file system answers for every path, so no profile state can be read from it.
 vi.mock("../../account/adapters/profile-settings.js", () => ({ separateFolder: () => undefined }));
@@ -393,7 +400,8 @@ describe("public startProjectContainer through real exec readiness", () => {
         const f = fixture("running", [true], false);
         expect(f.start()).toBe(docker.getContainerName(project));
         expect(f.ready).toHaveBeenCalledExactlyOnceWith(id, { startedByInvocation: false });
-        expect(f.trace).toEqual(["default-probe:5000"]);
+        // Asking the engine reads the clock too, but nothing waits.
+        expect(f.trace.filter(step => !/^(?:allocate|now):/.test(step))).toEqual(["default-probe:5000"]);
         expect(f.waits).toEqual([]);
         assertPreserved();
     });
