@@ -31,6 +31,6 @@ type Guards = Pick<FeatureContext,"holdFolder" | "beforeRemove"> & Partial<Pick<
 export const nativeWorkingCopies = ({projects,sessions,holdFolder,beforeRemove,services}: Sources & Guards, users = outsideUsers): WorkingCopies =>
     createWorkingCopies({git:nativeGit,places:nativePlaces,store:nativeStore(),projects,outsideUsers:users,holdFolder,beforeRemove,removals,
         // The feature of the environments may be created later than this.
-        containers:{stopped:async path => services?.environments ? await stoppedContainers(path) : [],
-            discard:async (path,names) => await services?.environments?.discard(path,names) ?? names},
+        containers:{stopped:async paths => services?.environments ? await stoppedContainers(paths) : new Map(),
+            discard:async (path,names) => await services!.environments!.discard(path,names)},
         sessionsIn:(path,known,connections) => sessionsIn(projects,sessions,path,{known,connections})});

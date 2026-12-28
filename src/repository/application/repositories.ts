@@ -1,4 +1,4 @@
-import { assign, chooseBase, isSame, objections, parseRemote, RepositoryError, targetBranch, type Base, type Copy, type GitLink, type Repository } from "../domain/index.js";
+import { assign, chooseBase, isSame, leftText, objections, parseRemote, RepositoryError, targetBranch, type Base, type Copy, type GitLink, type LeftContainer, type Repository } from "../domain/index.js";
 import type { Git, Ports, ProjectView } from "../ports/index.js";
 import type { Agreed, BranchCheck, BranchEnd, LookOptions, Seen, WorkingCopies } from "./working-copies.js";
 
@@ -456,7 +456,7 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
         // Waiting for the lock would remove the copy as soon as it is complete.
         if (making.has(copy.id)) throw stillMaking();
         const repository = store.read().repositories.find(r => r.id === copy.repository)!;
-        const done = await guarded(repository,async (): Promise<{end?: BranchEnd; containers: string[]}> => {
+        const done = await guarded(repository,async (): Promise<{end?: BranchEnd; containers: LeftContainer[]}> => {
             // Waiting for the lock takes a while, and the user may have moved the folder meanwhile.
             observe(copy.project);
             const current = copyOf(copy.id);
@@ -476,7 +476,8 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
             });
         });
         ports.changed(copy.project);
-        return {removed:copy.path,branch:done.end,...(done.containers.length ? {containers:done.containers} : {})};
+        const left = leftText(done.containers);
+        return {removed:copy.path,branch:done.end,...(left === undefined ? {} : {left})};
     }
 
     return {

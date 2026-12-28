@@ -1,4 +1,5 @@
 import { CccError } from "../../failure/domain/index.js";
+import { existsSync } from "node:fs";
 import { dirname } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -12,6 +13,7 @@ import { cleanupOwnerDevices } from "../../device-lab-cleanup.js";
 import { ensureDockerRunning, getContainerName, inspectSessionContainerOwnership, prepareProjectContainerStartup } from "../../docker.js";
 import { hostSocketAllowed } from "../../docker-access.js";
 import { normalizeProfile } from "../../home-layout.js";
+import type { LeftContainer } from "../../repository/domain/index.js";
 import { getSessionLockClaimsForContainer, observeActiveSessionsForContainer, withContainerLifecycleLock, withProjectFamilyLifecycleLock } from "../../session.js";
 import { getProjectId } from "../../utils.js";
 import { runWorktreeLifecycleOperation } from "../../workspace/composition/worktree-lifecycle.js";
@@ -168,18 +170,22 @@ export async function replace(job: Job, progress: Progress, ready: () => void) {
 }
 
 /** Deletes these containers of a folder that is gone, as `ccc @branch rm` does. Answers those that stay. */
-export function discard(root: string, names: string[]): string[] {
+export function discard(root: string, names: string[]): LeftContainer[] {
     const runtime = createNativeWorkspaceCliContainerRuntime(), own = getContainerName(root);
-    return withProjectFamilyLifecycleLock(getProjectId(root),() => names.filter(name => {
-        try {
-            const found = name === own || name.startsWith(own + "--p--") ? leftWithName(root,name) : undefined;
-            // The user agreed to delete containers that stood still.
-            if (found === undefined || found?.running) throw new Error(found ? "It runs again." : "It could not be verified as one of this folder.");
-            if (found) runtime.remove(found.containerId);
-            return false;
-        } catch (error) {
-            console.error(`[ccc] The container ${name} was not deleted: ${(error as Error).message}`);
-            return true;
-        }
+    /** Why it stays, if it does. */
+    function why(name: string): LeftContainer["why"] | undefined {
+        // Somebody made a new folder there, and may have agreed to nothing.
+        if (existsSync(root)) return "used";
+        const found = name === own || name.startsWith(own + "--p--") ? leftWithName(root,name) : undefined;
+        if (found === null) return undefined;
+        if (!found) return "unverified";
+        if (found.running) return "runs";
+        try { runtime.remove(found.containerId); }
+        catch (error) { return error instanceof CccError && error.code === "confirm" ? "work" : "failed"; }
+        return undefined;
+    }
+    return withProjectFamilyLifecycleLock(getProjectId(root),() => names.flatMap(name => {
+        const reason = why(name);
+        return reason ? [{name,why:reason}] : [];
     }));
 }

@@ -7,7 +7,7 @@ import { ServerError } from "../../server/adapters/errors.js";
 import type { Outcome, Worktree } from "../domain/model.js";
 import { awaited, dropBranch, realBranch, usedBy } from "./branches.js";
 import type { LookOptions, Seen } from "../../repository/application/working-copies.js";
-import { objections } from "../../repository/domain/index.js";
+import { leftText, objections } from "../../repository/domain/index.js";
 import { correctMarker, readLink } from "./files.js";
 import { handOver } from "../../repository/adapters/git.js";
 import { surviving } from "./lock.js";
@@ -176,8 +176,7 @@ export async function changeWorktree({repo,around}: Context, request: Of<"worktr
         if (refused) throw late(wording(refused,now,0));
         const disconnect = await around.disconnecting(repo,path);
         const {containers} = await around.copies.remove(removal);
-        return withNote(withNote({state:"done",head:found.head},disconnect()),containers.length ? "멈춘 컨테이너는 지우지 못해 남아 있습니다. 터미널에서 지울 수 있습니다: docker rm "
-            + containers.join(" ") : undefined);
+        return withNote(withNote({state:"done",head:found.head},disconnect()),leftText(containers));
     });
     if (reason) return refusal(ids,facts,reason);
     if (needed) return refusal(ids,facts,blocked("in-use",needed));
