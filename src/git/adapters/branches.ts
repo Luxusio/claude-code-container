@@ -211,7 +211,7 @@ export async function rebase({repo,now,around}: Context, {onto}: Of<"rebase">): 
     // The outcome of a merge has files that no commit names, if the other side renamed their folder.
     const reason = known ?? await protect(repo,[...await files(repo,now.head,sha),...await applied(repo,[now.head,"--not",...without]),...outlook ?? []]);
     // First Git goes to the other commit, and then it makes the own ones again.
-    const hooks = reason || base === now.head ? [] : await hooksAlong(repo,now.head,sha,without[1] ?? base,[now.head,"--not",...without],true);
+    const hooks = reason || base === now.head ? [] : await hooksAlong(repo,now.head,sha,without[1] ?? base,[now.head,"--not",...without],[]);
     return withHooks(repo,hooks ?? [],plan(ids,{branch:now.branch,head:now.head,target:short(onto),targetSha:sha,base,fastForward:base === now.head,commits:moved.commits,commitCount:moved.total},run,{...reason,
         // Git cannot go on after a hook has stopped it in the middle of a rebase.
         ...(hooks ? {} : blocked("hooks","여기에 들어올 커밋이 훅 파일을 미리 확인할 수 없는 내용으로 바꿉니다. 도중에 멈추면 이어 갈 수 없어 시작하지 않았습니다. 병합을 선택하거나, 터미널에서 git rebase를 실행하세요.")),
@@ -323,9 +323,11 @@ export async function proceed({repo,now}: Context, {kind}: Of<"continue" | "skip
     const name = (active?.current?.sha ?? (waiting ? queue?.todo[0] : undefined))?.slice(0,8) ?? "", title = [name,active?.current?.subject].filter(Boolean).join(" ");
     const others = all ? "" : " 이 작업과 관계없는 수정은 그대로 둡니다.";
     const confirm = quiet.length ? {confirm:{field:"hidden",message:`Git에 숨긴 수정(assume-unchanged) ${quiet.length}개도 함께 사라지고 되돌릴 수 없습니다: ${names(quiet)}.`}} : {};
-    const step = kind === "continue" && active?.kind === "rebase" && !now.conflicts && active.original ? active.current?.sha : undefined, before = step && await maybe(repo,["rev-parse","--verify","--quiet",step + "^"]);
+    const step = active?.kind === "rebase" && active.original && (kind === "skip" || kind === "continue" && !now.conflicts) ? active.current?.sha : undefined;
+    // What the skipped commit changes is not there for the next ones, and its files are put back first.
+    const before = step && (kind === "skip" ? step : await maybe(repo,["rev-parse","--verify","--quiet",step + "^"]));
     // Later commits of the list can change the hooks again.
-    const hooks = before ? await hooksAlong(repo,now.head,now.head,before,[active!.original!,"--not",step!],false) : undefined;
+    const hooks = before ? await hooksAlong(repo,now.head,now.head,before,[active!.original!,"--not",step!],kind === "skip" ? back.flatMap(row => row.from ? [row.path,row.from] : [row.path]) : undefined) : undefined;
     const change = async (repo: Context["repo"]): Promise<Outcome> => {
         // After another commit Git refuses to skip. Its --continue leaves the first commit of the list out as well.
         const encoding = writtenElsewhere(repo), goOn = (...args: string[]) => write(repo,[active!.kind,...args],{config:[...apart.config,...encoding]});
