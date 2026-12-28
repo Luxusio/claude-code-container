@@ -254,6 +254,17 @@ describe("what a CLI asks", () => {
         expect(() => { asks.answer("s","a",{allow:false}); }).toThrow();
         expect(asks.read("s")).toEqual([]);
     });
+    it("keeps a question of CCC itself until the user decides, also after a decision that could not be carried out", async () => {
+        let now = 1000; const asks = createAsks(() => now), decided = vi.fn().mockRejectedValueOnce(new Error("no")).mockResolvedValue(undefined);
+        asks.ask("s",ask,decided);
+        now += 60_000; asks.settle("s",() => true); asks.gone("s","a");
+        expect([asks.read("s").length,asks.pending("s")]).toEqual([1,true]);
+        await expect(asks.answer("s","a",{allow:true})).rejects.toThrow("no");
+        expect(asks.pending("s")).toBe(true);
+        await asks.answer("s","a",{allow:false});
+        expect(decided).toHaveBeenLastCalledWith({allow:false});
+        expect([asks.read("s"),asks.pending("s")]).toEqual([[],false]);
+    });
     it("is gone when it was answered in the terminal, and stays while its hook only asks again", async () => {
         let now = 1000; const asks = createAsks(() => now), stop = new AbortController(), waiting = asks.wait("s",choice,stop.signal);
         stop.abort(); await waiting;

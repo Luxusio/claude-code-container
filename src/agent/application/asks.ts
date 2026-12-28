@@ -5,7 +5,7 @@ export interface Choice { question: string; header?: string; many?: boolean; opt
 export interface Ask { id: string; use?: string; tool: string; about: Record<string,string>; choices?: Choice[] }
 /** `answers`: by the text of the question. */
 export interface Decision { allow: boolean; answers?: Record<string,string> }
-interface Open { ask: Ask; at: number; heard: number; holding: number; decision?: Decision; /** Answered in the terminal. */ over?: true; wake?: () => void }
+interface Open { ask: Ask; at: number; heard: number; holding: number; decision?: Decision; /** Answered in the terminal. */ over?: true; wake?: () => void; /** CCC itself asks, and no hook waits for it. */ decided?: (decision: Decision) => Promise<void> | void }
 /** Between two looks of the hook of a CLI. When it is silent for longer, it has ended. */
 const silence = 4000;
 
@@ -14,7 +14,7 @@ export function createAsks(now: () => number) {
     const sessions = new Map<string,Map<string,Open>>();
     function openOf(session: string) {
         const all = sessions.get(session);
-        for (const [id,one] of all ?? []) if (!one.holding && now() - one.heard > silence) all!.delete(id);
+        for (const [id,one] of all ?? []) if (!one.decided && !one.holding && now() - one.heard > silence) all!.delete(id);
         return all;
     }
     return {
@@ -37,17 +37,30 @@ export function createAsks(now: () => number) {
         },
         /** Closes what was answered in the terminal. Claude does not end the hook then, so the conversation has to tell: the step has its result. */
         settle(session: string, isOver: (ask: Ask) => boolean) {
-            for (const one of sessions.get(session)?.values() ?? []) if (!one.decision && !one.over && isOver(one.ask)) { one.over = true; one.wake?.(); }
+            for (const one of sessions.get(session)?.values() ?? []) if (!one.decided && !one.decision && !one.over && isOver(one.ask)) { one.over = true; one.wake?.(); }
         },
         /** The hook has gone. */
-        gone(session: string, id: string) { const one = sessions.get(session)?.get(id); if (one && !one.holding) sessions.get(session)!.delete(id); },
-        answer(session: string, id: string, decision: Decision) {
+        gone(session: string, id: string) { const one = sessions.get(session)?.get(id); if (one && !one.holding && !one.decided) sessions.get(session)!.delete(id); },
+        /** A question of CCC for this session. It stays until the user decides or the session ends. If `decided` fails, the user can answer again. */
+        ask(session: string, ask: Ask, decided: NonNullable<Open["decided"]>) {
+            const all = sessions.get(session) ?? new Map<string,Open>();
+            sessions.set(session,all);
+            all.set(ask.id,{ask,at:now(),heard:now(),holding:0,decided});
+        },
+        /** Whether CCC itself asks something for this session. */
+        pending:(session: string) => [...sessions.get(session)?.values() ?? []].some(o => o.decided && !o.decision),
+        answer(session: string, id: string, decision: Decision): Promise<void> | void {
             const one = openOf(session)?.get(id);
             if (!one || one.decision || one.over) throw new AgentError("answered","This was answered already.");
             const missing = decision.allow && one.ask.choices?.some(c => !decision.answers?.[c.question]?.trim());
             if (missing) throw new AgentError("invalid","Every question needs an answer.");
             one.decision = decision;
             one.wake?.();
+            if (one.decided) return (async () => {
+                try { await one.decided!(decision); }
+                catch (error) { delete one.decision; throw error; }
+                sessions.get(session)?.delete(id);
+            })();
         },
         read:(session: string) => [...openOf(session)?.values() ?? []].filter(o => !o.decision && !o.over).map(o => ({...o.ask,at:o.at})),
         forget:(session: string) => { sessions.delete(session); },

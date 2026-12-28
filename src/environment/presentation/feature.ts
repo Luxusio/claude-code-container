@@ -3,7 +3,7 @@ import { z } from "zod";
 import { getContainerName } from "../../docker.js";
 import { normalizeProfile } from "../../home-layout.js";
 import { listProfiles } from "../../profile.js";
-import { hostSocketAllowed } from "../../container-restart-guidance.js";
+import { allowHostSocket, hostSocketAllowed, hostSocketAlways } from "../../docker-access.js";
 import { ProjectError } from "../../project/domain/registry.js";
 import { portableSettings } from "../../home/presentation/settings.js";
 import { localTools } from "../../tool/adapters/local.js";
@@ -14,6 +14,7 @@ import { requireHelper } from "../../system/adapters/helpers.js";
 import { operationStore, settingsStore } from "../adapters/state.js";
 import { miseFile } from "../adapters/mise.js";
 import { worker, type WorkerLauncher } from "../adapters/worker.js";
+import { folderRequests } from "./folders.js";
 import { createEnvironments } from "../application/environments.js";
 import { repairText } from "../domain/repair.js";
 
@@ -41,7 +42,7 @@ export const environmentFeature = (launcher?: WorkerLauncher): FeatureFactory =>
             return {project:project.id,checkout:checkout.id,profile:name,root:checkout.path,identity:startFolder.identity,
                 container:getContainerName(checkout.path,normalizeProfile(name))};
         },
-        socketAllowed:hostSocketAllowed,
+        socketAllowed:({root}) => hostSocketAllowed(root),
         observe:at => processes.observe(at.root,at.profile,at.left),
         files:(_at,container) => processes.files(container),
         launch:job => processes.launch(job,error => {
@@ -60,7 +61,8 @@ export const environmentFeature = (launcher?: WorkerLauncher): FeatureFactory =>
         report,now:Date.now,
         later(milliseconds,run) { const timer = setTimeout(run,milliseconds); return () => clearTimeout(timer); },
     });
-    context.services.environments = {standard:environments.standard,ready:environments.ready};
+    const folders = folderRequests(context,change => processes.folder(change)), rootOf = (at: {project: string; checkout?: string}) => projects.resolve(at.project,at.checkout).checkout.path;
+    context.services.environments = {standard:environments.standard,ready:environments.ready,tools:folders.tools};
     return {
         actions:{
             environmentList:reading(z.strictObject({project:z.uuid().optional()}),({project}) => environments.list(project)),
@@ -72,8 +74,15 @@ export const environmentFeature = (launcher?: WorkerLauncher): FeatureFactory =>
             environmentReady:reading(z.strictObject({...target,environment:z.string().min(1).max(200).optional()}),input => environments.ready(input)),
             environmentState:reading(z.strictObject(target),async input => ({...await environments.state(input),
                 mise:miseFile(projects.resolve(input.project,input.checkout).checkout.path) ?? null,
-                // The user's own CCC setting for trusted work. The page shows it and never sets it.
-                newSocket:hostSocketAllowed()})),
+                // `socketAlways`: the server was started with it, for all folders. The page cannot take that back.
+                newSocket:environments.socketAllowed(input),socketAlways:hostSocketAlways(),
+                /** Folders of the computer that the user opened for this container. */ folders:folders.list(rootOf(input))})),
+            environmentFolderClose:action(z.strictObject({...target,path:z.string().min(1).max(4096)}),async ({path,...input}) => { await folders.close(input.project,rootOf(input),path); return {}; }),
+            environmentSocket:action(z.strictObject({...target,allowed:z.boolean()}),({allowed,...input}) => {
+                allowHostSocket(projects.resolve(input.project,input.checkout).checkout.path,allowed);
+                events.publish({type:"environment.chosen",project:input.project});
+                return {allowed:environments.socketAllowed(input)};
+            }),
             environmentOperation:reading(z.strictObject(target),input => environments.operation(input)),
             environmentReview:reading(z.strictObject({...target,purpose:z.enum(["stop","replace"])}),({purpose,...input}) => environments.review(input,purpose)),
             /** Opens a session of the user on this computer, because without Docker there is no other place. */

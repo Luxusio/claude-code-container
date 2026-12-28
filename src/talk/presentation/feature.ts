@@ -104,7 +104,7 @@ export const createTalkFeature: FeatureFactory = ({projects,sessions,services,ev
         talkAnswer:action(z.strictObject({...session,id:z.uuid(),allow:z.boolean(),answers:z.record(z.string().max(4000),z.string().max(8000)).optional()}),({project,session:own,id,allow,answers}) => plain(() => {
             const asks = services.delegation?.asks(project);
             if (!asks) throw new AgentError("answered","This was answered already.");
-            asks.answer(own,id,{allow,...(answers ? {answers} : {})});
+            return asks.answer(own,id,{allow,...(answers ? {answers} : {})});
         })),
         talkUnsay:action(z.strictObject({...session,requestId:z.uuid()}),({project,session:id,requestId}) => ({taken:saidIn(project).unsay(id,requestId)})),
         /** Files of the folder in which the session works, by a part of their names. */

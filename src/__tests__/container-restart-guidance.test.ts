@@ -75,7 +75,7 @@ describe("container restart guidance", () => {
         expect(posixCommand(message)).toBe("(cd '/projects/a b' && CCC_PROFILE='work' ccc --runtime docker rm)");
         expect(message).toContain("Copy what you need from it first");
         // The variable keeps the access and not the container: a later start may recreate it.
-        expect(message).toMatch(/To keep the access .*CCC_DOCKER_SOCKET=1 instead\. Copy the files first in that case too/);
+        expect(message).toMatch(/To keep the access .*ccc docker-access on in this folder instead\. Copy the files first in that case too/);
         expect(message).not.toMatch(/keep this container/);
         expect(message).not.toContain("--force");
         expect(formatContainerStartupError(error, true, "linux")).toBe(error);

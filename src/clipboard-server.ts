@@ -1037,7 +1037,8 @@ export function buildWindowsClipboardReadCommand(): string {
         "$text = [System.Windows.Forms.Clipboard]::GetText()",
         "if ($text -and !$r.imagePng -and !$r.text) {",
         "  $file = $text.Trim().Trim([char]34).Trim([char]39)",
-        "  $ext = [System.IO.Path]::GetExtension($file).ToLowerInvariant()",
+        // .NET Framework throws for text that cannot be a path, such as several lines or quotes. That text is still the clipboard.
+        "  $ext = $(try { [System.IO.Path]::GetExtension($file).ToLowerInvariant() } catch { '' })",
         `  if ($imageExts -contains $ext -and $file -match '^[a-zA-Z]:[\\\\/]' -and [System.IO.File]::Exists($file) -and ([System.IO.FileInfo]::new($file)).Length -le ${MAX_FILE_IMAGE_BYTES}) {`,
         "    try {",
         "      $img = [System.Drawing.Image]::FromFile($file)",

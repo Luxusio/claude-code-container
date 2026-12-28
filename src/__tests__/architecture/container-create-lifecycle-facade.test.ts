@@ -18,6 +18,9 @@ const native = vi.hoisted(() => ({
 }));
 // These facade owners fabricate host metadata. Keep authority at an explicit
 // typed native boundary; real private-file guard qualification has native owners.
+// These containers are made with their folders. How folders are attached later has its own tests.
+vi.mock("../../container/adapters/attached-folders.js", async original => ({ ...await original<typeof import("../../container/adapters/attached-folders.js")>(), canAttachFolders: () => false, attachedBefore: () => false }));
+vi.mock("../../folder-access.js", async original => ({ ...await original<typeof import("../../folder-access.js")>(), allowedFolders: () => [] }));
 vi.mock("../../runtime/adapters/runtime-bind-authority.js", async original => {
     const actual = await original<typeof import("../../runtime/adapters/runtime-bind-authority.js")>();
     const { validateNativeRuntimeInvocation } = await import("../../runtime/adapters/container-runtime-invocation.js");
