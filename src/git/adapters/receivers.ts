@@ -83,7 +83,8 @@ export function receiving(seen: Seen) {
             writeFileSync(update,updating(place,seen.commonDir),{mode:0o700});
             chmodSync(update,0o700);
         }
-        writeFileSync(program,`#!/bin/sh\n${common}exec git ${options}receive-pack ${quoted(slashes(seen.gitDir))}\n`,{mode:0o700});
+        // On a Mac, Git reads its settings too early if the path has a letter such as "가", misses those of this repository and leaves the files as they were.
+        writeFileSync(program,`#!/bin/sh\ncd ${quoted(slashes(seen.gitDir))} || exit 1\n${common}exec git ${options}receive-pack .\n`,{mode:0o700});
         chmodSync(program,0o700);
     } catch (error) { done(); throw error; }
     return {option:"--receive-pack=" + quoted(slashes(program)),done};

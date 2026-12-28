@@ -215,7 +215,7 @@ export class Folder {
         if (own && !this.working.has(checkout)) this.own.delete(checkout);
         if (!here() || !this.visible) return;
         clearTimeout(this.timer);
-        this.timer = window.setTimeout(() => void this.poll(),Math.min(60000,Math.max(3000,(performance.now() - started) * 15)));
+        this.timer = window.setTimeout(() => void this.poll(),Math.min(60000,Math.max(3000,(performance.now() - started) * 8)));
     }
     /** The state of now, also while the panel is hidden and reads nothing for itself. */
     now() { return this.app.request<Status>("gitStatus",{project:this.scope.project,checkout:this.checkout}); }
