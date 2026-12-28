@@ -28,7 +28,7 @@ try {
     const program = join(home,"form.ps1"), starter = join(home,"가게 앱.cmd");
     writeFileSync(program,"\ufeff" + `Add-Type -AssemblyName System.Windows.Forms; $f = [Windows.Forms.Form]::new(); $f.Text = '가게'; $f.TopMost = $true; $f.Width = 400; $f.Height = 300
 $t = [Windows.Forms.TextBox]::new(); $t.AccessibleName = 'Name'; $t.Text = 'old'; $t.Top = 20; $t.Width = 300; $p = [Windows.Forms.TextBox]::new(); $p.AccessibleName = 'Pin'; $p.UseSystemPasswordChar = $true; $p.Text = 'geheim'; $p.Top = 60
-$l = [Windows.Forms.Label]::new(); $l.UseMnemonic = $false; $l.Text = 'Signed out'; $l.Top = 100; $l.Width = 300; $b = [Windows.Forms.Button]::new(); $b.Text = 'Sign in'; $b.Top = 140; $b.Add_Click({ $l.Text = 'Hello ' + $t.Text }); $f.Controls.AddRange(@($t,$p,$l,$b)); [void]$f.ShowDialog()`);
+$l = [Windows.Forms.Label]::new(); $l.Text = 'Signed out'; $l.Top = 100; $l.Width = 300; $b = [Windows.Forms.Button]::new(); $b.Text = 'Sign in'; $b.Top = 140; $b.Add_Click({ $l.Text = 'Hello ' + $t.Text }); $f.Controls.AddRange(@($t,$p,$l,$b)); [void]$f.ShowDialog()`);
     writeFileSync(starter,`@start "" powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "${program}"\r\n`);
     const opened = await device.install(starter);
     assert.ok(opened.started && opened.app.endsWith("가게 앱.cmd"),JSON.stringify(opened));
@@ -37,7 +37,7 @@ $l = [Windows.Forms.Label]::new(); $l.UseMnemonic = $false; $l.Text = 'Signed ou
     assert.doesNotMatch(seen.text,/geheim/);
     const done = await device.act([{do:"type",ref:ref(seen,'"Name"'),text:"홍길동 & {x}"},{do:"tap",ref:ref(seen,'"Sign in"')}]);
     assert.deepEqual(done,{done:2});
-    seen = await until(s => /Hello 홍길동 & \{x\}/.test(s.text),"what was written is there");
+    seen = await until(s => /"Name" = "홍길동 & \{x\}"[^]*Hello 홍길동/.test(s.text),"what was written is there");
     save("w3-typed",seen);
     assert.match((await device.act([{do:"tap",ref:"w999"}])).stopped,/no place/);
     assert.match((await device.act([{do:"key",text:"Hyper+X"}])).stopped,/no key/);
