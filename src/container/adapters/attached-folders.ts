@@ -1,10 +1,11 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { createBelow, removeBelow } from "@ccc/safe-files";
 import { writeJsonFileAtomically } from "@ccc/device-lab/device-lab-shared-state.js";
 import { bindMountArgs, isContainerHostRemote, runtimeCli, runtimeSpawnSync } from "../../container-runtime.js";
 import { recordContainerFolders } from "../../container-folders.js";
 import { runDir } from "../../home-layout.js";
-import { assertBindMountSourceIdentity, bindMountSourceIdentityDigest, captureBindMountSourceIdentity } from "./container-mount-observations.js";
+import { assertBindMountSourceIdentity, bindMountSourceIdentityDigest, captureBindMountSourceIdentity, mountMarkerName } from "./container-mount-observations.js";
 import { changesFor, mountedAt, type AttachedFolder, type Recorded } from "../domain/attached-folders.js";
 
 /** A container with this label was made without its project folder. CCC attaches that after every start. */
@@ -12,6 +13,8 @@ export const FOLDERS_LABEL = "ccc.folders", ATTACHED = "attached";
 const done = "ccc-attach-ok";
 /** The end of the helper when a folder is not where CCC put it, and only the place is known. */
 const moved = 4;
+/** How it ends before it changed anything, because a folder is not proved to be the one that CCC saw. */
+const another = 5;
 
 /** Runs beside the engine, not in the container. It takes the folders that it was started with, enters only the mounts of the
  *  container and puts them there, with everything that is mounted below them. The container itself gets no further rights.
@@ -21,8 +24,9 @@ const moved = 4;
  *  <device as in mountinfo> <root>", so it is found again wherever it stands.
  *  "=": take away what stands there for certain. "-": what may stand there. "?": a mount that was taken
  *  away before while a program used it. Nothing is done about it, but it is no other folder. "~": a place that the container is meant to have. "rw", "ro": attach /ccc-src/0, 1, … in this order.
- *  Instead of a mount they have "<1 if the engine runs on this system> <device> <inode> <path>" of the folder that CCC saw, and
- *  the path once more in the other spelling of its accents. Another folder is not attached.
+ *  Instead of a mount they have "<how> <device> <inode> <path>" of the folder that CCC saw. How: "1" if the engine runs on this
+ *  system, "0" if not, "r" if not and nothing can be written there, or the name of a file that CCC put into the folder. After the path
+ *  it stands once more in the other spelling of its accents. Another folder is not attached.
  *  Without steps it prints the mounts.
  *
  *  Says for each step by number: "tree" the mount that will be attached, "there", "undone", "gone", and "held" for a mount that a
@@ -45,16 +49,16 @@ my (@steps,@known,$n); $n=0; my $none="";
 open(my $self,"<","self/mountinfo") or die "mounts: $!\n"; my %source=map { $_->{at}=>$_->{src} } parse(<$self>);
 # On another system the numbers can differ, but not how the folder is called there without any link on the way.
 sub same { my ($from,$key)=@_; my ($here,$dev,$ino,$path)=split / /,$key,4; my @is=stat $from or return 0;
-  return 1 if $is[1] eq $ino && (!$here || $is[0] eq $dev); return 0 if $here;
+  return $is[1] eq $ino && $is[0] eq $dev if $here eq "1"; return 1 if $is[1] eq $ino || $here =~ /^\./ && -f "$from/$here";
   my $root=(split / /,$source{$from},2)[1]; $root =~ s/\\([0-7]{3})/chr oct $1/ge; for ($root,$path) { utf8::decode($_); $_=lc }
-  # A whole drive.
-  return $path =~ m{^[a-z]:/?(\n|$)} if $root eq "/";
+  # The folder is a whole volume there. That says nothing about which one, unless it is a drive or nobody can prepare another one.
+  return $here eq "r" || $path =~ m{^[a-z]:/?(\n|$)} if $root eq "/";
   return grep { length >= length $root && substr($_,-length $root) eq $root } split /\n/,$path }
 for (my $i=0; @todo; $i++) { my ($how,$to,$key)=splice(@todo,0,3);
   if ($how eq "~") { push @known,$to; next }
   my $step={i=>$i,how=>$how,to=>$to,key=>$key}; push @steps,$step;
   next if $how !~ /^r/;
-  my $from="/ccc-src/".$n++; same($from,$key) or die "$to: another folder is in its place now\n";
+  my $from="/ccc-src/".$n++; if (!same($from,$key)) { print STDERR "$to: another folder is in its place now\n"; exit ${another} }
   my $tree=ok("open_tree $to",syscall(428,-100,$from,0x88001));
   if ($how eq "ro") { my $a=pack("Q4",1,0,0,0); ok("read-only $to",syscall(442,$tree,$none,0x9000,$a,32)) }
   open(my $fh,"<&=",$tree) or die "tree: $!\n"; my @about=stat $from; my $id=mountid($fh);
@@ -131,7 +135,7 @@ export class FolderInUseError extends FolderAttachError {
 /** One step of the helper. */
 interface Step { how: "=" | "-" | "?" | "~" | "rw" | "ro"; target: string; mount?: string; host?: string }
 /** What the helper said about the steps, by number. Also what it managed before it failed. */
-interface Outcome { problem?: string; moved?: string; said(what: "tree" | "there" | "undone" | "gone" | "held", step: number): string[]; output: string }
+interface Outcome { problem?: string; moved?: string; another?: true; said(what: "tree" | "there" | "undone" | "gone" | "held", step: number): string[]; output: string }
 function run(image: string, pid: string, steps: readonly Step[]): Outcome {
     const hosts = steps.flatMap(s => s.host === undefined ? [] : [s.host]);
     const result = runtimeSpawnSync(["run","--rm","--pull","never","--privileged","--pid","host","--userns","host","--network","none","--user","root",
@@ -142,7 +146,7 @@ function run(image: string, pid: string, steps: readonly Step[]): Outcome {
     const said: Outcome["said"] = (what,step) => lines.filter(l => l === `${what} ${step}` || l.startsWith(`${what} ${step} `)).map(l => l.slice(`${what} ${step} `.length));
     if (result.status === 0 && (!steps.length || lines.includes(done))) return {said,output};
     const problem = (String(result.stderr ?? "").trim() || result.error?.message || "no answer").slice(-1000);
-    return {said,output,problem,...(result.status === moved ? {moved:problem} : {})};
+    return {said,output,problem,...(result.status === moved ? {moved:problem} : {}),...(result.status === another ? {another:true} : {})};
 }
 
 let supported: boolean | undefined;
@@ -246,14 +250,17 @@ function change(id: string, now: NonNullable<ReturnType<typeof look>>, folders: 
         }),
         ...before.held.map((h): Step => ({how:"?",...h})),
         ...add.map((f): Step => ({how:f.readonly ? "ro" : "rw",target:f.target,host:f.host,
-            mount:[native ? 1 : 0,f.proof.dev,f.proof.ino,spellings(f.proof.realpath.replaceAll("\\","/"))].join(" ")})),
+            mount:[native ? "1" : "0",f.proof.dev,f.proof.ino,spellings(f.proof.realpath.replaceAll("\\","/"))].join(" ")})),
         ...[...now.own,...wanted.map(w => w.target)].map((target): Step => ({how:"~",target}))];
     recordContainerFolders(add.flatMap(f => f.readonly ? [] : [f.host]));
     // Whatever happens now, nothing of it may count as attached before it is.
     record(id,now.started,{folders:before.folders.filter(b => !gone.includes(b.target)),held:before.held,
         unsure:[...unsure,...gone.map((target): Place => ({target,mount:before.folders.find(b => b.target === target)?.mount}))]});
     for (const {host,proof} of add) assertBindMountSourceIdentity(host,proof);
-    const {said,problem,moved:changed} = run(now.image,now.pid,steps);
+    let outcome = run(now.image,now.pid,steps);
+    // Engines call the same folder by different names. A file in it is seen in any case, but not every start should write there.
+    if (outcome.another && !native) outcome = withMarks(add,steps,marked => run(now.image,now.pid,marked));
+    const {said,problem,moved:changed} = outcome;
     const numbered = steps.map((step,i) => ({...step,i})), ended = (what: "there" | "gone" | "undone", i: number) => said(what,i).length > 0;
     const taken = (target: string) => numbered.filter(s => s.target === target && /[-=]/.test(s.how)).every(s => ended("gone",s.i));
     const after: Saved = {
@@ -273,6 +280,26 @@ function change(id: string, now: NonNullable<ReturnType<typeof look>>, folders: 
     if (problem !== undefined) throw new FolderAttachError(problem,add.length === 1 ? add[0].host : undefined);
     for (const {host,proof} of add) assertBindMountSourceIdentity(host,proof);
     if (withdrawn !== undefined && after.held.some(h => h.target === withdrawn)) throw new FolderInUseError();
+}
+
+/** Runs this while a file of CCC with a random name is in each folder to attach. */
+function withMarks(add: readonly {target: string; proof: ReturnType<typeof captureBindMountSourceIdentity>}[], steps: readonly Step[], use: (steps: Step[]) => Outcome): Outcome {
+    const made: {root: string; name: string}[] = [];
+    try {
+        return use(steps.map(step => {
+            const proof = step.host === undefined ? undefined : add.find(f => f.target === step.target)?.proof;
+            if (!proof || !lstatSync(proof.realpath).isDirectory()) return step;
+            const name = mountMarkerName();
+            let how = name;
+            try {
+                createBelow(proof.realpath,name,"",{mode:0o600});
+                made.push({root:proof.realpath,name});
+            } catch (error) { how = (error as NodeJS.ErrnoException).code === "EROFS" ? "r" : "0"; }
+            return {...step,mount:step.mount!.replace(/^\S+/,how)};
+        }));
+    } finally {
+        for (const {root,name} of made) try { removeBelow(root,name); } catch { /* The folder is gone meanwhile. */ }
+    }
 }
 
 /** Changes what stands in a running container and leaves the rest as it is. `withdrawn`: see `attachFolders`. */

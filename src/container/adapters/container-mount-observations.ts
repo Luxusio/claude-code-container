@@ -45,6 +45,9 @@ function cleanupMountVerificationSession(session: MountVerificationSession): voi
     if (cleanupError) throw cleanupError;
 }
 
+/** A file of CCC that shows whether two paths lead to the same folder. */
+export const mountMarkerName = () => `.ccc-mount-identity-${randomBytes(16).toString("hex")}`;
+
 function getDirectoryMountChallenge(
     session: MountVerificationSession,
     expected: BindMountSourceIdentity,
@@ -52,7 +55,7 @@ function getDirectoryMountChallenge(
 ): DirectoryMountChallenge {
     const existing = session.directoryChallenges.get(containerPath);
     if (existing) return existing;
-    const markerName = `.ccc-mount-identity-${randomBytes(16).toString("hex")}`;
+    const markerName = mountMarkerName();
     const challenge = {
         root: expected.realpath,
         markerName,
