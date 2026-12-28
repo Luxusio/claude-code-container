@@ -46,6 +46,13 @@ interface Kind<T> {
     };
 }
 const everywhere = new Set<Pick<Drafts<unknown>,"move">>();
+/** What goes on under another id, from the old to the new one. Panels load later than the list that tells it, and the words of an earlier page may
+ *  come even later, so it is remembered for them. */
+const goesOn = new Map<string,string>();
+function latest(id: string) {
+    for (const seen = new Set<string>(); goesOn.has(id) && !seen.has(id); id = goesOn.get(id)!) seen.add(id);
+    return id;
+}
 
 export function createDrafts<T>({fresh,written,join,moved,kept}: Kind<T>): Drafts<T> {
     /** `asked`: the things somebody has looked at. `came`: those that got words of an earlier page since the last look.
@@ -88,12 +95,15 @@ export function createDrafts<T>({fresh,written,join,moved,kept}: Kind<T>): Draft
         if (kept && take(nameOf(id)).length) own.add(id);
         keepOne(id,undefined);
     }
+    /** Nothing here is under an old id, so only what an earlier page left can still be. */
+    function follow() { for (const id of goesOn.keys()) if (!all.has(id)) drafts.move(id,latest(id)); }
     const off = kept && onLeft(() => {
         for (const id of [...asked]) {
             came.delete(id);
             found(id);
             if (came.delete(id)) moved?.(id,id);
         }
+        follow();
     });
     const drafts: Drafts<T> = {
         of(id) {
@@ -129,6 +139,7 @@ export function createDrafts<T>({fresh,written,join,moved,kept}: Kind<T>): Draft
         },
     };
     everywhere.add(drafts);
+    if (kept) follow();
     return drafts;
 }
 /** Plain text, for a panel with one field per thing. `name`: of all kinds, only this one has it. */
@@ -138,4 +149,9 @@ export const createTexts = (name: string, moved?: Kind<string>["moved"], isWorth
         kept:{name,out:text => isWorth(text) ? text : undefined,in:value => typeof value === "string" ? value : undefined}});
 
 /** Another session goes on with what this one was about, so everything that was written for it is for that one now. */
-export function continued(from: string, to: string) { for (const drafts of everywhere) drafts.move(from,to); }
+export function continued(from: string, to: string) {
+    // The user went back to one that had been left: it is the one in use again.
+    if (latest(to) === from) goesOn.delete(to);
+    if (from !== to) goesOn.set(from,to);
+    for (const drafts of everywhere) drafts.move(from,latest(from));
+}

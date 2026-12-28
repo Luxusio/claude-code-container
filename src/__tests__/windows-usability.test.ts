@@ -57,6 +57,13 @@ describe("the text of an agent", () => {
         ["https://example.com/a(참고)",same("https://example.com/a")],
     ])("ends an address where it ends: %s",(text,link) => { expect(links(text)).toEqual([link]); });
 
+    it("names a file without the marks around it, and leaves what is no file", () => {
+        const plain = (text: string) => texts(text,"p")[0];
+        expect(plain("[예산안_2026.xlsx](예산안_2026.xlsx)을 고쳤습니다. [view.ts](web/view.ts:12)도요.")).toBe("예산안_2026.xlsx을 고쳤습니다. view.ts도요.");
+        expect(plain("[표](C:\\일\\표.xlsx)")).toBe("표");
+        for (const text of ["list[0](a.b)","[ ](x)","[누르기](javascript:alert.call)","[할 일](나중에)"]) expect(plain(text)).toBe(text);
+        expect(links("[예산안](예산안.xlsx)")).toEqual([]);
+    });
     it("shows a fence within one line as code, and goes on behind it", () => {
         expect(texts("```npm test```\n\n**다음**","code")).toEqual(["npm test"]);
         expect(texts("```npm test```\n\n**다음**","strong")).toEqual(["다음"]);
@@ -78,7 +85,7 @@ describe("the text of an agent", () => {
     });
     it("is read in a moment, whatever stands in it", () => {
         const at = performance.now();
-        for (const part of ["**a ","[a","[[a](","`a","https://","https://(","https://가","/가a","_(가","https://a.","<https://a","**`","` `` "]) markdown(part.repeat(10_000));
+        for (const part of ["**a ","[a","[[a](","[a](","[a](b","`a","https://","https://(","https://가","/가a","_(가","https://a.","<https://a","**`","` `` "]) markdown(part.repeat(10_000));
         expect(performance.now() - at).toBeLessThan(5000);
     });
 });

@@ -11,7 +11,7 @@ import { drives } from "../../project/adapters/drives.js";
 import { ProjectError } from "../../project/domain/registry.js";
 import { nativeProjects } from "../../project/composition/native.js";
 import { ownerClient, type OwnerReplies } from "../../terminal/adapters/owner-client.js";
-import { serverProcess } from "../../system/adapters/installation.js";
+import { currentEntry, serverProcess } from "../../system/adapters/installation.js";
 import { loginLog } from "../../system/adapters/login-item.js";
 import { parentWatch, replaceServer } from "../../system/adapters/supervisor.js";
 import { preparePrivateDirectory } from "../../terminal/adapters/state.js";
@@ -238,7 +238,7 @@ export async function serveUser(entry: string, folder?: string, parent?: number)
     // Whatever a feature has left open: nobody can reach this process any more, so it must not stay.
     void own.ended.then(() => { setTimeout(() => process.exit(),3000).unref(); });
     const hasParent = parentWatch(parent);
-    void own.replaced.then(async () => process.exit(await replaceServer({...own,watching},serverProcess(entry),parent,undefined,hasParent)));
+    void own.replaced.then(async () => process.exit(await replaceServer({...own,watching},() => serverProcess(currentEntry(entry)),parent,undefined,hasParent)));
     // The link opens a host shell. Never write it to a log file.
     if (folder === undefined && !process.stdout.isTTY) return;
     console.log("CCC Web  " + own.url + "\nPrivate local link with host shell access. Do not share it. It changes when this server is started again. "

@@ -143,18 +143,21 @@ export function setRuntimeOverride(name: string | undefined | null): void {
 // === Runtime detection ===
 
 /**
- * Check if a CLI is on PATH by running `<name> --version`.
+ * What is wrong with a CLI, found by running `<name> --version`. `null` if nothing is, "missing" if there is none.
  * `which`/`where` is avoided to stay OS-agnostic.
  */
-function isRuntimeOnPath(name: RuntimeName): boolean {
-    const result = spawnSync(hostProgram(name), ["--version"], {
+function runtimeProblem(name: RuntimeName): "missing" | { said: string } | null {
+    const { error, status, stderr } = spawnSync(hostProgram(name), ["--version"], {
         windowsHide: true,
         encoding: "utf-8",
         stdio: ["pipe", "pipe", "pipe"],
         timeout: 5000,
         killSignal: "SIGKILL",
     });
-    return result.status === 0;
+    if (status === 0) return null;
+    const { code } = (error ?? {}) as NodeJS.ErrnoException;
+    if (code === "ENOENT") return "missing";
+    return { said: code === "ETIMEDOUT" ? "it did not answer within 5 seconds" : (stderr ?? "").trim().split(/\r?\n/)[0].slice(0, 300) || (error?.message ?? `it ended with code ${status}`) };
 }
 
 /** Neither Docker nor Podman is on this computer, so there can be no container either. A program that only doesn't answer counts as there. */
@@ -171,10 +174,16 @@ export function lacksContainerRuntime(): boolean {
  */
 export function resolveRuntime(): RuntimeName {
     refreshProgramFolders();
+    let broken: { runtime: RuntimeName; said: string } | undefined;
     return createContainerRuntimeSelector({
         getExplicitOverride: () => _runtimeOverride,
         getEnvironmentOverride: () => process.env.CCC_RUNTIME,
-        isRuntimeAvailable: isRuntimeOnPath,
+        isRuntimeAvailable(name) {
+            const problem = runtimeProblem(name);
+            if (problem && problem !== "missing") broken = { runtime: name, ...problem };
+            return problem === null;
+        },
+        describeBroken: () => broken,
     })();
 }
 

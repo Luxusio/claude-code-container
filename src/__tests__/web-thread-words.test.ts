@@ -11,9 +11,13 @@ afterEach(() => { vi.unstubAllGlobals(); });
 const thread = (more: Partial<ShownThread>): ShownThread => ({id:"t",title:"x",tool:"claude",at:1,state:"resting",runs:false,...more});
 it("says the same about a thread that is open elsewhere in its head and in the list", () => {
     const there = thread({open:true,words:{answer:"끝"}}), here = thread({id:"h",open:true,runs:true}), free = thread({id:"f"});
-    expect([there,here,free].map(wordOf)).toEqual(["다른 곳에서 열림","이어갈 수 있음","이어갈 수 있음"]);
-    expect(groups([there,here,free]).map(g => [g.state,g.threads.map(t => t.id)])).toEqual([["resting",["h","f"]],["elsewhere",["t"]]]);
+    expect([there,here,free].map(wordOf)).toEqual(["다른 곳에서 열림","실행 중","이어갈 수 있음"]);
+    expect(groups([there,here,free]).map(g => [g.state,g.threads.map(t => t.id)])).toEqual([["running",["h"]],["resting",["f"]],["elsewhere",["t"]]]);
     expect(lineOf(there)).toBe("마지막 답: 끝");
+});
+it("does not list a session that runs among the conversations that have ended", () => {
+    const of = (state: ShownThread["state"], runs: boolean) => groups([thread({state,runs})])[0].state;
+    expect([of("resting",true),of("resting",false),of("working",true),of("waiting",true),of("done",true)]).toEqual(["running","resting","working","waiting","done"]);
 });
 it("takes words for Antigravity only while no terminal has its conversation", () => {
     const of = (more: Partial<ShownThread>) => { const t = thread({tool:"antigravity",...more}); return [isAsked(t),talksHere(t)]; };

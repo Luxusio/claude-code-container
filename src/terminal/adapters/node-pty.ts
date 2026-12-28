@@ -1,5 +1,5 @@
 import { execFile, spawn as spawnProcess, spawnSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { closeSync, constants, existsSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -16,7 +16,7 @@ import type { Command, Shell, TerminalHost, TerminalSize } from "../ports/host.j
 import { askedVariable, ending } from "../domain/asked.js";
 import { heldVariable } from "../domain/held.js";
 import { consoleBuild, headlessScreen } from "./screen.js";
-import { helperFile, preparePrivateDirectory } from "./state.js";
+import { helperFile, isLibraryFile, libraryFile, preparePrivateDirectory } from "./state.js";
 
 const graceMs = 1000;
 /** A new attempt to clean up starts at most this long after the first one. The request that waits for it has 15 seconds. */
@@ -96,6 +96,29 @@ function keepDarwinHelper(directory: string) {
     };
     runnable(); // A problem is noticed here and not when a terminal opens.
     module.fork = (...args) => fork(...args.map(value => value === original ? runnable() : value));
+}
+
+/** Windows lets nobody delete a native library while a process has it loaded. An owner that loaded the installed one would keep npm
+ *  from updating or removing CCC for as long as a session runs. So it loads a private copy, which stays for the next owner,
+ *  because this process cannot delete it either. Call this before the first terminal. */
+export function keepWindowsLibrary(directory: string) {
+    if (!windows) return;
+    const utils = load("node-pty/lib/utils.js") as {loadNativeModule(name: string): {dir: string; module: unknown}}, installed = utils.loadNativeModule;
+    // The places where the library itself looks.
+    const root = dirname(dirname(load.resolve("node-pty/lib/utils.js")));
+    const original = ["build/Release","build/Debug","prebuilds/win32-" + process.arch].map(place => join(root,place,"conpty.node")).find(file => existsSync(file));
+    if (!original) throw new Error("This node-pty has no library for this Windows.");
+    const program = readFileSync(original), copy = libraryFile(directory,createHash("sha256").update(program).digest("hex").slice(0,16));
+    preparePrivateDirectory(directory);
+    for (const name of readdirSync(directory)) if (isLibraryFile(name) && join(directory,name) !== copy) {
+        try { rmSync(join(directory,name)); } catch { /* An owner that is ending still has it loaded. */ }
+    }
+    if (!existsSync(copy) || !lstatSync(copy).isFile() || !readFileSync(copy).equals(program)) {
+        rmSync(copy,{force:true});
+        writeFileSync(copy,program,{mode:0o600,flag:"wx"});
+    }
+    const kept = {dir:directory,module:load(copy) as unknown};
+    utils.loadNativeModule = name => name === "conpty" ? kept : installed(name);
 }
 
 /** To end a terminal, node-pty 1.1.0 for Windows asks a further program which processes use its console. That program opens

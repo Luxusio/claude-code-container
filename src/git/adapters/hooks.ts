@@ -40,7 +40,10 @@ export interface Hooks {
     crowded?: true;
     /** They are in the top folder of the working copy, so that the `.git` there is the one of this repository. */
     top?: true;
+    /** What the running change itself makes of them, one after the other. The user has allowed all of it. */
+    later?: Later[];
 }
+export interface Later { hooks: Hooks; /** Of those that differ from now. */ contents: Map<string,Buffer> }
 export const noHooks: Hooks = {own:false,list:[],others:[],repositories:[],ways:[]};
 
 /** Undefined if this is no file. */
@@ -80,6 +83,10 @@ function shownOf(content: Buffer | undefined, path: string, inRepository: boolea
     const all = content.toString("utf8").trimEnd().split(/\r?\n/), lines = all.slice(0,linesShown).join("\n").slice(0,lengthShown);
     return clear(lines) + (all.join("\n").length > lines.length ? "\n(뒤에 더 있음: " + path + ")" : "");
 }
+const wholeLimit = 256 * 1024;
+/** A file of the repository as it will be with this content. Until then nobody can open it, so all of it is shown. Undefined if that is not possible. */
+export const fileWith = (path: string, content: Buffer, isProgram: boolean): HookFile | undefined =>
+    content.length > wholeLimit || content.includes(0) ? undefined : {path,runs:windows || isProgram,hash:hashOf(content),shown:clear(content.toString("utf8").trimEnd().replaceAll("\r\n","\n"))};
 const known = new Map<string,{state: string; seen: HookFile}>();
 function look(path: string, inside: (path: string) => boolean): HookFile | undefined {
     const found = open(path);
@@ -144,6 +151,18 @@ function filesAround(folder: string, own: string | undefined, mine: string[]): {
     return {here:found.paths.slice(0,here),there:found.paths.slice(here),repositories};
 }
 const realOf = (path: string) => { try { return realpathSync(path); } catch { return path; } };
+/** Husky keeps the files that the user writes one folder above its own, and starts them from there. */
+export const folderAbove = (folder: string, base: string) => basename(folder) === "_" && folder !== base ? dirname(folder) : undefined;
+/** Git for Windows also takes a program with the usual ending. */
+const filesFor = (folder: string, name: HookName) => [name,...(windows ? [name + ".exe"] : [])].map(name => join(folder,name));
+const examplesIn = (folders: string[]) => new Set(folders.flatMap(at => samples.map(name => join(at,name))));
+/** Which of these files are hooks, and which only lie next to them. */
+export function arranged(folder: string, files: HookFile[]): Pick<Hooks,"list" | "others"> {
+    const at = new Map(files.map(file => [file.path,file])), examples = examplesIn([folder]);
+    const list = names.flatMap((name): Hook[] => { const file = filesFor(folder,name).map(path => at.get(path)).find(file => file?.runs); return file ? [{...file,name}] : []; });
+    const used = new Set(list.map(({path}) => path));
+    return {list,others:files.filter(({path}) => !used.has(path) && !examples.has(path)).map(file => ({...file,way:slashes(relative(folder,file.path))}))};
+}
 /** The hooks that Git would run in this working tree at this moment. `receiver`: those that it runs in this Git directory when a push arrives. */
 export function hooksOf({hooksPath}: Settings, cwd: string, common: string, receiver?: string): Hooks {
     const inside = (path: string) => within(cwd,path) || within(common,path);
@@ -151,18 +170,16 @@ export function hooksOf({hooksPath}: Settings, cwd: string, common: string, rece
     if (hooksPath?.value === "") return noHooks;
     const named = hooksPath?.value.replace(/^~(?=\/|$)/,homedir()), place = named === undefined ? join(common,"hooks") : resolve(receiver ?? cwd,named);
     const folder = join(realOf(dirname(place)),basename(place)), own = named !== undefined && !hooksPath!.own && isAbsolute(named) && !inside(place) && !inside(realOf(place));
-    // Git for Windows also takes a program with the usual ending.
     const list = (receiver === undefined ? names : receiving).flatMap((name): Hook[] => {
-        const file = [name,...(windows ? [name + ".exe"] : [])].map(name => look(join(folder,name),inside)).find(file => file?.runs);
+        const file = filesFor(folder,name).map(path => look(path,inside)).find(file => file?.runs);
         return file ? [{...file,name}] : [];
     });
     if (own || !list.length) return {...noHooks,own,list};
     const main = basename(common) === ".git" ? dirname(common) : common, base = [cwd,main].find(top => within(top,folder)) ?? folder;
-    // Husky keeps the files that the user writes one folder above its own, and starts them from there.
-    const above = basename(folder) === "_" && folder !== base ? readFiles(dirname(folder)) : [];
+    const over = folderAbove(folder,base), above = over ? readFiles(over) : [];
     // This one is asked about by its settings, also when the hooks are beside it.
     const git = join(folder,".git"), top = folder === cwd || folder === main, {here,there,repositories} = filesAround(folder,top ? git : undefined,[common,...(top ? [git] : [])]) ?? {here:undefined,there:[],repositories:[]};
-    const used = new Set(list.map(({path}) => path)), examples = new Set([folder,...repositories.map(place => join(place,"hooks"))].flatMap(at => samples.map(name => join(at,name)))), others: Neighbour[] = [];
+    const used = new Set(list.map(({path}) => path)), examples = examplesIn([folder,...repositories.map(place => join(place,"hooks"))]), others: Neighbour[] = [];
     for (const path of [...here ?? [],...there,...above.map(name => join(dirname(folder),name))]) {
         const file = used.has(path) || examples.has(path) ? undefined : look(path,inside);
         if (file) others.push({...file,way:slashes(relative(folder,path))});

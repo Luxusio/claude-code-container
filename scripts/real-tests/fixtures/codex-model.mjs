@@ -5,6 +5,8 @@ import { createServer } from "node:http";
 export const seen = [];
 /** Every picture that reached the model, in order: its kind and its bytes. */
 export const pictures = [];
+/** Every question with the key that it came with. */
+export const asked = [];
 export const settings = (port, folder) => `model = "stand-in"
 model_provider = "stand"
 check_for_update_on_startup = false
@@ -33,6 +35,7 @@ function answerTo(request) {
     // Codex looks at a picture by its path.
     const files = [...text.matchAll(/^- (\/.*|[A-Za-z]:\\.*)$/gm)].map(m => m[1]).filter(path => /\.(?:png|jpe?g|gif|webp)$/i.test(path));
     if (files.length) return {text,item:files.map((path,i) => ({...use("view_image",{path}),id:"f" + n + "-" + i,call_id:"call" + n + "-" + i}))};
+    if (text.includes("컨테이너에서 명령")) return {text,item:use("exec_command",{cmd:"touch made-by-codex"})};
     if (text.includes("명령")) return {text,item:use("exec_command",{cmd:"touch made-by-codex",sandbox_permissions:"require_escalated",justification:"파일 만들기"})};
     return {text,item:say("답: " + text.trim().split("\n").at(-1).slice(0,60))};
 }
@@ -44,6 +47,7 @@ export async function model() {
             if (!req.url.endsWith("/responses")) return res.writeHead(404).end();
             n++;
             const {text,item} = answerTo(JSON.parse(body)), response = {id:"r" + n,usage:{input_tokens:1,output_tokens:1,total_tokens:2}};
+            asked.push({key:req.headers.authorization?.replace("Bearer ",""),text});
             setTimeout(() => {
                 res.writeHead(200,{"content-type":"text/event-stream"});
                 const events = [item].flat().flatMap((one,output_index) => [["response.output_item.added",{output_index,item:{...one,...(one.content ? {content:[]} : {})}}],["response.output_item.done",{output_index,item:one}]]);

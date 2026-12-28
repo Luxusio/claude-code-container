@@ -336,7 +336,7 @@ await sandbox(async t => {
             await settings("environments"); await environments().locator('[data-key="profile"]').selectOption("work"); await status("실행 중");
             const question = page.locator("dialog",{has:page.locator(".env-review")});
             await environments().getByRole("button",{name:"교체",exact:true}).click(); await question.getByText("끝나는 세션 2개").waitFor();
-            await question.getByText(/사라지는 임시 파일 \d+개/).waitFor(); await question.getByText(/^\/home\/ccc/).first().waitFor();
+            await question.getByText(/사라지는 파일 \d+개/).waitFor(); await question.getByText(/^\/home\/ccc/).first().waitFor();
             const shown = (await question.locator("li").allTextContents()).join("; ");
             assert.equal((shown.match(/진행 중인 작업은 끊기고 대화 기록은 남습니다/g) ?? []).length,2,shown);
             await picture("replace-question");

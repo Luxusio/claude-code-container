@@ -13,7 +13,7 @@ const checkName = createWorkspaceBranchValidation({utf8ByteLength:text => Buffer
 const isRef = (ref: string) => { try { return checkName(ref) === ref && !ref.startsWith("+"); } catch { return false; } };
 /** Kept in the state and shown, so an address with a password or token is refused. */
 export function checkRepository(url: string, ref?: string) {
-    if (!isRepositoryAddress(url)) throw new PluginError("repository-invalid","https, http 또는 ssh 저장소 주소를 입력하세요. 비밀번호나 토큰은 주소에 넣지 않습니다.");
+    if (!isRepositoryAddress(url)) throw new PluginError("repository-invalid","https, http 또는 ssh 저장소 주소를 입력하세요. 비밀번호나 토큰은 주소에 넣지 않습니다. 이 컴퓨터에 있는 저장소는 '폴더'에서 추가하세요.");
     if (ref !== undefined && !isRef(ref)) throw new PluginError("repository-invalid","브랜치나 태그 이름을 확인하세요.");
 }
 
@@ -25,7 +25,7 @@ async function git(cwd: string, args: Args, input: string | undefined, limit: nu
     const {code,out,err,stopped} = await ask(args,{cwd,config,input,limit,signal,timeout:maximum,env})
         // The system reports a missing working folder in the same way. That one belongs to CCC.
         .catch(error => {
-            if (missing(error) && existsSync(cwd)) throw new PluginError("git-missing","이 컴퓨터에 Git이 설치되어 있지 않습니다.");
+            if (missing(error) && existsSync(cwd)) throw new PluginError("git-missing","Git is not installed on this computer. Install it, then try again.");
             throw error;
         });
     if (stopped === "size") throw new PluginError("package-too-large","저장소의 파일이 너무 큽니다.");

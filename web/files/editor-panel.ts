@@ -1,7 +1,8 @@
 import "./files.css";
 import { RequestError, type PanelModule, type Scope, type Send } from "../app/contract";
 import { explain, type Explained } from "../app/errors";
-import { isLetter, shortcut } from "../app/keys";
+import { folderLabel, showFolder } from "../app/folder";
+import { hasKeys, isLetter, shortcut } from "../app/keys";
 import { load, page } from "../app/page";
 import { button, empty, h, loading, notice, setButton, type NoticeContent, type NoticeStep, setTip } from "../ui";
 import { copyName } from "./copies";
@@ -49,10 +50,19 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         action:{label:"파일 목록 열기",run() { page().open("files"); }}});
     const status = h("div",{class:"file-status",attrs:{"aria-live":"polite"}});
     const coming = loading("파일을 여는 중","text");
+    /** Why the file that the user chose last does not open. It stands where they look for it, until they choose another one. */
+    const refusal = h("div",{class:"file-status",hidden:true,attrs:{"aria-live":"polite"}});
     let told = "";
+    function refuse(target?: FileTarget, error?: unknown) {
+        const why = target && explain(error), {project = "",checkout = "",path = ""} = target ?? {};
+        refusal.hidden = !why;
+        refusal.replaceChildren(...(why ? [notice({...why,title:"‘" + path.split("/").at(-1) + "’ 파일을 여기서 열지 못했습니다"},
+            {again:() => open(target!),close:() => { refuse(); },next:{label:folderLabel,run:() => showFolder(app,project,checkout)}},{strip:true})] : []));
+        draw();
+    }
     /** The user chose this file last, and its content has not arrived. */
     let opening: FileTarget | undefined;
-    root.append(h("div",{class:"editor"},bar,none,coming,buffer,status));
+    root.append(h("div",{class:"editor"},refusal,bar,none,coming,buffer,status));
 
     const current = () => documents.get(place(scope));
     /** Of a closed file only the text of its save counts. */
@@ -121,7 +131,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         bar.hidden = !d;
         // It may be in another folder than the one the editor showed last.
         const arriving = !d && opening !== undefined && same(opening.from,page().store.scope());
-        none.hidden = !!d || arriving;
+        none.hidden = !!d || arriving || !refusal.hidden;
         coming.hidden = !arriving;
         buffer.hidden = !d;
         setButton(save,{busy:d?.saving !== undefined,blocked:!d || !dirty(d) ? nothingToSave : d.outside === undefined ? "" : decideFirst});
@@ -164,6 +174,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         const request = ++wanted, key = place(target);
         // The earlier choice counts no more, also if this file needs no reading.
         opening = undefined;
+        refuse();
         // A later choice wins, whatever order the answers arrive in.
         const late = () => {
             if (request !== wanted) return true;
@@ -202,7 +213,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             buffer.append(element);
             const made: Document = {target,root:element,revision:content.revision,mode:content.mode,bom:next.bom,newline:next.newline,saved:next.text,
                 sent:new Set(),turn:0,
-                message:next.mixed ? "줄 끝 문자가 섞인 파일입니다. 기존 줄은 그대로 두고 새 줄만 LF로 저장합니다." : "UTF-8 · " + shortcut("S") + "로 저장",
+                message:next.mixed ? "줄 끝 문자가 섞인 파일입니다. 기존 줄은 그대로 두고 새 줄만 LF로 저장합니다." : "UTF-8" + (hasKeys() ? " · " + shortcut("S") + "로 저장" : ""),
                 editor:module.edit(element,target.path,next.text,() => {
                     made.message = dirty(made) ? "저장하지 않은 변경" : "";
                     if (!dirty(made)) made.refused = undefined;
@@ -213,7 +224,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         } catch (error) {
             if (late()) return;
             taken();
-            app.failed(error,{again:() => open(target)});
+            refuse(target,error);
         } finally {
             if (request === wanted) {
                 opening = undefined;
@@ -335,6 +346,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     return {
         setVisible(next) { visible = next; if (visible) void look(); watch(); },
         setScope(next) {
+            if (!same(scope,next)) refuse();
             scope = next;
             for (const [key,d] of documents) if (key !== place(scope) && untouched(d)) void leave(key,d);
             draw();

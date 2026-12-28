@@ -13,7 +13,7 @@ npm install
 npm run install:global
 ```
 
-`/usr/local/bin`에 쓸 권한이 없다고 나오면 마지막 명령만 `sudo npm run install:global`로 다시 실행하세요. Docker나 Podman이 있으면 컨테이너 이미지도 만들기 때문에 처음에는 오래 걸립니다. 지금 만들지 않으려면 `npm run install:global -- --skip-image`를 쓰세요.
+`/usr/local/bin`에 쓸 권한이 없다고 나오면 함께 나온 `sudo` 명령을 그대로 실행하세요. Docker나 Podman이 있으면 컨테이너 이미지도 만들기 때문에 처음에는 오래 걸립니다. 지금 만들지 않으려면 `npm run install:global -- --skip-image`를 쓰세요.
 
 설치만으로 시작되는 프로그램은 없습니다.
 
@@ -49,9 +49,11 @@ CCC의 데이터는 `~/.ccc`에 있습니다. 프로젝트 파일은 원래 폴�
 
 ## 업데이트
 
-새 소스를 받아 `npm install`과 `npm run install:global`을 다시 실행합니다. **계정 및 설정 → 서버**에 새 버전이 표시되면 **다시 시작해서 적용**을 누르세요.
+새 소스를 받아 `npm install`과 `npm run install:global`을 다시 실행합니다. 이미 있는 컨테이너 이미지는 그대로 둡니다. 새 이미지로 바꾸려면 `npm run install:global -- --image`를 쓰세요. **계정 및 설정 → 서버**에 새 버전이 표시되면 **다시 시작해서 적용**을 누르세요.
 
 새 버전이 시작되지 않거나 실행 중인 세션에 연결할 수 없으면 CCC는 서버를 바꾸지 않고 이유와 먼저 끝내야 할 세션을 알려 줍니다.
+
+Windows에서는 버전마다 `%LOCALAPPDATA%\Programs\ccc\releases` 안에 따로 설치합니다. 열려 있는 세션은 쓰던 버전으로 계속 실행하고, 아무도 쓰지 않는 이전 버전은 다음에 설치할 때 지웁니다.
 
 이전 버전이 만든 컨테이너는 이 컴퓨터의 Docker를 제어할 수 있어서, 업데이트한 뒤 컨테이너마다 첫 시작이 거절됩니다. 실행 중인 컨테이너도 새 세션은 거절하고 이미 열린 세션은 계속 실행합니다. 기존 컨테이너는 그대로 있습니다. 필요한 파일을 옮긴 뒤 교체하는 방법은 [README](../../README.md#after-updating-from-an-older-version)에 있습니다.
 

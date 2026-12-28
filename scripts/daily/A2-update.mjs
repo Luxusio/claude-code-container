@@ -1,90 +1,170 @@
-// A2: a new version is installed over the running one, while Claude works in a session.
+// A2: a newer CCC is installed while the server, a shell and Claude run, and applied in the page. Then back to the older one, and removed.
 import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { delimiter, join } from "node:path";
+import { accessSync, constants, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { delimiter, join, relative, resolve, sep } from "node:path";
 import { rebuildPage } from "../real-tests/system-page-build.mjs";
-import { alive, delay, task, until, windows } from "./kit.mjs";
+import { alive, task, until, windows } from "./kit.mjs";
 
-const next = "99.0.1", {version} = JSON.parse(readFileSync(new URL("../../package.json",import.meta.url),"utf8"));
-await task("A2","세션이 도는 동안 업데이트",async t => {
-    // Other tasks use the same installation, so this one gets a copy.
-    const shared = process.env.DAILY_CCC, own = join(t.home,"npm"), packs = join(t.home,"packs"), packed = readdirSync(shared).find(f => f.endsWith(".tgz"));
-    cpSync(shared,own,{recursive:true,verbatimSymlinks:true});
-    mkdirSync(packs);
-    cpSync(join(shared,packed),join(packs,"old.tgz"));
-    const tar = (...args) => execFileSync("tar",args,{cwd:packs,windowsHide:true}), content = join(packs,"package");
-    tar("-xzf","old.tgz");
-    for (const [file,from,to] of [["dist/utils.js",`"${version}"`,`"${next}"`],["package.json",`"version": "${version}"`,`"version": "${next}"`]]) {
-        const text = readFileSync(join(content,file),"utf8");
-        assert(text.includes(from),file);
-        writeFileSync(join(content,file),text.replaceAll(from,to));
+const {show,sessions} = createRequire(import.meta.url)("../real-tests/page-moves.cjs");
+const root = resolve(import.meta.dirname,"../.."), old = JSON.parse(readFileSync(join(root,"package.json"),"utf8")).version, next = old.replace(/\d+$/,n => String(Number(n) + 1));
+
+/** The package that npm would download, and one of the next release: other version numbers and other page files. */
+function pack(target, version) {
+    let folder = root;
+    if (version !== old) {
+        folder = join(target,"source");
+        cpSync(root,folder,{recursive:true,filter:path => !relative(root,path).split(sep).some(part => part === "node_modules" || part === ".git" || part === "results")});
+        execFileSync(process.execPath,[join(folder,"scripts/set-release-version.mjs"),version]);
+        const file = join(folder,"dist/utils.js"), text = readFileSync(file,"utf8");
+        assert(text.includes(`"${old}"`));
+        writeFileSync(file,text.replaceAll(`"${old}"`,`"${version}"`));
+        rebuildPage(join(folder,"dist/web/assets"),version);
     }
-    rebuildPage(join(content,"dist/web/assets"),next);
-    tar("-czf","new.tgz","package");
-    const path = Object.keys(t.env).find(n => n.toUpperCase() === "PATH");
-    t.env[path] = (windows ? own : join(own,"bin")) + delimiter + t.env[path];
-    for (const name of ["HTTPS_PROXY","HTTP_PROXY","NO_PROXY","NODE_EXTRA_CA_CERTS","npm_config_cache"]) if (process.env[name]) t.env[name] = process.env[name];
+    execFileSync(windows ? "npm.cmd" : "npm",["pack","--ignore-scripts","--pack-destination",windows ? `"${target}"` : target],{cwd:folder,shell:windows,stdio:"pipe"});
+    return join(target,`claude-code-container-${version}.tgz`);
+}
 
-    const project = t.folder("가게 shop",{git:true});
+await task("A2","쓰는 중에 업데이트",async t => {
+    // npm installs into the folder of the user, not into the one that the other tasks share.
+    const prefix = windows ? join(t.env.APPDATA,"npm") : join(t.home,".npm-global"), downloads = join(t.home,"Downloads"), project = t.folder("가게 shop",{git:true,files:{"count.mjs":"let i = 0;\nsetInterval(() => console.log(\"n\" + ++i),500);\n"}});
+    for (const folder of [prefix,downloads]) mkdirSync(folder,{recursive:true});
+    const path = Object.keys(t.env).find(n => n.toUpperCase() === "PATH"), [,...others] = t.env[path].split(delimiter);
+    t.env[path] = [windows ? prefix : join(prefix,"bin"),...others].join(delimiter);
     t.settleClaude(project);
+    // How this computer reaches the registry of npm is its own business, and not that of CCC.
+    const network = Object.fromEntries(Object.entries(process.env).filter(([name]) => /^(npm_config_|HTTPS?_PROXY$|NO_PROXY$|NODE_EXTRA|SSL_CERT)/i.test(name)));
+    const packages = {[old]:pack(downloads,old),[next]:pack(downloads,next)};
+    const terminal = t.terminal(t.home,{env:{...network,npm_config_prefix:prefix,npm_config_update_notifier:"false"}});
+    const install = async version => {
+        const {text,code} = await terminal.run(`npm install -g --allow-scripts=node-pty "${packages[version]}"`,300000);
+        assert.equal(code,0,text);
+        assert.doesNotMatch(text,/npm error/i);
+        assert.equal((await terminal.run("ccc --version")).text,version);
+    };
+
+    if (!windows) {
+        const writable = (() => { try { accessSync("/usr/local/bin",constants.W_OK); return true; } catch { return false; } })();
+        if (writable) t.skip("installing from source without the right to write","this user may write to /usr/local/bin");
+        else await t.also("installing from source says what to type without the right to write",async () => {
+            const source = t.terminal(root,{rows:20}), {text,code} = await source.run("npm run install:global -- --skip-image");
+            assert.notEqual(code,0);
+            assert.match(text,/\/usr\/local\/bin/);
+            assert.match(text,/sudo .*npm run install:global -- --skip-image/);
+            source.close();
+        });
+    }
+    await t.step("npm installs " + old,() => install(old));
     const server = await t.step("ccc agent serve shows an address",() => t.serve(project));
     const {open} = await t.browser(), page = await open(server.url);
-    const log = page.getByRole("log",{name:"대화"}), text = words => log.getByText(words,{exact:true}), field = page.locator(".term:visible").getByLabel("세션에 할 말").or(page.getByPlaceholder("안녕에 말하기")).first();
-    const say = async words => { await field.click(); await page.keyboard.insertText(words); await page.keyboard.press("Enter"); };
-    const answered = async (words, timeout = 10000) => { await text("답: " + words).first().waitFor({timeout}); assert.equal(await text("답: " + words).count(),1); };
-    await t.step("a talk begins",async () => { await t.session(page,"가게 shop","claude"); await field.waitFor(); await say("안녕"); await answered("안녕"); });
-    const owner = t.owner().identity.pid;
-
-    await say("오래 걸리는 일");
-    const user = t.terminal(t.home);
-    await t.step("npm installs the new version while Claude works",async () => {
-        const {text: printed,code} = await user.run(`npm install --global --prefix "${own}" --allow-scripts=node-pty "${join(packs,"new.tgz")}"`,180000);
-        assert.equal(code,0,printed);
-        assert.equal((await user.run("ccc --version")).text,next);
-    });
-    await t.step("the talk went on meanwhile",async () => { await answered("오래 걸리는 일",20000); await say("설치한 뒤"); await answered("설치한 뒤"); });
-    await field.fill("쓰다 만 글");
-    await t.step("the home page tells about it",async () => {
-        await page.getByText("홈",{exact:true}).first().click();
-        await delay(1500);
-        await t.picture(page,"home");
-        await page.getByText(`CCC ${next}이(가) 설치되었습니다`).waitFor({timeout:1000});
-    });
-    await t.step("the settings offer the new version",async () => {
+    const log = page.getByRole("log",{name:"대화"}), field = page.locator(".term").getByLabel("세션에 할 말"), panel = page.locator(".sys-panel");
+    const say = async text => { await field.click(); await page.keyboard.insertText(text); await page.keyboard.press("Enter"); await log.getByText("답: " + text).waitFor(); };
+    const settings = async () => {
         await page.locator("#settings").click();
-        await page.locator(".sections summary").click();
-        await t.picture(page,"settings");
-        await page.locator(".sections").getByText("서버",{exact:false}).first().click();
-        await page.getByText(`CCC ${next} 설치됨`).waitFor({timeout:10000});
-        await t.picture(page,"offer");
+        const entry = page.locator('.sections [data-section="system"]');
+        await entry.waitFor({state:"attached"});
+        if (await entry.evaluate(e => Boolean(e.closest("details:not([open])")))) await page.locator(".sections summary").click();
+        await entry.click();
+        await panel.getByText("실행 시간").waitFor();
+    };
+    const versionShown = () => panel.locator("dt",{hasText:/^버전$/}).locator("+ dd").textContent();
+
+    const shell = await t.step("a shell counts",async () => {
+        await t.session(page,"가게 shop","shell");
+        await until(async () => (await t.screen(page)).trim(),"the prompt of the shell");
+        await page.keyboard.type("node count.mjs\n");
+        await t.sees(page,"n3");
+        return (await sessions(page)).find(s => s.refs.runtime === "shell").id;
     });
-    await t.step("one click and a yes apply it",async () => {
-        const before = t.server().identity.pid;
-        await page.getByRole("button",{name:"다시 시작해서 적용"}).click();
-        await page.locator("dialog[open]").getByRole("button",{name:"다시 시작",exact:true}).click();
-        await until(() => t.server() && t.server().identity.pid !== before,"the next server",10000);
-        await page.getByText("서버를 다시 시작했습니다.",{exact:false}).first().waitFor({timeout:10000});
-        await t.picture(page,"applied");
-        // The new page starts empty, so the browser asks before words that were not sent are lost.
-        let asked = "";
-        page.once("dialog",d => { asked = d.type(); void d.accept(); });
-        await page.getByRole("button",{name:"새 버전으로 새로고침"}).click();
-        await page.locator(".sys-panel dd").getByText(next).first().waitFor({timeout:10000});
-        await t.picture(page,"reloaded");
-        assert.equal(asked,"beforeunload","the browser asked first");
-        assert.equal(await page.getByRole("button",{name:"다시 시작해서 적용"}).isVisible(),false);
+    const talk = await t.step("Claude answers",async () => {
+        await t.session(page,"가게 shop","claude");
+        await say("안녕");
+        return (await sessions(page)).find(s => s.refs.runtime === "claude").id;
     });
-    await t.step("the session lives, with the whole talk",async () => {
-        assert(alive(owner) && t.owner().identity.pid === owner,"the process that holds the session is the same");
-        await page.locator(".tree .project").filter({hasText:"가게 shop"}).first().click();
-        await delay(1000);
-        await t.picture(page,"project-after");
-        await page.locator("body").getByText("안녕",{exact:true}).filter({visible:true}).first().click();
-        await answered("오래 걸리는 일");
-        await say("업데이트한 뒤");
-        await answered("업데이트한 뒤");
-        await t.picture(page,"talk-after");
+    const pids = async () => (await sessions(page)).map(s => [s.id,s.pid]).sort(), before = await pids();
+    assert(before.length === 2 && before.every(([,pid]) => alive(pid)));
+
+    /** Both sessions are the same processes, and both views show them. Ends at the talk. */
+    const goOn = async () => {
+        assert.deepEqual(await pids(),before);
+        await show(page,shell);
+        const count = async () => Number(/n(\d+)\s*$/.exec(await t.screen(page))?.[1] ?? 0), from = await until(count,"the shell on the page",10000);
+        await until(async () => await count() > from + 1,"the shell counts on",10000);
+        await show(page,talk);
+        await log.getByText("답: 안녕",{exact:true}).waitFor();
+    };
+    const update = async (version, name) => {
+        const words = [`${version}에 보낼 글`,"둘째 줄 " + version], typed = words.join("\n");
+        await t.step(`npm installs ${version} while words are typed but not sent`,async () => {
+            await show(page,talk);
+            await field.click();
+            await page.keyboard.insertText(typed);
+            await install(version);
+            await goOn();
+            assert.equal(await field.inputValue(),typed);
+        });
+        await t.step("the page offers " + version,async () => {
+            await settings();
+            await panel.getByText(`CCC ${version} 설치됨`).waitFor({timeout:10000});
+            await t.picture(page,name + "-offered");
+        });
+        await t.step("a cancelled question changes nothing",async () => {
+            const {pid} = t.server().identity;
+            await panel.getByRole("button",{name:"다시 시작해서 적용"}).click();
+            await page.locator("dialog[open]").getByRole("button",{name:"취소"}).click();
+            await page.locator("dialog[open]").waitFor({state:"detached"});
+            assert.equal(t.server().identity.pid,pid);
+        });
+        await t.step(`"다시 시작해서 적용" brings ${version}`,async () => {
+            await panel.getByRole("button",{name:"다시 시작해서 적용"}).click();
+            // Many people press everything twice.
+            await page.locator("dialog[open]").getByRole("button",{name:"다시 시작",exact:true}).dblclick();
+            await panel.getByText("다시 시작하는 중입니다").waitFor({timeout:1000});
+            await panel.getByText("서버를 다시 시작했습니다").waitFor({timeout:10000});
+            await t.picture(page,name + "-applied");
+            assert.equal(await versionShown(),version);
+            assert.equal(await panel.getByText("설치됨").isVisible(),false);
+        });
+        await t.step("the sessions go on and the words are there, with " + version,async () => {
+            await goOn();
+            assert.equal(await field.inputValue(),typed);
+        });
+        const reload = page.getByRole("button",{name:"새 버전으로 새로고침"});
+        await t.step("the page asks before it loads itself again and would lose the words",async () => {
+            const asked = page.waitForEvent("dialog",{timeout:5000}).then(async dialog => { const type = dialog.type(); await dialog.dismiss(); return type; });
+            await reload.click();
+            assert.equal(await asked,"beforeunload");
+            assert.equal(await field.inputValue(),typed);
+            await t.picture(page,name + "-stayed");
+        });
+        await t.step("the words are sent once, and the new page shows everything",async () => {
+            await field.click();
+            await page.keyboard.press("Enter");
+            await log.getByText("답: " + words[1]).waitFor();
+            assert.equal(t.said.claude.filter(m => m.text.includes(words[0])).length,1);
+            await Promise.all([page.waitForEvent("load"),reload.click()]);
+            await goOn();
+            await log.getByText("답: " + words[1]).waitFor();
+            assert.equal(await reload.isVisible(),false);
+            await t.picture(page,name + "-reloaded");
+        });
+    };
+    await update(next,"newer");
+    await update(old,"older");
+    await t.step("the server ends with Ctrl+C",() => server.stop());
+    await t.step("removed with npm, ~/.ccc stays",async () => {
+        const {text,code} = await terminal.run("npm uninstall -g claude-code-container",120000);
+        assert.equal(code,0,text);
+        assert.equal(existsSync(join(prefix,windows ? "ccc.cmd" : "bin/ccc")),false);
+        assert.notEqual((await terminal.run("ccc --version")).code,0);
+        assert(existsSync(join(t.home,".ccc/server/projects.json")));
     });
-    await t.step("Ctrl+C in the first terminal ends the new server too",() => server.stop());
+    await t.step("installed once more, the project and the sessions are there",async () => {
+        await install(old);
+        const again = await t.serve(project);
+        await page.goto(again.url);
+        await goOn();
+        await again.stop();
+    });
 });

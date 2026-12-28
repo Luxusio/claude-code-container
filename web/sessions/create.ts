@@ -312,7 +312,10 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
         update();
     }
     // A tool was installed or removed while the dialog is open.
-    const offTools = app.onEvents(["tools.changed"],() => void page().store.loadOptions().then(now => { ({missing} = now); draw(); },() => undefined));
+    const lookAgain = () => void page().store.loadOptions().then(now => { const before = missing.join(); ({missing} = now); if (before !== missing.join()) draw(); },() => undefined);
+    const offTools = app.onEvents(["tools.changed"],lookAgain);
+    // Nobody tells of a tool that the user installs outside of CCC, so whoever comes back from there finds it.
+    window.addEventListener("focus",lookAgain);
     let start: (() => Promise<Session>) | undefined, session: Session | undefined, asked: Promise<Session> | undefined;
     runtime.root.addEventListener("change",() => { named = true; tool = runtime.value; });
     environment.addEventListener("change",() => { open = replaced = false; why.hidden = true; wanted.environment = environment.value; });
@@ -350,6 +353,6 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
         },
         started:() => ({session,asked}),
         /** The dialog was closed. */
-        end() { container.end(); offTools(); },
+        end() { container.end(); offTools(); window.removeEventListener("focus",lookAgain); },
     };
 }

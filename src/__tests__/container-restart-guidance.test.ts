@@ -79,9 +79,10 @@ describe("container restart guidance", () => {
     });
 
     it("names the command that removes a container with host Docker access, what is lost, and the way to keep it", () => {
-        const error = new ContainerSocketAccessError("/projects/a b", "docker", "work"), message = formatContainerStartupError(error, false, "linux");
+        const error = new ContainerSocketAccessError("/projects/a b", "docker", "work", "0123456789ab".repeat(5)), message = formatContainerStartupError(error, false, "linux");
         expect(posixCommand(message)).toBe("(cd '/projects/a b' && CCC_PROFILE='work' ccc --runtime docker rm)");
         expect(message).toContain("Copy what you need from it first");
+        expect(message).toContain("docker cp 0123456789ab:/path/in/the/container .");
         // The variable keeps the access and not the container: a later start may recreate it.
         expect(message).toMatch(/To keep the access .*ccc docker-access on in this folder instead\. Copy the files first in that case too/);
         expect(message).not.toMatch(/keep this container/);
