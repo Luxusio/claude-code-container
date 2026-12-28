@@ -164,7 +164,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         if (thread.session && !thread.talk && !isAsked(thread)) return app.select({project:thread.project ?? project!.id,session:thread.session});
         if (!thread.talk && !own) return;
         const at = thread.talk ?? {runtime:own!.refs.runtime,environment:own!.refs.environment as "local" | "docker",profile:own!.refs.profile ?? "default",checkout:own!.refs.cwdRef};
-        const {folder} = thread, talk = {...at,id:thread.id,at:thread.at,title:thread.title || undefined,...(thread.app ? {app:true as const} : {}),...(thread.open ? {open:true as const} : {})};
+        const {folder} = thread, talk = {...at,id:thread.id,at:thread.at,title:thread.title || undefined,...(thread.app ? {app:true as const} : {}),...(thread.unopenable ? {unopenable:true as const} : {}),...(thread.open ? {open:true as const} : {})};
         return void (folder ? openTalk(app,{...folder,talks:[]},talk) : import("../sessions/past").then(({continueTalk}) => continueTalk(app,project!,{...talk,checkout:talk.checkout ?? project!.checkouts[0].id}))).catch(error => { app.failed(error); });
     }
     /** For a conversation that another program has open. */
@@ -191,7 +191,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     }
     function actions(thread: ShownThread): MenuItem[] {
         const own = sessionOf(thread.session), isDone = thread.state === "done", more = own ? sessionMenu(app,own).filter(i => i.data?.action !== "archive") : [];
-        const talkOf = thread.talk && {...thread.talk,id:thread.id,at:thread.at,title:thread.title || undefined,...(thread.app ? {app:true as const} : {})} as FoundTalk | undefined;
+        const talkOf = thread.talk && {...thread.talk,id:thread.id,at:thread.at,title:thread.title || undefined,...(thread.app ? {app:true as const} : {}),...(thread.unopenable ? {unopenable:true as const} : {})} as FoundTalk | undefined;
         return [
             {label:isDone ? "완료 표시 지우기" : "완료로 표시",blocked:thread.state === "working" ? "일하는 중입니다." : thread.state === "waiting" ? "답변을 기다립니다." : "",data:{action:"done"},run:() => change("스레드 표시","threadFinish",{thread:thread.id,done:!isDone})},
             ...(isAsked(thread) ? [{label:"터미널에서 이어가기",blocked:thread.runs ? "답을 기다리는 중입니다." : "",data:{action:"terminal"},run:() => { openThere(thread); }}] : thread.session ? [{label:"터미널로 보기",data:{action:"terminal"},run:() => { inTerminal(thread.session); }}] : []),

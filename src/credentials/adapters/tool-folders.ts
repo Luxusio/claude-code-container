@@ -1,8 +1,8 @@
 import { spawnSync } from "node:child_process";
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, statSync, symlinkSync, type Stats } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join, posix } from "node:path";
-import { makeFolders, removeBelow, replaceBelow, within } from "@ccc/safe-files";
+import { makeFolders, readBelow, removeBelow, replaceBelow, within } from "@ccc/safe-files";
 import { writeJsonFileAtomically } from "@ccc/device-lab/device-lab-shared-state.js";
 import { ownToolFolder, ownToolsDir } from "../../home-layout.js";
 import { CONTAINER_ENV_VALUE } from "../../utils.js";
@@ -25,12 +25,18 @@ function clear(root: string, path: string, isFine: (found: ReturnType<typeof lst
 }
 
 const mostBytes = 32 * 1024 * 1024;
-type Copied = Record<string,string>;
+type Stamps = Record<string,string>;
+/** What one was when it was copied, and how large the copy became. The copy has its time. */
+interface Told { at: number; size: number; copy: number }
+/** `talks`: as long as they are still copied. */
+interface Copied { settings: Stamps; talks?: Record<string,Told> }
+/** Without a readable record everything is copied again. */
 function copiedBefore(file: string): Copied {
     try {
-        const known: unknown = JSON.parse(readFileSync(file,"utf8"));
-        return typeof known === "object" && known !== null && !Array.isArray(known) ? known as Copied : {};
-    } catch { return {}; } // Then everything is copied again.
+        const known = JSON.parse(readFileSync(file,"utf8")) as Partial<Copied> | null, isMap = (value: unknown) => typeof value === "object" && value !== null && !Array.isArray(value);
+        if (known && isMap(known.settings) && (known.talks === undefined || isMap(known.talks))) return known as Copied;
+    } catch { /* There is none, or it is damaged. */ }
+    return {settings:{},talks:{}};
 }
 /** Of a database that is in use, only SQLite itself can make a whole copy. A container could write in it before, so another process with
  *  a limit opens it. */
@@ -45,22 +51,31 @@ function databaseCopy(path: string): Buffer {
     } finally { rmSync(folder,{recursive:true,force:true}); }
 }
 /** Brings the settings of this computer into the own folder. What changed here since the last time wins. Whatever else a container
- *  changed stays its own. */
-function bring(from: string, to: string, folder: ToolFolder, before: Copied, first: boolean): Copied {
-    const now: Copied = {};
+ *  changed stays its own. Containers of earlier versions could write in the folder of this computer, so its files are read without following a link. */
+function bring(from: string, to: string, folder: ToolFolder, {settings:before,talks}: Copied): Copied {
+    const now: Stamps = {}, told = talks && {...talks};
+    /** Of what a tool writes itself, the copy is only replaced as long as nothing in a container has touched it. */
+    function bringState(inner: string, at: string, found: Stats) {
+        const time = Math.round(found.mtimeMs), known = talks?.[inner], copy = stateOf(join(to,inner));
+        const isNews = talks !== undefined && (known?.at !== time || known.size !== found.size);
+        // What is new in a database can still be only in the file beside it.
+        const isUntouched = copy === undefined || !stateOf(join(to,inner + "-wal")) && known !== undefined && copy.isFile() && copy.size === known.copy && Math.round(copy.mtimeMs) === known.at;
+        if (!(isNews && isUntouched) && !(folder.own.includes(inner) && copy === undefined)) return;
+        const bytes = inner.endsWith(".db") ? databaseCopy(at) : readBelow(from,inner,mostBytes);
+        // The lists of conversations go by the time of the file.
+        replaceBelow(to,inner,bytes,{mode:0o600,folders:0o700,time});
+        if (told) told[inner] = {at:time,size:found.size,copy:bytes.length};
+    }
     const each = (path: string) => {
         const source = path ? join(from,path) : from;
         for (const name of readdirSync(source)) {
             const inner = path ? path + "/" + name : name, at = join(source,name);
-            if (isLeftOut(folder,inner,first)) continue;
+            if (isLeftOut(folder,inner,talks !== undefined)) continue;
             try {
                 const found = lstatSync(at);
                 if (found.isDirectory()) { now[inner + "/"] = "folder"; each(inner); continue; }
                 if (!found.isFile() && !found.isSymbolicLink() || found.size > mostBytes) continue;
-                if (isOwnState(folder,inner)) {
-                    if (!stateOf(join(to,inner))) replaceBelow(to,inner,inner.endsWith(".db") ? databaseCopy(at) : readFileSync(at),{mode:0o600,folders:0o700});
-                    continue;
-                }
+                if (isOwnState(folder,inner)) { if (found.isFile()) bringState(inner,at,found); continue; }
                 const stamp = [found.size,found.mtimeMs,found.ino,found.mode].join(" ");
                 if (before[inner] !== stamp) {
                     clear(to,inner,old => !old!.isDirectory());
@@ -71,7 +86,7 @@ function bring(from: string, to: string, folder: ToolFolder, before: Copied, fir
                         makeFolders(to,posix.dirname(inner) === "." ? "" : posix.dirname(inner),0o700);
                         removeBelow(to,inner);
                         within(to,posix.dirname(inner) === "." ? "" : posix.dirname(inner),held => { held.verify(); symlinkSync(target,join(held.at,name)); });
-                    } else replaceBelow(to,inner,readFileSync(at),{mode:found.mode & 0o700 | 0o600,folders:0o700});
+                    } else replaceBelow(to,inner,readBelow(from,inner,mostBytes),{mode:found.mode & 0o700 | 0o600,folders:0o700});
                 }
                 now[inner] = stamp;
             } catch (error) {
@@ -86,12 +101,13 @@ function bring(from: string, to: string, folder: ToolFolder, before: Copied, fir
         if (!path.endsWith("/")) removeBelow(to,path);
         else if (!readdirSync(join(to,path)).length) removeBelow(to,path.slice(0,-1));
     } catch { /* A container has something else there. */ }
-    return now;
+    return {settings:now,...(told ? {talks:told} : {})};
 }
 
 /** Prepares the folder that containers of this profile have in the place of this one of the user, with the present settings of this computer.
- *  Neither a login nor anything else of this computer is shared, so nothing that a tool does here changes what a container needs. */
-export function toolBind({hostDir,containerDir}: CredentialMount, hostPath: string, profile?: string): ToolBind {
+ *  Neither a login nor anything else of this computer is shared, so nothing that a tool does here changes what a container needs.
+ *  `isShared`: a container of an earlier version, which writes its conversations in the folder of this computer, may still be there. */
+export function toolBind({hostDir,containerDir}: CredentialMount, hostPath: string, profile?: string, isShared: () => boolean = () => false): ToolBind {
     const folder = toolFolders[hostDir];
     // A profile with settings of its own has a folder that no tool on this computer reads. CCC in a container passes on what that one has.
     if (!folder || hostPath !== join(homedir(),hostDir) || process.env.container === CONTAINER_ENV_VALUE) return {hostPath,containerPath:containerDir};
@@ -99,8 +115,11 @@ export function toolBind({hostDir,containerDir}: CredentialMount, hostPath: stri
     mkdirSync(own,{recursive:true,mode:0o700});
     if (!folder.empty) {
         mkdirSync(join(root,"copied"),{recursive:true,mode:0o700});
-        const first = !stateOf(record), before = copiedBefore(record), after = bring(hostPath,own,folder,before,first);
-        if (first || JSON.stringify(after) !== JSON.stringify(before)) writeJsonFileAtomically(record,after);
+        const before = copiedBefore(record);
+        // Asked first: what such a container wrote until it was gone is copied then.
+        const isLast = before.talks !== undefined && !(folder.conversations.length && isShared());
+        const {settings,talks} = bring(hostPath,own,folder,before), after: Copied = {settings,...(isLast || !talks ? {} : {talks})};
+        if (JSON.stringify(after) !== JSON.stringify(before)) writeJsonFileAtomically(record,after);
     }
     return {hostPath:own,containerPath:containerDir};
 }

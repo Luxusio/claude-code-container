@@ -34,12 +34,13 @@ export const groups = (threads: readonly ShownThread[]) => (["waiting","working"
     return own.length ? [{state,threads:own}] : [];
 });
 /** One line below the title. */
-export function lineOf({state,text,why,asks,words,app,failed}: ShownThread) {
+export function lineOf({state,text,why,asks,words,app,unopenable,failed}: ShownThread) {
     if (state === "waiting") return text ?? (asks?.length ? asks[0].choices?.[0].question ?? "허락을 기다립니다" : why === "stuck" ? "막혔습니다" : "답을 기다립니다");
     if (state === "working") return text ?? "일하는 중";
     if (text) return text;
     if (failed) return "답하지 못했습니다. 터미널에서 이어가면 까닭을 볼 수 있습니다.";
     if (app) return "앱에서 나눈 대화";
+    if (unopenable) return "이어갈 수 없는 대화";
     return words?.answer ? "마지막 답: " + words.answer : words?.said ? "내 마지막 말: " + words.said : "";
 }
 /** Only these take what the user writes here. The others open in their terminal or their app. */

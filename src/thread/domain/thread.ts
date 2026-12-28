@@ -50,6 +50,8 @@ export interface Thread {
     steps?: {done: number; all: number};
     /** Only its desktop app opens it, or another program has it open now. */
     app?: true;
+    /** Nothing opens it any more. */
+    unopenable?: true;
     open?: true;
     /** Its last run ended without an answer. */
     failed?: true;
