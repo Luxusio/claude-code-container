@@ -53,6 +53,15 @@ describe("QEMU owned data", () => {
         expect(execute).toHaveBeenCalledOnce();
     });
 
+    it("names no deleted snapshot as the current one", () => {
+        for (const [active, left] of [["old", null], ["other", "other"]] as const) {
+            const { ports, lab } = dataPorts(), publish = vi.fn(ports.writeLab); ports.writeLab = publish;
+            lab.snapshots = ["old", "other"].map(name => ({ id: name, name, createdAt: "then", diskSnapshot: true })); lab.activeSnapshot = active;
+            expect(createQemuOwnedDataApplication(ports).snapshotLab("delete", { labId: "lab", snapshotName: "old" })).toMatchObject({ ok: true });
+            expect(publish).toHaveBeenCalledWith(expect.objectContaining({ activeSnapshot: left }));
+        }
+    });
+
     it("deletes an old record without a snapshot, and refuses to restore it", () => {
         const { ports, lab } = dataPorts(); lab.snapshots = [{ id: "old", name: "old", createdAt: "then", diskSnapshot: false }];
         ports.executeSnapshot = () => { throw new Error("unexpected disk command"); };

@@ -48,7 +48,7 @@ process.env.PATH = [root, ...${JSON.stringify(systemFolders)}].join(path.delimit
 if (process.platform === 'win32') process.env.PATHEXT = '.;' + (process.env.PATHEXT || '');
 const originalSpawn = cp.spawn, originalSpawnSync = cp.spawnSync;
 function isFixture(command) {
-    if (path.dirname(path.resolve(command)) !== root || !fs.existsSync(command)) return false;
+    if (!path.isAbsolute(command) || !fs.existsSync(command) || ![path.dirname(command), path.dirname(fs.realpathSync(command))].includes(root)) return false;
     return /^#!.*(?:node|node\\.exe)(?:\\r?\\n|$)/.test(fs.readFileSync(command, 'utf8').split('\\n', 1)[0]);
 }
 cp.spawnSync = function(command, argsOrOptions = [], suppliedOptions = {}) {

@@ -545,6 +545,8 @@ export function createMacosImageSnapshots(ports, lifecycle) {
                 snapshotName: snapshot.name,
                 candidateProviderInstance: failedCleanups[0].instance,
                 supersededCandidateProviderInstances: failedCleanups.slice(1).map(({ instance }) => instance),
+                // Only left to delete. It can hold another snapshot than the one restored now.
+                phase: "activated",
                 failedAt: ports.timestamp(),
                 error: ports.imageDiagnostic(cleanup, "cleanup")
             },

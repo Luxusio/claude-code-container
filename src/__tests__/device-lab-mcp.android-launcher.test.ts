@@ -55,7 +55,8 @@ describe("device-lab MCP direct Android Windows launcher", () => {
         expect(first).not.toBe(second);
         expect(first).toMatch(/ccc-android-emulator-[a-f0-9]{32}\.vbs$/);
         expect(lstatSync(first)).toEqual(expect.objectContaining({ nlink: 1 }));
-        expect(readFileSync(first, "utf8")).toBe(androidWindowsHiddenLauncherScript(executable, args));
+        // Windows reads a script in UTF-16 as it is, whatever its language.
+        expect(readFileSync(first, "utf16le")).toBe(`\ufeff${androidWindowsHiddenLauncherScript(executable, args)}`);
 
         removeAndroidWindowsHiddenLauncher(first);
         removeAndroidWindowsHiddenLauncher(second);

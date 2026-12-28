@@ -762,6 +762,10 @@ require('node:module').syncBuiltinESMExports();`);
         }
         for (const [name, args, field, fallback] of [
             ["key", { key: "Alt+F4" }, "key", { key: "Alt+F4", keys: "%{F4}" }],
+            ["key", { key: "ctrl+shift+arrowleft" }, "key", { key: "ctrl+shift+arrowleft", keys: "^+{LEFT}" }],
+            ["key", { key: "enter" }, "key", { key: "enter", keys: "{ENTER}" }],
+            ["key", { key: "Ctrl++" }, "key", { key: "Ctrl++", keys: "^{+}" }],
+            ["key", { key: "+" }, "key", { key: "+", keys: "{+}" }],
             ["type", { text: "literal+" }, "typed", { text: "literal+", keys: "literal{+}" }],
             ["scroll", { x: 7, y: 8, direction: "up", amount: 2 }, "scrolled", { x: 7, y: 8, direction: "up", amount: 2 }],
             ["cursor_position", {}, "cursor", null],
@@ -780,6 +784,11 @@ require('node:module').syncBuiltinESMExports();`);
             expect(JSON.parse((missingWindows.content as Array<{ text: string }>)[0].text)).toMatchObject({ provider: provider || "windows-process-main-window", windows: [] });
         }
         responseOverride = undefined;
+        for (const key of ["Win+R", "Meta+Enter", "hello", "F17"]) {
+            const before = helperRequests.length, result = await client.callTool({ name: "key", arguments: { deviceId: "windows-win-helper", key, timeoutMs: 1000 } });
+            expect(result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining(`cannot press this key: ${key}`) }] });
+            expect(helperRequests).toHaveLength(before);
+        }
 
         const movingCursor = await client.callTool({ name: "move", arguments: { deviceId: "windows-win-helper", x: 12, y: 34, timeoutMs: 1000 } });
         expect(movingCursor.isError).not.toBe(true);

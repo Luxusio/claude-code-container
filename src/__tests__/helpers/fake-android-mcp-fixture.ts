@@ -3,9 +3,9 @@ import { fakeAndroidProviderScript, fakeAndroidLauncherPreloadSource } from "./f
 import { deviceLabTestHomeEnvironment } from "./device-lab-test-environment.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
-import { join } from "path";
+import { dirname, join } from "path";
 import { installDefaultImplicitBroker, repoRoot, TIMEOUT } from "./device-lab-mcp-fixture.js";
 
 export { TIMEOUT };
@@ -41,6 +41,11 @@ export async function createFakeAndroidMcpContext(options: { platform?: "win32";
             writeFileSync(path, `#!${process.execPath}\nconst tool = ${JSON.stringify(name)};\n${fakeAndroidProviderScript}`);
             chmodSync(path, 0o755);
         }
+        // A process that takes itself for Windows does not look in the folders of PATH here, but in those of the SDK.
+        if (options.platform && process.platform !== options.platform) for (const folder of ["platform-tools", "emulator", "tools/bin"]) {
+            mkdirSync(dirname(join(homeDir, "Android", "Sdk", folder)), { recursive: true });
+            symlinkSync(binDir, join(homeDir, "Android", "Sdk", folder));
+        }
         const preload = join(homeDir, "node-provider-routing.cjs");
         writeFileSync(preload, nodeProviderFixturePreloadSource(binDir) + fakeAndroidLauncherPreloadSource(binDir)
             + (options.platform ? `\nObject.defineProperty(process, "platform", { value: ${JSON.stringify(options.platform)} });\n` : ""));
@@ -51,6 +56,7 @@ export async function createFakeAndroidMcpContext(options: { platform?: "win32";
             env: {
                 ...deviceLabTestHomeEnvironment(homeDir),
                 PATH: binDir,
+                ...(options.platform && process.platform !== options.platform ? { PATHEXT: "." } : {}),
                 NODE_ENV: "test",
                 NODE_OPTIONS: `--require=${JSON.stringify(preload)}`,
                 FAKE_ANDROID_LOG: logPath,

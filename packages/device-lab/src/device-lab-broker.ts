@@ -44,6 +44,7 @@ import { isSnapshotTool, snapshotInvocationLimits, type SnapshotAllowance } from
 import { createBrokerRecordingApplication } from "./device-lab/application/broker-recording.js";
 type BrokerAppiumVerification = {ok: true; serverUrl: string; port?: number; [field: string]: unknown} | {ok: false; error: string; [field: string]: unknown};
 import { createBrokerAppiumApplication } from "./device-lab/application/broker-appium.js";
+import { deviceShellWord } from "./device-lab/domain/device-shell.js";
 import { parseXctraceDevices } from "./device-lab/domain/xctrace-devices.js";
 import { windowsScriptBytes } from "./windows-script.js";
 import { validateAppiumParams, appiumParamError, brokerOwnedAppiumEndpoint, brokerOwnedAppiumPort, brokerOwnedAppiumRuntime, endableAppiumRuntime, isAppiumAssociation } from "./device-lab/domain/broker-appium.js";
@@ -3629,7 +3630,7 @@ function brokerRecordingApplication(normalized: NormalizedBrokerOptions) {
             mkdirSync(dirname(path), {recursive: true});
             return undefined;
         },
-        launchAndroidRecording: (serial, remote, limit, _local, label) => launch({ mode: "detached", provider: "adb", executable: executableFor("adb", normalized), args: ["-s", serial, "shell", "screenrecord", "--time-limit", String(limit), remote] }, label),
+        launchAndroidRecording: (serial, remote, limit, _local, label) => launch({ mode: "detached", provider: "adb", executable: executableFor("adb", normalized), args: ["-s", serial, "shell", "screenrecord", "--time-limit", String(limit), deviceShellWord(remote)] }, label),
         launchIosRecording: (udid, local, label) => launch({ mode: "detached", provider: "xcrun", executable: executableFor("xcrun", normalized), args: ["simctl", "io", udid, "recordVideo", local] }, label),
         stopAndroidRecording: (context, serial) => artifactEffect(context, serial, null, () => {
             const observation = observeStoredBrokerProcess(context.recording.processIdentity, Number(context.recording.pid));
@@ -3657,7 +3658,7 @@ function brokerRecordingApplication(normalized: NormalizedBrokerOptions) {
         recordedFile: (context, serial, remote) => recordingEffect<RecordedFile>(context, () => ({ state: "unknown" }), () =>
             recordedFileAnswer(normalized.commandRunner({ mode: "exec", provider: "adb", executable: executableFor("adb", normalized), args: ["-s", serial, "shell", recordedFileQuestion(remote)] },
                 { timeoutMs: normalized.commandTimeoutMs, outputLimit: DEVICE_BROKER_COMMAND_OUTPUT_LIMIT }))),
-        removeAndroidRecording: (context, serial, remote) => artifactEffect(context, serial, remote, () => adbEffect(serial, ["shell", "rm", "-f", remote])),
+        removeAndroidRecording: (context, serial, remote) => artifactEffect(context, serial, remote, () => adbEffect(serial, ["shell", "rm", "-f", deviceShellWord(remote)])),
         signal: (recording, signal, context) => {
             const refuse = (error: string) => ({attempted: false, ok: false, reason: error});
             const stop = () => {

@@ -2,14 +2,18 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { programFile } from "@ccc/device-lab/program-search.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { wdaLocalPort } from "../../packages/device-lab/src/device-lab/domain/broker-appium.js";
+import { deviceShellWord } from "../../packages/device-lab/src/device-lab/domain/device-shell.js";
 import { sourceShowsText } from "../../packages/device-lab/src/device-lab/domain/ui-source.js";
 import { parseXctraceDevices } from "../../packages/device-lab/src/device-lab/domain/xctrace-devices.js";
 import { androidEnvironmentObservation, performAndroidAppEffect } from "../../packages/device-lab/providers/backends/android.mjs";
 import { macosGuestHelperScript } from "../../packages/device-lab/providers/backends/macos-vm.mjs";
 import { androidDoubleTap, androidTypeText } from "../../packages/device-lab/providers/commands.mjs";
 
+const pwsh = ["pwsh", "powershell"].map(name => programFile(name)).find(Boolean);
 const folders: string[] = [];
 afterEach(() => { for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true }); });
 function folder() { const path = mkdtempSync(join(tmpdir(), "ccc-phone-")); folders.push(path); return path; }
@@ -71,6 +75,10 @@ describe.skipIf(process.platform === "win32")("the shell of an Android device", 
         expect(calls[1].at - calls[0].at).toBeLessThan(290);
         expect(shell(androidDoubleTap({ x: 1, y: 2 }), 1).status).toBe(1);
     });
+    it("gets every argument as one word", () => {
+        const words = ["/sdcard/my video.mp4", "a;b", "it's", "한글", "$HOME"];
+        expect(spawnSync("/bin/sh", ["-c", ["printf", "%s\\n", ...words].map(deviceShellWord).join(" ")], { encoding: "utf8" }).stdout).toBe(words.join("\n") + "\n");
+    });
     it("gets a %s of the text as such", () => {
         expect(shell(androidTypeText("a b%sc 'd'")).calls.map(call => call.text)).toEqual(["text a%sb%", "text sc%s'd'"]);
     });
@@ -111,4 +119,25 @@ describe("answers of adb that look like a success", () => {
         expect(androidEnvironmentObservation({ status: 0, stdout: "No shell command implementation.\n", stderr: "" }).kind).toBe("failed");
         expect(androidEnvironmentObservation({ status: 0, stdout: "copied: No shell command implementation.\n", stderr: "" }).kind).toBe("succeeded");
     });
+});
+
+describe.skipIf(!pwsh)("commands in Windows Sandbox", () => {
+    /** Runs the part of the helper that carries out a command, in a real PowerShell. */
+    function run(command: string) {
+        const helper = readFileSync(fileURLToPath(new URL("../../packages/device-lab/providers/backends/windows-helper.ps1", import.meta.url)), "utf8");
+        const start = helper.indexOf("{", helper.indexOf("Start-Job -ArgumentList $CommandText -ScriptBlock")), end = helper.indexOf("$Completed = Wait-Job");
+        const file = join(folder(), "run.ps1");
+        writeFileSync(file, `$Block = ${helper.slice(start, end)}\n& $Block '${command.replaceAll("'", "''")}' | ConvertTo-Json -Compress\n`);
+        const result = spawnSync(pwsh!, ["-NoProfile", "-NonInteractive", "-File", file], { encoding: "utf8" });
+        return JSON.parse(result.stdout) as { stdout: string; stderr: string; status: number };
+    }
+    it("tell a failure as one", () => {
+        expect(run("Write-Output hello")).toEqual({ stdout: "hello", stderr: "", status: 0 });
+        expect(run("Get-Item ./missing-file")).toMatchObject({ stdout: "", status: 1, stderr: expect.stringContaining("missing-file") });
+        // Like every shell, it answers for the last command.
+        expect(run("Get-Item ./missing-file; Write-Output done")).toMatchObject({ stdout: "done", status: 0, stderr: expect.stringContaining("missing-file") });
+        expect(run("throw 'broken'")).toMatchObject({ status: 1, stderr: "broken" });
+        expect(run("node -e 'process.exit(3)'")).toMatchObject({ status: 3 });
+        expect(run("node -e 'console.error(1)'")).toMatchObject({ status: 0, stderr: "1" });
+    }, 60_000);
 });

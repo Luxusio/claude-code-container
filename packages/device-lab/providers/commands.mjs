@@ -1,3 +1,4 @@
+import { deviceShell } from "@ccc/device-lab/device-lab/domain/device-shell.js";
 import { batchInvocation, quoteBatchArgument } from "@ccc/device-lab/windows-batch.js";
 import { deviceProgram } from "@ccc/device-lab/program-search.js";
 import { spawnSync } from "child_process";
@@ -40,14 +41,7 @@ function spawnInvocation(cmd, args = []) {
 
 export { quoteBatchArgument };
 
-/** adb puts these behind one another with a space, and the shell of the device reads the result. So each argument says itself where it ends.
- * @param {...unknown} args */
-export function deviceShell(...args) {
-    return ["shell", ...args.map(arg => {
-        const text = String(arg);
-        return /^[\w@%+=:,./\u0080-\uffff-]+$/.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`;
-    })];
-}
+export { deviceShell };
 
 /** Every `input` command takes a while to start, so the second one starts before the first one is done.
  * @param {{x:unknown,y:unknown}} point */

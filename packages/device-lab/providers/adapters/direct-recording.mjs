@@ -8,6 +8,7 @@ import { createLocalOutputStage, restoreLocalOutputStage, populateLocalOutputSta
 import { createDirectRecordingApplication } from '../application/direct-recording.mjs';
 import { recordingIdentityAvailable } from '../domain/direct-recording.mjs';
 import { recordedFileAnswer, recordedFileQuestion } from '../domain/recorded-file.mjs';
+import { deviceShell } from '@ccc/device-lab/device-lab/domain/device-shell.js';
 import { createWaitBudget } from '../wait-budget.mjs';
 /** @typedef {import('../ports/direct-recording.mjs').DirectRecordingNative} Native
  * @typedef {import('../ports/direct-recording.mjs').RecordingNativeProcess} ProcessNative */
@@ -17,7 +18,7 @@ function shellQuote(value) { return "'" + value.replace(/'/g, "'\\''") + "'"; }
  * @param {{remotePath:string,outputPath:string}} paths @param {number|null} timeLimitSec
  * @returns {import('../domain/direct-recording.mjs').RecordingCommand} */
 function recorderCommand(target, paths, timeLimitSec) {
-    if (target.kind === 'adb') return { executable: target.executable, args: [...target.prefix, 'shell', 'screenrecord', '--time-limit', String(timeLimitSec), paths.remotePath] };
+    if (target.kind === 'adb') return { executable: target.executable, args: [...target.prefix, ...deviceShell('screenrecord', '--time-limit', timeLimitSec, paths.remotePath)] };
     if (target.kind === 'simulator') return { executable: target.executable, args: ['simctl', 'io', target.target, 'recordVideo', paths.outputPath] };
     const limit = timeLimitSec ? `sleep ${Number(timeLimitSec)}; pkill -INT -f ${shellQuote(`screencapture.*${paths.remotePath}`)}` : 'wait';
     return { executable: target.executable, args: [...target.prefix, target.target, [`rm -f ${shellQuote(paths.remotePath)}`, `(screencapture -v ${shellQuote(paths.remotePath)} &)`, limit].join('; ')], env: target.env };
@@ -43,7 +44,7 @@ function remoteEffects(runCommand) {
             return result.error || result.signal ? { state: 'unknown' } : recordedFileAnswer(result);
         },
         removeRecording: (target, remote, timeoutMs) => runCommand(target.kind === 'adb'
-            ? { executable: target.executable, args: [...target.prefix, 'shell', 'rm', '-f', remote], timeoutMs }
+            ? { executable: target.executable, args: [...target.prefix, ...deviceShell('rm', '-f', remote)], timeoutMs }
             : { executable: target.executable, args: [...target.prefix, target.target, `rm -f ${shellQuote(remote)}`], env: target.env, timeoutMs }),
     };
 }
