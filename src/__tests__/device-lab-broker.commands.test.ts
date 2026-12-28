@@ -21,7 +21,7 @@ import { fakeAndroidLauncherPreloadSource, fakeAndroidProviderScript } from "./h
 import { createFakeIosMcpContext, cleanupFakeIosMcpContext } from "./helpers/fake-ios-mcp-fixture.js";
 import { createFakeMacosMcpContext, cleanupFakeMacosMcpContext } from "./helpers/fake-macos-mcp-fixture.js";
 import { heldLauncher } from "./helpers/held-launcher.js";
-import { installNodeProviderFixtureRouting, nodeProviderFixturePreloadSource } from "./helpers/node-provider-fixture.js";
+import { installNodeProviderFixtureRouting, macProcessListFixture, nodeProviderFixturePreloadSource } from "./helpers/node-provider-fixture.js";
 import { spawn } from "child_process";
 import { createHash, createHmac } from "crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "fs";
@@ -8917,6 +8917,7 @@ fs.appendFileSync(${JSON.stringify(logPath)}, JSON.stringify({tool:'scp',args,st
 fs.copyFileSync(${JSON.stringify(guestArtifact)}, stage);
 `);
         writeFakeTartAddress(binDir, "192.0.2.45");
+        writeFileSync(join(binDir, "ps"), macProcessListFixture);
         chmodSync(ssh, 0o755); chmodSync(scp, 0o755);
         const preload = join(fixtureHome!, "macos-recording-routing.cjs");
         writeFileSync(preload, nodeProviderFixturePreloadSource(binDir) + "Object.defineProperty(process, 'platform', {value:'darwin'});\n");
