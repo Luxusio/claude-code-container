@@ -35,7 +35,7 @@ register("threadSay",{
 type Tab = "threads" | "decisions" | "about";
 interface Kept { shown?: Opening["shown"]; entries: Opening["entries"]; more: boolean; readable: boolean }
 /** What the user looks at in one project. It stays while they look at another one. */
-interface Place { tab: Tab; thread?: string; done: boolean; tool?: Tool; /** On a narrow screen only one of the two sides fits. */ side: boolean }
+interface Place { tab: Tab; thread?: string; /** That one as it was last. */ last?: ShownThread; done: boolean; tool?: Tool; /** On a narrow screen only one of the two sides fits. */ side: boolean }
 
 /** A project: its main conversation, and beside it the threads. `about`: folders and settings of the project. */
 export function createProjectTalk(app: App, about: (project: Project) => HTMLElement) {
@@ -296,7 +296,10 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
             ...(read && !read.main ? {entries:[]} : known ? {entries:known.entries,more:known.more,shown:known.shown} : {}),say:(id,text) => say(of.id,{tool:now},id,text)});
     }
     function drawThread(focus: boolean) {
-        const thread = current(), of = project!;
+        const listed = current(), of = project!, at = place();
+        if (listed) at.last = listed;
+        // Another window can archive it while the user writes. It stays open then, so that their words are not gone with it.
+        const thread = listed ?? (read && at.last?.id === at.thread && beside.writes("thread " + at.thread) ? at.last : undefined);
         // It is still being read, or it left the list.
         const isOpen = place().thread !== undefined && (!!thread || !read);
         overview.hidden = isOpen;
@@ -317,7 +320,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         if (own) readAt.delete(thread.id);
         const known = own ? kept.get(thread.id) : past(of.id,thread.id,thread.state + thread.at);
         beside.show(own,true,focus,{key:"thread " + thread.id,project:thread.project ?? of.id,placeholder:(thread.title || "이 스레드") + "에 말하기",empty:known?.readable === false ? "이 대화의 기록을 읽지 못했습니다. 말을 보내면 그 도구에서 이어서 열립니다." : "아직 나눈 대화가 없습니다",
-            ...(isAsked(thread) && thread.runs ? {cannot:"답을 기다리는 중입니다."} : isElsewhere(thread) ? {cannot:"다른 프로그램에서 열려 있는 대화입니다. 그 프로그램에서 닫으면 여기서 이어갈 수 있습니다.",ways:waysOn(thread)} : {}),
+            ...(!listed ? {cannot:"이 스레드는 목록에서 빠졌습니다. 다른 창에서 보관했다면 설정의 보관한 대화에서 되돌릴 수 있습니다."} : isAsked(thread) && thread.runs ? {cannot:"답을 기다리는 중입니다."} : isElsewhere(thread) ? {cannot:"다른 프로그램에서 열려 있는 대화입니다. 그 프로그램에서 닫으면 여기서 이어갈 수 있습니다.",ways:waysOn(thread)} : {}),
             ...(known ? {entries:known.entries,more:known.more,shown:known.shown} : {}),say:(id,text) => say(of.id,{thread:thread.id},id,text)});
     }
     function draw(intoThread = false) {

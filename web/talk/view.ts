@@ -85,7 +85,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         }});
     const cards = new Map<string,{key: string; element: HTMLElement}>(), pictures = new Map<string,Promise<string | undefined>>();
     const drafts = createDrafts<Pin[]>({fresh:() => [],written:pins => pins.some(p => p.text.trim()),join:(a,b) => [...a,...b]});
-    let session: Session | undefined, opening: Opening | undefined, visible = false, takesWords = false, asking: AbortController | undefined;
+    let session: Session | undefined, opening: Opening | undefined, visible = false, takesWords = false, /** Why what is written here cannot be sent now. */ held = "", asking: AbortController | undefined;
     const log = h("div",{class:"talk-log",tabIndex:0,attrs:{role:"log","aria-label":"대화"}}), status = h("span",{class:"talk-status",attrs:{role:"status"}});
     const stop = button("멈추기",() => act("멈추기","talkStop",{}),{kind:"quiet"}), look = button("터미널에서 답하기",acts.terminal);
     const files = h("div",{class:"talk-files",hidden:true});
@@ -143,9 +143,9 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     function ready() {
         // The paths of the files go with the words.
         const {files:given} = room(), long = tooLong(withFiles(field.value.trim(),given.flatMap(f => f.path ? [f.path] : [])),32_000);
-        setText(over,long);
-        over.hidden = !long;
-        setButton(submit,{blocked:given.some(f => f.failed !== undefined) ? "전달하지 못한 파일이 있습니다. 그 파일을 뺀 뒤 보내세요." : given.some(f => !f.path) ? "파일을 전달하는 중입니다." : long || (field.value.trim() || given.length ? "" : "할 말을 입력하세요.")});
+        setText(over,held || long);
+        over.hidden = !held && !long;
+        setButton(submit,{blocked:held || (given.some(f => f.failed !== undefined) ? "전달하지 못한 파일이 있습니다. 그 파일을 뺀 뒤 보내세요." : given.some(f => !f.path) ? "파일을 전달하는 중입니다." : long || (field.value.trim() || given.length ? "" : "할 말을 입력하세요."))});
     }
     /** Files of the project for what is typed after an `@`. */
     let asked = 0;
@@ -356,7 +356,10 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             ? doing?.kind === "step" && doing.state === "running" ? [verbOf(doing.tool),doing.about].filter(Boolean).join(" · ") : "생각하는 중" : "");
         look.hidden = !waits || !runs || !!now.asks?.length;
         stop.hidden = !now.busy || waits || !runs;
-        compose.hidden = !canSay;
+        // Another window can close or archive it while the user writes. Their words stay in sight, so that they can be copied.
+        compose.hidden = !canSay && !mine.draft.trim() && !mine.files.length;
+        held = canSay ? "" : "지금은 이 대화에 보낼 수 없습니다. 쓴 글은 여기에 남아 있으니 필요하면 복사하세요.";
+        ready();
         closed.hidden = opening ? !opening.cannot : now.listens || !takes;
         typeThere.hidden = !!opening;
         if (opening?.cannot) setText(why,opening.cannot);
@@ -429,6 +432,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                 cards.clear();
                 log.replaceChildren();
                 field.value = room().draft;
+                held = "";
                 drawFiles();
             }
             sync();
@@ -439,6 +443,8 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         setVisible(next: boolean) { visible = next; sync(); if (next) draw(); },
         /** The conversation has another key from now on, for example because its tool only now named it. */
         move:(from: string, to: string) => { rooms.move(from,to); },
+        /** Whether the user has written something there that was not sent. */
+        writes:(key: string) => { const own = rooms.known(key); return !!own && (!!own.draft.trim() || own.files.length > 0); },
         /** What was written for a session that the user removed cannot be reached any more, so it is no reason to ask. */
         dirty:() => rooms.written((id,{project}) => project === undefined || id === hereId() || page().store.listed(project) !== "read" || !!page().store.session(project,id)) || drafts.written(),
         dispose() { asking?.abort(); rooms.each(r => { r.files.forEach(release); }); rooms.end(); drafts.end(); for (const p of pictures.values()) void p.then(url => { if (url) URL.revokeObjectURL(url); }); },

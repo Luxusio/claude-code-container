@@ -93,6 +93,28 @@ it("says that a text is too long for a session instead of cutting it", async () 
     talk.dispose();
 });
 
+it("keeps what the user is writing in sight when the conversation cannot go on meanwhile", async () => {
+    const say = vi.fn(async () => undefined), talk = createTalk(app().app,{terminal() {},changed() {}}), root = inPage(talk.root);
+    const show = (cannot?: string) => { talk.show(undefined,true,false,{key:"k",project:"p",placeholder:"",empty:"",entries:[],say,...(cannot ? {cannot} : {})}); };
+    const field = labelled(root,"세션에 할 말"), box = root.all.find(e => e.className === "talk-compose")!;
+    talk.setVisible(true);
+    show();
+    type(field,"반쯤 쓴 말");
+    expect(talk.writes("k")).toBe(true);
+    show("다른 창에서 보관했습니다.");
+    expect([box.hidden,field.value]).toEqual([false,"반쯤 쓴 말"]);
+    expect(root.textContent).toContain("쓴 글은 여기에 남아 있으니");
+    labelled(root,"보내기").press();
+    expect(say).not.toHaveBeenCalled();
+    show();
+    labelled(root,"보내기").press();
+    await settle();
+    expect(say).toHaveBeenCalledWith(expect.any(String),"반쯤 쓴 말");
+    show("다른 창에서 보관했습니다.");
+    expect(box.hidden).toBe(true);
+    talk.dispose();
+});
+
 /** One session, a task of it, a notice and an open app, as every page asks for them. */
 function everywhere() {
     const session = {id:"s",title:"s",state:"running",refs:{runtime:"claude"},agent:{phase:"open",job:false,queued:0}}, sent: string[] = [];

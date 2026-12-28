@@ -1,10 +1,11 @@
 import { execFile, spawn as spawnProcess, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { closeSync, constants, existsSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, constants, existsSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { isatty } from "node:tty";
+import type { IPty } from "node-pty";
 import { probeDeviceRuntimeProcessLiveness, readStableProcessStart, readStableProcessStartAsync } from "@ccc/device-lab/device-lab-process-identity.js";
 import { relateStartTokens } from "@ccc/device-lab/providers/domain/process-identity.mjs";
 import { endTree } from "../../process-tree.js";
@@ -104,6 +105,47 @@ function closeWithoutHelper() {
     const {WindowsPtyAgent} = load("node-pty/lib/windowsPtyAgent.js") as {WindowsPtyAgent: {prototype: {_getConsoleProcessList(): Promise<number[]>}}};
     if (typeof WindowsPtyAgent.prototype._getConsoleProcessList !== "function") throw new Error("This node-pty ends its terminals in another way.");
     WindowsPtyAgent.prototype._getConsoleProcessList = () => Promise.resolve([]);
+}
+
+/** node-pty 1.1.0 for Linux and macOS writes and resizes by the number of its terminal, also after that was closed and the system gave the
+ *  number to another file or terminal. It writes in a thread of its own and tries again without a pause while the program reads nothing.
+ *  So input is written here, and nothing goes to a terminal that is closed. Its number is free only after `destroyed` is set. */
+function whileOpen(pty: IPty): Pick<Shell,"write" | "resize"> {
+    if (windows) return {write:text => { pty.write(text); },resize:(cols,rows) => { pty.resize(cols,rows); }};
+    const {fd,_socket:socket} = pty as unknown as {fd: number; _socket: {destroyed: boolean}};
+    let left: Buffer[] = [], timer: NodeJS.Timeout | undefined, pause = 1;
+    /** How much the terminal took. It never waits for the program. */
+    function put(data: Buffer) {
+        try { return writeSync(fd,data); }
+        catch (error) {
+            if ((error as NodeJS.ErrnoException).code === "EAGAIN") return 0;
+            throw error;
+        }
+    }
+    function flush() {
+        timer = undefined;
+        try {
+            while (left.length && !socket.destroyed) {
+                const taken = put(left[0]);
+                if (!taken) {
+                    timer = setTimeout(flush,pause);
+                    pause = Math.min(pause * 2,50);
+                    return;
+                }
+                pause = 1;
+                if (taken < left[0].length) left[0] = left[0].subarray(taken);
+                else left.shift();
+            }
+        } catch { /* The program has ended. Nobody reads the rest. */ }
+        left = [];
+    }
+    return {
+        write(text) {
+            if (text) left.push(Buffer.from(text));
+            if (!timer) flush();
+        },
+        resize(cols,rows) { if (!socket.destroyed) pty.resize(cols,rows); },
+    };
 }
 
 /** `unknown`: something is there, but it did not take the signal, for example a job that was started with sudo. */
@@ -280,8 +322,7 @@ export function nativeTerminalHost(changed: () => void, directory: string): Term
             });
             return {
                 pid:pty.pid, started,
-                write:text => pty.write(text),
-                resize:(width,height) => pty.resize(width,height),
+                ...whileOpen(pty),
                 pause:() => pty.pause(),
                 resume:() => pty.resume(),
                 async kill() {

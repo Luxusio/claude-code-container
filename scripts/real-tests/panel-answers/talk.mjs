@@ -28,6 +28,21 @@ export const parts = {
         assert.equal(await field.inputValue(),"가에게");
         assert.equal(await t.dirty(),true);
     },
+    async "what is written stays in sight when another window closes the session"(t) {
+        const {field,send} = await begin(t), closed = async more => { await t.state({sessions:[{...session("a"),...more},session("b")]}); await t.talkOf(project,"a"); await t.settle(); };
+        await field.fill("반쯤 쓴 말");
+        await closed({closed:1});
+        assert.equal(await field.isVisible(),true);
+        await t.page.getByText("쓴 글은 여기에 남아 있으니").waitFor();
+        await field.press("Enter");
+        assert.deepEqual(await t.calls("talkSay"),[]);
+        await closed({});
+        assert.equal(await field.inputValue(),"반쯤 쓴 말");
+        await send.click();
+        assert.equal((await t.open("talkSay")).params.text,"반쯤 쓴 말");
+        await closed({closed:1});
+        assert.equal(await field.isVisible(),false,"there is nothing to keep");
+    },
     async "a message whose answer comes late belongs to the session where it was sent"(t) {
         const {write,other,hear} = await begin(t), call = await write("고쳐 줘");
         assert.equal(call.params.session,"a");

@@ -28,6 +28,24 @@ export const parts = {
         assert.equal(await field.inputValue(),"이어서 해 줘");
         assert.equal(await beside.isVisible(),true,"it is still the one that is shown");
     },
+    async "what is written stays in sight when another window archives the conversation"(t) {
+        const {news,open,beside} = await begin(t,read([thread("a"),thread("b")]));
+        await t.on("threadTalk",{answer:{entries:[entry("1","처음")],more:false,readable:true}});
+        await open("a");
+        const field = beside.getByLabel("세션에 할 말");
+        await field.fill("반쯤 쓴 말");
+        await news(read([thread("b")]));
+        assert.equal(await field.isVisible(),true);
+        assert.equal(await field.inputValue(),"반쯤 쓴 말");
+        await beside.getByText("목록에서 빠졌습니다").waitFor();
+        await field.press("Enter");
+        assert.deepEqual(await t.calls("threadSay"),[]);
+        await news(read([thread("a"),thread("b")]));
+        await field.press("Enter");
+        assert.equal((await t.open("threadSay")).params.text,"반쯤 쓴 말");
+        await news(read([thread("b")]));
+        assert.equal(await beside.isVisible(),false,"without words of the user it closes");
+    },
     async "a conversation that went on elsewhere is read again, and only its newest answer counts"(t) {
         const {news,open,beside} = await begin(t,read([thread("a")]));
         await open("a");
