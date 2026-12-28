@@ -382,16 +382,26 @@ it.each([["closed",{closed:1,state:"exited"}],["archived",{completed:true}]] as 
 it("keeps a conversation as a thread after its session was closed, and leaves out an archived one", async () => {
     const t = withMain(); session("a",{state:"exited",closed:now}); talks.set("a","one"); session("b",{state:"exited",completed:true}); talks.set("b","two");
     expect(await shown(t)).toEqual([["one","resting"]]);
-    await t.message(project,"main","a","또","m1"); expect(resumed.mock.calls[0][0]).toMatchObject({session:{id:"a"}});
+    // The main session does not bring it back by itself.
+    expect((await t.index(project,{})).threads).toMatchObject([{id:"one",closed_by_user:true}]);
+    await expect(t.message(project,"main","a","또","m1")).rejects.toMatchObject({code:"conflict"}); expect(resumed).not.toHaveBeenCalled();
+    await t.message(project,"main","a","또","m1",true); expect(resumed.mock.calls[0][0]).toMatchObject({session:{id:"a"}});
     sessions = sessions.filter(s => s.id !== "again"); sessions.find(s => s.id === "a")!.state = "running"; expect(await shown(t)).toEqual([["one","resting"]]);
 });
 
 it("tells that the work of a session was cut off, until it goes on", async () => {
-    const t = withMain(); session("next",{restored:"before",createdAt:now}); talks.set("next","one"); read.mockResolvedValue({entries:[said("answer","네"),said("user","고쳐 줘")],more:false});
+    const t = withMain(); session("next",{restored:"before",createdAt:now}); talks.set("next","one"); read.mockResolvedValue({entries:[said("answer","네"),said("user","고쳐 줘")],more:false,unanswered:true});
     const cut = async () => { await t.read(project); await pass(); return (await t.read(project)).threads[0].cut; };
     expect(await cut()).toBe(true);
     sessions[1].activity = {state:"working",since:now + 1}; expect(await cut()).toBeUndefined();
-    now += 9000; sessions[1].activity = {state:"ready",since:now}; read.mockResolvedValue({entries:[said("user","고쳐 줘"),said("answer","고쳤습니다")],more:false}); expect(await cut()).toBeUndefined();
+    now += 9000; sessions[1].activity = {state:"ready",since:now}; read.mockResolvedValue({entries:[said("user","고쳐 줘"),said("answer","고쳤습니다")],more:false,unanswered:false}); expect(await cut()).toBeUndefined();
+});
+
+it("says of a conversation whose session has ended that Codex still holds it, and opens it nowhere else", async () => {
+    const t = withMain(); session("a",{state:"exited",refs:{runtime:"codex",environment:"local",profile:"default"}}); talks.set("a","one"); past = [talk("one",{runtime:"codex",open:true})];
+    expect((await t.read(project)).threads).toMatchObject([{id:"one",open:true,talk:{checkout:"c1"}}]);
+    await expect(t.message(project,"main","one","또","m1")).rejects.toMatchObject({code:"conversation-open"}); expect(resumed).not.toHaveBeenCalled();
+    past = [talk("one",{runtime:"codex"})]; expect((await t.read(project)).threads[0].open).toBeUndefined();
 });
 
 it("sends nothing to a thread that is being closed", async () => {
@@ -517,6 +527,18 @@ it("finds the session that a repeated request opened for a server that ended bef
     expect(await feature(shared).say("r1")).toEqual(first); expect(threadStore(project).read().main?.session).toBe(first.session);
 });
 
+it("goes on with words sent again whose session ended before it took them, and only once", async () => {
+    const shared = {sessions:[] as ListedSession[],begins:[] as string[]}, first = await feature(shared).say("r1"); shared.sessions[0].state = "exited";
+    const second = await feature(shared).say("r1"); expect(second).not.toEqual(first); expect(shared.begins).toHaveLength(2); expect(shared.begins[1]).toMatch(/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-8[\da-f]{3}-[\da-f]{12}$/);
+    expect(await feature(shared).say("r1")).toEqual(second); expect(shared.begins).toHaveLength(2); expect(threadStore(project).read().main?.session).toBe(second.session);
+});
+
+it("knows whether words are in the conversation of a session that ended", async () => {
+    const t = start(), one = session("a",{state:"exited"}); expect(await t.took(one,"고쳐 줘")).toBe(false);
+    talks.set("a","one"); expect(await t.took(one,"고쳐 줘")).toBe(true); // nobody can read it
+    read.mockResolvedValue({entries:[said("user","고쳐 줘",now)],more:false,unanswered:true}); expect(await t.took(one,"고쳐 줘")).toBe(true); expect(await t.took(one,"다른 말")).toBe(false);
+});
+
 it("opens nothing for a command, which only a terminal runs", async () => {
     const shared = {sessions:[] as ListedSession[],begins:[] as string[]}, {say} = feature(shared);
     await expect(say("r1","/compact")).rejects.toMatchObject({code:"is-command"}); expect(shared.begins).toEqual([]);
@@ -534,5 +556,5 @@ it("looks after a server start at the work that the last one wanted to look at l
 it("shows the user what a thread was asked, without what CCC adds for the agent", async () => {
     const {howToReport,orderIn} = await import("../talk/domain/orders.js"), {withFiles} = await import("../talk/domain/files.js"), {wordsOf} = await import("../thread/domain/index.js");
     expect(orderIn("고쳐 줘" + howToReport.main)).toEqual({text:"고쳐 줘",from:"main"}); expect(orderIn("고쳐 줘")).toEqual({text:"고쳐 줘"});
-    expect(wordsOf([said("user",withFiles("고쳐 줘" + howToReport.main,[]))]).said).toBe("고쳐 줘");
+    expect(wordsOf({entries:[said("user",withFiles("고쳐 줘" + howToReport.main,[]))],unanswered:true}).said).toBe("고쳐 줘");
 });

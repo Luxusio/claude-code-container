@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as pause } from "node:timers/promises";
 import { z } from "zod";
 import type { SessionWork } from "../../board/domain/index.js";
@@ -24,6 +24,9 @@ const project = z.uuid(), thread = z.string().min(1).max(200), size = {cols:120,
 const words = typed(z.string().trim().min(1).max(32_000),"1자부터 32,000자까지 보낼 수 있습니다.");
 /** A CLI that was opened just now first asks for its work after this time at the latest. In Docker its container may have to start. */
 const opensWithin = 90_000;
+const isOver = (s: {state: string} | undefined) => s?.state === "exited" || s?.state === "lost";
+/** The number of a request that is made again because the session of the first one ended too early. The same one each time, so that this happens once too. */
+const nextId = (id: string) => createHash("sha256").update("again " + id).digest("hex").replace(/^(.{8})(.{4}).(.{3}).(.{3})(.{12}).*$/,"$1-$2-4$3-8$4-$5");
 
 /** The main session of each project, and all its other conversations as threads. */
 export const createThreadFeature: FeatureFactory = context => {
@@ -146,6 +149,8 @@ export const createThreadFeature: FeatureFactory = context => {
         if (found.app || found.tool !== "claude" && found.tool !== "codex") throw new ServerError("unsupported","이 스레드에는 여기서 말을 보낼 수 없습니다. 그 도구에서 이어가세요.");
         noCommand(found.tool,words);
         const at = placeOf(project,found.from), text = await handover(project,at,words);
+        // Two programs would write to it, and the new one would take no words.
+        if (found.open && !found.runs) throw new ServerError("conversation-open","이 대화는 다른 프로그램에서 열려 있습니다. 거기서 계속하거나 먼저 종료하세요.");
         if (found.runs) { await enter(at.project,found.session!,text,requestId); return {session:found.session!,project:at.project}; }
         const session = await again(project,found.from,requestId,given(text));
         if (!fitsCommand(text)) await enter(at.project,session,text,requestId);
@@ -167,7 +172,7 @@ export const createThreadFeature: FeatureFactory = context => {
             }
             await pause(300);
             // Now and then, because it can end before it takes anything.
-            if (tries % 5 === 0 && ["exited","lost"].includes((await own())?.state ?? "")) throw new ServerError("ended","답하기 전에 프로그램이 끝났습니다. 이 대화를 터미널로 보면 까닭이 있습니다.");
+            if (tries % 5 === 0 && isOver(await own())) throw new ServerError("ended","답하기 전에 프로그램이 끝났습니다. 이 대화를 터미널로 보면 까닭이 있습니다.");
         }
     }
     /** What each request led to. A repeated request says nothing twice. */
@@ -183,23 +188,7 @@ export const createThreadFeature: FeatureFactory = context => {
         const known = done.get(requestId);
         if (known) return known;
         const place = project + " " + (thread ?? "");
-        const own = (turns.get(place) ?? Promise.resolve()).catch(() => { /* Its sender heard of it. */ }).then(async () => {
-            const made = await openedBy(project,requestId);
-            if (made) {
-                const {session} = made;
-                if (thread === undefined && !threads.isMain(project,session.id)) threads.setMain(project,session.id,tool);
-                // Longer words did not fit into its command line. Under the same number the session takes them once.
-                const words = await handover(project,placeOf(made.project,{session}),text);
-                if (session.state === "running" && !fitsCommand(words)) await enter(made.project,session.id,words,requestId);
-                return {session:session.id,project:made.project};
-            }
-            if (thread !== undefined) return inThread(project,thread,text,requestId);
-            noCommand(tool,text);
-            const earlier = await threads.earlier(project);
-            if (earlier?.session && earlier.runs && earlier.tool === tool) { await enter(project,earlier.session.id,await handover(project,placeOf(project,earlier),text),requestId); return {session:earlier.session.id,project}; }
-            const session = await begin(project,tool,text,requestId,earlier,here);
-            return {session,project};
-        });
+        const own = (turns.get(place) ?? Promise.resolve()).catch(() => { /* Its sender heard of it. */ }).then(() => sayOnce(project,thread,tool,text,requestId,here));
         turns.set(place,own);
         done.set(requestId,own);
         // It can be tried again with the same number.
@@ -207,6 +196,25 @@ export const createThreadFeature: FeatureFactory = context => {
         for (const old of [...done.keys()].slice(0,-200)) done.delete(old);
         for (const old of [...turns.keys()].slice(0,-200)) turns.delete(old);
         return own;
+    }
+    async function sayOnce(project: string, thread: string | undefined, tool: "claude" | "codex", text: string, requestId: string, here: boolean): Promise<{session: string; project: string}> {
+        const made = await openedBy(project,requestId);
+        if (made) {
+            const {session} = made;
+            // Longer words did not fit into its command line. Under the same number the session takes them once.
+            const words = await handover(project,placeOf(made.project,{session}),text);
+            // It ended before it took them. Sent again, they open another session.
+            if (isOver(session) && session.mode !== "pipe" && !await threads.took(session,words)) return sayOnce(project,thread,tool,text,nextId(requestId),here);
+            if (thread === undefined && !threads.isMain(project,session.id)) threads.setMain(project,session.id,tool);
+            if (session.state === "running" && !fitsCommand(words)) await enter(made.project,session.id,words,requestId);
+            return {session:session.id,project:made.project};
+        }
+        if (thread !== undefined) return inThread(project,thread,text,requestId);
+        noCommand(tool,text);
+        const earlier = await threads.earlier(project);
+        if (earlier?.session && earlier.runs && earlier.tool === tool) { await enter(project,earlier.session.id,await handover(project,placeOf(project,earlier),text),requestId); return {session:earlier.session.id,project}; }
+        const session = await begin(project,tool,text,requestId,earlier,here);
+        return {session,project};
     }
     let stop: (() => void) | undefined;
     return {

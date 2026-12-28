@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { antigravityLine } from "../talk/domain/antigravity.js";
 import { claudeLine } from "../talk/domain/claude.js";
 import { codexLine } from "../talk/domain/codex.js";
-import { finder, saidIn, type TalkEntry } from "../talk/domain/entry.js";
+import { isUnanswered, finder, saidIn, type TalkEntry } from "../talk/domain/entry.js";
 import { piecesOf, wordsIn } from "../talk/domain/wrapped.js";
 import { wordsOf } from "../thread/domain/thread.js";
 
@@ -84,7 +84,7 @@ it("reads what Codex adds, and keeps what the user wrote about a tag", () => {
 it("counts only their own words as said by the user", () => {
     const [entry] = claude(relay,{origin:{kind:"task-notification"}}) as TalkEntry[], [task] = claude("<task-notification><summary>x</summary></task-notification>",{origin:{kind:"task-notification"}}) as TalkEntry[];
     expect([saidIn(entry),saidIn(task)]).toEqual(["ㅇㅇ 해 줘",undefined]);
-    expect(wordsOf([entry,task])).toEqual({said:"ㅇㅇ 해 줘",unanswered:true});
+    expect(wordsOf({entries:[entry,task],unanswered:isUnanswered([entry,task])})).toEqual({said:"ㅇㅇ 해 줘",unanswered:true});
     expect(finder([entry])("ㅇㅇ 해 줘",Date.parse(at))).toBe(true);
 });
 it("reads a long message in one go, whatever it repeats", () => {

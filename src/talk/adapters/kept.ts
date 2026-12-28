@@ -6,7 +6,7 @@ import { separateFolder } from "../../account/adapters/profile-settings.js";
 import { ownToolFolder } from "../../home-layout.js";
 import { antigravityLine } from "../domain/antigravity.js";
 import { claudeLine } from "../domain/claude.js";
-import { talk, type KeptPlace, type KeptTalk, type Told } from "../domain/entry.js";
+import { owesAnswer, talk, type KeptPlace, type KeptTalk, type TalkEntry, type Told } from "../domain/entry.js";
 import { codexFiles } from "./codex-files.js";
 import { boundOf, claudeFile, folderOf, isGone } from "./files.js";
 import { isPacked, mostUnpacked, pieces } from "./pieces.js";
@@ -14,8 +14,8 @@ import { isPacked, mostUnpacked, pieces } from "./pieces.js";
 /** Of a long conversation only the end is read. */
 const longest = 8 * 1024 * 1024;
 
-/** `part`: these files count their lines, so an ID is unique only within one. */
-async function follow(path: string, part: number, meaning: (line: unknown, number: number, path: string) => Told[], known: ReturnType<typeof talk>, root: string | undefined) {
+/** `end` hears of everything that was said or done. `part`: these files count their lines, so an ID is unique only within one. */
+async function follow(path: string, part: number, meaning: (line: unknown, number: number, path: string) => Told[], known: ReturnType<typeof talk>, end: (told: TalkEntry) => void, root: string | undefined) {
     const handle = await openFile(path,root), {size} = await handle.stat(), packed = isPacked(path), from = packed ? 0 : Math.max(0,size - longest);
     const text = new TextDecoder();
     let rest = "", number = 0, read = 0, isCut = from > 0;
@@ -26,7 +26,10 @@ async function follow(path: string, part: number, meaning: (line: unknown, numbe
         let value: unknown;
         try { value = JSON.parse(line); } catch { return; }
         // What the agent did in between would only push the words out.
-        for (const told of meaning(value,number,path)) if ("kind" in told && (told.kind === "user" || told.kind === "wrapped" || told.kind === "answer")) known.take({...told,id:part + ":" + told.id});
+        for (const told of meaning(value,number,path)) if ("kind" in told) {
+            end(told);
+            if (told.kind === "user" || told.kind === "wrapped" || told.kind === "answer") known.take({...told,id:part + ":" + told.id});
+        }
     }
     for await (const piece of pieces(handle,from,size,packed)) {
         const lines = (rest + text.decode(piece,{stream:true})).split("\n");
@@ -61,8 +64,8 @@ export function keptTalks(now = Date.now) {
                 const found = await filesOf(place,id);
                 if (!found?.paths.length) return undefined;
                 const known = talk();
-                let more = false;
-                try { for (const [i,path] of found.paths.entries()) more = await follow(path,i,found.meaning,known,found.root) || more; }
+                let more = false, unanswered = false;
+                try { for (const [i,path] of found.paths.entries()) more = await follow(path,i,found.meaning,known,told => { unanswered = owesAnswer(told) ?? unanswered; },found.root) || more; }
                 catch (error) {
                     if (error instanceof UnsafeFile) return undefined;
                     if (again || !isGone(error)) throw error;
@@ -71,7 +74,7 @@ export function keptTalks(now = Date.now) {
                     continue;
                 }
                 const told = known.read();
-                return {entries:told.entries,more:more || told.more};
+                return {entries:told.entries,more:more || told.more,unanswered};
             }
         },
     };

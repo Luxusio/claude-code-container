@@ -28,6 +28,14 @@ await task("B9","지난 대화 이어하기",async t => {
         await side.locator("[data-action=thread-list]").click();
         await page.waitForTimeout(1500); assert.equal(await page.locator(".thread-list .thread-row").filter({hasText:words}).count(),held ? 2 : 1,"it stays one talk");
     });
+    for (const tool of ["claude","codex"]) await t.step("the talk with " + tool + " goes on after its program was ended in the terminal of CCC",async () => {
+        const rows = page.locator(".thread-list .thread-row").filter({hasText:"답: 이어서 " + tool}); await rows.first().locator(".thread-main-button").click(); await log.getByText("답: 이어서 " + tool).waitFor();
+        await page.locator(".thread-open [data-action=thread-more]").click(); await page.getByRole("menuitem",{name:"터미널로 보기"}).click();
+        await t.sees(page,"답: 이어서 " + tool); await page.locator(".term .xterm:visible").click(); await page.waitForTimeout(500); await page.keyboard.press("Control+c"); await page.waitForTimeout(300); await page.keyboard.press("Control+c"); await page.waitForTimeout(3000); await t.picture(page,tool + "-4-ended");
+        await page.locator(".tree .project",{hasText:"가게 shop"}).click(); if (!await side.isVisible()) await rows.first().locator(".thread-main-button").click(); await log.getByText("답: 이어서 " + tool).waitFor(); await t.picture(page,tool + "-5-before");
+        await side.getByRole("textbox").click(); await page.keyboard.insertText("한 번 더 " + tool); await page.keyboard.press("Enter");
+        await log.getByText("답: 한 번 더 " + tool,{exact:true}).waitFor(); await t.picture(page,tool + "-6-again"); await side.locator("[data-action=thread-list]").click();
+    });
     await server.stop();
 });
 function page_(ms) { return new Promise(done => setTimeout(done,ms)); }

@@ -24,6 +24,13 @@ it("reads what was said with Claude, without the steps in between, and leaves th
     expect(readFileSync(file,"utf8")).toBe(content);
 });
 
+it("tells whether an answer is still to come, also from the steps that it leaves out", async () => {
+    const at = "2026-12-01T00:00:00.000Z", asked = {type:"user",uuid:"1",timestamp:at,message:{role:"user",content:"고쳐 줘"}}, says = {type:"assistant",uuid:"2",timestamp:at,message:{id:"m1",role:"assistant",content:[{type:"text",text:"볼게요"}]}};
+    const step = {type:"assistant",uuid:"3",timestamp:at,message:{id:"m2",role:"assistant",content:[{type:"tool_use",id:"t",name:"Bash",input:{command:"ls"}}]}}, stopped = {type:"user",uuid:"4",timestamp:at,message:{role:"user",content:"[Request interrupted by user]"}};
+    const owes = async (...all: unknown[]) => { put(".claude/projects/C--x/" + id + ".jsonl",lines(...all)); return (await keptTalks().read({runtime:"claude",environment:"local",profile:"default"},id))?.unanswered; };
+    expect([await owes(asked),await owes(asked,says),await owes(asked,says,step),await owes(asked,stopped),await owes(asked,step,stopped)]).toEqual([true,false,true,false,false]);
+});
+
 it("reads a conversation that Codex compressed", async () => {
     const at = "2026-12-01T00:00:00.000Z";
     put(".codex/sessions/2026/12/01/rollout-2026-12-01T00-00-00-" + id + ".jsonl.zst",zstdCompressSync(Buffer.from(lines(

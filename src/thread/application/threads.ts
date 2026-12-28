@@ -3,7 +3,7 @@ import { answerTo, isAnswer, mainAgent, operator, talkRuntimes } from "../../age
 import { forUserOnly, meaningOf, quiet, standingOf, startup, type Seen, type Standing } from "../../board/domain/index.js";
 import { CccError } from "../../failure/domain/index.js";
 import type { PlacedFolder } from "../../project/domain/index.js";
-import { orderIn, withFiles, type KeptPlace, type KeptTalk } from "../../talk/domain/index.js";
+import { finder, orderIn, withFiles, type KeptPlace, type KeptTalk } from "../../talk/domain/index.js";
 import { automaticTurns, briefing, catchUp, contradicted, drop, dropGone, give, inWords, isBehind, isOver, know, limits, mainTitle, mark, noteOf, owesNothing, pageOf, quietMs, rest, sent, settle, sinceThen, stampOf as wordsNow, takeBack, wordsOf,
     type Decision, type Reach, type State, type Thread, type ThreadState, type Wish, type Words, type Work } from "../domain/index.js";
 
@@ -131,6 +131,8 @@ export function createThreads(ports: Ports) {
         if (state.notes.some(n => n.work?.old)) state = store(project).update(s => { dropGone(s,new Set(chosen.flatMap(c => c.keys))); return structuredClone(s); });
         const listedNow = new Set(all.map(s => s.id)), behind = chosen.filter(c => isBehind(state,c,listedNow));
         if (behind.length) state = store(project).update(s => { for (const place of behind) catchUp(s,place,listedNow,now()); return structuredClone(s); });
+        /** Its CLI can hold a conversation for a while after its session has ended. */
+        const held = new Map(past.talks.flatMap(t => t.open ? [[t.id,t] as const] : []));
         const seen = await ports.work(project,chosen.map(c => c.best));
         const asked = [...new Set([project,...chosen.map(c => c.best.project ?? project)])].flatMap(p => ports.registry(p)?.notifications().filter(n => n.status === "new" && inbox.has(n.kind)) ?? []);
         const threads = chosen.map(({key,best:s,keys},i): Found => {
@@ -145,8 +147,9 @@ export function createThreads(ports: Ports) {
             const stateNow: ThreadState = waits ? "waiting" : works ? "working" : done ? "done" : "resting";
             const text = waits ? asked.find(n => n.session === s.id)?.text ?? standing.text : standing.state === "done" ? standing.text : works ? standing.next : undefined;
             const said = words.get(key)?.words, isCut = (s.restored !== undefined || s.state === "lost") && said?.unanswered === true && !works && !waits;
+            const by = runs(s) ? undefined : held.get(key);
             return {id:key,title:nameOf(s),tool:s.refs.runtime,at,state:stateNow,session:s.id,runs:runs(s),keys,from:{session:s},standing,activity:s.activity,...(work ? {work} : {}),...(s.project === undefined ? {} : {project:s.project}),
-                ...(known?.byMain ? {byMain:true} : {}),...(text ? {text} : {}),...(standing.steps ? {steps:standing.steps} : {}),...(said ? {words:said} : {}),...(isCut ? {cut:true} : {}),...(isRun(s) && runs(s) ? {asked:true} : {}),...(isRun(s) && !runs(s) && s.exitCode ? {failed:true} : {})};
+                ...(known?.byMain ? {byMain:true} : {}),...(text ? {text} : {}),...(standing.steps ? {steps:standing.steps} : {}),...(said ? {words:said} : {}),...(isCut ? {cut:true} : {}),...(isShut(s) ? {closed:true} : {}),...(by ? {open:true,talk:{runtime:by.runtime,environment:by.environment,profile:by.profile,checkout:by.checkout},...(by.folder ? {folder:by.folder} : {})} : {}),...(isRun(s) && runs(s) ? {asked:true} : {}),...(isRun(s) && !runs(s) && s.exitCode ? {failed:true} : {})};
         });
         for (const talk of past.talks) {
             if (talk.archived || talk.id === mainTalk || open.has(talk.id)) continue;
@@ -169,7 +172,7 @@ export function createThreads(ports: Ports) {
         await Promise.all(Array.from({length:4},async () => {
             for (const t of queue) try {
                 const talk = await ports.kept.read(placeOf(t.from),t.id);
-                words.set(t.id,{at:stampOf(t),words:talk ? wordsOf(talk.entries) : {}});
+                words.set(t.id,{at:stampOf(t),words:talk ? wordsOf(talk) : {}});
             } catch (error) { report(error); words.set(t.id,{at:stampOf(t),words:{}}); }
         }));
         for (const old of [...words.keys()].slice(0,-2000)) words.delete(old);
@@ -351,7 +354,14 @@ export function createThreads(ports: Ports) {
             return own;
         },
         /** The main session gives a thread more work. One that is not open goes on in its conversation. */
-        async message(project: string, by: string, id: string, text: string, message: string) { return send(project,by,id,text,message); },
+        async message(project: string, by: string, id: string, text: string, message: string, reopen = false) { return send(project,by,id,text,message,{reopen}); },
+        /** Whether these words are in the conversation of a session that has ended. If nobody can tell, they count as taken, so that nothing is said twice. */
+        async took(session: ListedSession, text: string) {
+            const conversation = ports.conversations([session.id]).get(session.id);
+            if (conversation === undefined) return false;
+            const talk = await ports.kept.read(placeOf({session}),conversation);
+            return !talk || finder(talk.entries)(text,session.createdAt ?? 0);
+        },
         /** After a start of the server: asks again what nobody has answered. */
         async askAgain(project: string) {
             const wishes = store(project).read().wishes ?? [];
@@ -453,14 +463,15 @@ export function createThreads(ports: Ports) {
         const own = await asking(project,by);
         return own.refs.environment !== "local" && !ports.registry(own.project ?? project)?.mayLeaveTo(own.id,environment);
     }
-    /** Gives a thread more work. `isAllowed`: the user said yes to this message. */
-    async function send(project: string, by: string, id: string, text: string, message: string, isAllowed = false) {
+    /** Gives a thread more work. `isAllowed`: the user said yes to this message. `reopen`: the main session says that the user wants a thread back that they closed. */
+    async function send(project: string, by: string, id: string, text: string, message: string, {isAllowed = false,reopen = false} = {}) {
         const thread = await find(project,id), isAsked = thread.tool === "antigravity", {session:from} = thread.from;
         const registryOf = () => ports.registry(from?.project ?? thread.from.talk?.project ?? project);
         const repeated = thread.work?.order === message ? isAsked ? "received" : registryOf()?.reached(message) : undefined;
         if (repeated !== undefined && repeated !== "undeliverable") return {thread:thread.id,state:"sent before"};
         if (thread.app) throw new ThreadError("unsupported","Only the desktop app of this tool opens this conversation. Start a new thread, and give it what it needs to know from thread_read.");
         if (thread.runs && from?.closed !== undefined) throw new ThreadError("conflict","The user is closing this thread right now, so nothing was sent. Tell the user what you wanted from it, and ask whether it should go on.");
+        if (thread.closed && !reopen && !isAllowed) throw new ThreadError("conflict","The user closed this thread, so nothing was sent. If they want it to go on, or said so already, send it again with `reopen`. Otherwise tell them what you wanted from it, and ask.");
         if (isAsked && thread.runs && !thread.asked) throw new ThreadError("conflict","The user has this conversation open in a terminal, so nothing was sent. Ask the user to go on there or to end that session first.");
         if (isAsked && thread.runs) throw new ThreadError("conflict","It still works on the last question, and takes the next one after that. Wait until CCC reports its answer.");
         if (!isAsked && !takesMessages(thread.tool)) throw new ThreadError("unsupported","This tool takes no messages of CCC. The user can go on there, or you start a new thread and give it what it needs to know from thread_read.");
@@ -514,7 +525,7 @@ export function createThreads(ports: Ports) {
             // If this cannot be stored, the user hears it and can answer again.
             if (always) registry?.letLeaveTo(by,"local");
             const what = !allow ? "The user does not want you to give this work to the thread " + name + ". Nothing was sent. Do not ask for it again. Go on without it, or say what you cannot do."
-                : await send(project,by,thread,text,message,true).then(() => "The user allowed it, and your message was sent to the thread " + name + "." + (always ? " You may give work to threads on this computer from now on." : " This holds for this one message."),
+                : await send(project,by,thread,text,message,{isAllowed:true}).then(() => "The user allowed it, and your message was sent to the thread " + name + "." + (always ? " You may give work to threads on this computer from now on." : " This holds for this one message."),
                     (error: unknown) => { if (!(error instanceof CccError)) report(error); return "The user allowed your message to the thread " + name + ", but it could not be sent: " + (error instanceof Error ? error.message : String(error)); });
             forget(project,card);
             registry?.tell(by,what,answerTo(card));

@@ -17,7 +17,8 @@ export type Told = TalkEntry | {ends: string; failed: boolean; gone?: true} | ty
 export const unknown = {unknown:true} as const;
 /** Where a tool keeps a conversation, and what CCC can read of it. */
 export interface KeptPlace { runtime: string; environment: string; profile: string }
-export interface KeptTalk { entries: TalkEntry[]; more: boolean }
+/** `unanswered`: see `isUnanswered`. Only the words are in `entries`, but this counts what the agent did as well. */
+export interface KeptTalk { entries: TalkEntry[]; more: boolean; unanswered: boolean }
 export const longest = {text:32768,about:300} as const;
 export const cut = (text: string, length: number) => text.length > length ? text.slice(0,length - 1) + "…" : text;
 const isRecord = (value: unknown): value is Record<string,unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -29,9 +30,11 @@ export const word = (value: unknown) => typeof value === "string" ? value : "";
 export const saidIn = (e: TalkEntry) => e.kind === "user" ? e.text : e.kind === "wrapped" ? wordsIn(e.raw,e.proof) || undefined : undefined;
 /** The agent was asked or did something last, and gave no answer after it. If its program ended there, its work was cut off. */
 export function isUnanswered(entries: readonly TalkEntry[]) {
-    const last = [...entries].reverse().find(e => e.kind === "answer" || e.kind === "step" || e.kind === "note" && e.what === "stopped" || saidIn(e) !== undefined);
-    return last !== undefined && last.kind !== "answer" && last.kind !== "note";
+    for (let i = entries.length - 1; i >= 0; i--) { const owes = owesAnswer(entries[i]); if (owes !== undefined) return owes; }
+    return false;
 }
+/** Whether an answer is still to come if this is the last entry. Undefined: this entry says nothing about it. */
+export const owesAnswer = (e: TalkEntry) => e.kind === "answer" || e.kind === "note" && e.what === "stopped" ? false : e.kind === "step" || saidIn(e) !== undefined ? true : undefined;
 /** Finds messages of the user by their text. Each entry stands for one message. `at`: when it was sent, by the clock of the same computer. */
 export function finder(entries: readonly TalkEntry[]) {
     const there = entries.flatMap(e => { const text = saidIn(e); return text === undefined ? [] : [{at:e.at,text}]; });
