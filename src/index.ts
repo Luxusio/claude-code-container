@@ -665,7 +665,7 @@ ccc - Claude Code Container
 USAGE:
     ccc                     Run default AI tool in current project
     ccc shell               Open bash shell in current project
-    ccc update              Update default tool to latest version
+    ccc update [<tool>]     Update the default tool, or the named one, to its latest version
     ccc <command>           Run command in current project
 
 TOOLS:
@@ -845,6 +845,7 @@ export function unknownArgument([command, ...rest]: string[]): string | undefine
     const [sub, , ...further] = rest;
     if (command === "rm" || command === "stop") return rest.find(arg => !FORCE.includes(arg));
     if (command === "clean") return rest.find(arg => !["--volumes", "--all", "--dry-run", "--yes", "-y"].includes(arg));
+    if (command === "update") return sub !== undefined && !getToolByName(sub) ? sub : rest[1];
     if (command === "profile" && sub === "add") return further[0];
     if (command === "profile" && sub === "rm") return further.find(arg => !YES.includes(arg));
     return undefined;
@@ -1225,7 +1226,7 @@ export async function main(): Promise<void> {
             break;
 
         case "update": {
-            const tool = resolveTool(process.env);
+            const tool = cmdArgs[1] === undefined ? resolveTool(process.env) : getToolByName(cmdArgs[1])!;
             await exec(cwd, tool.updateCommand, { tool, ...envOpt, worktreeWorkspace, expectedWorktreeSourcePath }, profile);
             break;
         }

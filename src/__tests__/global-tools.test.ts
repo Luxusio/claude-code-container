@@ -249,11 +249,12 @@ printf '1.0.0\\n'
                     },
                 });
                 expect(probe.error).toBeUndefined();
-                if (["broken", "runtime-missing", "resolver-failure", "timeout", "killed", "missing-timeout"].includes(outcome)) {
+                if (outcome === "broken" || outcome === "runtime-missing") {
+                    expect(probe).toMatchObject({ status: 0, stdout: "BROKEN\n" });
+                    expect(probe.stderr).toMatch(/broken package|runtime dependency missing/);
+                } else if (["resolver-failure", "timeout", "killed", "missing-timeout"].includes(outcome)) {
                     expect(probe.status).not.toBe(0);
-                    expect(probe.stderr).toMatch(/broken package|runtime dependency missing|mise resolution failed|Timed out verifying|was killed \(exit 137\)|requires timeout/);
-                    if (outcome === "broken") expect(probe.status).toBe(1);
-                    if (outcome === "runtime-missing") expect(probe.status).toBe(127);
+                    expect(probe.stderr).toMatch(/mise resolution failed|Timed out verifying|was killed \(exit 137\)|requires timeout/);
                     if (outcome === "timeout") expect(probe.status).toBe(124);
                     if (outcome === "killed") expect(probe.status).toBe(137);
                 } else {
