@@ -204,6 +204,11 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
                                 ports.beginSessionStartupInHeldLifecycleLock();
                                 startupIntentPublished = true;
                             },
+                            onNothingStarted: () => {
+                                if (!startupIntentPublished || invocationStartedContainers.size > 0) return;
+                                ports.withdrawSessionStartupInHeldLifecycleLock();
+                                startupIntentPublished = false;
+                            },
                         });
                         if (!readyContainerId) {
                             throw ports.handoffFailure();

@@ -31,7 +31,7 @@ export interface ContainerFacts {
 
 /** `leave`: nothing is started, stopped or removed. `anew`: only after a yes. `restart`: loses no files. */
 export type ContainerFitness =
-    | { kind: "use" }
+    | { kind: "use"; running: boolean }
     | { kind: "leave" | "restart"; reason: string }
     | { kind: "anew"; because: "access" | "user" | "shape" | "start"; reason: string };
 
@@ -60,7 +60,7 @@ export function containerFitness(facts: ContainerFacts | RefusedStart, lowestSha
     if (unknown) return leave(`CCC could not tell which folder it has at ${unknown.place}`);
     const replaced = facts.running ? folders.find(folder => folder.current === "replaced") : undefined;
     if (replaced) return { kind: "restart", reason: `another folder is on this computer now than the one it has at ${replaced.place}` };
-    return { kind: "use" };
+    return { kind: "use", running: facts.running };
 }
 
 /** What an older container that is used does without, and how to get a new one. Undefined: nothing. */

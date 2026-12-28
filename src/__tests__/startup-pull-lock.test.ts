@@ -14,7 +14,7 @@ const args = process.argv.slice(2);
 const command = args.find(value => ['context', '--version', 'info', 'images', 'pull'].includes(value));
 if (command === 'context') console.log(JSON.stringify({Name: 'default', Endpoints: {docker: {Host: 'unix:///fixture/engine.sock'}}}));
 else if (command === '--version') console.log('Docker version 27.0.0');
-else if (command === 'info') console.log(args.includes('{{.OperatingSystem}}') ? 'Fixture Linux' : '[]');
+else if (command === 'info') console.log(JSON.stringify({ ID: 'fixture-engine', OperatingSystem: 'Fixture Linux', SecurityOptions: [] }));
 else if (command === 'images') process.exit(0);
 else if (command === 'pull') { require('node:fs').appendFileSync(process.env.CCC_TEST_CALLS, 'pull\\n'); process.exit(1); }
 else process.exit(93);

@@ -18,7 +18,7 @@ describe("whether an existing container is used", () => {
         ["its folder was replaced while it stood still, because a start binds the new one", at({ current: "replaced" })],
         ["nobody can compare a folder while it stands still", at({ current: "unknown" })],
     ])("uses it: %s", (_name, facts) => {
-        expect(fitness(facts)).toEqual({ kind: "use" });
+        expect(fitness(facts)).toEqual({ kind: "use", running: facts.running ?? false });
     });
 
     it.each<[string, string, Partial<ContainerFacts>]>([
@@ -36,7 +36,7 @@ describe("whether an existing container is used", () => {
     });
 
     it("lets one write where it only reads now for as long as it runs", () => {
-        expect(fitness({ running: true, ...at({ readOnlyExpected: true }) })).toEqual({ kind: "use" });
+        expect(fitness({ running: true, ...at({ readOnlyExpected: true }) })).toEqual({ kind: "use", running: true });
         expect(fitness(at({ readOnlyExpected: true }))).toEqual({ kind: "anew", because: "access", reason: "it can write in /p" });
     });
 
@@ -61,6 +61,6 @@ describe("whether an existing container is used", () => {
     });
 
     it("takes a container without a number, as long as no version needs one", () => {
-        expect(fitness({ shape: undefined }, 0)).toEqual({ kind: "use" });
+        expect(fitness({ shape: undefined }, 0)).toEqual({ kind: "use", running: false });
     });
 });

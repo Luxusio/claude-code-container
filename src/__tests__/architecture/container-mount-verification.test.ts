@@ -25,10 +25,11 @@ function fixture(required: RequiredMountContract[] = [filesystem]) {
         runFinalRetry: false,
         cleanupFailure: undefined as unknown,
     };
-    const retryDecisions: boolean[] = [];
+    const retryDecisions: boolean[] = [], together: string[][] = [];
     const ports: ContainerMountVerificationPorts = {
         observeHostIdentity: path => { trace.push("host:" + path); return state.host; },
         observeSource: path => { trace.push("source:" + path); const facts = source.get(path); if (!facts) throw new Error("missing fixture facts"); return facts; },
+        prepareFilesystems: paths => { together.push(paths); return undefined; },
         proveFilesystem: (path, final) => { trace.push("proof:" + path + ":" + final); return state.proof; },
         proveDaemon: () => { trace.push("daemon"); return state.daemonProof; },
         resetAttempt: () => { trace.push("reset"); },
@@ -41,7 +42,7 @@ function fixture(required: RequiredMountContract[] = [filesystem]) {
             return retry && state.runFinalRetry ? operation(true) : result;
         },
     };
-    return { state, source, observed, trace, retryDecisions, ports, app: createContainerMountVerification(required, ports) };
+    return { state, source, observed, trace, together, retryDecisions, ports, app: createContainerMountVerification(required, ports) };
 }
 const mismatch = (reason: string, path = filesystem.containerPath): MountVerification => ({ kind: "mismatch", reason, containerPath: path });
 
@@ -51,6 +52,7 @@ describe("container mount semantic admission", () => {
         expect(f.trace).toEqual([]);
         expect(f.app.verifyExisting(f.observed)).toEqual(verifiedIdentity);
         expect(f.trace).toEqual(["reset", "host:/project", "source:/project", "proof:/project:false", "cleanup"]);
+        expect(f.together).toEqual([["/project"]]);
         expect(f.retryDecisions).toEqual([false]);
     });
 

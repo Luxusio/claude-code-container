@@ -27,7 +27,7 @@ import {
 import {
     acquireHostSessionOwnership, withProjectFamilyLifecycleLockAsync, withContainerLifecycleLockAsync,
     withContainerSetupLockAsync, getActiveSessionsForContainer, getSessionsHoldingContainer,
-    beginSessionStartupInHeldLifecycleLock, recordSessionOwnStartInHeldLifecycleLock,
+    beginSessionStartupInHeldLifecycleLock, withdrawSessionStartupInHeldLifecycleLock, recordSessionOwnStartInHeldLifecycleLock,
     publishSessionReadyInHeldLifecycleLock,
     setSessionCleanupEnabled, confirmSessionOwnership, cleanupSession, getCurrentSessionOwnershipReceipt,
 } from "../../session.js";
@@ -204,6 +204,7 @@ export function createNativeContainerExecPorts(bindings: ContainerExecNativeBind
         prepareContainer: prepareProjectContainerStartup,
         stateLock: withProjectContainerStateLockAsync,
         beginSessionStartupInHeldLifecycleLock,
+        withdrawSessionStartupInHeldLifecycleLock,
         recordSessionOwnStartInHeldLifecycleLock,
         publishSessionReadyInHeldLifecycleLock,
         setCleanupEnabled: setSessionCleanupEnabled,
@@ -343,6 +344,7 @@ export function createNativeContainerExecPorts(bindings: ContainerExecNativeBind
         prepareContainer: restriction => inRuntime(() => ports.prepareContainer(restriction)),
         stateLock: operation => inRuntime(() => ports.stateLock(operation)),
         beginSessionStartupInHeldLifecycleLock: () => inRuntime(ports.beginSessionStartupInHeldLifecycleLock),
+        withdrawSessionStartupInHeldLifecycleLock: () => inRuntime(ports.withdrawSessionStartupInHeldLifecycleLock),
         recordSessionOwnStartInHeldLifecycleLock: id => inRuntime(() => ports.recordSessionOwnStartInHeldLifecycleLock(id)),
         publishSessionReadyInHeldLifecycleLock: (id, handoff) => inRuntime(() => ports.publishSessionReadyInHeldLifecycleLock(id, handoff)),
         setCleanupEnabled: enabled => inRuntime(() => ports.setCleanupEnabled(enabled)),

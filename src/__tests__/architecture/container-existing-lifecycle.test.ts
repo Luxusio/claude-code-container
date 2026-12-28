@@ -4,7 +4,8 @@ import type { ContainerFitness } from "../../container/domain/container-fitness.
 import type { ContainerExistingLifecyclePorts, ContainerExistingLifecycleRequest } from "../../container/ports/container-existing-lifecycle.js";
 
 const id = "a".repeat(64);
-const use: ContainerFitness = { kind: "use" };
+/** Fits; whether it runs is what the engine says at each look. */
+const use: ContainerFitness = { kind: "use", running: true };
 const anew: ContainerFitness = { kind: "anew", because: "access", reason: "it may do everything" };
 const restart: ContainerFitness = { kind: "restart", reason: "another folder is there" };
 
@@ -17,7 +18,7 @@ function fixture(running: boolean | undefined, looks: ContainerFitness[] = [use]
         listContainer: () => ({ known: true, containerId: state.exists ? id : null }),
         identity, managedIdentity: identity,
         assertSources: () => undefined,
-        fitness: () => { state.did.push("look"); return left.length > 1 ? left.shift()! : left[0]; },
+        fitness: () => { state.did.push("look"); const next = left.length > 1 ? left.shift()! : left[0]; return next === use ? { ...use, running: state.running === true } : next; },
         synchronize: () => { state.did.push("synchronize"); },
         start: () => { state.did.push("start"); state.running = true; return undefined; },
         stop: () => { state.did.push("stop"); state.running = false; },
@@ -57,6 +58,13 @@ describe("the container that a project has", () => {
         const stopped = fixture(false);
         expect(stopped.run()).toEqual({ kind: "joined", containerId: id });
         expect(stopped.state.did).toEqual(["look", "start", "look", "synchronize", "finish"]);
+    });
+
+    it("is not taken for used when it ends again at once after its start", () => {
+        const f = fixture(false, [use], { start: () => { f.state.did.push("start"); return undefined; } });
+        expect(f.run()).toEqual({ kind: "continue-to-create" });
+        expect(f.yes).toHaveBeenCalledExactlyOnceWith({ containerId: id, running: false, reason: "the engine cannot start it: it ended again at once" });
+        expect(f.state.did.slice(0, 3)).toEqual(["look", "start", "look"]);
     });
 
     it("is left alone when too little is known, before and after its start", () => {

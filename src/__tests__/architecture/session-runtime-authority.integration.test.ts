@@ -93,8 +93,7 @@ if (args[0] === 'context' && args[1] === 'inspect') {
     console.log(JSON.stringify({ Name: 'mutable', Endpoints: { docker: { Host: readFileSync(${JSON.stringify(alias)}, 'utf8'), SkipTLSVerify: false } },
         TLSMaterial: { docker: ['ca.pem', 'cert.pem', 'key.pem'] }, Storage: { TLSPath: ${JSON.stringify(join(root, "tls"))} } }));
 } else if (args[0] === '--version') console.log('Docker version 27.1.1');
-else if (args[0] === 'info' && args[2] === '{{.OperatingSystem}}') console.log('Linux');
-else if (args[0] === 'info' && args[2] === '{{json .SecurityOptions}}') console.log('[]');
+else if (args[0] === 'info' && args[2] === '{{json .}}') console.log(JSON.stringify({ ID: 'fixture-engine', OperatingSystem: 'Linux', SecurityOptions: [] }));
 else if (args[0] === 'ps') {
     const requested = args[4]?.slice(3);
     if (!/^[a-f0-9]{64}$/.test(requested || '')

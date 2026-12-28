@@ -63,7 +63,7 @@ function fixture(options: {running?: boolean; replace?: boolean} = {}) {
             const id = options.replace && first ? "setup-id" : "final-id"; first = false;
             if (!options.running) { onBeforeMutation?.(); onStarted(id); } onReady(id, {startedByInvocation: !options.running}); return "ccc-repo";
         },
-        beginSessionStartupInHeldLifecycleLock: vi.fn(), recordSessionOwnStartInHeldLifecycleLock: vi.fn(),
+        beginSessionStartupInHeldLifecycleLock: vi.fn(), withdrawSessionStartupInHeldLifecycleLock: vi.fn(), recordSessionOwnStartInHeldLifecycleLock: vi.fn(),
         publishSessionReadyInHeldLifecycleLock: vi.fn(), setCleanupEnabled: vi.fn(),
         confirmOwnership: vi.fn(async () => { events.push("confirm"); }),
         configLock<T>(operation: () => T): T { return operation(); },
@@ -555,6 +555,20 @@ describe("acquired session lifetime", () => {
         expect(f.ports.disposeCommand).not.toHaveBeenCalled();
         expect(f.ports.prepareCommand).not.toHaveBeenCalled();
         if (rejects) expect(f.ports.report).toHaveBeenCalledWith({kind: "ownership-unconfirmed"});
+    });
+
+    it.each([false, true])("takes the intent to start back when nothing was started, but never after a start (started=%s)", async started => {
+        const f = fixture();
+        f.ports.startContainer = (_path, _directories, start) => {
+            start.onNothingStarted?.();
+            start.onBeforeMutation?.();
+            if (started) start.onStarted("partial-start-id");
+            start.onNothingStarted?.(); start.onNothingStarted?.();
+            throw new Error("the engine refused the start");
+        };
+        expect(await settled(f.exec("/repo", ["codex"]))).toMatchObject({ ok: false });
+        expect(f.ports.withdrawSessionStartupInHeldLifecycleLock).toHaveBeenCalledTimes(started ? 0 : 1);
+        expect(f.ports.cleanupSession).toHaveBeenCalledOnce();
     });
 
     it.each([undefined, "primitive failure", 17, {reason: "opaque failure"}])("preserves sole thrown value %j in startup and command including undefined", async failure => {

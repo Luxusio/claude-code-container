@@ -67,11 +67,12 @@ export function createContainerExistingLifecycle(ports: ContainerExistingLifecyc
             fitness = look();
         }
         if (fitness.kind === "use" && debug) ports.report({ kind: "matches", name: containerName });
-        if (fitness.kind === "use" && !now()?.running) {
+        if (fitness.kind === "use" && !fitness.running) {
             if (debug) ports.report({ kind: "starting", name: containerName });
             ports.assertSources();
             const startFailure = ports.start(id);
             fitness = startFailure === undefined ? look() : containerFitness({ kind: "refused-start", startFailure });
+            if (fitness.kind === "use" && !fitness.running) fitness = containerFitness({ kind: "refused-start", startFailure: "it ended again at once" });
         }
         if (fitness.kind === "anew") return anew(fitness.reason);
         if (fitness.kind !== "use") return ports.leave(id, fitness.reason);

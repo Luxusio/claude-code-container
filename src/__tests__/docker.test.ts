@@ -934,9 +934,14 @@ describe("docker.ts module exports", () => {
             expect(isDockerRunning()).toBe(true);
             expect(spawnSyncMock).toHaveBeenCalledWith(
                 "docker",
-                ["info"],
+                ["info", "--format", "{{json .}}"],
                 expect.any(Object),
             );
+        });
+
+        it("doesn't take an answer that only the program gave for a running engine", () => {
+            spawnSyncMock.mockReturnValue(makeResult(0, '{"ID":"","ServerErrors":["Cannot connect to the Docker daemon"],"ClientInfo":{"Version":"27.1.1"}}'));
+            expect(isDockerRunning()).toBe(false);
         });
 
         it("returns false when docker info fails", () => {
@@ -1783,259 +1788,6 @@ describe("docker.ts module exports", () => {
             // to the mountpoint (rename(2) would EBUSY otherwise).
             expect(mounts.find((m) => m.containerPath === "/home/ccc/.gitconfig")).toBeUndefined();
             expect(mounts.find((m) => m.containerPath === "/host-stage/gitconfig")).toBeUndefined();
-        });
-    });
-
-    describe("syncClipboardShims", () => {
-        it.each(["xclip", "xsel", "wl-paste", "wl-copy", "pbpaste", "ccc-open-url", "ccc-clipboard-png"])("preserves installed %s bytes after a partial individual shim copy fails", failedShim => {
-            mockExistsSync.mockReturnValue(true);
-            const shimNames = ["xclip", "xsel", "wl-paste", "wl-copy", "pbpaste", "ccc-open-url", "ccc-clipboard-png"];
-            const files = new Map<string, {bytes: Buffer; mode: number}>();
-            for (const name of shimNames) files.set(`/usr/local/bin/${name}`,
-                {bytes: Buffer.from(`#!/bin/sh\nprintf 'old ${name}'\n`), mode: 0o755});
-            const finalTarget = `/usr/local/bin/${failedShim}`;
-            const original = Buffer.from(files.get(finalTarget)!.bytes);
-            const foreignStage = "/usr/local/bin/xclip.foreign.new";
-            files.set(foreignStage, {bytes: Buffer.from("unrelated invocation stage"), mode: 0o600});
-            let partialCopyObserved = false;
-            spawnSyncMock.mockImplementation((_executable, rawArgs) => {
-                const args = rawArgs as string[];
-                if (args[0] === "cp") {
-                    const name = basename(args[1]);
-                    const destination = args[2].slice("ccc-test-abc123:".length);
-                    if (name === failedShim) {
-                        files.set(destination, {bytes: Buffer.from("#!/bin/sh\r\nPARTIAL COPY"), mode: 0o600});
-                        partialCopyObserved = true;
-                        return makeResult(1);
-                    }
-                    files.set(destination, {bytes: Buffer.from(`#!/bin/sh\r\nprintf 'new ${name}'\r\n`), mode: 0o600});
-                    return makeResult(0);
-                }
-                expect(args.slice(0, 4)).toEqual(["exec", "-u", "root", "ccc-test-abc123"]);
-                const command = args[4];
-                if (command === "sed") {
-                    for (const path of args.slice(7)) {
-                        const entry = files.get(path);
-                        if (!entry) return makeResult(1);
-                        entry.bytes = Buffer.from(entry.bytes.toString().replace(/\r\n/g, "\n"));
-                    }
-                } else if (command === "chmod") {
-                    for (const path of args.slice(6)) {
-                        const entry = files.get(path);
-                        if (!entry) return makeResult(1);
-                        entry.mode = args[5] === "+x" ? entry.mode | 0o111 : parseInt(args[5], 8);
-                    }
-                } else if (command === "mv") {
-                    const entry = files.get(args.at(-2)!);
-                    if (!entry) return makeResult(1);
-                    files.set(args.at(-1)!, entry); files.delete(args.at(-2)!);
-                } else if (command === "rm") {
-                    for (const path of args.slice(6)) files.delete(path);
-                } else if (command !== "install" && command !== "chown") {
-                    throw new Error(`Unexpected clipboard delivery command: ${command}`);
-                }
-                return makeResult(0);
-            });
-
-            expect(() => syncClipboardShims("ccc-test-abc123", "/fake/dist")).not.toThrow();
-
-            expect(partialCopyObserved).toBe(true);
-            expect(files.get(finalTarget)).toEqual({bytes: original, mode: 0o755});
-            for (const name of shimNames.filter(name => name !== failedShim)) {
-                const installed = files.get(`/usr/local/bin/${name}`)!;
-                expect(installed.bytes).toEqual(Buffer.from(`#!/bin/sh\nprintf 'new ${name}'\n`));
-                expect(installed.mode & 0o111).toBe(0o111);
-            }
-            expect(files.get(foreignStage)?.bytes).toEqual(Buffer.from("unrelated invocation stage"));
-            expect([...files.keys()].filter(path => path.endsWith(".new"))).toEqual([foreignStage]);
-        });
-
-        it("stages each available shim and atomically publishes normalized executable files", () => {
-            mockExistsSync.mockReturnValue(true);
-            spawnSyncMock.mockReturnValue(makeResult(0));
-
-            syncClipboardShims("ccc-test-abc123", "/fake/dist");
-
-            const cpCalls = spawnSyncMock.mock.calls.filter(
-                (c: unknown[]) => c[0] === "docker" && (c[1] as string[])[0] === "cp"
-            );
-            const shims = cpCalls.map((c: unknown[]) => (c[1] as string[])[2]);
-            const calls = spawnSyncMock.mock.calls.map(call => call[1] as string[]);
-            for (const name of ["xclip", "xsel", "wl-paste", "wl-copy", "pbpaste", "ccc-open-url", "ccc-clipboard-png"]) {
-                const copied = cpCalls.find(call => (call[1] as string[])[1] === join("/fake", "scripts", "clipboard-shims", name));
-                expect(copied).toBeDefined();
-                const target = (copied![1] as string[])[2];
-                expect(target).toMatch(new RegExp(`^ccc-test-abc123:/usr/local/bin/${name}\\.[a-f0-9]+\\.new$`));
-                const stage = target.slice("ccc-test-abc123:".length);
-                const normalized = calls.findIndex(args => args[4] === "sed" && args.includes(stage));
-                const owned = calls.findIndex(args => args[4] === "chown" && args[5] === "root:root" && args.includes(stage));
-                const executable = calls.findIndex(args => args[4] === "chmod" && args[5] === "755" && args.includes(stage));
-                const published = calls.findIndex(args => args[4] === "mv" && args.at(-2) === stage && args.at(-1) === `/usr/local/bin/${name}`);
-                expect(normalized).toBeGreaterThan(calls.indexOf(copied![1] as string[]));
-                expect(owned).toBeGreaterThan(normalized);
-                expect(executable).toBeGreaterThan(owned);
-                expect(published).toBeGreaterThan(executable);
-            }
-            expect(shims).toEqual(expect.arrayContaining([expect.stringMatching(/^ccc-test-abc123:\/usr\/local\/bin\/ccc-x11-bridge\.[a-f0-9]+\.new$/)]));
-            expect(shims).toEqual(expect.arrayContaining([expect.stringMatching(/^ccc-test-abc123:\/usr\/local\/lib\/ccc\/clipboard-x11-sync\.sh\.[a-f0-9]+\.new$/)]));
-        });
-
-        it("should skip when shims directory does not exist", () => {
-            mockExistsSync.mockReturnValue(false);
-            spawnSyncMock.mockReturnValue(makeResult(0));
-
-            syncClipboardShims("ccc-test-abc123", "/fake/dist");
-
-            const cpCalls = spawnSyncMock.mock.calls.filter(
-                (c: unknown[]) => c[0] === "docker" && (c[1] as string[])[0] === "cp"
-            );
-            expect(cpCalls).toHaveLength(0);
-        });
-
-        it("should skip individual shims that do not exist", () => {
-            // shimsDir exists, but only some shim files exist
-            mockExistsSync.mockImplementation((p: string) => {
-                if (p.endsWith("clipboard-shims")) return true;
-                return p.endsWith("xclip") || p.endsWith("wl-paste");
-            });
-            spawnSyncMock.mockReturnValue(makeResult(0));
-
-            syncClipboardShims("ccc-test-abc123", "/fake/dist");
-
-            const cpCalls = spawnSyncMock.mock.calls.filter(
-                (c: unknown[]) => c[0] === "docker" && (c[1] as string[])[0] === "cp"
-            );
-            expect(cpCalls).toHaveLength(2);
-        });
-
-        it("stages the bridge, normalizes CRLF, and atomically installs it for existing containers", () => {
-            mockExistsSync.mockReturnValue(true);
-            spawnSyncMock.mockReturnValue(makeResult(0));
-
-            syncClipboardShims("ccc-test-abc123", "/fake/dist");
-
-            const calls = spawnSyncMock.mock.calls.map(call => call[1] as string[]);
-            const bridgeSource = join("/fake", "scripts", "ccc-x11-bridge");
-            const bridgeCopy = calls.find(args => args[0] === "cp" && args[1] === bridgeSource);
-            expect(bridgeCopy).toEqual(["cp", bridgeSource, expect.stringMatching(/^ccc-test-abc123:\/usr\/local\/bin\/ccc-x11-bridge\.[a-f0-9]+\.new$/)]);
-            const policySource = join("/fake", "scripts", "lib", "clipboard-x11-sync.sh");
-            const policyCopy = calls.find(args => args[0] === "cp" && args[1] === policySource)!;
-            expect(policyCopy).toEqual(["cp", policySource, expect.stringMatching(/^ccc-test-abc123:\/usr\/local\/lib\/ccc\/clipboard-x11-sync\.sh\.[a-f0-9]+\.new$/)]);
-            const bridgeStage = bridgeCopy![2].slice("ccc-test-abc123:".length);
-            const policyStage = policyCopy[2].slice("ccc-test-abc123:".length);
-            expect(calls).toContainEqual(expect.arrayContaining(["sed", "-i", bridgeStage, policyStage]));
-            const policyPublish = calls.findIndex(args => args[4] === "mv" && args.at(-1) === "/usr/local/lib/ccc/clipboard-x11-sync.sh");
-            const bridgePublish = calls.findIndex(args => args[4] === "mv" && args.at(-1) === "/usr/local/bin/ccc-x11-bridge");
-            expect(policyPublish).toBeGreaterThanOrEqual(0);
-            expect(bridgePublish).toBeGreaterThan(policyPublish);
-            const execText = calls.filter(args => args[0] === "exec").map(args => args.join(" ")).join("\n");
-            expect(execText).toContain("sed");
-            expect(execText).toMatch(/\\r|\r/);
-            expect(execText).toContain("chmod");
-            expect(execText).toMatch(/mv[^\n]*\/usr\/local\/bin\/ccc-x11-bridge\.[a-f0-9]+\.new[^\n]*\/usr\/local\/bin\/ccc-x11-bridge/);
-        });
-
-        it("installs as root and provisions private bridge state owned by the normal container user", () => {
-            mockExistsSync.mockReturnValue(true);
-            spawnSyncMock.mockReturnValue(makeResult(0));
-
-            syncClipboardShims("ccc-test-abc123", "/fake/dist");
-
-            const execCalls = spawnSyncMock.mock.calls.map(call => call[1] as string[]).filter(args => args[0] === "exec");
-            expect(execCalls.length).toBeGreaterThan(0);
-            for (const args of execCalls) expect(args.slice(0, 4)).toEqual(["exec", "-u", "root", "ccc-test-abc123"]);
-            const provision = execCalls.find(args => args[4] === "install" && args.at(-1) === "/run/ccc-x11-bridge");
-            expect(provision).toBeDefined();
-            expect(provision).toEqual(expect.arrayContaining(["-d", "-o", "ccc", "-g", "/run/ccc-x11-bridge"]));
-            expect(provision![provision!.indexOf("-o") + 1]).toBe("ccc");
-            expect(provision![provision!.indexOf("-g") + 1]).toBe("ccc");
-            expect(provision!.includes("-m700") || provision![provision!.indexOf("-m") + 1] === "700").toBe(true);
-            expect(execCalls).toContainEqual(["exec", "-u", "root", "ccc-test-abc123", "install", "-d", "-m", "755", "-o", "root", "-g", "root", "/usr/local/lib/ccc"]);
-            const policyCopy = spawnSyncMock.mock.calls.map(call => call[1] as string[])
-                .find(args => args[0] === "cp" && args[1] === join("/fake", "scripts", "lib", "clipboard-x11-sync.sh"))!;
-            const policyStage = policyCopy[2].slice("ccc-test-abc123:".length);
-            const bridgeCopy = spawnSyncMock.mock.calls.map(call => call[1] as string[])
-                .find(args => args[0] === "cp" && args[1] === join("/fake", "scripts", "ccc-x11-bridge"))!;
-            const bridgeStage = bridgeCopy[2].slice("ccc-test-abc123:".length);
-            expect(execCalls).toContainEqual(["exec", "-u", "root", "ccc-test-abc123", "chown", "root:root", bridgeStage, policyStage]);
-            expect(execCalls).toContainEqual(["exec", "-u", "root", "ccc-test-abc123", "chmod", "755", bridgeStage, policyStage]);
-            expect(execCalls).toContainEqual(["exec", "-u", "root", "ccc-test-abc123", "chmod", "644", policyStage]);
-            // Provisioning installs permissions; the long-running bridge is not launched as root here.
-            expect(execCalls.some(args => args[4] === "/usr/local/bin/ccc-x11-bridge")).toBe(false);
-        });
-
-        it.each(["sed", "chmod", "install", "mv"])("preserves the old bridge and cleans every owned stage when %s fails", failingCommand => {
-            mockExistsSync.mockReturnValue(true);
-            spawnSyncMock.mockImplementation((_executable, rawArgs) => {
-                const args = rawArgs as string[];
-                const failed = args[0] === "exec" && args[4] === failingCommand
-                    && (!["sed", "chmod"].includes(failingCommand) || args.some(arg => /^\/usr\/local\/(?:bin\/ccc-x11-bridge|lib\/ccc\/clipboard-x11-sync\.sh)\.[a-f0-9]+\.new$/.test(arg)))
-                    && (failingCommand !== "install" || args.at(-1) === "/run/ccc-x11-bridge")
-                    && (failingCommand !== "mv" || args.at(-1) === "/usr/local/lib/ccc/clipboard-x11-sync.sh");
-                return makeResult(failed ? 1 : 0);
-            });
-
-            syncClipboardShims("ccc-test-abc123", "/fake/dist");
-
-            const calls = spawnSyncMock.mock.calls.map(call => call[1] as string[]);
-            const copy = calls.find(args => args[0] === "cp" && args[1] === join("/fake", "scripts", "ccc-x11-bridge"))!;
-            expect(copy).toBeDefined();
-            const stage = copy[2].slice("ccc-test-abc123:".length);
-            const policyCopy = calls.find(args => args[0] === "cp" && args[1] === join("/fake", "scripts", "lib", "clipboard-x11-sync.sh"))!;
-            const policyStage = policyCopy[2].slice("ccc-test-abc123:".length);
-            const shimStages = calls.filter(args => args[0] === "cp" && args[1].includes("clipboard-shims"))
-                .map(args => args[2].slice("ccc-test-abc123:".length));
-            expect(shimStages).toHaveLength(7);
-            expect(calls).toContainEqual(["exec", "-u", "root", "ccc-test-abc123", "rm", "-f", ...shimStages, stage, policyStage]);
-            expect(calls.some(args => args[4] === "mv" && args.at(-1) === "/usr/local/bin/ccc-x11-bridge")).toBe(false);
-        });
-
-        it("keeps the installed bridge when its required policy source is missing", () => {
-            mockExistsSync.mockImplementation((path: string) => path !== join("/fake", "scripts", "lib", "clipboard-x11-sync.sh"));
-            spawnSyncMock.mockReturnValue(makeResult(0));
-            syncClipboardShims("ccc-test-abc123", "/fake/dist");
-            const calls = spawnSyncMock.mock.calls.map(call => call[1] as string[]);
-            expect(calls.some(args => args[0] === "cp" && args[1] === join("/fake", "scripts", "ccc-x11-bridge"))).toBe(false);
-            expect(calls.some(args => args[4] === "mv" && args.at(-1) === "/usr/local/bin/ccc-x11-bridge")).toBe(false);
-        });
-
-        it.each(["policy-directory", "policy-copy", "bridge-copy", "policy-permissions"])("leaves copied shims usable and the old bridge intact after %s failure", phase => {
-            mockExistsSync.mockReturnValue(true);
-            const policySource = join("/fake", "scripts", "lib", "clipboard-x11-sync.sh");
-            const bridgeSource = join("/fake", "scripts", "ccc-x11-bridge");
-            const shimState = { copied: false, normalized: false, executable: false, published: false };
-            let shimStage: string | undefined;
-            spawnSyncMock.mockImplementation((_executable, rawArgs) => {
-                const args = rawArgs as string[];
-                if (args[0] === "cp" && args[1] === join("/fake", "scripts", "clipboard-shims", "xclip")) {
-                    shimStage = args[2].slice("ccc-test-abc123:".length);
-                    expect(shimStage).toMatch(/^\/usr\/local\/bin\/xclip\.[a-f0-9]+\.new$/);
-                    shimState.copied = true;
-                }
-                if (shimStage && args[4] === "sed" && args.includes(shimStage)) shimState.normalized = true;
-                if (shimStage && args[4] === "chmod" && args[5] === "755" && args.includes(shimStage)) shimState.executable = true;
-                if (shimStage && args[4] === "mv" && args.at(-2) === shimStage && args.at(-1) === "/usr/local/bin/xclip") {
-                    expect(shimState).toEqual({copied: true, normalized: true, executable: true, published: false});
-                    shimState.published = true;
-                }
-                const failed = phase === "policy-directory" ? args[4] === "install" && args.at(-1) === "/usr/local/lib/ccc"
-                    : phase === "policy-copy" ? args[0] === "cp" && args[1] === policySource
-                    : phase === "bridge-copy" ? args[0] === "cp" && args[1] === bridgeSource
-                    : args[4] === "chmod" && args[5] === "644";
-                if (failed) expect(shimState).toEqual({ copied: true, normalized: true, executable: true, published: true });
-                return makeResult(failed ? 1 : 0);
-            });
-            syncClipboardShims("ccc-test-abc123", "/fake/dist");
-            expect(shimState).toEqual({ copied: true, normalized: true, executable: true, published: true });
-            const calls = spawnSyncMock.mock.calls.map(call => call[1] as string[]);
-            const shimStages = calls.filter(args => args[0] === "cp" && args[1].includes("clipboard-shims"))
-                .map(args => args[2].slice("ccc-test-abc123:".length));
-            expect(shimStages).toHaveLength(7);
-            expect(calls).toContainEqual(["exec", "-u", "root", "ccc-test-abc123", "rm", "-f",
-                ...shimStages,
-                expect.stringMatching(/^\/usr\/local\/bin\/ccc-x11-bridge\.[a-f0-9]+\.new$/),
-                expect.stringMatching(/^\/usr\/local\/lib\/ccc\/clipboard-x11-sync\.sh\.[a-f0-9]+\.new$/)]);
-            expect(calls.some(args => args[4] === "mv" && args.at(-1) === "/usr/local/bin/ccc-x11-bridge")).toBe(false);
         });
     });
 
@@ -3642,7 +3394,8 @@ describe("docker.ts module exports", () => {
             expect(execCalls.length).toBeGreaterThan(0);
             expect(execCalls.every(call => {
                 const args = call[1] as string[];
-                return args[1] === "--user" && args[2] === "root" && args[3] === createdId && ["cat", "/usr/bin/docker"].includes(args[4]);
+                return args[1] === createdId && args[2] === "sha256sum"
+                    || args[1] === "--user" && args[2] === "root" && args[3] === createdId && ["cat", "/usr/bin/docker"].includes(args[4]);
             })).toBe(true);
         });
 
@@ -3801,11 +3554,7 @@ describe("docker.ts module exports", () => {
                 if (args[0] === "inspect") return makeResult(0, JSON.stringify({ ...JSON.parse(fullCredentialMountsJson()), State: { Running: running } }));
                 if (args[0] === "ps" && args[1] === "-q") return makeResult(0, running ? "abc123\n" : "");
                 if (args[0] === "ps") return makeResult(0, "abc123\n");
-                if (args[0] === "start") { running = true; return makeResult(0); }
-                if (args[0] === "exec" && args.at(-1) === "true") {
-                    identityChanged = true;
-                    return makeResult(0);
-                }
+                if (args[0] === "start") { running = identityChanged = true; return makeResult(0); }
                 return makeResult(0);
             });
             mockLstatSync.mockImplementation((path: string) => ({
@@ -4020,7 +3769,6 @@ describe("docker.ts module exports", () => {
                 .mockReturnValueOnce(makeResult(0, "sha256:abc\n")) // isImageExists
                 .mockReturnValueOnce(makeResult(0, "<no value>\n")) // getImageLabel -> dev build
                 .mockReturnValueOnce(makeResult(0, ""))             // isContainerExists (extraMounts guard) -> false
-                .mockReturnValueOnce(makeResult(0, "")) // lifecycle repeats absent namespace before final create preflight
                 .mockReturnValueOnce(makeResult(0, ""))             // isContainerExists -> false
                 .mockReturnValue(makeResult(0, "c0ffee123456\n")); // docker run (and any extra calls)
 
@@ -4207,7 +3955,6 @@ describe("docker.ts module exports", () => {
                 .mockReturnValueOnce(makeResult(0, "<no value>\n"))
                 .mockReturnValueOnce(makeResult(0, ""))
                 .mockReturnValueOnce(makeResult(0, ""))
-                .mockReturnValueOnce(makeResult(0, ""))
                 .mockReturnValue(makeResult(0, `${TEST_CREATED_CONTAINER_ID}\n`));
             const start = () => startProjectContainer(projectPath, ensureDirs);
             const accepted = options === "rw,noexec,nosuid,nodev,mode=0711,rprivate,tmpcopyup";
@@ -4248,7 +3995,6 @@ describe("docker.ts module exports", () => {
             spawnSyncMock
                 .mockReturnValueOnce(makeResult(0, "sha256:abc\n"))
                 .mockReturnValueOnce(makeResult(0, "<no value>\n"))
-                .mockReturnValueOnce(makeResult(0, "")) // lifecycle repeats absent namespace before final create preflight
                 .mockReturnValueOnce(makeResult(0, ""))
                 .mockReturnValueOnce(makeResult(0, ""))
                 .mockReturnValue(makeResult(0, `${TEST_CREATED_CONTAINER_ID}\n`));
@@ -4281,7 +4027,6 @@ describe("docker.ts module exports", () => {
             spawnSyncMock
                 .mockReturnValueOnce(makeResult(0, "sha256:abc\n"))
                 .mockReturnValueOnce(makeResult(0, "<no value>\n"))
-                .mockReturnValueOnce(makeResult(0, "")) // lifecycle repeats absent namespace before final create preflight
                 .mockReturnValueOnce(makeResult(0, ""))
                 .mockReturnValueOnce(makeResult(0, ""))
                 .mockReturnValue(makeResult(0, `${TEST_CREATED_CONTAINER_ID}\n`));
@@ -4320,7 +4065,6 @@ describe("docker.ts module exports", () => {
             spawnSyncMock
                 .mockReturnValueOnce(makeResult(0, "sha256:abc\n"))
                 .mockReturnValueOnce(makeResult(0, "<no value>\n"))
-                .mockReturnValueOnce(makeResult(0, "")) // lifecycle repeats absent namespace before final create preflight
                 .mockReturnValueOnce(makeResult(0, ""))
                 .mockReturnValueOnce(makeResult(0, ""))
                 .mockReturnValue(makeResult(0, `${TEST_CREATED_CONTAINER_ID}\n`));
@@ -4345,7 +4089,6 @@ describe("docker.ts module exports", () => {
                 .mockReturnValueOnce(makeResult(0, "sha256:abc\n"))
                 .mockReturnValueOnce(makeResult(0, "<no value>\n"))
                 .mockReturnValueOnce(makeResult(0, ""))
-                .mockReturnValueOnce(makeResult(0, "")) // lifecycle repeats absent namespace before final create preflight
                 .mockReturnValueOnce(makeResult(0, ""))
                 .mockReturnValueOnce(makeResult(0, ""))
                 .mockReturnValue(makeResult(0, `${TEST_CREATED_CONTAINER_SHORT_ID}\n`));
@@ -4365,7 +4108,6 @@ describe("docker.ts module exports", () => {
             spawnSyncMock
                 .mockReturnValueOnce(makeResult(0, "sha256:abc\n"))
                 .mockReturnValueOnce(makeResult(0, "<no value>\n"))
-                .mockReturnValueOnce(makeResult(0, "")) // lifecycle repeats absent namespace before final create preflight
                 .mockReturnValueOnce(makeResult(0, ""))
                 .mockReturnValueOnce(makeResult(0, ""))
                 .mockReturnValue(makeResult(0, `${createdId}\n`));
@@ -4386,7 +4128,6 @@ describe("docker.ts module exports", () => {
             spawnSyncMock
                 .mockReturnValueOnce(makeResult(0, "sha256:abc\n"))
                 .mockReturnValueOnce(makeResult(0, "<no value>\n"))
-                .mockReturnValueOnce(makeResult(0, "")) // lifecycle repeats absent namespace before final create preflight
                 .mockReturnValueOnce(makeResult(0, ""))
                 .mockReturnValueOnce(makeResult(0, ""))
                 .mockReturnValue(makeResult(0, `${createdId}\n`));
@@ -4403,7 +4144,6 @@ describe("docker.ts module exports", () => {
             spawnSyncMock
                 .mockReturnValueOnce(makeResult(0, "sha256:abc\n"))
                 .mockReturnValueOnce(makeResult(0, "<no value>\n"))
-                .mockReturnValueOnce(makeResult(0, "")) // lifecycle repeats absent namespace before final create preflight
                 .mockReturnValueOnce(makeResult(0, ""))
                 .mockReturnValueOnce(makeResult(0, ""))
                 .mockReturnValue(makeResult(0, `${createdId}\n`));
@@ -4428,7 +4168,6 @@ describe("docker.ts module exports", () => {
             spawnSyncMock
                 .mockReturnValueOnce(makeResult(0, "sha256:abc\n"))
                 .mockReturnValueOnce(makeResult(0, "<no value>\n"))
-                .mockReturnValueOnce(makeResult(0, "")) // lifecycle repeats absent namespace before final create preflight
                 .mockReturnValueOnce(makeResult(0, ""))
                 .mockReturnValueOnce(makeResult(0, ""))
                 .mockReturnValue(makeResult(0, `${createdId}\n`));
@@ -4671,7 +4410,6 @@ describe("docker.ts module exports", () => {
                 .mockReturnValueOnce(makeResult(0, "sha256:abc\n")) // isImageExists
                 .mockReturnValueOnce(makeResult(0, "<no value>\n")) // getImageLabel -> dev build
                 .mockReturnValueOnce(makeResult(0, ""))             // isContainerExists -> false
-                .mockReturnValueOnce(makeResult(0, "")) // lifecycle repeats absent namespace before final create preflight
                 .mockReturnValueOnce(makeResult(0, ""))             // isContainerExists -> false
                 .mockReturnValue(makeResult(0, "c0ffee123456\n")); // docker run
 
@@ -4709,7 +4447,6 @@ describe("docker.ts module exports", () => {
                 .mockReturnValueOnce(makeResult(0, "sha256:abc\n")) // isImageExists
                 .mockReturnValueOnce(makeResult(0, "<no value>\n")) // getImageLabel -> dev build
                 .mockReturnValueOnce(makeResult(0, ""))             // isContainerExists -> false
-                .mockReturnValueOnce(makeResult(0, "")) // lifecycle repeats absent namespace before final create preflight
                 .mockReturnValueOnce(makeResult(0, ""))             // isContainerExists -> false
                 .mockReturnValue(makeResult(0, "c0ffee123456\n")); // docker run
 
@@ -4745,7 +4482,6 @@ describe("docker.ts module exports", () => {
                 .mockReturnValueOnce(makeResult(0, "sha256:abc\n")) // isImageExists
                 .mockReturnValueOnce(makeResult(0, "<no value>\n")) // getImageLabel -> dev build
                 .mockReturnValueOnce(makeResult(0, ""))             // isContainerExists -> false
-                .mockReturnValueOnce(makeResult(0, "")) // lifecycle repeats absent namespace before final create preflight
                 .mockReturnValueOnce(makeResult(0, ""))             // isContainerExists -> false
                 .mockReturnValue(makeResult(0, "c0ffee123456\n")); // docker run
 
@@ -4772,7 +4508,6 @@ describe("docker.ts module exports", () => {
                 .mockReturnValueOnce(makeResult(0, "sha256:abc\n")) // isImageExists
                 .mockReturnValueOnce(makeResult(0, "<no value>\n")) // getImageLabel -> dev build
                 .mockReturnValueOnce(makeResult(0, ""))             // isContainerExists -> false
-                .mockReturnValueOnce(makeResult(0, "")) // lifecycle repeats absent namespace before final create preflight
                 .mockReturnValueOnce(makeResult(0, ""))             // isContainerExists -> false
                 .mockReturnValue(makeResult(0, "c0ffee123456\n")); // docker run
 
@@ -4797,7 +4532,6 @@ describe("docker.ts module exports", () => {
                 .mockReturnValueOnce(makeResult(0, "sha256:abc\n")) // isImageExists
                 .mockReturnValueOnce(makeResult(0, "<no value>\n")) // getImageLabel -> dev build
                 .mockReturnValueOnce(makeResult(0, ""))             // isContainerExists -> false
-                .mockReturnValueOnce(makeResult(0, "")) // lifecycle repeats absent namespace before final create preflight
                 .mockReturnValueOnce(makeResult(0, ""))             // isContainerExists -> false
                 .mockReturnValue(makeResult(0, "c0ffee123456\n")); // docker run
 
@@ -4832,7 +4566,6 @@ describe("docker.ts module exports", () => {
                 .mockReturnValueOnce(makeResult(0, "sha256:abc\n")) // isImageExists
                 .mockReturnValueOnce(makeResult(0, "<no value>\n")) // getImageLabel -> dev build
                 .mockReturnValueOnce(makeResult(0, ""))             // isContainerExists (extraMounts guard) -> false (no extraMounts)
-                .mockReturnValueOnce(makeResult(0, "")) // lifecycle repeats absent namespace before final create preflight
                 .mockReturnValueOnce(makeResult(0, ""))             // isContainerExists -> false
                 .mockReturnValueOnce(makeResult(0, "c0ffee123456\n")) // docker run
                 .mockReturnValueOnce(makeResult(0));                 // docker exec (SSH fix)
@@ -4859,6 +4592,36 @@ describe("docker.ts module exports", () => {
             expect(gitConfigInstallIndex).toBeGreaterThan(sshCopyIndex);
         });
 
+        it.each([
+            ["the engine refuses it", "refused", "Failed to create container", true],
+            ["it ends again at once", "ended", "ended again at once (exec /usr/bin/tini: exec format error)", true],
+            ["the engine does not answer any more", "silent", "Failed to create container", false],
+        ])("a creation that fails because %s", (_name, end, message, nothingStarted) => {
+            let there = false;
+            const steps: string[] = [];
+            autoInspectCreatedContainer = false;
+            spawnSyncMock.mockImplementation((_command: unknown, argsValue: unknown) => {
+                const args = argsValue as string[];
+                if (args[0] === "images") return makeResult(0, "sha256:abc\n");
+                if (args[0] === "image" && args[1] === "inspect") return makeResult(0, "<no value>\n");
+                if (args[0] === "ps") return steps.includes("silent") ? makeResult(1) : makeResult(0, there ? `${TEST_CREATED_CONTAINER_ID}\n` : "");
+                if (args[0] === "run") {
+                    if (end !== "ended") { steps.push(end); return makeResult(1); }
+                    there = true;
+                    return makeResult(0, `${TEST_CREATED_CONTAINER_ID}\n`);
+                }
+                if (args[0] === "logs") return makeResult(0, "", "exec /usr/bin/tini: exec format error\n");
+                if (args[0] === "rm") { there = false; steps.push("removed"); return makeResult(0); }
+                if (args[0] === "inspect" && args.includes("{{.Id}}|{{.State.Running}}")) return makeResult(0, `${TEST_CREATED_CONTAINER_ID}|false\n`);
+                if (args[0] === "inspect" && !there) return makeResult(1, "", `Error: No such object: ${TEST_CREATED_CONTAINER_ID}`);
+                return makeResult(0);
+            });
+            vi.spyOn(console, "error").mockImplementation(() => undefined);
+            expect(() => startProjectContainer(projectPath, ensureDirs, { onBeforeMutation: () => steps.push("intent"),
+                onStarted: () => steps.push("started"), onNothingStarted: () => steps.push("nothing started") })).toThrow(message);
+            expect(steps).toEqual(["intent", end === "ended" ? "removed" : end, ...(nothingStarted ? ["nothing started"] : [])]);
+        });
+
         it("releases the physical project lock when container creation fails", () => {
             mockExistsSync.mockReturnValue(false);
             let lockReleased = false;
@@ -4876,7 +4639,6 @@ describe("docker.ts module exports", () => {
                 .mockReturnValueOnce(makeResult(0, "sha256:abc\n")) // isImageExists
                 .mockReturnValueOnce(makeResult(0, "<no value>\n")) // getImageLabel -> dev build
                 .mockReturnValueOnce(makeResult(0, ""))             // isContainerExists (extraMounts guard) -> false
-                .mockReturnValueOnce(makeResult(0, "")) // lifecycle repeats absent namespace before final create preflight
                 .mockReturnValueOnce(makeResult(0, ""))             // isContainerExists -> false
                 .mockReturnValue(makeResult(1));                     // docker run -> fail
 
@@ -4900,7 +4662,6 @@ describe("docker.ts module exports", () => {
                 .mockReturnValueOnce(makeResult(0, "sha256:abc\n")) // isImageExists
                 .mockReturnValueOnce(makeResult(0, "<no value>\n")) // getImageLabel -> dev build
                 .mockReturnValueOnce(makeResult(0, ""))             // isContainerExists (extraMounts guard)
-                .mockReturnValueOnce(makeResult(0, "")) // lifecycle repeats absent namespace before final create preflight
                 .mockReturnValueOnce(makeResult(0, ""))             // isContainerExists -> false
                 .mockReturnValue(makeResult(0, "c0ffee123456\n")); // docker run (and any extra)
 
@@ -4945,7 +4706,6 @@ describe("docker.ts module exports", () => {
                 .mockReturnValueOnce(makeResult(0, "sha256:abc\n")) // isImageExists
                 .mockReturnValueOnce(makeResult(0, "<no value>\n")) // getImageLabel -> dev build
                 .mockReturnValueOnce(makeResult(0, ""))             // isContainerExists (extraMounts guard)
-                .mockReturnValueOnce(makeResult(0, "")) // lifecycle repeats absent namespace before final create preflight
                 .mockReturnValueOnce(makeResult(0, ""))             // isContainerExists -> false
                 .mockReturnValue(makeResult(0, "c0ffee123456\n")); // docker run (and any extra)
 
@@ -5015,7 +4775,6 @@ describe("docker.ts module exports", () => {
                 .mockReturnValueOnce(makeResult(0, "sha256:abc\n")) // isImageExists
                 .mockReturnValueOnce(makeResult(0, "<no value>\n")) // getImageLabel -> dev build
                 .mockReturnValueOnce(makeResult(0, ""))             // isContainerExists -> not exists, skip inspect
-                .mockReturnValueOnce(makeResult(0, "")) // lifecycle repeats absent namespace before final create preflight
                 .mockReturnValueOnce(makeResult(0, ""))             // isContainerExists -> false
                 .mockReturnValue(makeResult(0, "c0ffee123456\n")); // docker run (and any extra)
 

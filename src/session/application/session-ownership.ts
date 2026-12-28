@@ -14,7 +14,7 @@ export async function armSessionOwnership(
     for (const name of ["decodeRuntimeInvocation", "launch", "cleanup", "assertOwnership", "setTimer", "clearTimer"] as const) {
         if (typeof ports?.[name] !== "function") throw new TypeError(`Session ownership requires a callable ${name} port.`);
     }
-    for (const name of ["withLifecycleLock", "registerGuardian", "ready", "stageUpdate", "acknowledgeUpdate", "beginStartup", "recordOwnStart"] as const) {
+    for (const name of ["withLifecycleLock", "registerGuardian", "ready", "stageUpdate", "acknowledgeUpdate", "beginStartup", "withdrawStartup", "recordOwnStart"] as const) {
         if (typeof ports.publication?.[name] !== "function") throw new TypeError(`Session ownership requires a callable publication ${name} port.`);
     }
     binding = Object.freeze({ ...binding });
@@ -136,6 +136,7 @@ export async function armSessionOwnership(
             return () => sendPrepared(prepared, false);
         },
         beginStartupInHeldLifecycleLock() { ports.publication.beginStartup(); },
+        withdrawStartupInHeldLifecycleLock() { ports.publication.withdrawStartup(); },
         recordOwnStartInHeldLifecycleLock(containerId) { ports.publication.recordOwnStart(containerId); },
         async release() {
             if (phase === "closed") return;

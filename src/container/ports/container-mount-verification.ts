@@ -39,6 +39,8 @@ export interface ContainerMountVerificationPorts {
     proveFilesystem(containerPath: string, finalAttempt: boolean): LiveSourceProof;
     proveDaemon(): LiveSourceProof;
     resetAttempt(): void;
+    /** Before several of these are proved: the container is asked about all of them in one command. */
+    prepareFilesystems(containerPaths: string[]): undefined;
     cleanup(): void;
     inspectCreated(): CreatedMountObservation;
     requiresFinalDaemonProof(): boolean;

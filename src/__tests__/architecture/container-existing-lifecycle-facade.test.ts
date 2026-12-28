@@ -30,7 +30,7 @@ vi.mock("../../container-runtime.js", async () => {
 });
 
 const id = "a".repeat(64);
-const use: ContainerFitness = { kind: "use" };
+const use: ContainerFitness = { kind: "use", running: true };
 const anew: ContainerFitness = { kind: "anew", because: "access", reason: "it may do everything" };
 type Ports = Parameters<typeof createNativeContainerExistingLifecycle>[0];
 type Context = Parameters<typeof createNativeContainerExistingLifecycle>[1];
@@ -41,7 +41,7 @@ function fixture(running: boolean, fitness: ContainerFitness = use, context: Par
     const step = (name: string) => () => { state.order.push(name); };
     const ports: Ports = {
         listContainer: () => ({ known: true, containerId: id }), identity, managedIdentity: identity,
-        assertSources: () => undefined, fitness: () => fitness,
+        assertSources: () => undefined, fitness: () => fitness.kind === "use" ? { ...fitness, running: state.running } : fitness,
         synchronize: () => { state.order.push("synchronize"); }, finish: () => { state.order.push("finish"); },
     };
     const engine = (answer: (command: string) => object = () => ({ status: 0 })) => native.spawn.mockImplementation((_cli: string, [command]: string[]) => {

@@ -113,6 +113,7 @@ function compareWithNow(facts: FolderFact[], places: string[], context: NativeCo
         let open = places;
         context.retry(finalAttempt => {
             ports.resetAttempt();
+            ports.prepareFilesystems(open);
             open = open.filter(place => {
                 const { kind } = ports.proveFilesystem(place, finalAttempt);
                 facts.find(fact => fact.place === place)!.current = kind === "verified" ? "yes" : kind === "mismatch" ? "replaced" : "unknown";
@@ -147,5 +148,5 @@ export function observeContainerFacts(context: NativeContainerFactsContext): Con
     const expected = getIdentityLabels(context.identity);
     // One without labels is asked itself, as soon as it runs.
     const labelled = ["ccc.identity.uid", "ccc.identity.gid", "ccc.identity.mapping"].every(key => labels[key] === undefined || labels[key] === expected[key]);
-    return { ...facts, sameUser: labelled && (!running || context.runsAs(context.identity)), folders: folderFacts(mounts, running, context) };
+    return { ...facts, sameUser: (!running || context.runsAs(context.identity)) && labelled, folders: folderFacts(mounts, running, context) };
 }

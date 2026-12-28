@@ -353,7 +353,7 @@ describe("public Docker session handoff through the real application", () => {
             // The captured ID is looked at once more before it is started.
             const start = calls().findIndex(call => call[1][0] === "start");
             expect(calls()[start][1]).toEqual(["start", id]);
-            expect(calls().slice(0, start).some(call => call[1].includes("{{.Id}}|{{.State.Running}}") && call[1].includes(id))).toBe(true);
+            expect(calls().slice(0, start).some(call => call[1][0] === "inspect" && call[1].includes("{{json .}}") && call[1].includes(id))).toBe(true);
         }
         expect(f.trace.some(entry => entry.endsWith("claude.json"))).toBe(true);
         assertPreserved();

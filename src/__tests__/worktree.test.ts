@@ -10624,9 +10624,7 @@ cp.spawnSync = function(command, args, options) {
     let status = 0;
     if (capture) stdout = JSON.stringify({ Name: "default", Endpoints: { docker: { Host: ${JSON.stringify(runtimeEndpoint)} } } });
     else if (key === JSON.stringify(["--version"])) stdout = "Docker version 27.1.1";
-    else if (key === JSON.stringify(["info", "--format", "{{.OperatingSystem}}"])) stdout = "Linux";
-    else if (key === JSON.stringify(["info", "--format", "{{json .SecurityOptions}}"])) stdout = "[]";
-    else if (key === JSON.stringify(["info"])) stdout = "isolated fixture";
+    else if (key === JSON.stringify(["info", "--format", "{{json .}}"])) stdout = JSON.stringify({ ID: "isolated fixture", OperatingSystem: "Linux", SecurityOptions: [] });
     else if (key === JSON.stringify(["ps", "-a", "--format", "{{.Names}}"])) status = process.env.CCC_FIXTURE_INVENTORY === "available" ? 0 : 1;
     else throw new Error("Unexpected runtime command: " + key);
     return { pid: 0, status, signal: null, stdout, stderr: "", output: [null, stdout, ""] };
@@ -10679,7 +10677,7 @@ require("node:module").syncBuiltinESMExports();
                 .toEqual([runtimeExecutable, ...runtimePrefix]);
         }
         const calls = boundCalls.map(call => ["docker", ...call.slice(runtimePrefix.length + 1)]);
-        expect(calls, output).toContainEqual(["docker", "info"]);
+        expect(calls, output).toContainEqual(["docker", "info", "--format", "{{json .}}"]);
         expect(calls, output).toContainEqual(["docker", "ps", "-a", "--format", "{{.Names}}"]);
         expect(output).toContain("Removing workspace");
         if (inventoryAvailable) {

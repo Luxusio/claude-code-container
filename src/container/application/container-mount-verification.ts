@@ -74,6 +74,7 @@ export function createContainerMountVerification(
         const shape = validateObservedMountSet(requiredMounts, observed, allowUnexpected);
         if (shape.kind === "mismatch") return shape;
         const byPath = new Map(observed.map(mount => [mount.containerPath, mount]));
+        ports.prepareFilesystems(requiredMounts.filter(({ containerPath, sourceKind }) => sourceKind === "filesystem" && byPath.has(containerPath)).map(mount => mount.containerPath));
         const evidence = new Map<string, MountEvidence>();
         for (const required of requiredMounts) {
             evidence.set(required.containerPath, evidenceFor(

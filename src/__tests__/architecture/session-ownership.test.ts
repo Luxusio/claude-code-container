@@ -97,6 +97,11 @@ function parentFixture() {
                 publicationEvents.push("startup-published");
                 currentPublication = null;
             },
+            withdrawStartup() {
+                expect(held).toBe(true);
+                publicationEvents.push("startup-withdrawn");
+                currentPublication = null;
+            },
             recordOwnStart(id) {
                 expect(held).toBe(true);
                 publicationEvents.push(`own-start-published:${id}`);
@@ -581,6 +586,8 @@ describe("parent durable ownership publication", () => {
         const handle = await pending;
         expect(handle.beginStartupInHeldLifecycleLock()).toBeUndefined();
         expect(handle.recordOwnStartInHeldLifecycleLock(containerId)).toBeUndefined();
+        expect(handle.withdrawStartupInHeldLifecycleLock()).toBeUndefined();
+        expect(f.publicationEvents.pop()).toBe("startup-withdrawn");
         const transmit = handle.prepareContainerUpdateInHeldLifecycleLock(containerId, true);
         expect(typeof transmit).toBe("function");
         expect(f.publicationEvents.slice(-3)).toEqual(["startup-published", `own-start-published:${containerId}`, `staged:1:${containerId}:true`]);

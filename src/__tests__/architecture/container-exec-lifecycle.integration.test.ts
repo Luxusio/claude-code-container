@@ -403,7 +403,7 @@ cp.spawnSync=(command,argv,options)=>{
  if(args[0]==='rm') {assert.deepEqual(args,['rm',oldId]); removed=true; return {status:0};}
  if(args[0]==='stop') {assert.deepEqual(args,['stop',nextId]); stopped=true; return {status:0};}
  if(args[0]==='--version') return {status:0,stdout:'Docker version 27.1.1\\n'};
- if(args[0]==='info') return {status:0,stdout:args.includes('{{json .SecurityOptions}}')?'[]\\n':'Linux\\n'};
+ if(args[0]==='info') return {status:0,stdout:JSON.stringify({ ID: 'fixture-engine', OperatingSystem: 'Linux', SecurityOptions: [] })};
  throw new Error('unexpected private runtime operation: '+args[0]);
 };
 syncBuiltinESMExports();

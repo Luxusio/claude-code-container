@@ -65,6 +65,7 @@ function execFixture() {
         beginSessionStartupInHeldLifecycleLock: vi.fn(() => {
             expect(stateHeld).toBe(true); expect(lifecycleHeld).toBe(true); readyId = null; cleanupEnabled = false;
         }),
+        withdrawSessionStartupInHeldLifecycleLock: vi.fn(),
         recordSessionOwnStartInHeldLifecycleLock: vi.fn(() => { throw new Error("Reused fixture container must not publish an own start"); }),
         publishSessionReadyInHeldLifecycleLock: vi.fn<ContainerExecPorts<symbol>["publishSessionReadyInHeldLifecycleLock"]>((id, handoff) => {
             expect(stateHeld).toBe(true); expect(lifecycleHeld).toBe(true);

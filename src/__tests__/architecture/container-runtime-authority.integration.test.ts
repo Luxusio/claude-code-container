@@ -72,8 +72,7 @@ else if (command === 'system') out([{ Name: choice.alias, Default: true, URI: ch
   TLSCA: join(root, 'references', 'ca.pem'), TLSCert: join(root, 'references', 'cert.pem'), TLSKey: join(root, 'references', 'key.pem') }]);
 else if (command === 'info') {
   if (args.at(-1) === 'json') out({ host: { serviceIsRemote: mode === 'podman-remote' }, store: { graphRoot: join(root, 'store-a'), runRoot: join(root, 'run-a'), graphDriverName: 'overlay', graphOptions: {}, transientStore: false } });
-  else if (args.includes('{{.OperatingSystem}}')) out('Fixture Linux\n');
-  else if (args.includes('{{json .SecurityOptions}}')) out('[]');
+  else if (args.includes('{{json .}}')) out({ ID: 'fixture-daemon-a', OperatingSystem: 'Fixture Linux', SecurityOptions: [] });
   else if (args.includes('{{.Host.Security.Rootless}}')) out('false');
   else if (args.includes('{{.ID}}')) out('fixture-daemon-a\n');
 }
@@ -242,12 +241,12 @@ late('direct-command');
 assert.equal(await withCaptured(() => runContainerCommand(runtime, ['exec', id, 'direct literal $(never shell)'], true)), 0);
 // Prepare actual native lifecycle facades while A is owned, then invoke their
 // returned operations after leaving the initial scope and clearing global cache.
-let fitness = {kind: 'use'};
+let fitness;
 const request = {containerName: 'same-name', replacementGuard: replace => {replace(); return true;}, assertReplacementApproved: noop};
 const lifecycle = withCaptured(() => createNativeContainerExistingLifecycle({
   listContainer: () => ({known: true, containerId: id}), identity: () => ({containerId: id, running: readA().running}),
   managedIdentity: () => ({containerId: id, running: readA().running}), assertSources: noop,
-  fitness: () => fitness, synchronize: noop, finish: noop,
+  fitness: () => fitness ?? {kind: 'use', running: readA().running}, synchronize: noop, finish: noop,
 }, {projectPath: project}));
 let state = readA(); state.running = false; writeA(state);
 late('restart');

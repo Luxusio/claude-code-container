@@ -1,4 +1,5 @@
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { dockerInfoAnswer } from "./helpers/docker-info.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -29,8 +30,7 @@ describe.skipIf(process.platform === "win32" || process.getuid?.() === 0)("a mou
         answers = { stat: `${dev}:${ino}\n`, find: "" };
         native.spawnSync.mockReset().mockImplementation((...call: unknown[]) => {
             const args = normalizeNativeRuntimeCall(call)[1] as string[];
-            const info = args[2] === "{{.OperatingSystem}}" ? system : "[]";
-            return { status: 0, signal: null, stdout: args[0] === "info" ? info : answers[args[4]] ?? "", stderr: "" };
+            return { status: 0, signal: null, stdout: args[0] === "info" ? dockerInfoAnswer(system) : answers[args[4]] ?? "", stderr: "" };
         });
     });
     afterEach(() => {

@@ -117,6 +117,8 @@ export interface ContainerStartOptions {
     bindGuard?: RuntimeBindGuard;
     /** Publishes intent immediately before this start first changes retained state or containers. */
     onBeforeMutation?(): void;
+    /** After such an intent: the engine answered that no container runs, so nobody has to look after one. */
+    onNothingStarted?(): void;
 }
 export interface ContainerLifecyclePorts {
     /** Throws for a folder that a container could not read. */
@@ -139,6 +141,7 @@ export interface ContainerLifecyclePorts {
 }
 export interface ContainerPublicationPorts {
     beginSessionStartupInHeldLifecycleLock(): void;
+    withdrawSessionStartupInHeldLifecycleLock(): void;
     recordSessionOwnStartInHeldLifecycleLock(id: string): void;
     publishSessionReadyInHeldLifecycleLock(id: string, handoff: { startedByInvocation: boolean }): void;
     setCleanupEnabled(enabled: boolean): void;

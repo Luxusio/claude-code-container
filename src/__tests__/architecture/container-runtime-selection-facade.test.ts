@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import type { SpawnSyncReturns } from "node:child_process";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { nodeProviderFixturePreloadSource } from "../helpers/node-provider-fixture.js";
+import { dockerInfoAnswer } from "../helpers/docker-info.js";
 import { nativeRuntimeInvocationFixture, normalizeNativeRuntimeCall } from "../helpers/native-runtime-fixture.js";
 
 const { probe, capture } = vi.hoisted(() => ({ probe: vi.fn<(...args: unknown[]) => SpawnSyncReturns<string>>(), capture: vi.fn() }));
@@ -44,7 +45,7 @@ describe("container runtime selection compatibility facade", () => {
             if (JSON.stringify(args) === JSON.stringify(versionArgs)) {
                 return response(0, command === "podman" ? "podman version 5.2.3" : "Docker version 27.1.1");
             }
-            return response(0, "false");
+            return response(0, (args as string[]).at(-1) === "{{json .}}" ? dockerInfoAnswer("Fixture Linux") : "false");
         });
         for (const key of Object.keys(process.env)) {
             if (/^(?:CCC_|VITEST|DOCKER_|CONTAINER_|XDG_)/.test(key)
@@ -92,9 +93,8 @@ describe("container runtime selection compatibility facade", () => {
         expect(first.version).toBe("27.1.1");
         expect(capture).toHaveBeenCalledExactlyOnceWith("docker");
         expect(calls()).toEqual([
+            ["docker", ["info", "--format", "{{json .}}"]],
             ["docker", versionArgs],
-            ["docker", ["info", "--format", "{{.OperatingSystem}}"]],
-            ["docker", ["info", "--format", "{{json .SecurityOptions}}"]],
         ]);
         runtime.setRuntimeOverride("docker");
         expect(runtime.getRuntimeInfo()).not.toBe(first);
@@ -232,7 +232,7 @@ if (args[0] === 'context') {
 if (args[0] === 'info') {
     process.stdout.write(args[2] === 'json'
         ? JSON.stringify({ host: { serviceIsRemote: false }, store: { graphRoot: ${JSON.stringify(join(root, "store"))}, runRoot: ${JSON.stringify(join(root, "run"))}, graphDriverName: 'overlay' } })
-        : args[2] === '{{.OperatingSystem}}' ? 'Ubuntu fixture\\n' : 'false\\n');
+        : args[2] === '{{json .}}' ? JSON.stringify({ ID: 'fixture-engine', OperatingSystem: 'Ubuntu fixture', SecurityOptions: [] }) : 'false\\n');
     process.exit(0);
 }
 process.exit(91);
@@ -286,11 +286,9 @@ try {
                 expected.push([selected, selected === "docker"
                     ? ["--config", join(home, ".docker"), "context", "inspect", "--format", "{{json .}}"]
                     : ["info", "--format", "json"]]);
+                if (selected === "docker") expected.push([selected, [...prefix, "info", "--format", "{{json .}}"]]);
                 expected.push([selected, [...prefix, ...versionArgs]]);
-                if (selected === "docker") expected.push([selected, [...prefix, "info", "--format", "{{.OperatingSystem}}"]]);
-                if (process.platform === "linux") {
-                    expected.push([selected, [...prefix, "info", "--format", selected === "docker" ? "{{json .SecurityOptions}}" : "{{.Host.Security.Rootless}}"]]);
-                }
+                if (selected === "podman" && process.platform === "linux") expected.push([selected, [...prefix, "info", "--format", "{{.Host.Security.Rootless}}"]]);
                 expect(outcome.error).toBeUndefined();
                 expect(outcome.info?.runtime).toBe(selected);
                 const versionStatus = selected === "docker" ? scenario.dockerStatus : scenario.podmanStatus;
