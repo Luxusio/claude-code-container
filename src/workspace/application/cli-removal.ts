@@ -161,6 +161,7 @@ export function assertRemovableWorkspace(
     branch: string,
     sourcePath: string,
     assertWorkspaceBranch: WorkspaceCliOwnershipAssertion,
+    force = false,
 ): void {
     // The same options `removeWorkspace` uses on its own copy of this assert, and the same
     // ones the arm that OPENS a workspace passes. Without them `ccc rm` and `ccc rm -f` both
@@ -181,6 +182,8 @@ export function assertRemovableWorkspace(
     assertWorkspaceBranch(workspacePath, branch, sourcePath, {
         allowTrackedGitlinks: true,
         allowMissingRepositories: true,
+        // A stopped rebase or a commit that was checked out has no branch. That is no reason to keep the folder for ever.
+        ...(force ? { allowDetached: true } : {}),
     });
 }
 
@@ -195,7 +198,7 @@ export function createWorkspaceRemoval(ports: WorkspaceCliRemovalPorts) {
         try {
             const completed = withWorkspaceRemovalLifecycleLock(wsProjectId, force, () => {
                 const state = ports.workspaceState(wsPath);
-                const assertRemovable = () => assertRemovableWorkspace(wsPath, branch, resolvedSource, ports.selectOwnershipAssertion());
+                const assertRemovable = () => assertRemovableWorkspace(wsPath, branch, resolvedSource, ports.selectOwnershipAssertion(), force);
                 const planContainers = () => prepareWorkspaceContainerRemovalPlan(
                     wsPath,
                     (path) => listWorkspaceContainerNames(

@@ -66,7 +66,7 @@ describe("workspace opening typed consumer", () => {
             validateBranch: () => { expect(locked).toBe(true); throw original; },
             settle: unexpected, exists: unexpected, hasGitMetadata: unexpected, repairRoot: unexpected, assertOwner: unexpected,
             missingRegistration: () => false, registrationPreflight: unexpected, recoverRegistration: unexpected,
-            recoveryError: unexpected, inspectWorkspace: unexpected, assertWorkspace: unexpected, repairNested: unexpected,
+            recoveryError: unexpected, inspectWorkspace: unexpected, assertWorkspace: unexpected, currentBranch: unexpected, repairNested: unexpected,
             broken: unexpected, repairContent: unexpected, submoduleRepos: unexpected, initSubmodules: unexpected,
             create: unexpected, damage: unexpected, repairRegistration: unexpected, confirm: unexpected, report: unexpected,
         };

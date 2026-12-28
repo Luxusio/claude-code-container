@@ -9,6 +9,7 @@ export interface NestedWorkspaceRepairPorts<A extends WorkspaceRepairAuthority> 
     basename(path: string): string;
     hasGitMetadata(path: string): boolean;
     primarySourceRepositoryForWorktree(path: string): string | null;
+    belongsToBareRepository(path: string): boolean;
     gitLinkKind(path: string): string;
     assertWorkspaceOwnership(workspace: string, source: string): void;
     assertWorkspaceRootOwnership(workspace: string, source: string): void;

@@ -17,7 +17,9 @@ export interface WorkspaceOpenPorts {
     recoveryError(path: string, failure?: string): Error;
     inspectWorkspace(path: string): undefined;
     assertWorkspace(path: string, cwd: string, allowTrackedGitlinks: boolean): undefined;
-    repairNested(cwd: string, path: string, branch: string): WorktreeRepoResult[];
+    /** The branch that is checked out there, or `HEAD` for none. */
+    currentBranch(path: string): string | undefined;
+    repairNested(cwd: string, path: string, branch: string): WorktreeRepoResult[] | Promise<WorktreeRepoResult[]>;
     broken(cwd: string, path: string): { name: string }[];
     repairContent(cwd: string, path: string, name: string, branch: string): Promise<void>;
     submoduleRepos(cwd: string): string[] | null;

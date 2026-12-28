@@ -13,15 +13,17 @@ export interface WorkspaceRegistrationPreflight {
 }
 export type WorkspaceOpenOutcome =
     | { kind: "opened"; path: string }
-    | { kind: "refused"; reason: "invalid-branch" | "submodule-initialization-failed" | "creation-failed"; error: unknown };
+    | { kind: "refused"; reason: "invalid-branch" | "submodule-initialization-failed" | "creation-failed" | "other-branch"; error: unknown };
 
 export type WorkspaceOpenConfirmation =
     | { purpose: "missing-registration" | "broken-content" | "initialize-submodules" }
-    | { purpose: "damaged-registration"; repairCount: number };
+    | { purpose: "damaged-registration"; repairCount: number }
+    | { purpose: "other-branch"; current: string };
 
 export type WorkspaceOpenEvent =
     | { kind: "missing-registration"; error: unknown }
     | { kind: "registration-recreated" | "existing"; path: string }
+    | { kind: "other-branch"; branch: string; current: string }
     | { kind: "nested-repaired"; repo: WorktreeRepoResult }
     | { kind: "broken-content"; entries: { name: string }[] }
     | { kind: "submodule-candidates"; repos: string[] }

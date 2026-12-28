@@ -5,7 +5,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { readLink, real } from "../../git/adapters/files.js";
 import { nativeGit } from "../../repository/adapters/git.js";
 import {
-    checkOutBranch, committedContent, completeWorkspace, createPreservedContentMerge, deleteRest, mergeWorktreeBackup,
+    checkOutBranch, committedContent, completeWorkspace, createPreservedContentMerge, deleteRest, discardUnfinishedInitialization, mergeWorktreeBackup,
     removeUnfinishedCopies, setAsideConflictingContent, terminalSafeLiteral, UndeletableRestError, warnDisplacedWorktreeRegistration,
     workspaceRepositoryNames, WorktreeContentConflictError,
 } from "../../worktree.js";
@@ -200,11 +200,19 @@ async function settleWork(work: Noted<Creation>, names: string[], commons: strin
     forget(work);
 }
 
+const isInitialization = (record: Recorded): record is Noted<Creation> => record.kind === "creation" && record.purpose === "initialize";
+
 /** Before a command uses a workspace. `source` is unknown if the command runs inside of the workspace. `removing`: nothing is added to it any more. */
 export async function settleInterrupted(workspace: string, report: Report, source?: string, removing = false): Promise<void> {
     const look = () => interrupted([workspace,...source === undefined ? [] : [source]],dirname(workspace));
     const found = look();
     if (!found.length) return;
+    if (found.some(isInitialization)) await whileRecovering(dirname(workspace),async () => {
+        for (const record of look()) if (isInitialization(record)) {
+            discardUnfinishedInitialization(record.workspace,record.earlierModules);
+            forget(record);
+        }
+    });
     const from = source ?? found.find((record): record is Noted<Creation> => record.kind === "creation")?.source;
     const settle = () => whileRecovering(dirname(workspace),async () => {
         // The latest first: a rollback moves what the command had made before that.

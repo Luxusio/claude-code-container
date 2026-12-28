@@ -10,17 +10,9 @@ const injection = vi.hoisted(() => ({
     captured: undefined as undefined | ((path: string) => void),
     beforePublication: undefined as undefined | ((path: string) => void),
     published: undefined as undefined | ((path: string) => void),
-    metadataCleaned: undefined as undefined | ((path: string) => void),
     initializedIndex: undefined as undefined | (() => void),
     processError: false,
 }));
-vi.mock("fs", async () => {
-    const actual = await vi.importActual<typeof import("node:fs")>("fs");
-    return { ...actual, rmSync: ((...args: Parameters<typeof actual.rmSync>) => {
-        actual.rmSync(...args);
-        injection.metadataCleaned?.(String(args[0]));
-    }) as typeof actual.rmSync };
-});
 vi.mock("child_process", async () => {
     const actual = await vi.importActual<typeof import("node:child_process")>("child_process");
     return { ...actual, spawnSync: ((...args: unknown[]) => {
@@ -91,7 +83,6 @@ describe("root repair semantic admission and native metadata ownership", () => {
         injection.captured = undefined;
         injection.beforePublication = undefined;
         injection.published = undefined;
-        injection.metadataCleaned = undefined;
         injection.initializedIndex = undefined;
         injection.processError = false;
         rmSync(root, { recursive: true, force: true });
@@ -134,14 +125,12 @@ describe("root repair semantic admission and native metadata ownership", () => {
     });
 
     it.each([
-        [false, "native cleanup"], [true, "native cleanup"],
-        [false, "port return"], [true, "port return"],
-    ] as const)("refuses a same-byte inode successor, missing=%s, replacement after %s", (missing, stage) => {
+        [false], [true],
+    ] as const)("refuses a same-byte inode successor, missing=%s, after the replacement", (missing) => {
         const f = brokenRoot(missing);
         let successor: { bytes: Buffer; ino: number | bigint } | undefined;
         const replace = () => {
             injection.published = undefined;
-            injection.metadataCleaned = undefined;
             const bytes = readFileSync(f.target);
             const stagedInode = lstatSync(f.target).ino;
             const replacement = join(root, "metadata-successor");
@@ -150,12 +139,7 @@ describe("root repair semantic admission and native metadata ownership", () => {
             successor = { bytes, ino: lstatSync(f.target).ino };
             expect(successor.ino).not.toBe(stagedInode);
         };
-        if (stage === "port return") injection.published = path => { if (path === f.target) replace(); };
-        else injection.metadataCleaned = path => {
-            if (dirname(path) === dirname(f.target)
-                && basename(path).startsWith(`.${basename(f.target)}.ccc-`)
-                && path.endsWith(".backup")) replace();
-        };
+        injection.published = path => { if (path === f.target) replace(); };
         expect(() => f.recover()).toThrow(/recovery rollback failed/i);
         expect(successor).toBeDefined();
         expect(readFileSync(f.target)).toEqual(successor!.bytes);

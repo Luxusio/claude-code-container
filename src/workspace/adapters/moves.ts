@@ -27,9 +27,11 @@ const move = z.object({
     links:z.object({repository:z.string(),registration:z.string(),gitFile:z.string(),gitdir:z.string(),/** Its changes may be lost. */ force:z.boolean()}).optional(),
 });
 /** A workspace that is being made, repaired or removed. */
-const creation = z.object({kind:z.literal("creation"),...owner,purpose:z.enum(["make","repair","remove"]),workspace:z.string(),source:z.string(),branch:z.string(),
+const creation = z.object({kind:z.literal("creation"),...owner,purpose:z.enum(["make","repair","remove",/** A repository around those in a folder. */ "initialize"]),workspace:z.string(),source:z.string(),branch:z.string(),
     /** A folder beside it that only served to get a Git registration. */
-    temporary:z.string().optional()});
+    temporary:z.string().optional(),
+    /** What `.gitmodules` held before `initialize`. */
+    earlierModules:z.string().optional()});
 const record = z.discriminatedUnion("kind",[move,creation]);
 export type Move = z.infer<typeof move>;
 export type Creation = z.infer<typeof creation>;

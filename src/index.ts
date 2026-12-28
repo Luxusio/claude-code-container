@@ -39,7 +39,7 @@ import type { RuntimeBindHomePreparation } from "./runtime/ports/runtime-bind-au
 import { formatContainerStartupError } from "./container-restart-guidance.js";
 import { maybeAttachCodexClipboardImage } from "./codex-clipboard-image.js";
 import { interrupted } from "./workspace/adapters/moves.js";
-import { parseWorktreeArg, validateBranchName, listWorkspaces, createWorkspace, removeWorkspace, repairWorkspace, detectBrokenWorktrees, fixBrokenWorktree, getWorkspacePath, assertWorkspaceBranch, assertWorkspaceRootOwnership, strandedBranchRegistrations, terminalSafeLiteral, pasteableArgument, type StrandedBranchRegistration, repairWorkspaceRootOwnership, hasGitMetadata, isWorktreeWorkspace, assertWorkspaceReady, workspaceExists, needsSubmoduleSetup, initWithSubmodules, DamagedWorkspaceMetadataError, MissingWorkspaceRootRegistrationError, canRecreateMissingWorkspaceRootRegistration, WorktreeContentConflictError, setAsideConflictingContent, repairWorkspaceWorktree } from "./worktree.js";
+import { parseWorktreeArg, validateBranchName, listWorkspaces, workspaceCurrentBranch, createWorkspace, removeWorkspace, repairWorkspace, detectBrokenWorktrees, fixBrokenWorktree, getWorkspacePath, assertWorkspaceBranch, assertWorkspaceRootOwnership, strandedBranchRegistrations, terminalSafeLiteral, pasteableArgument, type StrandedBranchRegistration, repairWorkspaceRootOwnership, hasGitMetadata, isWorktreeWorkspace, assertWorkspaceReady, workspaceExists, needsSubmoduleSetup, initWithSubmodules, DamagedWorkspaceMetadataError, MissingWorkspaceRootRegistrationError, canRecreateMissingWorkspaceRootRegistration, WorktreeContentConflictError, setAsideConflictingContent, repairWorkspaceWorktree } from "./worktree.js";
 import { getContainerName, ensureDockerRunning, isContainerRunning, isContainerConfirmedStopped, isContainerExists, getContainerIdentity, getManagedProjectContainerIdentity, type ContainerIdentity, isImageExists, getImageLabel, stopProjectContainer, removeProjectContainer, getContainerStatus } from "./docker.js";
 import { ensureTools } from "./container-setup.js";
 import { createSessionLock, getActiveSessionsForContainer, getSessionLockClaimsForProjectFamily, recreateContainerWithoutInterruptingSessions, withContainerSetupLockAsync, withProjectFamilyLifecycleLock, withProjectFamilyLifecycleLockAsync, cleanupSession } from "./session.js";
@@ -430,7 +430,7 @@ function handleWorktreeList(cwd: string): void {
             // Docker may not be running
         }
 
-        console.log(`  @${ws.branch}`);
+        console.log(`  @${ws.branch}${ws.current === undefined ? "" : ws.current === "HEAD" ? "  (now on no branch)" : `  (now on branch ${ws.current})`}`);
         console.log(`    path: ${ws.path}`);
         if (status) {
             console.log(`    container: ${containerName}${status}`);
@@ -505,6 +505,7 @@ const workspaceOpenPresentation = createWorkspaceOpenPresentation({
     report: message => { console.log(message); return undefined; },
     reportError: message => { console.error(message); return undefined; },
     safeLiteral: text => terminalSafeLiteral(text),
+    pasteable: text => pasteableArgument(text),
 });
 /** The page changes branches and working copies of the same repositories. */
 const withSourceLocks = async <T>(cwd: string, work: () => Promise<T>) =>
@@ -548,7 +549,8 @@ const workspaceOpen = createWorkspaceOpen({
         assertWorkspaceReady(path, spawnSync, cwd, { allowTrackedGitlinks });
         return undefined;
     },
-    repairNested: (cwd, path, branch) => repairWorkspace(cwd, path, branch),
+    currentBranch: path => workspaceCurrentBranch(path),
+    repairNested: (cwd, path, branch) => withSourceLocks(cwd, async () => repairWorkspace(cwd, path, branch)),
     broken: (cwd, path) => detectBrokenWorktrees(cwd, path),
     repairContent: (cwd, path, name, branch) => repairBrokenWorktree(cwd, path, name, branch),
     submoduleRepos: cwd => needsSubmoduleSetup(cwd),

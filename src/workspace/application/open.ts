@@ -24,8 +24,18 @@ export function createWorkspaceOpen(ports: WorkspaceOpenPorts) {
                 }
             } else { ports.assertWorkspace(path, cwd, false); }
             ports.inspectWorkspace(path);
+            const current = ports.currentBranch(path);
+            if (current !== undefined && current !== branch) {
+                ports.report({ kind: "other-branch", branch, current });
+                // Two names can lead to one folder. Then nobody asked for the branch that is in it.
+                if (current !== "HEAD" && ports.path(cwd, current) === path && !await ports.confirm({ purpose: "other-branch", current })) {
+                    return { kind: "refused", reason: "other-branch", error: new Error(
+                        `The workspaces of '${branch}' and '${current}' would have the same folder. To work on '${branch}', delete that of '${current}' first (ccc rm @${current}) or give one of the branches another name.`,
+                    ) };
+                }
+            }
             ports.report({ kind: "existing", path });
-            for (const repo of ports.repairNested(cwd, path, branch)) ports.report({ kind: "nested-repaired", repo });
+            for (const repo of await ports.repairNested(cwd, path, branch)) ports.report({ kind: "nested-repaired", repo });
             const broken = ports.broken(cwd, path);
             if (broken.length > 0) {
                 ports.report({ kind: "broken-content", entries: broken });

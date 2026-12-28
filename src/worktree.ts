@@ -1,6 +1,7 @@
 // src/worktree.ts - Git worktree workspace management for ccc
 
 import { commandsIn, notAllowed, refusedFilters, settingsFrom, viewOf, type Setting } from "./git/adapters/settings.js";
+import { parseWorktrees, type WorktreeRecord } from "./git/domain/porcelain.js";
 import { neverStarted, withoutCommandAddresses, withoutSubmodules } from "./git/adapters/process.js";
 import { metadataMounts, type LinkedCheckout } from "./workspace/domain/metadata-mounts.js";
 import { spawnSync as startProgram } from "child_process";
@@ -172,6 +173,16 @@ function copyLink(src: string, dest: string): void {
     }
 }
 
+/** Pipes, sockets and devices have no content of their own, and reading one can wait for ever. */
+function noticeUncopied(path: string): void {
+    process.stderr.write(`[ccc] NOTE: ${terminalSafe(path)} is not a file, folder or link, so it was not copied.\n`);
+}
+
+function isCopied(path: string): boolean {
+    const entry = lstatSync(path);
+    return entry.isFile() || entry.isDirectory() || entry.isSymbolicLink();
+}
+
 /** Recursive directory copy */
 function copyDirRecursive(src: string, dest: string, depth: number = 0): void {
     if (depth > 20) throw new Error(`Source entry nesting is too deep to copy safely: ${src}`);
@@ -183,6 +194,8 @@ function copyDirRecursive(src: string, dest: string, depth: number = 0): void {
         for (const entry of readdirSync(src)) {
             copyDirRecursive(join(src, entry), join(dest, entry), depth + 1);
         }
+    } else if (!stat.isFile()) {
+        noticeUncopied(src);
     } else {
         copyFileSync(src, dest);
     }
@@ -194,7 +207,7 @@ function copyEntry(src: string, dest: string): void {
     if (pathExistsStrict(dest)) throw new Error(`Something is already in this place: ${dest}`);
     try {
         copyDirRecursive(src, unfinished);
-        renameSync(unfinished, dest);
+        if (pathExistsStrict(unfinished)) renameSync(unfinished, dest);
     } catch (error) {
         try { rmSync(unfinished, { recursive: true, force: true }); } catch { /* The caller sees that the workspace is not empty. */ }
         throw error;
@@ -357,10 +370,23 @@ function ignoredGeneratedDependencyTree(
     return true;
 }
 
+function mergeNestedRepository(src: string, dest: string, merge: PreservedContentMerge): void {
+    if (pathExistsStrict(dest)) {
+        merge.conflicts.push(dest);
+        return;
+    }
+    try {
+        copyDirRecursive(src, merge.staging);
+        renameSync(merge.staging, dest);
+    } finally { rmSync(merge.staging, { recursive: true, force: true }); }
+}
+
 function mergePreservingContent(src: string, dest: string, merge: PreservedContentMerge): void {
     const source = lstatSync(src);
     if (source.isSymbolicLink()) {
-        throw new Error(`Workspace content contains a symbolic link that cannot be merged safely: ${src}`);
+        if (!pathExistsStrict(dest)) copyLink(src, dest);
+        else if (!lstatSync(dest).isSymbolicLink() || readlinkSync(dest) !== readlinkSync(src)) merge.conflicts.push(dest);
+        return;
     }
     if (source.isDirectory()) {
         if (ignoredGeneratedDependencyTree(src, dest, merge)) return;
@@ -376,11 +402,16 @@ function mergePreservingContent(src: string, dest: string, merge: PreservedConte
             }
         }
         for (const entry of readdirSync(src)) {
-            if (entry === ".git") continue;
+            if (entry === ".git") {
+                // A repository that somebody keeps in here. Its commits may exist nowhere else.
+                mergeNestedRepository(join(src, entry), join(dest, entry), merge);
+                continue;
+            }
             mergePreservingContent(join(src, entry), join(dest, entry), merge);
         }
         return;
     }
+    if (!source.isFile()) return noticeUncopied(src);
     if (!pathExistsStrict(dest)) {
         try {
             copyFileSync(src, merge.staging);
@@ -389,10 +420,7 @@ function mergePreservingContent(src: string, dest: string, merge: PreservedConte
         return;
     }
     const destination = lstatSync(dest);
-    if (destination.isSymbolicLink()) {
-        throw new Error(`Worktree destination contains a symbolic link: ${dest}`);
-    }
-    if (source.isFile() && destination.isFile()
+    if (destination.isFile()
         && readFileSync(src).equals(readFileSync(dest))) {
         return;
     }
@@ -666,7 +694,7 @@ function pathExistsStrict(path: string): boolean {
         lstatSync(path);
         return true;
     } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+        if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return false;
         throw new Error(`Unable to inspect workspace path '${path}'.`, { cause: error });
     }
 }
@@ -1094,8 +1122,20 @@ function removePathByQuarantine(
 }
 
 export interface WorkspaceInfo {
+    /** Opens and deletes the workspace. */
     branch: string;
     path: string;
+    /** What is checked out now, if that is another branch, or `HEAD` for none. */
+    current?: string;
+}
+
+/** The branch that is checked out in a workspace: in its root, or in the first of its repositories. Undefined if Git cannot say. */
+export function workspaceCurrentBranch(workspacePath: string): string | undefined {
+    const repository = [workspacePath, ...scanDirectory(workspacePath).filter(entry => entry.isGitRepo).map(entry => entry.path)]
+        .find(path => existsSync(join(path, ".git")));
+    return repository === undefined ? undefined : currentBranch(spawnSync("git", currentRefArguments, {
+        cwd: repository, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"],
+    })) || undefined;
 }
 
 // === Pure Functions ===
@@ -1213,7 +1253,7 @@ export function assertWorkspaceBranch(
     expectedBranch: string,
     runner: typeof spawnSync = spawnSync,
     sourcePath?: string,
-    options: { allowTrackedGitlinks?: boolean; allowMissingRepositories?: boolean } = {},
+    options: { allowTrackedGitlinks?: boolean; allowMissingRepositories?: boolean; allowDetached?: boolean } = {},
 ): void {
     if (!existsSync(workspacePath)) {
         throw new Error(`Workspace for branch '${expectedBranch}' no longer exists.`);
@@ -1235,7 +1275,7 @@ export function assertWorkspaceBranch(
         const identity = captureNestedRepositoryIdentity(repository.path);
         const result = runner(
             "git",
-            ["rev-parse", "--abbrev-ref", "HEAD"],
+            currentRefArguments,
             {
                 cwd: identity.directory.realpath,
                 encoding: "utf-8",
@@ -1244,16 +1284,62 @@ export function assertWorkspaceBranch(
             },
         );
         assertNestedRepositoryIdentity(repository.path, identity);
-        const actualBranch = (result.stdout ?? "").trim();
-        if (result.error || result.status !== 0 || !actualBranch) {
+        const actualBranch = currentBranch(result);
+        if (!actualBranch) {
             throw new Error(`Unable to verify workspace branch '${expectedBranch}' in '${repository.name}'.`);
+        }
+        if (actualBranch === "HEAD") {
+            if (options.allowDetached) continue;
+            const git = `git -C ${pasteableArgument(repository.path)}`;
+            const rebasing = ["rebase-merge", "rebase-apply"].some(name => existsSync(join(identity.gitDirectory.realpath, name)));
+            throw new Error(rebasing
+                ? `Workspace repository '${repository.name}' is in the middle of a rebase.`
+                    + ` Finish it with \`${git} rebase --continue\` or \`${git} rebase --abort\`, or use -f to delete it.`
+                : `Workspace repository '${repository.name}' is on no branch (detached HEAD).`
+                    + ` Go back with \`${git} switch ${pasteableArgument(expectedBranch)}\`, or use -f to delete it.`);
         }
         if (actualBranch !== expectedBranch) {
             throw new Error(
-                `Workspace repository '${repository.name}' belongs to branch '${actualBranch}', not '${expectedBranch}'.`,
+                `Workspace repository '${repository.name}' belongs to branch '${actualBranch}', not '${expectedBranch}'.`
+                + ` Go back with \`git -C ${pasteableArgument(repository.path)} switch ${pasteableArgument(expectedBranch)}\`.`,
             );
         }
     }
+}
+
+/** Every working tree that Git lists for a repository, the main one first. Undefined if Git cannot say. */
+function listWorktrees(options: GitOptions, ...directory: string[]): WorktreeRecord[] | undefined {
+    const list = (...separator: string[]) => spawnSync("git", [...directory, "worktree", "list", "--porcelain", ...separator], {
+        ...options, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"],
+    });
+    const listed = list("-z");
+    if (!listed.error && listed.status === 0) return parseWorktrees(listed.stdout);
+    // Git before 2.36 has only lines.
+    const lines = listed.status === 129 ? list() : listed;
+    return lines.error || lines.status !== 0 ? undefined : parseWorktrees(lines.stdout.replace(/\r?\n/g, "\0"));
+}
+
+const currentRefArguments = ["symbolic-ref", "--quiet", "HEAD"];
+
+/** What `currentRefArguments` answered: the full name of the branch, which no tag shares, or `HEAD` without a branch. Empty if Git cannot say. */
+function currentRef(result: { error?: Error; status: number | null; stdout?: string | null }): string {
+    const ref = (result.stdout ?? "").trim();
+    if (result.error) return "";
+    if (result.status === 1 && !ref) return "HEAD";
+    return result.status === 0 ? ref : "";
+}
+
+function currentBranch(result: Parameters<typeof currentRef>[0]): string {
+    return currentRef(result).replace(/^refs\/heads\//, "");
+}
+
+/** What stands in the HEAD file of a worktree. With the reftable format the file says nothing, so Git is asked. */
+function managedHeadIs(managementDirectory: string, expectedRef: string, expectedOid: string): boolean {
+    const head = readFileSync(join(managementDirectory, "HEAD"), "utf-8").trim();
+    if (head !== "ref: refs/heads/.invalid") return head === (expectedRef === "HEAD" ? expectedOid : `ref: ${expectedRef}`);
+    return currentRef(spawnSync("git", ["--git-dir", managementDirectory, ...currentRefArguments], {
+        encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"],
+    })) === expectedRef;
 }
 
 type GitLinkKind = "directory" | "worktree" | "gitlink";
@@ -1355,27 +1441,13 @@ function gitLinkKind(gitPath: string): GitLinkKind {
         if (!sameExistingObject(dirname(observedRealpath(gitDir)), managementRootPath)) {
             throw new Error("worktree management entry is outside its source repository");
         }
-        const listed = spawnSync(
-            "git",
-            ["--git-dir", observedRealpath(commonGitDir), "worktree", "list", "--porcelain"],
-            { encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] },
-        );
-        if (listed.error || listed.status !== 0) {
+        const listed = listWorktrees({}, "--git-dir", observedRealpath(commonGitDir));
+        if (!listed) {
             throw new Error("unable to verify Git worktree registry");
         }
         const expectedPath = observedRealpath(dirname(gitPath));
-        const registered = (listed.stdout ?? "")
-            .split(/\r?\n\r?\n/)
-            .some((record) => {
-                const lines = record.split(/\r?\n/);
-                const pathLine = lines.find((line) => line.startsWith("worktree "));
-                if (!pathLine || lines.some((line) => line.startsWith("prunable"))) return false;
-                const listedPath = pathLine.slice("worktree ".length).trim();
-                if (!listedPath) return false;
-                return sameDirectExistingObject(isAbsolute(listedPath)
-                    ? listedPath
-                    : resolve(gitDir, listedPath), expectedPath);
-            });
+        const registered = listed.some(({ path, prunable }) => !prunable
+            && sameDirectExistingObject(isAbsolute(path) ? path : resolve(gitDir, path), expectedPath));
         if (!registered) throw new Error("workspace is absent from Git worktree registry");
         return "worktree";
     } catch (error) {
@@ -1740,21 +1812,11 @@ function isSourceWorktreeManagementRoot(
 }
 
 function registryContainsWorktree(repositoryPath: string, expectedPath: string): boolean {
-    const listed = spawnSync(
-        "git",
-        ["worktree", "list", "--porcelain"],
-        { cwd: repositoryPath, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] },
-    );
-    if (listed.error || listed.status !== 0) {
+    const listed = listWorktrees({ cwd: repositoryPath });
+    if (!listed) {
         throw new Error(`Unable to inspect Git worktree registry '${repositoryPath}'.`);
     }
-    return (listed.stdout ?? "")
-        .split(/\r?\n/)
-        .filter((line) => line.startsWith("worktree "))
-        .some((line) => sameObservedPath(
-            line.slice("worktree ".length).trim(),
-            expectedPath,
-        ));
+    return listed.some(({ path }) => sameObservedPath(path, expectedPath));
 }
 
 function siblingRegisteredWorkspacePaths(workspacePath: string): string[] {
@@ -1803,13 +1865,21 @@ function siblingSourceRegistersWorkspace(workspacePath: string): boolean {
     return siblingRegisteredWorkspacePaths(workspacePath).length > 0;
 }
 
+function isLinkedWorktree(path: string): boolean {
+    const gitFile = join(path, ".git");
+    return pathExistsStrict(gitFile) && gitLinkKind(gitFile) === "worktree";
+}
+
+/** A bare repository has no working tree of its own, so no other one of its worktrees is the first. */
+function belongsToBareRepository(worktreePath: string): boolean {
+    return listWorktrees({ cwd: worktreePath })?.[0]?.bare === true;
+}
+
 function primarySourceRepositoryForWorktree(
     worktreePath: string,
 ): string | null {
     const gitFile = join(worktreePath, ".git");
-    if (!pathExistsStrict(gitFile) || gitLinkKind(gitFile) !== "worktree") {
-        return null;
-    }
+    if (!isLinkedWorktree(worktreePath)) return null;
     const content = readFileSync(gitFile, "utf-8").trim();
     const match = content.match(/^gitdir:\s*(.+)$/);
     if (!match) return null;
@@ -1818,22 +1888,10 @@ function primarySourceRepositoryForWorktree(
         match[1].trim(),
     );
     const commonGitDirectory = resolve(worktreeGitDirectory, "..", "..");
-    const listed = spawnSync(
-        "git",
-        [
-            "--git-dir",
-            commonGitDirectory,
-            "worktree",
-            "list",
-            "--porcelain",
-        ],
-        { encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] },
-    );
-    if (listed.error || listed.status !== 0) return null;
-    for (const line of (listed.stdout ?? "").split(/\r?\n/)) {
-        if (!line.startsWith("worktree ")) continue;
-        const candidate = line.slice("worktree ".length).trim();
-        if (!candidate || sameObservedPath(candidate, worktreePath)) continue;
+    const listed = listWorktrees({}, "--git-dir", commonGitDirectory);
+    if (!listed) return null;
+    for (const { path: candidate } of listed) {
+        if (sameObservedPath(candidate, worktreePath)) continue;
         const candidateGit = join(candidate, ".git");
         if (!pathExistsStrict(candidateGit)) continue;
         const observed = lstatSync(candidateGit);
@@ -1841,6 +1899,12 @@ function primarySourceRepositoryForWorktree(
             continue;
         }
         if (isValidWorktree(worktreePath, candidate)) return candidate;
+    }
+    // A bare repository has worktrees only. The one that a workspace was made from stands beside it and gave it its name.
+    if (!listed[0]?.bare) return null;
+    for (const name of iterateWorkspaceSourceBasenames(basename(worktreePath))) {
+        const candidate = join(dirname(worktreePath), name);
+        if (listed.some(({ path }) => sameObservedPath(path, candidate)) && isValidWorktree(worktreePath, candidate)) return candidate;
     }
     return null;
 }
@@ -1871,14 +1935,11 @@ function branchRepositories(
         }
         const sourceRepositories = sourceRoot
             ? new Map(
-                scanUnifiedNestedRepositories(sourceRoot, { strict: true })
+                scanUnifiedNestedRepositories(sourceRoot, { strict: true, allowRegisteredWorktrees: isLinkedWorktree(sourceRoot) })
                     .filter((entry) => entry.isGitRepo)
                     .map((entry) => [entry.name, entry.path]),
             )
             : null;
-        // The workspace scan, and only it. The `sourceRoot` scan above keeps aborting: a
-        // submodule missing on the SOURCE side is what makes a newly created workspace a half
-        // checkout, which is the case the refusal exists for.
         const nestedRepositories = scanUnifiedNestedRepositories(
             workspacePath,
             {
@@ -2074,9 +2135,32 @@ export function hasGitMetadata(repositoryPath: string): boolean {
         lstatSync(gitPath);
         return true;
     } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+        if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return false;
         throw new Error(`Unable to inspect Git metadata '${gitPath}'.`, { cause: error });
     }
+}
+
+/** Somebody ran `git init` in the folder of a workspace that has several repositories. */
+function repositoryAroundWorkspace(workspacePath: string): Error {
+    const metadata = join(workspacePath, ".git");
+    return new Error(`Workspace contains a mixture of a root repository and child worktrees: a Git repository was made in ${terminalSafe(metadata)}, where ccc has none.`
+        + `\nIf you do not need it, delete ${pasteableArgument(metadata)}. Otherwise move it elsewhere. Then run this command again.`);
+}
+
+/** A working tree whose repository was renamed or moved out of the source after the workspace was made. */
+function formerRepository({ name, path }: WorkspaceEntry): Error | null {
+    let recorded: string;
+    try {
+        const text = readFileSync(join(path, ".git"), "utf-8").trim().match(/^gitdir:\s*(.+)$/)?.[1];
+        if (!text) return null;
+        recorded = resolve(path, text);
+    } catch { return null; }
+    const metadata = dirname(dirname(recorded));
+    if (basename(dirname(recorded)) !== "worktrees") return null;
+    const intro = `'${name}' in this workspace belongs to the repository ${terminalSafe(metadata)}, which the source folder does not have under that name any more.`;
+    return new Error(pathExistsStrict(recorded)
+        ? `${intro}\nTo delete this working tree: git --git-dir ${pasteableArgument(metadata)} worktree remove ${pasteableArgument(path)}\nThen run this command again.`
+        : `${intro} There is no repository there now. Give it its old name again, or move ${pasteableArgument(path)} away. Then run this command again.`);
 }
 
 function assertWorkspaceOwnership(
@@ -2117,8 +2201,6 @@ function assertWorkspaceOwnership(
                 );
             }
         }
-        // Also the workspace, also already existing. The source scan in this same function keeps
-        // aborting; it is the one that decides whether a workspace can be created at all.
         const destinationRepositories = scanUnifiedNestedRepositories(
             workspacePath,
             {
@@ -2135,6 +2217,10 @@ function assertWorkspaceOwnership(
                     && isUntrackedNestedRepository(workspacePath, destination.name)) continue;
                 if (kind === "worktree" && isOwnedTrackedWorkspaceRepository(
                     resolvedSource, workspacePath, destinationRepositories, destination,
+                )) continue;
+                // The source may lack a submodule that somebody initialized in the workspace.
+                if (kind === "gitlink" && options.allowTrackedGitlinks && isNestedTrackedGitlink(
+                    workspacePath, destinationRepositories, destination,
                 )) continue;
                 throw new Error(`Workspace contains unowned Git repository '${destination.name}'.`);
             }
@@ -2163,6 +2249,7 @@ function assertWorkspaceOwnership(
     }
     // ccc puts no repository of its own around the worktrees, so this one belongs to somebody else.
     if (options.allowMissingRepositories && pathExistsStrict(join(workspacePath, ".git"))) {
+        if (sourceRepositories.some(source => isValidWorktree(join(workspacePath, source.name), source.path))) throw repositoryAroundWorkspace(workspacePath);
         throw new Error(`${terminalSafe(workspacePath)} is a Git repository of its own and not a workspace of ${terminalSafe(resolvedSource)}.`
             + " ccc does not delete it, also not with -f.");
     }
@@ -2192,7 +2279,7 @@ function assertWorkspaceOwnership(
     const sourceNames = new Set(sourceRepositories.map(({ name }) => name));
     for (const destination of scanDirectory(workspacePath, { strict: true }).filter((entry) => entry.isGitRepo)) {
         if (!sourceNames.has(destination.name)) {
-            throw new Error(`Workspace contains unowned Git repository '${destination.name}'.`);
+            throw formerRepository(destination) ?? new Error(`Workspace contains unowned Git repository '${destination.name}'.`);
         }
     }
 }
@@ -2294,7 +2381,7 @@ function captureNestedWorkspaceOwnershipEvidence(
         const destinationIdentity = captureNestedRepositoryIdentity(destination);
         const branch = spawnSync(
             "git",
-            ["rev-parse", "--abbrev-ref", "HEAD"],
+            currentRefArguments,
             {
                 cwd: destinationIdentity.directory.realpath,
                 encoding: "utf-8",
@@ -2304,8 +2391,7 @@ function captureNestedWorkspaceOwnershipEvidence(
         );
         assertNestedRepositoryIdentity(source.path, sourceIdentity);
         assertNestedRepositoryIdentity(destination, destinationIdentity);
-        if (!branch.error && branch.status === 0
-            && (branch.stdout ?? "").trim() === expectedBranch) {
+        if (currentBranch(branch) === expectedBranch) {
             return {
                 sourcePath: source.path,
                 sourceIdentity,
@@ -2328,7 +2414,7 @@ function assertWorkspaceOwnershipEvidence(
     );
     const branch = spawnSync(
         "git",
-        ["rev-parse", "--abbrev-ref", "HEAD"],
+        currentRefArguments,
         {
             cwd: evidence.destinationIdentity.directory.realpath,
             encoding: "utf-8",
@@ -2340,8 +2426,7 @@ function assertWorkspaceOwnershipEvidence(
         evidence.destinationPath,
         evidence.destinationIdentity,
     );
-    if (branch.error || branch.status !== 0
-        || (branch.stdout ?? "").trim() !== evidence.expectedBranch) {
+    if (currentBranch(branch) !== evidence.expectedBranch) {
         throw new Error("Nested workspace ownership branch changed during recovery.");
     }
 }
@@ -2356,30 +2441,19 @@ function liveWorktreeBranchConflicts(
     workspacePath: string,
     expectedRef: string,
 ): string[] {
-    const listed = spawnSync(
-        "git",
-        ["worktree", "list", "--porcelain", "-z"],
-        {
-            cwd: sourceIdentity.directory.realpath,
-            encoding: "utf-8",
-            stdio: ["pipe", "pipe", "pipe"],
-            env: isolatedPinnedRepositoryEnvironment(sourceIdentity),
-        },
-    );
+    const listed = listWorktrees({
+        cwd: sourceIdentity.directory.realpath,
+        env: isolatedPinnedRepositoryEnvironment(sourceIdentity),
+    });
     assertNestedRepositoryIdentity(sourcePath, sourceIdentity);
-    if (listed.error || listed.status !== 0) {
+    if (!listed) {
         throw new Error(`Unable to inspect Git worktree registry '${sourcePath}'.`);
     }
-    return (listed.stdout ?? "")
-        .split("\0\0")
-        .map((record) => record.split("\0"))
-        .filter((lines) => lines.includes(`branch ${expectedRef}`))
-        .map((lines) => lines.find((line) => line.startsWith("worktree ")))
-        .filter((line): line is string => Boolean(line))
-        .map((line) => line.slice("worktree ".length))
-        .filter((candidate) => candidate
-            && !sameExistingObject(candidate, workspacePath)
-            && pathExistsStrict(candidate));
+    return listed
+        .filter(({ path, branch }) => branch === expectedRef
+            && !sameExistingObject(path, workspacePath)
+            && pathExistsStrict(path))
+        .map(({ path }) => path);
 }
 
 function throwOnLiveWorkspaceBranchConflict(
@@ -2406,7 +2480,7 @@ function readWorkspaceSymbolicRef(
 ): string | null {
     const symbolicRef = spawnSync(
         "git",
-        ["symbolic-ref", "--quiet", "HEAD"],
+        currentRefArguments,
         {
             cwd: identity.directory.realpath,
             encoding: "utf-8",
@@ -2543,7 +2617,14 @@ const rootWorkspaceRepair = createRootWorkspaceRepair<WorkspaceRepairNativeAutho
         const backpointer = snapshot.content.toString("utf-8").trim();
         return backpointer ? isAbsolute(backpointer) ? backpointer : resolve(dirname(path), backpointer) : null;
     },
-    metadataBranchRef: snapshot => snapshot.content.toString("utf-8").trim().match(/^ref: (.+)$/)?.[1] ?? null,
+    metadataBranchRef: snapshot => {
+        const ref = snapshot.content.toString("utf-8").trim().match(/^ref: (.+)$/)?.[1] ?? null;
+        if (ref !== "refs/heads/.invalid") return ref;
+        const asked = currentRef(spawnSync("git", ["--git-dir", dirname(snapshot.identity.realpath), ...currentRefArguments], {
+            encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"],
+        }));
+        return asked && asked !== "HEAD" ? asked : null;
+    },
     publishWorktreeGitLink: (workspacePath, workspaceIdentity, managementDirectory, managementIdentity, originalIdentity, original) => {
         const portableGitDirectory = portableWorktreeGitDirectory(
             process.platform === "win32" ? workspaceIdentity.realpath : workspacePath,
@@ -2870,8 +2951,9 @@ function observeWorktreeWorkspaceBranches(
             });
         const worktrees = kinds.filter(({ kind }) => kind === "worktree");
         if (rootKind !== null) {
-            if (worktrees.length > 0 || siblingSourceRegistersWorkspace(workspacePath)) {
-                throw new Error("Workspace contains a mixture of a root repository and child worktrees.");
+            if (siblingSourceRegistersWorkspace(workspacePath)) {
+                throw worktrees.length > 0 ? repositoryAroundWorkspace(workspacePath)
+                    : new Error("Workspace contains a mixture of a root repository and child worktrees.");
             }
             return null;
         }
@@ -2885,6 +2967,8 @@ function observeWorktreeWorkspaceBranches(
             return null;
         }
         if (worktrees.length !== kinds.length) {
+            // Without a source beside it this is a folder in which somebody keeps repositories together with worktrees of them.
+            if (!siblingSourceRegistersWorkspace(workspacePath)) return null;
             throw new Error("Workspace contains a mixture of worktrees and regular repositories.");
         }
         repositories = worktrees.map(({ entry: { name, path } }) => ({ name, path }));
@@ -2905,7 +2989,7 @@ function observeWorktreeWorkspaceBranches(
         const identity = captureNestedRepositoryIdentity(repository.path);
         const result = runner(
             "git",
-            ["rev-parse", "--abbrev-ref", "HEAD"],
+            currentRefArguments,
             {
                 cwd: identity.directory.realpath,
                 encoding: "utf-8",
@@ -2914,8 +2998,8 @@ function observeWorktreeWorkspaceBranches(
             },
         );
         assertNestedRepositoryIdentity(repository.path, identity);
-        const branch = (result.stdout ?? "").trim();
-        if (result.error || result.status !== 0 || !branch) {
+        const branch = currentBranch(result);
+        if (!branch) {
             throw new Error(`Unable to determine worktree branch in '${repository.name}'.`);
         }
         observedRepositories.push({ ...repository, branch });
@@ -2953,6 +3037,13 @@ export function detectWorktreeWorkspaceBranch(
 }
 
 // === Read-only Functions ===
+
+const unreadableFolders = new Set<string>();
+function noticeUnreadableFolder(path: string): void {
+    if (unreadableFolders.has(path)) return;
+    unreadableFolders.add(path);
+    process.stderr.write(`[ccc] NOTE: ${terminalSafe(path)} belongs to another user and cannot be read, so it is treated as an ordinary folder.\n`);
+}
 
 /**
  * Scan a directory at 1-depth level.
@@ -3012,7 +3103,9 @@ export function scanDirectory(
                 lstatSync(gitPath);
                 isGitRepo = true;
             } catch (error) {
-                if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+                const { code } = error as NodeJS.ErrnoException;
+                if (code === "EACCES" || code === "EPERM") noticeUnreadableFolder(fullPath);
+                else if (code !== "ENOENT") {
                     throw new Error(`Unable to inspect Git metadata '${gitPath}'.`, { cause: error });
                 }
                 isGitRepo = false;
@@ -3285,7 +3378,8 @@ export function pathContent(path: string): PathContent {
         // that: it is ccc's own worktree with a broken link, not a stranger's repository.
         return isLinkedWorktreeCheckout(path) ? "broken-worktree" : "repository";
     } catch (error) {
-        return (error as NodeJS.ErrnoException).code === "ENOENT" ? "absent" : "unreadable";
+        const { code } = error as NodeJS.ErrnoException;
+        return code === "ENOENT" ? "absent" : code === "ENOTDIR" ? "content" : "unreadable";
     }
 }
 
@@ -3690,6 +3784,9 @@ function scanUnifiedNestedRepositories(
         // then may a tracked submodule with no `.git` be skipped instead of aborting — see the
         // branch that reads this.
         openingExistingWorkspace?: boolean;
+        // A new workspace would lack the files of a submodule that the source lacks. One that exists already
+        // can be opened and deleted without them.
+        refuseUninitialized?: boolean;
     } = {},
 ): WorkspaceEntry[] {
     const root = resolve(repositoryPath);
@@ -3743,9 +3840,10 @@ function scanUnifiedNestedRepositories(
             if (candidates.has(name)) continue;
             const candidatePath = join(currentRepository, ...name.split("/"));
             if (!pathExistsStrict(join(candidatePath, ".git"))) {
-                if (options.strict && !options.openingExistingWorkspace) {
+                if (options.refuseUninitialized) {
                     throw new Error(
-                        `Tracked submodule repository is not initialized: ${candidatePath}`,
+                        `Tracked submodule repository is not initialized: ${candidatePath}`
+                        + `\nTo get its files: git -C ${pasteableArgument(currentRepository)} submodule update --init -- ${pasteableArgument(name)}`,
                     );
                 }
                 if (options.openingExistingWorkspace) {
@@ -4310,21 +4408,11 @@ function registeredWorktreePath(
     repositoryPath: string,
     worktreePath: string,
 ): boolean {
-    const listed = spawnSync(
-        "git",
-        ["worktree", "list", "--porcelain"],
-        { cwd: repositoryPath, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] },
-    );
-    if (listed.error || listed.status !== 0) {
+    const listed = listWorktrees({ cwd: repositoryPath });
+    if (!listed) {
         throw new Error(`Unable to inspect worktree registry for rollback: ${repositoryPath}`);
     }
-    return (listed.stdout ?? "")
-        .split(/\r?\n/)
-        .filter((line) => line.startsWith("worktree "))
-        .some((line) => sameObservedPath(
-            line.slice("worktree ".length).trim(),
-            worktreePath,
-        ));
+    return listed.some(({ path }) => sameObservedPath(path, worktreePath));
 }
 
 type WorktreeRegistrationFence = {
@@ -4396,12 +4484,8 @@ function worktreeManagementBackpointersMatch(
         assertFileIdentity(managementGitdir, fence.managementGitdirIdentity);
         assertFileIdentity(managementHead, fence.managementHeadIdentity);
         const registeredGitFile = managementGitdirBackpointer(managementGitdir);
-        const managedHead = readFileSync(
-            managementHead,
-            "utf-8",
-        ).trim();
         if (!sameObservedPath(registeredGitFile, gitFile)
-            || managedHead !== `ref: ${fence.expectedRef}`) {
+            || !managedHeadIs(fence.managementIdentity.realpath, fence.expectedRef, fence.expectedOid)) {
             return false;
         }
         assertFileIdentity(gitFile, fence.worktreeGitFileIdentity);
@@ -4452,7 +4536,7 @@ function refreshWorktreeRegistrationFenceFileIdentities(
     if (!sameObservedPath(
         managementGitdirBackpointer(managementGitdir),
         gitFile,
-    ) || readFileSync(managementHead, "utf-8").trim() !== `ref: ${fence.expectedRef}`) {
+    ) || !managedHeadIs(fence.managementIdentity.realpath, fence.expectedRef, fence.expectedOid)) {
         throw new Error(`Worktree registration backpointer changed: ${worktreePath}`);
     }
     const refreshed = {
@@ -4478,7 +4562,7 @@ function refreshMissingWorktreeRegistrationFenceFileIdentities(
     if (!sameObservedPath(
         managementGitdirBackpointer(managementGitdir),
         join(worktreePath, ".git"),
-    ) || readFileSync(managementHead, "utf-8").trim() !== `ref: ${fence.expectedRef}`) {
+    ) || !managedHeadIs(fence.managementIdentity.realpath, fence.expectedRef, fence.expectedOid)) {
         throw new Error(`Missing worktree registration backpointer changed: ${worktreePath}`);
     }
     const refreshed = {
@@ -4504,17 +4588,13 @@ function missingWorktreeManagementMatches(
         assertFileIdentity(managementGitdir, fence.managementGitdirIdentity);
         assertFileIdentity(managementHead, fence.managementHeadIdentity);
         const registeredGitFile = managementGitdirBackpointer(managementGitdir);
-        const managedHead = readFileSync(
-            managementHead,
-            "utf-8",
-        ).trim();
         if (!sameObservedPath(registeredGitFile, join(worktreePath, ".git"))
-            || managedHead !== `ref: ${fence.expectedRef}`) {
+            || !managedHeadIs(fence.managementIdentity.realpath, fence.expectedRef, fence.expectedOid)) {
             return false;
         }
         const branchHead = spawnSync(
             "git",
-            ["rev-parse", "--verify", "--quiet", `${fence.expectedRef}^{commit}`],
+            ["rev-parse", "--verify", "--quiet", `${fence.expectedRef === "HEAD" ? fence.expectedOid : fence.expectedRef}^{commit}`],
             { cwd: repositoryPath, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] },
         );
         if (branchHead.error || branchHead.status !== 0
@@ -4566,6 +4646,7 @@ function captureExistingWorktreeRegistrationFence(
     worktreePath: string,
     branch: string,
     expectedDestinationIdentity?: DirectoryIdentity,
+    allowDetached = false,
 ): WorktreeRegistrationFence {
     const destinationIdentity = captureDirectoryIdentity(worktreePath);
     if (expectedDestinationIdentity) {
@@ -4587,7 +4668,9 @@ function captureExistingWorktreeRegistrationFence(
         managementGitdirIdentity: captureFileIdentity(join(managementIdentity.realpath, "gitdir")),
         managementHeadIdentity: captureFileIdentity(join(managementIdentity.realpath, "HEAD")),
         expectedOid: (head.stdout ?? "").trim(),
-        expectedRef: `refs/heads/${branch}`,
+        expectedRef: allowDetached && currentRef(spawnSync("git", currentRefArguments, {
+            cwd: worktreePath, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"],
+        })) === "HEAD" ? "HEAD" : `refs/heads/${branch}`,
     };
     if (!worktreeRegistrationMatches(
         repositoryPath,
@@ -4724,12 +4807,8 @@ function registrationsHoldingBranch(
     repositoryPath: string,
     branch: string,
 ): UnreachableRegistration[] {
-    const listed = spawnSync(
-        "git",
-        ["worktree", "list", "--porcelain"],
-        { cwd: repositoryPath, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] },
-    );
-    if (listed.error || listed.status !== 0) {
+    const listed = listWorktrees({ cwd: repositoryPath });
+    if (!listed) {
         throw new Error(`Unable to inspect worktree registrations: ${repositoryPath}`);
     }
     // Anything other than a clean absence counts as reachable. Displacement decides whether to
@@ -4745,20 +4824,9 @@ function registrationsHoldingBranch(
             );
         }
     };
-    const wanted = `branch refs/heads/${branch}`;
-    const holders: UnreachableRegistration[] = [];
-    for (const block of (listed.stdout ?? "").split(/\r?\n\r?\n/)) {
-        const lines = block.split(/\r?\n/);
-        const worktreeLine = lines.find((line) => line.startsWith("worktree "));
-        if (!worktreeLine || !lines.includes(wanted)) continue;
-        const registered = worktreeLine.slice("worktree ".length).trim();
-        if (observable(registered)) continue;
-        holders.push({
-            path: registered,
-            locked: lines.some((line) => line === "locked" || line.startsWith("locked ")),
-        });
-    }
-    return holders;
+    return listed
+        .filter((record) => record.branch === `refs/heads/${branch}` && !observable(record.path))
+        .map(({ path, locked }) => ({ path, locked: locked !== undefined }));
 }
 
 /**
@@ -4809,40 +4877,22 @@ function captureMissingWorktreeRegistrationFence(
     branch: string,
 ): MissingWorktreeRegistrationFence | null {
     const expectedRef = `refs/heads/${branch}`;
-    const listed = spawnSync(
-        "git",
-        ["worktree", "list", "--porcelain"],
-        { cwd: repositoryPath, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] },
-    );
-    if (listed.error || listed.status !== 0) {
+    const listed = listWorktrees({ cwd: repositoryPath });
+    if (!listed) {
         throw new Error(`Unable to inspect stale worktree registration: ${worktreePath}`);
     }
-    const records = (listed.stdout ?? "")
-        .split(/\r?\n\r?\n/)
-        .filter((block) => {
-            const worktreeLine = block
-                .split(/\r?\n/)
-                .find((line) => line.startsWith("worktree "));
-            return worktreeLine !== undefined
-                && sameObservedPath(
-                    worktreeLine.slice("worktree ".length).trim(),
-                    worktreePath,
-                );
-        });
+    const records = listed.filter(({ path }) => sameObservedPath(path, worktreePath));
     if (records.length === 0) return null;
     if (records.length !== 1) {
         throw new Error(`Ambiguous stale worktree registration: ${worktreePath}`);
     }
-    const lines = records[0].split(/\r?\n/);
-    if (lines.some((line) => line === "locked" || line.startsWith("locked "))) {
+    const [{ head: expectedOid, branch: registeredBranch, locked }] = records;
+    if (locked !== undefined) {
         throw new Error(`Stale worktree registration is locked: ${worktreePath}`);
     }
-    const branchLine = lines.find((line) => line.startsWith("branch "));
-    const headLine = lines.find((line) => line.startsWith("HEAD "));
-    if (branchLine !== `branch ${expectedRef}` || !headLine) {
+    if (registeredBranch !== expectedRef || !expectedOid) {
         throw new Error(`Stale worktree registration belongs to another branch: ${worktreePath}`);
     }
-    const expectedOid = headLine.slice("HEAD ".length).trim();
     const branchHead = spawnSync(
         "git",
         ["rev-parse", "--verify", "--quiet", `${expectedRef}^{commit}`],
@@ -5025,12 +5075,18 @@ function restoreQuarantinedMissingWorktreeRegistration(
 
 type CapturedDirectoryTree = {
     identity: DirectoryIdentity;
-    files: Array<{ name: string; identity: FileIdentity; content: Buffer }>;
+    files: Array<{ name: string; identity: FileIdentity; written: string }>;
     directories: Array<{ name: string; tree: CapturedDirectoryTree }>;
 };
 
+/** Shows whether a file was written to, without reading it: a registration can hold whole submodules. */
+function lastWrite(path: string): string {
+    const { size, mtimeNs } = lstatSync(path, { bigint: true });
+    return `${size}:${mtimeNs}`;
+}
+
 function captureDirectoryTree(path: string, depth = 0): CapturedDirectoryTree {
-    if (depth > 8) {
+    if (depth > 100) {
         throw new Error(`Worktree registration metadata is too deeply nested: ${path}`);
     }
     const identity = captureDirectoryIdentity(path);
@@ -5044,13 +5100,9 @@ function captureDirectoryTree(path: string, depth = 0): CapturedDirectoryTree {
         }
         if (entry.isFile()) {
             const fileIdentity = captureFileIdentity(entryPath);
-            const content = readFileSync(entryPath);
+            const written = lastWrite(entryPath);
             assertFileIdentity(entryPath, fileIdentity);
-            files.push({
-                name: entry.name,
-                identity: fileIdentity,
-                content,
-            });
+            files.push({ name: entry.name, identity: fileIdentity, written });
             continue;
         }
         if (entry.isDirectory()) {
@@ -5104,7 +5156,7 @@ function assertCapturedDirectoryTree(
         if (depth === 0 && ignoredRootFiles.has(file.name)) continue;
         const filePath = join(path, file.name);
         assertFileIdentity(filePath, file.identity);
-        if (!readFileSync(filePath).equals(file.content)) {
+        if (lastWrite(filePath) !== file.written) {
             throw new Error(`Worktree registration metadata content changed: ${filePath}`);
         }
     }
@@ -5127,7 +5179,7 @@ function removeCapturedDirectoryTree(
         for (const file of captured.files) {
             const filePath = join(directory, file.name);
             assertFileIdentity(filePath, file.identity);
-            if (!readFileSync(filePath).equals(file.content)) {
+            if (lastWrite(filePath) !== file.written) {
                 throw new Error(`Worktree registration metadata content changed: ${filePath}`);
             }
             const tombstone = join(
@@ -5136,7 +5188,7 @@ function removeCapturedDirectoryTree(
             );
             renameSync(filePath, tombstone);
             assertFileIdentity(tombstone, file.identity);
-            if (!readFileSync(tombstone).equals(file.content)) {
+            if (lastWrite(tombstone) !== file.written) {
                 throw new Error(`Worktree registration metadata content changed: ${tombstone}`);
             }
             unlinkSync(tombstone);
@@ -5193,34 +5245,11 @@ function worktreeRegistryEntryMatches(
     expectedOid: string,
     allowMissingRefOid = false,
 ): boolean {
-    const listed = spawnSync(
-        "git",
-        ["worktree", "list", "--porcelain"],
-        { cwd: repositoryPath, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] },
-    );
-    if (listed.status !== 0) return false;
-    const matches = (listed.stdout ?? "")
-        .split(/\r?\n\r?\n/)
-        .filter((block) => {
-                const lines = block.split(/\r?\n/);
-                const worktreeLine = lines.find((line) => line.startsWith("worktree "));
-                const branchLine = lines.find((line) => line.startsWith("branch "));
-                const headLine = lines.find((line) => line.startsWith("HEAD "));
-                return worktreeLine !== undefined
-                    && branchLine === `branch ${expectedRef}`
-                    && (
-                        headLine === `HEAD ${expectedOid}`
-                        || (
-                            allowMissingRefOid
-                            && headLine === `HEAD ${"0".repeat(expectedOid.length)}`
-                        )
-                    )
-                    && sameObservedPath(
-                        worktreeLine.slice("worktree ".length).trim(),
-                        worktreePath,
-                    );
-        });
-    return matches.length === 1;
+    return listWorktrees({ cwd: repositoryPath })?.filter(({ path, head, branch }) => (
+        (branch ?? "HEAD") === expectedRef
+        && (head === expectedOid || (allowMissingRefOid && head === "0".repeat(expectedOid.length)))
+        && sameObservedPath(path, worktreePath)
+    )).length === 1;
 }
 
 function worktreeRegistrationOwnershipMatches(
@@ -5242,11 +5271,10 @@ function worktreeRegistrationOwnershipMatches(
         }
         const symbolicHead = spawnSync(
             "git",
-            ["symbolic-ref", "-q", "HEAD"],
+            currentRefArguments,
             { cwd: worktreePath, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] },
         );
-        const matches = symbolicHead.status === 0
-            && (symbolicHead.stdout ?? "").trim() === fence.expectedRef
+        const matches = currentRef(symbolicHead) === fence.expectedRef
             && worktreeRegistryEntryMatches(
                 repositoryPath,
                 worktreePath,
@@ -5296,17 +5324,16 @@ function worktreeRegistrationMatches(
         );
         const symbolicHead = spawnSync(
             "git",
-            ["symbolic-ref", "-q", "HEAD"],
+            currentRefArguments,
             { cwd: worktreePath, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] },
         );
         const expectedRef = fence?.expectedRef ?? `refs/heads/${branch}`;
-        const matches = (!requireBranchRef || (
+        const matches = (!requireBranchRef || expectedRef === "HEAD" || (
             branchResult.status === 0
             && (branchResult.stdout ?? "").trim() === expectedOid
         ))
             && worktreeResult.status === 0
-            && symbolicHead.status === 0
-            && (symbolicHead.stdout ?? "").trim() === expectedRef
+            && currentRef(symbolicHead) === expectedRef
             && worktreeRegistryEntryMatches(
                 repositoryPath,
                 worktreePath,
@@ -5707,20 +5734,15 @@ export function listWorkspaces(sourcePath: string): WorkspaceInfo[] {
             continue;
         }
 
-        // Get branch name from git; fall back to dirname-derived name
-        let branch = name.slice(prefix.length);
-        const gitBranch = spawnSync(
-            "git",
-            ["rev-parse", "--abbrev-ref", "HEAD"],
-            { cwd: fullPath, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] },
-        );
-        if (gitBranch.status === 0 && (gitBranch.stdout ?? "").trim()) {
-            branch = (gitBranch.stdout ?? "").trim();
-        }
-
+        // The name that opens and deletes this workspace belongs to its folder. Git knows how that name was written,
+        // unless another branch is checked out now.
+        const folderBranch = name.slice(prefix.length);
+        const current = workspaceCurrentBranch(fullPath);
+        const written = current !== undefined && getWorkspacePath(resolved, current) === fullPath;
         workspaces.push({
-            branch,
+            branch: written ? current : folderBranch,
             path: fullPath,
+            ...(current && !written ? { current } : {}),
         });
     }
 
@@ -5773,26 +5795,36 @@ const generatedRepositoryConfiguration = {
     "local-submodule-marker": ["ccc.localSubmodules", "true"],
 } as const;
 
+/** Takes back a repository around the others that was not finished. The other files and the repositories in the folder stay as they are. */
+export function discardUnfinishedInitialization(root: string, earlierModules?: string): void {
+    const metadata = join(root, ".git"), modules = join(root, ".gitmodules");
+    // With a commit it was finished, and the note about it is late.
+    const finished = !pathExistsStrict(metadata) || spawnSync("git", ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], {
+        cwd: root, env: { ...process.env, GIT_CEILING_DIRECTORIES: dirname(root) }, stdio: "pipe",
+    }).status === 0;
+    if (finished) return;
+    rmSync(modules, { force: true });
+    if (earlierModules !== undefined) writeFileSync(modules, earlierModules, { flag: "wx" });
+    rmSync(metadata, { recursive: true, force: true, maxRetries: 3 });
+}
+
+function runForInitialization(root: string, ...args: string[]): undefined {
+    const result = spawnSync("git", args, {
+        cwd: root, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"], maxBuffer: Number.POSITIVE_INFINITY,
+    });
+    if (result.error || result.status !== 0) {
+        const reason = (result.stderr ?? "").trim() || (result.stdout ?? "").trim() || result.error?.message || `git exited with status ${String(result.status)}`;
+        throw new Error(`git ${args[0]} failed in ${terminalSafe(root)}: ${terminalSafe(reason.slice(-1000))}`);
+    }
+    return undefined;
+}
+
 const workspaceSubmoduleInitialization = createWorkspaceSubmoduleInitialization({
     resolveSource: path => resolve(path),
     initializeRepository: root => {
-        const result = spawnSync("git", ["init"], {
-            cwd: root,
-            encoding: "utf-8",
-            stdio: ["pipe", "pipe", "pipe"],
-        });
-        if (result.status !== 0) {
-            throw new Error(`Failed to git init: ${(result.stderr ?? "").trim()}`);
-        }
-        return undefined;
+        return runForInitialization(root, "init");
     },
-    configureRoot: (root, setting) => {
-        spawnSync("git", ["config", ...generatedRepositoryConfiguration[setting]], {
-            cwd: root,
-            stdio: "pipe",
-        });
-        return undefined;
-    },
+    configureRoot: (root, setting) => runForInitialization(root, "config", ...generatedRepositoryConfiguration[setting]),
     scanEntries: root => scanDirectory(root),
     localBranchExists: (repository, branch) => {
         const result = spawnSync("git", ["rev-parse", "--verify", `refs/heads/${branch}`], {
@@ -5801,10 +5833,10 @@ const workspaceSubmoduleInitialization = createWorkspaceSubmoduleInitialization(
         return result.status === 0;
     },
     currentBranch: repository => {
-        const result = spawnSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
+        const result = spawnSync("git", currentRefArguments, {
             cwd: repository, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"],
         });
-        return (result.stdout ?? "").trim();
+        return currentBranch(result);
     },
     originUrl: getRemoteUrl,
     reportLoginLeftOut: name => {
@@ -5827,26 +5859,27 @@ const workspaceSubmoduleInitialization = createWorkspaceSubmoduleInitialization(
     },
     configureSubmodule: (root, name, setting) => {
         const [key, value] = setting === "ignore-content" ? ["ignore", "all"] : ["update", "none"];
-        spawnSync("git", ["config", "-f", ".gitmodules", `submodule.${name}.${key}`, value], {
-            cwd: root, stdio: "pipe",
-        });
-        return undefined;
+        return runForInitialization(root, "config", "-f", ".gitmodules", `submodule.${name}.${key}`, value);
     },
-    stage: root => {
-        spawnSync("git", ["add", "-A"], { cwd: root, stdio: "pipe" });
-        return undefined;
-    },
-    commit: root => {
-        spawnSync("git", ["commit", "-m", "chore: init workspace with submodules"], {
-            cwd: root, stdio: "pipe",
-        });
-        return undefined;
-    },
+    stage: root => runForInitialization(root, "add", "-A"),
+    commit: root => runForInitialization(root, "commit", "--quiet", "-m", "chore: init workspace with submodules"),
 });
 
 /** Initialize the generated parent without automatically updating child checkouts. */
 export function initWithSubmodules(dirPath: string): void {
-    workspaceSubmoduleInitialization.initialize(dirPath);
+    const root = resolve(dirPath), modules = join(root, ".gitmodules");
+    if (hasGitMetadata(root)) return workspaceSubmoduleInitialization.initialize(root);
+    const earlierModules = pathExistsStrict(modules) ? readFileSync(modules, "utf-8") : undefined;
+    const note = noteCreation({ purpose: "initialize", workspace: root, source: root, branch: "", earlierModules });
+    try {
+        workspaceSubmoduleInitialization.initialize(root);
+        note.forget();
+    } catch (error) {
+        // A half made repository would keep every later attempt from starting.
+        discardUnfinishedInitialization(root, earlierModules);
+        note.forget();
+        throw error;
+    }
 }
 
 // === Write Functions ===
@@ -5916,9 +5949,27 @@ const createUnifiedWorkspace = createUnifiedWorkspaceCreation({
     ),
 });
 
+/** Something that nobody here can read, or that has no content of its own, does not keep the workspace from being made. */
+function canBeCopied({ path, isGitRepo }: WorkspaceEntry): boolean {
+    if (isGitRepo) return true;
+    if (!isCopied(path)) {
+        noticeUncopied(path);
+        return false;
+    }
+    if (!lstatSync(path).isDirectory()) return true;
+    try {
+        readdirSync(path);
+        return true;
+    } catch (error) {
+        if (!["EACCES", "EPERM"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+        process.stderr.write(`[ccc] NOTE: ${terminalSafe(path)} cannot be read, so it is not in the workspace.\n`);
+        return false;
+    }
+}
+
 const createMultiRepoWorkspace = createMultiWorkspaceCreation({
     ...workspaceWorktreeAdditionPorts,
-    scanSource: (request) => scanDirectory(request.repositoryPath, { strict: true }),
+    scanSource: (request) => scanDirectory(request.repositoryPath, { strict: true }).filter(canBeCopied),
     destinationPath: (request, name) => join(request.destinationPath, name),
     ensureWorkspaceParent: (request) => mkdirSync(dirname(request.destinationPath), { recursive: true }),
     createWorkspaceExclusive: (request) => mkdirSync(request.destinationPath),
@@ -5960,7 +6011,12 @@ const workspaceCreationDispatch = createWorkspaceCreationDispatch({
     enclosingRepository: destinationPath => enclosingGitWorkingTree(dirname(destinationPath)),
     warnEnclosing: (destinationPath, enclosing) => warnWorkspaceInsideRepository(destinationPath, enclosing),
     sourceHasGitMetadata: sourcePath => hasGitMetadata(sourcePath),
-    createUnified: request => createUnifiedWorkspace(request),
+    createUnified: request => {
+        scanUnifiedNestedRepositories(request.repositoryPath, {
+            strict: true, allowRegisteredWorktrees: isLinkedWorktree(request.repositoryPath), refuseUninitialized: true,
+        });
+        return createUnifiedWorkspace(request);
+    },
     createMulti: request => createMultiRepoWorkspace(request),
 });
 
@@ -6009,8 +6065,8 @@ function noted<T>(purpose: "make" | "repair" | "remove", sourcePath: string, wor
 /** Finishes a working tree that Git has registered but not filled. */
 export function checkOutBranch(worktreePath: string): void {
     const run = (...args: string[]) => spawnSync("git", args, { cwd: worktreePath, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] });
-    const branch = run("symbolic-ref", "--short", "HEAD");
-    const done = branch.status === 0 ? run("checkout", "--force", branch.stdout.trim()) : branch;
+    const head = run(...currentRefArguments), branch = currentBranch(head);
+    const done = branch ? run("checkout", "--force", branch) : head;
     if (done.error || done.status !== 0) {
         throw new Error(`Git could not finish the files of ${terminalSafe(worktreePath)}: ${gitFailureReason(done.stderr ?? "") ?? done.error?.message ?? "it gave no reason"}`);
     }
@@ -6055,51 +6111,39 @@ type WorkspaceRepairNativeAuthority = {
     MetadataPublication: WorktreeMetadataPublication;
 };
 
+const sharedRepairPorts = {
+    resolve, join, dirname, primarySourceRepositoryForWorktree, assertWorkspaceRootOwnership, scanUnifiedNestedRepositories,
+    captureNestedRepositoryIdentity, assertNestedRepositoryIdentity, ensureNestedWorktreeParent,
+    assertNestedWorktreeDestinationFence, pathExistsStrict, captureDirectoryIdentity, assertDirectoryIdentity, isValidWorktree,
+    withPinnedNestedRepository, captureMissingWorktreeRegistrationFence, quarantineMissingWorktreeRegistration,
+    restoreQuarantinedMissingWorktreeRegistration, branchExistsInRepo, prepareWorktreeCreation,
+    requireWorktreeRegistrationFence, pinnedNestedRepositoryEnvironment, removeRegisteredWorktree, rollbackFailedCreatedBranch,
+    rollbackFailedWorktreeAdd,
+};
+/** What the repairs need to know about a finished `git worktree add`. */
+const addedForRepair = (...args: Parameters<typeof runPreparedWorktreeAdd>) => {
+    const { result, registrationFence } = runPreparedWorktreeAdd(...args);
+    return {
+        result: {
+            succeeded: !result.error && result.status === 0,
+            failureReason: (result.stderr ?? "").trim() || result.error?.message || `git exited with status ${String(result.status)}`,
+        },
+        registrationFence,
+    };
+};
+
 const nestedWorkspaceRepair = createNestedWorkspaceRepair<WorkspaceRepairNativeAuthority>({
-    resolve: (...args) => resolve(...args),
-    join: (...args) => join(...args),
-    dirname: (...args) => dirname(...args),
+    ...sharedRepairPorts,
     basename: (...args) => basename(...args),
     hasGitMetadata: (...args) => hasGitMetadata(...args),
-    primarySourceRepositoryForWorktree: (...args) => primarySourceRepositoryForWorktree(...args),
+    belongsToBareRepository: (...args) => belongsToBareRepository(...args),
     gitLinkKind: (...args) => gitLinkKind(...args),
     assertWorkspaceOwnership: (...args) => assertWorkspaceOwnership(...args),
-    assertWorkspaceRootOwnership: (...args) => assertWorkspaceRootOwnership(...args),
-    scanUnifiedNestedRepositories: (...args) => scanUnifiedNestedRepositories(...args),
-    captureNestedRepositoryIdentity: (...args) => captureNestedRepositoryIdentity(...args),
-    assertNestedRepositoryIdentity: (...args) => assertNestedRepositoryIdentity(...args),
-    ensureNestedWorktreeParent: (...args) => ensureNestedWorktreeParent(...args),
-    assertNestedWorktreeDestinationFence: (...args) => assertNestedWorktreeDestinationFence(...args),
-    pathExistsStrict: (...args) => pathExistsStrict(...args),
-    captureDirectoryIdentity: (...args) => captureDirectoryIdentity(...args),
-    assertDirectoryIdentity: (...args) => assertDirectoryIdentity(...args),
-    isValidWorktree: (...args) => isValidWorktree(...args),
     removeDirectoryByQuarantine: (...args) => removeDirectoryByQuarantine(...args),
-    withPinnedNestedRepository: (...args) => withPinnedNestedRepository(...args),
-    captureMissingWorktreeRegistrationFence: (...args) => captureMissingWorktreeRegistrationFence(...args),
     managementGitdirBackpointer: (...args) => managementGitdirBackpointer(...args),
     sameDirectExistingObject: (...args) => sameDirectExistingObject(...args),
-    quarantineMissingWorktreeRegistration: (...args) => quarantineMissingWorktreeRegistration(...args),
     registeredWorktreePath: (...args) => registeredWorktreePath(...args),
-    restoreQuarantinedMissingWorktreeRegistration: (...args) => restoreQuarantinedMissingWorktreeRegistration(...args),
-    branchExistsInRepo: (...args) => branchExistsInRepo(...args),
-    prepareWorktreeCreation: (...args) => prepareWorktreeCreation(...args),
-    runPreparedWorktreeAdd: (...args) => {
-        const { result, registrationFence } = runPreparedWorktreeAdd(...args);
-        return {
-            result: {
-                succeeded: !result.error && result.status === 0,
-                failureReason: (result.stderr ?? "").trim() || result.error?.message
-                    || `git exited with status ${String(result.status)}`,
-            },
-            registrationFence,
-        };
-    },
-    requireWorktreeRegistrationFence: (...args) => requireWorktreeRegistrationFence(...args),
-    pinnedNestedRepositoryEnvironment: (...args) => pinnedNestedRepositoryEnvironment(...args),
-    removeRegisteredWorktree: (...args) => removeRegisteredWorktree(...args),
-    rollbackFailedCreatedBranch: (...args) => rollbackFailedCreatedBranch(...args),
-    rollbackFailedWorktreeAdd: (...args) => rollbackFailedWorktreeAdd(...args),
+    runPreparedWorktreeAdd: addedForRepair,
     normalizeOwnerVerifiedWorktreeGitLink: (...args) => normalizeOwnerVerifiedWorktreeGitLink(...args),
     readDirectoryEntries: path => readdirSync(path),
     createEmptyDirectory: path => mkdirSync(path),
@@ -6249,6 +6293,7 @@ function trackedNestedRepositories(
             currentIdentity,
         )) {
             const candidatePath = join(currentRepository, ...name.split("/"));
+            if (!pathExistsStrict(join(candidatePath, ".git"))) continue;
             try {
                 const candidateIdentity = captureNestedRepositoryIdentity(candidatePath);
                 const relativeCandidate = relative(
@@ -6537,30 +6582,13 @@ function isValidWorktreeForNestedIdentity(
             return false;
         }
 
-        const listed = spawnSync(
-            "git",
-            ["worktree", "list", "--porcelain"],
-            {
-                cwd: dirname(worktreeIdentity.realpath),
-                env: pinnedNestedRepositoryEnvironment(sourceIdentity),
-                encoding: "utf-8",
-                stdio: ["pipe", "pipe", "pipe"],
-            },
-        );
-        if (listed.error || listed.status !== 0) return false;
-        const registered = (listed.stdout ?? "")
-            .split(/\r?\n/)
-            .filter((line) => line.startsWith("worktree "))
-            .some((line) => {
-                try {
-                    return sameDirectExistingObject(
-                        line.slice("worktree ".length).trim(),
-                        worktreeIdentity.realpath,
-                    );
-                } catch {
-                    return false;
-                }
-            });
+        const registered = listWorktrees({
+            cwd: dirname(worktreeIdentity.realpath),
+            env: pinnedNestedRepositoryEnvironment(sourceIdentity),
+        })?.some(({ path }) => {
+            try { return sameDirectExistingObject(path, worktreeIdentity.realpath); }
+            catch { return false; }
+        });
         if (!registered) return false;
 
         assertNestedRepositoryIdentity(
@@ -7019,44 +7047,18 @@ export function isValidWorktree(
             if (!sameExistingObject(dirname(managementEntry), managementRoot)) {
                 return refuse("management entry is outside the source worktrees directory");
             }
-            const listed = spawnSync(
-                "git",
-                ["worktree", "list", "--porcelain"],
-                {
-                    cwd: sourceIdentity.directory.realpath,
-                    encoding: "utf-8",
-                    stdio: ["pipe", "pipe", "pipe"],
-                    env: pinnedNestedRepositoryEnvironment(sourceIdentity),
-                },
-            );
-            if (listed.error || listed.status !== 0) {
-                const detail = gitFailureReason(listed.stderr ?? listed.error?.message ?? "");
-                return refuse(`git worktree list failed${detail ? `: ${detail}` : ""}`);
-            }
+            const listed = listWorktrees({
+                cwd: sourceIdentity.directory.realpath,
+                env: pinnedNestedRepositoryEnvironment(sourceIdentity),
+            });
+            if (!listed) return refuse("git worktree list failed");
             assertNestedRepositoryIdentity(sourceRepoPath, sourceIdentity);
             const expectedPath = observedRealpath(dirPath);
-            const records = (listed.stdout ?? "")
-                .split(/\r?\n\r?\n/)
-                .map((record) => {
-                    const lines = record.split(/\r?\n/);
-                    const pathLine = lines.find((line) => line.startsWith("worktree "));
-                    if (!pathLine) return null;
-                    const registeredPath = pathLine.slice("worktree ".length).trim();
-                    if (!registeredPath) return null;
-                    const registeredAbsolutePath = isAbsolute(registeredPath)
-                        ? registeredPath
-                        : resolve(resolvedGitdir, registeredPath);
-                    return {
-                        samePath: sameDirectExistingObject(registeredAbsolutePath, expectedPath),
-                        prunable: lines.find((line) => line.startsWith("prunable")),
-                    };
-                })
-                .filter((record) => record !== null);
-            if (records.some((record) => record.samePath && !record.prunable)) return true;
-            const matching = records.find((record) => record.samePath);
-            if (matching?.prunable) {
-                return refuse(`Git marks the workspace registration prunable: ${matching.prunable}`);
-            }
+            const records = listed.filter(({ path }) => sameDirectExistingObject(
+                isAbsolute(path) ? path : resolve(resolvedGitdir, path), expectedPath,
+            ));
+            if (records.some(({ prunable }) => !prunable)) return true;
+            if (records.length > 0) return refuse("Git marks the workspace registration prunable");
             return refuse("Git registry has no record for the relinked workspace path");
         } catch {
             return refuse("source Git registry or path identity could not be inspected");
@@ -7160,38 +7162,8 @@ function noticeSkippedDependencyTrees(destPath: string, merge: PreservedContentM
 }
 
 const brokenWorkspaceRepair = createBrokenWorkspaceRepair<WorkspaceRepairNativeAuthority>({
-    resolve: (...args) => resolve(...args),
-    join: (...args) => join(...args),
-    dirname: (...args) => dirname(...args),
-    primarySourceRepositoryForWorktree: (...args) => primarySourceRepositoryForWorktree(...args),
-    assertWorkspaceRootOwnership: (...args) => assertWorkspaceRootOwnership(...args),
-    scanUnifiedNestedRepositories: (...args) => scanUnifiedNestedRepositories(...args),
-    captureNestedRepositoryIdentity: (...args) => captureNestedRepositoryIdentity(...args),
-    assertNestedRepositoryIdentity: (...args) => assertNestedRepositoryIdentity(...args),
-    ensureNestedWorktreeParent: (...args) => ensureNestedWorktreeParent(...args),
-    assertNestedWorktreeDestinationFence: (...args) => assertNestedWorktreeDestinationFence(...args),
-    pathExistsStrict: (...args) => pathExistsStrict(...args),
-    captureDirectoryIdentity: (...args) => captureDirectoryIdentity(...args),
-    assertDirectoryIdentity: (...args) => assertDirectoryIdentity(...args),
-    isValidWorktree: (...args) => isValidWorktree(...args),
-    withPinnedNestedRepository: (...args) => withPinnedNestedRepository(...args),
-    captureMissingWorktreeRegistrationFence: (...args) => captureMissingWorktreeRegistrationFence(...args),
-    quarantineMissingWorktreeRegistration: (...args) => quarantineMissingWorktreeRegistration(...args),
-    restoreQuarantinedMissingWorktreeRegistration: (...args) => restoreQuarantinedMissingWorktreeRegistration(...args),
-    branchExistsInRepo: (...args) => branchExistsInRepo(...args),
-    prepareWorktreeCreation: (...args) => prepareWorktreeCreation(...args),
-    runPreparedWorktreeAdd: (...args) => {
-        const { result, registrationFence } = runPreparedWorktreeAdd(...args);
-        return {
-            result: { succeeded: result.status === 0, failureReason: result.stderr ?? "" },
-            registrationFence,
-        };
-    },
-    requireWorktreeRegistrationFence: (...args) => requireWorktreeRegistrationFence(...args),
-    pinnedNestedRepositoryEnvironment: (...args) => pinnedNestedRepositoryEnvironment(...args),
-    removeRegisteredWorktree: (...args) => removeRegisteredWorktree(...args),
-    rollbackFailedCreatedBranch: (...args) => rollbackFailedCreatedBranch(...args),
-    rollbackFailedWorktreeAdd: (...args) => rollbackFailedWorktreeAdd(...args),
+    ...sharedRepairPorts,
+    runPreparedWorktreeAdd: addedForRepair,
     registrationToDisplace: (...args) => registrationToDisplace(...args),
     createPrivateQuarantine: (...args) => createPrivateQuarantine(...args),
     assertQuarantinedIdentity: (...args) => assertQuarantinedIdentity(...args),
@@ -7231,14 +7203,18 @@ const workspaceRemovalDispatch = createWorkspaceRemovalDispatch<DirectoryIdentit
     resolveSource: sourcePath => resolve(sourcePath),
     workspacePath: (sourcePath, branch) => getWorkspacePath(sourcePath, branch),
     destinationExists: path => existsSync(path),
-    assertRequestedBranch: (destinationPath, branch, sourcePath) => assertWorkspaceBranch(
+    assertRequestedBranch: (destinationPath, branch, sourcePath, force) => assertWorkspaceBranch(
         destinationPath, branch, spawnSync, sourcePath,
-        { allowTrackedGitlinks: true, allowMissingRepositories: true },
+        { allowTrackedGitlinks: true, allowMissingRepositories: true, allowDetached: force },
     ),
-    observeUnreachableRepositories: (destinationPath, unreachable) => {
-        scanUnifiedNestedRepositories(destinationPath, {
+    observeUnreachableRepositories: (destinationPath, unreachable, sourcePath) => {
+        const repositories = scanUnifiedNestedRepositories(destinationPath, {
             allowRegisteredWorktrees: true, openingExistingWorkspace: true, unreachable,
         });
+        // A submodule that only the workspace has initialized may hold commits that exist nowhere else.
+        for (const { name, path } of repositories) {
+            if (gitLinkKind(join(path, ".git")) === "gitlink" && !hasGitMetadata(join(sourcePath, name))) unreachable.push(path);
+        }
     },
     observePathContent: path => pathContent(path),
     captureWorkspaceIdentity: path => captureDirectoryIdentity(path),
@@ -7334,7 +7310,7 @@ const removeUnifiedWorkspace = createUnifiedWorkspaceRemoval<
         + " — make it readable, then re-run with -f",
     captureDirectoryIdentity,
     captureRegistration: (request, source, destination, identity) => captureExistingWorktreeRegistrationFence(
-        source, destination, request.branch, identity,
+        source, destination, request.branch, identity, request.options?.force === true,
     ),
     removeRegisteredNested: (request, source, destination, identity, registration, force, sourceIdentity, guard, veto) => removeRegisteredWorktree(
         source, destination, identity, force, dirname(request.destinationPath), registration,
@@ -7343,11 +7319,11 @@ const removeUnifiedWorkspace = createUnifiedWorkspaceRemoval<
     relayEntryError: relayNestedRemovalError,
     assertRootOwnership: (request) => assertWorkspaceRootOwnership(request.destinationPath, request.repositoryPath),
     inspectRootBranch: (request) => {
-        const result = spawnSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
+        const result = spawnSync("git", currentRefArguments, {
             cwd: request.destinationPath, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"],
         });
-        const observedBranch = (result.stdout ?? "").trim();
-        return { failed: Boolean(result.error || result.status !== 0), observedBranch };
+        const observedBranch = currentBranch(result);
+        return { failed: !observedBranch, observedBranch };
     },
     inspectRootStatus: (request, sourceEntries, target, mode) => {
         const status = spawnSync("git", [
@@ -7383,7 +7359,8 @@ function isSameContent(first: string, second: string): boolean {
             return a.isSymbolicLink() && b.isSymbolicLink() && readlinkSync(first) === readlinkSync(second);
         }
         if (a.isDirectory() && b.isDirectory()) {
-            const [names, others] = [readdirSync(first).sort(), readdirSync(second).sort()];
+            // A pipe or socket was never copied.
+            const names = readdirSync(first).filter(name => isCopied(join(first, name))).sort(), others = readdirSync(second).sort();
             return names.length === others.length
                 && names.every((name, index) => name === others[index] && isSameContent(join(first, name), join(second, name)));
         }
@@ -7446,6 +7423,7 @@ const removeMultiRepoWorkspace = createMultiWorkspaceRemoval<
         destination,
         request.branch,
         identity,
+        request.options?.force === true,
     ),
     repositoryRefusal: (request, source, destination) => worktreeRemovalRefusal(
         source, destination, request.options?.force === true,
