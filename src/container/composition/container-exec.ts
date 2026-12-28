@@ -22,7 +22,7 @@ import {
 } from "../../docker.js";
 import {
     acquireHostSessionOwnership, withProjectFamilyLifecycleLockAsync, withContainerLifecycleLockAsync,
-    withContainerSetupLockAsync, getSessionsHoldingContainer,
+    withContainerSetupLockAsync, getActiveSessionsForContainer, getSessionsHoldingContainer,
     beginSessionStartupInHeldLifecycleLock, recordSessionOwnStartInHeldLifecycleLock,
     publishSessionReadyInHeldLifecycleLock,
     setSessionCleanupEnabled, confirmSessionOwnership, cleanupSession, getCurrentSessionOwnershipReceipt,
@@ -151,7 +151,8 @@ export function createNativeContainerExecPorts(bindings: ContainerExecNativeBind
         worktreeMounts: getWorktreeGitMounts,
         containerName: getContainerName,
         containerStatus: getContainerStatus,
-        sessionClaims: getSessionsHoldingContainer,
+        sessionClaims: getActiveSessionsForContainer,
+        holdingClaims: getSessionsHoldingContainer,
         lockName: basename,
         async prepareDeviceBroker(path, profile) {
             const result = await ensureHostDeviceBroker({ ...deviceBrokerSharing(), cwd: path, profile, trustedCliPaths: [bindings.trustedCliPath],

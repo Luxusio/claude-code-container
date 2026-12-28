@@ -10,7 +10,7 @@ import {inspectSessionContainerOwnership} from "../../docker.js";
 import * as nativeRuntime from "../../container-runtime.js";
 import {getProjectId} from "../../utils.js";
 import {locksDir} from "../../home-layout.js";
-import {getSessionsHoldingContainer} from "../../session.js";
+import {getActiveSessionsForContainer, getSessionsHoldingContainer} from "../../session.js";
 import {encodeSessionClaim} from "../../session/domain/session-claims.js";
 import {createNativeSessionClaimObservationStore} from "../../session/adapters/session-claim-observation.js";
 import {captureNativeSessionOwnership} from "../../session/adapters/session-ownership.js";
@@ -53,7 +53,7 @@ function fixture(options: {running?: boolean; replace?: boolean} = {}) {
         clipboardPortFile: () => "/owned/clipboard.port", clipboardConnection: () => ({}),
         worktreeMounts: () => [], containerName: () => "ccc-repo",
         containerStatus: () => ({exists: true, running: Boolean(options.running), containerId: options.running ? "final-id" : "setup-id", imageId: "image-id"}),
-        sessionClaims: () => ["session.lock"], lockName: () => "session.lock", prepareDeviceBroker: async () => undefined,
+        sessionClaims: () => ["session.lock"], holdingClaims: () => ["session.lock"], lockName: () => "session.lock", prepareDeviceBroker: async () => undefined,
         async lifecycleLock<T>(_prefix: string, operation: () => Promise<T> | T): Promise<T> { return operation(); },
         async setupLock<T>(_prefix: string, operation: () => Promise<T> | T): Promise<T> { return operation(); },
         async stateLock<T>(operation: (guard: RuntimeBindGuard) => Promise<T> | T): Promise<T> { return operation(stateGuard); },
@@ -110,7 +110,8 @@ describe("setup of a container that runs already", () => {
         const files = ["own", ...others.map((_, index) => `other${index}`)].map(name => join(directory, `${prefix}--${name}.lock`));
         files.forEach((file, index) => { writeFileSync(file, index ? others[index - 1] : records["this version"](), {mode: 0o600}); });
         f.ports.acquireOwnership = async () => ({lockFile: files[0], existingId: "final-id"});
-        f.ports.sessionClaims = getSessionsHoldingContainer;
+        f.ports.sessionClaims = getActiveSessionsForContainer;
+        f.ports.holdingClaims = getSessionsHoldingContainer;
         // On Windows a program answers which processes live.
         stoppedNative.spawnSync.mockReset().mockImplementation(processes.spawnSync);
         f.ports.lockName = basename;
@@ -354,7 +355,7 @@ describe("acquired session lifetime", () => {
         f.ports.verifyStoppedSessionContainerForReplacement = vi.fn((path, profile, expectedId, guard) => {
             expect(stateHeld).toBe(true); expect(lifecycleHeld).toBe(true);
             expect([path, profile, expectedId, guard]).toEqual(["/project/repo", undefined, oldId, f.stateGuard]);
-            if (outcome === "peer") f.ports.sessionClaims = () => ["session.lock", "other.lock"];
+            if (outcome === "peer") f.ports.holdingClaims = () => ["session.lock", "other.lock"];
             if (outcome === "changed-id") f.ports.containerStatus = () => ({exists: true, running: false, containerId: nextId, imageId: "other-image"});
             return outcome !== "unverified";
         });
@@ -1339,9 +1340,12 @@ describe("replacement ownership observations", () => {
             const own = open("own"), other = open("other");
             record(other.publication);
             const ports = createNativeContainerExecPorts({ensureDirectories: vi.fn(), ensureProjectTools: async () => {}, assetDirectory: "/fixture/dist", trustedCliPath: "/fixture/cli.js"});
-            expect(containerExecReplacementBlockReason("name", prefix, own.lockFile, id, {claims: ports.sessionClaims, lockName: ports.lockName,
-                status: () => ({exists: true, containerId: id, running: false, imageId: "image"})}))
-                .toEqual(free ? null : {reason: "other-claims", claims: [basename(other.lockFile)]});
+            const reason = (running: boolean) => containerExecReplacementBlockReason("name", prefix, own.lockFile, id, {claims: ports.sessionClaims,
+                holdingClaims: ports.holdingClaims, lockName: ports.lockName, status: () => ({exists: true, containerId: id, running, imageId: "image"})});
+            const held = {reason: "other-claims", claims: [basename(other.lockFile)]};
+            expect(reason(false)).toEqual(free ? null : held);
+            // Joined and not yet at its command looks the same as waiting.
+            expect(reason(true)).toEqual(held);
         } finally {
             nativeRuntime._resetRuntimeCacheForTest();
             stoppedNative.spawnSync.mockReset();
@@ -1357,7 +1361,7 @@ describe("replacement ownership observations", () => {
         {claims: ["session.lock"], id: "changed", exists: true, result: {reason: "identity-changed"}},
         {claims: ["session.lock"], id: "expected", exists: true, result: null},
     ])("returns bounded ownership facts for $result", ({claims, id, exists, result}) => {
-        expect(containerExecReplacementBlockReason("name", "prefix", "/owned/session.lock", "expected", {claims: () => claims, lockName: () => "session.lock", status: () => ({exists, containerId: id, running: true, imageId: "image"})})).toEqual(result);
+        expect(containerExecReplacementBlockReason("name", "prefix", "/owned/session.lock", "expected", {claims: () => claims, holdingClaims: () => claims, lockName: () => "session.lock", status: () => ({exists, containerId: id, running: true, imageId: "image"})})).toEqual(result);
     });
 });
 

@@ -29,6 +29,8 @@ export interface ContainerExecReadinessPorts {
 }
 export interface ContainerExecReplacementPorts {
     claims(prefix: string, currentLockFile: string): string[];
+    /** Without sessions that only wait. This is enough while the container is stopped. */
+    holdingClaims(prefix: string, currentLockFile: string): string[];
     status(name: string): ContainerExecStatus;
     lockName(path: string): string;
 }
@@ -119,6 +121,7 @@ export interface ContainerLifecyclePorts {
     containerName(path: string, profile?: string): string;
     containerStatus(name: string): ContainerExecStatus;
     sessionClaims(prefix: string, currentLockFile: string): string[];
+    holdingClaims(prefix: string, currentLockFile: string): string[];
     lockName(path: string): string;
     /** Answers the port of the device broker for this session, unless it is the one that every container knows. */
     prepareDeviceBroker(path: string, profile?: string): Promise<number | undefined>;

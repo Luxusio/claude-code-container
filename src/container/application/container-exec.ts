@@ -24,11 +24,12 @@ export async function ensureContainerExecTools(containerId: string, setupTool: T
 
 export function containerExecReplacementBlockReason(containerName: string, prefix: string, currentLockFile: string, expectedId: string, ports: ContainerExecReplacementPorts): ContainerExecReplacementReason | null {
     const currentLockName = ports.lockName(currentLockFile);
-    const claims = ports.claims(prefix, currentLockFile);
+    const status = ports.status(containerName);
+    // A session that only waits, or has not yet run its command, still needs the container that it saw running.
+    const claims = (status.running ? ports.claims : ports.holdingClaims)(prefix, currentLockFile);
     if (claims.filter(claim => claim === currentLockName).length !== 1) return { reason: "ownership-unverified" };
     const others = claims.filter(claim => claim !== currentLockName);
     if (others.length > 0) return { reason: "other-claims", claims: others };
-    const status = ports.status(containerName);
     if (!status.exists || !status.containerId) return { reason: "identity-absent" };
     if (status.containerId !== expectedId) return { reason: "identity-changed" };
     return null;
@@ -145,7 +146,7 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
                     sessionContainerPrefix,
                     sessionLockFile,
                     containerStatus.containerId ?? "",
-                    { claims: ports.sessionClaims, status: ports.containerStatus, lockName: ports.lockName },
+                    { claims: ports.sessionClaims, holdingClaims: ports.holdingClaims, status: ports.containerStatus, lockName: ports.lockName },
                 );
                 if (blockedReason) {
                     if (ports.debugEnabled()) ports.report({ kind: "replacement-blocked", evidence: blockedReason });
