@@ -248,6 +248,9 @@ jobs:
       - name: Start that image
         run: docker run --rm ccc bash -lc 'claude --version; node --version; git --version'
 
+      - name: Folders of a running container
+        run: node scripts/run-every-test.mjs src/__tests__/attached-folders.docker.test.ts
+
   podman:
     needs: scope
     if: needs.scope.outputs.full == 'true' && github.ref != 'refs/heads/claude/cause-checks-systems'
