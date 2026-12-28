@@ -83,6 +83,13 @@ describe("the text of an agent", () => {
         expect(texts("f(**a)는 **굵게** 하고 **10**개, (**말**)","strong")).toEqual(["굵게","10","말"]);
         expect(texts("**/*.ts\n**/*.js","p")).toEqual(["**/*.ts\n**/*.js"]);
     });
+    it("shows lists and code in a quote, a line between parts, and code below a point without the space before it", () => {
+        const quote = "> 말\n> - 하나\n> ```\n> a\n> ```\n끝";
+        expect([texts(quote,"li"),texts(quote,"pre"),texts(quote,"p")]).toEqual([["하나"],["a"],["말","끝"]]);
+        expect([all("위\n---\n아래\n\n***","hr").length,texts("위\n---\n아래\n\n***","p")]).toEqual([2,["위","아래"]]);
+        expect(texts("1. 이렇게\n   ```js\n   if (a) {\n     b();\n   }\n   ```","pre")).toEqual(["if (a) {\n  b();\n}"]);
+        expect(() => markdown(">".repeat(30_000))).not.toThrow();
+    });
     it("is read in a moment, whatever stands in it", () => {
         const at = performance.now();
         for (const part of ["**a ","[a","[[a](","[a](","[a](b","`a","https://","https://(","https://가","/가a","_(가","https://a.","<https://a","**`","` `` "]) markdown(part.repeat(10_000));
