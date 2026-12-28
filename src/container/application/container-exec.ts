@@ -39,9 +39,9 @@ export function resolveContainerExecTools<Prepared>(command: string[], optionsTo
     return { setupTool: commandTool ?? ports.defaultTool(), commandTool };
 }
 
-export async function attachContainerExecClipboardImage<Prepared>(projectPath: string, command: string[], commandTool: ToolDefinition | undefined, clipboard: { url?: string; token?: string } | undefined, attach: ContainerExecPorts<Prepared>["attachClipboardImage"]): Promise<string[]> {
+export async function attachContainerExecClipboardImage<Prepared>(projectPath: string, command: string[], commandTool: ToolDefinition | undefined, clipboard: { url?: string; token?: string } | undefined, target: string, attach: ContainerExecPorts<Prepared>["attachClipboardImage"]): Promise<string[]> {
     if (commandTool?.name !== "codex") return [...command];
-    const attached = await attach(projectPath, [...command], { enabled: true, clipboardUrl: clipboard?.url, clipboardToken: clipboard?.token });
+    const attached = await attach(projectPath, [...command], { enabled: true, clipboardUrl: clipboard?.url, clipboardToken: clipboard?.token, target });
     return attached.args;
 }
 
@@ -309,7 +309,7 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
 
             const clipboard = ports.clipboardConnection(clipboardSelection);
             const resolvedCmd = await attachContainerExecClipboardImage(
-                fullPath, cmd, commandTool, { ...clipboard, url: clipboard.hostUrl ?? clipboard.url }, ports.attachClipboardImage,
+                fullPath, cmd, commandTool, { ...clipboard, url: clipboard.hostUrl ?? clipboard.url }, containerName, ports.attachClipboardImage,
             );
             // Ordinary commands do not depend on paste; keep synchronization in
             // the background while coding tools retain the first-sync gate.
