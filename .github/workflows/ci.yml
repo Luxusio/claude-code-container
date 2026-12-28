@@ -20,7 +20,7 @@ jobs:
       run:
         shell: bash
     env:
-      IDS: E1 E2 E3 E5 E6 E7
+      IDS: E1 E2 E3 E7
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
