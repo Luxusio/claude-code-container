@@ -1,3 +1,10 @@
+/** Tool name of the claim that keeps a prepared container running. */
+export const keeper = "environment";
+/** Tool name of the claim that stops the container after a shell of the page. The shell has a claim of its own. */
+export const pageShell = "page-shell";
+/** Claims of CCC itself. They are no sessions of the user. */
+export const internal = (tool?: string) => tool === keeper || tool === pageShell;
+
 export function sessionClaimPrefix(projectId: string, profile?: string): string {
     return profile ? `${projectId}--p--${profile}` : projectId;
 }
