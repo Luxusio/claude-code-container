@@ -91,7 +91,8 @@ export class BranchActions {
         const {app,folder,message} = this.git, {project} = folder.scope, {checkout} = folder, note = h("p",{hidden:true});
         // What this panel knows of the other folders is older than the copy, or than the work in it.
         void app.request<{repositories: RepositorySummary[]}>("gitRepositories",{project}).then(({repositories}) => {
-            const copy = repositories.find(r => r.branch === branch && r.checkout !== checkout);
+            // Another repository of the project can have a branch of the same name.
+            const own = repositories.find(r => r.checkout === checkout)?.common, copy = repositories.find(r => r.branch === branch && r.common === own && r.checkout !== checkout);
             if (!copy?.changes) return;
             note.textContent = `${copy.name} 폴더에서 아직 커밋하지 않은 변경 ${copy.changes}개는 합쳐지지 않습니다. 함께 합치려면 그 폴더에서 먼저 커밋하세요.`;
             note.hidden = false;
