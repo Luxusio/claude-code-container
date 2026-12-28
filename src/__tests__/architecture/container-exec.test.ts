@@ -1,6 +1,7 @@
 import {describe, expect, it, vi} from "vitest";
 import {createContainerExec, containerExecReplacementBlockReason} from "../../container/application/container-exec.js";
 import type {ContainerExecPorts} from "../../container/ports/container-exec.js";
+import {replacementQuestion} from "../../container/domain/container-replacement.js";
 import type {RuntimeBindGuard} from "../../runtime/ports/runtime-bind-authority.js";
 import {createDefaultToolCatalog} from "../../tooling/domain/tool-registry.js";
 import {createContainerExistingLifecycle} from "../../container/application/container-existing-lifecycle.js";
@@ -54,7 +55,7 @@ function fixture(options: {running?: boolean; replace?: boolean} = {}) {
         clipboardPortFile: () => "/owned/clipboard.port", clipboardConnection: () => ({}),
         worktreeMounts: () => [], containerName: () => "ccc-repo",
         containerStatus: () => ({exists: true, running: Boolean(options.running), containerId: options.running ? "final-id" : "setup-id", imageId: "image-id"}),
-        sessionClaims: () => ["session.lock"], holdingClaims: () => ["session.lock"], lockName: () => "session.lock", askReplacement: vi.fn(async () => undefined), prepareDeviceBroker: async () => undefined,
+        sessionClaims: () => ["session.lock"], holdingClaims: () => ["session.lock"], lockName: () => "session.lock", askReplacement: vi.fn(async () => undefined), startCommand: (path, profile) => `a POSIX shell: ccc in ${path} with ${profile}`, prepareDeviceBroker: async () => undefined,
         async lifecycleLock<T>(_prefix: string, operation: () => Promise<T> | T): Promise<T> { return operation(); },
         async setupLock<T>(_prefix: string, operation: () => Promise<T> | T): Promise<T> { return operation(); },
         async stateLock<T>(operation: (guard: RuntimeBindGuard) => Promise<T> | T): Promise<T> { return operation(stateGuard); },
@@ -124,15 +125,21 @@ describe("a stopped container that has to be made anew", () => {
     it.each([[false, true, 1], [undefined, true, 1], [true, false, 0]] as const)("removes nothing and names the ways on: answer %s, interactive %s", async (answer, interactive, asked) => {
         const f = outdated();
         f.ask.mockResolvedValue(answer);
-        const result = await settled(f.exec("/repo", ["codex"], {interactive}));
+        const result = await settled(f.exec("/repo", ["codex"], {interactive}, "work"));
         expect(f.ask).toHaveBeenCalledTimes(asked);
         expect(f.removed).not.toHaveBeenCalled();
         expect(f.ports.launchCommand).not.toHaveBeenCalled();
         expect(f.ports.cleanupSession).toHaveBeenCalled();
         const said = formatContainerStartupError(result.ok ? undefined : result.error);
-        expect(said).toMatch(/othing was removed[^]*docker cp setup-id:[^]*answer y/);
+        expect(said).toMatch(/othing was removed[^]*docker cp setup-id:[^]*answer y after this command in a POSIX shell: ccc in \/project\/repo with work/);
         expect(said).not.toContain("docker start");
     });
+});
+
+it("says before a replacement that what runs in the container ends, and keeps only the tools of the project", () => {
+    const replacement = {containerId: "0123456789abcdef", running: true, reason: "image changed"};
+    expect(replacementQuestion(replacement)).toMatch(/It is running\. What still runs in it ends\.[^]*the tools of mise\.toml/);
+    expect(replacementQuestion({...replacement, running: false})).not.toContain("It is running");
 });
 
 describe("setup of a container that runs already", () => {
@@ -470,7 +477,7 @@ describe("acquired session lifetime", () => {
             throwUnsafeDefer: reason => { throw new Error(reason); }, finish: noEffect,
         });
         f.ports.startContainer = (...args) => {
-            expect(lifecycle.run({containerName: "ccc-repo", managedProjectPath: root, replacementGuard: args[2].replacementGuard})).toEqual({kind: "continue-to-create"});
+            expect(lifecycle.run({containerName: "ccc-repo", managedProjectPath: root, replacementGuard: args[2].replacementGuard, assertReplacementApproved() {}})).toEqual({kind: "continue-to-create"});
             args[2].onBeforeMutation?.(); args[2].onStarted(nextId); args[2].onReady(nextId, {startedByInvocation: true}); return "ccc-repo";
         };
         f.ports.containerRunning = () => true;

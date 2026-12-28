@@ -18,6 +18,7 @@ import { getActiveSessionsForProjectFamily, observeActiveSessionsForContainer } 
 import { getRuntimeInfo, runtimeCli } from "./container-runtime.js";
 import { buildClaudeLauncherReportCommand, sanitizeForTerminal, CLAUDE_BIN_PATH } from "./container-setup.js";
 
+import { distributionImageBuildCommand } from "./container/composition/container-image-preparation.js";
 import { createDoctor } from "./doctor/application/doctor.js";
 
 import type { DoctorReport } from "./doctor/domain/doctor.js";
@@ -38,7 +39,7 @@ function renderDoctorReport(report: DoctorReport): void {
             case "image":
                 name = "Image";
                 message = check.image.kind === "missing"
-                    ? `Not found -- run 'ccc' to auto-pull, or '${runtimeCli()} build -t ccc .' for local build`
+                    ? `Not found -- run 'ccc' to auto-pull, or build it locally: ${distributionImageBuildCommand(runtimeCli())}`
                     : check.image.kind === "local" ? "Built locally (dev)"
                     : check.status === "warn"
                         ? `Registry (v${check.image.version} -- CLI expects v${check.expectedVersion}, run 'ccc' to update)`

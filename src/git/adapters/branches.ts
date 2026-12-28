@@ -16,6 +16,14 @@ import { absent, applied, displaced, hidden, protect, written as files, type Tar
 const short = (ref: string) => ref.replace(/^refs\/(heads|remotes)\//,"");
 export const usedBy = <W extends Pick<Worktree,"branch" | "holds">>(list: W[], ref: string) => list.find(w => w.branch === ref || w.holds?.includes(ref));
 const apart = {config:[withoutSubmodules]};
+/** Git began this step elsewhere and wrote its message in the encoding of the settings. It has to read it in the same one. */
+function writtenElsewhere(repo: Repository) {
+    const own = lastValue(repo.settings,"i18n.commitencoding");
+    const isOther = own !== undefined && ["MERGE_MSG","rebase-merge/message","rebase-apply/final-commit"].some(name => {
+        try { return fileText(join(repo.gitDir,name),1024 * 1024).includes("\uFFFD"); } catch { return false; }
+    });
+    return isOther ? ["i18n.commitEncoding=" + own] : [];
+}
 const symbolic = async (repo: Repository) => await maybe(repo,["symbolic-ref","--quiet","HEAD"]) ?? "";
 const carried = (now: Snapshot) => now.all.length ? [`커밋하지 않은 변경 ${now.all.length}개는 그대로 따라갑니다. 겹치는 파일이 있으면 Git이 거절합니다.`] : [];
 
@@ -48,11 +56,22 @@ async function unwritten(repo: Repository, before: Snapshot, head: string) {
     const known = new Set(before.all.map(row => row.path)), fresh = new Set((await snapshot(repo)).all.map(row => row.path).filter(path => !known.has(path)));
     return fresh.size && before.head !== head ? (await files(repo,before.head,head)).map(target => target.path).filter(path => fresh.has(path)) : [];
 }
+/** Uncommitted files that `next` has in another version, for which Git refuses to switch. */
+async function overlapping(repo: Repository, before: Snapshot, next: string) {
+    const target = await commitOf(repo,next);
+    if (!before.head || !target) return [];
+    const other = new Set((await files(repo,before.head,target)).map(({path}) => path));
+    return [...new Set(before.all.flatMap(row => [row.path,...(row.from ? [row.from] : [])]).filter(path => other.has(path)))];
+}
 async function switchTo(repo: Context["repo"], ref: string, failure = "브랜치를 전환하지 못했습니다. "): Promise<Outcome> {
     const before = await snapshot(repo), written = await write(repo,["switch","--quiet","--no-guess","--no-overwrite-ignore",short(ref)],apart);
     // Of a branch that is another name, Git answers with the real one.
     const now = await symbolic(repo);
-    if (now !== ref && now !== await realBranch(repo,ref)) throw refused("switch-refused",failure + await aftermath(repo,before),written);
+    if (now !== ref && now !== await realBranch(repo,ref)) {
+        const left = await aftermath(repo,before), overlap = written.timedOut ? [] : await overlapping(repo,before,ref);
+        throw refused("switch-refused",failure + left
+            + (overlap.length ? " 커밋하지 않은 변경이 그 브랜치의 내용과 겹칩니다. 먼저 커밋하거나 stash에 넣으세요: " + names(overlap) : ""),written);
+    }
     const head = await headOf(repo), left = process.platform === "win32" ? await unwritten(repo,before,head) : [];
     return {state:"done",head,branch:short(ref),...(left.length ? {note:"다른 프로그램이 열고 있어 이전 브랜치의 내용으로 남은 파일이 있습니다. 그 프로그램에서 닫고 변경 목록에서 이 파일의 변경을 버리세요: " + names(left)} : {})};
 }
@@ -297,8 +316,8 @@ export async function proceed({repo,now}: Context, {kind}: Of<"continue" | "skip
     const confirm = quiet.length ? {confirm:{field:"hidden",message:`Git에 숨긴 수정(assume-unchanged) ${quiet.length}개도 함께 사라지고 되돌릴 수 없습니다: ${names(quiet)}.`}} : {};
     return plan(ids,facts,async () => {
         // After another commit Git refuses to skip. Its --continue leaves the first commit of the list out as well.
-        const goOn = (...args: string[]) => write(repo,[active!.kind,...args],apart);
-        const settled = kind === "continue" && !waiting ? await ownStep(repo,active!.kind) : undefined;
+        const encoding = writtenElsewhere(repo), goOn = (...args: string[]) => write(repo,[active!.kind,...args],{config:[...apart.config,...encoding]});
+        const settled = kind === "continue" && !waiting && !encoding.length ? await ownStep(repo,active!.kind) : undefined;
         // One commit alone, or a merge, is finished with that.
         if (settled && (settled.code !== 0 || !await operation(repo,""))) return settle(repo,settled,single ? now.head : undefined);
         let written = await (retry ? goOn(...options!,coming!.first!) : goOn("--" + (kind === "skip" && committed ? "continue" : kind)));

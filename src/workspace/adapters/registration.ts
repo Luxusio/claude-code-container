@@ -1,6 +1,8 @@
 import { readdirSync, readFileSync, renameSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { slashes } from "../../git/adapters/files.js";
 import { hostGit } from "../../git/adapters/host-git.js";
+import { namedPlace } from "../../real-path.js";
 import {
     assertDirectoryIdentity, assertFileIdentity, captureDirectoryIdentity, captureFileIdentity, type DirectoryIdentity,
     type FileIdentity, observedRealpath, pathExistsStrict, sameObservedPath,
@@ -182,7 +184,7 @@ export function removeRegisteredWorktree(
             throw new Error(`Worktree registration ownership changed before deletion: ${worktreePath}`);
         }
         assertTargetGeneration();
-        const args = ["worktree", "remove", quarantine.path];
+        const args = ["worktree", "remove", slashes(quarantine.path)];
         if (force) args.push("--force");
         quarantine.note.change({ state: "deleting" });
         const removed = hostGit(
@@ -306,7 +308,7 @@ function captureWorktreeManagementIdentity(
     if (!match) {
         throw new Error(`Worktree registration metadata is invalid: ${worktreePath}`);
     }
-    return captureDirectoryIdentity(resolve(worktreePath, match[1].trim()));
+    return captureDirectoryIdentity(namedPlace(worktreePath, match[1].trim()));
 }
 
 function worktreeManagementBackpointersMatch(
@@ -320,13 +322,13 @@ function worktreeManagementBackpointersMatch(
         const content = readFileSync(gitFile, "utf-8").trim();
         const match = content.match(/^gitdir:\s*(.+)$/);
         if (!match) return false;
-        const resolvedManagement = resolve(worktreePath, match[1].trim());
+        const resolvedManagement = namedPlace(worktreePath, match[1].trim());
         assertDirectoryIdentity(resolvedManagement, fence.managementIdentity);
         const managementGitdir = join(fence.managementIdentity.realpath, "gitdir");
         const managementHead = join(fence.managementIdentity.realpath, "HEAD");
         assertFileIdentity(managementGitdir, fence.managementGitdirIdentity);
         assertFileIdentity(managementHead, fence.managementHeadIdentity);
-        const registeredGitFile = managementGitdirBackpointer(managementGitdir);
+        const registeredGitFile = managementGitdirBackpointer(managementGitdir, worktreePath);
         if (!sameObservedPath(registeredGitFile, gitFile)
             || !managedHeadIs(fence.managementIdentity.realpath, fence.expectedRef, fence.expectedOid)) {
             return false;
@@ -371,13 +373,13 @@ export function refreshWorktreeRegistrationFenceFileIdentities(
         throw new Error(`Worktree registration metadata is invalid: ${worktreePath}`);
     }
     assertDirectoryIdentity(
-        resolve(worktreePath, match[1].trim()),
+        namedPlace(worktreePath, match[1].trim()),
         fence.managementIdentity,
     );
     const managementGitdir = join(fence.managementIdentity.realpath, "gitdir");
     const managementHead = join(fence.managementIdentity.realpath, "HEAD");
     if (!sameObservedPath(
-        managementGitdirBackpointer(managementGitdir),
+        managementGitdirBackpointer(managementGitdir, worktreePath),
         gitFile,
     ) || !managedHeadIs(fence.managementIdentity.realpath, fence.expectedRef, fence.expectedOid)) {
         throw new Error(`Worktree registration backpointer changed: ${worktreePath}`);
@@ -403,7 +405,7 @@ export function refreshMissingWorktreeRegistrationFenceFileIdentities(
     const managementHead = join(fence.managementIdentity.realpath, "HEAD");
     assertDirectoryIdentity(fence.managementIdentity.realpath, fence.managementIdentity);
     if (!sameObservedPath(
-        managementGitdirBackpointer(managementGitdir),
+        managementGitdirBackpointer(managementGitdir, worktreePath),
         join(worktreePath, ".git"),
     ) || !managedHeadIs(fence.managementIdentity.realpath, fence.expectedRef, fence.expectedOid)) {
         throw new Error(`Missing worktree registration backpointer changed: ${worktreePath}`);
@@ -430,7 +432,7 @@ export function missingWorktreeManagementMatches(
         const managementHead = join(fence.managementIdentity.realpath, "HEAD");
         assertFileIdentity(managementGitdir, fence.managementGitdirIdentity);
         assertFileIdentity(managementHead, fence.managementHeadIdentity);
-        const registeredGitFile = managementGitdirBackpointer(managementGitdir);
+        const registeredGitFile = managementGitdirBackpointer(managementGitdir, worktreePath);
         if (!sameObservedPath(registeredGitFile, join(worktreePath, ".git"))
             || !managedHeadIs(fence.managementIdentity.realpath, fence.expectedRef, fence.expectedOid)) {
             return false;
@@ -460,7 +462,7 @@ export function missingWorktreeManagementMatches(
             .filter((candidate) => {
                 try {
                     return sameObservedPath(
-                        managementGitdirBackpointer(join(candidate, "gitdir")),
+                        managementGitdirBackpointer(join(candidate, "gitdir"), worktreePath),
                         join(worktreePath, ".git"),
                     );
                 } catch {

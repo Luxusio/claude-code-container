@@ -306,7 +306,7 @@ describe("validated derived image cache", () => {
         fakeRuntime({ target });
         expect(ensureIdentityImage(baseId.slice(7), target)).toBe(builtId);
         expect(mocks.lock.mock.calls[0][0]).toMatch(new RegExp(`identity-${hash}\\.lock$`));
-        expect(buildCalls()[0][1]).toEqual(["build", "--pull=false", "-t", `ccc-identity:${hash}`, "-"]);
+        expect(buildCalls()[0][1]).toEqual(["build", "--pull=false", "--network", "none", "-t", `ccc-identity:${hash}`, "-"]);
     });
 
     it("propagates inspect spawn throws instead of silently building", () => {

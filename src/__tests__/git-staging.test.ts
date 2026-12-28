@@ -251,3 +251,16 @@ it("does not drop a file from the stage when the one that it replaced comes back
     await f.stage([...gone,...fresh],"unstage");
     expect(box.git("diff","--cached","--name-only")).toBe("");
 });
+
+it("takes a deletion back without the new files in its place, if the disk has the same content", async () => {
+    box.put("a","1\n"); box.git("add","."); box.git("commit","-qm","base");
+    box.git("rm","-q","a"); box.put(".git/info/exclude","*.log\n"); box.put("a/b","new\n"); box.put("a/c.log","new\n"); box.git("add","-A","-f");
+    const gone = await f.rows("a","staged"), request = {kind:"unstage" as const,files:gone.map(row => row.id)};
+    expect(await f.preview(request)).toMatchObject({facts:{ignored:["a/c.log"]}});
+    // An edit that Git does not look for.
+    box.git("update-index","--assume-unchanged","a/b"); box.put("a/b","later\n");
+    expect((await f.preview(request)).blocked?.code).toBe("overlap");
+    box.put("a/b","new\n");
+    await f.stage(gone,"unstage");
+    expect([box.git("diff","--cached","--name-only"),box.get("a/b"),box.get("a/c.log")]).toEqual(["","new\n","new\n"]);
+});

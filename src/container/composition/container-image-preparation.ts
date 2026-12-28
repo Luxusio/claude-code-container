@@ -32,7 +32,7 @@ export interface NativeContainerImagePreparationHelpers {
     isImageExists(): boolean;
     getImageLabel(imageName: string, key: string): string | null;
     qualifyImageRefForRuntime(ref: string): string;
-    pullImage(ref: string): boolean;
+    pullImage(ref: string, heard: (said: string) => void): boolean;
     tagImage(source: string, target: string): ImageTagOutcome;
 }
 
@@ -44,11 +44,12 @@ export function createNativeContainerImagePreparation(helpers: NativeContainerIm
             throw new TypeError(`Native container image preparation requires a callable ${name} helper.`);
         }
     }
+    let said = "";
     const preparation = createContainerImagePreparation({
         exists: () => helpers.isImageExists(),
         label: (image, key) => helpers.getImageLabel(image, key),
         qualify: ref => helpers.qualifyImageRefForRuntime(ref),
-        pull: ref => helpers.pullImage(ref),
+        pull: ref => helpers.pullImage(ref, words => { said = words; }),
         tag: (source, target) => helpers.tagImage(source, target),
         reportStale: (label, version) => {
             console.error(`Image version mismatch (have v${label}, need v${version}). Pulling update...`);
@@ -68,7 +69,7 @@ export function createNativeContainerImagePreparation(helpers: NativeContainerIm
             if (outcome.reason === "image-pull-failed") {
                 console.error(`Error: Failed to pull ${outcome.reference}.`);
                 console.error(distributionImageBuildHint(runtimeCli()));
-                throw new CccError("failed", "Failed to pull CCC image; container startup was aborted.");
+                throw new CccError("failed", `Failed to pull CCC image; container startup was aborted.${said ? ` ${said}` : ""}`);
             }
             if (outcome.reason === "image-tag-failed") {
                 console.error("Error: Failed to tag CCC image.");

@@ -61,7 +61,7 @@ export async function openTalk(app: App, folder: TalkFolder, talk: FoundTalk) {
     // The first view does without it.
     const {continueTalk} = await load(() => import("./past"));
     // Nothing is connected for something that cannot be opened.
-    if (talk.app) return (await load(() => import("./talk-archive"))).showInApp(app,talk);
+    if (talk.app || talk.unopenable) return (await load(() => import("./talk-archive"))).showWhyNot(app,talk);
     const project = await connected(app,folder), checkout = project.checkouts.find(c => c.path === folder.path) ?? project.checkouts[0];
     // If it cannot start, the project is there and lists the conversation.
     if (!folder.loose) app.select({project:project.id});
@@ -114,7 +114,7 @@ export function createTalks(app: App, changed: () => void) {
     const opened = new Set<string>();
     const go = (folder: TalkFolder, talk: FoundTalk) => doing(() => { opened.add("t:" + talk.id); return openTalk(app,folder,talk); });
     function talkRow({folder,talk}: Placed, alone = false) {
-        const name = talkName(talk), words = [name,placeIn(folder)?.text,toolName(talk.runtime),talk.app && "앱",talk.environment === "docker" && "Docker",talk.open && "다른 곳에서 실행 중"].filter(Boolean).join(" · ");
+        const name = talkName(talk), words = [name,placeIn(folder)?.text,toolName(talk.runtime),talk.app && "앱",talk.unopenable && "이어갈 수 없음",talk.environment === "docker" && "Docker",talk.open && "다른 곳에서 실행 중"].filter(Boolean).join(" · ");
         const line = bare({class:"session talk",tip:words + "\n" + folder.path,ariaLabel:words,data:{key:"t:" + talk.id},onclick:() => void go(folder,talk)},
             toolIcon(talk.runtime),h("span",{class:"clip name"},name),placeMark(placeIn(folder)),
             talk.open ? h("small",{},openElsewhere(talk.runtime)) : h("small",{data:{since:String(talk.at)}},shortAgo(talk.at)));

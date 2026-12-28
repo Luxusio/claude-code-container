@@ -33,13 +33,15 @@ export async function stage({repo,now}: Context, {files}: Of<"stage" | "unstage"
 }
 export async function unstage({repo,now}: Context, {files}: Of<"stage" | "unstage">): Promise<Plan> {
     const rows = rowsOf(now,files,["staged"]);
+    // The index has no room for a file and a folder of one name, so Git drops what is staged in the place of a file that comes back.
+    const back = rows.flatMap(row => row && ["D","R"].includes(row.code) ? [row.from ?? row.path] : []), chosen = new Set(files);
+    const dropped = now.all.filter(row => row.layer === "staged" && row.code !== "D" && !chosen.has(row.id) && back.some(path => path.startsWith(row.path + "/") || row.path.startsWith(path + "/")));
+    // Nothing is lost of a file that is the same on the disk.
+    const unlike = new Set(dropped.length ? await hidden(repo) : []), clash = dropped.filter(row => row.entry.code[1] !== "." || unlike.has(row.path)).map(row => row.path);
     // Such a file was added in spite of a pattern. Without the stage no list has it any more.
-    const fresh = rows.flatMap(row => row && ["A","C","R"].includes(row.code) ? [row.path] : []);
+    const fresh = [...rows,...dropped].flatMap(row => row && ["A","C","R"].includes(row.code) ? [row.path] : []);
     const quiet = new Set(fresh.length ? (await text(repo,["ls-files","-z","--cached","--ignored","--exclude-standard"],{limit:16 * 1024 * 1024})).split("\0") : []);
     const ignored = fresh.filter(path => quiet.has(path));
-    // The index has no room for a file and a folder of one name, so Git would drop what is staged in the place of a file that comes back.
-    const back = rows.flatMap(row => row && ["D","R"].includes(row.code) ? [row.from ?? row.path] : []), chosen = new Set(files);
-    const clash = now.all.filter(row => row.layer === "staged" && row.code !== "D" && !chosen.has(row.id) && back.some(path => path.startsWith(row.path + "/") || row.path.startsWith(path + "/"))).map(row => row.path);
     return plan(tokens(files,rows),ignored.length ? {ignored} : {},async () => {
         const input = rows.map(row => {
             const {entry,path,from,code} = row!, [mode] = entry.modes, [hash] = entry.hashes;
@@ -143,7 +145,7 @@ export async function commit({repo,now}: Context, request: Of<"commit">): Promis
             const known = now.head ? await positions(repo,50) : [];
             const before = amend ? await parentsOf(repo,now.head) : [now.head].filter(Boolean);
             const written = await write(repo,["commit","--file=-","--cleanup=whitespace",...(amend ? ["--amend"] : [])],{input:message,env,answer:true});
-            const failed = () => refused("commit-failed","커밋하지 못했습니다. 메시지는 그대로 남아 있습니다.",written);
+            const failed = () => refused("commit-failed","커밋하지 못했습니다. " + (written.output.trim() ? "아래에 나온 이유를 해결한 뒤 다시 시도하세요." : "터미널에서 git commit을 실행해 이유를 확인하세요.") + " 메시지는 그대로 남아 있습니다.",written);
             // Git answers 1 only if it stopped before the commit. Whatever is there then was made by a hook.
             if (written.code === 1) throw failed();
             const moves = await movesSince(repo,known), last = await headOf(repo);
@@ -288,7 +290,11 @@ export async function stashApply({repo,now}: Context, request: Of<"stash-apply" 
             catch { return {state:"done",note:"변경을 꺼냈지만 stash를 목록에서 지우지 못했습니다."}; }
         }
         if (written.code === 0) return {state:"done"};
-        if (await unmerged(repo)) return {state:"conflict",...(staging ? {note} : {})};
+        if (await unmerged(repo)) {
+            // Git keeps it until somebody has seen that everything of it is in the files.
+            const notes = [staging ? note : "",request.drop ? "stash는 지우지 않았습니다. 다 해결한 뒤 필요 없으면 직접 지우세요." : ""].filter(Boolean).join(" ");
+            return {state:"conflict",...(notes ? {note:notes} : {})};
+        }
         throw refused("stash-failed","stash를 적용하지 못했습니다. " + await aftermath(repo,before,"일부만 적용되었을 수 있습니다."),written);
     },reason);
 }
