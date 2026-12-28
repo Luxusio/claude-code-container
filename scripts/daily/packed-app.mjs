@@ -40,7 +40,16 @@ export async function openApp(t, project) {
     return t.app = {pid,page,context,url:page.url(),
         gone:() => until(() => !alive(pid),"the app ends",30000),
         /** The user closes the window. What works goes on without it. */
-        async stop() { leave(); await delay(1500); if (alive(pid) && t.owner() && alive(t.owner().identity.pid)) await answer("실행 중인 세션이","계속 실행하고 종료",["Return"]); await t.app.gone(); }};
+        async stop() {
+            const from = Date.now();
+            leave();
+            // Only a window with running sessions asks something, and the app needs a moment to know of them.
+            for (const end = from + 45000; alive(pid); await delay(300)) {
+                if (Date.now() > end) { look("the app stays"); throw new Error("The app does not end."); }
+                await answer("실행 중인 세션이","계속 실행하고 종료",["Return"],1).then(() => console.log("     asked about running sessions"),() => undefined);
+            }
+            console.log("     the app ended in " + (Date.now() - from) / 1000 + " s");
+        }};
 }
 
 const run = (command, ...args) => spawnSync(command,args.map(String),{encoding:"utf8",timeout:90000,windowsHide:true});
@@ -71,17 +80,17 @@ export async function fromDock(t) {
     const page = await until(() => t.app.context.pages().find(p => !p.isClosed() && p.url().startsWith("http://127")),"the page in the app",20000);
     page.setDefaultTimeout(20000); t.watch(page); await page.locator("main>header").waitFor(); t.app.page = page;
 }
-/** Answers a question of the app. On Linux with the keys, because its windows tell nobody what is written on them: `keys` as xdotool names them. */
-export async function answer(said, button, keys) {
+/** Answers a question of the app. On Linux with the keys, because its windows tell nobody what is written on them: `keys` as xdotool names them. `seconds`: how long to wait for it. */
+export async function answer(said, button, keys, seconds = 15) {
     if (mac) {
         // A question belongs to its window as a sheet, or stands alone when there is no window.
         const press = box => [`if (exists button ${JSON.stringify(button)} of ${box}) and (exists (first static text of ${box} whose value contains ${JSON.stringify(said)})) then`,`click button ${JSON.stringify(button)} of ${box}`,"return \"pressed\"","end if"];
         const seen = () => script("repeat with w in windows of p","repeat with s in sheets of w",...press("s"),"end repeat",...press("w"),"end repeat","return \"no question\"");
-        let last; await until(() => { last = seen(); return last.stdout.trim() === "pressed"; },"the question",15000).catch(error => { throw new Error(error.message + ": " + last.stdout + last.stderr + script("return entire contents of p").stdout.slice(0,3000)); });
+        let last; await until(() => { last = seen(); return last.stdout.trim() === "pressed"; },"the question",seconds * 1000).catch(error => { throw new Error(error.message + ": " + last.stdout + last.stderr + script("return entire contents of p").stdout.slice(0,3000)); });
         return;
     }
-    if (windows) { const r = hands("press",said,button,30); if (r.status !== 0) throw new Error(r.stdout + r.stderr); return; }
-    await until(() => listed().length > 1,"the question",15000);
+    if (windows) { const r = hands("press",said,button,seconds); if (r.status !== 0) throw new Error(r.stdout + r.stderr); return; }
+    await until(() => listed().length > 1,"the question",seconds * 1000);
     await delay(700);
     run("xdotool","key","--delay",150,...keys);
 }
