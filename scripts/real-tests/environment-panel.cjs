@@ -105,7 +105,7 @@ const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=
   await button("교체").click();
   await dialog.getByText("컨테이너를 교체할까요?").waitFor();
   const text=await dialog.innerText();
-  for(const part of ["끝나는 세션 2개","Shell · 웹 · 다시 이어서 열 수 없습니다","Claude · 터미널 · 진행 중인 작업은 끊기고 대화 기록은 남습니다","사라지는 임시 파일 3개","/home/ccc/<b>x</b> · 2개"])assert(text.includes(part),part);
+  for(const part of ["끝나는 세션 2개","Shell · 웹 · 다시 이어서 열 수 없습니다","Claude · 터미널 · 진행 중인 작업은 끊기고 대화 기록은 남습니다","사라지는 파일 3개","/home/ccc/<b>x</b> · 2개",":/컨테이너/안의/경로 ."])assert(text.includes(part),part);
   await picture("replace");
   assert.equal(await count("environmentReplace"),0);
   await press("취소");
