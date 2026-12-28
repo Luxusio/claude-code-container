@@ -2,7 +2,7 @@
 //   DAILY_TOOLS=<folder> node scripts/daily/run.mjs [B2 C1 …]
 // Installs CCC with npm into a folder of its own first, unless DAILY_CCC names one. A failed task is not repeated: a person has only one try.
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -16,7 +16,8 @@ const npm = (...args) => {
     return r.stdout;
 };
 if (!env.DAILY_CCC) {
-    env.DAILY_CCC = mkdtempSync(join(windows ? tmpdir() : "/tmp","ccc-p-"));
+    // The real name: /tmp is a link on a Mac, and Windows shortens the name of a user (RUNNER~1).
+    env.DAILY_CCC = realpathSync.native(mkdtempSync(join(windows ? tmpdir() : "/tmp","ccc-p-")));
     const [{filename}] = JSON.parse(npm("pack","--json","--ignore-scripts","--pack-destination",env.DAILY_CCC));
     npm("install","--global","--prefix",env.DAILY_CCC,"--allow-scripts=node-pty",join(env.DAILY_CCC,filename));
     console.log("CCC is installed in " + env.DAILY_CCC);

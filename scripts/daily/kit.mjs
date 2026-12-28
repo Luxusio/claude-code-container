@@ -6,8 +6,8 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { release, tmpdir } from "node:os";
+import { delimiter, dirname, join, parse } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import * as claude from "../real-tests/fixtures/claude-model.mjs";
 import * as codex from "../real-tests/fixtures/codex-model.mjs";
@@ -19,6 +19,8 @@ if (!tools || !prefix || !out) throw new Error("Start the tasks with scripts/dai
 const { chromium } = createRequire(join(tools,"package.json"))("playwright-core");
 
 export { delay, windows };
+/** The key for copying, pasting and saving: Cmd on a Mac. */
+export const mod = process.platform === "darwin" ? "Meta" : "Control";
 export const alive = pid => { try { process.kill(pid,0); return true; } catch (error) { return error.code === "EPERM"; } };
 export async function until(check, what, timeout = 30000) {
     for (const end = Date.now() + timeout; ; await delay(50)) {
@@ -64,7 +66,7 @@ export async function task(id, title, run, options = {}) {
     mkdirSync(join(home,".codex"));
     writeFileSync(join(home,".codex/config.toml"),codex.settings(models.codex.port,"/nowhere"));
     const terminals = new Set(), browsers = new Set(), pages = new Set();
-    let count = 0;
+    let count = 0, at;
     const picture = async (page, name) => { const file = join(shots,`${id}-${process.platform}-${name}.png`); await page.screenshot({path:file}).catch(() => undefined); return file; };
     const failed = async (name, error) => {
         const text = hide(error.stack ?? error);
@@ -76,18 +78,18 @@ export async function task(id, title, run, options = {}) {
         if (existsSync(log)) console.log("server log:\n" + hide(readFileSync(log,"utf8").slice(-3000)));
     };
     const attempt = async (name, body) => {
-        const from = Date.now(), value = await body(), ms = Date.now() - from;
+        const from = Date.now(), value = await Promise.resolve().then(body).catch(error => { at = name; throw error; }), ms = Date.now() - from;
         steps.push({name,ok:true,ms});
         console.log("ok   " + name + " (" + (ms / 1000).toFixed(1) + " s)");
         return value;
     };
 
     const t = {
-        home, env, windows, models, pages,
+        home, env, windows, mod, models, pages,
         said: {claude:claude.seen,codex:codex.seen},
         step: attempt,
         /** A step whose failure does not end the task. */
-        async also(name, body) { try { return await attempt(name,body); } catch (error) { await failed(name,error); } },
+        async also(name, body) { try { return await attempt(name,body); } catch (error) { at = undefined; await failed(name,error); } },
         /** Something a person would stumble over although the task goes on. */
         note(text) { notes.push(text); console.log("note " + text); },
         skip(name, why) { steps.push({name,ok:null,text:why}); console.log("skip " + name + ": " + why); },
@@ -102,7 +104,7 @@ export async function task(id, title, run, options = {}) {
         git: (cwd, ...args) => execFileSync("git",args,{cwd,env,encoding:"utf8",windowsHide:true}).trimEnd(),
         /** A terminal window with the shell of this system. */
         terminal(cwd = home, {cols = 160,rows = 40,shell = windows ? "powershell.exe" : process.platform === "darwin" ? "/bin/zsh" : "/bin/bash",env:more = {}} = {}) {
-            const screen = new Terminal({cols,rows,allowProposedApi:true,scrollback:20000});
+            const screen = new Terminal({cols,rows,allowProposedApi:true,scrollback:20000,...windows ? {windowsPty:{backend:"conpty",buildNumber:Number(release().split(".")[2])}} : {}});
             const child = pty.spawn(shell,windows ? ["-NoLogo","-NoProfile","-ExecutionPolicy","Bypass"] : shell.endsWith("zsh") ? ["-f"] : ["--norc","--noprofile"],{cwd,env:{...env,...more},cols,rows,name:"xterm-256color"});
             let ended = false, raw = "";
             child.onData(data => { raw += data; screen.write(data); });
@@ -126,7 +128,7 @@ export async function task(id, title, run, options = {}) {
                 async run(command, timeout = 60000) {
                     const mark = "end" + Math.random().toString(36).slice(2,8);
                     // The mark is put together by the shell, so the typed line itself does not hold it.
-                    own.enter(windows ? `${command}; "${mark.slice(0,4)}" + "${mark.slice(4)} $LASTEXITCODE $?"` : `${command}; echo "${mark.slice(0,4)}""${mark.slice(4)} $?"`);
+                    own.enter(windows ? `$LASTEXITCODE = 0; ${command}; "${mark.slice(0,4)}" + "${mark.slice(4)} $LASTEXITCODE $?"` : `${command}; echo "${mark.slice(0,4)}""${mark.slice(4)} $?"`);
                     const [,code] = await own.sees(new RegExp(mark + " (\\S+)"),timeout), text = own.screen();
                     // The typed line is there twice if the shell was still starting: what the command printed comes after the last one.
                     const from = text.lastIndexOf(mark.slice(4) + (windows ? " $LASTEXITCODE" : " $?")), at = text.indexOf("\n",from);
@@ -190,7 +192,7 @@ export async function task(id, title, run, options = {}) {
     try {
         await run(t);
         if (t.problems.length) await failed("no errors inside the page",new Error([...new Set(t.problems)].join("\n")));
-    } catch (error) { await failed(steps.length ? "after: " + steps.at(-1).name : "start",error); }
+    } catch (error) { await failed(at ?? (steps.length ? "after: " + steps.at(-1).name : "start"),error); }
     for (const browser of browsers) await browser.close().catch(() => undefined);
     for (const terminal of [...terminals]) terminal.close();
     for (const pid of [t.server()?.identity?.pid ?? t.server()?.pid,t.owner()?.identity?.pid]) if (pid && alive(pid)) kill(pid);
@@ -212,10 +214,15 @@ function clean(home) {
     const env = {};
     for (const [name,value] of Object.entries(process.env)) if (!/^(ANTHROPIC|CLAUDE|CCR|CODEX|OPENAI|GEMINI|GOOGLE|GITHUB|GH|ACTIONS|RUNNER|CCC|DAILY|AI_AGENT|npm|NODE_OPTIONS|INIT_CWD|XDG|CI$|TERM$|SUDO|SSH|HTTPS?_PROXY|NO_PROXY|NODE_EXTRA|SSL_CERT)/i.test(name)) env[name] = value;
     const path = Object.keys(env).find(n => n.toUpperCase() === "PATH") ?? "PATH";
-    env[path] = [windows ? prefix : join(prefix,"bin"),join(tools,"node_modules/.bin"),dirname(process.execPath),env[path]].join(delimiter);
-    Object.assign(env,{HOME:home,GIT_CONFIG_GLOBAL:join(home,".gitconfig"),LANG:"ko_KR.UTF-8",TZ:"Asia/Seoul",USER:process.env.USER ?? process.env.USERNAME ?? "day"});
+    // Git for Windows gives users its `cmd` folder only. The Unix programs beside it are there on machines of GitHub and in Git Bash.
+    const others = env[path].split(delimiter).filter(f => !windows || !/\\Git\\(?:usr|mingw64)\\/i.test(f + "\\"));
+    env[path] = [windows ? prefix : join(prefix,"bin"),join(tools,"node_modules/.bin"),dirname(process.execPath),...others].join(delimiter);
+    Object.assign(env,{...windows ? {} : {HOME:home},GIT_CONFIG_GLOBAL:join(home,".gitconfig"),LANG:"ko_KR.UTF-8",TZ:"Asia/Seoul",USER:process.env.USER ?? process.env.USERNAME ?? "day"});
     if (windows) {
-        Object.assign(env,{USERPROFILE:home,APPDATA:join(home,"AppData","Roaming"),LOCALAPPDATA:join(home,"AppData","Local")});
+        // Windows has no HOME and no SHELL, only Git Bash has. The many modules of GitHub's machines would make every first PowerShell slow.
+        for (const name of Object.keys(env)) if (/^(?:HOME|SHELL|MSYS.*|MINGW.*|EXEPATH|PSModulePath)$/i.test(name)) delete env[name];
+        const drive = parse(home).root.slice(0,2);
+        Object.assign(env,{HOMEDRIVE:drive,HOMEPATH:home.slice(2),USERPROFILE:home,APPDATA:join(home,"AppData","Roaming"),LOCALAPPDATA:join(home,"AppData","Local")});
         for (const folder of [env.APPDATA,env.LOCALAPPDATA]) mkdirSync(folder,{recursive:true});
     }
     writeFileSync(join(home,".gitconfig"),"[user]\n\tname = 김하루\n\temail = day@example.com\n");
