@@ -1,3 +1,4 @@
+import { wholePng } from "../adapters/png.mjs";
 import { operationLimitMs, TRANSFER_USUAL_MS } from "../domain/operation-limits.mjs";
 import { renderStageCleanupFailure } from "../adapters/stage-cleanup-result.mjs";
 import { dumpAndroidUi, readAndroidUi, observeAndroidApp, presentAndroidTextWait, presentAndroidAppWait } from "./android-wait.mjs";
@@ -95,13 +96,15 @@ function androidEmulatorStartArgs(device, args = {}) {
     return [...androidEmulatorHeadlessArgs(device, args), ...ANDROID_EMULATOR_NETSIM_NO_UI_ARGS];
 }
 
-/** Native screenshot compatibility accepts a PNG even when the provider exits nonzero.
+/** A picture counts when all of it arrived, also when adb ends with an error after it.
  * @returns {import('../ports/android-device-access.mjs').AndroidCaptureObservation} */
 export function observeAndroidScreenshot(result) {
     const stdout = Buffer.from(result.stdout || []);
-    const png = stdout.length >= 8 && [137,80,78,71,13,10,26,10].every((byte,index) => stdout[index] === byte);
-    if (png || result.status === 0) return {kind:"image",data:stdout.toString("base64")};
-    return {kind:"refused",message:`Error: ${result.stderr?.toString() || stdout.toString() || `exit ${result.status}`}`};
+    const png = wholePng(stdout);
+    if (png) return {kind:"image",data:png.toString("base64")};
+    const said = result.stderr?.toString().trim() || (stdout.includes("\x89PNG", 0, "latin1") ? "" : stdout.toString("utf8", 0, 2000).trim());
+    const problem = result.status === 0 || !said ? `Android sent no complete picture (${stdout.length} bytes${result.status === 0 ? "" : `, exit ${result.status}`}). Take the screenshot again.` : "";
+    return {kind:"refused",message:`Error: ${[problem, said].filter(Boolean).join(" ")}`};
 }
 export function androidScreenshotResult(result) {
     return presentAndroidAccessOutcome(observeAndroidScreenshot(result));

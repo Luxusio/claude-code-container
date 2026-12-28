@@ -26,9 +26,9 @@ const isAnswered = (port: number) => new Promise<boolean>(done => {
 /** What the CLI answered to the browser. */
 export interface Answer { status: number; location?: string; type?: string; body?: string }
 interface Visit { target: string; res: ServerResponse }
-interface Return { port: number; paths: Set<string>; servers: Server[]; visits: Visit[]; asked?: Visit; wake?: () => void; end: () => void }
+interface Return { port: number; paths: Set<string>; servers: Server[]; visits: Visit[]; asked?: Visit; alone?: NodeJS.Timeout; wake?: () => void; end: () => void }
 
-const limits = {open:4,visits:4,target:16_384,wait:25_000,life:10 * 60_000};
+const limits = {open:4,visits:4,target:16_384,wait:25_000,life:10 * 60_000,alone:5_000,asked:40_000};
 const page = (res: ServerResponse, status: number, text: string) => {
     res.writeHead(status,{"Content-Type":"text/plain; charset=utf-8","Cache-Control":"no-store"});
     res.end(text);
@@ -36,8 +36,14 @@ const page = (res: ServerResponse, status: number, text: string) => {
 /** Only the text of the page is wanted. Without its scripts it cannot reach other programs on this computer. */
 const guarded = {"Content-Security-Policy":"sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:","Cache-Control":"no-store","Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff"};
 
-export function createSignInReturns(life = limits.life, wait = limits.wait) {
+export function createSignInReturns(life = limits.life, wait = limits.wait, patience: {alone: number; asked: number} = limits) {
     const open = new Map<string,Return>();
+    /** Ends it unless the container comes for a visit, or with the answer, in time. It may have stopped, and the browser would load for minutes. */
+    function limit(own: Return, time: number) {
+        clearTimeout(own.alone);
+        own.alone = setTimeout(() => own.end(),time);
+        own.alone.unref();
+    }
     function visited(own: Return, target: string, host: string | undefined, res: ServerResponse) {
         const path = target.split("?")[0];
         if (host !== `localhost:${own.port}` && host !== `127.0.0.1:${own.port}` && host !== `[::1]:${own.port}` || !own.paths.has(path)) return page(res,404,"Not found");
@@ -45,7 +51,7 @@ export function createSignInReturns(life = limits.life, wait = limits.wait) {
         const visit = {target,res};
         own.visits.push(visit);
         res.once("close",() => { own.visits = own.visits.filter(v => v !== visit); });
-        own.wake?.();
+        if (own.wake) own.wake(); else if (!own.asked) limit(own,patience.alone);
     }
     async function listen(own: Return, address: string) {
         const server = createServer((req,res) => {
@@ -74,6 +80,7 @@ export function createSignInReturns(life = limits.life, wait = limits.wait) {
             const id = randomBytes(16).toString("hex"), own: Return = {port:back.port,paths:new Set([back.path]),servers:[],visits:[],end() {
                 if (!open.delete(id)) return;
                 clearTimeout(timer);
+                clearTimeout(own.alone);
                 for (const {res} of [...own.visits,...own.asked ? [own.asked] : []]) if (!res.headersSent) page(res,504,"The sign-in is over. Start it again in CCC.");
                 for (const server of own.servers) {
                     // That of an HTTP server would also cut off connections whose answer is still on its way, and Windows drops it then.
@@ -94,18 +101,22 @@ export function createSignInReturns(life = limits.life, wait = limits.wait) {
             await listen(own,"::1");
             return {id};
         },
-        /** The next visit of the browser. Null: none yet. Undefined: it is over. */
-        async next(id: string): Promise<{port: number; target: string} | null | undefined> {
+        /** The next visit of the browser. Null: none yet. Undefined: it is over. `left`: whoever asks is gone, so the visit stays for the next one. */
+        async next(id: string, left?: AbortSignal): Promise<{port: number; target: string} | null | undefined> {
             const own = open.get(id);
             if (!own) return undefined;
             if (!own.visits.length) await new Promise<void>(done => {
-                const timer = setTimeout(done,wait);
-                own.wake = () => { clearTimeout(timer); done(); };
+                const wake = () => { clearTimeout(timer); left?.removeEventListener("abort",wake); if (own.wake === wake) delete own.wake; done(); };
+                const timer = setTimeout(wake,wait);
+                own.wake = wake;
+                left?.addEventListener("abort",wake);
             });
             if (!open.has(id)) return undefined;
+            if (left?.aborted) return null;
             const visit = own.visits.shift();
             if (!visit) return null;
             own.asked = visit;
+            limit(own,patience.asked);
             return {port:own.port,target:visit.target};
         },
         /** Undefined: it is over. True: the CLI sends the browser to another page of its own, so another visit follows. */
@@ -113,6 +124,8 @@ export function createSignInReturns(life = limits.life, wait = limits.wait) {
             const own = open.get(id), visit = own?.asked;
             if (!own || !visit) return undefined;
             delete own.asked;
+            clearTimeout(own.alone);
+            if (own.visits.length) limit(own,patience.alone);
             let next: URL | undefined;
             try { next = location === undefined ? undefined : new URL(location,`http://localhost:${own.port}${visit.target}`); } catch { /* No address: shown without. */ }
             const isWeb = next?.protocol === "https:" || next?.protocol === "http:", stays = isWeb && next!.protocol === "http:" && next!.port === String(own.port);

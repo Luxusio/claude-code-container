@@ -53,7 +53,7 @@ export function taskActions(app: App, {during,refresh}: {during<R>(run: () => Pr
                 if (added.length) steps.value = [...there,...added].join("\n");
                 t = task;
             }
-            await form({title:"작업 수정",action:"저장",body:[field("제목",title).root,shown.root],failed:error => shown.failed(app,error,merged),async submit() {
+            await form({title:"작업 수정",about:t.id,action:"저장",body:[field("제목",title).root,shown.root],failed:error => shown.failed(app,error,merged),async submit() {
                 merged = undefined;
                 const left = [...t.steps], wanted = shown.read().map(line => {
                     const at = left.findIndex(s => s.title === line), same = at < 0 ? undefined : left.splice(at,1)[0];

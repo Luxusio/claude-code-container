@@ -10,6 +10,7 @@ vi.mock("crypto", async original => {
     const actual = await original<typeof import("crypto")>();
     return { ...actual, randomUUID: () => vmBirthEntropy.uuid ?? actual.randomUUID() };
 });
+import { brokerEmulatorInventory } from "./helpers/android-process-inventory.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import * as fixtureFs from "fs";
 import { directorySymlink } from "./helpers/file-symlink-fixture.js";
@@ -324,6 +325,29 @@ describe("device-lab host broker lifecycle commands", () => {
             expect(await deleted.json()).toMatchObject({ result: { idempotent: true, alreadyMissing: true, invoked: false } });
             expect(commandRunner).not.toHaveBeenCalled();
             protectedFiles.forEach((file, index) => expect(readFileSync(file)).toEqual(original[index]));
+        } finally { await close(server); cleanupOwner(ownerId); }
+    });
+
+    it("refuses a new sandbox whose id leads to files of CCC or of another sandbox, and changes nothing", async () => {
+        const cwd = "/project/broker-new-sandbox-ids", ownerId = deviceLabOwnerId(cwd);
+        const stateRoot = writeBrokerDevices(ownerId, "windows", [{ id: "Work", name: "Work", backend: "windows-sandbox", ownerId, status: "stopped" }]);
+        const stateFile = join(stateRoot, "devices.json"), before = readFileSync(stateFile, "utf8"), files = readdirSync(stateRoot);
+        const commandRunner = vi.fn();
+        const server = createDeviceBrokerServer({ cwd, host: "127.0.0.1", port: 0, platform: "win32", providerPaths: { "powershell.exe": "/fake/powershell.exe", "WindowsSandbox.exe": "/fake/WindowsSandbox.exe" }, commandRunner });
+        const baseUrl = await listen(server);
+        const create = async (deviceId: string) => {
+            const response = await fetch(ownerRpcEndpoint(baseUrl, ownerId), { method: "POST", headers: ownerRpcHeaders(ownerId),
+                body: JSON.stringify({ method: "broker.command.invoke", params: { backend: "windows-sandbox", command: "device_create", deviceId, name: "new" } }) });
+            return { status: response.status, body: await response.json() };
+        };
+        try {
+            for (const id of ["operations", "devices.json", "a:b"]) {
+                expect(await create(id), id).toMatchObject({ status: 400, body: { ok: false, error: "invalid-device-id", detail: expect.stringContaining("Choose another one") } });
+            }
+            expect(await create("work")).toMatchObject({ status: 409, body: { ok: false } });
+            expect(readFileSync(stateFile, "utf8")).toBe(before);
+            expect(readdirSync(stateRoot).filter(name => name !== "operations")).toEqual(files);
+            expect(commandRunner).not.toHaveBeenCalled();
         } finally { await close(server); cleanupOwner(ownerId); }
     });
 
@@ -12145,7 +12169,7 @@ async function main() {
         const probeArgs = args[0] === '-WindowStyle' && args[1] === 'Hidden' ? args.slice(2) : args;
         const posixInventory = probeArgs.length === 2 && probeArgs[0] === '-eo' && probeArgs[1] === 'args=';
         const windowsInventory = probeArgs.length === 4 && probeArgs[0] === '-NoProfile' && probeArgs[1] === '-NonInteractive'
-            && probeArgs[2] === '-Command' && probeArgs[3] === "Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $_.Name -match '^(emulator|qemu-system-.*)\\.exe$' } | ForEach-Object { [string]$_.CommandLine }";
+            && probeArgs[2] === '-Command' && probeArgs[3] === ${JSON.stringify(brokerEmulatorInventory)};
         if (!posixInventory && !windowsInventory) throw Error('unallocated process inventory operation');
         if (has('emulator-process')) console.log(fs.readFileSync(file('emulator-process'), 'utf8'));
         return;
@@ -12491,7 +12515,7 @@ cp.spawn = function(command, args = [], options = {}) {
     const posixInventory = command === '/bin/ps' && probeArgs.length === 2 && probeArgs[0] === '-eo' && probeArgs[1] === 'args=';
     const windowsInventory = path.win32.basename(command).toLowerCase() === 'powershell.exe' && probeArgs.length === 4
         && probeArgs[0] === '-NoProfile' && probeArgs[1] === '-NonInteractive' && probeArgs[2] === '-Command'
-        && probeArgs[3] === ${JSON.stringify("Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $_.Name -match '^(emulator|qemu-system-.*)\\.exe$' } | ForEach-Object { [string]$_.CommandLine }")};
+        && probeArgs[3] === ${JSON.stringify(brokerEmulatorInventory)};
     return posixInventory || windowsInventory
         ? androidHttpInventorySpawn.call(this, path.join(root, 'process-inventory'), args, options)
         : androidHttpInventorySpawn.call(this, command, args, options);
@@ -12701,7 +12725,7 @@ describe('emitted default-runner Android HTTP responsiveness', () => {
             const stopped = await stop.result;
             expect(stopped, JSON.stringify(stopped)).toMatchObject({status: 200, body: {ok: true, result: {device: {status: 'stopped', bootReady: false}}}});
             expect(fixture.nativeCalls()).toContainEqual(expect.objectContaining({tool: 'process-inventory', args: process.platform === 'win32'
-                ? ['-WindowStyle', 'Hidden', '-NoProfile', '-NonInteractive', '-Command', "Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $_.Name -match '^(emulator|qemu-system-.*)\\.exe$' } | ForEach-Object { [string]$_.CommandLine }"]
+                ? ['-WindowStyle', 'Hidden', '-NoProfile', '-NonInteractive', '-Command', brokerEmulatorInventory]
                 : ['-eo', 'args=']}));
             expect(fixture.records()).toEqual([expect.objectContaining({...fixture.initial, status: 'stopped', bootReady: false, preferences: {keep: 'exact-publication-witness'}})]);
         } finally {await fixture.dispose();}
@@ -12719,7 +12743,7 @@ describe('emitted default-runner Android HTTP responsiveness', () => {
             const stopped = await stop.result;
             expect(stopped, JSON.stringify(stopped)).toMatchObject({status: 200, body: {ok: true, result: {device: {status: 'stopped', bootReady: false}}}});
             expect(fixture.nativeCalls()).toContainEqual(expect.objectContaining({tool: 'process-inventory', args: process.platform === 'win32'
-                ? ['-WindowStyle', 'Hidden', '-NoProfile', '-NonInteractive', '-Command', "Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $_.Name -match '^(emulator|qemu-system-.*)\\.exe$' } | ForEach-Object { [string]$_.CommandLine }"]
+                ? ['-WindowStyle', 'Hidden', '-NoProfile', '-NonInteractive', '-Command', brokerEmulatorInventory]
                 : ['-eo', 'args=']}));
             expect(fixture.records()).toEqual([expect.objectContaining({...fixture.initial, status: 'stopped', bootReady: false})]);
         } finally {await fixture.dispose();}

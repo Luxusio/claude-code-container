@@ -1349,7 +1349,9 @@ export function createClipboardServer(token: string, plat: ClipboardPlatform, op
 
             const signIn = /^\/host\/sign-in\/([a-f0-9]{32})$/.exec(url)?.[1];
             if (signIn && method === "GET") {
-                const visit = await signIns.next(signIn);
+                const left = new AbortController();
+                res.once("close", () => left.abort());
+                const visit = await signIns.next(signIn, left.signal);
                 res.writeHead(visit ? 200 : visit === null ? 204 : 410, { "Content-Type": "application/json", "Cache-Control": "no-store" });
                 res.end(visit ? JSON.stringify(visit) : undefined);
                 return;

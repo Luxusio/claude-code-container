@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as pause } from "node:timers/promises";
 import { z } from "zod";
+import { commandWords } from "../../slash-words.js";
 import { AgentError } from "../../agent/domain/session.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import { action, reading, typed, type FeatureFactory } from "../../server/presentation/feature.js";
@@ -26,6 +27,7 @@ const lookMs = 300;
 const explained: Partial<Record<AgentError["code"],string>> = {
     "no-channel":"이 세션에는 대화로 보낼 수 없습니다. 터미널에서 입력하세요.",
     "inbox-full":"기다리는 메시지가 너무 많습니다. 답이 온 뒤 다시 보내세요.",
+    "is-command":commandWords,
     answered:"이미 답했거나 더 기다리지 않는 물음입니다.",
     conflict:"같은 요청 번호가 다른 내용에 이미 쓰였습니다.",
 };

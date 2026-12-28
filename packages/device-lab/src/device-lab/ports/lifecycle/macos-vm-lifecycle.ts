@@ -15,7 +15,10 @@ export interface BrokerMacosVmLifecyclePorts<Effect> {
     readonly cleanupAuxiliary: (ownerId: string, parsed: BrokerMacosLifecycleRequest, expected: unknown) => BrokerMacosAuxiliaryCleanup | Promise<BrokerMacosAuxiliaryCleanup>;
     readonly publish: (ownerId: string, stateKey: string, deviceId: string, expected: unknown, change: BrokerMacosPublicationChange) => BrokerMacosPublication;
     readonly stateErrorCode: (error: unknown) => string | null;
+    /** For a command that only looks. */
     readonly commandTimeoutMs: number;
+    /** For a command that makes, turns off, resizes or deletes the machine. */
+    readonly machineTimeoutMs: number;
     readonly createTimeoutMs?: number;
     readonly remainingMs?: () => number;
     readonly outputLimit: number;

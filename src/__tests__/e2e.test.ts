@@ -255,3 +255,14 @@ describe.skipIf(process.platform === 'win32' || !isDockerAvailable() || isInside
     })
 
 })
+
+it('says how to go on without Docker', () => {
+    const home = mkdtempSync(join(tmpdir(), 'ccc-no-docker-home-'))
+    try {
+        const result = runCcc(['status'], { env: { HOME: home, PATH: home, CCC_RUNTIME: '' } })
+        expect(result.stdout + result.stderr).toContain('Install podman or docker')
+        expect(result.status).toBe(1)
+    } finally {
+        rmSync(home, { recursive: true, force: true })
+    }
+})

@@ -30,10 +30,12 @@ it("reports a refused commit as refused, whatever Git commands the hook ran", as
         "s=$(git stash create); git stash store $s; git reset -q --hard HEAD; git stash apply -q --index; git stash drop -q; echo 'lint: 1 error' >&2; exit 1\n"];
     save("a","1\n"); box.put("a","2\n"); await f.stage(await f.rows("a")); const head = box.git("rev-parse","HEAD");
     for (const body of bodies) for (const amend of [false,true]) {
-        hook("pre-commit",body);
+        hook("pre-commit",body); box.git("add","a");
         expect(await f.go({kind:"commit",message:"x",...(amend ? {amend} : {})}).catch(e => e),body).toMatchObject({code:"commit-failed",details:{output:expect.stringContaining("lint: 1 error")}});
-        expect([box.git("rev-parse","HEAD"),box.git("diff","--cached","--name-only")]).toEqual([head,"a"]);
+        // As after `git commit`, what the hook did to the staging stays, and no change is lost.
+        expect([box.git("rev-parse","HEAD"),box.git("diff","HEAD","--name-only")]).toEqual([head,"a"]);
     }
+    box.git("add","a");
     // The same commands in a hook that agrees.
     hook("pre-commit",bodies[0].replace("exit 1","exit 0")); const done = await f.go({kind:"commit",message:"y"});
     expect([done.head,box.git("log","--format=%s"),box.git("show","HEAD:a")]).toEqual([box.git("rev-parse","HEAD"),"y\na","2"]);

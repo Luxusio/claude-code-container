@@ -5,6 +5,7 @@ import { ServerError } from "../../server/adapters/errors.js";
 import { action, reading, typed, type FeatureFactory } from "../../server/presentation/feature.js";
 import { claudeEngine, codeOf } from "../adapters/engine.js";
 import { assistantState, conversationLog } from "../adapters/store.js";
+import { onlyWords } from "../../slash-words.js";
 import { createAssistant } from "../application/index.js";
 import { automaticTurns, instructions, limits, repeatLimits, type Entry, type Place } from "../domain/index.js";
 import { registerMainTools } from "./tools.js";
@@ -36,7 +37,7 @@ export const createAssistantFeature: FeatureFactory = context => {
             return {...now,begun:registry?.prompted(p.session) !== undefined,...(rests === undefined ? {} : {rests})};
         });
     }
-    const assistant = createAssistant({log:conversationLog(report),state:assistantState(automaticTurns),engine,work,later:(ms,run) => { setTimeout(run,ms).unref(); },now:Date.now,dayOf:at => new Date(at).toDateString(),id:randomUUID,report,codeOf,
+    const assistant = createAssistant({log:conversationLog(report),state:assistantState(automaticTurns),engine,work,later:(ms,run) => { setTimeout(run,ms).unref(); },now:Date.now,dayOf:at => new Date(at).toDateString(),id:randomUUID,report,codeOf,onlyWords,
         changed:() => { events.publish({type:"assistant.changed"}); },
         ask:({id,text,choices}) => { services.inbox?.raise({key:noticeOf(id),kind:"question",title:"메인 에이전트가 묻습니다",text,
             choices:choices.map((label,i) => ({id:String(i),label})),reply:true,source:{feature:"assistant",id}}); },

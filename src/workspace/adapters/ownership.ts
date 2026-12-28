@@ -5,6 +5,7 @@ import { hostGit } from "../../git/adapters/host-git.js";
 import { formatWorkspaceSiblingBasename, iterateWorkspaceSourceBasenames } from "../domain/workspace-naming.js";
 import { assertWorkspaceBranchIsExclusive } from "./branch-conflicts.js";
 import { pathExistsStrict, sameObservedPath } from "./file-identity.js";
+import { isMissingOrEmpty } from "./files.js";
 import {
     gitLinkKind, isLinkedWorktree, isSourceWorktreeManagementRoot, isValidWorktree, primarySourceRepositoryForWorktree,
 } from "./git-links.js";
@@ -237,9 +238,11 @@ function additionArguments(source: string, destination: string, others: readonly
     const ask = (cwd: string, ...args: string[]) => hostGit("git", args, { cwd, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] });
     const present = others.find(path => pathExistsStrict(join(path, ".git")));
     const branch = present === undefined ? "" : currentBranch(ask(present, ...currentRefArguments));
-    if (!branch || branch === "HEAD") return `-b <branch> ${pasteableArgument(destination)}`;
-    return ask(source, "show-ref", "--verify", "--quiet", `refs/heads/${branch}`).status === 1
-        ? `-b ${pasteableArgument(branch)} ${pasteableArgument(destination)}` : `${pasteableArgument(destination)} ${pasteableArgument(branch)}`;
+    // Git keeps its entry of a working tree whose folder was deleted, and adds none in its place without -f.
+    const again = registryContainsWorktree(source, destination) ? "-f " : "";
+    if (!branch || branch === "HEAD") return `${again}-b <branch> ${pasteableArgument(destination)}`;
+    return again + (ask(source, "show-ref", "--verify", "--quiet", `refs/heads/${branch}`).status === 1
+        ? `-b ${pasteableArgument(branch)} ${pasteableArgument(destination)}` : `${pasteableArgument(destination)} ${pasteableArgument(branch)}`);
 }
 
 export function assertWorkspaceOwnership(
@@ -342,7 +345,7 @@ export function assertWorkspaceOwnership(
     }
     for (const source of sourceRepositories) {
         const destination = join(workspacePath, source.name);
-        if (!pathExistsStrict(destination)) {
+        if (!pathExistsStrict(destination) || !options.allowMissingRepositories && isMissingOrEmpty(destination)) {
             if (options.allowMissingRepositories) continue;
             throw new Error(
                 `Workspace repository '${source.name}' is missing: ${terminalSafe(destination)}`

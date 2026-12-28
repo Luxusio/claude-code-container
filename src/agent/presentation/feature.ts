@@ -2,6 +2,7 @@ import { z } from "zod";
 import { ServerError } from "../../server/adapters/errors.js";
 import { action, reading, typed, type FeatureFactory } from "../../server/presentation/feature.js";
 import { createPermission } from "../adapters/server.js";
+import { commandWords } from "../../slash-words.js";
 import { AgentError, hasChannel, isProvider, working, type Provider } from "../domain/session.js";
 import type { Registry } from "../application/registry.js";
 
@@ -12,6 +13,7 @@ const kept = 200;
 
 const explained: Record<AgentError["code"],string> = {
     "unknown-session":"세션을 찾을 수 없습니다. 목록을 새로 읽으세요.",
+    "is-command":commandWords,
     "no-channel":"이 도구에는 메시지를 받을 통로가 없습니다. Claude와 Codex 세션만 메시지를 받을 수 있습니다.",
     "not-linked":"두 세션의 메시지가 허용되지 않았습니다.",
     ended:"이미 끝난 세션입니다. 메시지를 받을 수 없습니다.",

@@ -1,5 +1,6 @@
 import { validateAttachParams, validateAppleTrustParams, physicalDeviceCanReattach, reattachedRuntime, appleTrustFacts, physicalStopReplacement, type AttachParams, type PhysicalStopRequest, type AttachOutcome, type DetachOutcome, type TrustOutcome, type PhysicalStopOutcome } from '../domain/broker-physical-devices.js';
 import { cleanupRecord, type PhysicalRecord, type CleanupLeaseGuard, type CleanupPublication, type CleanupLeaseResult } from '../domain/broker-owner-cleanup.js';
+import { newDeviceIdFault } from '../../../providers/domain/device-name.mjs';
 import { isDiscoveredAndroidSerial } from '../../../providers/domain/android-wireless.mjs';
 import type { BrokerPhysicalDevicesPorts, AndroidInventory } from '../ports/broker-physical-devices.js';
 export function createBrokerPhysicalDevicesApplication<Handle, Receipt>(ports: BrokerPhysicalDevicesPorts<Handle, Receipt>) {
@@ -261,6 +262,10 @@ export function createBrokerPhysicalDevicesApplication<Handle, Receipt>(ports: B
         const parsed = validateAttachParams(params, ports.deriveDeviceId);
         if (!parsed.ok)
             return {kind:'attach-refused',category:'invalid',error:parsed.error,...(parsed.allowed ? {allowed:parsed.allowed} : {})};
+        // A phone that has such an id already can be attached again.
+        const idFault = newDeviceIdFault(parsed.deviceId);
+        if (idFault && !ports.read(ownerId, parsed.stateKey).some(device => cleanupRecord(device) && device.id === parsed.deviceId))
+            return {kind:'attach-refused',category:'invalid',error:'invalid-device-id',detail:idFault};
         return parsed.backend === 'android-device' ? brokerAttachAndroid(ownerId, parsed) : brokerAttachIos(ownerId, parsed);
     }
     function detach(ownerId: string, params: unknown): DetachOutcome<Receipt> {

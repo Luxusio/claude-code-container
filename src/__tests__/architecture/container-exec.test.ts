@@ -708,7 +708,7 @@ describe("container exec semantic workflow", () => {
         expect(f.ports.validateClipboard).toHaveBeenCalledOnce();
         expect(vi.mocked(f.ports.startContainer).mock.calls[0][2].clipboardPortFile).toBeUndefined();
         expect(f.ports.clipboardConnection).toHaveBeenCalledWith(null);
-        expect(f.ports.attachClipboardImage).toHaveBeenCalledWith("/project/repo", ["codex"], {enabled: true, clipboardUrl: undefined, clipboardToken: undefined});
+        expect(f.ports.attachClipboardImage).toHaveBeenCalledWith("/project/repo", ["codex"], {enabled: true, clipboardUrl: undefined, clipboardToken: undefined, target: "final-id"});
         const intent = vi.mocked(f.ports.prepareCommand).mock.calls[0][0];
         expect(intent.environment.some(([key]) => key === "CCC_CLIPBOARD_URL" || key === "CCC_CLIPBOARD_TOKEN")).toBe(false);
     });
@@ -730,7 +730,7 @@ describe("container exec semantic workflow", () => {
         await f.exec("/repo", ["codex"]);
         const connection = {url: "http://127.0.0.1:4321", token: "current-token"};
         expect(f.ports.startClipboardBridge).toHaveBeenCalledWith("final-id", connection, {required: true});
-        expect(f.ports.attachClipboardImage).toHaveBeenCalledWith("/project/repo", ["codex"], {enabled: true, clipboardUrl: connection.url, clipboardToken: connection.token});
+        expect(f.ports.attachClipboardImage).toHaveBeenCalledWith("/project/repo", ["codex"], {enabled: true, clipboardUrl: connection.url, clipboardToken: connection.token, target: "final-id"});
         expect(vi.mocked(f.ports.prepareCommand).mock.calls[0][0].environment).toEqual(expect.arrayContaining([
             ["CCC_CLIPBOARD_URL", connection.url], ["CCC_CLIPBOARD_TOKEN", connection.token],
         ]));
@@ -774,7 +774,7 @@ describe("container exec semantic workflow", () => {
         expect(f.ports.recordSessionOwnStartInHeldLifecycleLock).not.toHaveBeenCalled();
         if (tool === "codex") {
             expect(f.ports.attachClipboardImage).toHaveBeenCalledExactlyOnceWith("/project/repo", [tool],
-                {enabled: true, clipboardUrl: connection.hostUrl, clipboardToken: connection.token});
+                {enabled: true, clipboardUrl: connection.hostUrl, clipboardToken: connection.token, target: "final-id"});
             expect(f.events.indexOf("attach")).toBeLessThan(f.events.indexOf("bridge-ready"));
         } else expect(f.ports.attachClipboardImage).not.toHaveBeenCalled();
         const environment = vi.mocked(f.ports.prepareCommand).mock.calls[0][0].environment;
@@ -1411,7 +1411,7 @@ describe("native clipboard session handoff", () => {
     }
     const connection = {url: "http://host.docker.internal:4322", hostUrl: "http://127.0.0.1:4322",
         token: "current-generation-token", generation: "a1b2c3d4e5f6"};
-    const executablePaths = ["xclip", "xsel", "wl-paste", "wl-copy", "pbpaste", "ccc-open-url", "ccc-x11-bridge"].map(name => `/usr/local/bin/${name}`);
+    const executablePaths = ["xclip", "xsel", "wl-paste", "wl-copy", "pbpaste", "ccc-open-url", "ccc-clipboard-png", "ccc-x11-bridge"].map(name => `/usr/local/bin/${name}`);
     function isAssetChecker(args: string[]) {
         return args[3] === "/usr/bin/sha256sum" || (args[3] === "/bin/sh" && args[6] === "ccc-clipboard-assets");
     }
@@ -1436,7 +1436,7 @@ describe("native clipboard session handoff", () => {
         const mappedPaths = new Map<string, string>();
         let checkedInstalledFiles = false, attemptedBridgeLaunch = false;
         try {
-            for (const name of ["xclip", "xsel", "wl-paste", "wl-copy", "pbpaste", "ccc-open-url", "ccc-x11-bridge", "clipboard-x11-sync.sh"]) {
+            for (const name of ["xclip", "xsel", "wl-paste", "wl-copy", "pbpaste", "ccc-open-url", "ccc-clipboard-png", "ccc-x11-bridge", "clipboard-x11-sync.sh"]) {
                 const source = name === "clipboard-x11-sync.sh" ? `lib/${name}` : name === "ccc-x11-bridge" ? name : `clipboard-shims/${name}`;
                 const installedPath = name === "clipboard-x11-sync.sh" ? `/usr/local/lib/ccc/${name}` : `/usr/local/bin/${name}`;
                 const path = join(directory, name);
@@ -1483,12 +1483,12 @@ describe("native clipboard session handoff", () => {
         } finally { rmSync(directory, {recursive: true, force: true}); }
     });
 
-    it.each(["xclip", "xsel", "wl-paste", "wl-copy", "pbpaste", "ccc-open-url", "ccc-x11-bridge", "clipboard-x11-sync.sh"])(
+    it.each(["xclip", "xsel", "wl-paste", "wl-copy", "pbpaste", "ccc-open-url", "ccc-clipboard-png", "ccc-x11-bridge", "clipboard-x11-sync.sh"])(
         "refuses retained legacy %s bytes even when the old bridge would pretend readiness succeeds", retained => {
             const ports = nativePorts();
             const installed = new Map<string, Buffer>();
             const shipped = new Map<string, string>();
-            for (const name of ["xclip", "xsel", "wl-paste", "wl-copy", "pbpaste", "ccc-open-url", "ccc-x11-bridge", "clipboard-x11-sync.sh"]) {
+            for (const name of ["xclip", "xsel", "wl-paste", "wl-copy", "pbpaste", "ccc-open-url", "ccc-clipboard-png", "ccc-x11-bridge", "clipboard-x11-sync.sh"]) {
                 const source = name === "clipboard-x11-sync.sh" ? `lib/${name}` : name === "ccc-x11-bridge" ? name : `clipboard-shims/${name}`;
                 const path = name === "clipboard-x11-sync.sh" ? `/usr/local/lib/ccc/${name}` : `/usr/local/bin/${name}`;
                 const bytes = Buffer.from(readFileSync(new URL(`../../../scripts/${source}`, import.meta.url), "utf8").replace(/\r\n/g, "\n"));

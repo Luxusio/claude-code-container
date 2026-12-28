@@ -51,6 +51,7 @@ import { cccHome, clipboardFilesDir } from "./home-layout.js";
 import { ContainerRestartRequiredError, ContainerSocketAccessError } from "./container-restart-guidance.js";
 import { ATTACHED, attachFolders, attachedBefore, canAttachFolders, FOLDERS_LABEL } from "./container/adapters/attached-folders.js";
 import type { AttachedFolder } from "./container/domain/attached-folders.js";
+import { recordContainerFolders } from "./container-folders.js";
 import { allowedFolders, isSameFolder, placeInContainer } from "./folder-access.js";
 import { dockerNote, dockerNoteInstall, hostSocketAllowed, hostSocketUsed } from "./docker-access.js";
 import {
@@ -1249,7 +1250,7 @@ export function ensureImage(): void {
 
 // === Clipboard Shim Sync ===
 
-const CLIPBOARD_SHIMS = ["xclip", "xsel", "wl-paste", "wl-copy", "pbpaste", "ccc-open-url"];
+const CLIPBOARD_SHIMS = ["xclip", "xsel", "wl-paste", "wl-copy", "pbpaste", "ccc-open-url", "ccc-clipboard-png"];
 
 export function syncClipboardShims(containerName: string, distDir: string): void {
     const invoke = (args: string[]) => runtimeSpawnSync(args, { stdio: "ignore", timeout: 15000 });
@@ -1890,6 +1891,9 @@ function startProjectContainerLocked(
         { hostPath: "tmpfs", containerPath: "/project", readonly: false, type: "tmpfs", presence: "core" },
         ...requiredMounts.filter(mount => !projectBinds.includes(mount)),
     ];
+    // Before any container has them, also one that runs already.
+    recordContainerFolders([...requiredMounts.flatMap(mount => mount.sourceProof?.kind === "filesystem" && !mount.readonly ? [mount.hostPath] : []),
+        ...allowedFolders(fullPath).flatMap(folder => folder.readonly ? [] : [folder.path])]);
     let foldersLater = false;
     const attachAll = (id: string) => {
         const opened = allowedFolders(fullPath).flatMap((folder): AttachedFolder[] => {

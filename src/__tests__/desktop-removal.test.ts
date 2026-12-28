@@ -1,12 +1,13 @@
 import { expect, it, vi } from "vitest";
 import { prepareRemoval, removal, type RemovalPorts } from "../../desktop/src/removal.js";
+import { sessionsOf, type State } from "../../desktop/src/server.js";
 import type { Prepared } from "../../desktop/src/containers.js";
 
 /** `last`: which step ends the last program. */
 function ports(last: "stop" | "endRest" | undefined, more: Partial<RemovalPorts> = {}) {
     let running = true, waited = 0;
     const steps: string[] = [], step = (name: string) => async () => { steps.push(name); if (name === last) running = false; };
-    return {steps,waited:() => waited,all:{inUse:() => running,state:async () => ({sessions:[]}) as unknown as Awaited<ReturnType<RemovalPorts["state"]>>,end:async () => [],
+    return {steps,waited:() => waited,all:{inUse:() => running,state:async () => ({sessions:[],owner:{state:"running"}}) as unknown as Awaited<ReturnType<RemovalPorts["state"]>>,end:async () => [],
         stop:step("stop"),endRest:step("endRest"),cleaning:async () => false,pause:async (time: number) => { waited += time; },now:() => waited,...more} satisfies RemovalPorts};
 }
 
@@ -45,6 +46,23 @@ it("ends nothing while a session runs that the user wants to keep",async () => {
     expect(await prepareRemoval({...all,ask:undefined,endRest:nobody})).toBe(removal.refused);
     expect(nobody).not.toHaveBeenCalled();
     expect(steps).toEqual([]);
+});
+it.each(["silent","incompatible",undefined])("asks when nobody can tell whether sessions run, and ends nothing without an answer (%s)",async owner => {
+    const unknown = async () => ({sessions:[],owner:owner && {state:owner}}) as unknown as Awaited<ReturnType<RemovalPorts["state"]>>;
+    const {all,steps} = ports("stop",{state:unknown}), asked = vi.fn(async () => false);
+    expect(await prepareRemoval(all)).toBe(removal.refused);
+    expect(await prepareRemoval({...all,ask:asked})).toBe(removal.refused);
+    expect([asked.mock.calls,steps]).toEqual([[[[]]],[]]);
+    expect(await prepareRemoval({...all,ask:async () => true})).toBe(removal.ready);
+});
+it("does not ask when the owner of the terminals was only busy for a moment",async () => {
+    let looks = 0;
+    const {all} = ports("stop",{state:async () => ({sessions:[],owner:{state:looks++ ? "absent" : "silent"}}) as unknown as Awaited<ReturnType<RemovalPorts["state"]>>});
+    expect(await prepareRemoval(all)).toBe(removal.ready);
+});
+it("knows that no session runs only from the owner of the terminals",() => {
+    const at = (state: string, sessions: object[] = []) => sessionsOf({sessions,owner:{state},login:"off"} as unknown as State);
+    expect([at("running"),at("absent"),at("silent"),at("incompatible"),at("silent",[{}]),sessionsOf(undefined)]).toEqual(["none","none","unknown","unknown","running","unknown"]);
 });
 const box = {name:"shop"} as Prepared;
 it("asks about containers that go on without a session, and stops them before the server that can do it",async () => {

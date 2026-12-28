@@ -3,6 +3,7 @@ import { basename, dirname, join } from "node:path";
 import { hostGit } from "../../git/adapters/host-git.js";
 import { iterateWorkspaceSourceBasenames } from "../domain/workspace-naming.js";
 import { pathExistsStrict, sameObservedPath } from "./file-identity.js";
+import { isMissingOrEmpty } from "./files.js";
 import { gitLinkKind, unreachableRecordedGitPath } from "./git-links.js";
 import { currentBranch, currentRefArguments, hasGitMetadata, registryContainsWorktree } from "./git-queries.js";
 import {
@@ -129,6 +130,11 @@ function damagedWorkspaceMetadataError(
     workspacePath: string,
     registeredPaths: readonly string[],
 ): Error {
+    if (registeredPaths.length > 0 && registeredPaths.every(isMissingOrEmpty)) return new DamagedWorkspaceMetadataError(
+        `The working trees of ${terminalSafe(workspacePath)} are gone:${registeredPaths.map(path => `\n  ${terminalSafe(path)}`).join("")}`
+        + "\n\nGit still has their branches. Run `ccc @<branch>` in the source folder: it says how to get them back.",
+        [],
+    );
     const paths = registeredPaths.length > 0 ? registeredPaths : [workspacePath];
     const listed = paths.map((path) => `\n  ${terminalSafe(path)}`).join("");
     const repairs = workspaceWorktreeRepairPlan(workspacePath, paths);
@@ -203,8 +209,11 @@ function observeWorktreeWorkspaceBranches(
     const registeredPaths = siblingRegisteredWorkspacePaths(workspacePath);
     // Named, not counted: the operator has to know WHICH checkout to repair, and a workspace
     // with a dozen nested repositories gives no clue otherwise.
+    // One whose folder was deleted or emptied has nothing left to link. Opening the workspace
+    // from its source adds it again.
     const unusableRegisteredPaths = registeredPaths.filter((registeredPath) => (
-        !repositories.some(({ path }) => sameObservedPath(path, registeredPath))
+        !isMissingOrEmpty(registeredPath)
+        && !repositories.some(({ path }) => sameObservedPath(path, registeredPath))
     ));
     if (unusableRegisteredPaths.length > 0) {
         throw damagedWorkspaceMetadataError(workspacePath, unusableRegisteredPaths);

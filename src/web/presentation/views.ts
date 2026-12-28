@@ -2,12 +2,12 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import { isViewDomain, typedNotice, type ViewDomains } from "../../plugin/domain/index.js";
 
-function policy({connectDomains = [],resourceDomains = [],frameDomains = [],baseUriDomains = []}: ViewDomains, page: string) {
+function policy({connectDomains = [],resourceDomains = [],frameDomains = [],baseUriDomains = []}: ViewDomains, pages: string[]) {
     const from = resourceDomains.map(d => " " + d).join(""), only = (list: string[]) => list.join(" ") || "'none'";
     // The document of the view inherits all of this. `frame-src` also keeps it from leaving for another address.
     return ["default-src 'none'","script-src 'unsafe-inline'" + from,"style-src 'unsafe-inline'" + from,"img-src data: blob:" + from,
         "font-src data:" + from,"media-src data: blob:" + from,"connect-src " + only(connectDomains),"frame-src " + only(frameDomains),
-        "base-uri " + only(baseUriDomains),"object-src 'none'","form-action 'none'","frame-ancestors " + page].join("; ");
+        "base-uri " + only(baseUriDomains),"object-src 'none'","form-action 'none'","frame-ancestors " + pages.join(" ")].join("; ");
 }
 /** While CCC moves a panel, the browser does not draw it for a moment. If a frame notices that, it takes the focus from what had it, and nobody
  *  outside can see or undo that. What is left in any other way is left while the page is drawn. An observer reports as soon as it has a size again.
@@ -20,19 +20,19 @@ if(document.hasFocus()&&document.activeElement===document.body)field.focus({prev
 const inView = `<script>(()=>{addEventListener("input",()=>parent.postMessage({jsonrpc:"2.0",method:${JSON.stringify(typedNotice)}},"*"),{once:true,capture:true});
 ${keepsFocus}})()</script>`;
 /** The view lies in a second frame without any origin. This one only passes messages on. */
-const proxy = (page: string) => `<!doctype html><meta charset="utf-8"><style>html,body,iframe{display:block;width:100%;height:100%;margin:0;border:0;background:transparent}</style><script>
-const page=${JSON.stringify(page)},own="ui/notifications/sandbox-",first=${JSON.stringify(inView).replaceAll("</","<\\/")};let view;
+const proxy = (pages: string[]) => `<!doctype html><meta charset="utf-8"><style>html,body,iframe{display:block;width:100%;height:100%;margin:0;border:0;background:transparent}</style><script>
+const pages=${JSON.stringify(pages)},own="ui/notifications/sandbox-",first=${JSON.stringify(inView).replaceAll("</","<\\/")};let view,page;
 addEventListener("message",({source,origin,data})=>{
-if(source===parent&&origin===page){
+if(source===parent&&pages.includes(origin)){page=origin;
 if(data?.method===own+"resource-ready"){if(view)return;view=document.createElement("iframe");view.setAttribute("sandbox","allow-scripts allow-forms");
 view.referrerPolicy="no-referrer";view.srcdoc=data.params.html.replace(/^(\\s|<!--[^]*?-->)*(<!doctype[^>]*>)?/i,start=>start+first);document.body.append(view)}
 else view?.contentWindow.postMessage(data,"*")}
 else if(view&&source===view.contentWindow&&!String(data?.method).startsWith(own))parent.postMessage(data,page)});
-addEventListener("DOMContentLoaded",()=>parent.postMessage({jsonrpc:"2.0",method:own+"proxy-ready",params:{}},page));
+addEventListener("DOMContentLoaded",()=>pages.forEach(p=>parent.postMessage({jsonrpc:"2.0",method:own+"proxy-ready",params:{}},p)));
 </script><body></body>`;
 
 /** A second loopback address for the views of plugins. It serves this one empty frame: no key, no request, no file of CCC. */
-export async function startViews(wanted: number | undefined, page: () => string) {
+export async function startViews(wanted: number | undefined, pages: string[]) {
     let host = "";
     const server = createServer((req,res) => {
         res.setHeader("Cache-Control","no-store");
@@ -44,8 +44,8 @@ export async function startViews(wanted: number | undefined, page: () => string)
         if (req.method !== "GET" || req.headers.host !== host || url?.pathname !== "/view") return void res.writeHead(404).end();
         const domains = (name: string) => url.searchParams.getAll(name).filter(isViewDomain);
         res.setHeader("Content-Security-Policy",policy({connectDomains:domains("connect"),resourceDomains:domains("resource"),
-            frameDomains:domains("frame"),baseUriDomains:domains("base")},page()));
-        res.writeHead(200,{"Content-Type":"text/html; charset=utf-8"}).end(proxy(page()));
+            frameDomains:domains("frame"),baseUriDomains:domains("base")},pages));
+        res.writeHead(200,{"Content-Type":"text/html; charset=utf-8"}).end(proxy(pages));
     });
     const listen = async (port: number) => { server.listen(port,"127.0.0.1"); await once(server,"listening"); };
     if (wanted === undefined) await listen(0); else await listen(wanted).catch(() => listen(0));

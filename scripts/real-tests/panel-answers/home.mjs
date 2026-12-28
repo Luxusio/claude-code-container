@@ -122,6 +122,16 @@ export const parts = {
         await t.settle();
         assert.deepEqual((await t.calls("assistantAnswer")).map(c => c.params),[{question:"q",answer:"왼쪽"}]);
     },
+    async "a main agent that is not installed comes with the button that its words name"(t) {
+        await begin(t);
+        const entries = [{id:"n",at:2,kind:"system",what:"failed",code:"runtime-missing"}];
+        await t.on("assistantRead",{answer:{agreed:true,status:{state:"idle",notice:"n"},working:0,missed:{done:0,attention:0,questions:0,answers:0},entries,more:false,work:{},rules:{}}});
+        await t.tell("assistant.changed");
+        await t.page.getByRole("button",{name:"메인 에이전트와 나눈 대화"}).click();
+        await t.page.getByText("아래 버튼으로 설치하거나").waitFor();
+        await t.page.getByRole("button",{name:"Claude Code 설치"}).click();
+        assert.deepEqual(await t.opened(),[["install",{tool:"claude"}]]);
+    },
     async "an app that is deleted leaves every home"(t) {
         await begin(t,{homes:[home("one"),home("two")]});
         await t.on("dashboardSave",{answer:{}});

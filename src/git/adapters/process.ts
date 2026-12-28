@@ -82,7 +82,7 @@ export const commands = {
         "--format=%(refname)%09%(objectname)%09%(*objectname)%09%(objecttype)%09%(*objecttype)",
         "--format=%(refname)%00%(objectname)%00%(*objectname)%00%(HEAD)%00%(upstream)%00%(worktreepath)%00%(committerdate:unix)%00%(contents:subject)%00%(symref)%00"]},
     "var":{kind:"safe",real:true,known:["GIT_AUTHOR_IDENT"]}, "cat-file -e":{kind:"safe",known:["*"]}, "cat-file blob":{kind:"safe",known:["*"]},
-    "cat-file --batch":{kind:"safe",known:[]}, "ls-files --stage":{kind:"safe",known:["-z"]}, "merge-base":{kind:"safe",known:["--is-ancestor","*"]},
+    "cat-file --batch":{kind:"safe",known:[]}, "ls-files --stage":{kind:"safe",known:["-z"]}, "merge-base":{kind:"safe",known:["--is-ancestor","--fork-point","*"]},
     "ls-tree":{kind:"safe",known:["-r","-z","-l","--full-tree","--name-only","--format=%(objectmode) %(objectname) %(path)","*"]},
     "check-ref-format":{kind:"safe",known:["*"]},
 
@@ -126,6 +126,8 @@ function given(args: Args): string[] {
 }
 
 const own = process.platform !== "win32";
+/** Windows gives the number of a program that has ended to another one, which must not be ended in its place. */
+const endAll = (child: ChildProcess, signal: NodeJS.Signals) => own || (child.exitCode === null && child.signalCode === null) ? endTree(child.pid,signal) : Promise.resolve();
 /** Addresses may carry a login. */
 export const redact = (value: string) => value.replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@]*@/gi,"$1");
 
@@ -165,7 +167,7 @@ export function ask(args: Args, {cwd,env,config = [],input,limit = 4 * 1024 * 10
             if (stopped) return;
             stopped = reason;
             // A program that got away from that may keep the output open. Nobody waits for it.
-            void endTree(child.pid,"SIGKILL").then(() => setTimeout(() => { child.stdout?.destroy(); child.stderr?.destroy(); },2000).unref());
+            void endAll(child,"SIGKILL").then(() => setTimeout(() => { child.stdout?.destroy(); child.stderr?.destroy(); },2000).unref());
         };
         const timer = setTimeout(() => stop("time"),timeout), cancel = () => stop("cancelled");
         signal?.addEventListener("abort",cancel,{once:true});
@@ -241,8 +243,8 @@ export function change(cwd: string, args: Args, options: WriteOptions = {}): Pro
         // Windows knows only one way to end a program.
         const stop = () => {
             if (stopping) return;
-            stopping = endTree(child.pid,"SIGTERM");
-            if (own) setTimeout(() => void endTree(child.pid,"SIGKILL"),3000).unref();
+            stopping = endAll(child,"SIGTERM");
+            if (own) setTimeout(() => void endAll(child,"SIGKILL"),3000).unref();
         };
         const end = () => { timedOut = true; stop(); }, cancel = () => { cancelled = true; stop(); };
         const timer = setTimeout(end,timeout), watch = setInterval(() => {
