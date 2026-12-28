@@ -1787,6 +1787,8 @@ require('node:module').syncBuiltinESMExports();`);
             expect(text).not.toContain("runAs=Default");
             expect(text).not.toContain("runAs=implicit");
 
+            // Nobody waits for the viewer, so it can write its line later than the others.
+            await vi.waitFor(() => expect(readFileSync(logPath, "utf-8").slice(logBefore.length)).toContain("wsb connect --id"), 10000);
             const log = readFileSync(logPath, "utf-8");
             const newLog = log.slice(logBefore.length);
             // Start already created the viewer; missing readiness and login failure must not reconnect.
