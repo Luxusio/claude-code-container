@@ -8613,6 +8613,33 @@ if (process.argv[1] === ${JSON.stringify(join(context.binDir, "xcrun"))}
         } finally { killSpy.mockRestore(); await close(server); cleanupOwner(ownerId); }
     });
 
+    it.each([
+        ["macos", { backend: "macos-vm", provider: "tart" }, { provider: "ssh-screencapture-video", remotePath: "/tmp/video.mov", pid: 24680 }],
+        ["windows", { backend: "windows-sandbox", sandboxId: "12345678-1234-4234-9234-1234567890cc" }, { provider: "windows-helper-frame-archive", sessionId: "recording-1" }],
+    ] as const)("leaves a %s machine on when a session ends while it records, and turns it off when the user forces it", async (stateKey, device, media) => {
+        const cwd = `/project/broker-cleanup-recording-${stateKey}`, ownerId = deviceLabOwnerId(cwd), deviceId = "recording-machine";
+        const recording = { active: true, runtimeId: "recording-runtime", localPath: "/project/video", ...media };
+        const root = writeBrokerDevices(ownerId, stateKey, [{ id: deviceId, status: "running", ...device, ...(stateKey === "macos" ? { providerInstance: `ccc-${ownerId}-recording` } : {}), recording }]);
+        const saved = () => JSON.parse(readFileSync(join(root, "devices.json"), "utf8")).devices[0];
+        const commandRunner = vi.fn(command => ({ mode: command.mode, provider: command.provider, status: 0, stdout: "", stderr: "" }));
+        const server = createDeviceBrokerServer({ cwd, host: "127.0.0.1", port: 0, providerPaths: { tart: "/fake/tart", wsb: "wsb" }, commandRunner });
+        const baseUrl = await listen(server);
+        const invoke = async (method: string, params: Record<string, unknown>) => (await fetch(ownerRpcEndpoint(baseUrl, ownerId), {
+            method: "POST", headers: ownerRpcHeaders(ownerId), body: JSON.stringify({ method, params }),
+        })).json();
+        const stops = () => commandRunner.mock.calls.filter(([command]) => command.args?.includes("stop"));
+        try {
+            expect(await invoke("broker.cleanup.owner", { backend: device.backend })).toMatchObject({ ok: false, result: { failed: 1, changedDevices: 0,
+                results: [{ stateKey, devices: [{ deviceId, recording: { cleared: false, signal: { reason: "recording-not-fetched" } } }] }] } });
+            expect(stops()).toEqual([]);
+            expect(saved()).toMatchObject({ status: "running", recording });
+            const forced = await invoke("broker.command.invoke", { command: "device_stop", backend: device.backend, deviceId, force: true });
+            expect(forced, JSON.stringify(forced)).toMatchObject({ ok: true });
+            expect(stops()).toHaveLength(1);
+            expect(saved()).toMatchObject({ status: "stopped", recording: null });
+        } finally { await close(server); cleanupOwner(ownerId); }
+    });
+
     it.each(["pending", "copied", "active"] as const)("retains the exact physical recording attachment through default owner cleanup of %s media and permits recovery", async phase => {
         const cwd = `/project/broker-recording-physical-cleanup-${phase}`, ownerId = deviceLabOwnerId(cwd), deviceId = "physical-pending-cleanup", serial = `USB-PENDING-CLEANUP-${phase}`;
         const processIdentity = readDeviceRuntimeProcessIdentity(process.pid);

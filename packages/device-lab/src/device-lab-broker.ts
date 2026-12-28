@@ -696,6 +696,7 @@ type NormalizedBrokerOptions = {
     trustedCliPaths: string[];
     portProcessResolver: BrokerPortProcessResolver;
     strictAppiumPortOwnership: boolean;
+    /** Only while the devices of an ended session are being stopped. */
     cleanupObservation?: { changed: boolean; auxiliary?: AuxiliaryOutcome; execution?: ProviderCommandResult };
     cleanupDeadlineAt?: number;
 };
@@ -9746,13 +9747,13 @@ function cancelBrokerWindowsMinimizeWatchdog(ownerId: string, deviceId: string) 
 }
 
 function cleanupLifecycleAuxiliaryRuntime(ownerId: string, parsed: CommandParamSuccess, normalized: NormalizedBrokerOptions, expected: unknown) {
-    const outcome = brokerOwnerCleanupApplication(normalized).auxiliary(ownerId, parsed, expected);
+    const outcome = brokerOwnerCleanupApplication(normalized).auxiliary(ownerId, { ...parsed, unasked: normalized.cleanupObservation !== undefined }, expected);
     if (normalized.cleanupObservation) normalized.cleanupObservation.auxiliary = outcome;
     return outcome;
 }
 
 async function cleanupLifecycleAuxiliaryRuntimeAsync(ownerId: string, parsed: CommandParamSuccess, normalized: NormalizedBrokerOptions, expected: unknown) {
-    const outcome = await brokerOwnerCleanupApplication(normalized).auxiliaryAsync(ownerId, parsed, expected, {
+    const outcome = await brokerOwnerCleanupApplication(normalized).auxiliaryAsync(ownerId, { ...parsed, unasked: normalized.cleanupObservation !== undefined }, expected, {
         terminateAppium: (runtime, stillCurrent) => cleanupAppiumTerminationAsync(runtime, normalized, stillCurrent),
         signalRecording: (runtime, stillCurrent) => cleanupRecordingTerminationAsync(runtime, normalized, stillCurrent),
     });
