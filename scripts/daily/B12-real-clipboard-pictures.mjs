@@ -1,11 +1,11 @@
-// B6: pictures and files of the real clipboard into the real Claude Code and Codex, in the conversation and in the terminal.
+// B12: pictures and files of the real clipboard into the real Claude Code and Codex, in the conversation and in the terminal.
 import { strict as assert } from "node:assert";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { copy, openWindow, place, png, where } from "./clipboard.mjs";
 import { task } from "./kit.mjs";
 
-await task("B6","그림과 파일 붙여넣기" + (where === "app" ? " (앱)" : ""),async t => {
+await task("B12","진짜 클립보드의 그림과 파일" + (where === "app" ? " (앱)" : ""),async t => {
     const project = t.folder("가게 shop",{git:true}), elsewhere = t.folder("내 사진 (여름)");
     const save = (name, ...size) => { const file = join(elsewhere,name); writeFileSync(file,png(...size)); return file; };
     const first = save("간판 sign.png",321,123), second = save("메뉴판's.png",222,111), large = save("큰 그림.png",1500,1000,true);

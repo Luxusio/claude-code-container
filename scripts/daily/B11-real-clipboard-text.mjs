@@ -1,11 +1,11 @@
-// B5: text of the real clipboard into the real Claude Code and Codex, in the conversation and in the terminal.
+// B11: text of the real clipboard into the real Claude Code and Codex, in the conversation and in the terminal.
 import { strict as assert } from "node:assert";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { copy, openWindow, place, png, where } from "./clipboard.mjs";
 import { task } from "./kit.mjs";
 
-await task("B5","글 붙여넣기" + (where === "app" ? " (앱)" : ""),async t => {
+await task("B11","진짜 클립보드의 글" + (where === "app" ? " (앱)" : ""),async t => {
     const project = t.folder("가게 shop",{git:true}), picture = join(project,"간판 sign.png");
     writeFileSync(picture,png(321,123));
     t.settleClaude(project);

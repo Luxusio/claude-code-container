@@ -1,4 +1,5 @@
-// B11: Ctrl+V in a terminal, into the real Claude Code and Codex in a container of CCC. Linux with Docker, a display and xclip.
+// B13: Ctrl+V in a terminal, into the real Claude Code and Codex in a container of CCC. Linux with Docker, a display and xclip.
+// The display must not be :99. That is the one of the container, which shares the network with a computer of Linux.
 // Pictures come from the clipboard of the computer, which the container itself cannot see.
 import { strict as assert } from "node:assert";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -8,7 +9,7 @@ import * as codex from "../real-tests/fixtures/codex-model.mjs";
 import { copy, png, sizeOf } from "./clipboard.mjs";
 import { delay, task, until } from "./kit.mjs";
 
-await task("B11","컨테이너 안에 붙여넣기",async t => {
+await task("B13","컨테이너 안에 그림 붙여넣기",async t => {
     if (process.platform !== "linux") return t.skip("all","Docker is on GitHub's Linux only");
     const project = t.folder("shop",{git:true,files:{"mise.toml":"[tools]\n"}}), picture = join(project,"sign.png"), other = join(project,"menu.png");
     writeFileSync(picture,png(321,123));
@@ -28,7 +29,8 @@ await task("B11","컨테이너 안에 붙여넣기",async t => {
             terminal.enter("ccc " + tool);
             await until(() => /Yes, I accept|manual mode|bypass permissions on|for shortcuts|Ask Codex/.test(terminal.screen()),tool + " is ready",180000);
             if (terminal.screen().includes("Yes, I accept")) { terminal.type("\x1b[B"); await delay(500); terminal.enter(); }
-            await delay(3000);
+            await delay(4000);
+            if (terminal.screen().includes("Make auto mode your default")) { terminal.type("\x1b"); await delay(1000); }
             return true;
         });
         if (!ready) { terminal.interrupt(); continue; }
