@@ -67,7 +67,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     // Programs count an emoji as two columns. Counted as one, everything behind it on the line is out of place.
     term.loadAddon(new Unicode11Addon());
     term.unicode.activeVersion = "11";
-    const listeners = new Set<() => void>(), sent = new Set<() => void>();
+    const listeners = new Set<() => void>(), sent = new Set<() => void>(), printed = new Set<() => void>();
     let status: TerminalStatus = {state:"connecting",owner:false,connected:true,answered:false};
     /** Code of the failure that is shown. The same one again brings no news. */
     let failure = "";
@@ -297,6 +297,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             }
             // A window that types has its own size already, and the program follows it.
             if (output.data) await print(output.data,!status.owner || cursor < goal ? sizes : []);
+            if (output.data) for (const listener of [...printed]) listener();
             cursor = output.cursor;
             if (end === undefined ? output.data.length < 60000 : cursor >= goal) replaying = false;
             if (sizes.length && !status.owner && cursor >= goal) sized(output);
@@ -353,6 +354,14 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         status: () => status,
         /** The line that was being typed has gone to the program, or the user dropped it. */
         onSent(listener: () => void) { sent.add(listener); return () => { sent.delete(listener); }; },
+        /** The program has printed something. */
+        onPrinted(listener: () => void) { printed.add(listener); return () => { printed.delete(listener); }; },
+        /** What is on the screen now, and where its last line ends, in pixels from the top. */
+        screen() {
+            const {active} = term.buffer, lines = Array.from({length:term.rows},(_,i) => active.getLine(active.baseY + i)?.translateToString(true) ?? "");
+            const height = (root.querySelector(".xterm-screen")?.clientHeight ?? 0) / term.rows;
+            return {text:lines.join("\n"),end:lines.reduce((last,l,i) => l.trim() ? i + 1 : last,0) * height};
+        },
         onStatus(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
         /** Only stops reading and drawing. Hiding the element is up to its owner, because that takes the keyboard focus. */
         setVisible(next: boolean) {
@@ -405,6 +414,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             offTheme();
             seen.disconnect();
             listeners.clear();
+            printed.clear();
             term.dispose();
             root.remove();
         },

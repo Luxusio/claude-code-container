@@ -87,7 +87,7 @@ Object.assign(common,{
     "environment-unknown":"이 폴더의 Docker 컨테이너가 아직 실행 중인지 확인하지 못해 폴더를 지우지 않았습니다. Docker가 응답하는지 확인한 뒤 다시 시도하세요.",
     "agents-unavailable":"지금은 이 프로젝트에서 에이전트를 시작할 수 없습니다. 서버 출력에서 원인을 확인하세요.",
     "unknown-account":"선택한 계정이 이 프로필에 연결되어 있지 않습니다. 계정을 다시 고르세요.",
-    "not-protected":"세션은 이미 실행 중입니다. 다만 다른 ccc 명령이 컨테이너를 멈추지 않도록 보호하지 못했습니다. 다시 시도하세요. 같은 세션의 보호만 다시 시도합니다. 취소해도 세션은 실행 중이며 왼쪽 목록에 있습니다.",
+    "not-protected":"세션은 이미 실행 중입니다. 다만 다른 ccc 명령이 컨테이너를 멈추지 않도록 보호하지 못했습니다. 다시 시도하세요. 같은 세션의 보호만 다시 시도합니다. 취소해도 세션은 실행 중이며 프로젝트의 스레드 목록에 있습니다.",
     "tool-file-missing":"이 경로에 파일이 없습니다. 경로를 확인한 뒤 다시 입력하세요.",
     "tool-file-broken":({why}: Record<string,unknown>) => "이 파일은 실행되지 않습니다. 다른 파일을 고르거나 도구를 다시 설치하세요." + (typeof why === "string" ? "\n" + why : ""),
     "runtime-missing":({tool}: Record<string,unknown>) => lacking(tool),

@@ -1,6 +1,6 @@
 import type { App, Scope } from "../app/contract";
 import { register } from "../app/errors";
-import { archiveTold } from "./archive-told";
+import { archiveOver, archiveTold } from "./archive-told";
 import type { FoundTalk } from "./past";
 import { talkName, toolName } from "./parts/state";
 import { archiveChanged } from "./talks";
@@ -29,7 +29,8 @@ export async function archiveTalk(app: App, talk: FoundTalk, scope: Scope = {}, 
             done:({inTool}) => archiveWords(archived,inTool,toolName(runtime)),
             run:send => send<{inTool: boolean}>("conversationArchive",{runtime,environment,profile,conversation:id,archived})});
         archiveChanged();
-        if (!told) archiveTold(app,"‘" + talkName(talk) + "’ 대화" + (archived ? "를 " : "의 ") + archiveWords(archived,value.inTool,toolName(runtime)),
+        if (told) archiveOver();
+        else archiveTold(app,"‘" + talkName(talk) + "’ 대화" + (archived ? "를 " : "의 ") + archiveWords(archived,value.inTool,toolName(runtime)),
             archived ? {undo:() => archiveTalk(app,{...talk,archived:true},scope,open)} : {open});
         return true;
     } catch (error) { app.failed(error,{scope}); return false; }
