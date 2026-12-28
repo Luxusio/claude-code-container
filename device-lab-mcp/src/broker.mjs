@@ -1542,7 +1542,7 @@ function launchedBrokerProcessVerification(runtime, port, host, statusBroker, op
     const attestedRuntime = statusPid === Number(runtime?.pid)
         && statusStartedAt
         && statusStartToken
-        && (!runtimeStartToken || runtimeStartToken === statusStartToken)
+        && (!runtimeStartToken || startTokenAgrees(statusPid, runtimeStartToken, statusStartToken))
         ? { ...runtime, startedAt: statusStartedAt, processStartToken: statusStartToken }
         : runtime;
     const verification = reusableBrokerProcessVerification(

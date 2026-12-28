@@ -2295,11 +2295,12 @@ export function verifySpawnedHostBrokerListenerForTest(
         status?: string | null;
     } = {},
 ): boolean {
+    const sameStart = (other: string | null | undefined) => pid !== null && deviceRuntimeStartTokenAgrees(pid, startTokens.spawned, other);
     const tokenEvidenceProvided = Boolean(startTokens.spawned || startTokens.listener || startTokens.status);
     const startTokensVerified = !tokenEvidenceProvided || Boolean(
         startTokens.spawned
-        && startTokens.spawned === startTokens.listener
-        && startTokens.spawned === startTokens.status,
+        && sameStart(startTokens.listener)
+        && sameStart(startTokens.status),
     );
     const commandLineIdentityVerified = Boolean(
         pid
@@ -2316,8 +2317,8 @@ export function verifySpawnedHostBrokerListenerForTest(
         && !listener.commandLine?.trim()
         && (!spawnedIdentity || (listenerIdentity && deviceRuntimeProcessIdentityMatches(spawnedIdentity, listenerIdentity)))
         && startTokens.spawned
-        && startTokens.spawned === startTokens.listener
-        && startTokens.spawned === startTokens.status,
+        && sameStart(startTokens.listener)
+        && sameStart(startTokens.status),
     );
     return commandLineIdentityVerified || redactedStartTokenVerified;
 }
