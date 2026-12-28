@@ -91,8 +91,11 @@ export function createDocuments({store,now,known,changed,refuse}: DocumentPorts)
             });
             changed(kind,id,revision);
         },
-        /** Only what the user saved. The built-in version belongs to each CCC. */
-        saved(): Entry[] { const content = store.read(); return (["dashboard","layout"] as const).flatMap(kind => content[kind].map(({doc}) => ({kind,doc}))); },
+        /** Only what the user saved, of each kind first what is in use. The built-in version belongs to each CCC. */
+        saved(): Entry[] {
+            const content = store.read(), used = (kind: Kind, id: string) => Number(id === content.selected[kind]);
+            return (["dashboard","layout"] as const).flatMap(kind => [...content[kind]].sort((a,b) => used(kind,b.id) - used(kind,a.id)).map(({doc}) => ({kind,doc})));
+        },
         /** What an import would change. Nothing is written, started or installed. */
         review(entries: Entry[]): Review[] {
             const content = store.read(), about = known();
@@ -101,21 +104,28 @@ export function createDocuments({store,now,known,changed,refuse}: DocumentPorts)
                 return {kind,doc,id,exists:Boolean(current),revision:current?.revision ?? 0,changes:current && !oversized(doc) ? difference(current.doc,doc) : [],problems:tolerate(check(kind,doc,about),"all")};
             });
         },
-        /** All or nothing. Every entry carries the revision that was reviewed. */
+        /** All or nothing. Every entry carries the revision that was reviewed. Where the user had nothing of a kind, the first one is used from now on.
+         *  `chosen`: the kinds for which that happened. */
         accept(entries: (Entry & {revision: number})[], also: () => void = () => {}) {
             for (const {kind,doc} of entries) verified(kind,doc,undefined,true);
             const names = entries.map(e => e.kind + "/" + idOf(e.doc));
             if (new Set(names).size !== names.length) throw refuse("invalid","같은 ID가 두 번 들어 있습니다.");
-            const written = store.update(content => {
+            const {written,chosen} = store.update(content => {
+                const fresh = (["dashboard","layout"] as const).filter(kind => !content[kind].length);
                 const list = entries.map(entry => ({entry,current:items(content,entry.kind).find(i => i.id === idOf(entry.doc))}));
                 if (list.some(({entry,current}) => (current?.revision ?? 0) !== entry.revision)) throw refuse("changed","확인한 뒤에 화면 설정이 바뀌었습니다. 다시 확인하세요.");
                 const result = list.filter(({entry,current}) => !current || !sameDocument(current.doc,entry.doc))
                     .map(({entry}) => ({kind:entry.kind,id:idOf(entry.doc),revision:write(content,entry.kind,entry.doc)}));
+                const chosen = fresh.filter(kind => {
+                    const first = entries.find(e => e.kind === kind);
+                    if (first) content.selected[kind] = idOf(first.doc);
+                    return first;
+                });
                 also(); // a refusal here leaves the documents as they were
-                return result;
+                return {written:result,chosen};
             });
             for (const {kind,id,revision} of written) changed(kind,id,revision);
-            return written.length;
+            return {written:written.length,chosen};
         },
     };
 }

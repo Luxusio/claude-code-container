@@ -6,7 +6,7 @@ import { pageStyles } from "../../lib/page-styles.mjs";
 /** Runs in the page. `held` has what the server was asked and has not answered. */
 const entry = `
 import { createChange } from "./web/app/change";
-import { RequestError } from "./web/app/contract";
+import { aboutOf, RequestError } from "./web/app/contract";
 import { explain } from "./web/app/errors";
 import "./web/app/messages";
 import { createHost } from "./web/app/host";
@@ -24,17 +24,17 @@ import { h } from "./web/ui/element";
 
 const calls = [], said = [], failures = [], listeners = new Set(), rules = new Map(), opened = [], connected = new Set();
 let number = 0;
-const problem = ({code = "refused",text = "안 됩니다.",kind = "state",uncertain = false,details},action) => new RequestError(code,text,details,{kind,uncertain,action});
+const problem = ({code = "refused",text = "안 됩니다.",kind = "state",uncertain = false,details},action,params) => new RequestError(code,text,details,{kind,uncertain,action,about:aboutOf(params)});
 function send(action,params = {},signal) {
     const call = {number:++number,action,params:JSON.parse(JSON.stringify(params))};
     calls.push(call);
     return new Promise((done,failed) => {
-        Object.assign(call,{done,failed:how => failed(problem(how,action))});
+        Object.assign(call,{done,failed:how => failed(problem(how,action,params))});
         signal?.addEventListener("abort",() => { call.gone = true; failed(new RequestError("aborted","요청을 취소했습니다.")); });
         if (signal?.aborted) failed(new RequestError("aborted","요청을 취소했습니다."));
         const rule = rules.get(action);
         if (!rule || rule.held) { call.open = true; return; }
-        if (rule.failure) return failed(problem(rule.failure,action));
+        if (rule.failure) return failed(problem(rule.failure,action,params));
         done(structuredClone(typeof rule.answer === "function" ? rule.answer(call.params) : rule.answer));
     });
 }
@@ -64,6 +64,8 @@ globalThis.t = {calls,said,failures,opened,agrees:true,
     async panel(id,scope) { host = createHost(panels.find(p => p.id === id),root,app,scope); host.setVisible(true); await host.ready; },
     /** The menu of the page above the panel asks for this. */
     edit:() => homes().edit(),
+    /** Puts a widget on the home that is shown. */
+    put(id) { homes().save(send,doc => ({...doc,widgets:[...doc.widgets,{id,type:"ccc.usage",rect:[0,0,3,3]}]})).catch(error => fail(error)); },
     scope:scope => host.setScope(scope), visible:on => host.setVisible(on), close:() => host.dispose(), dirty:() => (host ?? talk).dirty(),
     /** The list on the left, over the real store. */
     async sidebar() {
@@ -122,7 +124,7 @@ export async function openPanels(browser) {
         const t = name => (...given) => page.evaluate(([to,all]) => globalThis.t[to](...all),[name,given]);
         /** What was asked with this name, the earliest first. */
         const calls = action => page.evaluate(wanted => globalThis.t.calls.filter(c => c.action === wanted).map(({number,params,open,gone}) => ({number,params,open:!!open,gone:!!gone})),action);
-        return {page,errors,calls,...Object.fromEntries(["state","on","answer","fail","tell","panel","edit","scope","visible","close","dirty","talk","talkOf","threads","sidebar","go","pluginView","terminal","newSession","relink","row","dock","dockOpen"].map(name => [name,t(name)])),
+        return {page,errors,calls,...Object.fromEntries(["state","on","answer","fail","tell","panel","edit","put","scope","visible","close","dirty","talk","talkOf","threads","sidebar","go","pluginView","terminal","newSession","relink","row","dock","dockOpen"].map(name => [name,t(name)])),
             said:() => page.evaluate(() => globalThis.t.said), failures:() => page.evaluate(() => globalThis.t.failures), opened:() => page.evaluate(() => globalThis.t.opened),
             agrees:yes => page.evaluate(value => { globalThis.t.agrees = value; },yes),
             /** The next one that waits for its answer. */

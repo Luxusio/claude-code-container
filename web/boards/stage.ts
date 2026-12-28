@@ -11,8 +11,10 @@ import { createIssues, type Issue } from "./source";
 export interface Around {
     /** The sessions that work on the issues of the list. Other parts of the page then need not show them. */
     covers(sessions: string[]): void;
-    /** How many of them nobody has begun. Undefined if that is not known. */
-    open?(count: number | undefined): void;
+    /** `open`: how many of them nobody has begun, undefined if that is not known. `asked`: how many wait for the user. */
+    counts?(open: number | undefined, asked: number): void;
+    /** The home in which the list stands. */
+    home: string | undefined;
 }
 const at = (s: {project: string; session: string}) => s.project + " " + s.session;
 
@@ -36,11 +38,10 @@ export function mountStage(root: HTMLElement, app: App, entry: WidgetEntry, cata
         more = !!now && "issues" in now && now.more;
         if (now && "setup" in now) content.replaceChildren(empty(now.setup.text,now.setup.action ? {action:now.setup.action} : {}));
         else if (!now) content.replaceChildren();
-        around.open?.(known ? issues.filter(i => !i.progress).length : undefined);
         around.covers(issues.flatMap(i => i.progress?.session ? [i.progress.session.session] : []));
         notices.setScope?.({});
         draw();
-    });
+    },around.home);
     const of = (n: {project?: string; session?: string}) => n.project && n.session ? issues.find(i => i.progress?.session && at(i.progress.session) === at({project:n.project!,session:n.session!})) : undefined;
     const notices = mountNotices(asks,app,{silent:true,lead:true,shows:n => !!of(n),key:() => JSON.stringify(issues.map(i => i.progress?.session?.session)),
         names(n) {
@@ -58,6 +59,8 @@ export function mountStage(root: HTMLElement, app: App, entry: WidgetEntry, cata
 
     let folded: HTMLDetailsElement | undefined;
     function draw() {
+        const waiting = issues.filter(i => i.progress?.state === "attention");
+        around.counts?.(known ? issues.filter(i => !i.progress).length : undefined,Math.max(waiting.length,asked));
         if (!known) { needs.hidden = true; return; }
         const query = words.value.trim().toLowerCase(), found = issues.filter(i => !query || (i.key + " " + i.title).toLowerCase().includes(query));
         const line = (i: Issue) => issueRow(i,{label,blocked,start:again => start(i,again),open:() => { if (i.progress) open(i.progress); }},true);

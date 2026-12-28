@@ -32,7 +32,7 @@ export const parts = {
         const current = {defaultTool:"claude",inbox:{showRead:false,refreshSeconds:10},usage:{warningPercent:20}};
         await t.on("dashboardCatalog",{answer:{widgets:[],automations:[],projects:[],panels:[]}});
         await t.on("dashboardList",{answer:{items:[]}});
-        await t.on("settingsApply",{answer:{written:0}});
+        await t.on("settingsApply",{answer:{written:0,chosen:[]}});
         await t.panel("settings-file",{});
         async function choose(incoming) {
             await t.on("settingsReview",{answer:{general:{current,incoming},documents:[]}});
