@@ -1817,11 +1817,7 @@ function startProjectContainerLocked(
             type: "tmpfs",
             presence: "additive",
         },
-        filesystemBind(
-            currentDeviceLabOwnerRoot,
-            `/home/ccc/.ccc/devices/owners/${currentDeviceLabOwnerId}`,
-            true,
-        ),
+        { ...filesystemBind(currentDeviceLabOwnerRoot, `/home/ccc/.ccc/devices/owners/${currentDeviceLabOwnerId}`, true), earlierWritable: true },
         filesystemBind(preparedDeviceLabSources.containerRoot.path, CONTAINER_DEVICES_CONTAINER_DIR, false),
         {
             hostPath: "tmpfs",

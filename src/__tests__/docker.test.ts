@@ -4168,6 +4168,11 @@ describe("docker.ts module exports", () => {
                     && !item.Destination.startsWith("/home/ccc/.ccc/devices/")
                 ));
             }],
+            ["owner folder of an earlier version that the container can write", (value: ReturnType<typeof JSON.parse>) => {
+                const mount = value.Mounts.find((item: { Destination: string }) => item.Destination.startsWith("/home/ccc/.ccc/devices/owners/"));
+                expect(mount.RW).toBe(false);
+                mount.RW = true;
+            }],
         ])("joins a running managed container with deferred %s", (_name, mutate) => {
             const inspected = JSON.parse(fullCredentialMountsJson());
             mutate(inspected);
