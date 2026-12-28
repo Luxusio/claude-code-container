@@ -1,7 +1,7 @@
 import assert from "assert/strict";
 import { spawn } from "child_process";
 import { createHash } from "crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { dirname, join, resolve } from "path";
 import { fileURLToPath, pathToFileURL } from "url";
@@ -52,6 +52,9 @@ const unrelatedHyperVNetworks = {
     addresses: [{ interfaceAlias: "vEthernet (User virtual switch)", address: "10.42.0.1", prefixLength: 24 }],
 };
 
+/** By its real path: on macOS the temporary folder is reached through a link, and the storage follows that. */
+const temporary = prefix => realpathSync(mkdtempSync(prefix));
+
 test("resolves Android AVD storage using Android SDK environment precedence", () => {
     assert.equal(androidAvdHome({ home: "/home/test", env: { ANDROID_AVD_HOME: "/avds", ANDROID_USER_HOME: "/android-user" } }), resolve("/avds"));
     assert.equal(androidAvdHome({ home: "/home/test", env: { ANDROID_USER_HOME: "/android-user" } }), resolve("/android-user", "avd"));
@@ -61,7 +64,7 @@ test("resolves Android AVD storage using Android SDK environment precedence", ()
 });
 
 test("removes only exact owner-scoped Android AVD artifacts", () => {
-    const home = mkdtempSync(join(tmpdir(), "ccc-avd-storage-"));
+    const home = temporary(join(tmpdir(), "ccc-avd-storage-"));
     const avdRoot = join(home, ".android", "avd");
     const owner = "0123456789abcdef";
     const owned = `ccc-${owner}-real-android-e2e-stale`;
@@ -98,8 +101,8 @@ test("removes only exact owner-scoped Android AVD artifacts", () => {
 });
 
 test("fails closed on symbolic Android AVD artifacts", () => {
-    const home = mkdtempSync(join(tmpdir(), "ccc-avd-symlink-"));
-    const outside = mkdtempSync(join(tmpdir(), "ccc-avd-outside-"));
+    const home = temporary(join(tmpdir(), "ccc-avd-symlink-"));
+    const outside = temporary(join(tmpdir(), "ccc-avd-outside-"));
     const avdRoot = join(home, ".android", "avd");
     const owner = "0123456789abcdef";
     const owned = `ccc-${owner}-real-android-e2e-link`;
@@ -115,7 +118,7 @@ test("fails closed on symbolic Android AVD artifacts", () => {
 });
 
 test("fails closed on mounted Android AVD artifacts even on the same filesystem", () => {
-    const home = mkdtempSync(join(tmpdir(), "ccc-avd-mount-"));
+    const home = temporary(join(tmpdir(), "ccc-avd-mount-"));
     const avdRoot = join(home, ".android", "avd");
     const owner = "0123456789abcdef";
     const owned = `ccc-${owner}-real-android-e2e-mounted`;
@@ -136,7 +139,7 @@ test("fails closed on mounted Android AVD artifacts even on the same filesystem"
 });
 
 test("fails closed on nested mount points in fresh and quarantined Android AVD trees", () => {
-    const home = mkdtempSync(join(tmpdir(), "ccc-avd-nested-mount-"));
+    const home = temporary(join(tmpdir(), "ccc-avd-nested-mount-"));
     const avdRoot = join(home, ".android", "avd");
     const owner = "0123456789abcdef";
     const fresh = `ccc-${owner}-real-android-e2e-nested-mounted`;
@@ -173,8 +176,8 @@ test("fails closed on nested mount points in fresh and quarantined Android AVD t
 });
 
 test("follows a link to the Android AVD storage once and refuses a link below it", () => {
-    const home = mkdtempSync(join(tmpdir(), "ccc-avd-root-link-"));
-    const outside = mkdtempSync(join(tmpdir(), "ccc-avd-root-outside-"));
+    const home = temporary(join(tmpdir(), "ccc-avd-root-link-"));
+    const outside = temporary(join(tmpdir(), "ccc-avd-root-outside-"));
     const owner = "0123456789abcdef";
     const owned = `ccc-${owner}-real-android-e2e-root-link`;
     try {
@@ -194,7 +197,7 @@ test("follows a link to the Android AVD storage once and refuses a link below it
 });
 
 test("preserves a same-name Android AVD generation recreated during cleanup", () => {
-    const home = mkdtempSync(join(tmpdir(), "ccc-avd-recreated-"));
+    const home = temporary(join(tmpdir(), "ccc-avd-recreated-"));
     const avdRoot = join(home, ".android", "avd");
     const owner = "0123456789abcdef";
     const owned = `ccc-${owner}-real-android-e2e-recreated`;
@@ -219,7 +222,7 @@ test("preserves a same-name Android AVD generation recreated during cleanup", ()
 });
 
 test("recovers owner-scoped Android AVD quarantine left by an interrupted cleanup", () => {
-    const home = mkdtempSync(join(tmpdir(), "ccc-avd-quarantine-"));
+    const home = temporary(join(tmpdir(), "ccc-avd-quarantine-"));
     const avdRoot = join(home, ".android", "avd");
     const owner = "0123456789abcdef";
     const owned = `ccc-${owner}-real-android-e2e-interrupted`;
@@ -246,7 +249,7 @@ test("recovers owner-scoped Android AVD quarantine left by an interrupted cleanu
 });
 
 test("restores a quarantined Android AVD when final liveness verification fails", () => {
-    const home = mkdtempSync(join(tmpdir(), "ccc-avd-final-liveness-"));
+    const home = temporary(join(tmpdir(), "ccc-avd-final-liveness-"));
     const avdRoot = join(home, ".android", "avd");
     const owner = "0123456789abcdef";
     const owned = `ccc-${owner}-real-android-e2e-became-active`;
@@ -477,7 +480,7 @@ test("configures the selected physical Android serial without overriding explici
 });
 
 test("removes only immediate test-prefixed temporary artifacts", () => {
-    const root = mkdtempSync(join(tmpdir(), "ccc-real-cycle-temp-"));
+    const root = temporary(join(tmpdir(), "ccc-real-cycle-temp-"));
     const artifact = join(root, "ccc-windows-sandbox-e2e-stale");
     const unrelated = join(root, "unrelated");
     try {
@@ -576,8 +579,8 @@ test("lists live Android emulator AVD identities and fails closed on identity er
 });
 
 test("recovers only verified current-owner Android emulator E2E residue", async () => {
-    const home = mkdtempSync(join(tmpdir(), "ccc-android-recovery-home-"));
-    const tempRoot = mkdtempSync(join(tmpdir(), "ccc-android-recovery-temp-"));
+    const home = temporary(join(tmpdir(), "ccc-android-recovery-home-"));
+    const tempRoot = temporary(join(tmpdir(), "ccc-android-recovery-temp-"));
     const owner = "0123456789abcdef";
     const deviceId = "android-real-e2e-stale";
     const stateAvd = `ccc-${owner}-real-android-e2e-stale`;
@@ -622,7 +625,7 @@ test("recovers only verified current-owner Android emulator E2E residue", async 
 });
 
 test("Android residue recovery rejects foreign state ownership and active orphan AVDs", async () => {
-    const home = mkdtempSync(join(tmpdir(), "ccc-android-recovery-guard-"));
+    const home = temporary(join(tmpdir(), "ccc-android-recovery-guard-"));
     const owner = "0123456789abcdef";
     const backendRoot = join(home, ".ccc", "devices", "owners", owner, "android");
     const statePath = join(backendRoot, "devices.json");
@@ -644,8 +647,8 @@ test("Android residue recovery rejects foreign state ownership and active orphan
 });
 
 test("recovers verified current-owner Android physical E2E residue", async () => {
-    const home = mkdtempSync(join(tmpdir(), "ccc-android-device-recovery-home-"));
-    const tempRoot = mkdtempSync(join(tmpdir(), "ccc-android-device-recovery-temp-"));
+    const home = temporary(join(tmpdir(), "ccc-android-device-recovery-home-"));
+    const tempRoot = temporary(join(tmpdir(), "ccc-android-device-recovery-temp-"));
     const owner = "0123456789abcdef";
     const deviceId = "android-device-real-e2e-stale";
     const backendRoot = join(home, ".ccc", "devices", "owners", owner, "android-device");
@@ -688,7 +691,7 @@ test("recovers verified current-owner Android physical E2E residue", async () =>
 });
 
 test("recovers a fresh Android physical aggregate orphan only in lock-absent mode", async () => {
-    const home = mkdtempSync(join(tmpdir(), "ccc-android-device-fresh-orphan-"));
+    const home = temporary(join(tmpdir(), "ccc-android-device-fresh-orphan-"));
     const owner = "0123456789abcdef";
     const lease = {
         backend: "android-device",
@@ -726,7 +729,7 @@ test("recovers a fresh Android physical aggregate orphan only in lock-absent mod
 });
 
 test("Android physical recovery rejects foreign state and lease conflicts", async () => {
-    const home = mkdtempSync(join(tmpdir(), "ccc-android-device-recovery-guard-"));
+    const home = temporary(join(tmpdir(), "ccc-android-device-recovery-guard-"));
     const owner = "0123456789abcdef";
     const backendRoot = join(home, ".ccc", "devices", "owners", owner, "android-device");
     const statePath = join(backendRoot, "devices.json");
@@ -772,7 +775,7 @@ test("gives back only the exact phone lease that nobody holds", () => {
 });
 
 test("detects a test-created AVD that is absent from CCC state", () => {
-    const home = mkdtempSync(join(tmpdir(), "ccc-real-cycle-avd-"));
+    const home = temporary(join(tmpdir(), "ccc-real-cycle-avd-"));
     try {
         const residue = inspectTestOwnedResidue("android-emulator", {
             home,
@@ -790,7 +793,7 @@ test("detects a test-created AVD that is absent from CCC state", () => {
 });
 
 test("detects and recovers an owner-scoped AVD directory omitted by avdmanager", async () => {
-    const home = mkdtempSync(join(tmpdir(), "ccc-real-cycle-avd-directory-"));
+    const home = temporary(join(tmpdir(), "ccc-real-cycle-avd-directory-"));
     const owner = "0123456789abcdef";
     const avdName = `ccc-${owner}-real-android-e2e-unregistered`;
     const avdRoot = join(home, ".android", "avd");
@@ -825,7 +828,7 @@ test("detects and recovers an owner-scoped AVD directory omitted by avdmanager",
 });
 
 test("removes Android E2E AVD artifacts without provider registration state", () => {
-    const home = mkdtempSync(join(tmpdir(), "ccc-avd-partial-delete-"));
+    const home = temporary(join(tmpdir(), "ccc-avd-partial-delete-"));
     const owner = "0123456789abcdef";
     const avdName = `ccc-${owner}-real-android-e2e-partial`;
     const avdRoot = join(home, ".android", "avd");
@@ -844,7 +847,7 @@ test("removes Android E2E AVD artifacts without provider registration state", ()
 });
 
 test("detects test-owned Hyper-V VMs even when CCC owner state is absent", () => {
-    const home = mkdtempSync(join(tmpdir(), "ccc-real-cycle-hyper-v-"));
+    const home = temporary(join(tmpdir(), "ccc-real-cycle-hyper-v-"));
     const owner = "0123456789abcdef";
     const incarnationId = "a".repeat(32);
     const deviceId = hyperVFixtureDeviceIds[0];
@@ -957,7 +960,7 @@ test("Hyper-V host identity snapshot fails closed on incomplete network inventor
 });
 
 test("Hyper-V host identity excludes only exact persisted managed network identities", () => {
-    const home = mkdtempSync(join(tmpdir(), "ccc-real-cycle-hyper-v-identity-"));
+    const home = temporary(join(tmpdir(), "ccc-real-cycle-hyper-v-identity-"));
     const networkRoot = join(home, ".ccc", "device-broker-private", "network");
     mkdirSync(networkRoot, { recursive: true });
     writeFileSync(join(networkRoot, "hyper-v.json"), JSON.stringify({
@@ -1000,7 +1003,7 @@ test("Hyper-V host identity excludes only exact persisted managed network identi
 });
 
 test("preserves ambiguously identified Hyper-V VMs and does not attribute their disks or checkpoints", () => {
-    const home = mkdtempSync(join(tmpdir(), "ccc-real-cycle-hyper-v-ambiguous-"));
+    const home = temporary(join(tmpdir(), "ccc-real-cycle-hyper-v-ambiguous-"));
     const owner = "0123456789abcdef";
     const nameOnlyVmName = `ccc-${owner}-${hyperVFixtureDeviceIds[3].slice(0, 32)}-${"a".repeat(32)}`;
     try {
@@ -1024,7 +1027,7 @@ test("preserves ambiguously identified Hyper-V VMs and does not attribute their 
 });
 
 test("detects test-owned Hyper-V VHDX and exact mutation and operation locks", () => {
-    const home = mkdtempSync(join(tmpdir(), "ccc-real-cycle-hyper-v-locks-"));
+    const home = temporary(join(tmpdir(), "ccc-real-cycle-hyper-v-locks-"));
     const owner = "0123456789abcdef";
     const deviceId = "windows-vm-abcdef12-3456-4789-8abc-def123456789";
     const backendRoot = join(home, ".ccc", "devices", "owners", owner, "windows-vm");
@@ -1059,7 +1062,7 @@ test("detects test-owned Hyper-V VHDX and exact mutation and operation locks", (
 });
 
 test("detects and removes only current-owner registered returned-ID Hyper-V private artifacts", () => {
-    const home = mkdtempSync(join(tmpdir(), "ccc-real-cycle-hyper-v-private-"));
+    const home = temporary(join(tmpdir(), "ccc-real-cycle-hyper-v-private-"));
     const owner = "0123456789abcdef";
     const backendRoot = join(home, ".ccc", "device-broker-private", "owners", owner, "linux-vm");
     const testArtifact = join(backendRoot, "linux-vm-2468ace0-1357-4bdf-8ace-2468ace01357");
@@ -1083,7 +1086,7 @@ test("detects and removes only current-owner registered returned-ID Hyper-V priv
 });
 
 test("detects current-owner registered returned-ID Hyper-V network allocations", () => {
-    const home = mkdtempSync(join(tmpdir(), "ccc-real-cycle-hyper-v-network-"));
+    const home = temporary(join(tmpdir(), "ccc-real-cycle-hyper-v-network-"));
     const owner = "0123456789abcdef";
     const networkRoot = join(home, ".ccc", "device-broker-private", "network");
     const networkPath = join(networkRoot, "hyper-v.json");
@@ -1119,7 +1122,7 @@ test("detects current-owner registered returned-ID Hyper-V network allocations",
 });
 
 test("records both returned same-name VM fixture IDs and forgets only the confirmed deletion", async () => {
-    const root = mkdtempSync(join(tmpdir(), "ccc-vm-fixture-record-"));
+    const root = temporary(join(tmpdir(), "ccc-vm-fixture-record-"));
     const options = { owner: "0123456789abcdef", fixtureIdsPath: join(root, "fixture-ids.json") };
     const ledger = await import("./real-provider-cycles.mjs");
     const first = hyperVFixtureDeviceIds[0], second = hyperVFixtureDeviceIds[2];
@@ -1136,7 +1139,7 @@ test("records both returned same-name VM fixture IDs and forgets only the confir
 });
 
 test("refuses malformed VM fixture ownership records without overwriting the evidence", async () => {
-    const root = mkdtempSync(join(tmpdir(), "ccc-vm-fixture-record-invalid-"));
+    const root = temporary(join(tmpdir(), "ccc-vm-fixture-record-invalid-"));
     const options = { fixtureIdsPath: join(root, "fixture-ids.json") };
     const ledger = await import("./real-provider-cycles.mjs");
     try {
@@ -1151,7 +1154,7 @@ test("refuses malformed VM fixture ownership records without overwriting the evi
 });
 
 test("does not infer Hyper-V cleanup ownership from labels or generic backend prefixes", () => {
-    const home = mkdtempSync(join(tmpdir(), "ccc-real-cycle-unregistered-vm-"));
+    const home = temporary(join(tmpdir(), "ccc-real-cycle-unregistered-vm-"));
     const owner = "0123456789abcdef";
     const ids = ["windows-vm-eeeeeeee-dddd-4ccc-8bbb-aaaaaaaaaaaa", "windows-vm-real-e2e-user"];
     const backendRoot = join(home, ".ccc", "devices", "owners", owner, "windows-vm");
@@ -1194,7 +1197,7 @@ test("parses independently observable Hyper-V network inventory sections", () =>
 });
 
 test("allows a valid Hyper-V bootstrap intent to be adopted by the next provider cycle", () => {
-    const home = mkdtempSync(join(tmpdir(), "ccc-real-cycle-hyper-v-network-intent-"));
+    const home = temporary(join(tmpdir(), "ccc-real-cycle-hyper-v-network-intent-"));
     const owner = "0123456789abcdef";
     const networkRoot = join(home, ".ccc", "device-broker-private", "network");
     const token = "a".repeat(24);
@@ -1227,7 +1230,7 @@ test("allows a valid Hyper-V bootstrap intent to be adopted by the next provider
 });
 
 test("detects live CCC-owned Hyper-V switch, NAT, and gateway after the last allocation", () => {
-    const home = mkdtempSync(join(tmpdir(), "ccc-real-cycle-hyper-v-live-network-"));
+    const home = temporary(join(tmpdir(), "ccc-real-cycle-hyper-v-live-network-"));
     const owner = "0123456789abcdef";
     const networkRoot = join(home, ".ccc", "device-broker-private", "network");
     try {
@@ -1264,7 +1267,7 @@ test("detects live CCC-owned Hyper-V switch, NAT, and gateway after the last all
 });
 
 test("treats a replacement Hyper-V NAT instance as ambiguous", () => {
-    const home = mkdtempSync(join(tmpdir(), "ccc-real-cycle-hyper-v-replaced-nat-"));
+    const home = temporary(join(tmpdir(), "ccc-real-cycle-hyper-v-replaced-nat-"));
     const owner = "0123456789abcdef";
     const networkRoot = join(home, ".ccc", "device-broker-private", "network");
     try {
@@ -1301,7 +1304,7 @@ test("treats a replacement Hyper-V NAT instance as ambiguous", () => {
 });
 
 test("preserves shared or ambiguous Hyper-V network resources", () => {
-    const home = mkdtempSync(join(tmpdir(), "ccc-real-cycle-hyper-v-shared-network-"));
+    const home = temporary(join(tmpdir(), "ccc-real-cycle-hyper-v-shared-network-"));
     const owner = "0123456789abcdef";
     const networkRoot = join(home, ".ccc", "device-broker-private", "network");
     try {
@@ -1343,7 +1346,7 @@ test("preserves shared or ambiguous Hyper-V network resources", () => {
 });
 
 test("fails closed on malformed Hyper-V network allocation state", () => {
-    const home = mkdtempSync(join(tmpdir(), "ccc-real-cycle-hyper-v-network-invalid-"));
+    const home = temporary(join(tmpdir(), "ccc-real-cycle-hyper-v-network-invalid-"));
     const owner = "0123456789abcdef";
     const networkRoot = join(home, ".ccc", "device-broker-private", "network");
     try {
@@ -1369,7 +1372,7 @@ test("fails closed on malformed Hyper-V network allocation state", () => {
 });
 
 test("fails closed when managed Hyper-V NAT state lacks its instance identity", () => {
-    const home = mkdtempSync(join(tmpdir(), "ccc-real-cycle-hyper-v-network-unfenced-nat-"));
+    const home = temporary(join(tmpdir(), "ccc-real-cycle-hyper-v-network-unfenced-nat-"));
     const owner = "0123456789abcdef";
     const networkRoot = join(home, ".ccc", "device-broker-private", "network");
     try {
@@ -1396,7 +1399,7 @@ test("fails closed when managed Hyper-V NAT state lacks its instance identity", 
 });
 
 test("compacts large residue lists and preserves the full diagnostic in one bounded report", () => {
-    const root = mkdtempSync(join(tmpdir(), "ccc-real-cycle-diagnostic-"));
+    const root = temporary(join(tmpdir(), "ccc-real-cycle-diagnostic-"));
     const items = [
         "device-state:android-real-e2e-stale",
         ...Array.from({ length: 8 }, (_, index) => `owner-artifact:C:\\Users\\Test\\.ccc\\android\\android-real-e2e-${index}`),
@@ -1423,7 +1426,7 @@ test("compacts large residue lists and preserves the full diagnostic in one boun
 });
 
 test("detects only current-owner test-prefixed state and leases", () => {
-    const home = mkdtempSync(join(tmpdir(), "ccc-real-cycle-self-"));
+    const home = temporary(join(tmpdir(), "ccc-real-cycle-self-"));
     const owner = "0123456789abcdef";
     try {
         const backendRoot = join(home, ".ccc", "devices", "owners", owner, "android-device");
@@ -1449,7 +1452,7 @@ test("detects only current-owner test-prefixed state and leases", () => {
 });
 
 test("fails closed on malformed residue metadata", () => {
-    const home = mkdtempSync(join(tmpdir(), "ccc-real-cycle-malformed-"));
+    const home = temporary(join(tmpdir(), "ccc-real-cycle-malformed-"));
     const owner = "0123456789abcdef";
     try {
         const backendRoot = join(home, ".ccc", "devices", "owners", owner, "android");
@@ -1465,7 +1468,7 @@ test("fails closed on malformed residue metadata", () => {
 });
 
 test("fails closed on unreadable residue metadata", () => {
-    const home = mkdtempSync(join(tmpdir(), "ccc-real-cycle-unreadable-"));
+    const home = temporary(join(tmpdir(), "ccc-real-cycle-unreadable-"));
     const owner = "0123456789abcdef";
     try {
         const aggregatePath = join(home, ".ccc", "devices", "physical-leases", "android-device.json");

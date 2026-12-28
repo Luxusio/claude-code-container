@@ -13,11 +13,13 @@ import {
 import { noteCreation } from "../workspace/adapters/moves.js";
 import { pasteableArgument as pasted } from "../workspace/adapters/terminal-text.js";
 import { settleInterrupted } from "../workspace/composition/recovery.js";
-import { open } from "./helpers/workspace-commands.js";
+import { open, words } from "./helpers/workspace-commands.js";
 
 // States that Git and people bring a repository into, which are no reason to refuse a workspace.
 
 let folder: string;
+/** Git on Windows writes paths with the other slash than Node. */
+const slashes = (text: string) => text.replaceAll("\\","/");
 function git(cwd: string, ...args: string[]) {
     const {status,stdout,stderr} = spawnSync("git",["-c","protocol.file.allow=always",...args],{cwd,encoding:"utf8"});
     expect(status,args.join(" ") + "\n" + stderr).toBe(0);
@@ -180,11 +182,11 @@ describe.each(["one","several"])("a workspace folder that somebody deleted (%s)"
         const elsewhere = commit(other);
         renameSync(other,away);
         const said = await refusal();
-        if (state !== "detached") expect(() => assertWorkspaceBranch(path,"topic",spawnSync,source)).toThrow(`git -C ${pasted(repo)} worktree remove --force -- ${pasted(place)}`);
+        if (state !== "detached") expect(() => assertWorkspaceBranch(path,"topic",spawnSync,source)).toThrow(expect.objectContaining({message:expect.toSatisfy((text: string) => slashes(text).includes(slashes(`git -C ${pasted(repo)} worktree remove --force -- ${pasted(place)}`)))}));
         else { const keep = `branch <name> ${lost}`; expect(said).toContain(keep); git(repo,...keep.replace("<name>","rescued").split(" ")); }
-        const commands = [...said.matchAll(/git -C \S+ (worktree .*)/g)].map(([,command]) => command);
-        expect(commands).toEqual([state === "locked" ? `worktree unlock -- ${pasted(checkout)}` : `worktree remove --force -- ${pasted(place)}`]);
-        for (const command of commands) git(repo,...command.split(" "));
+        const commands = [...said.matchAll(/git -C (?:"[^"]*"|'[^']*'|\S+) (worktree .*)/g)].map(([,command]) => command);
+        expect(commands.map(slashes)).toEqual([slashes(state === "locked" ? `worktree unlock -- ${pasted(checkout)}` : `worktree remove --force -- ${pasted(place)}`)]);
+        for (const command of commands) git(repo,...words(command));
         await open(source,"topic");
         expect(git(checkout,"symbolic-ref","--short","HEAD")).toBe("topic");
         renameSync(away,other);

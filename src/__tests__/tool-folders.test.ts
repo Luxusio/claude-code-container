@@ -91,7 +91,7 @@ it("copies no login and no link that leads away, and writes through none that a 
     expect(existsSync(own(".gemini","gemini-credentials.json"))).toBe(false);
     expect(lstatSync(own(".gemini","away"),{throwIfNoEntry:false})).toBeUndefined();
     expect(text(own(".gemini","skills/a/auth.md"))).toBe("kept");
-    expect(readlinkSync(own(".gemini","skills/b"))).toBe("../../.agents/skills/b");
+    expect(readlinkSync(own(".gemini","skills/b")).replaceAll("\\","/")).toBe("../../.agents/skills/b");
     rmSync(own(".gemini","skills"),{recursive:true}); symlinkSync(home,own(".gemini","skills"));
     unlinkSync(own(".gemini","settings.json")); symlinkSync(at("secret"),own(".gemini","settings.json"));
     put(".gemini/settings.json","22"); put(".gemini/skills/a/auth.md","changed");
