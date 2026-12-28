@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess, type StdioOptions } from "node:child_process";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
-import { closeSync, fstatSync, openSync, readSync, rmSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readSync, rm, rmSync } from "node:fs";
 import { devNull, tmpdir } from "node:os";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
@@ -39,7 +39,9 @@ function environment(extra: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 export const neverStarted = ["core.fsmonitor=false","protocol.ext.allow=never"];
 /** With the user's submodule.recurse Git would also reset the files inside of submodules, which no preview shows. */
 export const withoutSubmodules = "submodule.recurse=false";
-const never = [...neverStarted,...(process.platform === "win32" ? ["core.longpaths=true"] : [])];
+/** CCC writes and reads messages in UTF-8, whatever the settings say for a terminal. */
+const encoding = ["i18n.commitEncoding=UTF-8","i18n.logOutputEncoding=UTF-8"];
+const never = [...neverStarted,...encoding,...(process.platform === "win32" ? ["core.longpaths=true"] : [])];
 const settings = (list: string[]) => list.flatMap(setting => ["-c",setting]);
 
 const plain = ["--no-ext-diff","--no-textconv"], outside = "--ignore-submodules=dirty", unsigned = "--no-show-signature";
@@ -129,8 +131,8 @@ function given(args: Args): string[] {
 const own = process.platform !== "win32";
 /** Windows gives the number of a program that has ended to another one, which must not be ended in its place. */
 const endAll = (child: ChildProcess, signal: NodeJS.Signals) => own || (child.exitCode === null && child.signalCode === null) ? endTree(child.pid,signal) : Promise.resolve();
-/** Addresses may carry a login. */
-export const redact = (value: string) => value.replace(/([a-z0-9+.-]:\/\/)[^\s/@]*@/gi,"$1");
+/** Addresses may carry a login. Git for Windows repeats one of a file without `file:`. */
+export const redact = (value: string) => value.replace(/(\/\/)[^\s/@]*@/g,"$1");
 
 export interface Question {
     cwd: string;
@@ -152,6 +154,11 @@ export interface Answer {
     /** Git was stopped. After "size", `out` holds everything up to the limit. */
     stopped?: "time" | "size" | "cancelled";
 }
+/** Work that blocked this process can let the time run out although Git has long finished. Then its end is heard first. */
+const afterTime = (time: number, late: () => void) => {
+    let timer = setTimeout(() => { timer = setTimeout(late,250); },time);
+    return () => clearTimeout(timer);
+};
 /**
  * Runs Git and gives back its output. It takes no optional lock and contacts nobody, unless the caller names the
  * protocols. Rejects only if Git cannot be started.
@@ -170,10 +177,10 @@ export function ask(args: Args, {cwd,env,config = [],input,limit = 4 * 1024 * 10
             // A program that got away from that may keep the output open. Nobody waits for it.
             void endAll(child,"SIGKILL").then(() => setTimeout(() => { child.stdout?.destroy(); child.stderr?.destroy(); },2000).unref());
         };
-        const timer = setTimeout(() => stop("time"),timeout), cancel = () => stop("cancelled");
+        const finished = afterTime(timeout,() => stop("time")), cancel = () => stop("cancelled");
         signal?.addEventListener("abort",cancel,{once:true});
         if (signal?.aborted) cancel();
-        const done = () => { clearTimeout(timer); signal?.removeEventListener("abort",cancel); };
+        const done = () => { finished(); signal?.removeEventListener("abort",cancel); };
         child.once("error",error => { done(); fail(error); });
         // Without a free file descriptor there are no streams, only the "error" event.
         const {stdin,stdout,stderr} = child as ChildProcess;
@@ -219,7 +226,11 @@ function sink() {
             readSync(file,buffer,0,buffer.length,start);
             return buffer.toString("utf8");
         },
-        close() { closeSync(file); if (!own) rmSync(path,{force:true}); }};
+        close() {
+            closeSync(file);
+            // A virus scanner may still have it open. The change is over all the same.
+            if (!own) rm(path,{force:true,maxRetries:5,retryDelay:200},() => { /* then it stays in the temporary folder */ });
+        }};
 }
 
 /**
@@ -248,19 +259,19 @@ export function change(cwd: string, args: Args, options: WriteOptions = {}): Pro
             if (own) setTimeout(() => void endAll(child,"SIGKILL"),3000).unref();
         };
         const end = () => { timedOut = true; stop(); }, cancel = () => { cancelled = true; stop(); };
-        const timer = setTimeout(end,timeout), watch = setInterval(() => {
+        const finished = afterTime(timeout,end), watch = setInterval(() => {
             const now = output.size() + (answer?.size() ?? 0);
             if (now !== size) { size = now; last = performance.now(); }
             if (size > diskLimit || performance.now() - last > idle) end();
         },Math.min(2000,idle));
         if (signal?.aborted) cancel(); else signal?.addEventListener("abort",cancel,{once:true});
-        const done = () => { clearTimeout(timer); clearInterval(watch); signal?.removeEventListener("abort",cancel); record?.end(); };
+        const done = () => { finished(); clearInterval(watch); signal?.removeEventListener("abort",cancel); record?.end(); };
         child.once("error",error => { done(); release(); fail(error); });
         // As above.
         child.stdin?.on("error",() => { /* a hook may refuse before the input was read */ });
         child.stdin?.end(input);
         child.once("exit",async code => {
-            clearTimeout(timer);
+            finished();
             // Until everything of it has ended, nobody else may change the repository.
             await stopping;
             done();

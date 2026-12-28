@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StandInElement, standInPage } from "./helpers/page-elements.js";
 
-interface Drawn { options: {linkHandler: {activate(event: unknown, address: string): void}; macOptionClickForcesSelection?: boolean}; modes: {mouseTrackingMode?: string}; type(data: string): void; asks: ((params: number[]) => boolean)[] }
-const {ask,drawn} = vi.hoisted(() => ({ask:vi.fn(async (_question: {text?: string}) => true),drawn:[] as unknown[]}));
+interface Drawn { options: {linkHandler: {activate(event: unknown, address: string): void}; macOptionClickForcesSelection?: boolean; altClickMovesCursor?: boolean}; modes: {mouseTrackingMode?: string}; type(data: string): void; asks: ((params: number[]) => boolean)[] }
+const {ask,drawn} = vi.hoisted(() => ({ask:vi.fn(async (_question: {text?: string; signal?: AbortSignal}) => true),drawn:[] as unknown[]}));
 vi.mock("../../web/app/questions",() => ({ask}));
 vi.mock("@xterm/xterm",() => ({Terminal:class {
     type: (data: string) => void = () => undefined;
@@ -23,6 +23,8 @@ vi.mock("../../web/app/theme",() => ({onTheme:() => () => undefined}));
 vi.mock("../../web/terminal/theme",() => ({terminalTheme:() => ({})}));
 import { openTerminal } from "../../web/terminal/terminal.js";
 
+/** Whether the terminal that was opened last is in view. */
+let inView: (now: boolean) => void;
 beforeEach(() => {
     standInPage();
     Object.assign(document,{hidden:false,hasFocus:() => true});
@@ -31,8 +33,8 @@ beforeEach(() => {
     vi.stubGlobal("cancelAnimationFrame",clearTimeout);
     vi.stubGlobal("ResizeObserver",class { observe() { /* never resized */ } disconnect() { /* nothing to end */ } });
     vi.stubGlobal("IntersectionObserver",class {
-        constructor(private readonly tell: (entries: {isIntersecting: boolean}[]) => void) {}
-        observe() { setTimeout(() => this.tell([{isIntersecting:true}])); }
+        constructor(tell: (entries: {isIntersecting: boolean}[]) => void) { inView = now => { tell([{isIntersecting:now}]); }; }
+        observe() { setTimeout(() => { inView(true); }); }
         disconnect() { /* nothing to end */ }
     });
 });
@@ -103,12 +105,16 @@ it("does not take a session that the list knows as ended for a lost one, also wh
 
 /** A terminal that this window types into, whose program prints what the test says. */
 async function typing() {
-    let output = "", fail = false, wake = () => { /* nobody reads yet */ };
+    let output = "", fail = false, waiting = false, wake = () => { /* nobody reads yet */ };
     const sent: string[] = [];
-    const request = async (name: string, input: {after: number; data: string}, signal?: AbortSignal) => {
+    const request = async (name: string, input: {after: number; wait: number; data: string}, signal?: AbortSignal) => {
         if (name === "sessionInput") { sent.push(input.data); return {}; }
         if (name !== "sessionRead") return {};
-        if (input.after === output.length) await new Promise<void>((done,stop) => { wake = done; signal!.addEventListener("abort",() => stop(new Error("aborted"))); if (!input.after) done(); });
+        if (input.wait && input.after === output.length) {
+            waiting = true;
+            try { await new Promise<void>((done,stop) => { wake = done; signal!.addEventListener("abort",() => stop(new Error("aborted"))); }); }
+            finally { waiting = false; }
+        }
         if (fail) throw Object.assign(new Error("offline"),{code:"offline"});
         return {data:output.slice(input.after),cursor:output.length,end:output.length,gap:false,owner:true,lease:1,sequence:0,exited:false,state:"running",cols:80,rows:24};
     };
@@ -118,12 +124,13 @@ async function typing() {
     view.setVisible(true);
     print("$ ");
     await vi.waitFor(() => expect(view.status()).toMatchObject({owner:true,answered:true}));
-    return {view,term,sent,image,print,cut(next: boolean) { fail = next; wake(); }};
+    return {view,term,sent,image,print,waits:() => vi.waitFor(() => expect(waiting).toBe(true)),cut(next: boolean) { fail = next; wake(); }};
 }
 const question = "\x1b[c", answer = "\x1b[?1;2c";
 
 it("answers a program only while it follows the output, not what was asked while it was hidden or cut off", async () => {
-    const {view,term,sent,print,cut} = await typing();
+    const {view,term,sent,print,waits,cut} = await typing();
+    await waits();
     print(question);
     await vi.waitFor(() => expect(sent).toEqual([answer]));
     view.setVisible(false);
@@ -142,10 +149,28 @@ it("answers a program only while it follows the output, not what was asked while
     cut(false);
     view.wake();
     await vi.waitFor(() => expect(view.status().connected).toBe(true));
-    await new Promise(done => setTimeout(done,100));
+    await waits();
     expect(sent).toHaveLength(3);
     print(question);
     await vi.waitFor(() => expect(sent).toHaveLength(4));
+    view.dispose();
+});
+
+it("answers what a program asks after the user is back, although it printed nothing meanwhile", async () => {
+    const {view,sent,print,waits} = await typing();
+    await waits();
+    view.setVisible(false);
+    await new Promise(done => setTimeout(done,0));
+    view.setVisible(true);
+    await waits();
+    print(question);
+    await vi.waitFor(() => expect(sent).toEqual([answer]));
+    await waits();
+    // Out of view for a moment, while the page goes on waiting for output.
+    inView(false);
+    inView(true);
+    print(question);
+    await vi.waitFor(() => expect(sent).toEqual([answer,answer]));
     view.dispose();
 });
 
@@ -158,12 +183,14 @@ it("sends nothing for a composition that ends without a text", async () => {
     view.dispose();
 });
 
-it("lets Option select on a Mac while a program takes the mouse, and select columns otherwise", async () => {
+it("lets Option select on a Mac while a program takes the mouse, and select columns or move the cursor otherwise", async () => {
     const {view,term} = await typing();
     for (const [mode,forced] of [["none",false],["any",true],["none",false]] as const) {
         term.modes.mouseTrackingMode = mode;
         view.root.dispatchEvent(new Event("mousedown"));
         expect(term.options.macOptionClickForcesSelection).toBe(forced);
+        // The arrow keys of a click would go to that program.
+        expect(term.options.altClickMovesCursor).toBe(!forced);
     }
     view.dispose();
 });
@@ -234,4 +261,18 @@ describe("files given to a terminal",() => {
         expect(view.status().note).toBeUndefined();
         view.dispose();
     });
+});
+
+it("takes the question about a link away with its terminal", async () => {
+    const {view,term} = await typing(), signal = () => ask.mock.calls.at(-1)![0].signal!;
+    Object.assign(window,{open:vi.fn()});
+    term.options.linkHandler.activate({},"https://example.org/a");
+    await vi.waitFor(() => expect(signal().aborted).toBe(false));
+    view.setVisible(false);
+    expect(signal().aborted).toBe(true);
+    view.setVisible(true);
+    term.options.linkHandler.activate({},"https://example.org/a");
+    expect(signal().aborted).toBe(false);
+    view.dispose();
+    expect(signal().aborted).toBe(true);
 });

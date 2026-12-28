@@ -1,4 +1,4 @@
-import { selectHostMcpServers, forwardHostMcpServers, profileOwnServers } from "../domain/mcp-forward.js";
+import { isServer, selectHostMcpServers, forwardHostMcpServers, profileOwnServers } from "../domain/mcp-forward.js";
 import type { McpServerConfig } from "../domain/mcp-forward.js";
 import { renderCodexManagedMcpConfig } from "../domain/mcp-managed-toml.js";
 import type { McpConfigRegenerationPorts } from "../ports/mcp-forward.js";
@@ -43,7 +43,8 @@ export function createMcpConfigRegenerator<ClaudeBinding, CodexBinding>(ports: M
                 catch { config = {}; }
             }
             const before = JSON.stringify(config.mcpServers);
-            config.mcpServers = {...mcpServers, ...ports.ownServers ? {} : profileOwnServers(config.mcpServers, forwarded, ports.copiedServers)};
+            // Nothing else holds the servers of a profile, so one that CCC cannot read stays as well.
+            config.mcpServers = {...mcpServers, ...ports.ownServers ? Object.fromEntries(Object.entries(hostServers).filter(([name, server]) => !(name in mcpServers) && !isServer(server))) : profileOwnServers(config.mcpServers, forwarded, ports.copiedServers)};
             if (isNew || JSON.stringify(config.mcpServers) !== before) ports.publishClaudeProfile(claude, JSON.stringify(config, null, 2));
         });
         return forwarded;

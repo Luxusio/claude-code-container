@@ -410,7 +410,7 @@ try {
     assert.equal(await code(server.post("repositoryClean",{project,copy:listed,requestId:randomUUID()})),"environment-running");
     const {containers:[lost]} = await server.post("environmentLeft");
     assert.equal(lost.path,copy.path);
-    await look("left","연결이 끊긴 폴더의 컨테이너");
+    await look("left","목록에 없는 폴더의 컨테이너");
     await server.post("environmentStopLeft",{name:lost.name,container:lost.container.id,accepted:[],requestId:randomUUID()});
     await until(() => docker("inspect",lost.container.id,"--format","{{.State.Running}}") === "false","end of the lost container",60000);
     await until(async () => !(await server.post("environmentLeft")).containers.length,"empty list");

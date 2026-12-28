@@ -318,6 +318,25 @@ it("shows the terminal of a new session although its agent was listed before", a
     } finally { vi.unstubAllGlobals(); }
 });
 
+it("counts an address that the user opens as a visit, but not a session that came back under a new ID", async () => {
+    const page = Object.assign(new EventTarget(),{setTimeout() {}}), place = {hash:"#p/one/a"};
+    vi.stubGlobal("window",page);
+    vi.stubGlobal("location",place);
+    vi.stubGlobal("history",{replaceState(_state: unknown, _title: string, hash: string) { place.hash = hash; }});
+    try {
+        let sessions: object[] = [{id:"a"},{id:"b"}];
+        const store = createStore({request:async () => ({sessions}),online:() => true} as never,{on() {}} as never,() => {});
+        const go = (hash: string) => { place.hash = hash; for (const type of ["popstate","hashchange"]) page.dispatchEvent(new Event(type)); };
+        go("#p/one/b");
+        expect([store.visits(),store.view()]).toEqual([1,{project:"one",session:"b"}]);
+        go("#p/one/b");
+        expect(store.visits()).toBe(1);
+        sessions = [{id:"c",restored:"b"}];
+        await store.loadSessions("one");
+        expect([store.visits(),store.view(),place.hash]).toEqual([1,{project:"one",session:"c"},"#p/one/c"]);
+    } finally { vi.unstubAllGlobals(); }
+});
+
 it("inserts a path like a dropped file, without a line end", () => {
     expect(droppedPath("/a b/$(x)'한.png",false)).toBe("/a\\ b/\\$\\(x\\)\\'한.png ");
     expect(droppedPath("/a.png",true)).toBe("\x1b[200~/a.png \x1b[201~");

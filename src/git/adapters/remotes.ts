@@ -5,8 +5,8 @@ import type { Outcome } from "../domain/model.js";
 import { commits } from "./history.js";
 import { blocked, branchName, follow, plan, refused, type Context, type Of, type Plan } from "./plan.js";
 import { objection, receiverAt, receiving } from "./receivers.js";
-import { commitOf, digest, isAncestor, pushRemote, remoteNames, type Repository } from "./repository.js";
-import { maybe, read, redact, text, write, writeWithout } from "./run.js";
+import { commitOf, digest, isAncestor, meantFor, pushRemote, remoteNames, type Repository } from "./repository.js";
+import { finish, maybe, read, redact, text, write, writeWithout } from "./run.js";
 
 async function known(repo: Repository, remote: string) {
     if (!(await remoteNames(repo)).includes(remote)) throw new ServerError("no-remote","저장소에 없는 원격입니다.");
@@ -83,7 +83,7 @@ export async function push({repo,now}: Context, request: Of<"push">): Promise<Pl
         // The remote takes the update only while its branch is still where the user saw it.
         const other = receiver && receiving(receiver);
         const written = await (request.unattended ? writeWithout : write)(repo,["push","--porcelain","--progress","--no-follow-tags","--recurse-submodules=" + submodules,
-            "--force-with-lease=" + ref + ":" + there,...(other ? [other.option] : []),"--",remote,here + ":" + ref],{idle:sendingSilence}).finally(() => other?.done());
+            "--force-with-lease=" + ref + ":" + there,...(other ? [other.option] : []),"--",remote,here + ":" + ref],{idle:sendingSilence}).finally(() => { if (other) finish(other); });
         const mark = written.output.split("\n").find(l => /^[ !*+\-=]\t/.test(l) && l.includes(":" + ref));
         if (written.code !== 0) {
             // A refusal of the remote, or something on this computer that stopped the push before anything was sent.
@@ -104,6 +104,8 @@ export async function push({repo,now}: Context, request: Of<"push">): Promise<Pl
             }
         }
         const note = request.upstream ? await follow(repo,now.branch,remote,ref) : undefined;
+        // Without the mark the user is only asked again.
+        if (request.upstream && !note && target !== now.branch) await write(repo,["config","--replace-all",...meantFor(now.branch,{remote,merge:ref})]);
         return {state:"done",head:here,branch:target,...(written.code === 0 ? note ? {note} : {} : {note:note ? "연결이 끊겼지만 원격에 반영된 것을 확인했습니다. " + note : "answer-lost"})};
     },{...reason,...(lost ? {confirm:{field:"rewrite",message:`원격 ${remote}/${target}의 이력을 다시 씁니다. 원격에만 있는 커밋 ${lost.total}개가 그 브랜치에서 사라집니다.`}} : {})});
 }

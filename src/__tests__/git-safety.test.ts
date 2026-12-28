@@ -395,3 +395,24 @@ it.skipIf(process.platform === "win32")("does not write through a folder that be
     const away = join(box.home,"away"); renameSync(join(box.root,"d"),away); symlinkSync(away,join(box.root,"d")); const before = readFileSync(join(away,"f"),"utf8");
     await expect(settle()).rejects.toMatchObject({code:expect.any(String)}); expect(readFileSync(join(away,"f"),"utf8")).toBe(before);
 });
+
+it("does not go to a commit whose file would take the place of a folder with newly staged files", async () => {
+    save("d/a","1\n"); save("k","1\n"); box.git("switch","-qc","other"); box.git("rm","-rq","d"); const tip = save("d","file\n"); box.git("switch","-q","main");
+    const all = [{kind:"switch",branch:"refs/heads/other"},{kind:"branch-create",name:"new",from:tip,switch:true},{kind:"merge",source:"refs/heads/other",mode:"ff"}] as const;
+    box.put("d/new","only here\n"); box.git("add","d/new"); box.git("mv","k","d/k");
+    for (const request of all) await expect(f.go(request),request.kind).rejects.toMatchObject({code:"staged",message:expect.stringContaining("d/k, d/new")});
+    expect([box.get("d/new"),box.get("d/k")]).toEqual(["only here\n","1\n"]);
+    box.git("reset","-q","--hard"); box.put("e/new","1\n"); box.git("add","e/new");
+    expect((await f.go(all[0])).state).toBe("done"); expect([box.get("d"),box.get("e/new")]).toEqual(["file\n","1\n"]);
+});
+
+it("names the commits that aborting a rebase takes away, without the copies of those that come back", async () => {
+    save("f","base\n"); box.git("switch","-qc","side"); save("one","1\n"); save("f","side\n"); const before = box.git("rev-parse","HEAD");
+    box.git("switch","-q","main"); save("f","main\n"); box.git("switch","-q","side");
+    expect((await f.go({kind:"rebase",onto:"refs/heads/main"})).state).toBe("conflict");
+    expect((await f.preview({kind:"abort"})).facts).toMatchObject({lost:[],commitCount:0});
+    save("f","both\n","solved"); save("more","1\n","made in between");
+    const {facts} = await f.preview({kind:"abort"});
+    expect([facts.lost?.map(commit => commit.subject),facts.commitCount]).toEqual([["made in between","solved"],2]);
+    await f.go({kind:"abort"}); expect(box.git("rev-parse","HEAD")).toBe(before);
+});

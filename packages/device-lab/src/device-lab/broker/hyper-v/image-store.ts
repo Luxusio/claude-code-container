@@ -765,7 +765,7 @@ export async function resolveHyperVImageForCreateOutcome(
         inspectFile: inspectLargeRegularFile,
         hashFile: (root, path, label, deadline) => sha256LargeRegularFile(root, path, label, deadline, now),
         stageFile: (root, path, destination, label, deadline) => stageLargeRegularFileFromProject(root, path, destination, label, deadline, now),
-        fileIdentity: async (path) => { const stat = await fsPromises.lstat(path); return { dev: stat.dev, ino: stat.ino }; },
+        fileIdentity: async (path) => { const stat = await fsPromises.lstat(path, { bigint: true }); return { dev: stat.dev, ino: stat.ino }; },
         linkFile: (source, destination) => fsPromises.link(source, destination),
         unlinkFile: (path) => fsPromises.unlink(path),
         manifestTemporaryPath: (root) => join(root, `.manifest-${randomBytes(12).toString("hex")}.tmp`),
@@ -775,8 +775,8 @@ export async function resolveHyperVImageForCreateOutcome(
             try {
                 await descriptor.writeFile(bytes);
                 await descriptor.sync();
-                const temporary = await descriptor.stat();
-                if (!temporary.isFile() || temporary.nlink !== 1 || temporary.size !== Buffer.byteLength(bytes)) {
+                const temporary = await descriptor.stat({ bigint: true });
+                if (!temporary.isFile() || temporary.nlink !== 1n || temporary.size !== BigInt(Buffer.byteLength(bytes))) {
                     throw new Error("hyper-v-base-image-manifest-invalid");
                 }
                 return { dev: temporary.dev, ino: temporary.ino };

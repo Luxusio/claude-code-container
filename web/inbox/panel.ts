@@ -8,7 +8,7 @@ import { createReading } from "../app/reading";
 // The first view shows this panel, so it takes the parts one by one. The list of all parts brings all of them.
 import { dot } from "../ui/atoms/badge";
 import { button, setButton } from "../ui/atoms/button";
-import { textarea } from "../ui/atoms/input";
+import { textarea, unsendable } from "../ui/atoms/input";
 import { select, setOptions } from "../ui/molecules/select";
 import { h, type Child } from "../ui/element";
 import { empty } from "../ui/molecules/empty";
@@ -117,8 +117,8 @@ export function mountNotices(root: HTMLElement, app: App, brief?: Brief): Panel 
     }
     /** On 홈 a notice is its question and the answers. Everything else comes when the user wants to say something of their own. */
     function short(n: Notice, first: boolean) {
-        const busy = sending.has(n.id), known = brief!.names?.(n), choices = n.answerable ? n.choices ?? [] : [], blocked = () => written(n) ? "" : missing;
-        const send = button("답변 보내기",() => answer(n),{blocked:blocked(),busy}), text = textarea({rows:2,max:8192,label:n.title + " 답변",placeholder:"답변",value:drafts.known(n.id),oninput(value) {
+        const busy = sending.has(n.id), known = brief!.names?.(n), choices = n.answerable ? n.choices ?? [] : [], blocked = () => unsendable(drafts.known(n.id) ?? "",8192,missing);
+        const send = button("답변 보내기",() => answer(n),{blocked:blocked(),busy}), text = textarea({rows:2,label:n.title + " 답변",placeholder:"답변",value:drafts.known(n.id),oninput(value) {
             if (value.trim()) drafts.set(n.id,value); else drafts.forget(n.id);
             setButton(send,{blocked:blocked()});
         }});
@@ -133,9 +133,9 @@ export function mountNotices(root: HTMLElement, app: App, brief?: Brief): Panel 
             h("div",{class:"ui-actions"},...answers,other,...actions({...n,choices:undefined},undefined,h("pre"),true)),own);
     }
     function card(n: Notice) {
-        const blocked = () => written(n) ? "" : missing, result = h("pre",{class:"inbox-text",hidden:true});
+        const blocked = () => unsendable(drafts.known(n.id) ?? "",8192,missing), result = h("pre",{class:"inbox-text",hidden:true});
         const send = n.reply && button("답변 보내기",() => answer(n),{kind:"main",blocked:blocked(),busy:sending.has(n.id)});
-        const text = n.reply && n.answerable && textarea({max:8192,placeholder:n.choices ? "덧붙일 내용 (선택)" : "답변",label:n.title + " 답변",
+        const text = n.reply && n.answerable && textarea({placeholder:n.choices ? "덧붙일 내용 (선택)" : "답변",label:n.title + " 답변",
             value:drafts.known(n.id),
             oninput(value) {
                 if (value.trim()) drafts.set(n.id,value); else drafts.forget(n.id);

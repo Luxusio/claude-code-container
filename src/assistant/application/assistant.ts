@@ -51,8 +51,11 @@ export function createAssistant(ports: Ports) {
     let link: {session: string; heard: number; busy: boolean; doing?: Doing; /** The present turn: when it began, and what the user had asked for. */ since?: number; request?: string; /** Shown after its answer. */ offer?: () => void} | undefined;
     /** The last start came to nothing: the CLI did not open, or has not asked for anything yet. Another one would do the same, so only the user or a new server tries again. */
     let isUnproven = false;
-    /** The last start went on with the conversation of the CLI before it. If that one ends before it asks for anything, a new one gets the conversation from CCC. */
-    let isResumed = false;
+    /** The CLI whose conversation the last start went on with. If the new one ends before it asks for anything, a new one gets the conversation from CCC. */
+    let resumed: Place | undefined;
+    /** The CLI whose conversation the present one does not have. If the present one ends before it asks for anything, the fault lies elsewhere,
+     *  for example in the sign-in, and the next start goes on with that conversation after all. */
+    let left: Place | undefined;
     let opened = 0, opening: Promise<void> | undefined, following: Promise<void> | undefined, again = false, isTimed = false, wantsStop = false;
     const listeners = new Set<() => void>();
     const wake = () => { for (const l of [...listeners]) l(); };
@@ -88,7 +91,8 @@ export function createAssistant(ports: Ports) {
             changed();
             const {place,continued} = await engine.open(isAnew ? undefined : earlier);
             isUnproven = true;
-            isResumed = continued;
+            left = isAnew ? resumed : undefined;
+            resumed = continued ? earlier : undefined;
             state.update(s => { s.engine = place; if (continued) delete s.fresh; else s.fresh = true; });
             // What the earlier CLI did not begin with goes to this one, except the words of the user: they may have been acted on.
             settle();
@@ -99,7 +103,7 @@ export function createAssistant(ports: Ports) {
         })().catch(error => {
             opened = 0;
             isUnproven = true;
-            isResumed = false;
+            resumed = undefined;
             report(error);
             // Every start of the server tries again. The same failure is said once, not once for each try.
             const code = ports.codeOf(error), {notice} = state.read();
@@ -167,6 +171,7 @@ export function createAssistant(ports: Ports) {
         async next(session: string, busy: boolean, signal: AbortSignal) {
             const isNew = link?.session !== session || !linked(), own = link?.session === session ? link! : link = {session,heard:0,busy};
             isUnproven = false;
+            left = undefined;
             own.heard = now();
             own.busy = busy;
             // An idle CLI works on nothing, whatever this server or the one before believed. The order may not have reached it,
@@ -228,13 +233,14 @@ export function createAssistant(ports: Ports) {
         if (own && await engine.runs(own) !== false || opening || link !== before || state.read().engine?.session !== own?.session) return;
         link = undefined;
         opened = 0;
+        if (left) { const earlier = left; left = undefined; state.update(s => { s.engine = earlier; delete s.fresh; }); }
         // One that ended under the eyes of this server would do it again with the next report. After a restart of the computer nothing is wrong with it.
         lose(!!before?.busy);
         changed();
         if (!wanted()) return;
         // It had worked, so a new one may take what waits. Otherwise the user hears that it does not.
         if (!isUnproven) void ensure();
-        else if (isResumed) void ensure(true);
+        else if (resumed) void ensure(true);
         else if (hasNoWord()) turned({type:"unopened",notice:add({kind:"system",what:"failed"}).id});
     }
     /** The works and what their sessions do. A session that was opened again has another ID, and its work goes on under that one. */

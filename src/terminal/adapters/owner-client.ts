@@ -5,6 +5,7 @@ import { request as send } from "node:http";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { fileStamp } from "../../file-identity.js";
 import { turnLog } from "../../failure/adapters/log-file.js";
 import { closingAgent } from "../../closing-agent.js";
 import { Hold, type Fate } from "../application/hold.js";
@@ -109,7 +110,7 @@ export function ownerClient(options: {launcher?: OwnerLauncher; directory?: stri
     const directory = options.directory ?? ownerDirectory(), log = join(directory,"owner.log");
     const {command,args} = options.launcher ?? defaultLauncher();
     /** Tells the program of this server from one that an installer put in its place. */
-    const program = () => { try { const {ino,size,mtimeMs} = statSync(args.at(-1)!); return [ino,size,mtimeMs].join("."); } catch { return undefined; } };
+    const program = () => { try { return fileStamp(statSync(args.at(-1)!,{bigint:true})); } catch { return undefined; } };
     const own = program();
     const closed = new AbortController();
     let launching: Promise<OwnerDescriptor> | undefined;

@@ -49,9 +49,7 @@ export type { BoundNativeRuntimeRunner, BoundNativeSpawnSync } from "./runtime/a
 
 export type { RuntimeName } from "./runtime/domain/container-runtime.js";
 
-function engineConnection(): EngineConnection | undefined {
-    const invocation = peekRuntimeInvocation();
-    if (!invocation) return undefined;
+function engineConnection(invocation: NativeRuntimeInvocation): EngineConnection {
     const {runtime, transport, selectors} = invocation;
     const variables = runtime === "docker" ? ["DOCKER_CONTEXT", "DOCKER_HOST"] as const : ["CONTAINER_CONNECTION", "CONTAINER_HOST"] as const;
     return {
@@ -63,13 +61,13 @@ function engineConnection(): EngineConnection | undefined {
 }
 /** The cause and the remedy, if the engine that this process talks to gives away more than that it does not run. */
 export function containerEngineAdvice(said: string): string | undefined {
-    const connection = engineConnection();
-    return connection && engineAdvice(said, connection);
+    const invocation = peekRuntimeInvocation();
+    return invocation && engineAdvice(said, engineConnection(invocation));
 }
 /** The same cause for a surface with words of its own. */
 export function containerEngineCause(said: string): EngineCause | undefined {
-    const connection = engineConnection();
-    return connection && engineCause(said, connection);
+    const invocation = peekRuntimeInvocation();
+    return invocation && engineCause(said, engineConnection(invocation));
 }
 
 /** Transport diagnostics describe an unavailable engine, not a stopped container. */
@@ -187,6 +185,7 @@ function collectRuntimeCapabilities(invocation: NativeRuntimeInvocation): Runtim
         ...createNativeRuntimeCapabilitiesObservations(
             () => invocation.transport.kind === "docker" ? invocation.transport.host : null,
             runner,
+            said => engineAdvice(said, engineConnection(invocation)),
         ),
         selectRuntime: () => invocation.runtime,
     })();
@@ -200,12 +199,12 @@ function publishNativeRuntime(): void {
     _cachedInfo = info;
 }
 
-/** Ordinary native composition captures before inspection or session reservation. */
+/** Ordinary native composition captures before inspection or session reservation. Which program and engine these are is known also
+ *  while the engine is off: commands then fail by themselves. */
 export function getRuntimeInvocation(): NativeRuntimeInvocation {
     const scoped = currentNativeRuntimeInvocation();
     if (scoped) return scoped;
-    if (!_cachedInvocation) publishNativeRuntime();
-    return _cachedInvocation!;
+    return _cachedInvocation ??= captureNativeRuntimeInvocation(resolveRuntime());
 }
 
 /** Read already captured authority without native discovery or capability probes. */
@@ -244,7 +243,7 @@ export function getRuntimeInfo(): RuntimeInfo {
  * Runtime-name compatibility accessor. Native execution uses runtimeSpawnSync/runtimeSpawn.
  */
 export function runtimeCli(): RuntimeName {
-    return getRuntimeInfo().runtime;
+    return currentNativeRuntimeInvocation()?.runtime ?? _cachedInfo?.runtime ?? getRuntimeInvocation().runtime;
 }
 
 /**

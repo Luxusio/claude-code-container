@@ -247,13 +247,20 @@ describe("Android emulator lifecycle original authenticated broker witnesses", (
             let running = true;
             c.setRunner(command => {
                 if (command.executable === "/bin/kill" || command.args?.some(arg => arg.includes("Stop-Process"))) running = false;
-                const listed = `77 /sdk/qemu/qemu-system-x86_64 -avd ${original.avdName} -port 5672 -no-window\n78 vim -avd ${original.avdName}\n`;
+                const started = `-avd ${original.avdName} -port 5672 -no-window`;
+                const listed = [
+                    `77 /sdk/qemu/qemu-system-x86_64 ${started}`, `78 /Users/me/Android SDK - new/emulator/emulator ${started}`, `79 emulator ${started}`,
+                    `80 vim ${started}`, `81 /home/me/emulators/watch ${started}`, `82 /usr/bin/python3 /sdk/emulator/emulator ${started}`,
+                    `83 /sdk/emulator/emulator -avd ${original.avdName} -port 5680 -read-only`, `84 /sdk/emulator/emulator -avd ${original.avdName}`, "",
+                ].join("\n");
                 return { ...command, status: command.args?.includes("kill") ? 1 : 0, stderr: "",
                     stdout: command.args?.[0] === "devices" ? `List of devices attached\n${running ? "emulator-5672 offline\n" : ""}` : command.provider === "process-inventory" && running ? listed : "" };
             });
             expect(await c.rpc({ command: "device_stop", deviceId: original.id })).toMatchObject({ status: 200, body: { ok: true, result: { device: { status: "stopped" } } } });
             expect(c.calls.filter(row => row.command.args?.includes("kill")).map(row => row.command.args)).toEqual([["-s", "emulator-5672", "emu", "kill"]]);
-            if (process.platform !== "win32") expect(c.calls.filter(row => row.command.executable === "/bin/kill").map(row => row.command.args)).toEqual([["-KILL", "77"]]);
+            for (const { command } of c.calls) if (command.executable === "/bin/ps") expect(command.args).toContain("-ww");
+            if (process.platform !== "win32") expect(c.calls.filter(row => row.command.executable === "/bin/kill").map(row => row.command.args)).toEqual([["-KILL", "77", "78", "79"]]);
+            else expect(c.calls.flatMap(row => row.command.args ?? []).find(arg => arg.includes("Stop-Process"))).toContain("5672(?!\\d)");
         });
     });
 

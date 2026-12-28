@@ -90,13 +90,14 @@ export function dialog<T>(title: string, body: (close: (value?: T) => void) => C
         box.scrollTop = 0;
     });
 }
-/** For everything that cannot be undone or that others notice. The safe answer has the focus if the action destroys something. */
+/** For everything that cannot be undone or that others notice. The safe answer has the focus if the action destroys something,
+ *  or if the question is `sudden`: it comes while the user types elsewhere, and their Enter is not meant for it. */
 export function confirm({title,text,effects,action,
-    danger = false,signal,back}: {title: string; text?: string; effects?: Child; action: string; danger?: boolean; signal?: AbortSignal;
+    danger = false,sudden = false,signal,back}: {title: string; text?: string; effects?: Child; action: string; danger?: boolean; sudden?: boolean; signal?: AbortSignal;
     back?: Element | null}): Promise<boolean> {
     return dialog<true>(title,close => {
         const no = button("취소",() => close()), yes = button(action,() => close(true),{kind:danger ? "danger" : "main"});
-        (danger ? no : yes).autofocus = true;
+        (danger || sudden ? no : yes).autofocus = true;
         return [text && h("p",{},text),effects,h("div",{class:"ui-actions end"},no,yes)];
     },{signal,back}).then(value => value === true);
 }

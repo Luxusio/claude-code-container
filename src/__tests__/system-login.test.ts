@@ -80,6 +80,15 @@ local("does not say that it is on when launchd did not answer",async () => {
     await expect(item().state()).rejects.toThrow();
 });
 
+local("notices that it does not know a place that this server knows",async () => {
+    const before = {PATH:"/usr/bin"}, now = {...before,DOCKER_HOST:"unix:///Users/me/a&b.sock"};
+    await item(undefined,before).set(true);
+    expect([await item(undefined,{...before,PATH:"/other",SECRET_KEY:"x",CODEX_HOME:join(home,".ccc/profiles/work/codex")}).state(),await item(undefined,now).state()]).toEqual(["on","outdated"]);
+    await item(undefined,now).set(true);
+    // A server that was started at login or elsewhere may know less.
+    expect([await item(undefined,now).state(),await item(undefined,before).state(),await item(undefined,{...now,DOCKER_HOST:"tcp://pc:1"}).state()]).toEqual(["on","on","outdated"]);
+});
+
 local("remembers which containers and which folders of the CLIs the user works with, and no keys",async () => {
     const places = {CCC_RUNTIME:"podman",DOCKER_CONTEXT:"colima",DOCKER_HOST:"unix:///Users/me/.colima/docker.sock",CODEX_HOME:"/Users/me/codex"};
     await item(undefined,{PATH:"/usr/bin",...places,CLAUDE_CONFIG_DIR:join(home,".ccc/profiles/work/claude"),HTTPS_PROXY:"http://me:do-not-copy@proxy",ANTHROPIC_API_KEY:"do-not-copy"}).set(true);

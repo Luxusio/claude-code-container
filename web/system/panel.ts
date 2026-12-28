@@ -14,7 +14,7 @@ interface State {
     /** Finished sessions whose output is still kept. */
     ended: number;
     update?: {version: string};
-    login: "on" | "off" | "other" | "blocked" | "stale" | "unknown" | "unsupported";
+    login: "on" | "off" | "other" | "blocked" | "stale" | "outdated" | "unknown" | "unsupported";
 }
 const logins: Record<State["login"], string> = {
     on:"다음 로그인부터 CCC 서버가 자동으로 시작됩니다. 지금 실행 중인 서버는 그대로 둡니다.",
@@ -22,6 +22,7 @@ const logins: Record<State["login"], string> = {
     other:"다른 위치에 설치된 CCC를 시작하도록 저장되어 있습니다. 껐다가 다시 켜면 지금 CCC로 바뀝니다.",
     blocked:"macOS 시스템 설정에서 꺼져 있습니다. 껐다가 다시 켜거나 시스템 설정의 로그인 항목을 확인하세요.",
     stale:"저장된 Node.js가 없어져 다음 로그인에 시작되지 않습니다. 껐다가 다시 켜면 지금 Node.js로 바뀝니다.",
+    outdated:"다음 로그인부터 자동으로 시작되지만, 저장된 Docker나 AI 도구의 위치가 지금과 다릅니다. 껐다가 다시 켜면 지금 위치로 바뀝니다.",
     unknown:"현재 설정을 읽지 못했습니다.",
     unsupported:"이 운영체제에서는 아직 지원하지 않습니다.",
 };

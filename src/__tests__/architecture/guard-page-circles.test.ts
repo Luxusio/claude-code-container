@@ -18,12 +18,12 @@ function* taken(file: string, all: ReadonlySet<string>) {
         if (found) yield found;
     }
 }
-it("has no files of the page that need each other to be loaded",() => {
-    const files = sources("web"), all = new Set(files), graph = new Map(files.map(file => [file,[...taken(file,all)]]));
+it.each([["the page","web",known],["the Git panel","src/git",[]]])("has no files of %s that need each other to be loaded",(_,folder,expected) => {
+    const files = sources(folder), all = new Set(files), graph = new Map(files.map(file => [file,[...taken(file,all)]]));
     const circles = files.filter(file => {
         const seen = new Set<string>(), left = [...graph.get(file)!];
         for (let next = left.pop(); next !== undefined; next = left.pop()) if (!seen.has(next)) { seen.add(next); left.push(...graph.get(next)!); }
         return seen.has(file);
     });
-    expect(circles,"Move what both need into a file of its own, or pass it in.").toEqual(known);
+    expect(circles,"Move what both need into a file of its own, or pass it in.").toEqual(expected);
 });

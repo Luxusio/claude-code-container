@@ -232,8 +232,8 @@ it("lets the Node.js of a plugin use the proxy of the user, except for this comp
     try {
         expect(await run(at(proxy))).toEqual(["proxy","own"]);
         expect(asked).toEqual(["service.invalid:80"]);
-        // Node.js would not start with this one.
-        expect((await run("proxy.example:8080"))[1]).toBe("own");
+        // Node.js would not start with one of these.
+        for (const address of ["proxy.example:8080",at(proxy) + "/path",at(proxy) + "/?a=1",at(proxy) + "/#a"]) expect((await run(address))[1],address).toBe("own");
     } finally { for (const server of [proxy,own]) { server.close(); server.closeAllConnections(); } }
 });
 

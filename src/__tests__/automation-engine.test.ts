@@ -171,6 +171,20 @@ it("delivers an answer of the next day once, also after a restart", async () => 
     expect(() => later.engine.answer(run,"ask#1",{choice:"other"})).toThrow(expect.objectContaining({code:"changed"}));
 });
 
+it("asks also with a very long answer of an agent in the question, and says that a part is missing", async () => {
+    const s = await serve(), long = "처음 " + "가".repeat(9000) + " 끝";
+    enable(s,define([step("sum","transform",{answer:long}),step("ok","approve",{question:"{{steps.sum.answer}}\n\n올릴까요?"}),step("ask","ask",{question:"{{steps.sum.answer}}"})]));
+    const run = await send(s), shown = () => s.run(run).activities[s.run(run).activities.ask ? "ask" : "ok"].wait!.question!;
+    expect(state(s,run)).toBe("approval");
+    expect(shown()).toMatch(/^처음 가+\n\n… \(너무 길어 가운데를 줄였습니다\. 전체 글은 이 실행의 기록에 있습니다\.\) …\n\n가+ 끝\n\n올릴까요\?$/);
+    expect(shown().length).toBeLessThanOrEqual(4000);
+    expect(s.run(run).activities.ok.input.question).toBe(long + "\n\n올릴까요?");
+    s.engine.answer(run,"ok#1",{choice:"approve"});
+    await s.engine.idle();
+    expect(state(s,run)).toBe("answer");
+    expect(shown()).toContain("줄였습니다");
+});
+
 it("ends on a rejected approval and on a failed condition", async () => {
     const s = await serve();
     enable(s,define([step("ok","approve",{question:"?"}),step("make","fake/write")]));
