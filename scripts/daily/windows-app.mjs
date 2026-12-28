@@ -4,7 +4,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { alive, delay, kill, until } from "./kit.mjs";
 
 export function windowsApp(t, id) {
@@ -17,6 +17,7 @@ export function windowsApp(t, id) {
     const pressed = (window, button, seconds) => { const r = hands("press",window,button,seconds); console.log("   " + r.stdout.trim()); return r.status === 0; };
     const press = (window, button, seconds = 60) => assert(pressed(window,button,seconds),`"${button}" in "${window}"`);
     const start = (file, ...args) => { const child = spawn(file,args,{env:t.env,cwd:t.home,detached:true,stdio:"ignore"}); child.unref(); started.push(child.pid); };
+    const begin = setup => { start(setup); const r = hands("front",basename(setup,".exe")); assert.equal(r.status,0,r.stdout + r.stderr); press("CCC","설치|Install",90); };
     const opened = () => until(() => t.server() && alive(t.server().identity.pid),"the server",90000);
     const gone = () => until(() => !t.running().some(({command}) => /app\\CCC\.exe/i.test(command)),"the app ends",60000);
     /** What is asked when a window with words or changes in it closes. */
@@ -36,8 +37,9 @@ export function windowsApp(t, id) {
     return {
         /** Installs on a computer without CCC, opens CCC from the last page of the installer and closes it again. */
         async first(setup) {
-            start(setup);
-            press("CCC","설치|Install",90);
+            // The terminal of a machine of GitHub covers what is opened from there. A user starts the setup with a double click.
+            hands("away","WindowsTerminal");
+            begin(setup);
             await until(() => existsSync(program),"the installed app",240000);
             press("CCC","마침|Finish",240);
             await opened(); await delay(4000);
@@ -62,8 +64,7 @@ export function windowsApp(t, id) {
             await browser.close();
             writeFileSync(mark,"a file of the version before");
             const from = Date.now(), before = t.server().identity.pid;
-            start(setup);
-            press("CCC","설치|Install",90);
+            begin(setup);
             await delay(5000);
             look(name + "-question");
             press("실행 중인 세션이","계속 실행하고 종료",120);
