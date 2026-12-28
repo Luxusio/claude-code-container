@@ -51,7 +51,8 @@ export function relateStartTokens(left,right) {
 
 /** For records whose own start and command are in the wording of whoever wrote them.
  * @param {Partial<ProcessRecord>} record @param {Partial<ProcessRecord>} live */
-const sameFixedWording = (record,live) => typeof record.stable === 'string' && record.stable !== '' && record.stable === live.stable;
+const sameFixedWording = (record,live) => !(record.startToken?.startsWith('utc:') && live.startToken?.startsWith('utc:'))
+    && typeof record.stable === 'string' && record.stable !== '' && record.stable === live.stable;
 
 /** Same PID and start, whatever program runs: a launcher runs the final program in its own place.
  * @param {unknown} expected @param {unknown} current @returns {StartRelation} */
@@ -69,7 +70,7 @@ export function sameProcessRecord(expected,current) {
     const record = recordOf(expected), live = recordOf(current);
     if (!record || !live || relateProcessStart(record,live) !== 'same') return false;
     return typeof record.commandHash === 'string' && record.commandHash === live.commandHash
-        || record.startToken !== live.startToken && sameFixedWording(record,live);
+        || sameFixedWording(record,live);
 }
 
 /** The answer for whoever wants to end the recorded process: only a match permits it.

@@ -5,9 +5,6 @@
   "device-lab-mcp/src/broker.mjs": {
     "startToken ===": 2
   },
-  "packages/device-lab/providers/domain/process-identity.mjs": {
-    "startToken ===": 1
-  },
   "packages/device-lab/src/device-lab-broker.ts": {
     "startToken ===": 2
   },
@@ -16,12 +13,6 @@
   },
   "scripts/durability/exclusive-real-provider-run.self-test.mjs": {
     "startToken ===": 1
-  },
-  "src/agent/adapters/past-open.ts": {
-    "kill(pid,0)": 1
-  },
-  "src/agent/presentation/cli.ts": {
-    "kill(pid,0)": 1
   },
   "src/environment/composition/page-shell.ts": {
     "kill(pid,0)": 1
