@@ -9,7 +9,7 @@ import { isLetter, windows } from "../app/keys";
 import { ask } from "../app/questions";
 import { onTheme } from "../app/theme";
 import { h, type NoticeContent } from "../ui";
-import { automaticAnswer, createInput, droppedPath, lineAfter, pastedContent, pastedText, type Line } from "./input";
+import { automaticAnswer, createInput, droppedPath, isImage, lineAfter, pastedContent, pastedText, type Line } from "./input";
 import { inputProblem, readProblem } from "./texts";
 import { terminalTheme } from "./theme";
 
@@ -75,6 +75,8 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     /** What the session list said last. */
     let listed: State | undefined;
     let asked = 0, asking = false, unsent: Line = false;
+    /** What xterm sends next is the place of the cursor, and no key. */
+    let cursorAsked = false;
     /** The end of the output when this page began to follow it or had fallen behind. What is before it was printed earlier, for other sizes. */
     let goal = 0, following = false;
     let cursor = 0, sentSize = "", resizing = false, resized = false, timer = 0, frame = 0, abort: AbortController | undefined;
@@ -109,7 +111,9 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     term.onData(data => {
         // A composition without a text ends with an empty input. The server refuses that, and the keys behind it would be lost with it.
         if (!status.owner || !data) return;
-        if (automaticAnswer(data)) {
+        const tellsCursor = cursorAsked;
+        cursorAsked = false;
+        if (tellsCursor || automaticAnswer(data)) {
             // While old output is replayed, xterm answers old questions of the program. Nobody waits for that.
             // A program that prints without pause keeps this state, so keys must still get through.
             if (!replaying) input.report(data);
@@ -121,20 +125,47 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         if (before && !unsent) for (const listener of [...sent]) listener();
         input.push(data);
     });
-    // The question about the cursor. Its answer cannot be told from a key, so it is not even asked.
-    for (const prefix of ["","?"]) term.parser.registerCsiHandler({...(prefix ? {prefix} : {}),final:"n"},() => replaying);
+    // The question about the cursor. Its answer looks like a key, so an old question is not even asked, and xterm answers a new one right after this.
+    for (const prefix of ["","?"]) term.parser.registerCsiHandler({...(prefix ? {prefix} : {}),final:"n"},([about]) => {
+        cursorAsked = !replaying && about === 6 && !term.options.disableStdin;
+        return replaying;
+    });
+    const takes = () => status.owner && status.state === "running";
+    const refused = () => { tell({note:notNow("실행 중이고 이 창에서 입력하는 세션에만 붙여넣을 수 있습니다.")}); };
+    /** Pictures reach the program as a path, in the order of the user. Other files have no such way here. */
+    function give(files: readonly Blob[]) {
+        const images = files.filter(isImage);
+        tell({note:images.length < files.length ? notNow("터미널에는 그림만 넣을 수 있습니다. 다른 파일은 대화로 보기에서 첨부하거나 파일의 경로를 입력하세요.") : undefined});
+        for (const image of images) input.push(image);
+    }
+    /** Ctrl+Shift+V, the paste key of terminals, is "paste as plain text" to a browser: the event says nothing of a picture. */
+    async function pasteUntold() {
+        let images: Blob[];
+        try { images = await Promise.all((await navigator.clipboard.read()).flatMap(item => { const type = item.types.find(t => t.startsWith("image/")); return type === undefined ? [] : [item.getType(type)]; })); }
+        catch { return; } // The clipboard is empty, or the user does not let the page read it.
+        if (disposed || !images.length) return;
+        if (takes()) give(images); else refused();
+    }
     root.addEventListener("paste",event => {
-        const content = pastedContent(event.clipboardData?.getData("text/plain") ?? "",Array.from(event.clipboardData?.files ?? []));
+        const files = Array.from(event.clipboardData?.files ?? []), content = pastedContent(event.clipboardData?.getData("text/plain") ?? "",files);
         event.preventDefault();
         event.stopPropagation();
-        if (!status.owner || status.state !== "running") return tell({note:notNow("실행 중이고 이 창에서 입력하는 세션에만 붙여넣을 수 있습니다.")});
-        if ("images" in content) {
-            for (const image of content.images) input.push(image);
-            return;
-        }
+        if (!takes()) return refused();
+        if ("images" in content) return give(content.images);
         const text = pastedText(content.text);
         if (text) term.paste(text);
+        else if (files.length) give(files);
+        else void pasteUntold();
     },true);
+    root.addEventListener("dragover",event => { if (event.dataTransfer?.types.includes("Files")) event.preventDefault(); });
+    root.addEventListener("drop",event => {
+        const files = Array.from(event.dataTransfer?.files ?? []);
+        if (!files.length) return;
+        event.preventDefault();
+        if (!takes()) return refused();
+        term.focus();
+        give(files);
+    });
     /** Ctrl+C copies what is selected and otherwise reaches the program, as in other terminals of Windows. Ctrl+V pastes.
      *  The browser does both if xterm leaves the key alone. */
     function edits(event: KeyboardEvent) {
