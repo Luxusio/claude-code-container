@@ -121,6 +121,13 @@ export function cccHome(): string {
     return layoutPaths.cccHome();
 }
 
+/** The folders below it in which CCC itself makes places for work, and what is in each belongs to the user. Everything else there is CCC's own. */
+export const workFolders = {
+    loose:() => join(cccHome(),"sessions"),
+    projects:() => join(cccHome(),"projects"),
+    repositories:() => join(cccHome(),"repositories"),
+};
+
 export function profilesDir(): string {
     return layoutPaths.profilesDir();
 }
