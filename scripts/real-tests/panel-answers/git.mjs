@@ -468,8 +468,8 @@ export const parts = {
         await t.answer(run.number,done);
         await t.settle();
         // Sent to an own copy of the project, it still has the name that the user knows.
-        await now({one:status("one",{branch:"main-2",upstream:"origin/main",pushRemote:"fork",ahead:1,behind:0})});
         await t.on("gitReferences",{answer:{branches:[],remotes:[],tags:[],stashes:[],worktrees:[],remoteNames:["origin","fork"],truncated:false}});
+        await now({one:status("one",{branch:"main-2",upstream:"origin/main",pushRemote:"fork",refs:"r2",ahead:1,behind:0})});
         await t.tell("git.changed",{project,data:{repository:"one"}});
         await t.settle();
         await t.page.getByRole("button",{name:"Push",exact:true}).click();
