@@ -63,6 +63,8 @@ async function become(entry: string, folder?: string) {
     projects.keep();
     const owner = ownerClient();
     const first = folder === undefined ? undefined : projects.open(folder);
+    // Before anything else touches a folder, because one on a drive that is gone would keep the page from opening.
+    await projects.look();
     let closing = false;
     // Work that the end of the server cuts off is no fault, and the next server does it again.
     const report = (error: unknown) => { if (!(closing && error instanceof TerminalError && error.code === "closing")) noted("Background work",error); };

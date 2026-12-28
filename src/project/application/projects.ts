@@ -4,14 +4,18 @@ import type { Clock, Drives, ProjectFolders, ProjectStore } from "../ports/store
 
 export function createProjects(store: ProjectStore, folders: ProjectFolders, clock: Clock, drives: Drives) {
     const stateOf = ({path,identity}: KnownFolder) => drives.isAway(path) ? "away" : checkoutState({path,identity},folders.observe);
-    /** What was seen last of each folder. For lists, which must not wait for a drive that was not asked yet. A folder counts as there until something else was seen. */
+    /** What was seen last of each folder. It counts while its drive is asked again, so that nobody waits for that. */
     const seen = new Map<string,CheckoutState>();
     function lastState(folder: KnownFolder) {
         const key = folder.path + "\0" + folder.identity.inode;
-        if (drives.isPending(folder.path)) return seen.get(key) ?? "ready";
-        const state = stateOf(folder);
+        const state = !drives.isAway(folder.path) && drives.isPending(folder.path) && seen.get(key) || stateOf(folder);
         if (state !== "away") seen.set(key,state);
         return state;
+    }
+    /** The same with the path where it is now: where it was, or at or below one of `places`. */
+    function whereNow(folder: KnownFolder, places: readonly string[]) {
+        const state = lastState(folder);
+        return {state,path:state === "ready" ? folder.path : state === "away" ? undefined : movedTo(folder,places,folders.observe)};
     }
     /** What Git said last about each folder. One on a drive that is away stays with its repository. */
     const trees = new Map<string,ReturnType<ProjectFolders["tree"]>>();
@@ -21,10 +25,16 @@ export function createProjects(store: ProjectStore, folders: ProjectFolders, clo
         return {id:checkout.id,path:checkout.path,get state() { return state ??= lastState(checkout); }};
     }
     const describe = (project: Project) => ({...project,checkouts:project.checkouts.map(shownCheckout)});
+    /** The user opens or connects it. */
+    function opened(path: string) {
+        const folder = folders.canonical(path);
+        drives.answered(folder);
+        return folder;
+    }
     /** A project in a new folder. The folder goes again if the project cannot be saved, so another try gets the same name. */
     function begin(path: string, change: (project: Project) => void = () => {}) {
         try {
-            const folder = folders.canonical(path);
+            const folder = opened(path);
             return store.update(registry => {
                 const {project} = open(registry,folder,folders.observe,clock.id,clock.now());
                 change(project);
@@ -49,16 +59,11 @@ export function createProjects(store: ProjectStore, folders: ProjectFolders, clo
         /** All projects, with the place where each folder really is. A folder that was moved and not connected again is found if it
          *  is now at or below one of `places`. `recorded` is the path that the project still has, `earlier` are those before it. */
         located: (places: readonly string[]) => store.read().projects.map(project => ({...project,checkouts:project.checkouts.map(c => {
-            const now = lastState(c), moved = now === "away" || drives.isPending(c.path) ? undefined : movedTo(c,places,folders.observe);
-            const state = moved === undefined ? now : "ready" as const;
-            return {id:c.id,path:moved ?? c.path,recorded:c.path,earlier:c.earlier ?? [],identity:c.identity,state};
+            const now = whereNow(c,places), state = now.path === undefined ? now.state : "ready" as const;
+            return {id:c.id,path:now.path ?? c.path,recorded:c.path,earlier:c.earlier ?? [],identity:c.identity,state};
         })})),
         /** Path where this folder is now: where it was, or at or below one of `places`. Undefined if it is at none of them, or if its drive does not answer or was not asked yet. */
-        whereIs(folder: KnownFolder, places: readonly string[]) {
-            if (drives.isPending(folder.path)) return undefined;
-            const state = stateOf(folder);
-            return state === "ready" ? folder.path : state === "away" ? undefined : movedTo(folder,places,folders.observe);
-        },
+        whereIs:(folder: KnownFolder, places: readonly string[]) => whereNow(folder,places).path,
         /** Project of an exact, already canonical folder. Registers nothing. */
         find: (path: string) => locate(store.read(),path,folders.observe),
         /** Stores the list of an earlier version, if that has not happened yet. What it is read from goes away with this server. */
@@ -66,9 +71,9 @@ export function createProjects(store: ProjectStore, folders: ProjectFolders, clo
         /** Whoever opens the folder of a session without a project wants it as a project, and its sessions go with it.
          *  `name` and `loose` are for a project that begins with this. One that is there already keeps its own. */
         open(path: string, name?: string, loose = false) {
-            const folder = folders.canonical(path), tree = loose ? undefined : folders.tree(folder.path);
+            const folder = opened(path), tree = loose ? undefined : folders.tree(folder.path);
             // A folder alone can claim anything. Only one that its repository knows gets into the project of that.
-            const origin = tree?.sure ? folders.canonical(tree.origin) : undefined;
+            const origin = tree?.sure ? opened(tree.origin) : undefined;
             return store.update(registry => {
                 const known = registry.projects.length;
                 const found = origin ? openTree(registry,folder,origin,folders.observe,clock.id,clock.now()) : open(registry,folder,folders.observe,clock.id,clock.now());
@@ -81,7 +86,7 @@ export function createProjects(store: ProjectStore, folders: ProjectFolders, clo
         },
         /** A folder of CCC itself that needs a terminal. The page lists no project for it. */
         own(path: string, name: string) {
-            const folder = folders.canonical(path);
+            const folder = opened(path);
             return store.update(registry => {
                 const {project} = open(registry,folder,folders.observe,clock.id,clock.now());
                 Object.assign(project,{name,loose:true});
@@ -96,11 +101,11 @@ export function createProjects(store: ProjectStore, folders: ProjectFolders, clo
         /** A project that begins with an empty folder of its own. */
         create:(name: string) => begin(folders.named(name)),
         connect(project: string, path: string) {
-            const folder = folders.canonical(path);
+            const folder = opened(path);
             return store.update(registry => { connect(registry,project,folder,folders.observe,clock.id); return describe(projectOf(registry,project)); });
         },
         relink(project: string, checkout: string, path: string) {
-            const folder = folders.canonical(path);
+            const folder = opened(path);
             return store.update(registry => { relink(registry,project,checkout,folder,folders.observe); return describe(projectOf(registry,project)); });
         },
         disconnect: (project: string, checkout: string) =>

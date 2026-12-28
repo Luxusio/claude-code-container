@@ -30,14 +30,17 @@ export interface ProjectFolders extends Folders {
 export interface WatchedFolder { path: string; identity?: FolderIdentity }
 /** Drives that do not answer. Looking at a folder there would stop the whole server until the system gives up. */
 export interface Drives {
-    /** Whether this path is one of the folders on them that were asked about, or below one. */
+    /** Whether this path is one of the folders on them that were asked about, or below one. Also if it is to be asked about and never was: its question
+     *  can wait behind others for long, and touching it could stop the server as well. */
     isAway(path: string): boolean;
-    /** Whether nobody knows yet if the drive of this path answers. Its question can wait behind others for long, and touching it may stop the server as well. */
+    /** Whether it is being asked about again. Until then what was known about it counts. */
     isPending(path: string): boolean;
     /** Resolves as soon as each folder answered or counts as away, no more can be asked, or after a few seconds. Repeated by itself as long as one is away. */
     look(folders: readonly WatchedFolder[]): Promise<void>;
     /** More folders for every look. */
     include(source: () => readonly WatchedFolder[]): void;
+    /** Somebody just opened this folder, so it needs no question before it is used. */
+    answered(folder: WatchedFolder): void;
     /** One went away or is back. Answers with the way to end this. */
     onChange(listener: () => void): () => void;
 }
