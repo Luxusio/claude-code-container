@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { saidFile } from "../agent/adapters/said-file.js";
 import type { SavedCoordinator } from "../agent/adapters/server.js";
-import { turnLog } from "../log-file.js";
+import { turnLog } from "../failure/adapters/log-file.js";
 import { remembered } from "../private-json.js";
 import { createProjects } from "../project/application/projects.js";
 import type { Registry } from "../project/domain/registry.js";

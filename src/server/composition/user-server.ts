@@ -3,7 +3,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { turnLog } from "../../log-file.js";
+import { turnLog } from "../../failure/adapters/log-file.js";
 import { noted } from "../../failure/adapters/incidents.js";
 import { agentsCommit, namesFromPrompt, restoresSessions } from "../../home/presentation/settings.js";
 import { extendedCommand } from "../../plugin/composition/session-command.js";

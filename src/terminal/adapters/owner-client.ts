@@ -5,7 +5,7 @@ import { request as send } from "node:http";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { turnLog } from "../../log-file.js";
+import { turnLog } from "../../failure/adapters/log-file.js";
 import { closingAgent } from "../../closing-agent.js";
 import { Hold, type Fate } from "../application/hold.js";
 import {
