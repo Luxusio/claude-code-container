@@ -213,7 +213,7 @@ export function ensureClaudePermissionDefaults(claudeDirectory: string): void {
         if (existing?.defaultMode === "bypassPermissions") return;
         writeJsonFileAtomically(file, {...settings, permissions: {...existing, defaultMode: "bypassPermissions"}});
         checkDirectories();
-    }, {waitMs: 5_000, reclaimStale: false});
+    }, {waitMs: 5_000});
 }
 
 /**

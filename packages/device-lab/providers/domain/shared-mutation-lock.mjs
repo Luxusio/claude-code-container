@@ -1,5 +1,5 @@
 /** @typedef {{pid:number,startToken:string,commandHash:string,stable?:string}} LockProcessIdentity */
-/** @typedef {{token:string,pid:number,host:string,bootId?:string,createdAt?:string,processIdentityStatus?:'recorded'|'unavailable',processIdentity?:LockProcessIdentity}} MutationLockRecord */
+/** @typedef {{token:string,pid:number,host:string,bootId?:string,createdAt?:string,machine?:string,processIdentityStatus?:'recorded'|'unavailable',processIdentity?:LockProcessIdentity}} MutationLockRecord */
 /** @param {unknown} value */
 export function validMutationLockToken(value) { return typeof value === 'string' && /^(?:[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i.test(value); }
 /** @param {unknown} value @param {number} pid @returns {LockProcessIdentity|null} */
@@ -17,6 +17,7 @@ export function admitMutationLock(value) {
         || !('token' in value) || typeof value.token !== 'string' || !validMutationLockToken(value.token)
         || !('pid' in value) || typeof value.pid !== 'number' || !Number.isInteger(value.pid) || value.pid <= 0
         || !('host' in value) || typeof value.host !== 'string' || value.host.length < 1 || value.host.length > 255) return null;
+    const machine = 'machine' in value && typeof value.machine === 'string' && value.machine.length <= 128 ? value.machine : undefined;
     const bootId = 'bootId' in value ? value.bootId : undefined;
     const createdAt = 'createdAt' in value ? value.createdAt : undefined;
     const status = 'processIdentityStatus' in value ? value.processIdentityStatus : undefined;
@@ -26,7 +27,7 @@ export function admitMutationLock(value) {
         || status !== undefined && status !== 'recorded' && status !== 'unavailable') return null;
     const identity = rawIdentity === undefined ? null : admittedIdentity(rawIdentity,value.pid);
     if (rawIdentity !== undefined && !identity || status === 'recorded' && !identity || identity && status === 'unavailable') return null;
-    return {token:value.token,pid:value.pid,host:value.host,
+    return {token:value.token,pid:value.pid,host:value.host,...(machine ? {machine} : {}),
         ...(typeof bootId === 'string' ? {bootId} : {}),...(typeof createdAt === 'string' ? {createdAt} : {}),
         ...(status === 'recorded' || status === 'unavailable' ? {processIdentityStatus:status} : {}),...(identity ? {processIdentity:identity} : {})};
 }
@@ -38,4 +39,10 @@ export function mutationBootProvesReboot(left,right) {
     return typeof left === 'string' && typeof right === 'string'
         && authoritative.test(left) && authoritative.test(right)
         && left.toLowerCase() !== right.toLowerCase();
+}
+/** Whether the number of the holder can be looked up here. A computer may be renamed while it runs, a Mac even by its network, so
+ * its name counts only for records without anything better.
+ * @param {MutationLockRecord} lock @param {string} host @param {string|null} machine */
+export function mutationLockIsLocal(lock,host,machine) {
+    return lock.machine && machine ? lock.machine === machine : lock.host === host;
 }

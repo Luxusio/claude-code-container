@@ -1,4 +1,5 @@
 import { ownerContext, runOwnerContext } from "../providers/state/mutation-lock-context.mjs";
+import { thisMachine } from "../providers/state/this-machine.mjs";
 import { randomBytes } from "crypto";
 import { createStateFilePublication } from "../providers/application/state-file-publication.mjs";
 import { createSharedMutationLock } from "../providers/application/shared-mutation-lock.mjs";
@@ -288,6 +289,7 @@ const lockPorts: SharedMutationLockPorts<DirectoryIdentity[]> = {
     token: () => randomBytes(16).toString("hex"),
     pid: () => process.pid,
     host: hostname,
+    machine: thisMachine,
     boot: currentBootId,
     platform: () => process.platform,
     timestamp: () => new Date().toISOString(),
@@ -321,7 +323,7 @@ const locks = createSharedMutationLock(lockPorts);
 export function withSharedMutationLock<T>(
     file: string,
     operation: () => T,
-    options: { reclaimStale?: boolean; waitMs?: number; staleMs?: number; waitBudget?: { remaining(): number } } = {},
+    options: { reclaimStale?: true; waitMs?: number; staleMs?: number; waitBudget?: { remaining(): number } } = {},
 ): T {
     return locks.withLock(file, operation, options);
 }
