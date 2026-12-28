@@ -14,6 +14,11 @@ import { fileSymlinkIfAllowed, fileSymlinkOrSkip } from "./helpers/file-symlink-
 import { client } from "./helpers/repository-client.js";
 import { at, clones, git, home, id, other, real as realGit, refusal, repository, served, until, useRepositoryHome } from "./helpers/repository-home.js";
 import { gone } from "./helpers/terminal-owner.js";
+import { ServerError } from "../server/adapters/errors.js";
+
+// The thread that asks Docker is built code. This computer has none for these tests.
+vi.mock("../server/adapters/containers.js",async original => ({...await original<typeof import("../server/adapters/containers.js")>(),
+    containerEngine:async () => { throw new ServerError("engine-missing","Docker is not installed."); }}));
 
 useRepositoryHome();
 type Repositories = ReturnType<typeof client>["repositories"];

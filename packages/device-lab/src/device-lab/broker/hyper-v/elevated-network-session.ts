@@ -589,10 +589,6 @@ function validSystemPowerShellPath(value: string): boolean {
     return /^[A-Za-z]:\\[^\u0000-\u001f]{1,1024}\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe$/i.test(value);
 }
 
-function encodedPowerShell(source: string): string {
-    return Buffer.from(source, "utf16le").toString("base64");
-}
-
 type ElevatedChildStage = {
     readonly path: string;
     readonly sha256: string;
@@ -858,10 +854,6 @@ function defaultSpawnRelay(
         request.deadlineUnixMilliseconds,
         request.maximumDurationMilliseconds,
     );
-    const childEncoded = encodedPowerShell(childSource);
-    if (childEncoded.length > 8_000) {
-        throw new HyperVElevatedNetworkSessionError("hyper-v-network-elevation-protocol-invalid");
-    }
     if (remainingMilliseconds() <= 0) {
         throw new HyperVElevatedNetworkSessionError("hyper-v-network-elevation-deadline-exceeded");
     }
@@ -886,7 +878,6 @@ function defaultSpawnRelay(
             ...(request.maximumDurationMilliseconds !== undefined
                 ? { maximumDurationMilliseconds: remainingMilliseconds() }
                 : {}),
-            childEncoded,
             loaderArgument,
             sessionBootstrapEncoded: Buffer.from(request.sessionBootstrap, "utf8").toString("base64"),
         }), "utf8").toString("base64");
@@ -1138,6 +1129,10 @@ function defaultSpawnRelay(
             });
         }
     };
+    // Before the relay is ready nothing has run, and `protocol-invalid` says so to the adapter. Afterwards a change
+    // may have been made, so the same garbled line has to leave the outcome open.
+    const recordProtocolFailure = () => recordPrimaryFailure(relayReady
+        ? "hyper-v-network-elevation-relay-failed" : "hyper-v-network-elevation-protocol-invalid");
     const handleControlLine = (line: string): boolean => {
         if (terminalAcknowledged) {
             recordTerminationFailure({
@@ -1157,7 +1152,7 @@ function defaultSpawnRelay(
                 (stage) => stage === candidate,
             ) ?? null;
             if (!progress) {
-                recordPrimaryFailure("hyper-v-network-elevation-protocol-invalid");
+                recordProtocolFailure();
                 rejectSessionOutput();
                 return true;
             }
@@ -1179,7 +1174,8 @@ function defaultSpawnRelay(
             // natural choice and is wrong: `protocol-invalid` is itself in the proven-not-started
             // set, so it would preserve the very claim being rejected. `relay-failed` is not,
             // and therefore reads as indeterminate — the conservative direction.
-            if (relayReady && RELAY_BOOTSTRAP_ONLY_FAILURES.has(observedFailure)) {
+            if (relayReady && (RELAY_BOOTSTRAP_ONLY_FAILURES.has(observedFailure)
+                || observedFailure === "hyper-v-network-elevation-protocol-invalid")) {
                 recordPrimaryFailure("hyper-v-network-elevation-relay-failed");
                 rejectSessionOutput();
                 return true;
@@ -1201,7 +1197,7 @@ function defaultSpawnRelay(
         }
         if (line === ELEVATION_REQUEST_MARKER) {
             if (elevationRequested) {
-                recordPrimaryFailure("hyper-v-network-elevation-protocol-invalid");
+                recordProtocolFailure();
                 rejectSessionOutput();
                 return true;
             }
@@ -1227,7 +1223,7 @@ function defaultSpawnRelay(
         }
         if (line === ELEVATION_READY_MARKER) {
             if (!elevationRequested || relayReady) {
-                recordPrimaryFailure("hyper-v-network-elevation-protocol-invalid");
+                recordProtocolFailure();
                 rejectSessionOutput();
                 return true;
             }
@@ -1262,13 +1258,13 @@ function defaultSpawnRelay(
             const line = buffered.slice(0, index).replace(/\r$/, "");
             buffered = buffered.slice(index + 1);
             if (Buffer.byteLength(line, "utf8") > MAX_RELAY_LINE_BYTES) {
-                recordPrimaryFailure("hyper-v-network-elevation-protocol-invalid");
+                recordProtocolFailure();
                 rejectSessionOutput();
                 return;
             }
             if (!handleControlLine(line)) {
                 if (!relayReady) {
-                    recordPrimaryFailure("hyper-v-network-elevation-protocol-invalid");
+                    recordProtocolFailure();
                     rejectSessionOutput();
                     return;
                 }
@@ -1280,7 +1276,7 @@ function defaultSpawnRelay(
             index = buffered.indexOf("\n");
         }
         if (Buffer.byteLength(buffered, "utf8") > MAX_RELAY_LINE_BYTES) {
-            recordPrimaryFailure("hyper-v-network-elevation-protocol-invalid");
+            recordProtocolFailure();
             rejectSessionOutput();
         }
     });
@@ -1301,7 +1297,7 @@ function defaultSpawnRelay(
         relayStderrObserved = true;
         stderrBytes += Buffer.byteLength(chunk);
         if (stderrBytes > MAX_RELAY_LINE_BYTES) {
-            recordPrimaryFailure("hyper-v-network-elevation-protocol-invalid");
+            recordProtocolFailure();
             rejectSessionOutput();
         }
     });

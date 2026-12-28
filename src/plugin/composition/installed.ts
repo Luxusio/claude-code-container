@@ -18,7 +18,7 @@ import { placeSkills, removeSkills, type CliPlace } from "../adapters/skill-copi
 import { readYaml } from "../adapters/yaml.js";
 import { secretStore, stateStore } from "../adapters/state.js";
 import { createLifecycle, createRegistry, problemOf, type Lifecycle } from "../application/index.js";
-import { admit, describeSkill, PluginError, parsePlugin, versionOf, writes, type Installed, type SkillEntry, type Version } from "../domain/index.js";
+import { admit, checkApi, describeSkill, PluginError, parsePlugin, settingValues, versionOf, writes, type Installed, type SkillEntry, type State, type Version } from "../domain/index.js";
 import type { LifecyclePorts, Registration } from "../ports/index.js";
 import { shippedNow } from "./kit.js";
 import { createServers, type Enabled } from "./servers.js";
@@ -71,15 +71,26 @@ export function createInstalled(context: Pick<FeatureContext,"projects" | "sessi
         await removeSkills(id,revision === undefined ? await copies.revisions(id) : [revision],listProfiles());
         await copies.remove(id,revision);
     }};
-    function enabledOne(id: string): Enabled | undefined {
-        const installed = lifecycle.view().plugins.find(e => e.id === id), version = installed?.enabled && registry.has(id) ? versionOf(installed,installed.active) : undefined;
+    /** Before anything of a version runs. A later CCC may no longer offer what the plugin was made for. */
+    async function verified(id: string, revision: string) {
+        const files = await copies.verify(id,revision);
+        checkApi(files);
+        return files;
+    }
+    /** `state`: read once for all plugins, because every request of a session asks for them. */
+    function enabledOne(id: string, state: State = lifecycle.view()): Enabled | undefined {
+        const installed = state.plugins.find(e => e.id === id), version = installed?.enabled && registry.has(id) ? versionOf(installed,installed.active) : undefined;
         if (!version) return undefined;
-        const {revision,manifest:plugin} = version, values = plugin.settings.some(s => s.env) ? lifecycle.settings(id,revision) : {};
-        return {plugin,revision,root:copies.directory(id,revision),verify:() => copies.verify(id,revision),
+        const {revision,manifest:plugin} = version, wanted = plugin.settings.filter(s => s.env);
+        const values = wanted.length ? settingValues(wanted,state.settings[id] ?? {},wanted.some(s => s.type === "secret") ? secrets.read(id) : {}) : {};
+        return {plugin,revision,root:copies.directory(id,revision),verify:() => verified(id,revision),secrets:() => Object.values(secrets.read(id)),
             env:Object.fromEntries(plugin.settings.flatMap(({key,env}) => env && values[key] !== undefined ? [[env,String(values[key])]] : []))};
     }
     /** The plugins that are on in a project. */
-    const enabled = (project?: string) => lifecycle.view().plugins.filter(e => e.projects === "all" || project !== undefined && e.projects.includes(project)).flatMap(e => enabledOne(e.id) ?? []);
+    const enabled = (project?: string) => {
+        const state = lifecycle.view();
+        return state.plugins.filter(e => e.projects === "all" || project !== undefined && e.projects.includes(project)).flatMap(e => enabledOne(e.id,state) ?? []);
+    };
     const servers = createServers({enabled,space,data:() => join(featureDirectory("plugins"),"data"),report,
         changed:(plugin,uri) => events.publish({type:"plugin.state",data:{plugin,uri}}),
         failed:(plugin,revision,error) => lifecycle.failed(plugin,revision,error)});
@@ -100,18 +111,21 @@ export function createInstalled(context: Pick<FeatureContext,"projects" | "sessi
         open(id,version,settings,hostEvents) {
             const {revision,manifest} = version, {main} = manifest;
             // Skills, servers and views need no process of CCC. Their copy is checked all the same.
-            if (main === undefined) return emptyHost(async () => { await copies.verify(id,revision); });
+            if (main === undefined) return emptyHost(async () => { await verified(id,revision); });
             return pluginHost({id,data:copies.data(id),version:manifest.version,directory:copies.directory(id,revision),main,definitions:manifest.settings,settings,limits,launcher,events:hostEvents,
                 secrets:() => Object.values(secrets.read(id)),
                 async prepare() {
                     await requireHelper("plugin");
-                    await copies.verify(id,revision);
+                    await verified(id,revision);
                     await copies.prepareData(id);
                 },
                 admit:items => admit(manifest,items),
                 call:(operation,input) => carryOut(manifest,operation,input).catch(refused),failure,report});
         },
-        settle:id => servers.settle(id,enabledOne(id)),
+        async settle(id) {
+            const state = lifecycle.view();
+            await servers.settle(id,enabledOne(id,state),state.plugins.find(e => e.id === id)?.projects);
+        },
         follow:folders.follow,located:shippedNow,contained,unfollow:folders.end,
         changed:id => events.publish({type:"plugin.changed",data:{plugin:id,running:registry.has(id)}}),
     },registry);
@@ -165,7 +179,7 @@ export function createInstalled(context: Pick<FeatureContext,"projects" | "sessi
         async skills(project: string, session: string, place: CliPlace): Promise<string[]> {
             const names: string[] = [];
             for (const {plugin,revision} of enabled(project)) if (plugin.skills.length) try {
-                names.push(await placeSkills(place,plugin,revision,await copies.verify(plugin.name,revision)));
+                names.push(await placeSkills(place,plugin,revision,await verified(plugin.name,revision)));
                 lifecycle.hold("session:" + session,plugin.name,revision);
             } catch (error) { lifecycle.failed(plugin.name,revision,error); } // The session starts without them. The card says why.
             return names;

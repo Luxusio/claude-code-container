@@ -13,7 +13,7 @@ export function* iterateWorkspaceSourceBasenames(
         yield workspaceBasename.slice(0, separatorIndex);
         separatorIndex = workspaceBasename.indexOf(
             WORKTREE_SEPARATOR,
-            separatorIndex + WORKTREE_SEPARATOR.length,
+            separatorIndex + 1,
         );
     }
 }

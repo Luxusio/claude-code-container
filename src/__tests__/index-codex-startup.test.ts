@@ -30,7 +30,7 @@ vi.mock("../utils.js", async original => ({
     ...await original<typeof import("../utils.js")>(),
     get DATA_DIR() { return join(f.home, ".ccc"); },
     collectForwardedEnv: () => ({ forwarded: f.forwarded, skippedDueToLimit: [], totalBytes: 0 }),
-    writeOwnedEnvFile: (entries: Array<[string, string]>) => { if (f.envCreationFailure) throw new Error("environment creation denied"); f.envEntries = entries; return { path: "/fixture/exec.env", dispose: () => f.events.push("unlink") }; },
+    writeOwnedEnvFile: (entries: Array<[string, string]>) => { if (f.envCreationFailure) throw new Error("environment creation denied"); f.envEntries = entries; return { path: "/fixture/exec.env", skipped: [], dispose: () => f.events.push("unlink") }; },
 }));
 vi.mock("../container-command.js", async original => ({ ...await original<typeof import("../container-command.js")>(), runContainerCommand: f.command }));
 vi.mock("../docker.js", async original => ({
@@ -42,7 +42,7 @@ vi.mock("../docker.js", async original => ({
     startProjectContainer: f.start, isContainerRunning: f.probeRunning,
     prepareProjectContainerStartup: () => ({ start: f.start, initialize: () => {} }),
     restoreCodexConfigHostOwnership: f.restore, prepareCodexConfigForContainer: f.prepare,
-    syncClipboardShims: f.clipboard, ensureContainerManagerSocketAccess: f.socket,
+    syncClipboardShims: f.clipboard, ensureContainerManagerSocketAccess: f.socket, installDockerNote: vi.fn(),
 }));
 vi.mock("../container-runtime.js", async original => {
     const actual = await original<typeof import("../container-runtime.js")>();

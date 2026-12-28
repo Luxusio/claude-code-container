@@ -3,6 +3,7 @@ import { toolIcon } from "../ui/atoms/icon";
 import { box, openBox } from "../ui/organisms/dialog";
 import "./commands.css";
 import type { PanelEntry } from "./contract";
+import { isLetter } from "./keys";
 import { runtimes, sessionState } from "./labels";
 import { panels } from "./panels";
 import { search } from "./search";
@@ -90,7 +91,7 @@ export function openCommands(all: Command[], back: Element | null) {
         if (event.key === "Enter") run(found[at]);
         else if (event.key === "ArrowDown" && length) mark((at + 1) % length);
         else if (event.key === "ArrowUp" && length) mark((at + length - 1) % length);
-        else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") dialog.close();
+        else if ((event.metaKey || event.ctrlKey) && isLetter(event,"k")) dialog.close();
         else return;
         event.preventDefault();
         event.stopPropagation();

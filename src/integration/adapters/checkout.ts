@@ -27,9 +27,14 @@ async function git(cwd: string, none: number | undefined, ...args: Args<"safe">)
 const refs = async (cwd: string, ...patterns: `refs/${string}`[]) =>
     (await git(cwd,undefined,"for-each-ref","--format=%(refname)",...patterns))?.split("\n") ?? [];
 
+/** Where Git really goes: the user can have a short form for addresses (`url.<address>.insteadOf`). */
+async function remoteOf(cwd: string) {
+    const written = await git(cwd,1,"config","--get","remote.origin.url");
+    return written && (await git(cwd,2,"remote","get-url","origin"))?.split("\n")[0];
+}
 /** Remote and branch of a connected folder. */
 export async function describeCheckout(cwd: string): Promise<{remote?: string; branch?: string}> {
-    const [remote,branch] = await Promise.all([git(cwd,1,"config","--get","remote.origin.url"),git(cwd,1,"symbolic-ref","--quiet","HEAD")]);
+    const [remote,branch] = await Promise.all([remoteOf(cwd),git(cwd,1,"symbolic-ref","--quiet","HEAD")]);
     return {...(remote ? {remote} : {}),...(branch ? {branch:branch.replace(/^refs\/heads\//,"")} : {})};
 }
 export const mergeTarget = async (cwd: string, base: string) =>

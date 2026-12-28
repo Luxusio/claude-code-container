@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createRegistry, type Registry } from "../agent/application/registry.js";
 import type { Outcome, Preview, References } from "../git/domain/model.js";
 import { gitFeature } from "../git/presentation/feature.js";
 import { nativeProjects } from "../project/composition/native.js";
@@ -12,6 +13,7 @@ import type { Projects } from "../project/application/projects.js";
 import type { LeavingFolder } from "../project/domain/index.js";
 import { nativeRepositories } from "../repository/presentation/feature.js";
 import { ServerError } from "../server/adapters/errors.js";
+import { runningSessions } from "../server/adapters/session-folders.js";
 import { createEvents } from "../server/application/events.js";
 import { nativeOperations } from "../server/composition/operations.js";
 import { createSessions, type Sessions } from "../server/composition/sessions.js";
@@ -26,6 +28,7 @@ vi.setConfig({testTimeout:120000});
 
 let box: GitSandbox, projects: Projects, sessions: Sessions, project: string, main: string;
 let running: {id: string; project: string; requestId: string; state: string; refs: SessionReferences}[];
+let agents: Registry | undefined;
 /** Holds the terminal owner's answer to a start back. */
 let slow: Promise<void> | undefined;
 
@@ -39,7 +42,7 @@ beforeEach(() => {
     project = opened.project.id;
     main = opened.checkout.id;
     running = [];
-    slow = undefined;
+    slow = agents = undefined;
     const owner = {leftovers:() => [],call:async (method: string, request: typeof running[number]) => {
         if (method === "list") return {sessions:structuredClone(running.filter(s => s.project === request.project))};
         await slow;
@@ -47,7 +50,7 @@ beforeEach(() => {
         running.push(session);
         return session;
     }} as unknown as OwnerClient;
-    sessions = createSessions({projects,owner,entry:"/ccc.js",hosted:() => undefined,host:async () => { throw new Error("no agents here"); }});
+    sessions = createSessions({projects,owner,entry:"/ccc.js",hosted:() => agents && {coordinator:{registry:agents}} as never,host:async () => { throw new Error("no agents here"); }});
 });
 afterEach(() => box.close());
 
@@ -549,6 +552,17 @@ it.each(["added again","deleted","renamed"])("asks about a session in every work
     expect(existsSync(moved)).toBe(true);
     await (await removal(moved,async () => undefined))();
     expect(existsSync(moved)).toBe(false);
+});
+
+it("shows an agent of the user's own terminal where it was opened, and in no folder if it did not say it", async () => {
+    const path = worktree("one"), {id:checkout} = projects.connect(project,path).checkouts.at(-1)!;
+    agents = createRegistry({id:randomUUID,now:Date.now,notify() {},launch:() => () => undefined,changed() {}} as never);
+    const id = agents.open("claude",undefined,"docker",undefined,{checkout,profile:"default"},{origin:"user"});
+    const used = async () => (await runningSessions(projects,sessions,[])).map(({id:session,folders,unlocated}) => ({session,folders,unlocated}));
+    expect(await used()).toEqual([{session:id,folders:[path],unlocated:false}]);
+    // A client of an earlier version.
+    const older = agents.open("claude",undefined,"docker",undefined,{},{origin:"user"});
+    expect((await used()).find(s => s.session === older)).toEqual({session:older,folders:[],unlocated:true});
 });
 
 it("asks about such a session also before it forgets a worktree whose folder is gone", async () => {

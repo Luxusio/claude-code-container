@@ -170,10 +170,11 @@ function Invoke-CccRequest {
         }
         'focus_window' {
           if ([string]$Request.handle -notmatch '^[1-9][0-9]{0,18}$') { throw 'invalid-window-handle' }
-          if (-not ([System.Management.Automation.PSTypeName]'CccFocus').Type) { Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class CccFocus { [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h); [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h, int n); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); }' }
+          if (-not ([System.Management.Automation.PSTypeName]'CccFocus').Type) { Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class CccFocus { [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h); [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h); [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h, int n); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); }' }
           $Handle = [IntPtr]([long]$Request.handle)
           if (-not [CccFocus]::IsWindow($Handle)) { throw 'window-not-found' }
-          [CccFocus]::ShowWindowAsync($Handle, 9) | Out-Null
+          # Restoring also shrinks a maximized window, so only a minimized one is restored.
+          if ([CccFocus]::IsIconic($Handle)) { [CccFocus]::ShowWindowAsync($Handle, 9) | Out-Null }
           [CccFocus]::SetForegroundWindow($Handle) | Out-Null
           Start-Sleep -Milliseconds 100
           if ([CccFocus]::GetForegroundWindow() -ne $Handle) { throw 'window-focus-denied' }

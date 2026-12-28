@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { probeDeviceRuntimeProcessLiveness } from "@ccc/device-lab/device-lab-process-identity.js";
 
 /** Start times in milliseconds. A process is missing if it ended or if this computer cannot tell. */
 export function processStarts(pids: readonly number[]): Map<number, number> {
@@ -14,8 +15,7 @@ export function processStarts(pids: readonly number[]): Map<number, number> {
 
 /** Whether `pid` is still the process that was running when a file about it was written. Another one with its number started later. */
 export function sameProcess(pid: number, writtenAt: number, starts = processStarts([pid])): boolean {
-    try { process.kill(pid,0); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code === "ESRCH") return false; }
+    if (probeDeviceRuntimeProcessLiveness(pid) === "exited") return false;
     const start = starts.get(pid);
     // Start times are whole seconds and can move by one on Linux.
     return start === undefined || start <= writtenAt + 2000;

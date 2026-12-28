@@ -5,7 +5,9 @@ import { createRequire } from "node:module";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { isatty } from "node:tty";
 import { probeDeviceRuntimeProcessLiveness, readStableProcessStart, readStableProcessStartAsync } from "@ccc/device-lab/device-lab-process-identity.js";
+import { relateStartTokens } from "@ccc/device-lab/providers/domain/process-identity.mjs";
 import { usedRequests } from "../../used-requests.js";
+import { endProcess } from "../application/ending.js";
 import { TerminalError, type SessionRecord } from "../domain/session.js";
 import type { Command, Shell, TerminalHost, TerminalSize } from "../ports/host.js";
 import { heldVariable } from "../domain/held.js";
@@ -59,6 +61,13 @@ function terminalsLeft() {
         return ["EMFILE","ENFILE"].includes((error as NodeJS.ErrnoException).code ?? "");
     } finally { opened.forEach(fd => closeSync(fd)); }
 }
+
+/** node-pty 1.1.0 for Linux lets a program inherit the terminals of the sessions before it. They would stay open for as long
+ *  as that program runs, also when the owner has ended. Node cannot mark them, so the program starts through a shell that
+ *  closes them and then becomes the program, with the same number and the same start. */
+const bash = process.platform === "linux" ? ["/bin/bash","/usr/bin/bash","/run/current-system/sw/bin/bash"].find(file => existsSync(file)) : undefined;
+const closeInherited = 'for n in /proc/self/fd/*; do n=${n##*/}; if ((n > 2)); then exec {n}>&-; fi; done; exec -- "$@"';
+const alone = (file: string, args: string[]) => bash ? {file:bash,args:["--noprofile","--norc","-p","-c",closeInherited,bash,file,...args]} : {file,args};
 
 /** On macOS node-pty starts every terminal through a program in its own folder. An update replaces or moves that folder
  *  while the owner still runs, and npm may unpack the program without its executable bit. So the owner keeps the program
@@ -122,17 +131,21 @@ async function foreground(pid: number): Promise<{job?: number} | undefined> {
     return group > 1 && group !== pid ? {job:group} : {};
 }
 
-/** Hang up, allow a moment to save, then end the shell and its foreground job. True only if both are known to be gone.
+/** Ends the shell and its foreground job. True only if both are known to be gone.
  *  Jobs the user detached with nohup or setsid survive, as in any terminal. */
-async function hangUp(pid: number, hangup: () => void, exited: () => boolean) {
+async function hangUp({pid,started}: Pick<SessionRecord,"pid" | "started">, hangup: () => void, exited: () => boolean) {
     const front = windows ? {} : await foreground(pid), job = front?.job;
-    hangup();
-    const jobGone = () => job === undefined || signal(-job,0) === "gone";
-    for (let waited = 0; waited < graceMs && !(exited() && jobGone()); waited += 50) await new Promise(next => setTimeout(next,50));
-    if (!exited()) signal(pid,"SIGKILL");
-    if (job !== undefined && !jobGone()) signal(-job,"SIGKILL");
-    for (let waited = 0; waited < graceMs && !(exited() && jobGone()); waited += 20) await new Promise(next => setTimeout(next,20));
-    return front !== undefined && exited() && jobGone();
+    const ended = await endProcess({
+        exited,
+        replaced:async () => await survivorAsync({pid,started}) === "gone",
+        jobGone:() => job === undefined || signal(-job,0) === "gone",
+        hangUp:hangup,
+        kill:() => { signal(pid,"SIGKILL"); },
+        killJob:() => { if (job !== undefined) signal(-job,"SIGKILL"); },
+        now:() => performance.now(),
+        pause:milliseconds => new Promise(next => setTimeout(next,milliseconds)),
+    },graceMs);
+    return front !== undefined && ended;
 }
 
 async function clean(command: Pick<Command,"cleanup">) {
@@ -153,7 +166,8 @@ async function clean(command: Pick<Command,"cleanup">) {
 const startOf = (pid: number) => windows ? readStableProcessStartAsync(pid).then(started => started ?? undefined,() => undefined) : readStableProcessStart(pid) ?? undefined;
 
 function pipe(command: Command, data: (chunk:string)=>void, exit: (code?:number)=>void): Shell {
-    const child = spawnProcess(command.file,command.args,{cwd:command.cwd,env:command.env,shell:false,detached:!windows,
+    const {file,args} = alone(command.file,command.args);
+    const child = spawnProcess(file,args,{cwd:command.cwd,env:command.env,shell:false,detached:!windows,
         windowsHide:true,stdio:["ignore","pipe","ignore"]});
     let ended = false;
     const finish = (code?: number) => { if (!ended) { ended = true; exit(code); } };
@@ -188,7 +202,8 @@ export function nativeTerminalHost(changed: () => void, directory: string): Term
     keepDarwinHelper(directory);
     closeWithoutHelper();
     const {spawn} = load("node-pty") as typeof import("node-pty"), reader = join(dirname(load.resolve("node-pty")),"worker","conoutSocketWorker.js");
-    function start({file,args,cwd,env}: Command, size: TerminalSize) {
+    function start({cwd,env,...program}: Command, size: TerminalSize) {
+        const {file,args} = alone(program.file,program.args);
         // `ccc` in it finds a terminal that every window can show already.
         try { return spawn(file,args,{name:"xterm-256color",cwd,env:{...env,[heldVariable]:"1"},...size}); }
         catch (error) {
@@ -228,9 +243,9 @@ export function nativeTerminalHost(changed: () => void, directory: string): Term
                 resume:() => pty.resume(),
                 async kill() {
                     const cleaning = clean(command), record = {pid:pty.pid,started:await started};
-                    const done = await hangUp(pty.pid,() => { try { pty.kill(); } catch { /* already gone */ } },
+                    const done = await hangUp(record,() => { try { pty.kill(); } catch { /* already gone */ } },
                         // Closing the console there does not always report the end of its process.
-                        () => ended || windows && survivor(record) === "gone");
+                        () => ended || windows && exitedNumber(pty.pid));
                     return await cleaning && done;
                 },
             };
@@ -238,9 +253,9 @@ export function nativeTerminalHost(changed: () => void, directory: string): Term
         screen:headlessScreen,
         async reclaim(record: SessionRecord) {
             const cleaned = await clean(record);
-            const state = survivor(record);
+            const state = await survivorAsync(record);
             if (state !== "alive") return cleaned && state === "gone";
-            return await hangUp(record.pid,() => signal(record.pid,"SIGHUP"),() => survivor(record) === "gone") && cleaned;
+            return await hangUp(record,() => signal(record.pid,"SIGHUP"),() => exitedNumber(record.pid)) && cleaned;
         },
         survivor,
         timeout(notify, milliseconds) {
@@ -250,11 +265,17 @@ export function nativeTerminalHost(changed: () => void, directory: string): Term
     };
 }
 
+/** Whether no process has this number. The opposite proves nothing. */
+const exitedNumber = (pid: number) => probeDeviceRuntimeProcessLiveness(pid) === "exited";
+function compared(record: Pick<SessionRecord,"started">, started: string | null) {
+    // Windows tells the same start in two ways that differ in their last digit.
+    const start = relateStartTokens(record.started,started);
+    return start === "unknown" ? "unverifiable" : start === "same" ? "alive" : "gone";
+}
+/** For the owner, which must not wait: every terminal of the user goes through it. */
+const survivorAsync = async (record: Pick<SessionRecord,"pid" | "started">): Promise<ReturnType<TerminalHost["survivor"]>> =>
+    exitedNumber(record.pid) ? "gone" : compared(record,await readStableProcessStartAsync(record.pid).catch(() => null));
 /** A matching PID alone proves nothing: it may belong to a later process. */
 export function survivor(record: Pick<SessionRecord,"pid" | "started">): "alive" | "gone" | "unverifiable" {
-    const liveness = probeDeviceRuntimeProcessLiveness(record.pid);
-    if (liveness === "exited") return "gone";
-    const started = readStableProcessStart(record.pid);
-    if (!record.started || !started) return "unverifiable";
-    return started === record.started ? "alive" : "gone";
+    return exitedNumber(record.pid) ? "gone" : compared(record,readStableProcessStart(record.pid));
 }

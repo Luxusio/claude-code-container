@@ -1,7 +1,7 @@
 import { qemuCommandTimeout } from "../domain/qemu-image-disk-target.mjs";
 import { publicLab } from "../domain/qemu-lifecycle.mjs";
-import { normalizeGuestTransferPolicy as normalizePolicy, withGuestTransferOperation } from "../domain/qemu-guest-transfer.mjs";
-import { ownedDataPath, snapshotName as parseSnapshotName } from "../domain/qemu-owned-data.mjs";
+import { normalizeGuestTransferPolicy as normalizePolicy, withGuestTransferOperation, skippedFiles } from "../domain/qemu-guest-transfer.mjs";
+import { ownedDataPath, earlierSnapshotName, snapshotName as parseSnapshotName } from "../domain/qemu-owned-data.mjs";
 /** @typedef {import('../ports/qemu-owned-data.mjs').QemuOwnedDataArguments} Args */
 /** @typedef {import('../domain/qemu-owned-data.mjs').QemuOwnedLab} Lab */
 /** @param {import('../ports/qemu-owned-data.mjs').QemuOwnedDataPorts} ports */
@@ -16,8 +16,9 @@ export function createQemuOwnedDataApplication(ports) {
     function snapshotDisk(action, lab, name) {
         const disk = ports.diskPath(lab);
         if (!disk.ok) return disk;
-        if (!ports.fileExists(disk.diskPath)) return { ok: true, diskSnapshot: false, reason: "disk-image-not-found" };
-        if (!ports.qemuImgAvailable()) return { ok: true, diskSnapshot: false, reason: "qemu-img-unavailable" };
+        if (action === "delete" && !ports.fileExists(disk.diskPath)) return { ok: true, diskSnapshot: false, reason: "disk-image-not-found" };
+        if (!ports.qemuImgAvailable()) return { ok: false, error: "qemu-img-unavailable", hint: "Install the QEMU disk tools (qemu-img, package qemu-utils) where this machine runs, then try again." };
+        if (!ports.fileExists(disk.diskPath)) return { ok: false, error: "disk-image-not-found", hint: "This machine has no disk yet. Create it from an imported base image." };
         return ports.executeSnapshot(action, name, disk.diskPath, lab, qemuCommandTimeout(ports.commandTimeoutMs(), 120000));
     }
     /** @param {Lab} lab @param {unknown} value @returns {{ok:true,sourcePath:string}|import('../ports/qemu-owned-data.mjs').QemuOwnedDataFailure} */
@@ -58,21 +59,36 @@ export function createQemuOwnedDataApplication(ports) {
         const selectedById = (action === "restore" || action === "delete") && args.snapshotId !== undefined;
         const selected = selectedById ? snapshots.find((snapshot) => snapshot.id === args.snapshotId) : undefined;
         if (selectedById && !selected) return { ok: false, error: "snapshot-not-found", snapshotId: args.snapshotId };
-        const snapshotName = selected ? selected.name : parseSnapshotName(args.snapshotName);
+        const parsedName = selected ? selected.name : parseSnapshotName(args.snapshotName);
+        const earlier = action === "create" || snapshots.some((snapshot) => snapshot.name === parsedName) ? undefined
+            : snapshots.find((snapshot) => snapshot.name === earlierSnapshotName(args.snapshotName));
+        const snapshotName = earlier ? earlier.name : parsedName;
         if (!snapshotName || (selected && parseSnapshotName(snapshotName) !== snapshotName)) return { ok: false, error: "invalid-snapshot-name" };
         const existingIndex = snapshots.findIndex((snapshot) => snapshot.name === snapshotName);
         if (action === "create" && existingIndex >= 0) return { ok: false, error: "snapshot-already-exists", snapshotName };
         if (action !== "create" && existingIndex < 0) return { ok: false, error: "snapshot-not-found", snapshotName };
-        const disk = snapshotDisk(action, loaded.lab, snapshotName);
-        if (disk && disk.ok === false) return { ok: false, error: "qemu-img-snapshot-failed", result: disk };
+        // Records of earlier versions name snapshots that were never made.
+        const recordOnly = action !== "create" && snapshots[existingIndex].diskSnapshot === false;
+        if (recordOnly && action === "restore") return { ok: false, error: "snapshot-without-disk", snapshotName, hint: "This snapshot was recorded before the machine had a disk. Delete it and create a new one." };
+        let current = loaded.lab;
+        const machineDisk = ports.diskPath(current);
+        if (action === "create" && current.image?.sourceImage && machineDisk.ok && !ports.fileExists(machineDisk.diskPath)) {
+            const materialized = ports.materializeDisk(current.id);
+            if (!materialized.ok) return { ok: false, error: "lab-disk-materialize-failed", materialized };
+            const again = ports.readLab(current.id);
+            if (!again.ok) return again;
+            current = again.lab;
+        }
+        const disk = recordOnly ? { ok: true, diskSnapshot: false, reason: "never-made" } : snapshotDisk(action, current, snapshotName);
+        if (disk && disk.ok === false) return disk.hint ? { ok: false, error: String(disk.error), hint: disk.hint } : { ok: false, error: "qemu-img-snapshot-failed", result: disk };
         const timestamp = ports.clock();
         const nextSnapshots = action === "create"
             ? [...snapshots, { id: snapshotName, name: snapshotName, createdAt: timestamp, diskSnapshot: disk.diskSnapshot !== false }]
             : snapshots.filter((snapshot) => snapshot.name !== snapshotName || action === "restore");
         const lab = {
-            ...loaded.lab,
+            ...current,
             updatedAt: timestamp,
-            activeSnapshot: action === "restore" ? snapshotName : loaded.lab.activeSnapshot,
+            activeSnapshot: action === "restore" ? snapshotName : current.activeSnapshot,
             snapshots: nextSnapshots,
         };
         ports.writeLab(lab);
@@ -105,7 +121,7 @@ export function createQemuOwnedDataApplication(ports) {
             bytes: copied.bytes,
             completedAt,
         });
-        return { ok: true, ownerId: ports.ownerId(), lab: publicLab(lab), result: copied, policy };
+        return { ok: true, ownerId: ports.ownerId(), lab: publicLab(lab), result: copied, policy, ...skippedFiles(plan) };
     }
 
     /** @param {Args} [args] */
@@ -130,7 +146,7 @@ export function createQemuOwnedDataApplication(ports) {
             bytes: copied.bytes,
             completedAt,
         });
-        return { ok: true, ownerId: ports.ownerId(), lab: publicLab(lab), result: copied, policy };
+        return { ok: true, ownerId: ports.ownerId(), lab: publicLab(lab), result: copied, policy, ...skippedFiles(plan) };
     }
     return { syncWorkspace, exportArtifacts, snapshotLab };
 }

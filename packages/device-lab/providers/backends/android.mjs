@@ -32,7 +32,8 @@ import { canonicalWindowsPowerShellPath, canonicalWindowsSystemExecutablePath } 
 import { claimAndroidDevice, findAndroidDevice, mutateAndroidDevices, readAndroidDevices, transitionAndroidDevice, updateAndroidDevice } from "../state/android-state.mjs";
 import { withOwnerDeviceOperation } from "../state/device-store.mjs";
 import { requiresOwnerDeviceOperation } from "../state/device-operation-policy.mjs";
-import { refreshOwnedRuntimeProcessIdentity, signalOwnedRuntimeProcess, terminateOwnedRuntimeProcessTree, waitForProcessIdentity } from "../state/process-identity.mjs";
+import { refreshOwnedRuntimeProcessIdentity, signalOwnedRuntimeProcess, waitForProcessIdentity } from "../state/process-identity.mjs";
+import { terminateRecordedRuntimeTree, waitForProcessExit } from "../adapters/recorded-runtime.mjs";
 import { withTargetStatus } from "../status.mjs";
 import { commitLocalOutputStage, createLocalOutputStage, stageLocalInputFile } from "../transfer-file.mjs";
 
@@ -216,7 +217,10 @@ function liveAndroidEmulatorPortsForAllocation(discovery = androidDiscovery()) {
     return { ok: true, ports: androidEmulatorPortsFromAdbDevices(result.stdout) };
 }
 
+/** The serial under which each AVD answers. A failed look names those that did answer. */
 function liveAndroidAvdNames(discovery) {
+    /** @type {Map<string,string>} */
+    const names = new Map();
     if (!discovery.adb) return { ok: false, error: "android-emulator-runtime-inventory-unavailable" };
     const inventory = run(discovery.adb, ["devices", "-l"]);
     if (inventory.status !== 0) {
@@ -225,20 +229,18 @@ function liveAndroidAvdNames(discovery) {
     const emulatorLines = String(inventory.stdout || "").split(/\r?\n/)
         .map((line) => line.trim())
         .filter((line) => /^emulator-\d+\s+/.test(line));
-    if (emulatorLines.some((line) => !/^emulator-\d+\s+device\b/.test(line))) {
-        return { ok: false, error: "android-emulator-runtime-target-unavailable" };
-    }
-    const names = new Set();
+    let error = "";
     for (const line of emulatorLines) {
         const serial = /^(emulator-\d+)/.exec(line)?.[1];
-        if (!serial) return { ok: false, error: "android-emulator-runtime-identity-unavailable" };
-        const identity = readAndroidAvdIdentity(serial, args => run(discovery.adb, args));
-        if (!identity.ok) {
-            return { ok: false, error: "android-emulator-runtime-identity-unavailable" };
+        if (!serial || !/^emulator-\d+\s+device\b/.test(line)) {
+            error ||= "android-emulator-runtime-target-unavailable";
+            continue;
         }
-        names.add(identity.name);
+        const identity = readAndroidAvdIdentity(serial, args => run(discovery.adb, args));
+        if (identity.ok) names.set(identity.name, serial);
+        else error ||= "android-emulator-runtime-identity-unavailable";
     }
-    return { ok: true, names };
+    return error ? { ok: false, error, names } : { ok: true, names };
 }
 
 function androidAvdProcessState(avdName, budget) {
@@ -312,20 +314,18 @@ function observeAndroidEmulatorStop(discovery, device, budget) {
     const output = String(inventory.stdout || "");
     const lines = output.split(/\r?\n/);
     if (lines.shift() !== "List of devices attached" || !output.endsWith("\n")) return { kind: "unavailable", reason: "inventory-invalid" };
-    let serialPresent = false;
-    const seen = new Set();
-    for (const line of lines) {
-        if (!line.trim()) continue;
-        const match = /^(\S+)\s+(device|offline|unauthorized|recovery|sideload|bootloader|host|connecting|authorizing)(?:\s+[^\r\n]*)?$/.exec(line);
-        if (!match || seen.has(match[1])) return { kind: "unavailable", reason: "inventory-invalid" };
-        seen.add(match[1]);
-        if (match[1] !== serial) continue;
-        if (match[2] !== "device") return { kind: "unavailable", reason: "target-unavailable" };
-        serialPresent = true;
-    }
+    // The lines of other devices say nothing about this one, whatever adb writes there. A line that broke off may be this one.
+    const entries = lines.map(line => line.trim().split(/\s+/));
+    if (entries.some(([name, state]) => name && !state && serial.startsWith(name))) return { kind: "unavailable", reason: "inventory-invalid" };
+    const states = entries.filter(([name]) => name === serial).map(([, state]) => state);
+    if (states.length > 1) return { kind: "unavailable", reason: "inventory-invalid" };
+    if (states.length === 1 && states[0] !== "device") return { kind: "unavailable", reason: "target-unavailable" };
+    let serialPresent = states.length === 1;
     if (serialPresent) {
         const identity = verifyAndroidStopIdentity(discovery, serial, device.avdName, budget);
-        if (!identity.ok) return { kind: "unavailable", reason: identity.reason };
+        // Another emulator uses the port by now: the one of the record is not there.
+        if (!identity.ok && identity.reason === "identity-mismatch") serialPresent = false;
+        else if (!identity.ok) return { kind: "unavailable", reason: identity.reason };
     }
     if (budget.remaining() <= 0) return { kind: "unavailable", reason: "deadline-exhausted" };
     const processState = androidAvdProcessState(device.avdName, budget);
@@ -640,25 +640,6 @@ async function sleep(ms) {
     await new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function processIsAlive(pid) {
-    if (!pid) return false;
-    try {
-        process.kill(pid, 0);
-        return true;
-    } catch {
-        return false;
-    }
-}
-
-async function waitForProcessExit(pid, timeoutMs = 3000) {
-    const deadline = Date.now() + Math.max(0, timeoutMs);
-    while (Date.now() <= deadline) {
-        if (!processIsAlive(pid)) return true;
-        await sleep(50);
-    }
-    return !processIsAlive(pid);
-}
-
 /** @param {import('../ports/lifecycle/android-emulator-lifecycle.mjs').AndroidEmulatorLifecycleOutcome|undefined} outcome */
 function presentAndroidLifecycleOutcome(outcome) {
     if (!outcome) return undefined;
@@ -749,6 +730,7 @@ const androidEmulatorLifecycle = createAndroidEmulatorLifecycle({
     },
     stopBudget: (timeoutMs, intervalMs) => createWaitBudget(timeoutMs, intervalMs),
     observeAndroidEmulator: (discovery, device, budget) => observeAndroidEmulatorStop(discovery.native, device, budget),
+    androidAvdSerial: (discovery, avdName) => liveAndroidAvdNames(discovery.native).names?.get(avdName) ?? null,
     stopAndroidEmulator: (discovery, device, budget) => runGuardedAndroidStopCommand(discovery.native, device, ["emu", "kill"], budget),
     stopAndroidRecorder: (discovery, device, budget) => runGuardedAndroidStopCommand(discovery.native, device, ["shell", "pkill", "-2", "screenrecord"], budget),
     androidAvdHome,
@@ -778,7 +760,7 @@ const androidEmulatorLifecycle = createAndroidEmulatorLifecycle({
     signalAndroidRecorder: runtime => signalOwnedRuntimeProcess(runtime,"SIGINT"),
     slug,
     terminateFreshAndroidEmulatorProcessTree,
-    terminateOwnedRuntimeProcessTree,
+    terminateOwnedRuntimeProcessTree: terminateRecordedRuntimeTree,
     transitionAndroidDevice,
     waitForAndroidBoot: (discovery,device,timeoutMs,child) => waitForAndroidBoot(discovery.native,device,timeoutMs,child),
     waitForProcessExit,

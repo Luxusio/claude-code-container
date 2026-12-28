@@ -25,13 +25,13 @@ public delegate bool Callback(IntPtr h,IntPtr p);
 "@
 if((Get-Process -Id $PID).SessionId -ne [int]$Expected){throw 'window-list-session-changed'}
 $rows=[Collections.Generic.List[object]]::new()
-$callback=[CCCWin+Callback]{param($h,$unused)
+$callback=[CCCWin+Callback]{param($h,$p)
  if([CCCWin]::IsWindowVisible($h)){
   $text=[Text.StringBuilder]::new(513)
   if([CCCWin]::GetWindowText($h,$text,513) -gt 0){
-   $processId=[uint32]0
-   [void][CCCWin]::GetWindowThreadProcessId($h,[ref]$processId)
-   $rows.Add(@{handle=$h.ToString();title=$text.ToString();processId=$processId})
+   $id=[uint32]0
+   [void][CCCWin]::GetWindowThreadProcessId($h,[ref]$id)
+   if($id -ne $PID){$rows.Add(@{handle=$h.ToString();title=$text.ToString();processId=$id})}
   }
  }
  return ($rows.Count -lt 129)
@@ -62,6 +62,7 @@ using System; using System.Runtime.InteropServices;
 public class CCCFocus {
 [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
 [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h,out uint p);
+[DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
 [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h,int n);
 [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
 [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
@@ -72,7 +73,7 @@ $h=[IntPtr]::new(${handle})
 $processId=[uint32]0
 [void][CCCFocus]::GetWindowThreadProcessId($h,[ref]$processId)
 if(![CCCFocus]::IsWindowVisible($h) -or !$processId -or (Get-Process -Id $processId).SessionId -ne [int]$Expected){throw 'window-not-found'}
-[void][CCCFocus]::ShowWindowAsync($h,9)
+if([CCCFocus]::IsIconic($h)){[void][CCCFocus]::ShowWindowAsync($h,9)}
 [void][CCCFocus]::SetForegroundWindow($h)
 Start-Sleep -Milliseconds 100
 if([CCCFocus]::GetForegroundWindow() -ne $h){throw 'window-focus-denied'}
@@ -107,7 +108,7 @@ try {
 ${worker}
 '@
  [IO.File]::WriteAllText($script,$worker)
- $action=New-ScheduledTaskAction -Execute ($env:SystemRoot+'\System32\WindowsPowerShell\v1.0\powershell.exe') -Argument ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+$script+'" '+$sid)
+ $action=New-ScheduledTaskAction -Execute ($env:SystemRoot+'\System32\WindowsPowerShell\v1.0\powershell.exe') -Argument ('-NoProfile -NonInteractive -WindowStyle Hidden -ep Bypass -File "'+$script+'" '+$sid)
  $principal=New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
  $settings=New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Seconds 20)
  Register-ScheduledTask -TaskName $name -Action $action -Principal $principal -Settings $settings|Out-Null

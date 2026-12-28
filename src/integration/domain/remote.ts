@@ -6,6 +6,11 @@ export interface ReviewRequest { repository: string; number: number; title: stri
 export interface RemoteRepository { id: string; name: string; cloneUrl: string; defaultBranch: string; url?: string }
 export interface NewMergeRequest { repository: string; source: string; target: string; title: string; body: string }
 
+/** Servers that take SSH at another name, for networks that let only port 443 through. */
+const elsewhere: Record<string,string> = {"ssh.github.com":"github.com","altssh.gitlab.com":"gitlab.com"};
+const known = (host: string) => { const name = host.toLowerCase(); return Object.hasOwn(elsewhere,name) ? elsewhere[name] : name; };
+/** The server that a remote names. With SSH it can also be an alias of the settings of SSH. */
+export const hostOf = (remote: string) => /^(?:[a-z]+:\/\/)?(?:[^@/]*@)?([^/:]+)[/:]/.exec(remote.slice(0,2048))?.[1];
 /** Finds the repository name of a git remote at one configured service, or nothing. */
 export function repositoryAt(connection: Connection, remote: string): string | undefined {
     const base = /^https?:\/\/([^/]+)(\/.*)?$/.exec(connection.baseUrl);
@@ -18,15 +23,15 @@ export function repositoryAt(connection: Connection, remote: string): string | u
     if (web) {
         if (web[1].toLowerCase() !== host.toLowerCase() || !("/" + web[2]).startsWith(context + "/")) return undefined;
         path = ("/" + web[2]).slice(context.length + 1);
-    } else if (ssh && ssh[1].toLowerCase() === name) path = ssh[2];
+    } else if (ssh && known(ssh[1]) === name) path = ssh[2];
     else return undefined;
     path = path.replace(/^\/+/,"").replace(/\/+$/,"").replace(/\.git$/,"");
     return validRepository(connection.kind,path) ? path : undefined;
 }
 /** Whether a remote lies at the server of this address. */
 export function sameHost(address: string, remote: string) {
-    const [,host] = /^https?:\/\/([^/:]+)/.exec(address) ?? [], [,at] = /^(?:[a-z]+:\/\/)?(?:[^@/]*@)?([^/:]+)/.exec(remote.slice(0,2048)) ?? [];
-    return host !== undefined && host.toLowerCase() === at?.toLowerCase();
+    const [,host] = /^https?:\/\/([^/:]+)/.exec(address) ?? [], at = hostOf(remote);
+    return host !== undefined && at !== undefined && host.toLowerCase() === known(at);
 }
 /** Whether an address that a service offers for cloning and the remote of a folder name the same repository. */
 export function sameRepository(cloneUrl: string, remote: string) {

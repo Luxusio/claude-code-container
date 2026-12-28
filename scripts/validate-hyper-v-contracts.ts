@@ -3,7 +3,7 @@ import { lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { dirname, join, isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { HYPER_V_POWERSHELL_MANIFEST } from "#device-lab/host-control/hyper-v/powershell-manifest.js";
+import { HYPER_V_WINDOWS_POWERSHELL_ASSET } from "#hyper-v/low-level";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const assetRoot = join(repoRoot, "packages", "device-lab", "powershell");
@@ -16,25 +16,13 @@ function filesUnder(root: string): string[] {
     });
 }
 
-if (HYPER_V_POWERSHELL_MANIFEST.schemaVersion !== 1 || Object.keys(HYPER_V_POWERSHELL_MANIFEST.operations).length === 0) {
-    throw new Error("Hyper-V PowerShell command manifest is empty or invalid");
+const operation = realpathSync(join(libraryAssetRoot, HYPER_V_WINDOWS_POWERSHELL_ASSET.name));
+const displacement = relative(realpathSync(libraryAssetRoot), operation);
+if (displacement === ".." || displacement.startsWith(`..${sep}`) || isAbsolute(displacement) || !lstatSync(operation).isFile()) {
+    throw new Error("Hyper-V PowerShell asset escapes package root");
 }
-
-for (const [name, metadata] of Object.entries(HYPER_V_POWERSHELL_MANIFEST.assets)) {
-    const root = name === "Invoke-HyperVWindowsOperation.ps1" ? libraryAssetRoot : assetRoot;
-    const realRoot = realpathSync(root);
-    const file = realpathSync(join(root, name));
-    const displacement = relative(realRoot, file);
-    if (displacement === ".." || displacement.startsWith(`..${sep}`) || isAbsolute(displacement) || !lstatSync(file).isFile()) {
-        throw new Error(`Hyper-V PowerShell asset escapes package root: ${name}`);
-    }
-    const digest = createHash("sha256").update(readFileSync(file)).digest("hex");
-    if (digest !== metadata.sha256) throw new Error(`Hyper-V PowerShell asset digest mismatch: ${name}`);
-}
-for (const [operation, entry] of Object.entries(HYPER_V_POWERSHELL_MANIFEST.operations)) {
-    if (entry.requestVersion !== 1 || !(entry.script in HYPER_V_POWERSHELL_MANIFEST.assets)) {
-        throw new Error(`Invalid Hyper-V PowerShell operation: ${operation}`);
-    }
+if (createHash("sha256").update(readFileSync(operation)).digest("hex") !== HYPER_V_WINDOWS_POWERSHELL_ASSET.sha256) {
+    throw new Error("Hyper-V PowerShell asset digest mismatch");
 }
 
 for (const file of [...filesUnder(assetRoot), ...filesUnder(libraryAssetRoot)].filter((candidate) => /\.ps(?:1|m1)$/i.test(candidate))) {
@@ -56,4 +44,4 @@ for (const name of ["device-lab", "hyper-v"]) {
     }
 }
 
-console.log(`PASS Hyper-V PowerShell contracts operations=${Object.keys(HYPER_V_POWERSHELL_MANIFEST.operations).length}`);
+console.log("PASS Hyper-V PowerShell contracts");

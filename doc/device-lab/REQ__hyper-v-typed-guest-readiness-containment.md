@@ -18,14 +18,15 @@ with cleanup time reserved. The transport MUST NOT automatically replay a lost
 or uncertain job response. Readiness MAY issue a new read-only probe on its
 next explicit retry.
 
-After the first valid structured probe, an unchanged Windows readiness
+When the caller gives no boot timeout, after the first valid structured probe an unchanged Windows readiness
 observation MUST be bounded to five minutes. The observation fingerprint is the
 first-logon marker, provisioning-secret flag, and normalized IPv4 address set.
 A change to any of those fields resets the five-minute budget. A repeated
 identical bounded PowerShell Direct transport reason shares the same five-minute
 budget; a different transport reason or a valid probe resets it. Malformed or
 unclassified probe output clears the stable-observation evidence and remains
-governed by the overall boot timeout.
+governed by the overall boot timeout. A boot timeout given by the caller is used in
+full, without the five-minute limit.
 
 The library MAY run a generic bounded guest script and return bounded data, but
 MUST NOT encode CCC's first-logon registry, Panther file, ownership marker or

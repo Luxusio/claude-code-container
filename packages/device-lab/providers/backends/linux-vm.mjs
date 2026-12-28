@@ -11,27 +11,21 @@ import { inferQemuImageFormat, qemuCommandTimeout, qemuTargetForLab } from "../d
 import { buildListFilesCommand, listFilesFromExecResult } from "../file-listing.mjs";
 import { randomUUID } from "crypto";
 import { spawn, spawnSync } from "child_process";
-import { closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "fs";
+import { closeSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "fs";
 import { homedir } from "os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "path";
 import { ownerId as canonicalOwnerId } from "../context.mjs";
 import { commitLocalOutputStage, createLocalOutputStage, populateLocalOutputStage } from "../transfer-file.mjs";
+import { SECRET_CONTENT_PATTERNS, SECRET_FILE_RE } from "../policy/files.mjs";
 import { textResult } from "../responses.mjs";
 import { withOwnerDeviceOperation } from "../state/device-store.mjs";
-import { readProcessIdentity, rememberOwnChild, inspectProcessIdentity, signalOwnedRuntimeProcess } from "../state/process-identity.mjs";
+import { readProcessIdentity, rememberOwnChild, signalOwnedRuntimeProcess } from "../state/process-identity.mjs";
+import { inspectRecordedRuntime, processIsAlive } from "../adapters/recorded-runtime.mjs";
 import { waitForExpectedRuntimeExitSync } from "@ccc/device-lab/device-lab/adapters/process/runtime-exit.js";
 
 export const DEFAULT_LAB_STATE_DIR = join(homedir(), ".ccc/labs");
 export const PROVIDER_NAME = "container-qemu";
 export const LINUX_VM_BACKEND = "linux-vm";
-const SECRET_FILE_RE = /^(?:\.env(?:\..*)?|\.npmrc|\.pypirc|\.netrc|id_rsa|id_dsa|id_ecdsa|id_ed25519|.*\.(?:pem|key|p12|pfx))$/i;
-const SECRET_CONTENT_PATTERNS = [
-    { label: "private-key-block", re: /-----BEGIN [A-Z ]*PRIVATE KEY-----/ },
-    { label: "aws-access-key-id", re: /\bAKIA[0-9A-Z]{16}\b/ },
-    { label: "github-token", re: /\bgh[pousr]_[A-Za-z0-9_]{36,}\b/ },
-    { label: "slack-token", re: /\bxox[baprs]-[A-Za-z0-9-]{20,}\b/ },
-    { label: "secret-assignment", re: /\b(?:api[_-]?key|access[_-]?token|auth[_-]?token|token|secret|password|private[_-]?key)\b\s*[:=]\s*["']?[A-Za-z0-9_./+=:@-]{12,}/i },
-];
 const DEFAULT_SSH_CONNECT_TIMEOUT_SEC = 5;
 const DEFAULT_GUEST_EXEC_TIMEOUT_MS = 30000;
 const PROVIDER_COMMAND_MAX_BUFFER_BYTES = 8 * 1024 * 1024;
@@ -44,14 +38,6 @@ function nowIso(options = {}) {
 
 export function ownerId(env = process.env, cwd = process.cwd()) {
     return canonicalOwnerId(env, cwd);
-}
-
-export function slug(value) {
-    return String(value || "")
-        .toLowerCase()
-        .replace(/[^a-z0-9._-]+/g, "-")
-        .replace(/^-+|-+$/g, "")
-        .slice(0, 64) || "";
 }
 
 function validId(value) {
@@ -358,7 +344,7 @@ function validateImageSource(ctx, sourcePath, formatArgs = {}, label = "source-i
 }
 
 function emptyCopyPlan(sourceRoot, rootIsFile = false) {
-    return { ok: true, sourceRoot, rootIsFile, files: [], totalBytes: 0 };
+    return { ok: true, sourceRoot, rootIsFile, files: [], totalBytes: 0, skipped: [] };
 }
 
 function secretContentMatch(absPath) {
@@ -385,11 +371,14 @@ function collectCopyPlan(sourceRoot, policy) {
     const root = resolve(sourceRoot);
     if (!existsSync(root)) return { ok: false, error: "copy-source-not-found", sourcePath: root };
     const plan = emptyCopyPlan(root);
+    // What must not be copied stays behind and is named. The rest of the folder goes.
+    let firstRefusal = null;
+    const skip = (refusal) => { firstRefusal ??= refusal; plan.skipped.push({ path: refusal.path, reason: refusal.error }); return { ok: true }; };
     const visit = (absPath, relPath) => {
         const name = basename(absPath);
-        if (SECRET_FILE_RE.test(name)) return { ok: false, error: "copy-source-secret-looking-file", path: relPath || name };
+        if (SECRET_FILE_RE.test(name)) return skip({ error: "copy-source-secret-looking-file", path: relPath || name });
         const stat = lstatSync(absPath);
-        if (stat.isSymbolicLink()) return { ok: false, error: "copy-source-symlink-rejected", path: relPath || name };
+        if (stat.isSymbolicLink()) return skip({ error: "copy-source-symlink-rejected", path: relPath || name });
         if (stat.isDirectory()) {
             const entries = readdirSync(absPath, { withFileTypes: true });
             for (const entry of entries) {
@@ -400,10 +389,10 @@ function collectCopyPlan(sourceRoot, policy) {
             }
             return { ok: true };
         }
-        if (!stat.isFile()) return { ok: false, error: "copy-source-unsupported-file-type", path: relPath || name };
+        if (!stat.isFile()) return skip({ error: "copy-source-unsupported-file-type", path: relPath || name });
         if (stat.size > policy.maxFileBytes) return { ok: false, error: "copy-source-file-too-large", path: relPath || name, size: stat.size, maxFileBytes: policy.maxFileBytes };
         const content = rejectSecretContent(absPath, relPath || name);
-        if (!content.ok) return content;
+        if (!content.ok) return content.error === "copy-source-secret-content" ? skip(content) : content;
         plan.files.push({ absPath, relPath: relPath || name, size: stat.size });
         plan.totalBytes += stat.size;
         if (plan.files.length > policy.maxFiles) return { ok: false, error: "copy-source-too-many-files", maxFiles: policy.maxFiles };
@@ -426,6 +415,7 @@ function collectCopyPlan(sourceRoot, policy) {
     if (!rootStat.isDirectory()) return { ok: false, error: "copy-source-unsupported-file-type", path: root };
     const result = visit(root, "");
     if (!result.ok) return result;
+    if (plan.files.length === 0 && plan.skipped.length > 0) return { ok: false, ...firstRefusal, skipped: plan.skipped };
     return plan;
 }
 
@@ -469,8 +459,18 @@ function sshCommandPaths(env = process.env, options = {}) {
     };
 }
 
-function sshBaseArgs(ssh) {
+/** The key of a machine is kept with the machine. The file of the user knows it by its port only, and another
+ * machine at that port would be refused as an impostor. */
+function sshHostKeyArgs(lab) {
+    const path = join(lab.paths.labDir, "known_hosts").replace(/%/g, "%%");
+    // Between quotes a backslash is an escape for ssh.
+    const file = process.platform === "win32" ? path.replace(/\\/g, "/") : path;
+    return ["-o", `UserKnownHostsFile="${file}"`];
+}
+
+function sshBaseArgs(ssh, lab) {
     const args = [
+        ...sshHostKeyArgs(lab),
         "-o", "BatchMode=yes",
         "-o", "StrictHostKeyChecking=accept-new",
         "-o", `ConnectTimeout=${DEFAULT_SSH_CONNECT_TIMEOUT_SEC}`,
@@ -480,8 +480,9 @@ function sshBaseArgs(ssh) {
     return args;
 }
 
-function scpBaseArgs(ssh) {
+function scpBaseArgs(ssh, lab) {
     const args = [
+        ...sshHostKeyArgs(lab),
         "-o", "BatchMode=yes",
         "-o", "StrictHostKeyChecking=accept-new",
         "-o", `ConnectTimeout=${DEFAULT_SSH_CONNECT_TIMEOUT_SEC}`,
@@ -517,16 +518,16 @@ function defaultSshGuestTransportRunner(transport, contextArg = {}, options = {}
     const runner = sshRunner(options);
     const destination = sshDestination(ssh);
     if (transport.action === "push") {
-        const mkdirResult = runner(paths.ssh, [...sshBaseArgs(ssh), destination, `mkdir -p ${transport.file ? dirname(transport.guestPath) : transport.guestPath}`], { cwd: lab.paths.labDir, env: contextArg.env || process.env, timeoutMs: options.sshTimeoutMs || 10000 });
+        const mkdirResult = runner(paths.ssh, [...sshBaseArgs(ssh, lab), destination, `mkdir -p ${transport.file ? dirname(transport.guestPath) : transport.guestPath}`], { cwd: lab.paths.labDir, env: contextArg.env || process.env, timeoutMs: options.sshTimeoutMs || 10000 });
         if (mkdirResult?.ok !== true) return { ok: false, action: "push", step: "mkdir", result: publicGuestExecResult(mkdirResult, lab, ssh, [paths.ssh, paths.scp]) };
         const what = transport.file ? [join(transport.stagedPath, transport.file), `${destination}:${transport.guestPath}`]
             : ["-r", `${transport.stagedPath}/.`, `${destination}:${transport.guestPath}/`];
-        const copyResult = runner(paths.scp, [...scpBaseArgs(ssh), ...what], { cwd: lab.paths.labDir, env: contextArg.env || process.env, timeoutMs: options.sshTimeoutMs || 10000 });
+        const copyResult = runner(paths.scp, [...scpBaseArgs(ssh, lab), ...what], { cwd: lab.paths.labDir, env: contextArg.env || process.env, timeoutMs: options.sshTimeoutMs || 10000 });
         return { ok: copyResult?.ok === true, action: "push", kind: "ssh-guest-transport", result: publicGuestExecResult(copyResult, lab, ssh, [paths.ssh, paths.scp]) };
     }
     if (transport.action === "pull") {
         const what = transport.file ? [`${destination}:${transport.guestPath}`] : ["-r", `${destination}:${transport.guestPath}/.`];
-        const copyResult = runner(paths.scp, [...scpBaseArgs(ssh), ...what, `${transport.destinationPath}/`], { cwd: lab.paths.labDir, env: contextArg.env || process.env, timeoutMs: options.sshTimeoutMs || 10000 });
+        const copyResult = runner(paths.scp, [...scpBaseArgs(ssh, lab), ...what, `${transport.destinationPath}/`], { cwd: lab.paths.labDir, env: contextArg.env || process.env, timeoutMs: options.sshTimeoutMs || 10000 });
         return { ok: copyResult?.ok === true, action: "pull", kind: "ssh-guest-transport", result: publicGuestExecResult(copyResult, lab, ssh, [paths.ssh, paths.scp]) };
     }
     return { ok: false, error: "unsupported-guest-ssh-transport-action", action: transport.action };
@@ -555,17 +556,6 @@ function boundedTimeout(value, fallback = DEFAULT_GUEST_EXEC_TIMEOUT_MS) {
 
 function redactProviderString(value, lab, ssh, extraProviderPaths = []){
     return qemuLifecycleRedactProviderString(value, lab, ssh, extraProviderPaths);
-}
-
-function defaultProcessExists(pid) {
-    if (!pid) return false;
-    try {
-        process.kill(pid, 0);
-        return true;
-    } catch (error) {
-        if (error?.code === "ESRCH") return false;
-        throw error;
-    }
 }
 
 export function labProviderStatus(options = {}) { return linuxDeviceObservation(options).discovery(); }
@@ -636,9 +626,28 @@ export function importImage(args = {}, options = {}) {
         metadataExists: (imageId) => existsSync(imageMetadataPath(ctx, imageId)),
         validateSource: (sourcePath, input, label) => validateImageSource(ctx, sourcePath, input, label),
         imageDirectory: (imageId) => ownerImageDir(ctx, imageId),
-        copyDestination: (directory, format) => join(directory, `base.${format}`),
+        copyDestination: (directory, format) => {
+            const first = join(directory, `base.${format}`);
+            // Disks of machines are layers above their image. Its file is never written again.
+            return existsSync(first) ? join(directory, `base-${randomUUID()}.${format}`) : first;
+        },
         ensureImageDirectory: (directory) => { mkdirSync(directory, { recursive: true }); },
-        copyImage: (source, destination) => { copyFileSync(source, destination); },
+        copyImage: (source, destination) => {
+            try { copyFileSync(source, destination, constants.COPYFILE_EXCL); }
+            catch (error) { if (error?.code !== "EEXIST") rmSync(destination, { force: true }); throw error; }
+        },
+        removeUnused: (directory, current) => {
+            let inUse;
+            // A machine that cannot be read may use any of them.
+            try { inUse = new Set(listLabs({ ...options, strictState: true }).labs.flatMap(lab => [lab.image?.sourceImage, lab.image?.disk?.backingPath])); }
+            catch { return; }
+            for (const entry of readdirSync(directory, { withFileTypes: true })) {
+                const file = join(directory, entry.name);
+                if (!entry.isFile() || !/^base(?:-[0-9a-f-]{36})?\.[a-z0-9]+$/.test(entry.name) || file === current || inUse.has(file)) continue;
+                // One that another program holds is removed at a later import.
+                try { rmSync(file, { force: true }); } catch { /* The new image is in place. */ }
+            }
+        },
         timestamp: () => nowIso(options),
         publishImage: (image) => writeImage(ctx, image),
     }).importImage(args);
@@ -676,7 +685,7 @@ function validateLabDiskPath(lab) {
  * @returns {{status:"match"|"mismatch"|"exited"|"unavailable"}} */
 function inspectQemuRuntime(runtime) {
     if (!runtime?.runtimeId || !runtime.processIdentity || typeof runtime.pid !== "number" || !Number.isInteger(runtime.pid) || runtime.pid <= 0) return { status: "unavailable" };
-    const observed = inspectProcessIdentity(runtime.processIdentity, runtime.pid);
+    const observed = inspectRecordedRuntime(runtime.processIdentity, runtime.pid);
     return { status: observed.status === "match" ? "match" : observed.status === "mismatch" ? "mismatch" : observed.status === "exited" ? "exited" : "unavailable" };
 }
 
@@ -684,6 +693,21 @@ function inspectQemuRuntime(runtime) {
 function waitQemuRuntimeExit(runtime, timeoutMs) {
     const observed = waitForExpectedRuntimeExitSync(runtime.processIdentity, timeoutMs);
     return observed === "ended" ? { exited: true } : { exited: false, reason: observed === "still-running" ? "runtime-process-still-running" : "unavailable" };
+}
+
+/** Presses the power button of the machine. Its system then writes what it holds and ends QEMU.
+ * @param {string} labDir */
+function requestQemuPowerDown(labDir) {
+    if (!existsSync(join(labDir, "qemu-monitor.sock"))) return false;
+    // This call answers at once and may not wait for a socket of its own process.
+    const asked = spawnSync(process.execPath, ["-e", `
+        const socket = require("node:net").connect("qemu-monitor.sock");
+        socket.on("error", () => process.exit(1));
+        socket.on("connect", () => socket.write("system_powerdown\\n"));
+        socket.on("data", chunk => { if (String(chunk).includes("(qemu)")) setTimeout(() => process.exit(0), 100); });
+        setTimeout(() => process.exit(0), 1000);
+    `], { cwd: labDir, stdio: "ignore", timeout: 5000 });
+    return asked.status === 0;
 }
 
 function qemuLifecycleApplication(options = {}) {
@@ -719,6 +743,7 @@ function qemuLifecycleApplication(options = {}) {
         runtimeId: () => randomUUID(),
         inspectRuntime: (runtime) => inspectQemuRuntime(runtime),
         waitRuntimeExit: (runtime, timeoutMs) => waitQemuRuntimeExit(runtime, timeoutMs),
+        requestPowerDown: (lab) => requestQemuPowerDown(lab.paths.labDir),
         legacyKillAvailable: () => typeof options.killProcess === "function",
         legacyKill: (pid) => { options.killProcess(pid); },
         signalRuntime: (runtime, signal) => signalOwnedRuntimeProcess(runtime, signal),
@@ -732,7 +757,7 @@ function qemuLifecycleApplication(options = {}) {
                 checks: [{ name: "guest-agent-provision", status: "fail", reason: "ssh-command-missing", agent: agent.name }],
                 diagnostics: { kind: "guest-agent-provision", available: false, agent: agent.name },
             };
-            const result = sshRunner(options)(paths.ssh, [...sshBaseArgs(ssh), sshDestination(ssh), agent.provisionCommand], {
+            const result = sshRunner(options)(paths.ssh, [...sshBaseArgs(ssh, lab), sshDestination(ssh), agent.provisionCommand], {
                 cwd: lab.paths.labDir,
                 env: ctx.env,
                 timeoutMs: boundedTimeout(timeoutMs || options.sshTimeoutMs || 30000, 30000),
@@ -1163,6 +1188,24 @@ function qemuGuestTransferApplication(options = {}) {
         exists: path => existsSync(path),
         removeDirectory: path => { rmSync(path, { recursive: true, force: true }); },
         ensureDirectory: path => { mkdirSync(path, { recursive: true }); },
+        pullStage: destination => {
+            const parent = dirname(destination), prefix = `.${basename(destination)}.pull-`;
+            // Left by a pull that was cut off. Between its two renames the folder of before has only its other name.
+            for (const name of existsSync(parent) ? readdirSync(parent) : []) {
+                if (!name.startsWith(prefix)) continue;
+                if (name.endsWith(".previous") && !existsSync(destination)) renameSync(join(parent, name), destination);
+                else rmSync(join(parent, name), { recursive: true, force: true });
+            }
+            return join(parent, `${prefix}${randomUUID()}`);
+        },
+        publishDirectory: (stage, destination) => {
+            const previous = `${stage}.previous`, replaces = existsSync(destination);
+            if (replaces) renameSync(destination, previous);
+            try { renameSync(stage, destination); }
+            catch (error) { if (replaces) renameSync(previous, destination); throw error; }
+            rmSync(previous, { recursive: true, force: true });
+        },
+        removeSkipped: (stage, path) => { rmSync(join(stage, path), { recursive: true, force: true }); },
         writeLab: lab => { writeLab(ctx, lab); },
         clock: () => nowIso(options),
     });
@@ -1188,13 +1231,13 @@ function qemuGuestAccessApplication(options = {}) {
         },
         writeLab: lab => { writeLab(ctx, lab); return undefined; },
         clock: () => nowIso(options),
-        processExists: (pid, lab) => (options.processExists || defaultProcessExists)(pid, lab),
+        processExists: (pid, lab) => (options.processExists || processIsAlive)(pid, lab),
         sshAvailable: () => Boolean(sshCommandPaths(ctx.env, options).ssh),
         executeGuestCommand: (lab, commandText, timeoutMs) => {
             const command = sshCommandPaths(ctx.env, options).ssh;
             const ssh = lab.guest?.ssh;
             if (!command || !ssh) return { result: null, redactionPaths: [] };
-            const args = [...sshBaseArgs(ssh), sshDestination(ssh), commandText];
+            const args = [...sshBaseArgs(ssh, lab), sshDestination(ssh), commandText];
             return {
                 result: sshRunner(options)(command, args, { cwd: lab.paths.labDir, env: ctx.env, timeoutMs }),
                 redactionPaths: [command],
@@ -1262,6 +1305,7 @@ function qemuOwnedDataApplication(options = {}) {
             return { ...result, ok: true };
         },
         fileExists: path => existsSync(path),
+        materializeDisk: labId => qemuImageDiskTargetApplication(options).materializeDisk({ labId }),
         qemuImgAvailable: () => Boolean(labProviderStatus(options).qemuImg),
         commandTimeoutMs: () => options.providerCommandTimeoutMs,
         executeSnapshot: (action, name, diskPath, lab, timeoutMs) => {

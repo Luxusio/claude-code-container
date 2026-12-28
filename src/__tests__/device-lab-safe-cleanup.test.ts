@@ -281,4 +281,26 @@ describe("quarantineAndRemoveDirectory", () => {
         expect(existsSync(displaced)).toBe(true);
         expect(existsSync(foreign)).toBe(true);
     });
+
+    it("puts a directory back that another program still holds, so that the next cleanup finishes it", () => {
+        const root = mkdtempSync(join(tmpdir(), "ccc-safe-cleanup-held-")); roots.push(root);
+        const target = join(root, "device");
+        mkdirSync(target); writeFileSync(join(target, "disk.vhdx"), "disk");
+        expect(() => quarantineAndRemoveDirectory(target, () => undefined, {
+            beforeDeleteEntry: () => { throw Object.assign(new Error("in use"), { code: "EBUSY" }); },
+        })).toThrow("in use");
+        expect(readdirSync(root)).toEqual(["device"]);
+        quarantineAndRemoveDirectory(target, () => undefined);
+        expect(readdirSync(root)).toEqual([]);
+    });
+
+    it("removes what an earlier cleanup left that was ended, but nothing that was not its own", () => {
+        const root = mkdtempSync(join(tmpdir(), "ccc-safe-cleanup-left-")); roots.push(root);
+        const left = join(root, `.ccc-cleanup-${"a".repeat(32)}`), kept = join(root, `.ccc-cleanup-${"b".repeat(32)}`), target = join(root, "device");
+        for (const folder of [join(left, "other"), join(kept, "other"), target]) { mkdirSync(folder, { recursive: true }); writeFileSync(join(folder, "disk.vhdx"), "disk"); }
+        writeFileSync(join(kept, "not-ours"), "");
+        quarantineAndRemoveDirectory(target, () => undefined);
+        expect(readdirSync(root)).toEqual([basename(kept)]);
+        expect(readFileSync(join(kept, "other", "disk.vhdx"), "utf8")).toBe("disk");
+    });
 });

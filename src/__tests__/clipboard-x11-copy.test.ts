@@ -527,8 +527,10 @@ describe.skipIf(!available)("real isolated X11 clipboard bridge", () => {
         await waitFor(() => first.exitCode !== null || first.signalCode !== null);
         expect(await waitUntilBridgeReady(), stderr).toEqual({ code: 0, signal: null });
         expect(await read()).toEqual(hostText);
-        expect(requests.length).toBeGreaterThan(0);
-        expect(requests.every(request => request.auth === `Bearer ${token}`)).toBe(true);
+        // The first bridge goes on asking with its own bearer until the second one takes over.
+        const taken = requests.findIndex(request => request.auth === `Bearer ${token}`);
+        expect(taken).toBeGreaterThanOrEqual(0);
+        expect(requests.slice(taken).every(request => request.auth === `Bearer ${token}`)).toBe(true);
         expect(readFileSync(recordPath, "utf8")).not.toContain(token);
         expect(readFileSync(join(dir, "port"))).toEqual(legacyRecord);
         expect(procs[0].exitCode).toBeNull();

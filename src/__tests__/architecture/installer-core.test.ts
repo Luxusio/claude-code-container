@@ -32,11 +32,14 @@ function nativeLeaves(platform: "unix" | "windows" = "unix") {
         exists: value => directories.has(value) || files.has(value),
         pathKind: value => directories.has(value) ? "directory" : files.has(value) ? "file" : "missing",
         realPath: value => value,
-        createExclusiveDirectory: value => {
-            if (directories.has(value) || files.has(value)) throw Object.assign(new Error("directory exists"), { code: "EEXIST" });
+        withDestinationLock: (value, operation) => {
+            if (files.has(value)) throw new Error(`Another installer runs: ${value}`);
             if (!directories.has(paths.dirname(value))) throw Object.assign(new Error("parent missing"), { code: "ENOENT" });
-            mutations.push(`exclusive-directory:${value}`); directories.add(value);
+            mutations.push(`lock:${value}`); files.set(value, "lock");
+            try { return operation(); } finally { files.delete(value); }
         },
+        isLeftoverDirectory: () => false, canWrite: () => true,
+        listDirectory: value => [...directories].filter(path => paths.dirname(path) === value).map(path => paths.basename(path)),
         createTemporaryDirectory: prefix => {
             const value = prefix + "owned-fixture";
             mutations.push(`temporary-directory:${value}`); directories.add(value); return value;
@@ -64,7 +67,7 @@ function nativeLeaves(platform: "unix" | "windows" = "unix") {
         makeReadable: value => { mutations.push(`readable:${value}`); },
         unixWrapperContent: () => "native Unix launcher bytes",
         writeUnixLauncher: (value, target) => { mutations.push(`unix-launcher:${target}`); files.set(value, "native Unix launcher bytes"); },
-        observeUnixLauncherAliases: () => [],
+        observeUnixLauncherAliases: () => [], restoreUnixLauncherAliases: () => [],
         publishUnixLauncherAlias: () => undefined,
         writeWindowsLauncher: value => { mutations.push(`windows-launcher:${value}`); files.set(value, "native Windows launcher bytes"); },
         readUserPath: () => userPath, writeUserPath: value => { mutations.push("write-user-path"); userPath = value; },
@@ -83,12 +86,12 @@ describe("installer application decisions", () => {
             expect(target).toBe("/owned-bin/ccc");
             expect(f.files.get(target)).toBe("native Unix launcher bytes");
             expect(f.files.get("/owned-bin/ccc-dist/package.json")).toBe("native package bytes");
-            expect(f.directories.has("/owned-bin/ccc-dist.install-lock")).toBe(true);
+            expect(f.files.has("/owned-bin/ccc-dist.install-lock.json")).toBe(true);
             chronology.push("observe"); return [alias];
         };
         f.ports.publishUnixLauncherAlias = (observed, target) => {
             expect(observed).toBe(alias); expect(target).toBe("/owned-bin/ccc");
-            expect(f.directories.has("/owned-bin/ccc-dist.install-lock")).toBe(true);
+            expect(f.files.has("/owned-bin/ccc-dist.install-lock.json")).toBe(true);
             chronology.push("alias-published");
         };
         const present = f.ports.present;
@@ -99,7 +102,7 @@ describe("installer application decisions", () => {
         expect(chronology).toEqual(["observe", "alias-published", "installed"]);
         expect(f.events).toContainEqual({kind: "unix-launcher-alias-updated", path: alias.path, target: "/owned-bin/ccc"});
         expect(f.events).toContainEqual({kind: "cli-installed"});
-        expect(f.directories.has("/owned-bin/ccc-dist.install-lock")).toBe(false);
+        expect(f.files.has("/owned-bin/ccc-dist.install-lock.json")).toBe(false);
     });
 
     it("reports the published canonical command when an unqualified launcher still preempts PATH", () => {
@@ -130,7 +133,7 @@ describe("installer application decisions", () => {
         expect((caught as Error).message).toContain("Canonical CCC installation is published at /owned-bin/ccc");
         expect(f.files.get("/owned-bin/ccc")).toBe("native Unix launcher bytes");
         expect(f.files.get("/owned-bin/ccc-dist/package.json")).toBe("native package bytes");
-        expect(f.directories.has("/owned-bin/ccc-dist.install-lock")).toBe(false);
+        expect(f.files.has("/owned-bin/ccc-dist.install-lock.json")).toBe(false);
         expect([...f.directories].some(path => path.includes("install-stage-"))).toBe(false);
         expect(f.events.some(event => event.kind === "cli-installed" || event.kind === "unix-launcher-alias-updated")).toBe(false);
     });
@@ -266,7 +269,7 @@ describe("installer application decisions", () => {
         expect(f.files.get(f.paths.join(target, "previous"))).toBe("previous payload");
         expect(f.files.has(f.paths.join(target, "dist"))).toBe(false);
         expect([...f.files.keys()].some(path => path.includes("install-stage-"))).toBe(false);
-        expect([...f.directories].some(path => path.endsWith(".install-lock"))).toBe(false);
+        expect([...f.files.keys()].some(path => path.includes(".install-lock"))).toBe(false);
         expect(f.events).not.toContainEqual({ kind: "cli-installed" });
         expect(f.mutations.some(mutation => mutation.startsWith("unix-launcher:"))).toBe(false);
     });
@@ -286,13 +289,21 @@ describe("installer application decisions", () => {
         expect(f.events).toContainEqual({ kind: "cli-installed" });
     });
 
+    it("says that it may not write there before it builds anything", () => {
+        const f = nativeLeaves();
+        f.ports.canWrite = path => { expect(path).toBe("/owned-bin"); return false; };
+        f.ports.sourceBuild = () => { throw new Error("must not build"); };
+        expect(() => createInstallerApplication(f.ports).install()).toThrow("terminated 1");
+        expect(f.events).toEqual([{ kind: "permission-denied", operation: "install" }]);
+    });
+
     it("creates a missing Unix install parent before acquiring its guard", () => {
         const f = nativeLeaves();
         f.files.clear(); f.directories.delete("/owned-bin/ccc-dist"); f.directories.delete("/owned-bin");
         createInstallerApplication(f.ports).install({ skipImage: true });
         expect(f.files.get("/owned-bin/ccc")).toBe("native Unix launcher bytes");
         expect(f.directories.has("/owned-bin")).toBe(true);
-        expect(f.mutations.indexOf("ensure-directory:/owned-bin")).toBeLessThan(f.mutations.indexOf("exclusive-directory:/owned-bin/ccc-dist.install-lock"));
+        expect(f.mutations.indexOf("ensure-directory:/owned-bin")).toBeLessThan(f.mutations.indexOf("lock:/owned-bin/ccc-dist.install-lock.json"));
     });
 
     it("leaves a missing Unix install parent absent when uninstalling", () => {
@@ -379,7 +390,7 @@ describe("installer application decisions", () => {
         }).toThrow(guard);
         expect(f.files).toEqual(previous);
         expect(f.directories.has(guard)).toBe(true);
-        expect(f.mutations).toEqual([]);
+        expect(f.mutations).toEqual(["lock:/owned-bin/ccc-dist.install-lock.json"]);
         expect(f.events).not.toContainEqual({ kind: "cli-installed" });
     });
 

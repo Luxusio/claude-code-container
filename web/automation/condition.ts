@@ -3,8 +3,8 @@ import { wholeReference } from "../../src/automation/domain/template.js";
 import { button, choice, dialog, field, h, iconButton, input, notice, select, type Option } from "../ui";
 import { newId } from "../ui/element";
 import { flat, type Wording } from "./blocks";
-import type { Schema, Source } from "./model";
-import { offered, written } from "./values";
+import { comparisons, type Schema, type Source } from "./model";
+import { basis, basisOf, offered, written } from "./values";
 
 /** Either an agent decides about a sentence of the user, or values are compared. */
 export type Condition = {phrase: string; when?: undefined} | {when: Test[]; phrase?: undefined};
@@ -40,6 +40,9 @@ export function askCondition(title: string, {judge,now,from,words,advanced}: Con
             button("고급에서 고치기",() => { close(); advanced(); },{kind:"main"}))];
         const start = (): Comparison => { const [first] = usable; return first ? fresh(first) : {value:"",is:"equals",to:""}; };
         const tests: Comparison[] = structuredClone(now?.phrase === undefined && written0.length ? written0 : usable.length ? [start()] : []);
+        const sourceOf = (test: Comparison) => { const path = wholeReference(written(test.value)); return from.find(s => s.path === path); };
+        // Yes or no has only two ways, so `not true` is shown and kept as `false`.
+        for (const test of tests) if (test.is === "not-equals" && typeof test.to === "boolean" && kindOf(sourceOf(test)?.schema) === "boolean") Object.assign(test,{is:"equals",to:!test.to});
         const phrase = input({value:now?.phrase ?? "",max:180,placeholder:"예: 고칠 수 있으면"}), said = field("어떤 경우에 할까요?",phrase,
             {hint:`‘${judge}’ 블록의 AI가 일을 마칠 때 이 말에 맞는지 답합니다. AI도 모르면 나에게 물어봅니다.`});
         const list = h("div",{class:"auto-conditions"}), problem = h("div");
@@ -50,20 +53,20 @@ export function askCondition(title: string, {judge,now,from,words,advanced}: Con
             return kind === "boolean" ? {value,is:"equals",to:true} : {value,is:first.value as Comparison["is"],to:kind === "choice" ? source.schema.enum![0] : ""};
         }
         function line(test: Comparison, i: number) {
-            const path = wholeReference(written(test.value)), source = from.find(s => s.path === path), {schema} = source ?? {}, yes = kindOf(schema) === "boolean";
+            const {path,schema} = sourceOf(test) ?? {path:wholeReference(written(test.value)),schema:undefined}, yes = kindOf(schema) === "boolean" && test.is === "equals";
             const what = select(offered(usable.map(s => ({value:s.path,label:words.name(s.path)})),path ?? ""),{label:"무엇이",value:path ?? "",
                 onchange(next) { tests[i] = fresh(usable.find(s => s.path === next)!); draw(); }});
-            const way = select(offered(waysOf(schema),yes ? String(test.to) : test.is),{label:"어떠하면",value:yes ? String(test.to) : test.is,onchange(next) {
-                if (yes) test.to = next === "true";
+            const way = select(offered(waysOf(schema),yes ? String(test.to) : test.is).map(o => o.label === o.value ? {...o,label:comparisons.find(c => c.value === o.value)?.label ?? o.label} : o),{label:"어떠하면",value:yes ? String(test.to) : test.is,onchange(next) {
+                if (kindOf(schema) === "boolean") Object.assign(test,{is:"equals",to:next === "true"});
                 else {
                     test.is = next as Comparison["is"];
-                    if (next === "exists" || next === "missing") delete test.to; else test.to ??= "";
+                    if (next === "exists" || next === "missing") delete test.to; else test.to = Array.isArray(test.to) ? basisOf(test.is,basis(test.to)) : test.to ?? "";
                 }
                 draw();
             }});
-            const none = yes || test.is === "exists" || test.is === "missing", numeric = kindOf(schema) === "number" || kindOf(schema) === "integer";
-            const to = !none && (schema?.enum ? select(schema.enum.map(v => ({value:String(v),label:String(v)})),{label:"기준",value:written(test.to),onchange(v) { test.to = v; }})
-                : input({label:"기준",value:words.shown(written(test.to)),...(numeric ? {type:"number"} : {}),oninput(v) { test.to = numeric && v !== "" ? Number(v) : words.stored(v); }}));
+            const several = test.is === "one-of", none = yes || test.is === "exists" || test.is === "missing", numeric = !several && (kindOf(schema) === "number" || kindOf(schema) === "integer");
+            const to = !none && (schema?.enum && !several ? select(schema.enum.map(v => ({value:String(v),label:String(v)})),{label:"기준",value:written(test.to),onchange(v) { test.to = v; }})
+                : input({label:"기준",value:words.shown(basis(test.to)),...(numeric ? {type:"number"} : {}),oninput(v) { test.to = numeric && v !== "" ? Number(v) : basisOf(test.is,words.stored(v)); }}));
             return h("div",{class:"auto-test"},what,to,way,tests.length > 1 && iconButton("close",`조건 ${i + 1} 삭제`,() => { tests.splice(i,1); draw(); }));
         }
         function draw() {

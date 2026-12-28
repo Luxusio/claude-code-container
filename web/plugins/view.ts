@@ -1,4 +1,5 @@
 import { typedNotice, type ViewDomains } from "../../src/plugin/domain/index.js";
+import { createIntent } from "../app/change";
 import { RequestError, type App, type Panel, type Scope, type Send } from "../app/contract";
 import { explain } from "../app/errors";
 import { h, loading as loadingPart, notice } from "../ui";
@@ -70,7 +71,7 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
         const {project} = scope, call = {project,plugin,...(isLeaving ? {} : {revision:shown.revision}),tool:name,input};
         if (shown.reading.includes(name)) return app.request("pluginAsk",call,signal);
         return app.change({about:title,of:{project},shown:() => !signal.aborted,done:() => undefined,
-            run:send => changeOnce(send,{...call,requestId:crypto.randomUUID()})}).then(({value}) => value);
+            run:send => createIntent().run("",requestId => changeOnce(send,{...call,requestId}))}).then(({value}) => value);
     }
     async function limited<T>(work: () => Promise<T>): Promise<T> {
         const now = Date.now(), {signal} = lifetime;
@@ -192,6 +193,26 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
         dim();
         root.replaceChildren(frame);
     }
+    /** The plugin as it was when this was opened, without what only tells how it goes. */
+    let version = "";
+    let looked: Promise<unknown> = Promise.resolve();
+    /** The server counts how often a plugin could not start. Only the user, or another version, takes one more of these attempts. */
+    let stopped = false;
+    async function installed() {
+        const own = (await app.request<{plugins: {id: string}[]}>("pluginList")).plugins.find(p => p.id === plugin);
+        const {problem:_problem,output:_output,inUse:_inUse,...rest} = own as Record<string,unknown> ?? {};
+        return JSON.stringify(rest);
+    }
+    /** Opening starts the server of the plugin, and a failed start is a change of the plugin too. Opened again for that, it would use up
+     *  its attempts at once. So only another version, other settings or a switch count. */
+    async function renew() {
+        // What it was before has to be known first, or the first failure looks like a change.
+        await looked;
+        const now = await installed().catch(() => undefined);
+        if (now !== undefined && now === version) return;
+        version = now ?? "";
+        if (!disposed && visible) void load();
+    }
     async function load() {
         // Something changed during a request, so its answer may be old already.
         again = loading;
@@ -202,6 +223,7 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
         if (!root.hasChildNodes()) root.replaceChildren(loadingPart());
         try {
             const next = await app.request<Opened>("pluginOpen",{project,plugin,view});
+            stopped = false;
             if (disposed || again) return;
             const isSame = current && next.revision === current.revision && next.address === current.address && next.html === current.html;
             if (isSame) {
@@ -214,6 +236,7 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
             if (!disposed && project === scope.project) show(next);
         } catch (error) {
             // A lost connection is no reason to take away what the user reads or types. The page says that it is lost.
+            stopped = error instanceof RequestError && ["activation-failed","crashed"].includes(error.code);
             const isLost = error instanceof RequestError && error.code === "offline";
             if (!disposed && !again && !(isLost && current)) failed(error);
         } finally {
@@ -229,11 +252,15 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
             stopEvents = undefined;
             if (!visible) return;
             stopEvents = app.onEvents(["plugin.state","plugin.changed"],(events,gap) => {
-                if (gap || events.some(e => e.type === "plugin.changed")) return void load();
+                if (gap) return void (stopped ? renew() : load());
+                if (events.some(e => e.type === "plugin.changed" && (e.data?.plugin === undefined || e.data.plugin === plugin))) void renew();
                 const uris = new Set(events.filter(e => e.data?.plugin === plugin).map(e => String(e.data?.uri)));
                 for (const uri of uris) if (current?.state.includes(uri)) tell("io.github.luxusio.ccc/notifications/state-changed",{uri});
             });
-            void load(); // Something may have changed while nobody looked.
+            // Something may have changed while nobody looked.
+            if (stopped) return void renew();
+            looked = installed().then(now => { version = now; },() => undefined);
+            void load();
         },
         setScope(next) {
             const isOther = next.project !== scope.project;

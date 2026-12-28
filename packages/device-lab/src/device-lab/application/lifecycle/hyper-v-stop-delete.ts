@@ -3,7 +3,7 @@ import { hyperVField, hyperVSelectedDevice, hyperVStopReplacement, type HyperVOp
 import type { HyperVStopDeletePorts } from "../../ports/lifecycle/hyper-v-stop-delete.js";
 import type { SnapshotJournal } from "../../domain/lifecycle/hyper-v-snapshots.js";
 export function createHyperVStopDeleteApplication<Connection,Receipt>(ports: HyperVStopDeletePorts<Connection,Receipt>) {
-    async function reconcile(ownerId: string, backend: string, deviceId: string, deadlineAt = Number.POSITIVE_INFINITY, preserveNetwork = false): Promise<HyperVReplayResult> {
+    async function reconcile(ownerId: string, backend: string, deviceId: string, deadlineAt = Number.POSITIVE_INFINITY, preserveNetwork = false, superseded = false): Promise<HyperVReplayResult> {
         let journal: HyperVOperationEvidence | null;
         try {
             journal = ports.readJournal(ownerId, backend, deviceId);
@@ -110,14 +110,16 @@ export function createHyperVStopDeleteApplication<Connection,Receipt>(ports: Hyp
             };
         }
         ports.assertDeadline(deadlineAt);
-        if (outcome.kind === "pending" && outcome.reason === "transitioning-or-unknown") {
+        // A forced stop or delete does not wait for the machine: it is meant for one that hangs in between.
+        const transitioning = outcome.kind === "pending" && outcome.reason === "transitioning-or-unknown";
+        if (outcome.kind === "pending" && transitioning && !superseded) {
             return {
                 ok: false, reason:'conflict',journalDisposition:'retain', error: "hyper-v-operation-still-transitioning", detail: outcome.virtualMachine.state
             };
         }
         // An interrupted start or stop is not repeated. What is asked now may be the opposite, or a stronger one,
         // and a start has checks of its own. The state that the machine is in is recorded, and the present request goes on from there.
-        if (outcome.kind !== "settled" && !(outcome.kind === "pending" && outcome.reason === "terminal-state-mismatch")) {
+        if (outcome.kind !== "settled" && !(outcome.kind === "pending" && (transitioning || outcome.reason === "terminal-state-mismatch"))) {
             return { ok: false, reason:'provider-failed',journalDisposition:'retain', error: "hyper-v-state-reconciliation-invalid-result" };
         }
         const observation = outcome.virtualMachine;
@@ -125,7 +127,7 @@ export function createHyperVStopDeleteApplication<Connection,Receipt>(ports: Hyp
         const publication = ports.publish(ownerId, backend, deviceId, expectedDevice, current => {
             ports.assertDeadline(deadlineAt);
             return {
-                ...current, status: state === "running" ? "running" : "stopped", runtimeState: observation.state, hyperVStatus: observation.status, updatedAt: ports.timestamp()
+                ...current, ...(transitioning ? {} : { status: state === "running" ? "running" : "stopped" }), runtimeState: observation.state, hyperVStatus: observation.status, updatedAt: ports.timestamp()
             };
         });
         if (publication.found && !publication.matched) return { ok: false, reason:'conflict',journalDisposition:'retain', error: "owner-device-state-conflict" };
@@ -138,7 +140,7 @@ export function createHyperVStopDeleteApplication<Connection,Receipt>(ports: Hyp
         ports.assertDeadline(deadlineAt);
         const { backend, stateKey, deviceId } = parsed;
         let capturedSnapshotTarget: Record<string, unknown> | undefined;
-        const replay = await reconcile(ownerId, backend, deviceId, deadlineAt, parsed.command === "device_delete" ? parsed.preserveNetwork === true : true);
+        const replay = await reconcile(ownerId, backend, deviceId, deadlineAt, parsed.command === "device_delete" ? parsed.preserveNetwork === true : true, parsed.force);
         if (!replay.ok)
             return {
                 kind:'refused',reason:replay.reason,journalDisposition:'retain',error: replay.error, ownerId, backend, deviceId, ...(replay.detail ? { detail: replay.detail } : {})};
@@ -178,7 +180,7 @@ export function createHyperVStopDeleteApplication<Connection,Receipt>(ports: Hyp
                         capturedSnapshotTarget = { ...superseded.device };
                     } else
                         return {
-                            kind:'refused',reason:snapshot.reason,journalDisposition:'retain',error: snapshot.error, ownerId, backend, deviceId, ...(snapshot.detail ? { detail: snapshot.detail } : {})};
+                            kind:'refused',reason:snapshot.reason,journalDisposition:'retain',error: snapshot.error, ownerId, backend, deviceId, ...(snapshot.detail ? { detail: snapshot.detail } : {}), ...(snapshot.remedy ? { remedy: snapshot.remedy } : {})};
                 }
             }
         }

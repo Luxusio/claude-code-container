@@ -9,4 +9,5 @@ export * from "./kinds.js";
 export * from "./operations.js";
 export * from "./package.js";
 export * from "./settings.js";
+export * from "./source-address.js";
 export * from "./state.js";

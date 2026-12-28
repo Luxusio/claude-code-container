@@ -17,27 +17,20 @@ import {
     parseIPv4Cidr,
     parseIPv4PrefixLength,
     type HyperVNetIPAddress,
-    type HyperVNetNat,
+    type HyperVHostNat,
     type HyperVVirtualSwitch,
     type HyperVWindowsNetworkClient,
 } from "@ccc/hyper-v/index.js";
-import {
-    hyperVCleanupNetworkCommand,
-    hyperVEnsureNetworkCommand,
-    hyperVInspectNetworkAllocationsCommand,
-} from "@ccc/device-lab/host-control/hyper-v/index.js";
 import {
     adoptHyperVLinuxSshHostIdentity,
     cachedHyperVOwnerDevicesReader,
     ensureHyperVHostNetworkFabric,
     ensureHyperVNetworkAllocation,
     hyperVDeterministicMacAddress,
-    hyperVDeterministicNetworkAddresses,
     hyperVNetworkAllocationReferenced,
     reconcileHyperVLinuxSshHostIdentity,
     releaseHyperVNetworkAllocationAndCleanup,
     validateHyperVLinuxSshHostIdentity,
-    type HyperVNetworkCommandResult,
     type HyperVNetworkRuntime,
 } from "@ccc/device-lab/device-lab/broker/hyper-v/network.js";
 import { HYPER_V_ELEVATION_SUPPRESSED_EXECUTOR } from "@ccc/device-lab/device-lab/broker/hyper-v/elevation-gate.js";
@@ -47,6 +40,16 @@ const DEVICE_ID = "network-test";
 const INCARNATION_ID = "a".repeat(32);
 const SWITCH_ID = "11111111-2222-3333-4444-555555555555";
 const NAT_INSTANCE_ID = "ccc-network-instance-1";
+const STABLE_IDENTITY = { marker: "ccc-device-lab:hyper-v-network:v1", natName: "CCCDeviceLab" };
+const existingAllocation = {
+    ownerId: OWNER_ID,
+    deviceId: "existing-device",
+    incarnationId: "b".repeat(32),
+    address: "172.29.0.10",
+    macAddress: "02:11:22:33:44:55",
+    allocatedAt: "2026-09-23T00:00:00.000Z",
+};
+const EXISTING_VM_NAME = `ccc-${OWNER_ID}-existing-device-${existingAllocation.incarnationId}`;
 
 type Equal<Left, Right> = (<Value>() => Value extends Left ? 1 : 2) extends
     (<Value>() => Value extends Right ? 1 : 2) ? true : false;
@@ -78,51 +81,6 @@ function ed25519PublicKeyBlob(seed: number): Buffer {
     return Buffer.concat([algorithmLength, algorithm, keyLength, key]);
 }
 
-function networkIdentity(root: string) {
-    const statePath = join(root, "network", "hyper-v.json");
-    const intentPath = join(root, "network", "hyper-v-intent.json");
-    const source = existsSync(statePath) ? statePath : intentPath;
-    return JSON.parse(readFileSync(source, "utf8")) as { switchName: string; natName: string; marker: string };
-}
-
-function setupObservation(root: string): HyperVNetworkCommandResult {
-    const identity = networkIdentity(root);
-    return {
-        mode: "exec",
-        provider: "hyper-v",
-        status: 0,
-        stdout: JSON.stringify({
-            ok: true,
-            ...identity,
-            switchId: SWITCH_ID,
-            natInstanceId: NAT_INSTANCE_ID,
-            prefix: "172.29.0.0/24",
-            gateway: "172.29.0.1",
-            interfaceIndex: 42,
-            createdSwitch: true,
-            createdGateway: true,
-            createdNat: true,
-        }),
-    };
-}
-
-function runtime(root: string, run?: HyperVNetworkRuntime["run"]): HyperVNetworkRuntime {
-    return {
-        privateRoot: root,
-        assertSafePath: () => undefined,
-        resolveExecutable: (name) => name === "powershell.exe" ? "powershell.exe" : null,
-        resolveElevationExecutable: () => "elevated-powershell.exe",
-        run: run || (async () => setupObservation(root)),
-        commandOutputBytes: 64 * 1024,
-        hostFabric: {
-            kind: "legacy-compatibility",
-            ensureCommand: hyperVEnsureNetworkCommand,
-            cleanupCommand: hyperVCleanupNetworkCommand,
-            inspectAllocationsCommand: hyperVInspectNetworkAllocationsCommand,
-        },
-    };
-}
-
 function typedHostFabricRuntime(
     root: string,
     options: {
@@ -136,6 +94,8 @@ function typedHostFabricRuntime(
         readonly administratorFailureCode?: string;
         readonly removeNatFailureCode?: string;
         readonly inventoryFailure?: HyperVWindowsError;
+        readonly onInventory?: () => void;
+        readonly existingVmNotes?: string;
         readonly beforeMutation?: (action: string) => void;
         readonly mutationAppliedThenLost?:
             | "create-switch"
@@ -148,7 +108,7 @@ function typedHostFabricRuntime(
 ) {
     const switches: HyperVVirtualSwitch[] = [];
     const addresses: HyperVNetIPAddress[] = [];
-    const nats: HyperVNetNat[] = [];
+    const nats: HyperVHostNat[] = [];
     const mutations: string[] = [];
     const inventoryRequests: string[][] = [];
     const vmNetworkAdapters: Awaited<ReturnType<HyperVWindowsNetworkClient["getAllVMNetworkAdapters"]>>[number][] = [];
@@ -223,8 +183,12 @@ function typedHostFabricRuntime(
         async getAllVMNetworkAdapters() { return [...vmNetworkAdapters]; },
         async getVMsByExactNames(request) {
             inventoryRequests.push(request.names.map(String));
+            options.onInventory?.();
             if (options.inventoryFailure) throw options.inventoryFailure;
-            return [];
+            const notes = options.existingVmNotes;
+            return notes === undefined ? [] : request.names.map((name) => ({
+                id: parseHyperVVirtualMachineId("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"), name, notes,
+            }));
         },
         async getHostNetworkAdapters(request) {
             return switches.length === 0 ? [] : [{
@@ -307,7 +271,12 @@ function typedHostFabricRuntime(
         },
     };
     const network: HyperVNetworkRuntime = {
-        ...runtime(root, legacyRun),
+        privateRoot: root,
+        assertSafePath: () => undefined,
+        resolveExecutable: (name) => name === "powershell.exe" ? "powershell.exe" : null,
+        resolveElevationExecutable: () => "elevated-powershell.exe",
+        run: legacyRun,
+        commandOutputBytes: 64 * 1024,
         hostFabric: {
             kind: "typed",
             client,
@@ -326,6 +295,8 @@ function typedHostFabricRuntime(
     return {
         network,
         mutations,
+        addresses,
+        nats,
         inventoryRequests,
         legacyRun,
         replaceSwitch(succeedingSwitchId: string): void {
@@ -336,29 +307,6 @@ function typedHostFabricRuntime(
                 id: parseHyperVVirtualSwitchId(succeedingSwitchId),
             });
         },
-    };
-}
-
-function allocationInspection(
-    present: boolean,
-    deviceId = "existing-device",
-    incarnationId = "b".repeat(32),
-): HyperVNetworkCommandResult {
-    return {
-        mode: "exec",
-        provider: "hyper-v",
-        status: 0,
-        stdout: JSON.stringify({
-            ok: true,
-            allocations: [{
-                ownerId: OWNER_ID,
-                deviceId,
-                incarnationId,
-                vmName: `ccc-${OWNER_ID}-${deviceId}-${incarnationId}`,
-                present,
-                ...(present ? { vmId: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" } : {}),
-            }],
-        }),
     };
 }
 
@@ -416,141 +364,9 @@ function writeNetworkState(
     }));
 }
 
-function scriptOf(command: { args: string[]; input?: string }): string {
-    const encoded = command.args.at(-1);
-    if (!encoded) throw new Error("missing encoded PowerShell script");
-    const decoded = Buffer.from(encoded, "base64").toString("utf16le");
-    if (!decoded.includes("$E=[Console]::In.ReadToEnd().Trim()")) return decoded;
-    if (!command.input) throw new Error("missing streamed PowerShell program");
-    return Buffer.from(command.input, "base64").toString("utf8");
-}
-
 describe("Hyper-V network module", () => {
     it("keeps the native clock additive for existing runtime callers", () => {
         expect(NATIVE_CLOCK_REMAINS_OPTIONAL).toEqual([true, true]);
-    });
-
-    it.each([1, -1])("deducts command preparation before standard dispatch across a %s wall jump", async (wallDirection) => {
-        const root = privateRoot();
-        let monotonic = 100.25;
-        const wall = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
-        const run = vi.fn<HyperVNetworkRuntime["run"]>(async () => setupObservation(root));
-        const network = runtime(root, run);
-        const legacy = network.hostFabric;
-        if (legacy.kind !== "legacy-compatibility") throw new Error("legacy host fabric expected");
-        network.now = () => monotonic;
-        network.hostFabric = {
-            ...legacy,
-            ensureCommand: (options) => {
-                monotonic = 350.25;
-                wall.mockReturnValue(1_000_000 + wallDirection * 100_000);
-                return legacy.ensureCommand(options);
-            },
-        };
-
-        expect(await ensureHyperVNetworkAllocation(network, OWNER_ID, DEVICE_ID, INCARNATION_ID, 1_100.25))
-            .toMatchObject({ ok: true });
-        expect(run).toHaveBeenCalledTimes(1);
-        expect(run.mock.calls[0]?.[1]).toMatchObject({ timeoutMs: 750, outputLimit: network.commandOutputBytes });
-    });
-
-    it.each(["ensure", "cleanup"] as const)("refuses legacy %s dispatch when preparation consumes its allowance", async (operation) => {
-        const root = privateRoot();
-        if (operation === "cleanup") writeNetworkState(root, {
-            managedSwitch: true, managedGateway: true, managedNat: true,
-            allocations: [{ ownerId: OWNER_ID, deviceId: DEVICE_ID, incarnationId: INCARNATION_ID,
-                address: "172.29.0.10", macAddress: "02:11:22:33:44:55", allocatedAt: new Date().toISOString() }],
-        });
-        let monotonic = 100.25;
-        const wall = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
-        const run = vi.fn<HyperVNetworkRuntime["run"]>(async () => setupObservation(root));
-        const network = runtime(root, run);
-        const legacy = network.hostFabric;
-        if (legacy.kind !== "legacy-compatibility") throw new Error("legacy host fabric expected");
-        network.now = () => monotonic;
-        const prepare = vi.fn(() => { monotonic = 1_100.25; wall.mockReturnValue(900_000); });
-        network.hostFabric = {
-            ...legacy,
-            ensureCommand: (options) => { prepare(); return legacy.ensureCommand(options); },
-            cleanupCommand: (options) => { prepare(); return legacy.cleanupCommand(options); },
-        };
-
-        const result = operation === "ensure"
-            ? ensureHyperVNetworkAllocation(network, OWNER_ID, DEVICE_ID, INCARNATION_ID, 1_100.25)
-            : releaseHyperVNetworkAllocationAndCleanup(network, OWNER_ID, DEVICE_ID, INCARNATION_ID, 1_100.25);
-        await expect(result).rejects.toThrow("hyper-v-operation-deadline-exceeded");
-        expect(prepare).toHaveBeenCalledTimes(1);
-        expect(run).not.toHaveBeenCalled();
-        if (operation === "cleanup") expect(JSON.parse(readFileSync(join(root, "network", "hyper-v.json"), "utf8")))
-            .toMatchObject({ managedSwitch: true, managedGateway: true, managedNat: true,
-                allocations: [{ ownerId: OWNER_ID, deviceId: DEVICE_ID, incarnationId: INCARNATION_ID }] });
-    });
-
-    it.each([
-        { operation: "ensure", deadlineAt: 40_100.25, timeoutMs: 39_100, durationMs: 29_100 },
-        { operation: "cleanup", deadlineAt: 40_100.25, timeoutMs: 39_100, durationMs: 29_100 },
-        { operation: "ensure", deadlineAt: Number.POSITIVE_INFINITY, timeoutMs: 179_500, durationMs: 169_500 },
-    ] as const)("materializes elevated $operation duration after preparation with deadline $deadlineAt", async ({ operation, deadlineAt, timeoutMs, durationMs }) => {
-        const root = privateRoot();
-        if (operation === "cleanup") writeNetworkState(root, {
-            managedSwitch: true, managedGateway: true, managedNat: true,
-            allocations: [{ ownerId: OWNER_ID, deviceId: DEVICE_ID, incarnationId: INCARNATION_ID,
-                address: "172.29.0.10", macAddress: "02:11:22:33:44:55", allocatedAt: new Date().toISOString() }],
-        });
-        let monotonic = 100.25;
-        const wall = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
-        const elevatedOptions: { deadlineUnixMs: number | undefined; maximumDurationMs: number | undefined }[] = [];
-        const run = vi.fn<HyperVNetworkRuntime["run"]>()
-            .mockImplementationOnce(async () => {
-                monotonic = 500.25;
-                wall.mockReturnValue(900_000);
-                return { mode: "exec", provider: "hyper-v", status: 1,
-                    stderr: "PermissionDenied: Windows System Error 5" };
-            })
-            .mockImplementationOnce(async () => operation === "ensure" ? setupObservation(root) : {
-                mode: "exec", provider: "hyper-v", status: 0,
-                stdout: JSON.stringify({ ok: true, removedSwitch: true, removedNat: true, removedGateway: true, alreadyMissing: false }),
-            });
-        const network = runtime(root, run);
-        const legacy = network.hostFabric;
-        if (legacy.kind !== "legacy-compatibility") throw new Error("legacy host fabric expected");
-        network.now = () => monotonic;
-        network.resolveElevationExecutable = () => { monotonic = 750.25; return "elevated-powershell.exe"; };
-        network.hostFabric = {
-            ...legacy,
-            ensureCommand: (options) => {
-                if (options.elevated) {
-                    monotonic = 1_000.25;
-                    wall.mockReturnValue(2_000_000);
-                }
-                const command = legacy.ensureCommand(options);
-                if (options.elevated) {
-                    elevatedOptions.push({ deadlineUnixMs: options.elevatedDeadlineUnixMs, maximumDurationMs: options.elevatedMaximumDurationMs });
-                }
-                return command;
-            },
-            cleanupCommand: (options) => {
-                if (options.elevated) {
-                    monotonic = 1_000.25;
-                    wall.mockReturnValue(2_000_000);
-                }
-                const command = legacy.cleanupCommand(options);
-                if (options.elevated) {
-                    elevatedOptions.push({ deadlineUnixMs: options.elevatedDeadlineUnixMs, maximumDurationMs: options.elevatedMaximumDurationMs });
-                }
-                return command;
-            },
-        };
-
-        const result = operation === "ensure"
-            ? await ensureHyperVNetworkAllocation(network, OWNER_ID, DEVICE_ID, INCARNATION_ID, deadlineAt)
-            : await releaseHyperVNetworkAllocationAndCleanup(network, OWNER_ID, DEVICE_ID, INCARNATION_ID, deadlineAt);
-
-        expect(result).toMatchObject({ ok: true });
-        expect(run).toHaveBeenCalledTimes(2);
-        expect(run.mock.calls[1]?.[1]).toMatchObject({ timeoutMs });
-        expect(elevatedOptions.at(-1)).toEqual({ deadlineUnixMs: 2_000_000 + durationMs, maximumDurationMs: durationMs });
-        expect(run.mock.calls[1]?.[0].executable).toBe("elevated-powershell.exe");
     });
 
     it.each(["remove-nat", "remove-switch"] as const)("keeps the %s checkpoint after cleanup expiry without publishing success", async (delayedAction) => {
@@ -619,21 +435,15 @@ describe("Hyper-V network module", () => {
         expect(readDevices).toHaveBeenCalledTimes(2);
     });
 
-    it("derives stable locally administered MAC and complete address candidates", () => {
-        const addresses = hyperVDeterministicNetworkAddresses(OWNER_ID, DEVICE_ID);
-
+    it("derives stable locally administered MAC addresses", () => {
         expect(hyperVDeterministicMacAddress(OWNER_ID, DEVICE_ID)).toMatch(/^02(?::[a-f0-9]{2}){5}$/);
         expect(hyperVDeterministicMacAddress(OWNER_ID, DEVICE_ID))
             .toBe(hyperVDeterministicMacAddress(OWNER_ID, DEVICE_ID));
-        expect(addresses).toHaveLength(241);
-        expect(new Set(addresses)).toHaveLength(241);
-        expect(addresses.every((address) => /^172\.29\.0\.(?:1\d|[2-9]\d|1\d\d|2[0-4]\d|250)$/.test(address))).toBe(true);
     });
 
     it("commits an allocation and returns the same allocation on retry", async () => {
         const root = privateRoot();
-        const run = vi.fn(async () => setupObservation(root));
-        const network = runtime(root, run);
+        const { network, mutations } = typedHostFabricRuntime(root);
 
         const first = await ensureHyperVNetworkAllocation(network, OWNER_ID, DEVICE_ID, INCARNATION_ID);
         const second = await ensureHyperVNetworkAllocation(network, OWNER_ID, DEVICE_ID, INCARNATION_ID);
@@ -653,7 +463,7 @@ describe("Hyper-V network module", () => {
         expect(state.marker).toMatch(/^ccc-device-lab:hyper-v-network:[a-f0-9]{24}$/);
         expect(state.natName).toBe(`CCCDeviceLab-${state.marker.slice(-24)}`);
         expect(existsSync(join(root, "network", "hyper-v-intent.json"))).toBe(false);
-        expect(run).toHaveBeenCalledTimes(2);
+        expect(mutations).toEqual(["create-switch", "create-gateway", "create-nat"]);
     });
 
     // `ccc devices setup hyper-v` no longer carries its own PowerShell ensure; it takes
@@ -681,6 +491,59 @@ describe("Hyper-V network module", () => {
         expect(state.managedSwitch).toBe(true);
         expect(state.managedNat).toBe(true);
         expect(existsSync(join(root, "network", "hyper-v-intent.json"))).toBe(false);
+    });
+
+    describe("choosing a subnet", () => {
+        const foreignAddress = (address: string, prefixLength: number): HyperVNetIPAddress => ({
+            interfaceIndex: parseHyperVInterfaceIndex(7), address: parseIPv4Address(address),
+            prefixLength: parseIPv4PrefixLength(prefixLength), prefixOrigin: "Dhcp", suffixOrigin: "Dhcp",
+            addressState: "Preferred", interfaceAlias: "VPN",
+        });
+
+        it("takes the next free subnet when another network of the computer uses the first, and keeps it", async () => {
+            const root = privateRoot();
+            const { network, addresses, nats, mutations } = typedHostFabricRuntime(root);
+            addresses.push(foreignAddress("172.29.44.5", 16));
+            nats.push({ instanceId: parseHyperVNatInstanceId("foreign"), name: "내 NAT 1", internalAddressPrefix: "172.30.0.0/16" });
+            nats.push({ instanceId: parseHyperVNatInstanceId("empty"), name: "No prefix", internalAddressPrefix: null });
+
+            const allocated = await ensureHyperVNetworkAllocation(network, OWNER_ID, DEVICE_ID, INCARNATION_ID);
+            expect(allocated).toMatchObject({ ok: true, prefix: "10.213.47.0/24", gateway: "10.213.47.1" });
+            expect(allocated.ok && allocated.address).toMatch(/^10\.213\.47\.\d+$/);
+
+            addresses.splice(0, 1);
+            expect(await ensureHyperVNetworkAllocation(network, OWNER_ID, "second", INCARNATION_ID))
+                .toMatchObject({ ok: true, prefix: "10.213.47.0/24" });
+            expect(mutations).toEqual(["create-switch", "create-gateway", "create-nat"]);
+            expect((await releaseHyperVNetworkAllocationAndCleanup(network, OWNER_ID, "second", INCARNATION_ID)).ok).toBe(true);
+            expect(await releaseHyperVNetworkAllocationAndCleanup(network, OWNER_ID, DEVICE_ID, INCARNATION_ID))
+                .toMatchObject({ ok: true, networkCleanup: { removedNat: true, removedGateway: true, removedSwitch: true } });
+            expect(nats.map((nat) => nat.name)).toEqual(["내 NAT 1", "No prefix"]);
+        });
+
+        it("moves an attempt that was refused before it built anything", async () => {
+            const root = privateRoot();
+            writeTokenIntent(root, "a".repeat(24));
+            const { network, addresses } = typedHostFabricRuntime(root);
+            addresses.push(foreignAddress("172.29.0.77", 24));
+            expect(await ensureHyperVHostNetworkFabric(network)).toMatchObject({ ok: true, prefix: "172.30.0.0/24" });
+        });
+
+        it("keeps the subnet of a CCC network whose state file was lost", async () => {
+            const root = privateRoot();
+            const { network, addresses } = typedHostFabricRuntime(root, {
+                initialIdentity: { marker: "ccc-device-lab:hyper-v-network:v1", natName: "CCCDeviceLab" },
+            });
+            expect(addresses).toHaveLength(1);
+            expect(await ensureHyperVHostNetworkFabric(network)).toMatchObject({ ok: true, prefix: "172.29.0.0/24" });
+        });
+
+        it("reports the overlap when no subnet is free", async () => {
+            const { network, addresses, mutations } = typedHostFabricRuntime(privateRoot());
+            for (const address of ["172.29.0.9", "172.30.0.9", "10.213.47.9", "192.168.213.9"]) addresses.push(foreignAddress(address, 24));
+            expect(await ensureHyperVHostNetworkFabric(network)).toMatchObject({ ok: false, detail: "hyper-v-network-conflict-foreign-interface-subnet-overlap" });
+            expect(mutations).toEqual([]);
+        });
     });
 
     it("hands a setup-prepared fabric to a later device create without rebuilding it", async () => {
@@ -1813,15 +1676,7 @@ describe("Hyper-V network module", () => {
     it("reuses a setup-managed stable CCC network without claiming cleanup ownership", async () => {
         const root = privateRoot();
         writeStableIntent(root);
-        const run = vi.fn(async () => {
-            const observation = setupObservation(root);
-            const parsed = JSON.parse(observation.stdout || "{}");
-            return {
-                ...observation,
-                stdout: JSON.stringify({ ...parsed, createdSwitch: false, createdGateway: false, createdNat: false }),
-            };
-        });
-        const network = runtime(root, run);
+        const { network, mutations } = typedHostFabricRuntime(root, { initialIdentity: STABLE_IDENTITY });
 
         expect((await ensureHyperVNetworkAllocation(network, OWNER_ID, DEVICE_ID, INCARNATION_ID)).ok).toBe(true);
         const state = JSON.parse(readFileSync(join(root, "network", "hyper-v.json"), "utf8"));
@@ -1847,318 +1702,73 @@ describe("Hyper-V network module", () => {
             managedNat: false,
             networkCleanup: { skipped: true, reason: "hyper-v-network-ownership-unproven" },
         });
-        expect(run).toHaveBeenCalledTimes(1);
+        expect(mutations).toEqual([]);
         expect(existsSync(join(root, "network", "hyper-v.json"))).toBe(true);
     });
 
     it("rejects a stable-name NAT when neither state nor an owned switch proves its identity", async () => {
         const root = privateRoot();
-        const run = vi.fn(async (command) => {
-            const script = scriptOf(command);
-            expect(script).toContain("$AllowExistingNat = $false");
-            expect(script).toContain("$ExistingSwitchOwned = $false");
-            expect(script).toContain("-not ($AllowExistingNat -or $ExistingSwitchOwned)");
-            return {
-                mode: "exec" as const,
-                provider: "hyper-v",
-                status: 1,
-                stderr: "hyper-v-network-nat-ownership-conflict",
-            };
+        const { network, mutations } = typedHostFabricRuntime(root, {
+            initialIdentity: STABLE_IDENTITY,
+            initialResources: { switch: false, gateway: false },
         });
 
-        const result = await ensureHyperVNetworkAllocation(runtime(root, run), OWNER_ID, DEVICE_ID, INCARNATION_ID);
-
-        expect(result).toMatchObject({
+        expect(await ensureHyperVNetworkAllocation(network, OWNER_ID, DEVICE_ID, INCARNATION_ID)).toMatchObject({
             ok: false,
             status: 502,
             error: "hyper-v-network-setup-failed",
-            detail: "hyper-v-network-nat-ownership-conflict",
+            detail: "hyper-v-network-conflict-foreign-nat-subnet-overlap",
         });
+        expect(mutations).toEqual([]);
         expect(existsSync(join(root, "network", "hyper-v.json"))).toBe(false);
     });
 
     it("adopts only a marker-derived orphaned CCC token network when broker state is missing", async () => {
         const root = privateRoot();
         const token = "b".repeat(24);
-        const run = vi.fn(async () => ({
-            mode: "exec",
-            provider: "hyper-v",
-            status: 0,
-            stdout: JSON.stringify({
-                ok: true,
-                switchName: "CCC Device Lab",
-                switchId: SWITCH_ID,
-                marker: `ccc-device-lab:hyper-v-network:${token}`,
-                natName: `CCCDeviceLab-${token}`,
-                natInstanceId: NAT_INSTANCE_ID,
-                prefix: "172.29.0.0/24",
-                gateway: "172.29.0.1",
-                interfaceIndex: 42,
-                createdSwitch: false,
-                createdGateway: false,
-                createdNat: false,
-            }),
-        }));
+        const { network, mutations } = typedHostFabricRuntime(root, {
+            initialIdentity: { marker: `ccc-device-lab:hyper-v-network:${token}`, natName: `CCCDeviceLab-${token}` },
+        });
 
-        const result = await ensureHyperVNetworkAllocation(runtime(root, run), OWNER_ID, DEVICE_ID, INCARNATION_ID);
+        const result = await ensureHyperVNetworkAllocation(network, OWNER_ID, DEVICE_ID, INCARNATION_ID);
         const state = JSON.parse(readFileSync(join(root, "network", "hyper-v.json"), "utf8"));
 
         expect(result.ok).toBe(true);
+        expect(mutations).toEqual([]);
         expect(state).toMatchObject({
             marker: `ccc-device-lab:hyper-v-network:${token}`,
             natName: `CCCDeviceLab-${token}`,
-            managedNat: true,
+            managedNat: false,
         });
-    });
-
-    it("fails closed instead of replacing empty persisted state whose exact IDs are stale", async () => {
-        const root = privateRoot();
-        const token = "b".repeat(24);
-        writeNetworkState(root, {
-            switchId: "99999999-8888-7777-6666-555555555555",
-            marker: `ccc-device-lab:hyper-v-network:${token}`,
-            natName: `CCCDeviceLab-${token}`,
-            natInstanceId: "stale-nat-instance",
-            managedSwitch: true,
-            managedGateway: true,
-            managedNat: true,
-        });
-        const originalState = readFileSync(join(root, "network", "hyper-v.json"), "utf8");
-        const run = vi.fn(async (command) => {
-            const script = scriptOf(command);
-            expect(script).toContain("$AllowCccOwnedNetworkAdoption = $false");
-            expect(script).toContain("$AllowPersistedCccIdentityRepair = $true");
-            expect(script).toContain("$ExpectedSwitchId = '99999999-8888-7777-6666-555555555555'");
-            expect(script).toContain("$ExpectedNatInstanceId = 'stale-nat-instance'");
-            return {
-                mode: "exec" as const,
-                provider: "hyper-v" as const,
-                status: 1,
-                stderr: "hyper-v-network-switch-identity-conflict",
-            };
-        });
-
-        expect(await ensureHyperVNetworkAllocation(runtime(root, run), OWNER_ID, DEVICE_ID, INCARNATION_ID)).toMatchObject({
-            ok: false,
-            error: "hyper-v-network-setup-failed",
-            detail: "hyper-v-network-switch-identity-conflict",
-            preserveEvidence: true,
-        });
-        expect(run).toHaveBeenCalledTimes(1);
-        expect(readFileSync(join(root, "network", "hyper-v.json"), "utf8")).toBe(originalState);
     });
 
     it("repairs a damaged marker against exact persisted identity even with no allocations", async () => {
         const root = privateRoot();
         writeNetworkState(root);
-        const run = vi.fn(async (command) => {
-            const script = scriptOf(command);
-            expect(script).toContain("$AllowCccOwnedNetworkAdoption = $false");
-            expect(script).toContain("$AllowPersistedCccIdentityRepair = $true");
-            expect(script).toContain(`$ExpectedSwitchId = '${SWITCH_ID}'`);
-            expect(script).toContain(`$ExpectedNatInstanceId = '${NAT_INSTANCE_ID}'`);
-            expect(script).toContain("$RepairPersistedSwitchMarker = $true");
-            expect(script).toContain("Set-VMSwitch -VMSwitch $Switch -Notes $Marker -ErrorAction Stop");
-            return setupObservation(root);
+        const { network, mutations } = typedHostFabricRuntime(root, {
+            initialIdentity: { marker: "edited by hand", natName: "CCCDeviceLab" },
         });
 
-        expect(await ensureHyperVNetworkAllocation(runtime(root, run), OWNER_ID, DEVICE_ID, INCARNATION_ID))
-            .toMatchObject({ ok: true });
-        expect(run).toHaveBeenCalledTimes(1);
+        expect(await ensureHyperVNetworkAllocation(network, OWNER_ID, DEVICE_ID, INCARNATION_ID)).toMatchObject({ ok: true });
+        expect(mutations).toEqual(["repair-switch-notes"]);
     });
 
-    it("persists exact-ID token-to-stable CCC identity repair on an idempotent allocation retry", async () => {
+    it.each(["without allocations", "while an allocation is active"])("keeps committed network identity fenced %s", async (name) => {
         const root = privateRoot();
-        const token = "e".repeat(24);
-        writeNetworkState(root, {
-            marker: `ccc-device-lab:hyper-v-network:${token}`,
-            natName: `CCCDeviceLab-${token}`,
-            managedSwitch: true,
-            managedGateway: true,
-            managedNat: true,
-            allocations: [{
-                ownerId: OWNER_ID,
-                deviceId: DEVICE_ID,
-                incarnationId: INCARNATION_ID,
-                address: "172.29.0.10",
-                macAddress: "02:11:22:33:44:55",
-                allocatedAt: new Date().toISOString(),
-            }],
-        });
-        const run = vi.fn(async (command) => {
-            const script = scriptOf(command);
-            expect(script).toContain("$AllowCccOwnedNetworkAdoption = $false");
-            expect(script).toContain("$AllowPersistedCccIdentityRepair = $true");
-            return {
-                mode: "exec" as const,
-                provider: "hyper-v" as const,
-                status: 0,
-                stdout: JSON.stringify({
-                ok: true,
-                switchName: "CCC Device Lab",
-                switchId: SWITCH_ID,
-                marker: "ccc-device-lab:hyper-v-network:v1",
-                natName: "CCCDeviceLab",
-                natInstanceId: NAT_INSTANCE_ID,
-                prefix: "172.29.0.0/24",
-                gateway: "172.29.0.1",
-                interfaceIndex: 42,
-                createdSwitch: false,
-                createdGateway: false,
-                createdNat: false,
-                }),
-            };
-        });
+        writeNetworkState(root, { allocations: name === "without allocations" ? [] : [existingAllocation] });
+        const { network, mutations, replaceSwitch } = typedHostFabricRuntime(root, { initialIdentity: STABLE_IDENTITY });
+        replaceSwitch("99999999-8888-7777-6666-555555555555");
+        const before = readFileSync(join(root, "network", "hyper-v.json"), "utf8");
 
-        expect((await ensureHyperVNetworkAllocation(runtime(root, run), OWNER_ID, DEVICE_ID, INCARNATION_ID)).ok).toBe(true);
-        expect(JSON.parse(readFileSync(join(root, "network", "hyper-v.json"), "utf8"))).toMatchObject({
-            marker: "ccc-device-lab:hyper-v-network:v1",
-            natName: "CCCDeviceLab",
-            managedSwitch: true,
-            managedGateway: true,
-            managedNat: true,
-            allocations: [{ deviceId: DEVICE_ID, incarnationId: INCARNATION_ID }],
-        });
-    });
-
-    it("repairs stable state to an exact-ID legacy token identity left by an older broker", async () => {
-        const root = privateRoot();
-        const token = "f".repeat(24);
-        writeNetworkState(root, {
-            marker: "ccc-device-lab:hyper-v-network:v1",
-            natName: "CCCDeviceLab",
-            managedSwitch: true,
-            managedGateway: true,
-            managedNat: true,
-            allocations: [{
-                ownerId: OWNER_ID,
-                deviceId: DEVICE_ID,
-                incarnationId: INCARNATION_ID,
-                address: "172.29.0.10",
-                macAddress: "02:11:22:33:44:55",
-                allocatedAt: new Date().toISOString(),
-            }],
-        });
-        const run = vi.fn(async (command) => {
-            const script = scriptOf(command);
-            expect(script).toContain("$AllowPersistedCccIdentityRepair = $true");
-            expect(script).toContain(`$ExpectedSwitchId = '${SWITCH_ID}'`);
-            expect(script).toContain(`$ExpectedNatInstanceId = '${NAT_INSTANCE_ID}'`);
-            return {
-                mode: "exec" as const,
-                provider: "hyper-v" as const,
-                status: 0,
-                stdout: JSON.stringify({
-                    ok: true,
-                    switchName: "CCC Device Lab",
-                    switchId: SWITCH_ID,
-                    marker: `ccc-device-lab:hyper-v-network:${token}`,
-                    natName: `CCCDeviceLab-${token}`,
-                    natInstanceId: NAT_INSTANCE_ID,
-                    prefix: "172.29.0.0/24",
-                    gateway: "172.29.0.1",
-                    interfaceIndex: 42,
-                    createdSwitch: false,
-                    createdGateway: false,
-                    createdNat: false,
-                }),
-            };
-        });
-
-        expect((await ensureHyperVNetworkAllocation(runtime(root, run), OWNER_ID, DEVICE_ID, INCARNATION_ID)).ok).toBe(true);
-        expect(JSON.parse(readFileSync(join(root, "network", "hyper-v.json"), "utf8"))).toMatchObject({
-            marker: `ccc-device-lab:hyper-v-network:${token}`,
-            natName: `CCCDeviceLab-${token}`,
-            switchId: SWITCH_ID,
-            natInstanceId: NAT_INSTANCE_ID,
-            managedSwitch: true,
-            managedGateway: true,
-            managedNat: true,
-        });
-    });
-
-    it("rejects cross-token marker migration with active allocations", async () => {
-        const currentMarker = `ccc-device-lab:hyper-v-network:${"1".repeat(24)}`;
-        const currentNatName = `CCCDeviceLab-${"1".repeat(24)}`;
-        const observedMarker = `ccc-device-lab:hyper-v-network:${"2".repeat(24)}`;
-        const observedNatName = `CCCDeviceLab-${"2".repeat(24)}`;
-        const root = privateRoot();
-        writeNetworkState(root, {
-            marker: currentMarker,
-            natName: currentNatName,
-            allocations: [{
-                ownerId: OWNER_ID,
-                deviceId: "existing-device",
-                incarnationId: "b".repeat(32),
-                address: "172.29.0.10",
-                macAddress: "02:11:22:33:44:55",
-                allocatedAt: new Date().toISOString(),
-            }],
-        });
-        const run = vi.fn(async (command) => {
-            const script = scriptOf(command);
-            expect(script).toContain("$AllowCccOwnedNetworkAdoption = $false");
-            expect(script).toContain("$AllowPersistedCccIdentityRepair = $true");
-            return {
-                mode: "exec" as const,
-                provider: "hyper-v" as const,
-                status: 0,
-                stdout: JSON.stringify({
-                    ok: true,
-                    switchName: "CCC Device Lab",
-                    switchId: SWITCH_ID,
-                    marker: observedMarker,
-                    natName: observedNatName,
-                    natInstanceId: NAT_INSTANCE_ID,
-                    prefix: "172.29.0.0/24",
-                    gateway: "172.29.0.1",
-                    interfaceIndex: 42,
-                    createdSwitch: false,
-                    createdGateway: false,
-                    createdNat: false,
-                }),
-            };
-        });
-
-        expect(await ensureHyperVNetworkAllocation(runtime(root, run), OWNER_ID, DEVICE_ID, INCARNATION_ID)).toMatchObject({
+        expect(await ensureHyperVNetworkAllocation(network, OWNER_ID, DEVICE_ID, INCARNATION_ID)).toMatchObject({
             ok: false,
-            error: "hyper-v-network-setup-invalid-result",
+            status: 409,
+            error: "hyper-v-network-allocation-failed",
+            detail: "hyper-v-network-switch-identity-conflict",
             preserveEvidence: true,
         });
-    });
-
-    it("keeps committed network identity fenced while an allocation is active", async () => {
-        const root = privateRoot();
-        writeNetworkState(root, {
-            allocations: [{
-                ownerId: OWNER_ID,
-                deviceId: "existing-device",
-                incarnationId: "b".repeat(32),
-                address: "172.29.0.10",
-                macAddress: "02:11:22:33:44:55",
-                allocatedAt: new Date().toISOString(),
-            }],
-        });
-        const run = vi.fn(async (command) => {
-            const script = scriptOf(command);
-            expect(script).toContain("$AllowCccOwnedNetworkAdoption = $false");
-            expect(script).toContain("$AllowPersistedCccIdentityRepair = $true");
-            expect(script).toContain(`$ExpectedSwitchId = '${SWITCH_ID.toLowerCase()}'`);
-            expect(script).toContain(`$ExpectedNatInstanceId = '${NAT_INSTANCE_ID}'`);
-            return {
-                mode: "exec" as const,
-                provider: "hyper-v",
-                status: 1,
-                stderr: "hyper-v-network-switch-ownership-conflict",
-            };
-        });
-
-        expect(await ensureHyperVNetworkAllocation(runtime(root, run), OWNER_ID, DEVICE_ID, INCARNATION_ID)).toMatchObject({
-            ok: false,
-            status: 502,
-            error: "hyper-v-network-setup-failed",
-            detail: "hyper-v-network-switch-ownership-conflict",
-        });
+        expect(mutations).toEqual([]);
+        expect(readFileSync(join(root, "network", "hyper-v.json"), "utf8")).toBe(before);
     });
 
     it("migrates an active CCC marker only when persisted switch and NAT identities match", async () => {
@@ -2170,43 +1780,11 @@ describe("Hyper-V network module", () => {
             managedSwitch: true,
             managedGateway: true,
             managedNat: true,
-            allocations: [{
-                ownerId: OWNER_ID,
-                deviceId: "existing-device",
-                incarnationId: "b".repeat(32),
-                address: "172.29.0.10",
-                macAddress: "02:11:22:33:44:55",
-                allocatedAt: new Date().toISOString(),
-            }],
+            allocations: [existingAllocation],
         });
-        const run = vi.fn(async (command) => {
-            const script = scriptOf(command);
-            expect(script).toContain("$AllowCccOwnedNetworkAdoption = $false");
-            expect(script).toContain("$AllowPersistedCccIdentityRepair = $true");
-            expect(script).toContain(`$ExpectedSwitchId = '${SWITCH_ID.toLowerCase()}'`);
-            expect(script).toContain(`$ExpectedNatInstanceId = '${NAT_INSTANCE_ID}'`);
-            return {
-                mode: "exec" as const,
-                provider: "hyper-v" as const,
-                status: 0,
-                stdout: JSON.stringify({
-                    ok: true,
-                    switchName: "CCC Device Lab",
-                    switchId: SWITCH_ID,
-                    marker: "ccc-device-lab:hyper-v-network:v1",
-                    natName: "CCCDeviceLab",
-                    natInstanceId: NAT_INSTANCE_ID,
-                    prefix: "172.29.0.0/24",
-                    gateway: "172.29.0.1",
-                    interfaceIndex: 42,
-                    createdSwitch: false,
-                    createdGateway: false,
-                    createdNat: false,
-                }),
-            };
-        });
+        const { network, mutations } = typedHostFabricRuntime(root, { initialIdentity: STABLE_IDENTITY });
 
-        expect((await ensureHyperVNetworkAllocation(runtime(root, run), OWNER_ID, DEVICE_ID, INCARNATION_ID)).ok).toBe(true);
+        expect((await ensureHyperVNetworkAllocation(network, OWNER_ID, DEVICE_ID, INCARNATION_ID)).ok).toBe(true);
         expect(JSON.parse(readFileSync(join(root, "network", "hyper-v.json"), "utf8"))).toMatchObject({
             switchId: SWITCH_ID.toLowerCase(),
             marker: "ccc-device-lab:hyper-v-network:v1",
@@ -2217,6 +1795,7 @@ describe("Hyper-V network module", () => {
             managedNat: true,
             allocations: [{ deviceId: "existing-device" }, { deviceId: DEVICE_ID }],
         });
+        expect(mutations).toEqual([]);
     });
 
     it("prunes an unreferenced allocation only after the exact VM is absent, then adopts the stable network", async () => {
@@ -2225,119 +1804,50 @@ describe("Hyper-V network module", () => {
         writeNetworkState(root, {
             marker: `ccc-device-lab:hyper-v-network:${token}`,
             natName: `CCCDeviceLab-${token}`,
-            allocations: [{
-                ownerId: OWNER_ID,
-                deviceId: "existing-device",
-                incarnationId: "b".repeat(32),
-                address: "172.29.0.10",
-                macAddress: "02:11:22:33:44:55",
-                allocatedAt: new Date().toISOString(),
-            }],
+            allocations: [existingAllocation],
         });
-        const run = vi.fn()
-            .mockResolvedValueOnce(allocationInspection(false))
-            .mockResolvedValueOnce({
-                ...setupObservation(root),
-                stdout: JSON.stringify({
-                    ok: true,
-                    switchName: "CCC Device Lab",
-                    switchId: SWITCH_ID,
-                    marker: "ccc-device-lab:hyper-v-network:v1",
-                    natName: "CCCDeviceLab",
-                    natInstanceId: NAT_INSTANCE_ID,
-                    prefix: "172.29.0.0/24",
-                    gateway: "172.29.0.1",
-                    interfaceIndex: 42,
-                    createdSwitch: false,
-                    createdGateway: false,
-                    createdNat: false,
-                }),
-            });
-        const network = {
-            ...runtime(root, run),
-            allocationReferenced: vi.fn(() => false),
-        };
+        const { network, mutations, inventoryRequests } = typedHostFabricRuntime(root, { initialIdentity: STABLE_IDENTITY });
+        network.allocationReferenced = () => false;
 
         expect(await ensureHyperVNetworkAllocation(network, OWNER_ID, DEVICE_ID, INCARNATION_ID)).toMatchObject({ ok: true });
-        expect(run).toHaveBeenCalledTimes(2);
-        expect(scriptOf(run.mock.calls[0][0])).toContain("hyper-v-network-allocation-vm-ownership-conflict");
-        expect(scriptOf(run.mock.calls[0][0])).toContain("$AllVms = @(Get-VM -ErrorAction Stop)");
-        expect(scriptOf(run.mock.calls[0][0])).not.toContain("Get-VM -Name");
-        expect(scriptOf(run.mock.calls[1][0])).toContain("$AllowPersistedCccIdentityRepair = $true");
-        expect(scriptOf(run.mock.calls[1][0])).toContain("$AllowCccOwnedNetworkAdoption = $false");
+        expect(inventoryRequests).toEqual([[EXISTING_VM_NAME]]);
+        expect(mutations).toEqual([]);
         const state = JSON.parse(readFileSync(join(root, "network", "hyper-v.json"), "utf8"));
-        expect(state).toMatchObject({ marker: "ccc-device-lab:hyper-v-network:v1", natName: "CCCDeviceLab" });
+        expect(state).toMatchObject(STABLE_IDENTITY);
         expect(state.allocations).toEqual([expect.objectContaining({ deviceId: DEVICE_ID, incarnationId: INCARNATION_ID })]);
     });
 
     it("keeps an unreferenced allocation when its exact owner-fenced VM is present", async () => {
         const root = privateRoot();
-        writeNetworkState(root, {
-            allocations: [{
-                ownerId: OWNER_ID,
-                deviceId: "existing-device",
-                incarnationId: "b".repeat(32),
-                address: "172.29.0.10",
-                macAddress: "02:11:22:33:44:55",
-                allocatedAt: new Date().toISOString(),
-            }],
+        writeNetworkState(root, { allocations: [existingAllocation] });
+        const { network } = typedHostFabricRuntime(root, {
+            initialIdentity: STABLE_IDENTITY,
+            existingVmNotes: `ccc-device-lab:${OWNER_ID}:existing-device:${existingAllocation.incarnationId}`,
         });
-        const run = vi.fn()
-            .mockResolvedValueOnce(allocationInspection(true))
-            .mockResolvedValueOnce({ mode: "exec", provider: "hyper-v", status: 1, stderr: "hyper-v-network-switch-ownership-conflict" });
-        const network = { ...runtime(root, run), allocationReferenced: () => false };
+        network.allocationReferenced = () => false;
 
-        expect(await ensureHyperVNetworkAllocation(network, OWNER_ID, DEVICE_ID, INCARNATION_ID)).toMatchObject({
-            ok: false,
-            error: "hyper-v-network-setup-failed",
-        });
-        expect(JSON.parse(readFileSync(join(root, "network", "hyper-v.json"), "utf8")).allocations).toHaveLength(1);
+        expect(await ensureHyperVNetworkAllocation(network, OWNER_ID, DEVICE_ID, INCARNATION_ID)).toMatchObject({ ok: true });
+        expect(JSON.parse(readFileSync(join(root, "network", "hyper-v.json"), "utf8")).allocations)
+            .toMatchObject([existingAllocation, { deviceId: DEVICE_ID }]);
     });
 
     it("keeps an allocation referenced by owner state without inspecting or pruning it", async () => {
         const root = privateRoot();
-        writeNetworkState(root, {
-            allocations: [{
-                ownerId: OWNER_ID,
-                deviceId: "existing-device",
-                incarnationId: "b".repeat(32),
-                address: "172.29.0.10",
-                macAddress: "02:11:22:33:44:55",
-                allocatedAt: new Date().toISOString(),
-            }],
-        });
-        const run = vi.fn(async () => ({ mode: "exec" as const, provider: "hyper-v" as const, status: 1, stderr: "hyper-v-network-switch-ownership-conflict" }));
-        const network = { ...runtime(root, run), allocationReferenced: vi.fn(() => true) };
+        writeNetworkState(root, { allocations: [existingAllocation] });
+        const { network, inventoryRequests } = typedHostFabricRuntime(root, { initialIdentity: STABLE_IDENTITY });
+        network.allocationReferenced = () => true;
 
-        expect(await ensureHyperVNetworkAllocation(network, OWNER_ID, DEVICE_ID, INCARNATION_ID)).toMatchObject({
-            ok: false,
-            error: "hyper-v-network-setup-failed",
-        });
-        expect(run).toHaveBeenCalledTimes(1);
-        expect(scriptOf(run.mock.calls[0][0])).toContain("$AllowCccOwnedNetworkAdoption = $false");
-        expect(scriptOf(run.mock.calls[0][0])).toContain(`$ExpectedSwitchId = '${SWITCH_ID.toLowerCase()}'`);
-        expect(scriptOf(run.mock.calls[0][0])).toContain(`$ExpectedNatInstanceId = '${NAT_INSTANCE_ID}'`);
+        expect(await ensureHyperVNetworkAllocation(network, OWNER_ID, DEVICE_ID, INCARNATION_ID)).toMatchObject({ ok: true });
+        expect(inventoryRequests).toEqual([]);
+        expect(JSON.parse(readFileSync(join(root, "network", "hyper-v.json"), "utf8")).allocations)
+            .toMatchObject([existingAllocation, { deviceId: DEVICE_ID }]);
     });
 
-    it("fails closed when VM ownership cannot be verified during orphan reconciliation", async () => {
+    it("fails closed when a VM of the same name belongs to somebody else during orphan reconciliation", async () => {
         const root = privateRoot();
-        writeNetworkState(root, {
-            allocations: [{
-                ownerId: OWNER_ID,
-                deviceId: "existing-device",
-                incarnationId: "b".repeat(32),
-                address: "172.29.0.10",
-                macAddress: "02:11:22:33:44:55",
-                allocatedAt: new Date().toISOString(),
-            }],
-        });
-        const run = vi.fn(async () => ({
-            mode: "exec" as const,
-            provider: "hyper-v" as const,
-            status: 1,
-            stderr: "hyper-v-network-allocation-vm-ownership-conflict",
-        }));
-        const network = { ...runtime(root, run), allocationReferenced: () => false };
+        writeNetworkState(root, { allocations: [existingAllocation] });
+        const { network } = typedHostFabricRuntime(root, { initialIdentity: STABLE_IDENTITY, existingVmNotes: "" });
+        network.allocationReferenced = () => false;
 
         expect(await ensureHyperVNetworkAllocation(network, OWNER_ID, DEVICE_ID, INCARNATION_ID)).toMatchObject({
             ok: false,
@@ -2347,44 +1857,6 @@ describe("Hyper-V network module", () => {
             preserveEvidence: true,
         });
         expect(JSON.parse(readFileSync(join(root, "network", "hyper-v.json"), "utf8")).allocations).toHaveLength(1);
-    });
-
-    it("fails closed when Hyper-V inventory cannot be queried during orphan reconciliation", async () => {
-        const root = privateRoot();
-        writeNetworkState(root, {
-            allocations: [{
-                ownerId: OWNER_ID,
-                deviceId: "existing-device",
-                incarnationId: "b".repeat(32),
-                address: "172.29.0.10",
-                macAddress: "02:11:22:33:44:55",
-                allocatedAt: new Date().toISOString(),
-            }],
-        });
-        const before = readFileSync(join(root, "network", "hyper-v.json"), "utf8");
-        const run = vi.fn(async (command) => {
-            expect(scriptOf(command)).toContain("$AllVms = @(Get-VM -ErrorAction Stop)");
-            return {
-                mode: "exec" as const,
-                provider: "hyper-v" as const,
-                status: 1,
-                stderr: "Get-VM : Access is denied",
-            };
-        });
-
-        expect(await ensureHyperVNetworkAllocation(
-            { ...runtime(root, run), allocationReferenced: () => false },
-            OWNER_ID,
-            DEVICE_ID,
-            INCARNATION_ID,
-        )).toMatchObject({
-            ok: false,
-            status: 409,
-            error: "hyper-v-network-allocation-reconciliation-failed",
-            detail: "hyper-v-network-allocation-inspection-failed",
-            preserveEvidence: true,
-        });
-        expect(readFileSync(join(root, "network", "hyper-v.json"), "utf8")).toBe(before);
     });
 
     // The typed batch read names a native failure by its FullyQualifiedErrorId. Cut at the first
@@ -2432,34 +1904,6 @@ describe("Hyper-V network module", () => {
         expect(readFileSync(join(root, "network", "hyper-v.json"), "utf8")).toBe(before);
     });
 
-    it("fails closed on malformed VM inspection output without changing allocation state", async () => {
-        const root = privateRoot();
-        writeNetworkState(root, {
-            allocations: [{
-                ownerId: OWNER_ID,
-                deviceId: "existing-device",
-                incarnationId: "b".repeat(32),
-                address: "172.29.0.10",
-                macAddress: "02:11:22:33:44:55",
-                allocatedAt: new Date().toISOString(),
-            }],
-        });
-        const run = vi.fn(async () => ({ mode: "exec" as const, provider: "hyper-v" as const, status: 0, stdout: "{}" }));
-
-        expect(await ensureHyperVNetworkAllocation(
-            { ...runtime(root, run), allocationReferenced: () => false },
-            OWNER_ID,
-            DEVICE_ID,
-            INCARNATION_ID,
-        )).toMatchObject({
-            ok: false,
-            error: "hyper-v-network-allocation-reconciliation-failed",
-            detail: "hyper-v-network-allocation-inspection-invalid-result",
-            preserveEvidence: true,
-        });
-        expect(JSON.parse(readFileSync(join(root, "network", "hyper-v.json"), "utf8")).allocations).toHaveLength(1);
-    });
-
     it("fails closed on a legacy allocation without incarnation evidence", async () => {
         const root = privateRoot();
         writeNetworkState(root, {
@@ -2472,10 +1916,10 @@ describe("Hyper-V network module", () => {
             }],
         });
         const before = readFileSync(join(root, "network", "hyper-v.json"), "utf8");
-        const run = vi.fn(async () => setupObservation(root));
+        const { network, mutations, inventoryRequests } = typedHostFabricRuntime(root, { initialIdentity: STABLE_IDENTITY });
 
         expect(await ensureHyperVNetworkAllocation(
-            { ...runtime(root, run), allocationReferenced: () => false },
+            { ...network, allocationReferenced: () => false },
             OWNER_ID,
             DEVICE_ID,
             INCARNATION_ID,
@@ -2485,32 +1929,25 @@ describe("Hyper-V network module", () => {
             detail: "hyper-v-network-allocation-incarnation-unverifiable",
             preserveEvidence: true,
         });
-        expect(run).not.toHaveBeenCalled();
+        expect([...mutations, ...inventoryRequests]).toEqual([]);
         expect(readFileSync(join(root, "network", "hyper-v.json"), "utf8")).toBe(before);
     });
 
     it("does not commit orphan reconciliation when inspection completes after the deadline", async () => {
         const root = privateRoot();
         writeNetworkState(root, {
-            allocations: [{
-                ownerId: OWNER_ID,
-                deviceId: "existing-device",
-                incarnationId: "b".repeat(32),
-                address: "172.29.0.10",
-                macAddress: "02:11:22:33:44:55",
-                allocatedAt: new Date().toISOString(),
-            }],
+            allocations: [existingAllocation],
         });
         const before = readFileSync(join(root, "network", "hyper-v.json"), "utf8");
         const startedAt = 1_000_000;
         const now = vi.spyOn(Date, "now").mockReturnValue(startedAt);
-        const run = vi.fn(async () => {
-            now.mockReturnValue(startedAt + 1_001);
-            return allocationInspection(false);
+        const { network } = typedHostFabricRuntime(root, {
+            initialIdentity: STABLE_IDENTITY,
+            onInventory: () => now.mockReturnValue(startedAt + 1_001),
         });
 
         expect(await ensureHyperVNetworkAllocation(
-            { ...runtime(root, run), allocationReferenced: () => false },
+            { ...network, allocationReferenced: () => false },
             OWNER_ID,
             DEVICE_ID,
             INCARNATION_ID,
@@ -2535,35 +1972,15 @@ describe("Hyper-V network module", () => {
             allocatedAt: new Date().toISOString(),
         }));
         writeNetworkState(root, { allocations });
-        const inspectedBatchSizes: number[] = [];
-        const run = vi.fn(async (command) => {
-            const script = scriptOf(command);
-            if (!script.includes("hyper-v-network-allocation-vm-ownership-conflict")) return setupObservation(root);
-            const input = JSON.parse(command.input || "[]") as Array<{
-                ownerId: string;
-                deviceId: string;
-                incarnationId: string;
-                vmName: string;
-            }>;
-            inspectedBatchSizes.push(input.length);
-            return {
-                mode: "exec" as const,
-                provider: "hyper-v" as const,
-                status: 0,
-                stdout: JSON.stringify({
-                    ok: true,
-                    allocations: input.map((item) => ({ ...item, present: false })),
-                }),
-            };
-        });
+        const { network, inventoryRequests } = typedHostFabricRuntime(root, { initialIdentity: STABLE_IDENTITY });
 
         expect(await ensureHyperVNetworkAllocation(
-            { ...runtime(root, run), allocationReferenced: () => false },
+            { ...network, allocationReferenced: () => false },
             OWNER_ID,
             DEVICE_ID,
             INCARNATION_ID,
         )).toMatchObject({ ok: true });
-        expect(inspectedBatchSizes).toEqual([32, 32, 1]);
+        expect(inventoryRequests.map((names) => names.length)).toEqual([32, 32, 1]);
         expect(JSON.parse(readFileSync(join(root, "network", "hyper-v.json"), "utf8")).allocations)
             .toEqual([expect.objectContaining({ deviceId: DEVICE_ID, incarnationId: INCARNATION_ID })]);
     });
@@ -2571,20 +1988,13 @@ describe("Hyper-V network module", () => {
     it("fails closed when owner-state references cannot be read", async () => {
         const root = privateRoot();
         writeNetworkState(root, {
-            allocations: [{
-                ownerId: OWNER_ID,
-                deviceId: "existing-device",
-                incarnationId: "b".repeat(32),
-                address: "172.29.0.10",
-                macAddress: "02:11:22:33:44:55",
-                allocatedAt: new Date().toISOString(),
-            }],
+            allocations: [existingAllocation],
         });
-        const run = vi.fn(async () => setupObservation(root));
+        const { network, mutations, inventoryRequests } = typedHostFabricRuntime(root, { initialIdentity: STABLE_IDENTITY });
 
         expect(await ensureHyperVNetworkAllocation(
             {
-                ...runtime(root, run),
+                ...network,
                 allocationReferenced: () => { throw new Error("owner-devices-state-read-failed"); },
             },
             OWNER_ID,
@@ -2595,39 +2005,23 @@ describe("Hyper-V network module", () => {
             error: "hyper-v-network-allocation-reconciliation-failed",
             preserveEvidence: true,
         });
-        expect(run).not.toHaveBeenCalled();
+        expect([...mutations, ...inventoryRequests]).toEqual([]);
         expect(JSON.parse(readFileSync(join(root, "network", "hyper-v.json"), "utf8")).allocations).toHaveLength(1);
     });
 
     it("rejects an observed marker and NAT pair that is not one CCC identity", async () => {
         const root = privateRoot();
-        writeNetworkState(root);
-        const token = "c".repeat(24);
-        const run = vi.fn(async () => ({
-            mode: "exec",
-            provider: "hyper-v",
-            status: 0,
-            stdout: JSON.stringify({
-                ok: true,
-                switchName: "CCC Device Lab",
-                switchId: SWITCH_ID,
-                marker: `ccc-device-lab:hyper-v-network:${token}`,
-                natName: "CCCDeviceLab",
-                natInstanceId: NAT_INSTANCE_ID,
-                prefix: "172.29.0.0/24",
-                gateway: "172.29.0.1",
-                interfaceIndex: 42,
-                createdSwitch: false,
-                createdGateway: false,
-                createdNat: false,
-            }),
-        }));
+        const { network, mutations } = typedHostFabricRuntime(root, {
+            initialIdentity: { marker: `ccc-device-lab:hyper-v-network:${"c".repeat(24)}`, natName: "CCCDeviceLab" },
+        });
 
-        expect(await ensureHyperVNetworkAllocation(runtime(root, run), OWNER_ID, DEVICE_ID, INCARNATION_ID)).toMatchObject({
+        expect(await ensureHyperVNetworkAllocation(network, OWNER_ID, DEVICE_ID, INCARNATION_ID)).toMatchObject({
             ok: false,
             status: 502,
-            error: "hyper-v-network-setup-invalid-result",
+            error: "hyper-v-network-setup-failed",
+            detail: "hyper-v-network-conflict-foreign-nat-subnet-overlap",
         });
+        expect(mutations).toEqual([]);
     });
 
     it("rejects a committed marker and NAT pair from different ownership identities", async () => {
@@ -2647,9 +2041,9 @@ describe("Hyper-V network module", () => {
             managedNat: true,
             allocations: [],
         }));
-        const run = vi.fn(async () => setupObservation(root));
+        const { network, mutations } = typedHostFabricRuntime(root);
 
-        const result = await ensureHyperVNetworkAllocation(runtime(root, run), OWNER_ID, DEVICE_ID, INCARNATION_ID);
+        const result = await ensureHyperVNetworkAllocation(network, OWNER_ID, DEVICE_ID, INCARNATION_ID);
 
         expect(result).toMatchObject({
             ok: false,
@@ -2657,118 +2051,38 @@ describe("Hyper-V network module", () => {
             error: "hyper-v-network-allocation-failed",
             detail: "hyper-v-network-state-state-invalid",
         });
-        expect(run).not.toHaveBeenCalled();
+        expect(mutations).toEqual([]);
     });
 
-    it("cleans a newly created NAT without deleting a setup-owned switch", async () => {
+    // Whatever this computer already had stays; only what CCC made itself goes with the last device.
+    it.each([
+        { name: "the NAT", missing: { nat: false }, created: ["create-nat"], removed: ["remove-nat"] },
+        { name: "the gateway", missing: { gateway: false }, created: ["create-gateway"], removed: ["remove-gateway"] },
+        { name: "the gateway and the NAT", missing: { gateway: false, nat: false }, created: ["create-gateway", "create-nat"], removed: ["remove-nat", "remove-gateway"] },
+    ])("removes only $name when CCC created nothing else", async ({ missing, created, removed }) => {
         const root = privateRoot();
         writeStableIntent(root);
-        const run = vi.fn()
-            .mockImplementationOnce(async () => {
-                const observation = setupObservation(root);
-                const parsed = JSON.parse(observation.stdout || "{}");
-                return {
-                    ...observation,
-                    stdout: JSON.stringify({ ...parsed, createdSwitch: false, createdGateway: false, createdNat: true }),
-                };
-            })
-            .mockResolvedValueOnce({
-                mode: "exec",
-                provider: "hyper-v",
-                status: 0,
-                stdout: JSON.stringify({
-                    ok: true,
-                    removedSwitch: false,
-                    removedNat: true,
-                    removedGateway: false,
-                    alreadyMissing: false,
-                }),
-            });
-        const network = runtime(root, run);
-        await ensureHyperVNetworkAllocation(network, OWNER_ID, DEVICE_ID, INCARNATION_ID);
-        const state = JSON.parse(readFileSync(join(root, "network", "hyper-v.json"), "utf8"));
-        expect(state).toMatchObject({ managedSwitch: false, managedGateway: false, managedNat: true });
-
-        const released = await releaseHyperVNetworkAllocationAndCleanup(network, OWNER_ID, DEVICE_ID, INCARNATION_ID);
-        expect(released).toMatchObject({
-            ok: true,
-            networkCleanup: { removedSwitch: false, removedNat: true },
+        const { network, mutations } = typedHostFabricRuntime(root, {
+            initialIdentity: STABLE_IDENTITY,
+            initialResources: missing,
         });
-        const cleanupScript = scriptOf(run.mock.calls[1][0]);
-        expect(cleanupScript).toContain("$RemoveNat = $true");
-        expect(cleanupScript).toContain("$RemoveSwitch = $false");
-        expect(cleanupScript).toContain("$RemoveGateway = $false");
-        expect(cleanupScript).toContain("if ($Switches.Count -eq 1 -and $RemoveSwitch)");
-    });
-
-    it("cleans a newly created switch and gateway without deleting a pre-existing NAT", async () => {
-        const root = privateRoot();
-        writeStableIntent(root);
-        const run = vi.fn()
-            .mockImplementationOnce(async () => {
-                const observation = setupObservation(root);
-                const parsed = JSON.parse(observation.stdout || "{}");
-                return {
-                    ...observation,
-                    stdout: JSON.stringify({ ...parsed, createdSwitch: true, createdGateway: true, createdNat: false }),
-                };
-            })
-            .mockResolvedValueOnce({
-                mode: "exec",
-                provider: "hyper-v",
-                status: 0,
-                stdout: JSON.stringify({
-                    ok: true,
-                    removedSwitch: true,
-                    removedNat: false,
-                    removedGateway: true,
-                    alreadyMissing: false,
-                }),
-            });
-        const network = runtime(root, run);
-        await ensureHyperVNetworkAllocation(network, OWNER_ID, DEVICE_ID, INCARNATION_ID);
-        const state = JSON.parse(readFileSync(join(root, "network", "hyper-v.json"), "utf8"));
-        expect(state).toMatchObject({ managedSwitch: true, managedGateway: true, managedNat: false });
-
-        const released = await releaseHyperVNetworkAllocationAndCleanup(network, OWNER_ID, DEVICE_ID, INCARNATION_ID);
-        expect(released).toMatchObject({
-            ok: true,
-            networkCleanup: { removedSwitch: true, removedNat: false, removedGateway: true },
-        });
-        const cleanupScript = scriptOf(run.mock.calls[1][0]);
-        expect(cleanupScript).toContain("$RemoveNat = $false");
-        expect(cleanupScript).toContain("$RemoveSwitch = $true");
-        expect(cleanupScript).toContain("$RemoveGateway = $true");
-    });
-
-    it("commits the device allocation release when a shared switch is still in use", async () => {
-        const root = privateRoot();
-        const run = vi.fn()
-            .mockImplementationOnce(async () => setupObservation(root))
-            .mockResolvedValueOnce({
-                mode: "exec",
-                provider: "hyper-v",
-                status: 0,
-                stdout: JSON.stringify({ ok: true, removedSwitch: false, removedNat: false, removedGateway: false, alreadyMissing: false, deferred: true, reason: "hyper-v-network-switch-in-use" }),
-                stderr: "",
-            });
-        const network = runtime(root, run);
-        await ensureHyperVNetworkAllocation(network, OWNER_ID, DEVICE_ID, INCARNATION_ID);
-
-        const released = await releaseHyperVNetworkAllocationAndCleanup(network, OWNER_ID, DEVICE_ID, INCARNATION_ID);
-
-        expect(released).toMatchObject({
-            ok: true,
-            released: true,
-            remaining: 0,
-            networkCleanup: { deferred: true, reason: "hyper-v-network-switch-in-use" },
-        });
+        expect((await ensureHyperVNetworkAllocation(network, OWNER_ID, DEVICE_ID, INCARNATION_ID)).ok).toBe(true);
+        expect(mutations.splice(0)).toEqual(created);
         expect(JSON.parse(readFileSync(join(root, "network", "hyper-v.json"), "utf8"))).toMatchObject({
-            managedSwitch: true,
-            managedGateway: true,
-            managedNat: true,
-            allocations: [],
+            managedSwitch: false,
+            managedGateway: created.includes("create-gateway"),
+            managedNat: created.includes("create-nat"),
         });
+
+        expect(await releaseHyperVNetworkAllocationAndCleanup(network, OWNER_ID, DEVICE_ID, INCARNATION_ID)).toMatchObject({
+            ok: true,
+            networkCleanup: {
+                removedSwitch: false,
+                removedGateway: removed.includes("remove-gateway"),
+                removedNat: removed.includes("remove-nat"),
+            },
+        });
+        expect(mutations).toEqual(removed);
     });
 
     it("releases the final exact allocation without elevation when managed fabric preservation is requested", async () => {
@@ -2786,12 +2100,10 @@ describe("Hyper-V network module", () => {
                 allocatedAt: "2026-09-23T00:00:00.000Z",
             }],
         });
-        const run = vi.fn(async () => {
-            throw new Error("host-network-cleanup-must-not-run");
-        });
+        const { network, mutations } = typedHostFabricRuntime(root, { initialIdentity: STABLE_IDENTITY });
 
         const released = await releaseHyperVNetworkAllocationAndCleanup(
-            runtime(root, run),
+            network,
             OWNER_ID,
             DEVICE_ID,
             INCARNATION_ID,
@@ -2806,7 +2118,7 @@ describe("Hyper-V network module", () => {
             preservedManagedFabric: true,
             networkCleanup: { skipped: true, reason: "hyper-v-network-retained-by-request" },
         });
-        expect(run).not.toHaveBeenCalled();
+        expect(mutations).toEqual([]);
         expect(JSON.parse(readFileSync(join(root, "network", "hyper-v.json"), "utf8"))).toMatchObject({
             switchId: SWITCH_ID,
             natInstanceId: NAT_INSTANCE_ID,
@@ -2880,16 +2192,7 @@ describe("Hyper-V network module", () => {
 
     it("refuses a deferred release when the persisted allocation has no incarnation", async () => {
         const root = privateRoot();
-        const run = vi.fn()
-            .mockImplementationOnce(async () => setupObservation(root))
-            .mockResolvedValueOnce({
-                mode: "exec",
-                provider: "hyper-v",
-                status: 0,
-                stdout: JSON.stringify({ ok: true, removedSwitch: false, removedNat: false, removedGateway: false, alreadyMissing: false, deferred: true, reason: "hyper-v-network-switch-in-use" }),
-                stderr: "",
-            });
-        const network = runtime(root, run);
+        const { network } = typedHostFabricRuntime(root, { attachVmAfterNatRemoval: true });
         await ensureHyperVNetworkAllocation(network, OWNER_ID, DEVICE_ID, INCARNATION_ID);
         const statePath = join(root, "network", "hyper-v.json");
         const state = JSON.parse(readFileSync(statePath, "utf8"));
@@ -2905,21 +2208,14 @@ describe("Hyper-V network module", () => {
     it("refuses a deferred release when network state changes during host cleanup", async () => {
         const root = privateRoot();
         const statePath = join(root, "network", "hyper-v.json");
-        const run = vi.fn()
-            .mockImplementationOnce(async () => setupObservation(root))
-            .mockImplementationOnce(async () => {
+        const { network } = typedHostFabricRuntime(root, {
+            beforeMutation: (action) => {
+                if (action !== "remove-nat") return;
                 const state = JSON.parse(readFileSync(statePath, "utf8"));
                 state.allocations[0].allocatedAt = "2099-01-01T00:00:00.000Z";
                 writeFileSync(statePath, JSON.stringify(state));
-                return {
-                    mode: "exec",
-                    provider: "hyper-v",
-                    status: 0,
-                    stdout: JSON.stringify({ ok: true, removedSwitch: false, removedNat: false, removedGateway: false, alreadyMissing: false, deferred: true, reason: "hyper-v-network-switch-in-use" }),
-                    stderr: "",
-                };
-            });
-        const network = runtime(root, run);
+            },
+        });
         await ensureHyperVNetworkAllocation(network, OWNER_ID, DEVICE_ID, INCARNATION_ID);
 
         const released = await releaseHyperVNetworkAllocationAndCleanup(network, OWNER_ID, DEVICE_ID, INCARNATION_ID);
@@ -2928,214 +2224,39 @@ describe("Hyper-V network module", () => {
         expect(JSON.parse(readFileSync(statePath, "utf8")).allocations).toHaveLength(1);
     });
 
-    it("rolls back only the NAT when state commit fails after mixed ownership setup", async () => {
-        const root = privateRoot();
-        let safePathChecks = 0;
-        const run = vi.fn()
-            .mockImplementationOnce(async () => {
-                const observation = setupObservation(root);
-                const parsed = JSON.parse(observation.stdout || "{}");
-                return {
-                    ...observation,
-                    stdout: JSON.stringify({ ...parsed, createdSwitch: false, createdGateway: false, createdNat: true }),
-                };
-            })
-            .mockResolvedValueOnce({
-                mode: "exec",
-                provider: "hyper-v",
-                status: 0,
-                stdout: JSON.stringify({
-                    ok: true,
-                    removedSwitch: false,
-                    removedNat: true,
-                    removedGateway: false,
-                    alreadyMissing: false,
-                }),
-            });
-        const network = {
-            ...runtime(root, run),
-            assertSafePath: () => {
-                safePathChecks += 1;
-                if (safePathChecks === 2) throw new Error("simulated-state-commit-failure");
-            },
-        };
-
-        const result = await ensureHyperVNetworkAllocation(network, OWNER_ID, DEVICE_ID, INCARNATION_ID);
-
-        expect(result).toMatchObject({ ok: false, status: 409, error: "hyper-v-network-allocation-failed" });
-        expect(run).toHaveBeenCalledTimes(2);
-        const rollbackScript = scriptOf(run.mock.calls[1][0]);
-        expect(rollbackScript).toContain("$RemoveNat = $true");
-        expect(rollbackScript).toContain("$RemoveSwitch = $false");
-        expect(rollbackScript).toContain("$RemoveGateway = $false");
-    });
-
-    it("cleans a newly created gateway without deleting the existing switch or NAT", async () => {
+    it.each([
+        { name: "the NAT", missing: { nat: false }, created: ["create-nat"] },
+        { name: "the gateway", missing: { gateway: false }, created: ["create-gateway"] },
+        { name: "the gateway and the NAT", missing: { gateway: false, nat: false }, created: ["create-gateway", "create-nat"] },
+        { name: "everything", missing: { switch: false, gateway: false, nat: false }, created: ["create-switch", "create-gateway", "create-nat"] },
+    ])("keeps $name for the next try after the state could not be saved", async ({ missing, created }) => {
         const root = privateRoot();
         writeStableIntent(root);
-        const run = vi.fn()
-            .mockImplementationOnce(async () => {
-                const observation = setupObservation(root);
-                const parsed = JSON.parse(observation.stdout || "{}");
-                return {
-                    ...observation,
-                    stdout: JSON.stringify({ ...parsed, createdSwitch: false, createdGateway: true, createdNat: false }),
-                };
-            })
-            .mockResolvedValueOnce({
-                mode: "exec",
-                provider: "hyper-v",
-                status: 0,
-                stdout: JSON.stringify({
-                    ok: true,
-                    removedSwitch: false,
-                    removedNat: false,
-                    removedGateway: true,
-                    alreadyMissing: false,
-                }),
-            });
-        const network = runtime(root, run);
-        await ensureHyperVNetworkAllocation(network, OWNER_ID, DEVICE_ID, INCARNATION_ID);
-        expect(JSON.parse(readFileSync(join(root, "network", "hyper-v.json"), "utf8"))).toMatchObject({
-            managedSwitch: false,
-            managedGateway: true,
-            managedNat: false,
+        const { network, mutations } = typedHostFabricRuntime(root, {
+            initialIdentity: STABLE_IDENTITY,
+            initialResources: missing,
         });
-
-        await releaseHyperVNetworkAllocationAndCleanup(network, OWNER_ID, DEVICE_ID, INCARNATION_ID);
-        const cleanupScript = scriptOf(run.mock.calls[1][0]);
-        expect(cleanupScript).toContain("$RemoveNat = $false");
-        expect(cleanupScript).toContain("$RemoveSwitch = $false");
-        expect(cleanupScript).toContain("$RemoveGateway = $true");
-    });
-
-    it("rolls back a newly created gateway and NAT when state commit fails", async () => {
-        const root = privateRoot();
-        let safePathChecks = 0;
-        const run = vi.fn()
-            .mockImplementationOnce(async () => {
-                const observation = setupObservation(root);
-                const parsed = JSON.parse(observation.stdout || "{}");
-                return {
-                    ...observation,
-                    stdout: JSON.stringify({ ...parsed, createdSwitch: false, createdGateway: true, createdNat: true }),
-                };
-            })
-            .mockResolvedValueOnce({
-                mode: "exec",
-                provider: "hyper-v",
-                status: 0,
-                stdout: JSON.stringify({
-                    ok: true,
-                    removedSwitch: false,
-                    removedNat: true,
-                    removedGateway: true,
-                    alreadyMissing: false,
-                }),
-            });
-        const network = {
-            ...runtime(root, run),
-            assertSafePath: () => {
-                safePathChecks += 1;
-                if (safePathChecks === 2) throw new Error("simulated-state-commit-failure");
-            },
+        const assertSafePath = network.assertSafePath;
+        const intentPath = join(root, "network", "hyper-v-intent.json");
+        network.assertSafePath = () => {
+            const { ownershipEvidence = {} } = JSON.parse(readFileSync(intentPath, "utf8"));
+            if (Object.keys(ownershipEvidence).length === created.length) throw new Error("simulated-state-commit-failure");
         };
 
-        expect(await ensureHyperVNetworkAllocation(network, OWNER_ID, DEVICE_ID, INCARNATION_ID))
-            .toMatchObject({ ok: false, status: 409, error: "hyper-v-network-allocation-failed" });
-        expect(run).toHaveBeenCalledTimes(2);
-        const rollbackScript = scriptOf(run.mock.calls[1][0]);
-        expect(rollbackScript).toContain("$RemoveNat = $true");
-        expect(rollbackScript).toContain("$RemoveSwitch = $false");
-        expect(rollbackScript).toContain("$RemoveGateway = $true");
-    });
+        expect(await ensureHyperVNetworkAllocation(network, OWNER_ID, DEVICE_ID, INCARNATION_ID)).toMatchObject({ ok: false, preserveEvidence: true });
+        expect(mutations).toEqual(created);
 
-    it.each([
-        {
-            name: "gateway only",
-            createdSwitch: false,
-            createdGateway: true,
-            createdNat: false,
-        },
-        {
-            name: "switch and gateway with existing NAT",
-            createdSwitch: true,
-            createdGateway: true,
-            createdNat: false,
-        },
-        {
-            name: "switch, gateway, and NAT",
-            createdSwitch: true,
-            createdGateway: true,
-            createdNat: true,
-        },
-    ])("rolls back $name after state commit failure", async ({ createdSwitch, createdGateway, createdNat }) => {
-        const root = privateRoot();
-        let safePathChecks = 0;
-        const run = vi.fn()
-            .mockImplementationOnce(async () => {
-                const observation = setupObservation(root);
-                const parsed = JSON.parse(observation.stdout || "{}");
-                return {
-                    ...observation,
-                    stdout: JSON.stringify({ ...parsed, createdSwitch, createdGateway, createdNat }),
-                };
-            })
-            .mockResolvedValueOnce({
-                mode: "exec",
-                provider: "hyper-v",
-                status: 0,
-                stdout: JSON.stringify({
-                    ok: true,
-                    removedSwitch: createdSwitch,
-                    removedNat: createdNat,
-                    removedGateway: createdGateway,
-                    alreadyMissing: false,
-                }),
-            });
-        const network = {
-            ...runtime(root, run),
-            assertSafePath: () => {
-                safePathChecks += 1;
-                if (safePathChecks === 2) throw new Error("simulated-state-commit-failure");
-            },
-        };
-
-        expect(await ensureHyperVNetworkAllocation(network, OWNER_ID, DEVICE_ID, INCARNATION_ID))
-            .toMatchObject({ ok: false, status: 409, error: "hyper-v-network-allocation-failed" });
-        expect(run).toHaveBeenCalledTimes(2);
-        const rollbackScript = scriptOf(run.mock.calls[1][0]);
-        expect(rollbackScript).toContain(`$RemoveNat = $${createdNat}`);
-        expect(rollbackScript).toContain(`$RemoveSwitch = $${createdSwitch}`);
-        expect(rollbackScript).toContain(`$RemoveGateway = $${createdGateway}`);
-    });
-
-    it("retries setup with the injected elevated executable after access denial", async () => {
-        const root = privateRoot();
-        const resolveElevationExecutable = vi.fn(() => "elevated-powershell.exe");
-        const run = vi.fn()
-            .mockResolvedValueOnce({
-                mode: "exec",
-                provider: "hyper-v",
-                status: 1,
-                stderr: "PermissionDenied: Windows System Error 5",
-            })
-            .mockImplementationOnce(async () => setupObservation(root));
-        const network = { ...runtime(root, run), resolveElevationExecutable };
-
-        const result = await ensureHyperVNetworkAllocation(network, OWNER_ID, DEVICE_ID, INCARNATION_ID);
-
-        expect(result.ok).toBe(true);
-        expect(run).toHaveBeenCalledTimes(2);
-        expect(resolveElevationExecutable).toHaveBeenCalledWith("powershell.exe");
-        expect(run.mock.calls[1][0].executable).toBe("elevated-powershell.exe");
+        network.assertSafePath = assertSafePath;
+        expect((await ensureHyperVNetworkAllocation(network, OWNER_ID, DEVICE_ID, INCARNATION_ID)).ok).toBe(true);
+        expect(mutations).toEqual(created);
+        expect((await releaseHyperVNetworkAllocationAndCleanup(network, OWNER_ID, DEVICE_ID, INCARNATION_ID)).ok).toBe(true);
+        expect(mutations.slice(created.length).map((action) => action.replace("remove", "create")).sort()).toEqual([...created].sort());
     });
 
     it("fences stale incarnations and removes owned NAT state after the final release", async () => {
         const root = privateRoot();
         writeTokenIntent(root, "c".repeat(24));
-        const run = vi.fn(async () => setupObservation(root));
-        const network = runtime(root, run);
+        const { network } = typedHostFabricRuntime(root);
         await ensureHyperVNetworkAllocation(network, OWNER_ID, DEVICE_ID, INCARNATION_ID);
 
         const stale = await releaseHyperVNetworkAllocationAndCleanup(
@@ -3150,18 +2271,6 @@ describe("Hyper-V network module", () => {
         });
         expect(existsSync(join(root, "network", "hyper-v.json"))).toBe(true);
 
-        run.mockResolvedValueOnce({
-            mode: "exec",
-            provider: "hyper-v",
-            status: 0,
-            stdout: JSON.stringify({
-                ok: true,
-                removedSwitch: true,
-                removedNat: true,
-                removedGateway: true,
-                alreadyMissing: false,
-            }),
-        });
         const released = await releaseHyperVNetworkAllocationAndCleanup(
             network,
             OWNER_ID,
@@ -3180,7 +2289,7 @@ describe("Hyper-V network module", () => {
 
     it("binds Linux SSH host identity to the committed allocation", async () => {
         const root = privateRoot();
-        const network = runtime(root);
+        const network = typedHostFabricRuntime(root).network;
         const allocation = await ensureHyperVNetworkAllocation(network, OWNER_ID, DEVICE_ID, INCARNATION_ID);
         expect(allocation.ok).toBe(true);
         if (!allocation.ok) return;
@@ -3215,7 +2324,7 @@ describe("Hyper-V network module", () => {
 
     it("adopts one authenticated ed25519 host key for the committed allocation", async () => {
         const root = privateRoot();
-        const network = runtime(root);
+        const network = typedHostFabricRuntime(root).network;
         const allocation = await ensureHyperVNetworkAllocation(network, OWNER_ID, DEVICE_ID, INCARNATION_ID);
         expect(allocation.ok).toBe(true);
         if (!allocation.ok) return;
@@ -3258,7 +2367,7 @@ describe("Hyper-V network module", () => {
 
     it("reconciles v13 host-key files whose comments differ", async () => {
         const root = privateRoot();
-        const network = runtime(root);
+        const network = typedHostFabricRuntime(root).network;
         const allocation = await ensureHyperVNetworkAllocation(network, OWNER_ID, DEVICE_ID, INCARNATION_ID);
         expect(allocation.ok).toBe(true);
         if (!allocation.ok) return;
@@ -3299,7 +2408,7 @@ describe("Hyper-V network module", () => {
 
     it("recovers derived host-key state after a durable fingerprint commit interruption", async () => {
         const root = privateRoot();
-        const network = runtime(root);
+        const network = typedHostFabricRuntime(root).network;
         const allocation = await ensureHyperVNetworkAllocation(network, OWNER_ID, DEVICE_ID, INCARNATION_ID);
         expect(allocation.ok).toBe(true);
         if (!allocation.ok) return;
@@ -3342,7 +2451,7 @@ describe("Hyper-V network module", () => {
 
     it("retains durable host trust when owner fingerprint publication is refused and recovers on retry", async () => {
         const root = privateRoot();
-        const network = runtime(root);
+        const network = typedHostFabricRuntime(root).network;
         const allocation = await ensureHyperVNetworkAllocation(network, OWNER_ID, DEVICE_ID, INCARNATION_ID);
         expect(allocation.ok).toBe(true);
         if (!allocation.ok) throw new Error("allocation-required");
@@ -3377,7 +2486,7 @@ describe("Hyper-V network module", () => {
 
     it("rejects ambiguous, malformed, and unallocated host-key adoption", async () => {
         const root = privateRoot();
-        const network = runtime(root);
+        const network = typedHostFabricRuntime(root).network;
         const allocation = await ensureHyperVNetworkAllocation(network, OWNER_ID, DEVICE_ID, INCARNATION_ID);
         expect(allocation.ok).toBe(true);
         if (!allocation.ok) return;

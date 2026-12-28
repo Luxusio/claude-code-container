@@ -1,5 +1,5 @@
 import type { HyperVLifecycleOutcome, HyperVPlannedFacts, HyperVNativeExecution, HyperVRollback, HyperVCreateRecovery, HyperVLifecycleFailureReason, HyperVLifecycleExecution, HyperVGuestReadinessFailureDetail, HyperVLinuxGuestReadyTrace } from "../../domain/lifecycle/hyper-v-create-start.js";
-import type { HyperVStopDeleteOutcome, HyperVReplayResult, HyperVNetworkCleanupEvidence } from "../../domain/lifecycle/hyper-v-stop-delete.js";
+import type { HyperVStopDeleteOutcome, HyperVNetworkCleanupEvidence } from "../../domain/lifecycle/hyper-v-stop-delete.js";
 import type { SnapshotExecution, SnapshotOutcome, SnapshotRepairResult } from "../../domain/lifecycle/hyper-v-snapshots.js";
 import type { ProviderCommand, ProviderCommandResult } from "../../../device-lab-broker.js";
 import type { DeviceLabHyperVCommandResult } from "./lifecycle-adapter.js";
@@ -31,19 +31,6 @@ function renderHyperVNetworkCleanup(outcome: HyperVNetworkCleanupEvidence | null
     return publicHyperVNetworkCleanup(outcome ? {
         ...outcome, networkCleanup: renderHyperVNetworkReceipt(outcome.networkCleanup)
     } : outcome);
-}
-export function renderHyperVReplay(outcome: HyperVReplayResult) {
-    if (outcome.ok)
-        return {
-            ok: true as const, reconciled: outcome.reconciled, ...(outcome.networkCleanup ? {
-                hyperVNetworkAllocationCleanup: renderHyperVNetworkCleanup(outcome.networkCleanup)
-            } : {})
-        };
-    return {
-        ok: false as const, status: stateFailureStatus(outcome.error, outcome.reason === "conflict" ? 409 : outcome.reason === "provider-unavailable" ? 503 : 502), error: outcome.error, ...(outcome.detail ? {
-            detail: outcome.detail
-        } : {})
-    };
 }
 export function renderHyperVSnapshotRepair(outcome: SnapshotRepairResult) {
     if (outcome.ok)

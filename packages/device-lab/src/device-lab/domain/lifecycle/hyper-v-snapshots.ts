@@ -22,7 +22,7 @@ export function snapshotInvocationLimits(tool: SnapshotTool) {
 }
 export type SnapshotFailureReason='invalid'|'missing'|'conflict'|'provider-failed';
 export interface SnapshotOutcomeFacts<Receipt> {
- ownerId?:string;backend?:string|null;stateKey?:string;deviceId?:string;tool?:SnapshotTool;provider?:string;error?:string;detail?:string|null;missing?:unknown[];
+ ownerId?:string;backend?:string|null;stateKey?:string;deviceId?:string;tool?:SnapshotTool;provider?:string;error?:string;detail?:string|null;remedy?:string;missing?:unknown[];
  observedOwnerSnapshotCount?:number;untracked?:unknown[];snapshotName?:string|null;snapshotId?:string|null;found?:boolean;currentDevice?:unknown;
  snapshots?:SnapshotTracked[];activeSnapshotId?:string|null;snapshot?:SnapshotTracked;device?:unknown;execution?:SnapshotExecution<Receipt>;executionDiagnostic?:string;
  rollback?:{execution:SnapshotExecution<Receipt>;confirmed:boolean;error?:string};startsDevices?:boolean;
@@ -35,7 +35,7 @@ export type SnapshotRequest = { tool: SnapshotTool; deviceId: string | null; par
 export type SnapshotOwnerTarget = { backend: string | null; stateKey: string; device: Record<string, unknown> };
 export type SnapshotRepairTarget<Connection> = { backend: string; deviceId: string; device: Record<string, unknown>;connection:Connection };
 export type SnapshotRepairResult = { ok: true; device: Record<string, unknown>; reconciled: boolean;journalDisposition:'clear'|'retain' }
-    | { ok: false; reason:'conflict'|'provider-failed'; error:string;detail?:string;journalDisposition:'retain' };
+    | { ok: false; reason:'conflict'|'provider-failed'; error:string;detail?:string;remedy?:string;journalDisposition:'retain' };
 export type SnapshotCheckpointPolicy = "Production" | "ProductionOnly";
 export type SnapshotJournal = {
     version: 1; operationId: string; ownerId: string; deviceId: string; incarnationId: string;
@@ -43,7 +43,16 @@ export type SnapshotJournal = {
     snapshotName: string; providerName: string; snapshotId?: string; confirmationRequired?: boolean;
     expectedCheckpointPolicy?: SnapshotCheckpointPolicy; startedAt: string;
 };
-export type SnapshotTracked = { id: string; name: string; providerName: string; snapshotType?: string; createdAt?: string };
+/** `guestNetworkReady`: false when the Linux guest had never finished its first start. Missing on older snapshots. */
+export type SnapshotTracked = { id: string; name: string; providerName: string; snapshotType?: string; createdAt?: string; guestNetworkReady?: boolean };
+/** A checkpoint that Windows was still making when the request ended appears within this time, or not at all. */
+const SNAPSHOT_CREATE_SETTLE_MILLISECONDS = 2 * 60 * 1000;
+export function snapshotCreateSettled(startedAt: string, observedAt: string): boolean {
+    return Date.parse(observedAt) - Date.parse(startedAt) > SNAPSHOT_CREATE_SETTLE_MILLISECONDS;
+}
+export function snapshotGuestNetwork(backend: string | null, device: Record<string, unknown>): Pick<SnapshotTracked, "guestNetworkReady"> {
+    return backend === "linux-vm" ? { guestNetworkReady: device.guestNetworkReady === true || device.bootReady === true } : {};
+}
 export type SnapshotLive = { readonly snapshotId: string; readonly snapshotName: string; readonly snapshotType?: string };
 export type SnapshotVmObservation = {
     vmId: string; vmName: string; state: string; diskPath?: string; checkpointPolicy?: string;
@@ -103,16 +112,20 @@ export function trackedHyperVSnapshots(device: Record<string, unknown>): Snapsho
             providerName: record.providerName,
             ...(typeof record.snapshotType === "string" ? { snapshotType: record.snapshotType } : {}),
             ...(typeof record.createdAt === "string" ? { createdAt: record.createdAt } : {}),
+            ...(typeof record.guestNetworkReady === "boolean" ? { guestNetworkReady: record.guestNetworkReady } : {}),
         }];
     });
 }
 
-export function snapshotActionReplacement(device: Record<string, unknown>, tool: Exclude<SnapshotTool, "device_snapshot_list">, backend: string | null, snapshots: SnapshotTracked[], snapshot: SnapshotTracked, state: string | undefined, updatedAt: string): Record<string, unknown> {
+export function snapshotActionReplacement(device: Record<string, unknown>, tool: Exclude<SnapshotTool, "device_snapshot_list">, backend: string | null, snapshots: SnapshotTracked[], snapshot: SnapshotTracked, state: string | undefined, updatedAt: string, guestReady = true): Record<string, unknown> {
     const nextSnapshots = tool === "device_snapshot_create" ? [...snapshots, snapshot]
         : tool === "device_snapshot_delete" ? snapshots.filter(candidate => candidate.id.toLowerCase() !== snapshot.id.toLowerCase()) : snapshots;
     return { ...device, snapshots: nextSnapshots,
-        ...(tool === "device_snapshot_restore" ? (backend === "linux-vm"
-            ? { activeSnapshotId: snapshot.id, status: "running", runtimeState: state || "Running", bootReady: true }
+        ...(tool === "device_snapshot_restore" ? (backend === "linux-vm" && snapshot.guestNetworkReady === false
+            // Older than the first start, which therefore has to happen again.
+            ? { activeSnapshotId: snapshot.id, status: "stopped", runtimeState: state || "Off", bootReady: false, guestNetworkReady: false }
+            : backend === "linux-vm"
+            ? { activeSnapshotId: snapshot.id, status: "running", runtimeState: state || "Running", bootReady: guestReady, guestNetworkReady: guestReady || snapshot.guestNetworkReady === true }
             : { activeSnapshotId: snapshot.id, status: "stopped", runtimeState: state || "Off" }) : {}),
         ...(tool === "device_snapshot_delete" && device.activeSnapshotId === snapshot.id ? { activeSnapshotId: null } : {}), updatedAt };
 }

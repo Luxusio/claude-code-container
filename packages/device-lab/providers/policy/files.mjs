@@ -26,13 +26,14 @@ const DEFAULT_LOCAL_FILE_POLICY = {
     maxFileBytes: 16 * 1024 * 1024,
 };
 
-const SECRET_FILE_RE = /^(?:\.env(?:\..*)?|\.npmrc|\.pypirc|\.netrc|id_rsa|id_dsa|id_ecdsa|id_ed25519|.*\.(?:pem|key|p12|pfx))$/i;
-const SECRET_CONTENT_PATTERNS = [
+export const SECRET_FILE_RE = /^(?:\.env(?:\..*)?|\.npmrc|\.pypirc|\.netrc|id_rsa|id_dsa|id_ecdsa|id_ed25519|.*\.(?:pem|key|p12|pfx))$/i;
+export const SECRET_CONTENT_PATTERNS = [
     { label: "private-key-block", re: /-----BEGIN [A-Z ]*PRIVATE KEY-----/ },
     { label: "aws-access-key-id", re: /\bAKIA[0-9A-Z]{16}\b/ },
     { label: "github-token", re: /\bgh[pousr]_[A-Za-z0-9_]{36,}\b/ },
     { label: "slack-token", re: /\bxox[baprs]-[A-Za-z0-9-]{20,}\b/ },
-    { label: "secret-assignment", re: /\b(?:api[_-]?key|access[_-]?token|auth[_-]?token|token|secret|password|private[_-]?key)\b\s*[:=]\s*["']?[A-Za-z0-9_./+=:@-]{12,}/i },
+    // `token = request.headers.authorization` is code that names a value, not the value.
+    { label: "secret-assignment", re: /\b(?:api[_-]?key|access[_-]?token|auth[_-]?token|token|secret|password|private[_-]?key)\b\s*[:=]\s*(?!(?:[A-Za-z_$]+\.)+[A-Za-z_$]+(?:[\s;,()[\]]|$))["']?[A-Za-z0-9_./+=:@-]{12,}/i },
 ];
 
 /** @param {string} error @param {string} path @param {FilePolicyDetails} [extra] @returns {FilePolicyFailure} */
@@ -70,6 +71,17 @@ function rejectSecretContent(path, label) {
     return { ok: true };
 }
 
+/** Links like /tmp and /var of macOS: only the administrator can make or change them, so they lead where they always do.
+ * @param {{uid:number}} link @param {string} path */
+function linkOfTheSystem(link, path) {
+    const user = process.getuid?.();
+    if (!user || link.uid !== 0) return false;
+    try {
+        const folder = lstatSync(dirname(path));
+        return folder.isDirectory() && folder.uid === 0 && (folder.mode & 0o022) === 0;
+    } catch { return false; }
+}
+
 /** @param {string} path @param {string} label @returns {FilePolicyGuardResult} */
 function rejectSymlinkAncestors(path, label) {
     const resolved = resolve(path);
@@ -81,7 +93,8 @@ function rejectSymlinkAncestors(path, label) {
     for (const part of rel.split(/[\\/]+/).filter(Boolean)) {
         current = join(current, part);
         try {
-            if (lstatSync(current).isSymbolicLink()) {
+            const stat = lstatSync(current);
+            if (stat.isSymbolicLink() && !linkOfTheSystem(stat, current)) {
                 return fail(`${label}-symlink-ancestor-rejected`, path, { ancestorPath: current });
             }
         } catch (error) {
@@ -107,7 +120,8 @@ function rejectRawSymlinkPrefixes(value, label) {
         }
         current = join(current, part);
         try {
-            if (lstatSync(current).isSymbolicLink()) {
+            const stat = lstatSync(current);
+            if (stat.isSymbolicLink() && !(index < parts.length - 1 && linkOfTheSystem(stat, current))) {
                 const suffix = index === parts.length - 1 ? "symlink-rejected" : "symlink-ancestor-rejected";
                 return fail(`${label}-${suffix}`, value, { symlinkPath: current, ancestorPath: current });
             }

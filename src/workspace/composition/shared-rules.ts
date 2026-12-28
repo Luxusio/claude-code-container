@@ -41,9 +41,17 @@ async function refusal(path: string, except: string[]): Promise<string | undefin
     if (rest.ignored.length) return "It contains ignored files" + list(rest.ignored) + ". Copy what you want to keep, then use -f to delete it.";
     return undefined;
 }
+/** Titles of the sessions that work in a folder. */
+type SessionsIn = (folder: string) => string[];
 /** Everything that speaks against removing this workspace without -f. The panels ask the same questions about a working copy. */
-export async function workInWorkspace(sourcePath: string, workspacePath: string): Promise<string[]> {
+export async function workInWorkspace(sourcePath: string, workspacePath: string, sessionsIn: SessionsIn): Promise<string[]> {
     const names = workspaceRepositoryNames(sourcePath), found: string[] = [];
+    try {
+        const sessions = sessionsIn(workspacePath);
+        if (sessions.length) found.push("workspace: Sessions of CCC still work here" + list(sessions) + ". End them first, or use -f to delete it.");
+    } catch (error) {
+        found.push("workspace: CCC cannot tell whether one of its sessions works here: " + (error as Error).message + " Or use -f to delete it.");
+    }
     // A submodule with a Git directory of its own belongs to the tree around it. What leads nowhere is refused by the removal itself.
     const own = names.filter(name => ["worktree","broken"].includes(readLink(join(workspacePath,name)).kind));
     for (const name of ["",...own]) {
@@ -59,6 +67,6 @@ export async function workInWorkspace(sourcePath: string, workspacePath: string)
     return found;
 }
 /** Runs a removal under the locks. `remove` gets what speaks against it, asked again for every removal. */
-export const withSharedRemoval = <T>(sourcePath: string, workspacePath: string, force: boolean, remove: (refusals: string[]) => T): Promise<T> =>
+export const withSharedRemoval = <T>(sourcePath: string, workspacePath: string, force: boolean, sessionsIn: SessionsIn, remove: (refusals: string[]) => T): Promise<T> =>
     withSourceLocks(sourcePath,() => whileRemoving(real(workspacePath) ?? workspacePath,async () =>
-        remove(force ? [] : await workInWorkspace(sourcePath,workspacePath))));
+        remove(force ? [] : await workInWorkspace(sourcePath,workspacePath,sessionsIn))));

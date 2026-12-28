@@ -8,7 +8,7 @@ import type { App, RequestError } from "../app/contract";
 import { isLetter, windows } from "../app/keys";
 import { onTheme } from "../app/theme";
 import { h, type NoticeContent } from "../ui";
-import { automaticAnswer, createInput, droppedPath, pastedContent, pastedText } from "./input";
+import { automaticAnswer, createInput, droppedPath, lineAfter, pastedContent, pastedText, type Line } from "./input";
 import { inputProblem, readProblem } from "./texts";
 import { terminalTheme } from "./theme";
 
@@ -57,17 +57,17 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     // Programs count an emoji as two columns. Counted as one, everything behind it on the line is out of place.
     term.loadAddon(new Unicode11Addon());
     term.unicode.activeVersion = "11";
-    const listeners = new Set<() => void>();
+    const listeners = new Set<() => void>(), sent = new Set<() => void>();
     let status: TerminalStatus = {state:"connecting",owner:false,connected:true,answered:false};
     /** Code of the failure that is shown. The same one again brings no news. */
     let failure = "";
     /** The note that the last input is being checked. */
     let checking: NoticeContent | undefined;
     let visible = false, disposed = false, opened = false, drawing = false, reading = false, drained = false, replaying = true;
-    let asked = 0, asking = false, unsent = false;
+    let asked = 0, asking = false, unsent: Line = false;
     /** The end of the output when this page asked first or had fallen behind. What is before it was printed earlier, for other sizes. */
     let goal = 0, started = false;
-    let cursor = 0, sentSize = "", resizing = false, timer = 0, frame = 0, abort: AbortController | undefined;
+    let cursor = 0, sentSize = "", resizing = false, resized = false, timer = 0, frame = 0, abort: AbortController | undefined;
     const {project,id} = target, holder = {project,id,client:ports.client};
 
     /** Stands only until the server has answered or the session is known to be over. */
@@ -105,8 +105,9 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             return;
         }
         if (status.note) tell({note:undefined});
-        // Enter hands a line over, Ctrl+C and Ctrl+U drop it.
-        unsent = !["\r","\x03","\x15"].includes(data.at(-1)!);
+        const before = unsent;
+        unsent = lineAfter(unsent,data);
+        if (before && !unsent) for (const listener of [...sent]) listener();
         input.push(data);
     });
     // The question about the cursor. Its answer cannot be told from a key, so it is not even asked.
@@ -167,6 +168,8 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     }
     async function resize() {
         const lease = input.lease();
+        // The size at the end counts, so it is looked at once more.
+        if (resizing) resized = true;
         if (!shown() || resizing || cursor < goal || !status.owner || status.state !== "running" || lease === undefined) return;
         const size = fitted();
         if (!size) return;
@@ -177,6 +180,9 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         try { await ports.request("sessionResize",{...holder,...size,lease}); sentSize = key; }
         catch { /* The next read reports who holds the terminal now. */ }
         finally { resizing = false; }
+        if (!resized) return;
+        resized = false;
+        void resize();
     }
     /** No process has a size to keep any more. Empty rows at the end go first, so a note takes no room from the output.
      *  The full screen of a program would lose rows for good; that one stays as it is and can be scrolled. */
@@ -319,13 +325,15 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     return {
         root, target,
         status: () => status,
+        /** The line that was being typed has gone to the program, or the user dropped it. */
+        onSent(listener: () => void) { sent.add(listener); return () => { sent.delete(listener); }; },
         onStatus(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
         /** Only stops reading and drawing. Hiding the element is up to its owner, because that takes the keyboard focus. */
         setVisible(next: boolean) { visible = next; wake(); },
         wake,
         focus() { if (opened) term.focus(); },
         /** A line was begun here and not handed over. */
-        typing: () => unsent && status.state === "running",
+        typing: () => unsent === true && status.state === "running",
         /** The keyboard follows only a user who is still where they asked for it. */
         async claim() {
             const from = document.activeElement;

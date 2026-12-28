@@ -84,6 +84,10 @@ describe("device-lab local file policy", () => {
         }));
     });
 
+    it.skipIf(!process.getuid || process.getuid() === 0 || process.platform !== "darwin")("goes through a link that the system itself made", () => {
+        expect(validateLocalOutputPath("/tmp/ccc-out.txt")).toMatchObject({ ok: true });
+    });
+
     it("rejects raw symlink prefixes before parent-directory traversal can escape", () => {
         const root = tempRoot();
         const outside = tempRoot();

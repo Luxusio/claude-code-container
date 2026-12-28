@@ -1,5 +1,8 @@
 
 /** This owner fakes native process leaves; captured transport compilation remains real. */
+// These containers are made with their folders. How folders are attached later has its own tests.
+vi.mock("../container/adapters/attached-folders.js", async original => ({ ...await original<typeof import("../container/adapters/attached-folders.js")>(), canAttachFolders: () => false, attachedBefore: () => false }));
+vi.mock("../folder-access.js", async original => ({ ...await original<typeof import("../folder-access.js")>(), allowedFolders: () => [] }));
 vi.mock("../container-runtime.js", async original => {
     const actual = await original<typeof import("../container-runtime.js")>();
     const { NATIVE_RUNTIME_SELECTOR_KEYS } = await import("../runtime/ports/container-runtime-invocation.js");
@@ -6949,9 +6952,8 @@ describe("docker.ts module exports", () => {
                 "exec", "--user", "root", TEST_CREATED_CONTAINER_ID,
             ]));
             const installScript = (gitConfigInstall?.[1] as string[])[6];
-            expect(installScript).toContain("chown ccc:ccc /home/ccc/.gitconfig");
+            expect(installScript).toContain("mv -f /home/ccc/.gitconfig.next /home/ccc/.gitconfig");
             expect(installScript).toContain("git config --file \"$config_path\" --get-all user.signingkey");
-            expect(gitConfigInstall?.[1]).toContain("/home/ccc/.gitconfig");
             expect(gitConfigInstall?.[1]).toContain("/tmp/.ssh-copy");
         });
 

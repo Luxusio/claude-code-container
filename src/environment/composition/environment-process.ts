@@ -4,7 +4,7 @@ import "@ccc/device-lab/program-search.js";
 import { ownProcessRecord } from "@ccc/device-lab/device-lab-process-identity.js";
 import { containerFiles, observeContainer } from "../adapters/container.js";
 import { operationStore } from "../adapters/state.js";
-import type { Job, Operation } from "../domain/environment.js";
+import type { FolderChange, Job, Operation } from "../domain/environment.js";
 
 /** The first lines tell the reason. Later ones may repeat a whole command. */
 function reason(error: unknown): string {
@@ -48,6 +48,11 @@ if (mode === "observe" || mode === "files") {
     const {log} = console;
     console.log = console.error;
     log(JSON.stringify(mode === "observe" ? observeContainer(first,second,third === "left") : containerFiles(first)));
+} else if (mode === "folder") {
+    const {log} = console;
+    console.log = console.error;
+    const {changeFolder} = await import("./folder-change.js");
+    log(JSON.stringify(await changeFolder(JSON.parse(first) as FolderChange).then(changed => ({changed}),(error: unknown) => ({problem:reason(error)}))));
 } else if (mode === "shell") {
     const {endWithShell} = await import("./page-shell.js");
     await endWithShell(first,second,Number(third),fourth).finally(() => process.exit());

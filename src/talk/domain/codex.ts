@@ -1,4 +1,5 @@
 import { cut, list, longest, record, word, unknown, type Told } from "./entry.js";
+import { piecesOf } from "./wrapped.js";
 
 function about(input: string) {
     let given: Record<string,unknown> = {};
@@ -23,7 +24,7 @@ function done(item: Record<string,unknown>, at: number): Told[] {
 }
 /** Codex puts its own instructions into messages of the user, in tags of its own or below a heading. Any other tag is a word of the user. */
 const own = [
-    /^\s*<(?:environment_context|environments_instructions|user_instructions|skills_instructions|plugins_instructions|recommended_plugins|(?:catalog_)?apps_instructions|user_shell_command|turn_aborted|subagent_notification|agent_message_board_notification|codex_internal_context|goal_context|hook_prompt|realtime_delegation|image_resize_notice|collaboration_mode|multi_agent_mode|model_switch|external_[\w.-]+)[\s>]/,
+    /^\s*<(?:environment_context|environments_instructions|user_instructions|skills_instructions|plugins_instructions|recommended_plugins|(?:catalog_)?apps_instructions|user_shell_command|turn_aborted|subagent_notification|agent_message_board_notification|codex_internal_context|goal_context|hook_prompt|realtime_delegation|image_resize_notice|collaboration_mode|model_instructions|model_catalog_change|multi_agent_role|command_sessions|app-context|codex_apps_client_time_context|heartbeat_instructions|realtime_conversation|multi_agent_mode|model_switch|external_[\w.-]+)[\s>]/,
     // Words that a user could write as well count only as a whole.
     /^\s*<(skill|tools|user_action|permissions instructions)>[\s\S]*<\/\1>\s*$/,
     /^\s*# AGENTS\.md instructions[\s\S]*<\/INSTRUCTIONS>\s*$/,
@@ -49,6 +50,9 @@ export function codexLine(value: unknown, number: number): Told[] {
     if (!Array.isArray(item.content)) return [unknown];
     const parts = list(item.content), texts = parts.map(p => word(p.text)), files = parts.filter(p => p.type === "input_image").length;
     if (item.role === "assistant") return texts.join("").trim() ? [{id,at,kind:"answer",text:cut(texts.join("\n"),longest.text)}] : [];
-    const text = texts.filter(t => !own.some(o => o.test(t))).join("\n").trim();
-    return item.role === "user" && (text || files) ? [{id,at,kind:"user",text:cut(text,longest.text),...(files ? {files} : {})}] : [];
+    const text = texts.filter(t => !own.some(o => o.test(t))).join("\n").trim(), given = files ? {files} : {}, pieces = piecesOf(text);
+    if (item.role !== "user" || !text && !files || pieces?.every(p => p.by === "machine" && p.what === "fixed")) return [];
+    // Codex takes conversations over from Claude, with the summaries that Claude wrote for itself.
+    if (text.startsWith("This session is being continued from a previous conversation")) return [{id,at,kind:"note",what:"summary"}];
+    return [pieces ? {id,at,kind:"wrapped",raw:cut(text,longest.text),...given} : {id,at,kind:"user",text:cut(text,longest.text),...given}];
 }

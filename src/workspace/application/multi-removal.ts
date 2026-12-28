@@ -51,8 +51,13 @@ export function createMultiWorkspaceRemoval<WorkspaceIdentity, EntryIdentity, Re
         // Nor what somebody added beside the repositories.
         const sourceNames = new Set(sourceEntries.map(({ name }) => name));
         const added = ports.remainingNames(request).filter((name) => !sourceNames.has(name));
-        if (added.length > 0 && request.options?.force !== true) {
-            for (const name of added) {
+        // Its commits may exist nowhere else, so `force` does not cover it either.
+        const own = new Set(added.length > 0 ? ports.scanWorkspace(request).filter(({ isGitRepo }) => isGitRepo).map(({ name }) => name) : []);
+        for (const name of added) {
+            if (own.has(name)) {
+                errors.push(`${name}: is a Git repository that ccc did not make, so it does not delete it, also not with -f.`
+                    + ` Move ${ports.destinationPath(request, name)} elsewhere to keep it, or delete it yourself. Then run this command again.`);
+            } else if (request.options?.force !== true) {
                 errors.push(`${name}: is not in ${request.repositoryPath}. Copy what you want to keep, or use -f to delete it.`);
             }
         }

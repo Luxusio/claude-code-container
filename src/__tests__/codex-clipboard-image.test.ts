@@ -1,4 +1,4 @@
-import { mkdtempSync, existsSync, readFileSync, readdirSync, rmSync } from "fs";
+import { mkdirSync, mkdtempSync, existsSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { createServer } from "node:http";
 import type { Socket } from "node:net";
@@ -67,6 +67,32 @@ describe("injectCodexClipboardImageArgs", () => {
         ["codex", "-c", 'model="example"', "doctor", "--json"],
     ])("does not attach clipboard images to recovery commands: %j", (...args) => {
         expect(injectCodexClipboardImageArgs(args, "new.png")).toEqual(args);
+    });
+});
+
+describe("pictures in the project", () => {
+    const project = () => { const path = mkdtempSync(join(tmpdir(), "ccc-codex-clipboard-")); tempDirs.push(path); return path; };
+    const attach = (path: string, timestamp: number) => maybeAttachCodexClipboardImage(path, ["codex"], { enabled: true, clipboardUrl: "http://127.0.0.1:4321", clipboardToken: "token",
+        timestamp, readImage: async () => Buffer.from("picture") });
+    it("starts Codex without the picture if there is no place for it", async () => {
+        const path = project(), told = vi.spyOn(console, "error").mockImplementation(() => { /* read below */ });
+        writeFileSync(join(path, ".omx"), "a file of the user");
+        expect(await attach(path, 1)).toEqual({ args: ["codex"] });
+        expect(told.mock.calls.join()).toContain("was not attached");
+        expect(readFileSync(join(path, ".omx"), "utf8")).toBe("a file of the user");
+        told.mockRestore();
+    });
+    it("keeps them out of Git and deletes only its own old ones", async () => {
+        const path = project(), folder = join(path, ".omx", "clipboard-images"), long = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
+        mkdirSync(folder, { recursive: true });
+        for (const name of ["clipboard-1.png", "clipboard-2.png", "notes.png"]) writeFileSync(join(folder, name), "before");
+        for (const name of ["clipboard-1.png", "notes.png"]) utimesSync(join(folder, name), long, long);
+        await attach(path, 3);
+        expect(readdirSync(folder).sort()).toEqual([".gitignore", "clipboard-2.png", "clipboard-3.png", "notes.png"]);
+        expect(readFileSync(join(folder, ".gitignore"), "utf8")).toBe("*\n");
+        writeFileSync(join(folder, ".gitignore"), "of the user");
+        await attach(path, 4);
+        expect(readFileSync(join(folder, ".gitignore"), "utf8")).toBe("of the user");
     });
 });
 

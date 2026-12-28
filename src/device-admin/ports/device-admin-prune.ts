@@ -8,4 +8,6 @@ export interface DeviceAdminPrunePorts<Backend extends DeviceAdminPruneBackend> 
     sameRecord(current: DeviceAdminPruneRecord, expected: DeviceAdminPruneRecord): boolean;
     withRecordLock(ownerId: string, stateKey: string, deviceId: string, decide: () => boolean): boolean;
     removeRecord(ownerId: string, backend: Backend, expected: DeviceAdminPruneRecord): boolean;
+    /** Without the record nothing could free it later. */
+    releaseWindowsClaim(ownerId: string, backend: Backend, device: DeviceAdminPruneRecord): undefined;
 }

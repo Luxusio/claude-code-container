@@ -52,6 +52,8 @@ it("shows one piece of work once: a session with what it and those below it repo
     expect(found[0]).toMatchObject({run:"r3",detail:"자동화: 실패"});
     // One task names the work better than the session. What comes next stands beside the count.
     expect(jobs([session("one")],[task("a","one","doing",1,3)],[])[0]).toMatchObject({title:"작업 a",detail:"단계 2 · 1/3 단계",tone:"good"});
+    // The session has reported all of its work, but its automation still waits for the user.
+    expect(jobs([session("one")],[task("a","one","done",1,1)],[run("r4","failed",["one"])]).map(j => j.id)).toEqual(["r4"]);
 });
 
 it("keeps the parts of the page in the order of the user, and shows one that is new", () => {

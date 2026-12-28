@@ -263,6 +263,41 @@ function powerFixture(deviceInPlan = true) {
     return { device, observation, execution, result, ports, request, application };
 }
 
+function windowsBootFixture() {
+    const f = powerFixture(), readiness = readinessFixture();
+    const privateRoot = resolve("owned-private"), deviceRoot = resolve(f.ports.deviceRoot());
+    const credentialPath = join(privateRoot, "secrets", "guest.credential.xml");
+    const provisioningMediaPath = join(deviceRoot, "disks", "autounattend.iso");
+    const start = 123.25;
+    let now = start;
+    Object.assign(f.device, { privateRoot, guestCredentialPath: credentialPath,
+        guestUnattendPath: provisioningMediaPath, networkAddress: readiness.request.expectedNetworkAddress });
+    readiness.ports.now = () => now;
+    readiness.ports.sleep = async (milliseconds: number) => { now += milliseconds; };
+    const ports = {
+        privateRoot: () => privateRoot,
+        deviceRoot: () => deviceRoot,
+        assertPrivateRoot: vi.fn(() => undefined),
+        marker: () => readiness.request.identity.expectedNotes,
+        now: () => now,
+        assertDeadline: vi.fn(() => undefined),
+        maxBootTimeout: 20 * 60 * 1000,
+        windowsNoProgressTimeout: 30_000,
+        windowsReadiness: vi.fn(() => readiness.ports),
+        observeWindowsReadiness: vi.fn<PowerPorts["observeWindowsReadiness"]>(outcome => ({
+            backend: "windows-vm", ok: outcome.ok, ready: outcome.ok, outcome,
+            execution: { ...f.execution, ok: outcome.ok, dispatched: outcome.attempts > 0 },
+            failureCode: outcome.ok ? "" : outcome.reason, failureDetail: { evidence: outcome },
+        })),
+        // Keep the pre-fix refusal observable without making a native diagnostic effect.
+        bootDiagnostic: vi.fn<PowerPorts["bootDiagnostic"]>(async () => { throw new Error("readiness refused"); }),
+        errorInfo: () => null,
+        boundedErrorCode: (_error: unknown, fallback: string) => fallback,
+    } satisfies Pick<PowerPorts, "privateRoot" | "deviceRoot" | "assertPrivateRoot" | "marker" | "now" | "assertDeadline" | "maxBootTimeout" | "windowsNoProgressTimeout" | "windowsReadiness" | "observeWindowsReadiness" | "bootDiagnostic" | "errorInfo" | "boundedErrorCode">;
+    Object.assign(f.ports, ports);
+    return { f, readiness, ports, privateRoot, deviceRoot, credentialPath, provisioningMediaPath, start, now: () => now };
+}
+
 describe("Hyper-V inward power observations", () => {
     it.each([
         { claimFailure: "deadline", rollbackFails: false },
@@ -469,36 +504,23 @@ describe("Hyper-V inward power observations", () => {
         expect(f.ports.power).toHaveBeenCalledTimes(1);
     });
 
+    it.each([[undefined, false], [60_000, true]] as const)("waits as long as the caller says for a first boot without visible progress (%s)", async (bootTimeoutMs, ready) => {
+        const { f, readiness, start, now } = windowsBootFixture();
+        Object.assign(f.ports, { windowsNoProgressTimeout: 10_000 });
+        const answer = readiness.ports.probe.getMockImplementation()!;
+        // Windows sets itself up for 40 seconds and says the same all the time.
+        readiness.ports.probe.mockImplementation(async () => {
+            const { probe } = await answer();
+            return { kind: "valid", probe: now() - start < 40_000 ? { ...probe, firstLogonCompleted: "" } : probe };
+        });
+        const outcome = await f.application.execute("owner", { ...f.request, waitForBoot: true, ...(bootTimeoutMs ? { bootTimeoutMs } : {}) }, {},
+            start + 100_000, start + 130_000);
+        expect(outcome.kind).toBe(ready ? "started" : "operation-failed");
+        expect(now() - start >= 40_000).toBe(ready);
+    });
+
     it("admits parent-limited fractional initial readiness through lifecycle execution", async () => {
-        const f = powerFixture(), readiness = readinessFixture();
-        const privateRoot = resolve("owned-private"), deviceRoot = resolve(f.ports.deviceRoot());
-        const credentialPath = join(privateRoot, "secrets", "guest.credential.xml");
-        const provisioningMediaPath = join(deviceRoot, "disks", "autounattend.iso");
-        const now = 123.25;
-        Object.assign(f.device, { privateRoot, guestCredentialPath: credentialPath,
-            guestUnattendPath: provisioningMediaPath, networkAddress: readiness.request.expectedNetworkAddress });
-        readiness.ports.now = () => now;
-        const ports = {
-            privateRoot: () => privateRoot,
-            deviceRoot: () => deviceRoot,
-            assertPrivateRoot: vi.fn(() => undefined),
-            marker: () => readiness.request.identity.expectedNotes,
-            now: () => now,
-            assertDeadline: vi.fn(() => undefined),
-            maxBootTimeout: 20 * 60 * 1000,
-            windowsNoProgressTimeout: 30_000,
-            windowsReadiness: vi.fn(() => readiness.ports),
-            observeWindowsReadiness: vi.fn<PowerPorts["observeWindowsReadiness"]>(outcome => ({
-                backend: "windows-vm", ok: outcome.ok, ready: outcome.ok, outcome,
-                execution: { ...f.execution, ok: outcome.ok, dispatched: outcome.attempts > 0 },
-                failureCode: outcome.ok ? "" : outcome.reason, failureDetail: { evidence: outcome },
-            })),
-            // Keep the pre-fix refusal observable without making a native diagnostic effect.
-            bootDiagnostic: vi.fn<PowerPorts["bootDiagnostic"]>(async () => { throw new Error("readiness refused"); }),
-            errorInfo: () => null,
-            boundedErrorCode: (_error: unknown, fallback: string) => fallback,
-        } satisfies Pick<PowerPorts, "privateRoot" | "deviceRoot" | "assertPrivateRoot" | "marker" | "now" | "assertDeadline" | "maxBootTimeout" | "windowsNoProgressTimeout" | "windowsReadiness" | "observeWindowsReadiness" | "bootDiagnostic" | "errorInfo" | "boundedErrorCode">;
-        Object.assign(f.ports, ports);
+        const { f, readiness, ports, privateRoot, deviceRoot, credentialPath, provisioningMediaPath, start: now } = windowsBootFixture();
 
         const outcome = await f.application.execute("owner", { ...f.request, waitForBoot: true, bootTimeoutMs: 10_000 }, {},
             now + 15_000 + 5000.5, now + 50_000.5);
@@ -528,6 +550,59 @@ describe("Hyper-V inward power observations", () => {
         expect(outcome.execution?.command).toEqual(f.execution);
         expect(outcome.execution?.command).not.toHaveProperty("observation");
         expect(outcome.device).not.toHaveProperty("execution");
+    });
+
+    describe("a reboot that failed", () => {
+        it.each([["device_reboot", true, true], ["device_reboot", false, false], ["device_start", false, false]] as const)(
+            "does not hold up the forced one while the guest still shuts down (%s, force %s)", async (command, force, superseded) => {
+                const f = powerFixture();
+                const reconcileOperation = vi.fn<PowerPorts["reconcileOperation"]>(async () => ({
+                    ok: false, reason: "conflict", journalDisposition: "retain", error: "hyper-v-operation-still-transitioning" }));
+                Object.assign(f.ports, { reconcileOperation });
+                await f.application.invoke("owner", {}, { ...f.request, command, force }, 100000, 130000);
+                expect(reconcileOperation).toHaveBeenCalledExactlyOnceWith("owner", "windows-vm", f.device.id, 100000, true, superseded);
+            });
+
+        const fail = async (backend: "windows-vm" | "linux-vm", code: string, force = false) => {
+            const f = powerFixture();
+            f.device.status = "running";
+            f.device.runtimeState = "Running";
+            const power = vi.fn<PowerPorts["power"]>(async (_connection, _target, operation) => operation === "stop"
+                ? { ...f.result, observation: { ...f.observation, state: "Off" } }
+                : { ok: false, observation: null, execution: { ...f.execution, ok: false, failureCode: code } });
+            Object.assign(f.ports, {
+                power,
+                // The answer file is still there, so a machine that was started must not stay on.
+                mediaRetained: () => true,
+                marker: () => "notes",
+                bootDiagnostic: async () => { throw new Error("not answering"); },
+                errorInfo: () => null,
+                boundedErrorCode: (_error: unknown, fallback: string) => fallback,
+                readinessFailure: (failedBackend: string, failureCode: string) => ({ backend: failedBackend, ok: false, ready: false,
+                    execution: f.execution, failureCode, failureDetail: { evidence: null } }),
+            });
+            const outcome = await f.application.execute("owner", { ...f.request, backend, stateKey: backend, command: "device_reboot", waitForBoot: true, force }, {}, 100000, 130000);
+            return { outcome, operations: power.mock.calls.map((call) => call[2]) };
+        };
+
+        it.each((["windows-vm", "linux-vm"] as const).flatMap(backend => [
+            [backend, "hyper-v-reboot-shutdown-failed", /with force/] as const,
+            [backend, "hyper-v-reboot-start-not-attempted", /Start the device/] as const,
+            [backend, "hyper-v-lifecycle-timeout", null] as const,
+            [backend, "hyper-v-lifecycle-vm-lookup-command-failed", null] as const,
+        ]))("never turns a %s off that it did not start (%s)", async (backend, code, remedy) => {
+            const { outcome, operations } = await fail(backend, code);
+            expect(operations).toEqual(["reboot"]);
+            expect(outcome).toMatchObject({ kind: "operation-failed", error: "provider-command-failed", detail: code });
+            if (remedy) expect(outcome).toMatchObject({ remedy: expect.stringMatching(remedy) });
+            else expect(outcome).not.toHaveProperty("remedy");
+        });
+
+        it.each((["windows-vm", "linux-vm"] as const).flatMap(backend =>
+            ["hyper-v-reboot-start-failed", "hyper-v-reboot-command-failed", "hyper-v-reboot-unconfirmed"].map(code => [backend, code] as const)))(
+            "still contains a %s that may have been started and is not set up (%s)", async (backend, code) => {
+                expect((await fail(backend, code, true)).operations).toEqual(["reboot", "stop"]);
+            });
     });
 
     it("refuses semantic failure even when native status and stdout look successful", async () => {

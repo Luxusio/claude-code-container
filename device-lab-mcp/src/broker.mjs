@@ -1,5 +1,6 @@
 import { readBrokerOwnerSecret } from "@ccc/device-lab/providers/state/broker-owner-secret.mjs";
 import { createBrokerSupervision } from "./application/broker-supervision.mjs";
+import { brokerUsers } from "./adapters/broker-users.mjs";
 import { supervisionErrorDetail } from "./domain/broker-supervision.mjs";
 import { isBrokerMacosTartImageCreate, brokerMacosTartCreateRpcTimeoutMs, BROKER_MACOS_TART_CREATE_TIMEOUT_MS } from "@ccc/device-lab/device-lab/domain/lifecycle/macos-vm-lifecycle.js";
 import { fileURLToPath } from "url";
@@ -17,7 +18,7 @@ import { DEVICE_BROKER_PROTOCOL_VERSION, isCompatibleBrokerProtocol } from "@ccc
 import { configuredDeviceBrokerPort, deviceBrokerRuntimeFilename } from "@ccc/device-lab/providers/contracts/broker-endpoint.mjs";
 import { isDeepStrictEqual } from "node:util";
 import { withSharedMutationLock, writeJsonFileAtomically } from "@ccc/device-lab/providers/state/shared-mutation-lock.mjs";
-import { probeProcessLiveness, readProcessStartToken, startTokenAgrees } from "@ccc/device-lab/providers/state/process-identity.mjs";
+import { probeProcessLiveness, readProcessStartToken, recordedStartEnded, startTokenAgrees } from "@ccc/device-lab/providers/state/process-identity.mjs";
 import { isBrokerServeCommand } from "@ccc/device-lab/providers/domain/broker-command.mjs";
 import { fixedPsEnvironment } from "@ccc/device-lab/providers/domain/process-identity.mjs";
 import { readDeviceLabStateFile } from "@ccc/device-lab/providers/state/state-file.mjs";
@@ -77,7 +78,12 @@ const BROKER_LOG_TAIL_READ_LIMIT_BYTES = 4 * 1024;
 const BROKER_NAME = "ccc-device-broker";
 const PUBLIC_BROKER_RPC_METHODS = new Set(["broker.status", "broker.inventory", "broker.backends", "broker.echo"]);
 const MAX_LAUNCH_TIMEOUT_MS = 15000;
+const BROKER_SILENCE_MS = 15000;
+const MAX_HEALTH_ATTEMPTS_KEPT = 8;
 const ownedBrokerChildren = new Map();
+/** The users of every broker that this server used, by the folder that lists them. */
+const usersByDirectory = new Map();
+let rpcRunning = 0;
 let cleanupRegistered = false;
 let exitingFromSignal = false;
 
@@ -97,7 +103,14 @@ const brokerSupervision = createBrokerSupervision({
     protocolVersion: DEVICE_BROKER_PROTOCOL_VERSION,
     ownerId, normalizeLaunchOptions, probeBrokerHealth, readBrokerRuntime, probeCccHostBrokerProtocol,
     resolveBrokerOwner, reusableBrokerProcessVerification, persistVerifiedBrokerRuntime, withSetupEvidence,
-    pidAlive, terminateVerifiedBrokerRuntime, removeBrokerRuntime, waitForBrokerHealth,
+    pidAlive, brokerEnded, brokerBelongsToHost,
+    usedByOthers: endpoint => usersOf(endpoint || brokerEndpoints.getStore() || selectedBrokerEndpoint()).others(),
+    joinUsers: () => {
+        registerBrokerCleanup();
+        usersOf(brokerEndpoints.getStore() || selectedBrokerEndpoint()).join();
+    },
+    callsRunning: () => rpcRunning > 0,
+    terminateVerifiedBrokerRuntime, removeBrokerRuntime, waitForBrokerHealth,
     waitForBrokerOwnerResolve, launchOwnedBroker, readBrokerProcessStartToken,
     terminateBrokerProcess, waitForProcessExit, writeBrokerRuntime, launchedBrokerProcessVerification,
     cleanupLaunchedBrokerRuntime, brokerLogTail, verifiedBrokerProcess, invalidateBrokerSetup,
@@ -144,6 +157,17 @@ function withBrokerEndpoint(options, callback) {
 function brokerRuntimeFile() {
     const endpoint = brokerEndpoints.getStore() || selectedBrokerEndpoint();
     return join(brokerStateRoot(), "broker", endpoint.runtimeFilename);
+}
+
+function brokerUsersDirectory(endpoint) {
+    return join(brokerStateRoot(), "broker", `users-${endpoint.port}`);
+}
+
+function usersOf(endpoint) {
+    const directory = brokerUsersDirectory(endpoint);
+    let users = usersByDirectory.get(directory);
+    if (!users) usersByDirectory.set(directory, users = brokerUsers(directory));
+    return users;
 }
 
 function brokerLogsRoot() {
@@ -244,8 +268,11 @@ async function launchOwnedBroker(owner, launch) {
         assertMacosCreateAllowance();
         const endpoint = brokerEndpoints.getStore() || selectedBrokerEndpoint();
         const child = spawn(launch.command, launch.args, {
-            stdio: ["ignore", descriptor, descriptor], detached: false, windowsHide: true,
-            env: { ...process.env, CCC_DEVICE_BROKER_PORT: endpoint.configured ? String(endpoint.port) : undefined },
+            stdio: ["ignore", descriptor, descriptor], windowsHide: true,
+            // Other servers may use it longer than this one runs, so a signal to the group of this one is not for it.
+            detached: process.platform !== "win32",
+            env: { ...process.env, CCC_DEVICE_BROKER_PORT: endpoint.configured ? String(endpoint.port) : undefined,
+                CCC_DEVICE_BROKER_SESSIONS: brokerUsersDirectory(endpoint) },
         });
         runtime = {
             name: BROKER_NAME,
@@ -427,7 +454,7 @@ export function implicitBrokerProbeOptions(options = {}, behavior = {}) {
     if (!runtime) return allowDefault ? defaultProbe() : null;
     const hostCandidates = runtimeHostCandidates(runtime);
     if (!runtime.host || !Number.isInteger(runtime.port)) return allowDefault ? defaultProbe() : null;
-    if (runtime.managedBy === "device-lab-mcp" && runtime.ownerId !== ownerId()) return null;
+    if (runtime.managedBy === "device-lab-mcp" && runtime.ownerId !== ownerId()) return allowDefault && brokerEnded(runtime) ? defaultProbe() : null;
     if (runtime.managedBy !== "device-lab-mcp" && runtime.managedBy !== "ccc-host") return null;
     return {
         hostCandidates,
@@ -485,6 +512,22 @@ function removeBrokerRuntime(expected) {
 export const writeBrokerRuntimeForTest = writeBrokerRuntime;
 export const removeBrokerRuntimeForTest = removeBrokerRuntime;
 
+/** The process of a record of this computer. The records that a container sees are of its host, whose numbers mean nothing there. */
+function brokerEnded(runtime) {
+    return !brokerBelongsToHost() && recordedStartEnded(runtime.pid, runtime.processStartToken);
+}
+
+/** A container of CCC sees the state of the devices without being able to write it, so the broker is not its own. */
+function brokerBelongsToHost() {
+    if (!process.env.container && !existsSync("/.dockerenv") && !existsSync("/run/.containerenv")) return false;
+    try {
+        accessSync(brokerStateRoot(), fsConstants.W_OK);
+        return false;
+    } catch (error) {
+        return error?.code !== "ENOENT";
+    }
+}
+
 /** Not being able to tell counts as living: only a process that is known to have ended is given up. */
 function pidAlive(pid) {
     return Number.isInteger(pid) && pid > 0 && probeProcessLiveness(pid) !== "exited";
@@ -532,12 +575,15 @@ function normalizeLaunchOptions(options = {}) {
     const host = typeof options.launchHost === "string" && options.launchHost
         ? options.launchHost
         : (probeOptions.hostCandidates.includes("127.0.0.1") ? "127.0.0.1" : probeOptions.hostCandidates[0] || "127.0.0.1");
+    // One that works for somebody may leave a question unanswered for a while.
+    const silenceMs = Number.isFinite(options.launchTimeoutMs) ? launchTimeoutMs : Math.max(launchTimeoutMs, BROKER_SILENCE_MS);
     const invocation = brokerLaunchInvocation(host, probeOptions.port);
     return {
         ...probeOptions,
         host,
         port: probeOptions.port,
         launchTimeoutMs,
+        silenceMs,
         ...invocation,
     };
 }
@@ -891,6 +937,7 @@ async function waitForBrokerHealth({ host, port, timeoutMs }) {
         if (!(remainingMs > 0)) break;
         const probe = await probeBrokerHealth({ hostCandidates: [host], port, timeoutMs: Math.min(250, remainingMs) });
         attempts.push(...probe.attempts);
+        attempts.splice(0, attempts.length - MAX_HEALTH_ATTEMPTS_KEPT);
         const afterProbeMs = deadline - performance.now();
         if (probe.available && afterProbeMs > 0) return { ...probe, attempts };
         if (!(afterProbeMs > 0)) break;
@@ -899,9 +946,14 @@ async function waitForBrokerHealth({ host, port, timeoutMs }) {
     return { requested: true, available: false, selected: null, attempts };
 }
 
-function cleanupOwnedBrokerChildrenOnExit() { brokerEndpoints.run(null, () => brokerSupervision.cleanupOwnedOnExit()); }
+function cleanupOwnedBrokerChildrenOnExit() { leaveBrokers(); brokerEndpoints.run(null, () => brokerSupervision.cleanupOwnedOnExit()); }
 
-async function cleanupOwnedBrokerChildren() {
+function leaveBrokers() {
+    for (const users of usersByDirectory.values()) users.leave();
+}
+
+export async function cleanupOwnedBrokerChildren() {
+    leaveBrokers();
     const endpoints = new Map([...ownedBrokerChildren.values()].map(owned => [`${owned.endpoint.runtimeFilename}:${owned.endpoint.port}`, owned.endpoint]));
     for (const endpoint of endpoints.values()) {
         await brokerEndpoints.run(endpoint, () => brokerSupervision.cleanupOwnedChildren());
@@ -1208,17 +1260,20 @@ function verifiedBrokerProcess(
 export const verifiedBrokerProcessForTest = verifiedBrokerProcess;
 
 function verifiedOwnedLegacyBrokerProcess(runtime, port, statusBroker, portProcessResolver = discoverBrokerPortProcess) {
+    if (typeof runtime?.startedAt !== "string" || !runtime.startedAt || statusBroker?.startedAt !== runtime.startedAt) return null;
+    const statusPid = Number(statusBroker?.process?.pid);
+    if (Number.isInteger(statusPid) && statusPid > 0 && statusPid !== Number(runtime.pid)) return null;
+    return recordedBrokerProcess(runtime, port, portProcessResolver);
+}
+
+/** The broker that a server started, by its number, start, command and port. It needs no answer of the broker itself. */
+function recordedBrokerProcess(runtime, port, portProcessResolver) {
     if (runtime?.managedBy !== "device-lab-mcp"
         || !Number.isInteger(Number(runtime.pid))
         || typeof runtime.processStartToken !== "string"
-        || !runtime.processStartToken
-        || typeof runtime.startedAt !== "string"
-        || !runtime.startedAt
-        || statusBroker?.startedAt !== runtime.startedAt) {
+        || !runtime.processStartToken) {
         return null;
     }
-    const statusPid = Number(statusBroker?.process?.pid);
-    if (Number.isInteger(statusPid) && statusPid > 0 && statusPid !== Number(runtime.pid)) return null;
     const observed = portProcessResolver(Number(port));
     if (!observed
         || observed.pid !== Number(runtime.pid)
@@ -1487,7 +1542,7 @@ function launchedBrokerProcessVerification(runtime, port, host, statusBroker, op
     const attestedRuntime = statusPid === Number(runtime?.pid)
         && statusStartedAt
         && statusStartToken
-        && (!runtimeStartToken || runtimeStartToken === statusStartToken)
+        && (!runtimeStartToken || startTokenAgrees(statusPid, runtimeStartToken, statusStartToken))
         ? { ...runtime, startedAt: statusStartedAt, processStartToken: statusStartToken }
         : runtime;
     const verification = reusableBrokerProcessVerification(
@@ -1502,7 +1557,9 @@ function launchedBrokerProcessVerification(runtime, port, host, statusBroker, op
 export const launchedBrokerProcessVerificationForTest = launchedBrokerProcessVerification;
 
 async function terminateVerifiedBrokerRuntime(runtime, timeoutMs = 3000, options = {}) {
-    const verified = verifiedBrokerProcess(
+    const verified = options.silent ? recordedBrokerProcess(
+        runtime, Number(runtime?.port), options.portProcessResolver || discoverBrokerPortProcess,
+    ) : verifiedBrokerProcess(
         runtime,
         Number(runtime?.port),
         options.statusBroker || null,
@@ -1879,6 +1936,7 @@ async function brokerRpcRequestUncached(options = {}) {
                 method,
                 selected: null,
                 error: launch.error,
+                ...(launch.remedy ? { remedy: launch.remedy } : {}),
                 launch,
                 attempts: launch.attempts || [],
             };
@@ -2009,6 +2067,7 @@ async function brokerRpcRequestUncached(options = {}) {
             }
             observationRpcStarted = true;
             rpcAttemptStarted = true;
+            rpcRunning += 1;
             const response = await brokerRpcHttpJsonRequest({
                 host,
                 port: probeOptions.port,
@@ -2025,7 +2084,7 @@ async function brokerRpcRequestUncached(options = {}) {
                     ...authenticatedBrokerHeaders(token, owner, verifiedRuntime, requestBody),
                 },
                 body: requestBody,
-            });
+            }).finally(() => { rpcRunning -= 1; });
             const macosCreateExpired = macosCreateRemainingMs && waitBudget && waitBudget.remaining() <= 0;
             if (!macosCreateRemainingMs && waitBudget && waitBudget.remaining() <= 0) {
                 const error = new Error("broker RPC timed out");
@@ -2500,7 +2559,7 @@ async function brokerStatusScoped(options) {
         ? `host broker protocol mismatch; update host CCC and retry`
         : null;
     const warnings = [...containerContract.warnings, ...(ownerResolveWarning ? [ownerResolveWarning] : []), ...(compatibilityWarning ? [compatibilityWarning] : []), ...(ownerAuthWarning ? [ownerAuthWarning] : [])];
-    const remedies = [...containerContract.remedies, ...(ownerResolveRemedy ? [ownerResolveRemedy] : []), ...(compatibilityWarning ? ["Restart or upgrade the host ccc device broker before using host-backed tools."] : []), ...(ownerAuthWarning ? ["Reopen CCC from the host to restore the isolated owner credential mount."] : [])];
+    const remedies = [...containerContract.remedies, ...(ownerResolveRemedy ? [ownerResolveRemedy] : []), ...(compatibilityWarning ? ["Restart or upgrade the host ccc device broker before using host-backed tools."] : []), ...(launch?.remedy ? [launch.remedy] : []), ...(ownerAuthWarning ? ["Reopen CCC from the host to restore the isolated owner credential mount."] : [])];
     return {
         ownerId: owner,
         mode: launchIncompatible ? "broker-incompatible" : probe.available ? "host-broker-detected" : "broker-unavailable",

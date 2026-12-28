@@ -1,4 +1,5 @@
 import type { Kind } from "../../src/failure/domain/index.js";
+import type { Requests } from "./answers";
 import { RequestError } from "./contract";
 import { textOf } from "./errors";
 
@@ -123,8 +124,8 @@ export function createConnection({key,build}: {key: string; build: string}) {
         start: () => recover(250),
         online: () => online,
         reachable,
-        request: <T>(action: string, params: object = {}, signal?: AbortSignal) => send<T>(action,"/api","application/json",
-            JSON.stringify({...params,action}),signal),
+        request:(<T>(action: string, params: object = {}, signal?: AbortSignal) => send<T>(action,"/api","application/json",
+            JSON.stringify({...params,action}),signal)) as Requests,
         async image(project: string, session: string, image: Blob) {
             if (image.size > maxImageBytes) {
                 await loadTexts();

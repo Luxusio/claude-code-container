@@ -15,7 +15,7 @@ import { isWorktreeWorkspace, assertWorkspaceReady, getWorktreeGitMounts } from 
 import {
     ensureDockerRunning, inspectSessionContainerOwnership, getManagedProjectContainerIdentity, getContainerName, getContainerStatus,
     startProjectContainer, prepareProjectContainerStartup, withProjectContainerStateLockAsync, restoreCodexConfigHostOwnership, isContainerRunning,
-    prepareCodexConfigForContainer, syncClipboardShims, assertClipboardClientAssetsCurrent, ensureContainerManagerSocketAccess, isDockerDesktop,
+    prepareCodexConfigForContainer, syncClipboardShims, assertClipboardClientAssetsCurrent, ensureContainerManagerSocketAccess, installDockerNote, isDockerDesktop,
 } from "../../docker.js";
 import {
     acquireHostSessionOwnership, withProjectFamilyLifecycleLockAsync, withContainerLifecycleLockAsync,
@@ -117,6 +117,7 @@ export function presentContainerExecReport(report: ContainerExecReport): void {
         case "restarted": console.log("Container became unavailable during setup, restarting..."); return;
         case "mcp-forwarded": console.error(`MCP forwarded: ${report.names.join(", ")}`); return;
         case "environment-skipped": console.error(`Skipped ${report.keys.length} host env var(s) to keep exec size bounded; use --env KEY=VALUE for required overrides.`); return;
+        case "environment-multiline": console.error(`[ccc] Not passed on, because the value has more than one line: ${report.keys.join(", ")}`); return;
         case "codex-preparation": {
             const preparation = presentCodexLaunchPreparation({ ...report.result, command: [] });
             if (!preparation.ok) console.error(`[ccc] ${preparation.error}`);
@@ -201,7 +202,7 @@ export function createNativeContainerExecPorts(bindings: ContainerExecNativeBind
         assertCodexState: assertCodexStateAccessible,
         ensureCodexHarness,
         syncClipboard: id => syncClipboardShims(id, bindings.assetDirectory),
-        ensureSocketAccess: ensureContainerManagerSocketAccess,
+        ensureSocketAccess(id) { installDockerNote(id); ensureContainerManagerSocketAccess(id); },
         isRestartRequired: error => error instanceof ContainerRestartRequiredError || error instanceof ContainerSocketAccessError,
         attachClipboardImage: maybeAttachCodexClipboardImage,
         installProjectTools(target, workdir) {
@@ -252,6 +253,7 @@ export function createNativeContainerExecPorts(bindings: ContainerExecNativeBind
             const environment = intent.routed ? accountEnvironment(intent.environment) : intent.environment;
             const terminal = terminalEnvironment(process.env, process.platform, environment);
             const file = writeOwnedEnvFile(environment);
+            if (file.skipped.length > 0) presentContainerExecReport({ kind: "environment-multiline", keys: [...new Set(file.skipped)] });
             return {
                 runtime: intent.runtime, runner, prefix: ["exec", "-w", intent.workdir, "--env-file", file.path], target: intent.target,
                 command: intent.command.kind === "claude" ? [CLAUDE_BIN_PATH, ...intent.command.arguments] : [...intent.command.arguments],

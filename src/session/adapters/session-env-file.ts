@@ -46,11 +46,13 @@ function removeOwnedEnvFile(path: string, identity: EnvFileIdentity): void {
     }
 }
 
-function createNativeEnvFile(entries: Array<[string, string]>): { path: string; identity: EnvFileIdentity } {
+function createNativeEnvFile(entries: Array<[string, string]>): { path: string; identity: EnvFileIdentity; skipped: string[] } {
     const path = join(tmpdir(), `ccc-env-${randomBytes(6).toString("hex")}`);
     const lines: string[] = [];
+    // One line is one variable in this format. What cannot be written is named to the caller.
+    const skipped: string[] = [];
     for (const [key, value] of entries) {
-        if (value.includes("\n") || value.includes("\r") || value.includes("\0")) continue;
+        if (value.includes("\n") || value.includes("\r") || value.includes("\0")) { skipped.push(key); continue; }
         lines.push(`${key}=${value}`);
     }
     const fd = openSync(path, "wx", 0o600);
@@ -66,7 +68,7 @@ function createNativeEnvFile(entries: Array<[string, string]>): { path: string; 
         writeFileSync(fd, lines.join("\n") + "\n");
         closeAttempted = true;
         closeSync(fd);
-        return { path, identity };
+        return { path, identity, skipped };
     } catch (error) {
         // Without creating-FD identity even an empty placeholder is uncertain.
         let cleanupFailed = !identity;
@@ -85,12 +87,8 @@ function createNativeEnvFile(entries: Array<[string, string]>): { path: string; 
     }
 }
 
-export function writeNativeEnvFile(entries: Array<[string, string]>): string {
-    return createNativeEnvFile(entries).path;
-}
-
-export function writeOwnedNativeEnvFile(entries: Array<[string, string]>): { path: string; dispose(): void } {
-    const { path, identity } = createNativeEnvFile(entries);
+export function writeOwnedNativeEnvFile(entries: Array<[string, string]>): { path: string; dispose(): void; skipped: string[] } {
+    const { path, identity, skipped } = createNativeEnvFile(entries);
     let disposed = false;
     const dispose = (): void => {
         if (disposed) return;
@@ -107,5 +105,5 @@ export function writeOwnedNativeEnvFile(entries: Array<[string, string]>): { pat
         dispose();
         throw error;
     }
-    return { path, dispose };
+    return { path, dispose, skipped };
 }

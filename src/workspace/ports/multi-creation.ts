@@ -5,6 +5,8 @@ export interface MultiCreationRequest {
     readonly repositoryPath: string;
     readonly destinationPath: string;
     readonly branch: string;
+    /** The workspace is there from a creation that was killed. Only what is missing is added. */
+    readonly resume?: boolean;
 }
 
 export interface MultiCreationPorts<Prepared, Registration extends object | symbol, WorkspaceIdentity, CopiedIdentity extends object | symbol>

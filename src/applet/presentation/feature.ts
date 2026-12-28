@@ -31,7 +31,7 @@ export const createAppletFeature: FeatureFactory = context => {
             // Before anything is kept, so a user who does not allow it leaves nothing behind.
             await allowed(content.project);
             return put(requestId,content,rule);
-        },dropRule:rule => automations().drop(rule),
+        },hasRule:rule => automations().enabled?.(rule) !== undefined,dropRule:rule => automations().drop(rule),
         start:(rule,requestId,input) => automations().start(rule,requestId,input)});
     const changed = <T>(value: T) => { events.publish({type:"applet.changed"}); return value; };
     const known = (project: string) => { if (!projects.list(true).some(p => p.id === project)) throw new ServerError("unknown-project","등록한 프로젝트를 선택하세요."); };

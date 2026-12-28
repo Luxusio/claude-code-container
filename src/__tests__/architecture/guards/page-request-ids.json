@@ -1,0 +1,17 @@
+{
+  "web/app/client.ts": {
+    "randomUUID": 1
+  },
+  "web/assistant/panel.ts": {
+    "randomUUID": 1
+  },
+  "web/integrations/mapping.ts": {
+    "randomUUID": 1
+  },
+  "web/plugins/add.ts": {
+    "randomUUID": 1
+  },
+  "web/talk/view.ts": {
+    "randomUUID": 4
+  }
+}

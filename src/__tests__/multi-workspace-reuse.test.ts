@@ -162,7 +162,7 @@ describe.skipIf(process.platform === "win32")("multi workspace registry discover
         expect(created.output).toContain("No container runtime found");
         expect(additions()).toHaveLength(2);
         expect(detectWorktreeWorkspaceBranch(workspace)).toBe(branch);
-        expect(listWorkspaces(source)).toEqual([{ branch: "feature-reuse", path: workspace }]);
+        expect(listWorkspaces(source)).toEqual([{ branch: "feature/reuse", path: workspace }]);
         const listed = cli(source, ["@"]);
         expect(listed.status, listed.output).toBe(0);
         expect(listed.output).toContain("feature-reuse");

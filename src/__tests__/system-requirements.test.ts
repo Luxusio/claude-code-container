@@ -15,7 +15,7 @@ import { visualEditor } from "../../web/automation/editor.js";
 import type { Catalog, Definition } from "../../web/automation/model.js";
 import { notes } from "../../web/sessions/create.js";
 import { builtinSteps } from "../automation/adapters/steps.js";
-import { hostSocketAllowed } from "../container-restart-guidance.js";
+import { allowHostSocket, hostSocketAllowed } from "../docker-access.js";
 import { noted } from "../failure/adapters/incidents.js";
 import { nativeProjects } from "../project/composition/native.js";
 import { protectShell } from "../server/adapters/environments.js";
@@ -132,10 +132,27 @@ it("logs that the guard of a container did not start, without the path of the pr
 it("gives a new container the Docker socket only for the one documented value", () => {
     for (const value of [undefined,"","0","true"]) {
         vi.stubEnv("CCC_DOCKER_SOCKET",value);
-        expect(hostSocketAllowed(),String(value)).toBe(false);
+        expect(hostSocketAllowed("/work/none"),String(value)).toBe(false);
     }
     vi.stubEnv("CCC_DOCKER_SOCKET","1");
-    expect(hostSocketAllowed()).toBe(true);
+    expect(hostSocketAllowed("/work/none")).toBe(true);
+});
+
+it("gives the Docker socket to the containers of a folder that the user chose, until they take it back", () => {
+    vi.stubEnv("USERPROFILE",home);
+    vi.stubEnv("CCC_DOCKER_SOCKET",undefined);
+    const [shop,other] = ["shop","other"].map(name => join(home,name));
+    allowHostSocket(shop,true);
+    allowHostSocket(other,true);
+    allowHostSocket(other,false);
+    expect([shop,other].map(hostSocketAllowed)).toEqual([true,false]);
+    const file = join(home,".ccc","config.json"), saved = readFileSync(file,"utf8");
+    // What cannot be read allows nothing.
+    writeFileSync(file,"{");
+    expect(hostSocketAllowed(shop)).toBe(false);
+    writeFileSync(file,saved);
+    allowHostSocket(shop,false);
+    expect(JSON.parse(readFileSync(file,"utf8"))).toEqual({});
 });
 
 it("answers with exactly the documented fields of a session", async () => {
@@ -205,6 +222,8 @@ const writers: Record<string,string[]> = {
     "task/adapters/images.ts":["tasks/images/<project>/"],
     "task/adapters/store.ts":["tasks/<project>.json"],
     "server/composition/user-server.ts":[],
+    // Below ~/.ccc/run.
+    "session/adapters/session-claims-store.ts":[],
     "system/composition/server-process.ts":[],
     "terminal/composition/owner-process.ts":[],
     // Other folders than ~/.ccc/server.

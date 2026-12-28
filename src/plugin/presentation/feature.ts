@@ -19,6 +19,8 @@ const one = {plugin:id}, exact = {...one,revision};
 const chosen = z.union([z.literal("all"),z.array(z.uuid()).max(1000)]);
 const choices = z.array(z.object({value:z.string().min(1).max(500),label:z.string().trim().min(1).max(300)}));
 const uploadTime = 10 * 60000;
+/** An upload without a new part for this long gives way to another one. */
+const uploadPause = 15000;
 
 export const pluginFeature = (options: PluginOptions = {}): FeatureFactory => context => {
     const installed = createInstalled(context,options), {lifecycle,service,registry} = installed;
@@ -57,6 +59,7 @@ export const pluginFeature = (options: PluginOptions = {}): FeatureFactory => co
         return lifecycle.definitions(plugin).map(({key,title,type,choices,description}) => ({key,title,type,choices,description,
             ...(type === "secret" ? {saved:values[key] !== undefined} : {value:values[key]})}));
     }
+    const output = (id: string, revision: string) => [lifecycle.output(id,revision),installed.servers.output(id,revision)].filter(Boolean).join("\n");
     async function list() {
         const {plugins:all,holds} = lifecycle.view();
         const contributed = (items: Registration[]) => items.map(({kind,id,value}) => ({kind,id,title:(value as {title?: string}).title ?? id.slice(id.indexOf("/") + 1)}));
@@ -72,8 +75,8 @@ export const pluginFeature = (options: PluginOptions = {}): FeatureFactory => co
                     waiting:waiting && {...version(e,waiting),...await review(e,waiting)},
                     omitted:(waiting ?? current).omitted,doubtful:(waiting ?? current).doubtful,
                     versions:[...e.versions].sort((a,b) => b.at - a.at).map(v => version(e,v)),
-                    problem:e.problem && {...e.problem,...(failed && failed !== e.active ? {output:lifecycle.output(e.id,failed)} : {})},
-                    settings:registry.reserved(e.id) ? [] : settings(e.id),contributions:contributed(registry.of(e.id).filter(r => r.kind !== "settings")),output:e.active ? lifecycle.output(e.id,e.active) : "",
+                    problem:e.problem && {...e.problem,...(failed && failed !== e.active ? {output:output(e.id,failed)} : {})},
+                    settings:registry.reserved(e.id) ? [] : settings(e.id),contributions:contributed(registry.of(e.id).filter(r => r.kind !== "settings")),output:e.active ? output(e.id,e.active) : "",
                     inUse:[...new Set(holds.filter(h => h.plugin === e.id).map(h => h.holder))].length};
             })),
         };
@@ -103,6 +106,11 @@ export const pluginFeature = (options: PluginOptions = {}): FeatureFactory => co
             pluginUpload:action(z.strictObject({upload:z.uuid(),index:z.int().nonnegative(),data:z.string().min(1).max(100000)}),({upload,index,data}) => {
                 for (const [key,{at}] of uploads) if (Date.now() - at > uploadTime) uploads.delete(key);
                 const current = uploads.get(upload) ?? {parts:[],size:0,at:0};
+                // Nobody says that an upload was given up, for example by loading the page again.
+                if (!uploads.has(upload) && uploads.size >= 3) {
+                    const [oldest,{at}] = [...uploads].sort(([,a],[,b]) => a.at - b.at)[0];
+                    if (Date.now() - at > uploadPause) uploads.delete(oldest);
+                }
                 if (!uploads.has(upload) && uploads.size >= 3) throw new PluginError("busy","다른 파일을 올리는 중입니다. 잠시 후 다시 시도하세요.");
                 if (index > current.parts.length) throw new PluginError("upload-incomplete","파일의 일부가 빠졌습니다. 다시 선택하세요.");
                 current.size += data.length - (current.parts[index]?.length ?? 0);

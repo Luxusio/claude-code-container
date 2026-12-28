@@ -1,7 +1,10 @@
 import { sameWords } from "./files.js";
+import { wordsIn, type Proof } from "./wrapped.js";
 /** One thing in the conversation of a session, as its CLI wrote it down. `id` stays the same while the entry changes. */
 export type TalkEntry = {id: string; at: number} & (
     | {kind: "user"; text: string; files?: number}
+    /** A message with tags that programs put into it. `wrapped.ts` tells what they hold. */
+    | {kind: "wrapped"; raw: string; proof?: Proof; files?: number}
     | {kind: "answer"; text: string}
     /** Something the agent did. `about`: the file, command or question it was about. */
     | {kind: "step"; tool: string; about: string; state: "running" | "done" | "failed"}
@@ -22,9 +25,11 @@ export const record = (value: unknown) => isRecord(value) ? value : {};
 export const list = (value: unknown) => Array.isArray(value) ? value.map(record) : [];
 export const word = (value: unknown) => typeof value === "string" ? value : "";
 
+/** What the user said in this entry. Undefined: nothing in it is from them. */
+export const saidIn = (e: TalkEntry) => e.kind === "user" ? e.text : e.kind === "wrapped" ? wordsIn(e.raw,e.proof) || undefined : undefined;
 /** Finds messages of the user by their text. Each entry stands for one message. `at`: when it was sent, by the clock of the same computer. */
 export function finder(entries: readonly TalkEntry[]) {
-    const there = entries.filter(e => e.kind === "user");
+    const there = entries.flatMap(e => { const text = saidIn(e); return text === undefined ? [] : [{at:e.at,text}]; });
     return (text: string, at: number) => {
         const i = there.findIndex(e => e.at >= at - 1000 && sameWords(e.text) === sameWords(cut(text.trim(),longest.text)));
         return i >= 0 && there.splice(i,1).length > 0;
