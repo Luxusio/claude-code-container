@@ -1,6 +1,6 @@
 import { readDeviceLabFileIdentity, readDeviceLabFileIdentityAsync } from '../../../device-lab-file-identity.js';
 import { createHash, randomBytes } from "crypto";
-import { closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync } from "fs";
+import { closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync } from "fs";
 import { promises as fsPromises } from "fs";
 import { dirname, join, resolve } from "path";
 import { assertDeviceLabPathWithinRoot, readDeviceLabStateFile } from "../../../device-lab-state-file.js";
@@ -100,16 +100,47 @@ export function hyperVOwnerImageProfileRoot(privateRoot: string, ownerId: string
     return join(privateRoot, "owners", ownerId, "images", "hyper-v", profile);
 }
 
+// Written before the first file of an acquisition and removed after its manifest is committed (or
+// after its files are gone). While it is there, base.vhdx without a manifest is that acquisition's.
+const ACQUISITION_RECORD = ".acquisition.json";
+// Names that only an acquisition uses. The .retained names were given to files of failed acquisitions.
+const ACQUISITION_LEFTOVER = /^(?:base\.partial\.vhdx|\.acquire-work|\.(?:partial|work)-uncertain-[a-f0-9]{24}\.retained)$/;
+// A staged copy of an imported image and its manifest before publication.
+const IMPORT_LEFTOVER = /^\.source-[a-f0-9]{24}\.vhdx$/;
+
+function removeImageArtifact(profileRoot: string, path: string): void {
+    const metadata = lstatSync(path);
+    if (metadata.isDirectory() && !metadata.isSymbolicLink()) {
+        quarantineAndRemoveDirectory(path, (candidate) => {
+            assertDeviceLabPathWithinRoot(profileRoot, candidate, "hyper-v-base-image-cleanup");
+            assertNoSymlinkPathComponents(candidate, "hyper-v-base-image-cleanup");
+        });
+    } else {
+        rmSync(path, { force: true });
+    }
+}
+
+function beginHyperVImageAcquisition(profileRoot: string): undefined {
+    if (hyperVImageEntryPresent(join(profileRoot, "base.vhdx"))) throw new Error("hyper-v-base-image-unmanaged-existing");
+    writeJsonFileAtomically(join(profileRoot, ACQUISITION_RECORD), { version: 1, startedAt: new Date().toISOString() });
+    return undefined;
+}
+
+/**
+ * Removes what an acquisition left behind. The caller holds the preparation lock, so no other
+ * acquisition is running. A native child that outlived its broker still has its files open: the
+ * removal then fails, the record stays and the next run tries again.
+ */
 export function cleanupIncompleteHyperVImageArtifacts(profileRoot: string): void {
     assertNoSymlinkPathComponents(profileRoot, "hyper-v-base-image-cleanup");
-    rmSync(join(profileRoot, "base.partial.vhdx"), { force: true });
-    const acquireWork = join(profileRoot, ".acquire-work");
-    if (existsSync(acquireWork)) {
-        quarantineAndRemoveDirectory(acquireWork, (path) => {
-            assertDeviceLabPathWithinRoot(profileRoot, path, "hyper-v-base-image-cleanup");
-            assertNoSymlinkPathComponents(path, "hyper-v-base-image-cleanup");
-        });
+    const record = join(profileRoot, ACQUISITION_RECORD);
+    const recorded = hyperVImageEntryPresent(record);
+    const leftovers = readdirSync(profileRoot).filter((name) => ACQUISITION_LEFTOVER.test(name));
+    if (recorded && !hyperVImageEntryPresent(join(profileRoot, "manifest.json")) && hyperVImageEntryPresent(join(profileRoot, "base.vhdx"))) {
+        leftovers.push("base.vhdx");
     }
+    for (const name of leftovers) removeImageArtifact(profileRoot, join(profileRoot, name));
+    if (recorded) rmSync(record, { force: true });
     for (const sourceCache of [join(profileRoot, "source.vmdk"), join(profileRoot, "source.vhdx.zip"), join(profileRoot, "source.vhd.tar.gz"), join(profileRoot, "source.qcow2")]) {
         try {
             const archiveMetadata = lstatSync(sourceCache);
@@ -121,14 +152,7 @@ export function cleanupIncompleteHyperVImageArtifacts(profileRoot: string): void
                 && archiveMetadata.size > 0
                 && archiveMetadata.size <= HYPER_V_AUTOMATIC_SOURCE_CACHE_LIMIT_BYTES;
             if (!validRetryCache) {
-                if (archiveMetadata.isDirectory() && !archiveMetadata.isSymbolicLink()) {
-                    quarantineAndRemoveDirectory(sourceCache, (path) => {
-                        assertDeviceLabPathWithinRoot(profileRoot, path, "hyper-v-base-image-cache-cleanup");
-                        assertNoSymlinkPathComponents(path, "hyper-v-base-image-cache-cleanup");
-                    });
-                } else {
-                    rmSync(sourceCache, { force: true });
-                }
+                removeImageArtifact(profileRoot, sourceCache);
             }
         } catch (error) {
             if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") throw error;
@@ -154,23 +178,6 @@ function assertAutomaticFileIdentity(path: string, expected: AutomaticArtifactId
     const current = automaticArtifactIdentity(path);
     if (!current || current.directory || current.dev !== expected.dev || current.ino !== expected.ino) {
         throw new Error(`${label}-identity-changed`);
-    }
-}
-
-function cleanupOwnedAutomaticArtifacts(profileRoot: string, owned: Map<string, AutomaticArtifactIdentity>): void {
-    for (const path of [join(profileRoot, "base.partial.vhdx"), join(profileRoot, ".acquire-work")]) {
-        const expected = owned.get(path);
-        if (!expected) continue;
-        const current = automaticArtifactIdentity(path);
-        if (!current || current.dev !== expected.dev || current.ino !== expected.ino || current.directory !== expected.directory) continue;
-        if (current.directory) {
-            quarantineAndRemoveDirectory(path, (candidate) => {
-                assertDeviceLabPathWithinRoot(profileRoot, candidate, "hyper-v-base-image-cleanup");
-                assertNoSymlinkPathComponents(candidate, "hyper-v-base-image-cleanup");
-            });
-        } else {
-            rmSync(path);
-        }
     }
 }
 
@@ -528,7 +535,6 @@ export function readHyperVImageManifestMetadata(
             || typeof value.virtualSizeBytes !== "number"
             || !Number.isSafeInteger(value.virtualSizeBytes)
             || value.virtualSizeBytes <= 0
-            || (value.vhdType !== "Fixed" && value.virtualSizeBytes < value.sizeBytes)
             || (value.vhdType !== "Dynamic" && value.vhdType !== "Fixed")
             || typeof value.preparedAt !== "string") {
             throw new Error("hyper-v-base-image-manifest-invalid");
@@ -626,22 +632,17 @@ export function inspectHyperVUbuntuImageCache(privateRoot: string, ownerId: stri
         return profileConflict;
     }
     if (HYPER_V_IMAGE_OWNER_ID_PATTERN.test(ownerId)) {
+        const ownerProfileRoot = hyperVOwnerImageProfileRoot(privateRoot, ownerId, "ubuntu-lts");
         try {
-            readHyperVImageManifestMetadata(privateRoot, "ubuntu-lts", hyperVOwnerImageProfileRoot(privateRoot, ownerId, "ubuntu-lts"), true);
-            return { state: "valid", source: "owner" };
-        } catch { /* create falls back to the shared automatic cache */ }
+            // Without an imported image create uses the shared automatic cache; a damaged one is refused.
+            if (hyperVImageEntryPresent(join(ownerProfileRoot, "manifest.json"))) {
+                readHyperVImageManifestMetadata(privateRoot, "ubuntu-lts", ownerProfileRoot, true);
+                return { state: "valid", source: "owner" };
+            }
+        } catch { return profileConflict; }
     }
     // A restorable prior pair is retired and reacquired, like a prior-catalog manifest in place.
-    if (priorRestorable) {
-        try {
-            return hyperVImageEntryPresent(join(globalProfileRoot, "base.partial.vhdx"))
-                || hyperVImageEntryPresent(join(globalProfileRoot, ".acquire-work"))
-                ? { state: "conflict", code: "hyper-v-base-image-artifact-owner-unknown" }
-                : { state: "acquisition-required" };
-        } catch {
-            return profileConflict;
-        }
-    }
+    if (priorRestorable) return { state: "acquisition-required" };
     try {
         readHyperVImageManifestMetadata(privateRoot, "ubuntu-lts", globalProfileRoot, false);
         return { state: "valid", source: "global" };
@@ -653,12 +654,8 @@ export function inspectHyperVUbuntuImageCache(privateRoot: string, ownerId: stri
             // reacquired; any other manifest that failed validation is left for the operator.
             if (!knownPriorAutomaticImageMetadata(globalProfileRoot, manifestPath, imagePath)) return profileConflict;
             priorCatalog = true;
-        } else if (hyperVImageEntryPresent(imagePath)) {
+        } else if (hyperVImageEntryPresent(imagePath) && !hyperVImageEntryPresent(join(globalProfileRoot, ACQUISITION_RECORD))) {
             return { state: "conflict", code: "hyper-v-base-image-unmanaged-existing" };
-        }
-        if (hyperVImageEntryPresent(join(globalProfileRoot, "base.partial.vhdx"))
-            || hyperVImageEntryPresent(join(globalProfileRoot, ".acquire-work"))) {
-            return { state: "conflict", code: "hyper-v-base-image-artifact-owner-unknown" };
         }
         // Retirement refuses to overwrite the backups an earlier retirement left beside a complete pair.
         if (priorCatalog && backupPresent) return profileConflict;
@@ -761,8 +758,9 @@ export async function resolveHyperVImageForCreateOutcome(
         licenseAccepted: (root) => Boolean(readHyperVWindowsEvaluationReceipt(root)),
         artifactIdentity: automaticArtifactIdentity,
         assertFileIdentity: (path, expected, label) => { assertAutomaticFileIdentity(path, expected, label); return undefined; },
-        cleanupOwnedArtifacts: (root, owned) => { cleanupOwnedAutomaticArtifacts(root, owned); return undefined; },
-        quarantineUncertainArtifact: quarantineUncertainAutomaticArtifact,
+        beginAcquisition: beginHyperVImageAcquisition,
+        settleAcquisition: (root) => { cleanupIncompleteHyperVImageArtifacts(root); return undefined; },
+        abandonedImports: (root) => readdirSync(root).filter((name) => IMPORT_LEFTOVER.test(name)).map((name) => join(root, name)),
         knownPriorImage: (profile, root, deadline) => isKnownPriorAutomaticImage(profile, root, deadline, now),
         recoverPriorImage: (root, deadline) => recoverPriorAutomaticImage(root, deadline, now),
         retirePriorImage: (root, prior, deadline) => retireKnownPriorAutomaticImage(root, prior, deadline, now),

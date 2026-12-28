@@ -1,5 +1,6 @@
 import { createHash } from "crypto";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "fs";
+import { constants, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "fs";
+import { promises as fsPromises } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -7,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { hyperVOwnerImageProfileRoot, readHyperVImageManifestMetadata, resolveHyperVImageForCreate, type HyperVImageStoreRuntime } from "@ccc/device-lab/device-lab/broker/hyper-v/image-store.js";
 import { HYPER_V_WINDOWS_POWERSHELL_MEMORY_BOOTSTRAP } from "@ccc/hyper-v/low-level/powershell-transport.js";
 
-type Variant = "normal" | "fixed" | "mbr" | "mount-response-lost" | "dismount-malformed" | "detach-unconfirmed" | "readback-failed" | "hash-changed" | "unsupported-partition" | "invalid-vhd" | "unsupported-vhd-type" | "deadline-expire" | "manifest-created-race" | "final-clock-change";
+type Variant = "normal" | "fixed" | "full-dynamic" | "mbr" | "mount-response-lost" | "dismount-malformed" | "detach-unconfirmed" | "readback-failed" | "hash-changed" | "unsupported-partition" | "invalid-vhd" | "unsupported-vhd-type" | "deadline-expire" | "manifest-created-race" | "final-clock-change";
 const roots: string[] = [];
 afterEach(() => { vi.restoreAllMocks(); for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
@@ -60,7 +61,7 @@ function fixture(variant: Variant = "normal", now?: () => number, finalInspectio
                     }
                     return success([{
                     path: request.path, vhdFormat: "VHDX", vhdType: variant === "invalid-vhd" ? "Differencing" : variant === "unsupported-vhd-type" ? "FutureType" : variant === "fixed" ? "Fixed" : "Dynamic",
-                    parentPath: null, virtualSizeBytes: variant === "fixed" ? 8 : 64 * 1024 * 1024 * 1024,
+                    parentPath: null, virtualSizeBytes: variant === "fixed" || variant === "full-dynamic" ? 8 : 64 * 1024 * 1024 * 1024,
                     fileSizeBytes: readFileSync(request.path || "").length,
                     }]);
                 }
@@ -96,11 +97,41 @@ describe("imported Hyper-V image transaction", () => {
             sha256: createHash("sha256").update("source-vhdx-bytes").digest("hex"),
         }));
         expect(test.operations.map(({ operation }) => operation)).toEqual([
-            "Get-VHD", "Mount-VHD", "Dismount-VHD", "Get-VHD", "Get-VHD",
+            "Get-VHD", "Mount-VHD", "Dismount-VHD", "Get-VHD",
         ]);
         expect(test.operations[1]?.path).toBe(test.operations[2]?.path);
         expect(test.operations[1]?.path).toMatch(/\.source-[a-f0-9]{24}\.vhdx$/);
         expect(readdirSync(test.profileRoot).filter((name) => name.startsWith(".source-"))).toEqual([]);
+    });
+
+    it("copies the imported image once and removes copies that an interrupted import left", async () => {
+        const test = fixture();
+        mkdirSync(test.profileRoot, { recursive: true });
+        const abandoned = join(test.profileRoot, `.source-${"b".repeat(24)}.vhdx`);
+        writeFileSync(abandoned, "half a copy");
+        writeFileSync(join(test.profileRoot, "source-of-mine.vhdx"), "mine");
+        const open = vi.spyOn(fsPromises, "open");
+        expect(await test.prepare()).toEqual(expect.objectContaining({ ok: true, prepared: true }));
+        const copies = open.mock.calls.filter(([path, flags]) => /\.source-[a-f0-9]{24}\.vhdx$/.test(String(path)) && Number(flags) & constants.O_CREAT);
+        expect(copies).toHaveLength(1);
+        expect(test.operations[0]).toMatchObject({ operation: "Dismount-VHD", path: abandoned });
+        expect(readdirSync(test.profileRoot).filter((name) => name !== "prepare.lock").sort()).toEqual(["base.vhdx", "manifest.json", "source-of-mine.vhdx"]);
+    });
+
+    it("accepts a full dynamic VHDX, which is larger than its virtual size", async () => {
+        const test = fixture("full-dynamic");
+        expect(await test.prepare()).toEqual(expect.objectContaining({ ok: true, prepared: true }));
+        expect(readHyperVImageManifestMetadata(test.privateRoot, "windows-11", test.profileRoot, true)).toMatchObject({ vhdType: "Dynamic", virtualSizeBytes: 8 });
+    });
+
+    it("says how to replace an imported image", async () => {
+        const test = fixture();
+        expect((await test.prepare()).ok).toBe(true);
+        writeFileSync(test.sourceImage, "an updated image");
+        const result = await test.prepare();
+        expect(result).toMatchObject({ ok: false, status: 409, error: "hyper-v-base-image-profile-conflict" });
+        expect((result as { remedy?: string }).remedy).toContain("~/.ccc/device-broker-private/owners/owner/images/hyper-v/windows-11");
+        expect(readFileSync(test.imagePath, "utf8")).toBe("source-vhdx-bytes");
     });
 
     it("dismounts a transaction-owned image after losing the mount response", async () => {
@@ -224,7 +255,7 @@ describe("imported Hyper-V image transaction", () => {
             sha256: createHash("sha256").update("source-vhdx-bytes").digest("hex"),
         }));
         expect(test.operations.map(({ operation }) => operation)).toEqual([
-            "Get-VHD", "Mount-VHD", "Dismount-VHD", "Get-VHD", "Get-VHD",
+            "Get-VHD", "Mount-VHD", "Dismount-VHD", "Get-VHD",
         ]);
         expect(readdirSync(test.profileRoot).filter((name) => name.startsWith(".source-"))).toEqual([]);
     });
