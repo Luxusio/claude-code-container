@@ -188,6 +188,16 @@ it("keeps words for the session of now away from an earlier one whose window was
     expect(page.field().value).toBe(""); page.beside("b"); expect(page.field().value).toBe("지금 세션에");
 });
 
+it("keeps the words of this window when a later one of the same session is closed", async () => {
+    const row = (client: string, name: string, value: object): [string,Words] => [client + name,{key:client + name,client,at:1,text:JSON.stringify([name,JSON.stringify(value)])}];
+    const page = await pages(new Map([row("tab","talk-of s",{key:"thread s",since:1}),row("tab","talk thread s",{draft:"이 창",since:1}),
+        row("gone","talk-of s",{key:"thread s",since:2}),row("gone","talk thread s",{draft:"닫은 창",since:2})]))();
+    page.alone();
+    await vi.waitFor(() => { expect(page.field().value).toBe("닫은 창\n\n이 창"); });
+    page.beside(); expect(page.field().value).toBe("닫은 창\n\n이 창");
+    page.alone(); expect(page.field().value).toBe("닫은 창\n\n이 창");
+});
+
 it.each([["talk s","talk-of s"],["talk-of s","talk s"]])("shows what closed windows left, also if %s comes first", async (...order) => {
     // One window showed the session by itself, the other one the conversation of the project.
     const left: Words[] = [["talk s",{draft:"다음 질문"}],["talk-of s",{key:"thread s",since:1}]].map(([name,value],i) => ({key:"gone " + i,client:"gone",at:i + 1,text:JSON.stringify([name,JSON.stringify(value)])}));

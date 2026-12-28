@@ -85,7 +85,7 @@ function createRooms() {
     const rooms: typeof store = {...store,save() { store.save(); names.save(); }};
     /** By session: the conversation that it shows, if the page has another key for that. A session that goes on with it takes this along.
      *  Kept as long as something of the user is kept there, or the page of the session would not find that after a reload. */
-    const laterKeys = new Map<string,string>(), names = createDrafts<{key: string; since: number; /** Its words may be known a moment later than this. */ found?: true}>({fresh:() => ({key:"",since:0}),written:() => false,join:(_,b) => b,
+    const laterKeys = new Map<string,string>(), names = createDrafts<{key: string; since: number; /** Its words may be known a moment later than this. */ found?: true}>({fresh:() => ({key:"",since:0}),written:() => false,join:(a,b) => a.since > b.since ? a : b,
         kept:{name:"talk-of",out({key,since,found}) { const its = store.known(key); return (its ? roomOut(its) : found) ? {key,since} : undefined; },in:value => ({...value as {key: string; since: number},found:true})},
         moved(from,session) {
             const name = names.known(session);
