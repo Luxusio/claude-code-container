@@ -6,11 +6,11 @@ import { createContainerExec } from "../../container/application/container-exec.
 import { createNativeContainerDestructiveLifecycle } from "../../container/composition/container-destructive-lifecycle.js";
 import { createNativeContainerExecPorts } from "../../container/composition/container-exec.js";
 import { ensureDirs } from "../../container/composition/host-directories.js";
+import { ContainerReplacementDeclinedError } from "../../container/domain/container-replacement.js";
 import type { ContainerExecPorts } from "../../container/ports/container-exec.js";
 import { bindNativeRuntimeInvocation, getRuntimeInvocation, runWithNativeRuntimeInvocation } from "../../container-runtime.js";
 import { cleanupOwnerDevices } from "../../device-lab-cleanup.js";
 import { ensureDockerRunning, getContainerName, inspectSessionContainerOwnership, prepareProjectContainerStartup } from "../../docker.js";
-import { hostSocketAllowed } from "../../docker-access.js";
 import { normalizeProfile } from "../../home-layout.js";
 import { getSessionLockClaimsForContainer, observeActiveSessionsForContainer, withContainerLifecycleLock } from "../../session.js";
 import { getProjectId } from "../../utils.js";
@@ -38,7 +38,7 @@ function whileRunning(id: string) {
 }
 
 /** The start of every ccc command, with its locks, mount checks and worktree protection. Differences:
- *  nothing of the project runs (no mise trust or install), an existing container is never replaced,
+ *  nothing of the project runs (no mise trust or install), nobody is asked whether an existing container may be replaced,
  *  and instead of a command the claim stays until the container ends. */
 export async function prepare(job: Job, progress: Progress, ready: () => void) {
     const {root} = job, profile = normalizeProfile(job.profile);
@@ -46,26 +46,16 @@ export async function prepare(job: Job, progress: Progress, ready: () => void) {
     const before = observeContainer(root,job.profile);
     if (before.state === "unavailable") throw new JobError(before.reason ?? "engine-unavailable","Docker is not available. Start it, then try again.");
     if (before.state === "unverified") throw new JobError("container-unverified","The container with this name could not be verified as this project's own. It was left unchanged.");
-    if (before.socket && !hostSocketAllowed(root))
-        throw new JobError("replace-needed","The existing container can control the Docker of this computer. It was left unchanged. Replace it to continue without that access.");
     if (before.state === "running" && before.kept) return ready();
-    let refused = false;
     const native = createNativeContainerExecPorts({ensureDirectories:ensureDirs,ensureProjectTools:async () => undefined,assetDirectory:dirname(entry),trustedCliPath:entry});
     const ports: ContainerExecPorts<string> = {...native,
         acquireOwnership:(request,inspect) => native.acquireOwnership({...request,toolName:keeper},inspect),
-        prepareContainer(restriction) {
+        prepareContainer(existing) {
             progress("image");
-            const startup = native.prepareContainer(restriction);
+            const startup = native.prepareContainer(existing);
             return {...startup,start(path,ensureDirectories,options) {
                 progress("starting");
-                // Replacing loses files. That is a request of its own.
-                const replacementGuard = () => {
-                    refused = true;
-                    return false;
-                };
-                const name = startup.start(path,ensureDirectories,{...options,replacementGuard});
-                refused = false; // A running container that is still compatible is used as it is.
-                return name;
+                return startup.start(path,ensureDirectories,options);
             }};
         },
         report(event) { if (event.kind === "progress" && (event.phase === "uv" || event.phase === "clipboard")) progress("setup"); },
@@ -81,8 +71,8 @@ export async function prepare(job: Job, progress: Progress, ready: () => void) {
     try { await runWithNativeRuntimeInvocation(getRuntimeInvocation(),() => createContainerExec(ports).exec(root,[keeper],{interactive:false},profile)); }
     catch (failure) {
         const error: unknown = failure instanceof AggregateError ? failure.errors[0] : failure;
-        if (refused || native.isRestartRequired((error as Error).cause ?? error) || native.isRestartRequired(error))
-            throw new JobError("replace-needed","The existing container no longer matches this CCC version or its settings. It was left unchanged. Replace it to continue.");
+        // Replacing loses files. That is a request of its own, so nobody is asked here.
+        if (error instanceof ContainerReplacementDeclinedError || native.isRestartRequired(error)) throw new JobError("replace-needed",(error as Error).message);
         throw error;
     }
 }

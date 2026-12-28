@@ -1,6 +1,5 @@
 import type {
     LiveSourceProof,
-    MountPresencePolicy,
     MountVerification,
     ObservedMountContract,
 } from "../domain/mount-verification.js";
@@ -50,11 +49,8 @@ export interface ContainerMountVerificationPorts {
 }
 
 export interface ContainerMountVerification {
-    verifyExisting(
-        observed: ObservedMountContract[],
-        policy: MountPresencePolicy,
-        allowUnexpected?: boolean,
-    ): MountVerification;
+    /** The required mounts of a container that may have others, too. */
+    verifyExisting(observed: ObservedMountContract[]): MountVerification;
     preflightStopped(observed: ObservedMountContract[]): StoppedMountPreflight;
     verifyCreated(expectedId: string, expectedProjectIdentity: string): MountVerification;
 }

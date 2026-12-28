@@ -21,7 +21,6 @@ export interface ContainerExecMount {
     hostPath: string;
     containerPath: string;
     identity: { realpath: string; dev: string; ino: string };
-    presence: "core" | "additive";
 }
 export interface ContainerExecReadinessPorts {
     running(id: string, target: "id"): boolean;
@@ -131,7 +130,8 @@ export interface ContainerLifecyclePorts {
     askReplacement(replacement: ContainerReplacement): Promise<boolean | undefined>;
     /** Answers the port of the device broker for this session, unless it is the one that every container knows. */
     prepareDeviceBroker(path: string, profile?: string): Promise<number | undefined>;
-    prepareContainer(restriction?: { existingContainerId: string } | { joinedContainerId?: string }): { start: (path: string, ensureDirectories: () => void, options: ContainerStartOptions) => string; initialize(id: string): void };
+    /** `existing`: a container that is there. It keeps its own image, so none is pulled or built for it. */
+    prepareContainer(existing?: string): { start: (path: string, ensureDirectories: () => void, options: ContainerStartOptions) => string; initialize(id: string): void };
     stateLock<T>(operation: (guard: RuntimeBindGuard) => Promise<T> | T): Promise<T>;
     lifecycleLock<T>(prefix: string, operation: () => Promise<T> | T): Promise<T>;
     setupLock<T>(prefix: string, operation: () => Promise<T> | T): Promise<T>;

@@ -26,7 +26,6 @@ export interface WorktreeGitMount {
     hostPath: string;
     containerPath: string;
     identity: DirectoryIdentity;
-    presence: "core" | "additive";
 }
 
 function trackedWorktreeGitFiles(
@@ -389,7 +388,7 @@ export function getWorktreeGitMounts(
         const key = `${hostPath}:${containerPath}`;
         if (!seen.has(key)) {
             seen.add(key);
-            mounts.push({ hostPath, containerPath, identity, presence: "core", ...(readonly ? { readonly } : {}) });
+            mounts.push({ hostPath, containerPath, identity, ...(readonly ? { readonly } : {}) });
         } else if (Boolean(mounts.find(m => m.containerPath === containerPath)?.readonly) !== readonly) {
             throw new Error(`Conflicting Git mount access at '${containerPath}'.`);
         }

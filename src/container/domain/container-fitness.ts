@@ -7,9 +7,9 @@ export interface FolderFact {
     /** "foreign": another source than any that CCC would give there. "unknown": the engine or the disk gave no clear answer. */
     source: "ours" | "foreign" | "unknown";
     writable: boolean;
-    /** CCC would only let it be read there, and never made it writable in an earlier version either. */
+    /** It may only be read there. A container that could write there is still used for as long as it runs. */
     readOnlyExpected: boolean;
-    /** What a running container has there is no longer what stands at that path on the computer. "unknown": it could not be compared. */
+    /** What a running container writes to is no longer what stands at that path on the computer. "unknown": it could not be compared. */
     current: "yes" | "replaced" | "unknown";
 }
 
@@ -27,8 +27,6 @@ export interface ContainerFacts {
     engineSocket: boolean;
     engineSocketAllowed: boolean;
     folders: readonly FolderFact[] | undefined;
-    /** What the engine said when it could not start the container. */
-    startFailure?: string;
 }
 
 /** `leave`: nothing is started, stopped or removed. `anew`: only after a yes. `restart`: loses no files. */
@@ -37,27 +35,41 @@ export type ContainerFitness =
     | { kind: "leave" | "restart"; reason: string }
     | { kind: "anew"; because: "access" | "user" | "shape" | "start"; reason: string };
 
+/** The engine could not start a container that was fit for use, and said this. */
+export interface RefusedStart { kind: "refused-start"; startFailure: string }
+
 /** The only place that decides whether a container is used as it is. That CCC would make it differently today is no reason. */
-export function containerFitness(facts: ContainerFacts, lowestShape = LOWEST_SHAPE): ContainerFitness {
+export function containerFitness(facts: ContainerFacts | RefusedStart, lowestShape = LOWEST_SHAPE): ContainerFitness {
     const leave = (reason: string): ContainerFitness => ({ kind: "leave", reason });
+    if ("startFailure" in facts) return { kind: "anew", because: "start", reason: `the engine cannot start it: ${facts.startFailure}` };
     if (facts.ours === false) return leave("it is not the container that CCC made for this project");
     const { folders, foreignDevices } = facts;
     if (facts.ours === undefined || facts.running === undefined || facts.privileged === undefined || facts.sameUser === undefined
         || !folders || !foreignDevices) return leave("the engine did not say everything about it");
 
     const access = facts.privileged ? "it may do everything on this computer"
-        : facts.engineSocket && !facts.engineSocketAllowed ? "it can control the container engine of this computer"
+        : facts.engineSocket && !facts.engineSocketAllowed ? "it can control Docker on this computer. To allow that for this project instead: ccc docker-access on"
         : foreignDevices.length ? `it has the device ${foreignDevices[0]}`
         : folders.filter(folder => folder.source === "foreign").map(folder => `it has another folder of this computer at ${folder.place}`)[0]
-            ?? folders.filter(folder => folder.writable && folder.readOnlyExpected).map(folder => `it can write in ${folder.place}`)[0];
+            ?? folders.filter(folder => !facts.running && folder.writable && folder.readOnlyExpected).map(folder => `it can write in ${folder.place}`)[0];
     if (access) return { kind: "anew", because: "access", reason: access };
     if (!facts.sameUser) return { kind: "anew", because: "user", reason: "it was made for another user ID, so files would get the wrong owner" };
     if ((facts.shape ?? 0) < lowestShape) return { kind: "anew", because: "shape", reason: "this version of CCC no longer works with it" };
-    if (facts.startFailure !== undefined) return { kind: "anew", because: "start", reason: `the engine cannot start it (${facts.startFailure})` };
 
     const unknown = folders.find(folder => folder.source === "unknown" || facts.running && folder.current === "unknown");
     if (unknown) return leave(`CCC could not tell which folder it has at ${unknown.place}`);
     const replaced = facts.running ? folders.find(folder => folder.current === "replaced") : undefined;
     if (replaced) return { kind: "restart", reason: `another folder is on this computer now than the one it has at ${replaced.place}` };
     return { kind: "use" };
+}
+
+/** What an older container that is used does without, and how to get a new one. Undefined: nothing. */
+export function olderContainerNote(older: { madeBy?: string; version: string; withoutDocker: boolean; without: readonly string[] }): string | undefined {
+    const lacks = [
+        ...older.madeBy !== older.version ? [`has the system and browser of ${older.madeBy ? `CCC ${older.madeBy}` : "an earlier CCC"}`] : [],
+        ...older.withoutDocker ? ["was made without Docker access"] : [],
+        ...older.without.length ? [`was made without ${older.without.join(", ")}`] : [],
+    ];
+    return lacks.length ? `The container of this project goes on as it is. It ${lacks.join(" and ")}. `
+        + "For a new one: ccc rm, then ccc. What was installed or saved in this one outside of the project is lost then." : undefined;
 }

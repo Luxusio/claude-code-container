@@ -23,18 +23,26 @@ describe("whether an existing container is used", () => {
 
     it.each<[string, string, Partial<ContainerFacts>]>([
         ["access", "may do everything", { privileged: true }],
-        ["access", "control the container engine", { engineSocket: true }],
+        ["access", "can control Docker", { engineSocket: true }],
         ["access", "/dev/sda", { foreignDevices: ["/dev/sda"] }],
         ["access", "at /p", at({ source: "foreign" })],
-        ["access", "write in /p", at({ readOnlyExpected: true })],
         ["user", "another user ID", { sameUser: false }],
         ["shape", "no longer works", { shape: undefined }],
         ["shape", "no longer works", { shape: 0 }],
-        ["start", "no such mount", { startFailure: "no such mount" }],
     ])("wants a new one because of %s: %s", (because, reason, facts) => {
         for (const running of [false, true]) {
             expect(fitness({ ...facts, running })).toEqual({ kind: "anew", because, reason: expect.stringContaining(reason) as string });
         }
+    });
+
+    it("lets one write where it only reads now for as long as it runs", () => {
+        expect(fitness({ running: true, ...at({ readOnlyExpected: true }) })).toEqual({ kind: "use" });
+        expect(fitness(at({ readOnlyExpected: true }))).toEqual({ kind: "anew", because: "access", reason: "it can write in /p" });
+    });
+
+    it("wants a new one when the engine cannot start it", () => {
+        expect(containerFitness({ kind: "refused-start", startFailure: "no such mount" }))
+            .toEqual({ kind: "anew", because: "start", reason: "the engine cannot start it: no such mount" });
     });
 
     it("restarts one that runs with a folder that was replaced since", () => {

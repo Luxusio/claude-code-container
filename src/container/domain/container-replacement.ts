@@ -24,13 +24,12 @@ export const replacementQuestion = ({ containerId, running, reason }: ContainerR
     + "  Kept: the project, AI logins and conversations, ~/.ssh, and the tools of mise.toml.\n"
     + "Make it anew? [y/N] ";
 
-export function replacementDeclined({ containerId, running, reason }: ContainerReplacement, asked: boolean, runtime: string): string {
+export function replacementDeclined({ containerId, reason }: ContainerReplacement, asked: boolean, runtime: string): string {
     const id = containerId.slice(0, 12);
     return [
         asked ? "The container was left as it is. Nothing was removed."
             : `The container of this project has to be made anew (${reason}), and files in it would be lost. Nobody could be asked here, so nothing was removed.`,
         `To copy files out of it: ${runtime} cp ${id}:/path/in/the/container .`,
-        ...running ? [] : [`To go on with the old one, if CCC can still use it: ${runtime} start ${id}, then the same command again.`],
         `To make it anew: run the same command ${asked ? "again" : "in a terminal"} and answer y.`,
     ].join("\n");
 }

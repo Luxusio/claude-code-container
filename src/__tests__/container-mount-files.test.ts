@@ -30,7 +30,7 @@ afterEach(() => { rmSync(folder, { recursive: true, force: true }); });
 function prove(hostPath: string, containerPath: string) {
     const { ports: observations } = createNativeContainerMountObservations({
         containerId: id, canExecContainer: () => true, currentImageId: () => null, withRetry: operation => operation(true),
-        requiredMounts: [{ hostPath, containerPath, presence: "core", sourceProof: { kind: "filesystem", identity: captureBindMountSourceIdentity(hostPath) } }],
+        requiredMounts: [{ hostPath, containerPath, sourceProof: { kind: "filesystem", identity: captureBindMountSourceIdentity(hostPath) } }],
     });
     try { return observations.proveFilesystem(containerPath, true); }
     finally { observations.cleanup(); }

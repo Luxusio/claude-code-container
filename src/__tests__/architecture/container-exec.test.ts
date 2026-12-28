@@ -453,22 +453,16 @@ describe("acquired session lifetime", () => {
         const lifecycle = createContainerExistingLifecycle({
             listContainer: () => ({known: true, containerId: removed ? null : oldId}),
             identity: () => removed ? null : ({containerId: oldId, running: false}),
-            managedIdentity: () => { throw new Error("running authority must not be used for stopped replacement"); },
-            assertProjectSources: () => { assertBindMountSourceIdentity(root, sourceIdentity); },
-            assertDeviceSources: noEffect, assertFilesystemSources: noEffect,
-            inspectContract: (_id, reason) => { reason("container UID/GID does not match the host identity"); return false; },
-            verifyBeforeSetup: noEffect,
-            safeToDefer: (_id, reason) => { reason("container is not confirmed running for safe defer"); return false; },
-            isRunning: () => false, canExec: () => false,
-            deviceSourcesMatch: () => true, syncMcp: noEffect, fixSsh: noEffect, syncGit: noEffect,
-            start: () => { throw new Error("old image must never start"); }, stop: () => { throw new Error("stopped target needs no stop"); },
+            managedIdentity: () => removed ? null : ({containerId: oldId, running: false}),
+            assertSources: () => { assertBindMountSourceIdentity(root, sourceIdentity); },
+            fitness: () => ({kind: "anew", because: "user", reason: "it was made for another user ID"}),
+            synchronize: noEffect, report: noEffect, finish: noEffect,
+            start: () => { throw new Error("it must never start"); }, stop: () => { throw new Error("stopped target needs no stop"); },
             remove: id => { nativeRuntime.runtimeSpawnSync(["rm", id], {encoding: "utf8", timeout: 30000}); },
-            reportContractMismatch: noEffect, reportContractMatch: noEffect, reportRestart: noEffect,
-            reportRecreation: noEffect, reportDeferred: noEffect,
-            throwUnsafeDefer: reason => { throw new Error(reason); }, finish: noEffect,
+            refuseRunning: reason => { throw new Error(reason); }, refuseStopped: reason => { throw new Error(reason); }, leave: (_id, reason) => { throw new Error(reason); },
         });
         f.ports.startContainer = (...args) => {
-            expect(lifecycle.run({containerName: "ccc-repo", managedProjectPath: root, replacementGuard: args[2].replacementGuard})).toEqual({kind: "continue-to-create"});
+            expect(lifecycle.run({containerName: "ccc-repo", replacementGuard: args[2].replacementGuard, assertReplacementApproved: () => {}})).toEqual({kind: "continue-to-create"});
             args[2].onBeforeMutation?.(); args[2].onStarted(nextId); args[2].onReady(nextId, {startedByInvocation: true}); return "ccc-repo";
         };
         f.ports.containerRunning = () => true;
@@ -1258,7 +1252,7 @@ describe("workspace execution admission", () => {
         const f = fixture(), admission: string[] = [];
         const mounts: ReturnType<typeof f.ports.worktreeMounts> = ["root", "child"].map(name => ({
             hostPath: `/source/${name}/.git`, containerPath: `/source/${name}/.git`,
-            identity: {realpath: `/source/${name}/.git`, dev: "1", ino: name}, presence: "core" as const,
+            identity: {realpath: `/source/${name}/.git`, dev: "1", ino: name},
         }));
         let familyHeld = false;
         f.ports.isWorktreeWorkspace = vi.fn(() => true);

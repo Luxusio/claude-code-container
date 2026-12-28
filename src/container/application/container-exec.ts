@@ -125,10 +125,6 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
             ports.report({ kind: "progress", phase: "checking" });
             const containerStatus = ports.containerStatus(targetContainer);
             const sessionContainerPrefix = profile ? `${projectId}--p--${profile}` : projectId;
-            // Image and numeric-user upgrades are reconciled together by startProjectContainer.
-            // It retains the previous immutable image/mount evidence until Codex state
-            // migration completes, under the startup and existing session guards.
-
             // Start or get container (with extra mounts for worktree workspaces)
             if (!containerStatus.running) ports.report({ kind: "progress", phase: "starting" });
             ports.report({ kind: "progress", phase: "broker" });
@@ -224,7 +220,8 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
             // commands or configuring the container.
             ports.report({ kind: "progress", phase: "setup" });
             const prepare = () => ports.setupLock(sessionContainerPrefix, async () => {
-                startup = ports.prepareContainer();
+                // An update keeps the containers. Only one that has to be made needs the newest image.
+                startup = ports.prepareContainer(approvedReplacement ? undefined : containerStatus.containerId ?? undefined);
                 let readyContainerName = await startContainer();
                 await ports.confirmOwnership();
                 ports.configLock(() => ports.restoreConfig(readyContainerName, profile), profile);

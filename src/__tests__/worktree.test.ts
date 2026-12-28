@@ -4110,9 +4110,8 @@ describe("createWorkspace (unified mode)", () => {
                 stdio: "pipe",
             },
         ).stdout.trim();
-        expect(mounts.some(({ hostPath, presence }) => (
+        expect(mounts.some(({ hostPath }) => (
             hostPath === resolve(sourceSubmodule, submoduleCommonGitDirectory)
-            && presence === "core"
         ))).toBe(true);
 
         const removed = removeWorkspace(tmpDir, "feature");
@@ -8423,7 +8422,6 @@ describe("getWorktreeGitMounts", () => {
         expect(mounts.some((mount) => (
             mount.hostPath === join(repoPath, ".git")
             && mount.containerPath === "/project/portable-source/.git"
-            && mount.presence === "core"
         ))).toBe(true);
         const managementDirectory = resolve(
             wtPath,
@@ -8434,7 +8432,7 @@ describe("getWorktreeGitMounts", () => {
             === "/project/portable-source/.git/worktrees/portable-source--feat/gitdir"
         ));
         expect(compatibilityMount).toBeDefined();
-        expect(compatibilityMount).toMatchObject({ presence: "core", readonly: true });
+        expect(compatibilityMount).toMatchObject({ readonly: true });
         expect(readFileSync(compatibilityMount!.hostPath, "utf-8")).toBe(
             "/project/portable-source--feat-id/.git\n",
         );
@@ -8484,7 +8482,7 @@ describe("getWorktreeGitMounts", () => {
         const mounts = getWorktreeGitMounts(f.workspace, true, "/project/compatibility");
         expect(lstatSync(f.compatibility).isFile()).toBe(true);
         expect(readFileSync(f.compatibility, "utf-8")).toBe("/project/compatibility/.git\n");
-        expect(mounts.find(mount => mount.hostPath === f.compatibility)).toMatchObject({ presence: "core", readonly: true });
+        expect(mounts.find(mount => mount.hostPath === f.compatibility)).toMatchObject({ readonly: true });
         expect(readFileSync(join(f.management, "gitdir"))).toEqual(registration);
         expect(() => getWorktreeGitMounts(f.workspace, true, "/project/compatibility")).not.toThrow();
         expect(readdirSync(f.management).filter(name => name.startsWith(".ccc-worktree-quarantine-"))).toEqual([]);

@@ -15,7 +15,7 @@ import { ProjectError } from "../project/domain/registry.js";
 import { ServerError } from "../server/adapters/errors.js";
 import { TerminalError } from "../terminal/domain/session.js";
 import { createContainerRuntimeSelector } from "../runtime/application/container-runtime-selection.js";
-import { ContainerRestartRequiredError, ContainerSocketAccessError, formatContainerLifecycleCommandHint, formatContainerStartupError } from "../container-restart-guidance.js";
+import { ContainerRestartRequiredError, formatContainerLifecycleCommandHint, formatContainerStartupError } from "../container-restart-guidance.js";
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
@@ -78,17 +78,6 @@ describe("container restart guidance", () => {
         expect(formatContainerStartupError(error, true)).toBe(error);
     });
 
-    it("names the command that removes a container with host Docker access, what is lost, and the way to keep it", () => {
-        const error = new ContainerSocketAccessError("/projects/a b", "docker", "work"), message = formatContainerStartupError(error, false, "linux");
-        expect(posixCommand(message)).toBe("(cd '/projects/a b' && CCC_PROFILE='work' ccc --runtime docker rm)");
-        expect(message).toContain("Copy what you need from it first");
-        // The variable keeps the access and not the container: a later start may recreate it.
-        expect(message).toMatch(/To keep the access .*ccc docker-access on in this folder instead\. Copy the files first in that case too/);
-        expect(message).not.toMatch(/keep this container/);
-        expect(message).not.toContain("--force");
-        expect(formatContainerStartupError(error, true, "linux")).toBe(error);
-    });
-
     it("labels PowerShell and statically preserves literal location, profile presence/value and finally restoration", () => {
         const workspace = "C:\\Work Space\\repo's $env:USERPROFILE";
         const message = String(formatContainerStartupError(new ContainerRestartRequiredError("project path identity changed", workspace, "podman", "work"), false, "win32"));
@@ -147,7 +136,6 @@ describe("container restart guidance", () => {
         expect(text(step(new ContainerSilentError("The container is paused.")))).toBe("[ccc] The container is paused.");
         expect(text(namedContainerWait(Object.assign(new Error("lock x"), { code: "shared-mutation-lock-timeout" }), "x"))).toMatch(/^\[ccc\] Another ccc is still creating/);
         expect(posixCommand(text(step(new ContainerRestartRequiredError("bind mismatch", "/w", "docker"))))).toContain("ccc --runtime docker stop");
-        expect(posixCommand(text(step(new ContainerSocketAccessError("/w", "docker"))))).toContain("ccc --runtime docker rm");
         const full = Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" });
         expect(text(step(full))).toBe("[ccc] CCC could not write to the disk. Check the free space and the permissions.\nContainer setup failed: ENOSPC: no space left on device, write");
     });

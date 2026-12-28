@@ -140,9 +140,7 @@ export type RequiredContainerMount = {
     containerPath: string;
     readonly?: boolean;
     type?: "bind" | "tmpfs" | "volume";
-    presence: "core" | "additive" | "optional";
-    perLogin?: boolean;
-    earlierWritable?: boolean;
+    optional?: true;
     sourceProof?:
         | {
             kind: "filesystem";
@@ -748,10 +746,8 @@ export function createNativeContainerMountObservations(context: NativeContainerM
         containerPath: required.containerPath,
         readonly: required.readonly,
         type: required.type,
-        presence: required.presence,
+        ...(required.optional ? { optional: true } : {}),
         sourceKind: required.type === "volume" ? "volume" as const : required.sourceProof?.kind ?? "none" as const,
-        ...(required.perLogin ? { perLogin: true } : {}),
-        ...(required.earlierWritable ? { earlierWritable: true } : {}),
     }));
 
     function requiredAt(path: string): RequiredContainerMount {

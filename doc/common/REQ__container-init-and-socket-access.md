@@ -28,22 +28,8 @@ to `sudo`.
    `docker-init` (tini) on Docker, catatonit on Podman. It reaps orphaned
    children, so zombies do not accumulate. `docker stop` now ends the container
    promptly instead of waiting for the stop timeout.
-2. The run contract requires `HostConfig.Init` to be `true`. An existing
-   container created before this change is recreated once, using the same rules as
-   earlier contract changes:
-   - a stopped container is recreated on its next start;
-   - a running container is preserved and replacement deferred until it stops,
-     including when no active session claims are observed. Finish
-     its CCC sessions, then run `ccc stop` from that workspace using the same
-     profile and runtime to apply the change sooner.
-
-   If replacement is blocked and the running container's mount contract cannot
-   be safely reused, startup prints concise restart guidance with the workspace,
-   profile and runtime. It exits without joining, stopping or replacing that
-   container. Detailed lock claims and the expected error stack are shown only
-   with `DEBUG`; unexpected failures retain their normal diagnostics.
-
-   Recreating a container discards changes made inside it outside mounted paths.
+2. An existing container without an init process goes on as it is. It gets one
+   when it is made anew, see `REQ__existing-containers.md`.
 3. On every ccc start, before the session command runs, ccc runs one bounded probe
    as the container's default exec user. When the socket is missing, or that user
    can already read and write it, nothing else happens. Only when the user lacks
@@ -88,9 +74,8 @@ behavior. On older versions, remove the anonymous volumes by name instead.
 
 ## Known ceiling
 
-- Known ceiling: a running pre-init container that has active sessions is joined
-  as-is and keeps `tail` as PID 1 until it stops; the deferral is announced once.
-  Run `ccc stop` to recreate it.
+- Known ceiling: a container made before this change keeps `tail` as PID 1. Run
+  `ccc rm` and then `ccc` for a new one.
 - Known ceiling: setup is bound through the container-exec application and
   composition. Core/facade/type and Docker behavioral tests cover calls and
   outcomes; they do not certify every host through end-to-end execution.

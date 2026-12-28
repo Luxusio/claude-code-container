@@ -38,7 +38,7 @@ describe.skipIf(process.platform === "win32" || process.getuid?.() === 0)("a mou
         chmodSync(folder, 0o755);
         rmSync(root, { recursive: true });
     });
-    const mount = (readonly = true): RequiredContainerMount => ({ hostPath: folder, containerPath: "/home/ccc/.ssh", readonly, type: "bind", presence: "additive",
+    const mount = (readonly = true): RequiredContainerMount => ({ hostPath: folder, containerPath: "/home/ccc/.ssh", readonly, type: "bind",
         sourceProof: { kind: "filesystem", identity: captureBindMountSourceIdentity(folder) } });
     const prove = (readonly?: boolean) => createNativeContainerMountObservations({ containerId: "a".repeat(64), requiredMounts: [mount(readonly)],
         canExecContainer: () => true, currentImageId: () => null, withRetry: operation => operation(true) }).ports.proveFilesystem("/home/ccc/.ssh", true);
@@ -71,7 +71,7 @@ describe.skipIf(process.platform === "win32" || process.getuid?.() === 0)("a mou
         expect(() => assertBindSourcesCanBeProved([mount()])).toThrow(/Nothing was removed\. Give yourself the right to read this folder/);
         const file = join(root, "gitconfig");
         writeFileSync(file, "", { mode: 0o200 });
-        expect(() => assertBindSourcesCanBeProved([{ hostPath: file, containerPath: "/home/ccc/.gitconfig", readonly: true, presence: "additive",
+        expect(() => assertBindSourcesCanBeProved([{ hostPath: file, containerPath: "/home/ccc/.gitconfig", readonly: true,
             sourceProof: { kind: "filesystem", identity: captureBindMountSourceIdentity(file) } }])).toThrow(/Nothing was removed\. Make this file one that you can read/);
         expect(readdirSync(root).sort()).toEqual(["gitconfig", "ssh"]);
     });

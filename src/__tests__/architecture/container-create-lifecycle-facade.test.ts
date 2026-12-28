@@ -832,12 +832,12 @@ function publicFixture() {
 }
 
 describe("public Docker creation cutover", () => {
-    it.each(["reuse", "restart", "defer"] as const)("prepared %s queues its branch helper set until initialization", branch => {
+    it.each(["reuse", "restart", "old image"] as const)("prepared %s queues its branch helper set until initialization", branch => {
         const state = publicFixture(); state.createResult = result(0, id);
         // Seed an actual valid native contract, then observe the existing branch.
         const seed = docker.prepareProjectContainerStartup();
         seed.start(project, () => {}, { onReady: () => {} });
-        state.existing = true; state.stopped = branch === "restart"; state.outdatedImage = branch === "defer";
+        state.existing = true; state.stopped = branch === "restart"; state.outdatedImage = branch === "old image";
         native.exists.mockImplementation(path => String(path).endsWith(".gitconfig"));
         const originalStat = native.lstat.getMockImplementation()!;
         native.lstat.mockImplementation(path => String(path).endsWith("server.mjs")
@@ -846,7 +846,7 @@ describe("public Docker creation cutover", () => {
         const startup = docker.prepareProjectContainerStartup();
         native.spawn.mockClear();
         const ready = vi.fn();
-        startup.start(project, () => {}, { replacementGuard: () => false, onReady: ready, expectedRunningId: branch === "defer" ? id : undefined });
+        startup.start(project, () => {}, { replacementGuard: () => false, onReady: ready, expectedRunningId: branch === "old image" ? id : undefined });
         const helperCalls = () => native.spawn.mock.calls.filter(call => call[1].includes("ccc-ssh-copy")
             || call[1].includes("ccc-gitconfig-install") || call[1][0] === "cp" && String(call[1][1]).endsWith("server.mjs"));
         expect(ready).toHaveBeenCalledExactlyOnceWith(id, {startedByInvocation: branch === "restart"});
@@ -854,7 +854,7 @@ describe("public Docker creation cutover", () => {
         startup.initialize(id);
         expect(helperCalls().map(call => call[1].includes("ccc-ssh-copy") ? "ssh"
             : call[1].includes("ccc-gitconfig-install") ? "git" : "mcp"))
-            .toEqual(branch === "defer" ? ["ssh", "git"] : ["mcp", "ssh", "git"]);
+            .toEqual(["mcp", "ssh", "git"]);
         expect(native.spawn.mock.calls.filter(call => call[1][0] === "start").map(call => call[1])).toEqual(branch === "restart" ? [["start", id]] : []);
         expect(native.spawn.mock.calls.some(call => call[1][0] === "rm")).toBe(false);
     });

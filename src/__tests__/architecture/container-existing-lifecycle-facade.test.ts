@@ -1,15 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ContainerRestartRequiredError } from "../../container-restart-guidance.js";
+import type { ContainerFitness } from "../../container/domain/container-fitness.js";
+import { ContainerEngineUnavailableError } from "../../runtime/domain/container-runtime.js";
 import { createNativeContainerExistingLifecycle } from "../../container/composition/container-existing-lifecycle.js";
-import { createContainerMountVerification } from "../../container/application/container-mount-verification.js";
-import { createContainerRunContract } from "../../container/application/container-run-contract.js";
-import type { ObservedMountContract, RequiredMountContract } from "../../bind-mount-verification.js";
-import type { ContractInspection } from "../../container/ports/container-run-contract.js";
 
 const native = vi.hoisted(() => ({ spawn: vi.fn(), runtime: vi.fn() }));
-// These containers are made with their folders. How folders are attached later has its own tests.
-vi.mock("../../container/adapters/attached-folders.js", async original => ({ ...await original<typeof import("../../container/adapters/attached-folders.js")>(), canAttachFolders: () => false, attachedBefore: () => false }));
-vi.mock("../../folder-access.js", async original => ({ ...await original<typeof import("../../folder-access.js")>(), allowedFolders: () => [] }));
+const hint = vi.hoisted(() => vi.fn((_said: string): string | undefined => undefined));
 vi.mock("child_process", async original => ({
     ...await original<typeof import("node:child_process")>(), spawnSync: native.spawn,
 }));
@@ -28,370 +24,117 @@ vi.mock("../../container-runtime.js", async () => {
             // The question before a removal: none of these containers has work of a session.
             args[0] === "diff" ? { status: 0, stdout: "" } : native.spawn(capturedCli, args, options),
     }; };
-    return { ...({ runtimeCli: native.runtime }), getRuntimeInvocation: () => invocation, bindNativeRuntimeInvocation: runner,
+    return { runtimeCli: native.runtime, containerEngineFailureHint: hint, getRuntimeInvocation: () => invocation, bindNativeRuntimeInvocation: runner,
         runtimeSpawnSync: (args: readonly string[], options?: import("child_process").SpawnSyncOptions) => runner().spawnSync(args, options),
         runWithNativeRuntimeInvocation: <T>(_invocation: unknown, operation: () => T): T => operation() };
 });
 
 const id = "a".repeat(64);
-const name = "fixture-container";
-type SuppliedPorts = Parameters<typeof createNativeContainerExistingLifecycle>[0];
+const use: ContainerFitness = { kind: "use" };
+const anew: ContainerFitness = { kind: "anew", because: "access", reason: "it may do everything" };
+type Ports = Parameters<typeof createNativeContainerExistingLifecycle>[0];
+type Context = Parameters<typeof createNativeContainerExistingLifecycle>[1];
 
-function fixture(overrides: Partial<SuppliedPorts> = {}) {
-    const order: string[] = [];
-    const effect = (label: string): (() => undefined) => () => { order.push(label); };
-    const ports: SuppliedPorts = {
-        listContainer: vi.fn(() => ({ known: true, containerId: id })),
-        identity: vi.fn(() => ({ containerId: id, running: false })),
-        managedIdentity: vi.fn(() => ({ containerId: id, running: true })),
-        assertProjectSources: effect("project"),
-        assertDeviceSources: effect("device"),
-        assertFilesystemSources: effect("filesystem"),
-        inspectContract: vi.fn(() => true),
-        verifyBeforeSetup: effect("live"),
-        safeToDefer: vi.fn(() => true),
-        isRunning: vi.fn(() => true),
-        canExec: vi.fn(() => true),
-        deviceSourcesMatch: vi.fn(() => true),
-        syncMcp: effect("mcp"), fixSsh: effect("ssh"), syncGit: effect("git"),
-        finish: vi.fn<SuppliedPorts["finish"]>((exactId) => { order.push(`finish:${exactId}`); }),
-        ...overrides,
+function fixture(running: boolean, fitness: ContainerFitness = use, context: Partial<Context> = {}) {
+    const state = { running, order: [] as string[] };
+    const identity = () => ({ containerId: id, running: state.running });
+    const step = (name: string) => () => { state.order.push(name); };
+    const ports: Ports = {
+        listContainer: () => ({ known: true, containerId: id }), identity, managedIdentity: identity,
+        assertSources: () => undefined, fitness: () => fitness,
+        synchronize: () => { state.order.push("synchronize"); }, finish: () => { state.order.push("finish"); },
     };
-    const destinations = vi.fn(() => ["/fixture/project", "/fixture/auth"]);
-    const context: Parameters<typeof createNativeContainerExistingLifecycle>[1] = {
-        startCli: "podman", requiredMountDestinations: destinations,
-        projectPath: "/fixture/project", profile: "work",
-    };
-    return { order, ports, context, destinations, lifecycle: createNativeContainerExistingLifecycle(ports, context) };
-}
-
-describe("existing container application through native composition", () => {
-    it.each(["start", "remove"] as const)("preserves native %s timeout cause without namespace compensation", operation => {
-        const failure = Object.assign(new Error("runtime timed out"), {code: "ETIMEDOUT"});
-        native.spawn.mockReturnValue({status: null, error: failure});
-        const f = fixture({isRunning: () => false});
-        let caught: unknown;
-        try {
-            if (operation === "start") f.lifecycle.run({containerName: name, replacementGuard: () => false });
-            else f.lifecycle.replace({containerName: name, expectedContainerId: id, reason: "changed", replacementGuard: replace => { replace(); return true; }});
-        } catch (error) { caught = error; }
-        expect(caught).toMatchObject({cause: failure});
-        expect(native.spawn.mock.calls.map(call => call[1])).toEqual([[operation === "start" ? "start" : "rm", id]]);
-        expect(native.spawn.mock.calls[0][2]).toMatchObject({timeout: operation === "remove" ? 120000 : 30000});
-        expect(f.ports.finish).not.toHaveBeenCalled(); expect(f.order).not.toContain("mcp");
+    const engine = (answer: (command: string) => object = () => ({ status: 0 })) => native.spawn.mockImplementation((_cli: string, [command]: string[]) => {
+        state.order.push(command);
+        const result = answer(command) as { status?: number; error?: Error };
+        if (result.status === 0 && !result.error) state.running = command === "start" ? true : command === "stop" ? false : state.running;
+        return result;
     });
+    engine();
+    const lifecycle = createNativeContainerExistingLifecycle(ports, { projectPath: "/fixture/project", profile: "work",
+        beforeStart: step("before start"), beforeStop: step("before stop"), beforeRemove: step("before removal"), ...context });
+    const run = (allowed = true) => lifecycle.run({ containerName: "name", debug: true, replacementGuard: change => { if (allowed) change(); return allowed; },
+        assertReplacementApproved: () => {}, ...(running ? { initiallyRunningContainerId: id } : {}) });
+    return { state, engine, run };
+}
+const quiet = { encoding: "utf-8", stdio: ["ignore", "pipe", "pipe"], killSignal: "SIGKILL" };
+
+describe("the container of a project, with the commands of the engine", () => {
     beforeEach(() => {
         vi.resetAllMocks();
-        native.runtime.mockReturnValue("podman");
-        native.spawn.mockReturnValue({ status: 0 });
+        native.runtime.mockReturnValue("docker");
         vi.spyOn(console, "error").mockImplementation(() => {});
-        vi.spyOn(console, "log").mockImplementation(() => {});
-        vi.spyOn(console, "warn").mockImplementation(() => {});
     });
     afterEach(() => { vi.restoreAllMocks(); });
 
-    it("constructs without observations, runtime selection, subprocesses or presentation", () => {
-        const f = fixture();
-        expect(f.order).toEqual([]);
-        for (const value of Object.values(f.ports)) {
-            if (vi.isMockFunction(value)) expect(value).not.toHaveBeenCalled();
+    it("joins a running one without any command", () => {
+        const f = fixture(true);
+        expect(f.run()).toEqual({ kind: "joined", containerId: id });
+        expect(f.state.order).toEqual(["synchronize", "finish"]);
+        expect(native.runtime).not.toHaveBeenCalled();
+    });
+
+    it("starts a stopped one, with the engine's output beside the messages of CCC", () => {
+        const f = fixture(false, use, { afterStart: started => { expect(started).toBe(id); return undefined; } });
+        f.run();
+        expect(f.state.order).toEqual(["before start", "start", "synchronize", "finish"]);
+        expect(native.spawn).toHaveBeenCalledExactlyOnceWith("podman", ["start", id], { stdio: ["ignore", 2, 2], timeout: 30_000, killSignal: "SIGKILL" });
+    });
+
+    it("stops and removes for a new one without force, each after what CCC keeps of it", () => {
+        const f = fixture(true, anew);
+        expect(f.run()).toEqual({ kind: "continue-to-create" });
+        expect(f.state.order).toEqual(["before stop", "stop", "before removal", "rm"]);
+        expect(native.spawn.mock.calls.map(call => call.slice(1))).toEqual([[["stop", id], { ...quiet, timeout: 30_000 }], [["rm", id], { ...quiet, timeout: 120_000 }]]);
+        expect(console.error).toHaveBeenCalledWith("Recreating container (it may do everything)...");
+    });
+
+    it.each([{ status: null }, { status: null, error: Object.assign(new Error("timed out"), { code: "ETIMEDOUT" }) }])("removes nothing when nobody knows whether it started: %j", answer => {
+        const f = fixture(false);
+        f.engine(() => answer);
+        expect(() => f.run()).toThrow("The engine did not say whether the stopped container started. It was left as it is.");
+        expect(f.state.order).toEqual(["before start", "start"]);
+    });
+
+    it("asks for the engine's words when it refuses to start it, and offers a new one", () => {
+        const f = fixture(false);
+        f.engine(command => command === "start" ? { status: 1, stderr: "no such path\n" } : { status: 0 });
+        expect(f.run()).toEqual({ kind: "continue-to-create" });
+        expect(native.spawn.mock.calls[1]).toEqual(["podman", ["start", id], { stdio: ["ignore", "ignore", "pipe"], timeout: 30_000, killSignal: "SIGKILL" }]);
+        expect(console.error).toHaveBeenCalledWith("Recreating container (the engine cannot start it: no such path)...");
+    });
+
+    it("offers no new one for an engine that is down, and one for a container that ends at once", () => {
+        hint.mockReturnValue("The engine is not running.");
+        let f = fixture(false);
+        f.engine(() => ({ status: 1, stderr: "cannot connect" }));
+        expect(() => f.run()).toThrow(ContainerEngineUnavailableError);
+        expect(f.state.order).not.toContain("rm");
+        hint.mockReturnValue(undefined);
+        f = fixture(false, use, { afterStart: () => { f.state.running = false; return "it ended again at once"; } });
+        expect(() => f.run()).not.toThrow();
+        expect(console.error).toHaveBeenCalledWith("Recreating container (the engine cannot start it: it ended again at once)...");
+    });
+
+    it.each(["stop", "rm"])("goes no further when the engine refuses to %s it", refused => {
+        for (const answer of [{ status: 1, stderr: "denied" }, { status: null }, { status: 0, error: new Error("denied") }]) {
+            const f = fixture(true, anew);
+            f.engine(command => command === refused ? answer : { status: 0 });
+            expect(() => f.run()).toThrow(refused === "stop" ? "could not be stopped. It was left as it is." : "could not be removed");
+            expect(f.state.order.at(-1)).toBe(refused);
         }
-        expect(f.destinations).not.toHaveBeenCalled();
-        expect(native.runtime).not.toHaveBeenCalled();
-        expect(native.spawn).not.toHaveBeenCalled();
-        expect(console.error).not.toHaveBeenCalled();
-        expect(console.log).not.toHaveBeenCalled();
-        expect(console.warn).not.toHaveBeenCalled();
     });
 
-    it("reuses exact identity through separate synchronization and the shared finish", () => {
-        const f = fixture();
-        expect(f.lifecycle.run({ containerName: name, debug: true, replacementGuard: () => false })).toEqual({ kind: "joined", containerId: id });
-        expect(f.order).toEqual(["project", "device", "filesystem", "project", "device", "filesystem", "live", "mcp", "ssh", "git", `finish:${id}`]);
-        expect(f.ports.canExec).toHaveBeenCalledExactlyOnceWith(id);
-        expect(console.error).toHaveBeenCalledExactlyOnceWith(`[ccc:debug] Container ${name} has all required mounts`);
-        expect(native.runtime).not.toHaveBeenCalled();
+    it.each(["beforeStart", "beforeStop", "beforeRemove"] as const)("runs no command when %s fails", name => {
+        const failure = new Error("not kept"), fail = () => { throw failure; };
+        const f = fixture(name === "beforeStop", name === "beforeStart" ? use : anew, { [name]: fail });
+        expect(() => f.run()).toThrow(failure);
         expect(native.spawn).not.toHaveBeenCalled();
     });
 
-    it("uses captured runtime only for pinned restart, with its output beside the messages of CCC", () => {
-        const f = fixture({ isRunning: () => false });
-        expect(f.lifecycle.run({ containerName: name, debug: true, replacementGuard: () => false })).toEqual({ kind: "joined", containerId: id });
-        expect(native.spawn).toHaveBeenCalledExactlyOnceWith("podman", ["start", id], { stdio: ["ignore", 2, 2], timeout: 30000, killSignal: "SIGKILL" });
-        expect(native.runtime).not.toHaveBeenCalled();
-        expect(console.error).toHaveBeenNthCalledWith(2, `[ccc:debug] Container ${name} exists, restarting`);
-        expect(f.order.slice(-4)).toEqual(["mcp", "ssh", "git", `finish:${id}`]);
-    });
-
-    it.each([{ status: 1 }, { status: null }, { status: 0, error: new Error("start denied") }])("refuses restart failure without synchronization/removal: %j", result => {
-        native.spawn.mockReturnValue(result);
-        const f = fixture({ isRunning: () => false });
-        expect(() => f.lifecycle.run({ containerName: name, replacementGuard: () => false })).toThrow("Stopped container could not be restarted; automatic replacement was refused.");
-        expect(native.spawn).toHaveBeenCalledTimes(1);
-        expect(f.ports.finish).not.toHaveBeenCalled();
-        expect(f.order).not.toContain("mcp");
-        expect(native.runtime).not.toHaveBeenCalled();
-    });
-
-    it("defers a safe mismatch on the startup-running ID even when the guard authorizes replacement", () => {
-        const f = fixture({ inspectContract: () => false, identity: vi.fn(() => ({ containerId: id, running: true })) });
-        const recreate = vi.fn();
-        const guard = vi.fn((replace: () => void) => { replace(); return true; });
-        expect(f.lifecycle.run({ containerName: name, managedProjectPath: "/fixture/project", initiallyRunningContainerId: id, replacementGuard: guard, onRecreate: recreate })).toEqual({ kind: "joined", containerId: id });
-        expect(guard).toHaveBeenCalledTimes(1);
-        expect(f.ports.managedIdentity).not.toHaveBeenCalled();
-        expect(vi.mocked(f.ports.identity).mock.calls).toEqual([[name], [id]]);
-        expect(native.runtime).not.toHaveBeenCalled();
-        expect(native.spawn).not.toHaveBeenCalled();
-        expect(console.log).not.toHaveBeenCalled();
-        expect(recreate).not.toHaveBeenCalled();
-        expect(f.ports.safeToDefer).toHaveBeenCalledExactlyOnceWith(id, expect.any(Function));
-        expect(f.ports.finish).toHaveBeenCalledExactlyOnceWith(id);
-        expect(f.order.slice(-3)).toEqual(["ssh", "git", `finish:${id}`]);
-        expect(f.order).not.toContain("mcp");
-    });
-    it("uses ordinary non-force removal on the captured stopped path without stop or managed reinspection", () => {
-        const f = fixture();
-        expect(f.lifecycle.replace({ containerName: name, expectedContainerId: id, reason: "changed", replacementGuard: operation => { operation(); return true; } })).toBe(true);
-        expect(native.spawn).toHaveBeenCalledExactlyOnceWith("podman", ["rm", id], { encoding: "utf-8", stdio: ["ignore", "pipe", "pipe"], timeout: 120000, killSignal: "SIGKILL" });
-        expect(f.ports.managedIdentity).not.toHaveBeenCalled();
-    });
-
-    it("publishes intent before the captured ordinary stop and prepares retained state only after stopped proof", () => {
-        let running = true;
-        const f = fixture({
-            inspectContract: (_id, report) => { report("missing mount /project/repo/nested/.git"); return false; },
-            safeToDefer: (_id, report) => { report("missing mount /project/repo/nested/.git"); return false; },
-            identity: vi.fn(() => ({ containerId: id, running })),
-            managedIdentity: vi.fn(() => ({ containerId: id, running })),
-            isRunning: () => running,
-        });
-        f.context.beforeStop = () => { f.order.push("intent"); };
-        f.context.beforeRemove = () => {
-            expect(running).toBe(false);
-            f.order.push("retained-state");
-        };
-        native.spawn.mockImplementation((cli: string, args: readonly string[]) => {
-            expect(cli).toBe("podman");
-            if (args[0] === "stop") { expect(running).toBe(true); f.order.push("stop"); running = false; }
-            else { expect(args[0]).toBe("rm"); expect(running).toBe(false); f.order.push("remove"); }
-            return { status: 0 };
-        });
-        native.runtime.mockReturnValue("docker");
-        const recreated = vi.fn();
-        expect(f.lifecycle.run({ containerName: name, managedProjectPath: "/fixture/project",
-            initiallyRunningContainerId: id, replacementGuard: operation => { operation(); return true; }, onRecreate: recreated,
-        })).toEqual({ kind: "continue-to-create" });
-        expect(native.spawn.mock.calls.map(call => call.slice(0, 2))).toEqual([
-            ["podman", ["stop", id]], ["podman", ["rm", id]],
-        ]);
-        expect(native.spawn.mock.calls[0][2]).toMatchObject({ timeout: 30000, killSignal: "SIGKILL" });
-        expect(native.spawn.mock.calls[1][2]).toMatchObject({ timeout: 120000, killSignal: "SIGKILL" });
-        expect(f.order.indexOf("intent")).toBeLessThan(f.order.indexOf("stop"));
-        expect(f.order.indexOf("stop")).toBeLessThan(f.order.indexOf("retained-state"));
-        expect(f.order.indexOf("retained-state")).toBeLessThan(f.order.indexOf("remove"));
-        expect(recreated).toHaveBeenCalledTimes(1);
-        expect(f.ports.finish).not.toHaveBeenCalled();
-        expect(native.runtime).not.toHaveBeenCalled();
-    });
-
-    it.each(["missing-first", "unavailable-first"] as const)("preserves the running container when real missing-mount evidence also contains unavailable proof (%s)", order => {
-        const root: RequiredMountContract = { containerPath: "/fixture/project", type: "bind", readonly: false, presence: "core", sourceKind: "filesystem" };
-        const missing = { ...root, containerPath: "/fixture/project/nested/.git" };
-        const observed: ObservedMountContract[] = [{ sourceState: "present", containerPath: root.containerPath, type: "bind", writable: true }];
-        const mounts = createContainerMountVerification(order === "missing-first" ? [missing, root] : [root, missing], {
-            resetAttempt: () => {}, cleanup: () => {},
-            observeHostIdentity: () => ({ kind: "verified", via: "identity" }),
-            observeSource: () => ({ kind: "filesystem", pathMatch: "match" }),
-            proveFilesystem: () => ({ kind: "retryable", reason: "root live source proof unavailable" }),
-            proveDaemon: () => { throw new Error("unexpected daemon proof"); },
-            inspectCreated: () => { throw new Error("unexpected created-container inspection"); },
-            requiresFinalDaemonProof: () => false,
-            withRetry: operation => operation(true),
-        });
-        const image = `sha256:${"1".repeat(64)}`;
-        const observation: ContractInspection = {
-            runningState: () => "running", imageId: () => image, containerId: () => id,
-            identityLabels: () => ({ version: "1", uid: "1000", gid: "1000", mapping: "host" }),
-            environment: () => ({ labRunner: "1", labStatus: "unsupported", labStateDirectory: "/lab", labNetworkMode: "user" }),
-            hostConfiguration: () => ({ privileged: false, initEnabled: () => true, deviceRequestsPresent: () => false,
-                kvmReferencePresent: () => false, devices: () => [], groups: () => [], groupCount: () => 0 }),
-            managedLabel: () => "true", projectPathIdentity: () => "matching",
-            projectMountIdentity: () => ({ kind: "missing" }), deviceLabMountIdentity: () => ({ kind: "missing" }),
-            brokerAuthMountPresent: () => false,
-            verifyMounts: mode => {
-                if (mode === "stopped-preflight") throw new Error("unexpected stopped preflight");
-                return mounts.verifyExisting(observed, mode);
-            },
-        };
-        let report = (_reason: string): void => {};
-        const contract = createContainerRunContract({ containerId: id,
-            identity: { uid: 1000, gid: 1000, mapping: "host", contractVersion: "1" },
-            labRunner: { status: "unsupported", stateVolumeName: "lab", stateContainerDir: "/lab", networkMode: "user" },
-            brokerAuthContainerPath: "/run/broker-auth",
-        }, {
-            inspect: () => observation, effectiveUserMatches: () => true, brokerAuthMountRequired: () => false,
-            report: reason => report(reason), debugStrictFailure: () => {}, isRuntimeUnavailable: () => false,
-        });
-        // Admission still refuses the missing core mount. A separate unavailable live proof
-        // must reach lifecycle as unknown rather than authorizing destructive repair.
-        expect(mounts.verifyExisting(observed, "strict")).toMatchObject({ kind: "mismatch", containerPath: missing.containerPath });
-        expect(contract.matches(image, "live")).toBe(false);
-        expect(contract.safeToDefer()).toBeNull();
-        const f = fixture({
-            identity: () => ({ containerId: id, running: true }),
-            inspectContract: (_id, reportReason) => { report = reportReason; return contract.matches(image, "live"); },
-            safeToDefer: (_id, reportReason) => { report = reportReason; return contract.safeToDefer(); },
-        });
-        const intent = vi.fn(), retained = vi.fn(), recreated = vi.fn();
-        f.context.beforeStop = intent; f.context.beforeRemove = retained;
-        expect(() => f.lifecycle.run({ containerName: name, managedProjectPath: root.containerPath,
-            initiallyRunningContainerId: id, replacementGuard: operation => { operation(); return true; }, onRecreate: recreated,
-        })).toThrow("root live source proof unavailable");
-        expect(intent).not.toHaveBeenCalled();
-        expect(native.spawn).not.toHaveBeenCalled();
-        expect(retained).not.toHaveBeenCalled();
-        expect(recreated).not.toHaveBeenCalled();
-        expect(f.ports.managedIdentity).not.toHaveBeenCalled();
-        expect(f.ports.finish).not.toHaveBeenCalled();
-    });
-
-    it.each([{ status: 1 }, { status: null }, { status: 0, error: new Error("stop timed out") }])("does not remove a running-repair target after failed or uncertain stop: %j", result => {
-        const f = fixture({
-            inspectContract: () => false, safeToDefer: () => false,
-            identity: () => ({ containerId: id, running: true }),
-            managedIdentity: () => ({ containerId: id, running: true }),
-        });
-        const intent = vi.fn(), retained = vi.fn(), recreated = vi.fn();
-        f.context.beforeStop = intent;
-        f.context.beforeRemove = retained;
-        native.spawn.mockReturnValue(result);
-        expect(() => f.lifecycle.run({ containerName: name, managedProjectPath: "/fixture/project",
-            initiallyRunningContainerId: id, replacementGuard: operation => { operation(); return true; }, onRecreate: recreated,
-        })).toThrow("could not be stopped");
-        expect(intent).toHaveBeenCalledTimes(1);
-        expect(native.spawn.mock.calls.map(call => call[1])).toEqual([["stop", id]]);
-        expect(retained).not.toHaveBeenCalled();
-        expect(recreated).not.toHaveBeenCalled();
-    });
-
-    it("does not stop if publishing the mutation intent fails", () => {
-        const f = fixture({
-            inspectContract: () => false, safeToDefer: () => false,
-            identity: () => ({ containerId: id, running: true }),
-            managedIdentity: () => ({ containerId: id, running: true }),
-        });
-        const failure = new Error("mutation intent could not be published");
-        f.context.beforeStop = () => { throw failure; };
-        expect(() => f.lifecycle.run({ containerName: name, managedProjectPath: "/fixture/project",
-            initiallyRunningContainerId: id, replacementGuard: operation => { operation(); return true; },
-        })).toThrow(failure);
-        expect(native.spawn).not.toHaveBeenCalled();
-    });
-
-    it.each([{ status: 1 }, { status: null }, { status: 0, error: new Error("remove denied") }])("preserves stopped removal failure, suppressing callbacks: %j", result => {
-        const f = fixture();
-        native.spawn.mockReturnValue(result);
-        const recreated = vi.fn();
-        expect(() => f.lifecycle.replace({ containerName: name, expectedContainerId: id, managedProjectPath: "/fixture/project", reason: "changed", replacementGuard: replace => { replace(); return true; }, onRecreate: recreated })).toThrow("Container replacement aborted because the stopped container could not be removed.");
-        expect(recreated).not.toHaveBeenCalled();
-        expect(native.spawn.mock.calls.map(call => call[1][0])).toEqual(["rm"]);
-        expect(console.error).toHaveBeenCalledTimes(1);
-        expect(vi.mocked(f.ports.identity).mock.calls).toEqual([[name], [id]]);
-        expect(f.ports.managedIdentity).not.toHaveBeenCalled();
-    });
-
-    it.each([null, { containerId: "successor", running: false }, { containerId: id, running: true }])("preserves last-check disappearance, successor or external start without native effects: %j", current => {
-        const identity = vi.fn<SuppliedPorts["identity"]>().mockReturnValueOnce({ containerId: id, running: false }).mockReturnValueOnce(current);
-        const f = fixture({ identity });
-        expect(f.lifecycle.replace({ containerName: name, expectedContainerId: id, reason: "changed", replacementGuard: replace => { replace(); return true; } })).toBe(false);
-        expect(identity.mock.calls).toEqual([[name], [id]]);
-        expect(f.ports.managedIdentity).not.toHaveBeenCalled();
-        expect(native.runtime).not.toHaveBeenCalled();
-        expect(native.spawn).not.toHaveBeenCalled();
-        expect(console.log).not.toHaveBeenCalled();
-    });
-
-    it("refuses an initially observed running container even when the guard later stops it", () => {
-        const identity = vi.fn<SuppliedPorts["identity"]>().mockReturnValue({ containerId: id, running: true });
-        const f = fixture({ identity });
-        expect(f.lifecycle.replace({ containerName: name, reason: "changed", replacementGuard: replace => {
-            identity.mockReturnValue({ containerId: id, running: false }); replace(); return true;
-        } })).toBe(false);
-        expect(identity).toHaveBeenCalledExactlyOnceWith(name);
-        expect(native.spawn).not.toHaveBeenCalled();
-        expect(native.runtime).not.toHaveBeenCalled();
-    });
-
-    it("runs the removal boundary before native execution and preserves its failure identity", () => {
-        const failure = new Error("project root changed");
-        const f = fixture();
-        f.context.beforeRemove = () => { throw failure; };
-        expect(() => f.lifecycle.replace({ containerName: name, reason: "changed", replacementGuard: replace => { replace(); return true; } })).toThrow(failure);
-        expect(native.runtime).not.toHaveBeenCalled();
-        expect(native.spawn).not.toHaveBeenCalled();
-    });
-
-    it("runs restart boundaries around captured-runtime start before synchronization", () => {
-        const f = fixture({ isRunning: () => false });
-        f.context.beforeStart = () => { f.order.push("before-start"); };
-        f.context.afterStart = exactId => { f.order.push(`after-start:${exactId}`); };
-        native.spawn.mockImplementation(() => { f.order.push("native-start"); return { status: 0 }; });
-        expect(f.lifecycle.run({ containerName: name, replacementGuard: () => false })).toEqual({ kind: "joined", containerId: id });
-        expect(f.order.slice(-8)).toEqual(["before-start", "native-start", `after-start:${id}`, "live", "mcp", "ssh", "git", `finish:${id}`]);
-        expect(native.spawn).toHaveBeenCalledExactlyOnceWith("podman", ["start", id], { stdio: ["ignore", 2, 2], timeout: 30000, killSignal: "SIGKILL" });
-    });
-    it("reads required destinations only when reporting a mismatch and safely defers without MCP", () => {
-        const f = fixture({ inspectContract: (_id, report) => { report("credential mount changed"); return false; }, identity: vi.fn(() => ({ containerId: id, running: true })) });
-        f.destinations.mockReturnValue(["/updated/destination"]);
-        expect(f.lifecycle.run({ containerName: name, debug: true, replacementGuard: () => false })).toEqual({ kind: "joined", containerId: id });
-        expect(vi.mocked(console.error).mock.calls).toEqual([
-            [`[ccc:debug] Container ${name} missing required mounts or VM run contract:`],
-            ["[ccc:debug]   required destination: /updated/destination"],
-        ]);
-        expect(console.warn).toHaveBeenCalledExactlyOnceWith("[ccc] Container update deferred (credential mount changed) because the existing container is running. It will be applied after the container stops.");
-        expect(f.order.slice(-3)).toEqual(["ssh", "git", `finish:${id}`]);
-        expect(f.order).not.toContain("mcp");
-        expect(native.spawn).not.toHaveBeenCalled();
-        expect(native.runtime).not.toHaveBeenCalled();
-    });
-
-    it("throws the original restart-guidance class with captured runtime after the ambient selector changes", () => {
-        const f = fixture({ inspectContract: () => false, safeToDefer: (_id, report) => { report("unsafe project source"); return false; }, identity: vi.fn(() => ({ containerId: id, running: true })) });
-        native.runtime.mockReturnValue("docker");
-        let failure: unknown;
-        try { f.lifecycle.run({ containerName: name, replacementGuard: () => false }); } catch (error) { failure = error; }
-        expect(failure).toBeInstanceOf(ContainerRestartRequiredError);
-        expect(failure).toMatchObject({ name: "ContainerRestartRequiredError", reason: "unsafe project source", workspacePath: "/fixture/project", runtime: "podman", profile: "work" });
-        expect(native.runtime).not.toHaveBeenCalled();
-        expect(native.spawn).not.toHaveBeenCalled();
-        expect(f.ports.finish).not.toHaveBeenCalled();
-    });
-
-    it("propagates shared finish failure after synchronization without a second join or recreation", () => {
-        const failure = new Error("Container identity changed before session handoff; refusing to join.");
-        const f = fixture({ finish: () => { throw failure; } });
-        expect(() => f.lifecycle.run({ containerName: name, replacementGuard: () => false })).toThrow(failure);
-        expect(f.order.slice(-3)).toEqual(["mcp", "ssh", "git"]);
-        expect(native.spawn).not.toHaveBeenCalled();
-    });
-
-    it("keeps repeated guarded replacement effects and false-after-success semantics", () => {
-        const f = fixture();
-        const callback = vi.fn();
-        expect(f.lifecycle.replace({ containerName: name, reason: "changed", replacementGuard: replace => { replace(); replace(); return false; }, onRecreate: callback })).toBe(false);
-        expect(native.spawn.mock.calls).toEqual([
-            ["podman", ["rm", id], { encoding: "utf-8", stdio: ["ignore", "pipe", "pipe"], timeout: 120000, killSignal: "SIGKILL" }],
-            ["podman", ["rm", id], { encoding: "utf-8", stdio: ["ignore", "pipe", "pipe"], timeout: 120000, killSignal: "SIGKILL" }],
-        ]);
-        expect(callback).toHaveBeenCalledTimes(2);
-    });
-
-    it("does not fabricate rollback when recreation callback throws after successful removal", () => {
-        const failure = new Error("caller refused after removal");
-        const f = fixture();
-        expect(() => f.lifecycle.replace({ containerName: name, reason: "changed", replacementGuard: replace => { replace(); return true; }, onRecreate: () => { throw failure; } })).toThrow(failure);
-        expect(native.spawn).toHaveBeenCalledTimes(1);
-        expect(native.spawn.mock.calls[0][1]).toEqual(["rm", id]);
+    it("says how to go on when it can be neither used nor changed", () => {
+        expect(() => fixture(true, anew).run(false)).toThrow(ContainerRestartRequiredError);
+        expect(() => fixture(false, anew).run(false)).toThrow(/another CCC session may still need it.*Close the other CCC sessions/);
+        expect(() => fixture(true, { kind: "leave", reason: "the engine said nothing" }).run()).toThrow(/left as it is, because the engine said nothing\..*podman cp a{12}:.*ccc rm.*podman rm -f a{12}/);
     });
 });

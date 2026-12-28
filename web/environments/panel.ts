@@ -225,7 +225,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             update(list,own,() => list.replaceChildren(...own.map(([text,tone]) => h("li",{},dot(tone),h("span",{},text)))));
         more.hidden = !state || trouble;
         update(notes,[state?.mise,folders.length > 1,!!state],() => notes.replaceChildren(...state ? further(state,folders.length > 1) : []));
-        prepare.hidden = !(now?.state === "none" || now?.state === "stopped" && !now.outdated && !differs(state!));
+        prepare.hidden = !(now?.state === "none" || now?.state === "stopped" && !refused(state!));
         access.hidden = !state;
         const openedNow = state?.folders ?? [];
         update(opened,[openedNow,target(),now?.state === "running"],() => opened.replaceChildren(...openedNow.length ? [h("strong",{},"열어 준 폴더"),...openedNow.map(openedFolder)] : []));
@@ -247,7 +247,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     function problems(): HTMLElement[] {
         const found: HTMLElement[] = [], state = states.value(), operation = state?.operation, now = state?.container;
         // The state of the container says that it has to be replaced, and the button stands there.
-        const told = operation?.code === "replace-needed" && (now?.outdated || state && differs(state));
+        const told = operation?.code === "replace-needed" && state && refused(state);
         if (operation && !told && (operation.state === "failed" || operation.state === "unconfirmed")) {
             const about = explainCode(operation.code ?? "prepare-failed"), again = operation.code === "replace-needed" && now?.id;
             const ended = about.kind === "unsure" ? about : {...about,title:"지난 " + containerActions[operation.action] + " 작업을 끝내지 못했습니다"};
@@ -260,6 +260,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             text:"같은 이름의 컨테이너가 있지만 이 프로젝트의 것인지 확인하지 못했습니다. CCC는 이 컨테이너를 바꾸지 않습니다."}));
         return found;
     }
+    /** It controls Docker although the user does not allow it. Everything else is used as it is. */
+    const refused = ({container:{socket},newSocket}: State) => socket === true && !newSocket;
     /** The container was made with the other choice about Docker. */
     const differs = ({container:{id,socket},newSocket}: State) => id !== undefined && socket !== undefined && socket !== newSocket;
     function told(state: State): [text: string, tone: Tone, calm?: true][] {
@@ -267,8 +269,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const after = now.kept === undefined ? "세션이 모두 끝난 뒤에도 계속 실행될지 확인하지 못했습니다."
             : now.kept ? "세션이 모두 끝나도 계속 실행됩니다. 필요 없으면 직접 중지하세요." : "CCC 세션이 모두 끝나면 함께 중지됩니다.";
         if (now.state === "running") found.push(["실행 중인 세션 " + sessions.length + "개",sessions.length ? "good" : "off"],[after,"off"]);
-        if (now.outdated) found.push([now.state === "running" ? "더 새로운 이미지가 있습니다. 지금 세션은 계속 쓸 수 있습니다. 새 이미지는 교체해야 적용됩니다."
-            : "이미지가 오래됐습니다. 시작하려면 교체하세요.","wait"]);
+        if (now.outdated) found.push(["더 새로운 이미지가 있습니다. 지금 컨테이너도 그대로 쓸 수 있습니다. 새 이미지는 교체해야 적용됩니다.","off"]);
         if (now.socket) found.push(["지금 컨테이너는 이 컴퓨터의 Docker 전체를 제어할 수 있습니다."
             + (newSocket ? "" : " 끄려면 교체하세요. 그 전에는 새 세션을 시작하지 않습니다."),"wait"]);
         else if (differs(state)) found.push(["지금 컨테이너에서는 아직 Docker를 쓸 수 없습니다. 교체하면 쓸 수 있습니다.","wait"]);

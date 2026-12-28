@@ -34,7 +34,7 @@ import { buildMcpConfig } from "../../mcp-forward.js";
 import { setupLocalhostProxy } from "../../localhost-proxy-setup.js";
 import { assertCodexStateAccessible } from "../../codex-state-ownership.js";
 import { ensureCodexHarness } from "../../codex-harness.js";
-import { ContainerRestartRequiredError, ContainerSocketAccessError } from "../../container-restart-guidance.js";
+import { ContainerRestartRequiredError } from "../../container-restart-guidance.js";
 import { maybeAttachCodexClipboardImage, readClipboardImagePng } from "../../codex-clipboard-image.js";
 import { prepareCodexLaunchSemantic, presentCodexLaunchPreparation } from "../../codex-launch.js";
 import { DEVICE_BROKER_DEFAULT_HOST, DEVICE_BROKER_DEFAULT_PORT, ensureHostDeviceBroker } from "@ccc/device-lab/device-lab-broker.js";
@@ -206,7 +206,7 @@ export function createNativeContainerExecPorts(bindings: ContainerExecNativeBind
         ensureCodexHarness,
         syncClipboard: id => syncClipboardShims(id, bindings.assetDirectory),
         ensureSocketAccess(id) { installDockerNote(id); ensureContainerManagerSocketAccess(id); },
-        isRestartRequired: error => error instanceof ContainerRestartRequiredError || error instanceof ContainerSocketAccessError,
+        isRestartRequired: error => error instanceof ContainerRestartRequiredError,
         attachClipboardImage: (path, command, { target, ...options }) => maybeAttachCodexClipboardImage(path, command, { ...options,
             readImage: async (url, token) => {
                 const image = await readClipboardImagePng(url, token);
