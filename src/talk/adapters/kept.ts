@@ -1,8 +1,6 @@
 import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-// eslint-disable-next-line n/no-unsupported-features/node-builtins -- every supported version has it, and Codex writes no other form
-import { createZstdDecompress } from "node:zlib";
 import { openFile, UnsafeFile } from "@ccc/safe-files";
 import { separateFolder } from "../../account/adapters/profile-settings.js";
 import { antigravityLine } from "../domain/antigravity.js";
@@ -11,16 +9,14 @@ import { codexLine } from "../domain/codex.js";
 import { talk, type KeptPlace, type KeptTalk, type Told } from "../domain/entry.js";
 import { codexFiles } from "./codex-files.js";
 import { boundOf, claudeFile, folderOf, isGone } from "./files.js";
+import { isPacked, mostUnpacked, pieces } from "./pieces.js";
 
-/** Of a long conversation only the end is read. A compressed file has no end to begin at, so it is unpacked up to `unpacked`. */
-const longest = 8 * 1024 * 1024, unpacked = 512 * 1024 * 1024;
+/** Of a long conversation only the end is read. */
+const longest = 8 * 1024 * 1024;
 
 /** `part`: these files count their lines, so an ID is unique only within one. */
 async function follow(path: string, part: number, meaning: (line: unknown, number: number) => Told[], known: ReturnType<typeof talk>, root: string | undefined) {
-    const handle = await openFile(path,root), {size} = await handle.stat(), packed = path.endsWith(".zst"), from = packed ? 0 : Math.max(0,size - longest);
-    // Not more than it has now, however fast it grows.
-    const file = handle.createReadStream({start:from,end:Math.max(from,size - 1)}), plain = packed ? createZstdDecompress() : undefined;
-    if (plain) file.on("error",error => plain.destroy(error));
+    const handle = await openFile(path,root), {size} = await handle.stat(), packed = isPacked(path), from = packed ? 0 : Math.max(0,size - longest);
     const text = new TextDecoder();
     let rest = "", number = 0, read = 0, isCut = from > 0;
     function take(line: string) {
@@ -32,15 +28,13 @@ async function follow(path: string, part: number, meaning: (line: unknown, numbe
         // What the agent did in between would only push the words out.
         for (const told of meaning(value,number)) if ("kind" in told && (told.kind === "user" || told.kind === "answer")) known.take({...told,id:part + ":" + told.id});
     }
-    try {
-        for await (const piece of (plain ? file.pipe(plain) : file) as AsyncIterable<Buffer>) {
-            const lines = (rest + text.decode(piece,{stream:true})).split("\n");
-            rest = lines.pop()!;
-            lines.forEach(take);
-            if (plain && (read += piece.length) > unpacked) return true;
-        }
-        take(rest);
-    } finally { file.destroy(); plain?.destroy(); }
+    for await (const piece of pieces(handle,from,size,packed)) {
+        const lines = (rest + text.decode(piece,{stream:true})).split("\n");
+        rest = lines.pop()!;
+        lines.forEach(take);
+        if (packed && (read += piece.length) > mostUnpacked) return true;
+    }
+    take(rest);
     return from > 0;
 }
 /** Conversations from before, as far as CCC can read them: what the user and the agent said. Nothing of them is stored or changed. */

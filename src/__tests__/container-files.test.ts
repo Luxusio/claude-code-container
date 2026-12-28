@@ -3,6 +3,8 @@ import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+// eslint-disable-next-line n/no-unsupported-features/node-builtins -- as in the reader
+import { zstdCompressSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { claudeLink, codexLink, containerHooks } from "../agent/adapters/claude-link.js";
 import { pastConversations } from "../agent/adapters/past.js";
@@ -180,6 +182,24 @@ describe("a conversation in a profile", () => {
         const wanted = what === "moved" ? ["하나"] : undefined;
         expect(texts(await files.read(place("codex","local"),id))).toEqual(wanted);
         expect(texts(await kept.read(place("codex","local"),id))).toEqual(wanted);
+    });
+    it("of Codex is shown when Codex compresses it, and goes on when Codex unpacks it", async () => {
+        const id = randomUUID(), folder = join(home,".codex"), files = talkFiles(), path = put(join(folder,rollout(id)),lines(said("user","하나"),said("assistant","둘")));
+        const read = async () => texts(await files.read(place("codex","local"),id));
+        expect(await read()).toEqual(["하나","둘"]);
+        const packed = put(path + ".zst",zstdCompressSync(readFileSync(path))); rmSync(path);
+        expect([await read(),await read(),texts(await talkFiles().read(place("codex","local"),id))]).toEqual([["하나","둘"],["하나","둘"],["하나","둘"]]);
+        expect((await files.read(place("codex","local"),id))?.version).toBe((await files.read(place("codex","local"),id))?.version);
+        put(path,lines(said("user","하나"),said("assistant","둘"),said("user","셋"))); rmSync(packed);
+        expect(await read()).toEqual(["하나","둘","셋"]);
+    });
+    it("of Codex that is damaged shows what can be read, and is not unpacked again each time", async () => {
+        const id = randomUUID(), whole = zstdCompressSync(Buffer.from(lines(said("user","하나"),...Array.from({length:3000},() => said("assistant",randomUUID().repeat(5)))))), files = talkFiles();
+        put(join(home,".codex",rollout(id) + ".zst"),whole.subarray(0,whole.length / 2));
+        const first = await files.read(place("codex","local"),id);
+        expect(first?.missed).toBeGreaterThan(0);
+        expect(first?.entries.length).toBeGreaterThan(0);
+        expect((await files.read(place("codex","local"),id))?.version).toBe(first?.version);
     });
     it("of Codex is found that began after the last look at the folder", async () => {
         const [a,b] = [randomUUID(),randomUUID()], folder = join(home,".codex"), kept = keptTalks();
