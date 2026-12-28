@@ -10,7 +10,7 @@ export function cccHome() {
     const home = homedir(), trial = process.env.CCC_TEST_HOME;
     if (trial) {
         const below = relative(trial, home);
-        if (/^\.\.(?:[\\/]|$)/.test(below) || isAbsolute(below)) throw new Error(`CCC_TEST_HOME is ${trial}, but the home folder is ${home}. CCC stops, so that a test does not change the files of a real user.`);
+        if (/^\.\.(?:[\\/]|$)/.test(below) || isAbsolute(below)) throw new Error(`CCC_TEST_HOME is ${trial}, but the home folder is ${home}. CCC stops, so that a test does not change the files of a real user. Outside of a test, unset CCC_TEST_HOME.`);
     }
     return join(home, ".ccc");
 }

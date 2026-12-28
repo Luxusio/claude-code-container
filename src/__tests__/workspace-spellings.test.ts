@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { wholeLink } from "../repository/adapters/git.js";
 import { createWorkspace, isWorktreeWorkspace, repairWorkspace } from "../worktree.js";
 import { at, git, home, repository, useRepositoryHome } from "./helpers/repository-home.js";
 import { open, remove } from "./helpers/workspace-commands.js";
@@ -22,6 +23,18 @@ it.each(["one","several"])("makes, opens and deletes a workspace below a folder 
     expect(fs.readdirSync(at(apart))).toEqual(["work"]);
     fs.mkdirSync(at(apart,"empty"));
     expect(() => createWorkspace(at(apart,"empty"),"feature")).toThrow();
+});
+
+it("puts the link of a working copy back without writing through what took its place", () => {
+    const copy = at("copy"), link = join(copy,".git"), other = at("other"), before = "gitdir: ../main/.git/worktrees/copy\n";
+    fs.mkdirSync(copy,{recursive:true}); fs.writeFileSync(link,before); fs.writeFileSync(other,"mine");
+    const back = wholeLink(copy);
+    expect(fs.readFileSync(link,"utf8")).toBe("gitdir: " + at("main/.git/worktrees/copy") + "\n");
+    fs.rmSync(link); fs.symlinkSync(other,link);
+    back();
+    expect([fs.readFileSync(other,"utf8"),fs.lstatSync(link).isFile(),fs.readFileSync(link,"utf8")]).toEqual(["mine",true,before]);
+    fs.rmSync(link); fs.symlinkSync(other,link);
+    expect(() => wholeLink(copy)).toThrow();
 });
 
 describe("on a disk that opens both spellings of a name", () => {
