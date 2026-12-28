@@ -5,6 +5,7 @@ import { isSameContent } from "../adapters/content.js";
 import {
     assertDirectoryIdentity, captureDirectoryIdentity, captureEntryIdentity, type DirectoryIdentity, pathExistsStrict,
 } from "../adapters/file-identity.js";
+import { forgetInnerWorktrees, innerWorktreeRefusal, innerWorktrees } from "../adapters/inner-worktrees.js";
 import {
     gitLinkKind, isValidWorktree, primarySourceRepositoryForWorktree, stableGitLinkSnapshot, unreachableRecordedGitPath,
 } from "../adapters/git-links.js";
@@ -67,7 +68,11 @@ const workspaceRemovalDispatch = createWorkspaceRemovalDispatch<DirectoryIdentit
  *   - Remaining files are deleted
  */
 export function removeWorkspace(sourcePath: string, branch: string, opts?: { force?: boolean }): RemoveResult {
-    const outcome = noted("remove", sourcePath, getWorkspacePath(resolve(sourcePath), branch), branch,
+    const workspacePath = getWorkspacePath(resolve(sourcePath), branch);
+    const inner = opts?.force && isThere(workspacePath) ? innerWorktrees(resolve(sourcePath), workspacePath) : [];
+    const refusals = inner.flatMap(tree => innerWorktreeRefusal(tree) ?? []);
+    if (refusals.length > 0) return { removed: [], errors: refusals };
+    const outcome = noted("remove", sourcePath, workspacePath, branch,
         () => workspaceRemovalDispatch.removeWorkspace(sourcePath, branch, opts));
     switch (outcome.kind) {
         case "missing":
@@ -75,6 +80,7 @@ export function removeWorkspace(sourcePath: string, branch: string, opts?: { for
         case "unmanaged":
             return { removed: [], errors: outcome.paths.map(({ path, content }) => unmanagedPathRefusal(path, content)) };
         case "dispatched":
+            forgetInnerWorktrees(inner);
             return outcome.result;
     }
 }
