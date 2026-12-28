@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { pasteableArgument } from "../typed-command.js";
 
 it.skipIf(process.platform === "win32")("releases the startup lock after a real child-process image pull failure and allows immediate retry", () => {
     const home = mkdtempSync(join(tmpdir(), "ccc-pull-lock-"));
@@ -21,7 +22,7 @@ else process.exit(93);
 `, { mode: 0o700 });
     const module = new URL("../docker.ts", import.meta.url).href;
     const imageBuilder = fileURLToPath(new URL("../../scripts/build-distribution-image.mjs", import.meta.url));
-    const buildInstruction = `node '${imageBuilder.replaceAll("'", "'\\''")}' --runtime docker`;
+    const buildInstruction = `node ${pasteableArgument(imageBuilder)} --runtime docker`;
     const script = `
         import { startProjectContainer } from ${JSON.stringify(module)};
         import { existsSync } from 'node:fs';
