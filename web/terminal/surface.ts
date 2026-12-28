@@ -14,7 +14,7 @@ function standing(s: TerminalStatus, session: Session): NoticeContent | undefine
     if (s.state === "gone") return {kind:"info",text:"목록에서 제거된 세션입니다."};
     if (s.state === "exited" || s.state === "lost" || s.state === "unknown") {
         const {label,text} = sessionState({...session,state:s.state});
-        if (s.state === "exited") return {kind:"info",text:label + ". 출력은 그대로 볼 수 있습니다."};
+        if (s.state === "exited") return {kind:"info",text:label + (s.empty ? "." : ". 출력은 그대로 볼 수 있습니다.")};
         return {kind:"state",title:label,text};
     }
     if (s.state === "running" && s.connected && s.answered && !s.owner) return {kind:"info",text:readOnly[session.mode === "pipe" ? "pipe" : "pty"]};
