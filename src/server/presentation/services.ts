@@ -294,6 +294,8 @@ export interface NewNotice {
     origin?: string;
 }
 export interface InboxAnswer { notice: string; id: string; choice?: string; text?: string }
+/** The notice that a session ended. There is one, whoever reports it first. */
+export const endKey = (session: string) => "ended:" + session;
 /** src/inbox */
 export interface InboxService {
     raise(notice: NewNotice): string;

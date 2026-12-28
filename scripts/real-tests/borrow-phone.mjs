@@ -6,9 +6,10 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildApp } from "./android-app.mjs";
+import { trialHome } from "./trial-home.cjs";
 
 const home = mkdtempSync(join(tmpdir(),"ccc-phone-"));
-process.env.HOME = process.env.USERPROFILE = home;
+Object.assign(process.env,trialHome(home));
 const {emulator} = await import("../../dist/borrow/adapters/android/emulator.js"), {findSdk} = await import("../../dist/borrow/adapters/android/sdk.js"), {leadPhone} = await import("../../dist/borrow/adapters/android/lent.js"), {Elsewhere} = await import("../../dist/borrow/ports/index.js");
 const start = Date.now(), pass = name => console.log("PASS " + name + " (" + Math.round((Date.now() - start) / 1000) + " s)");
 const settings = "com.android.settings", agreed = new Set(["test"]), own = [], android = await emulator.start(findSdk(),() => undefined);
