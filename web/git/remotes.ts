@@ -1,4 +1,5 @@
 import { button, checkbox, field, form, h, iconButton, input, select, setButton } from "../ui";
+import type { Status } from "../../src/git/domain/model";
 import type { Send } from "../app/contract";
 import { pullWays } from "./branch-actions";
 import type { Git } from "./git";
@@ -88,19 +89,20 @@ export class Remotes {
         else await branchActions.merge("refs/remotes/" + upstream,upstream,true,way);
     }
     private push() {
-        const {status} = this.git.folder;
+        // What the user sees now. A branch that an agent turns to meanwhile is another one, with another place on the remote.
+        const status = this.git.folder.status!, {target} = this;
         // Both sides have commits of their own. Usually the user wants to have both, and only after an amend or a rebase the own ones instead.
-        if (!status?.ahead || !status.behind) return this.send();
+        if (!status.ahead || !status.behind) return this.send(status,target);
         const way = select([{value:"pull",label:"Pull로 받아 합친 뒤 다시 Push (권장)"},{value:"replace",label:`원격의 커밋 ${status.behind}개를 지우고 내 커밋으로 바꾸기`}]);
-        const {remote,branch} = this.target, here = this.git.choices.now("folder");
+        const {remote,branch} = target, here = this.git.choices.now("folder");
         return form({title:"원격에 새 커밋이 있습니다",action:"계속",body:[h("p",{},`${remote}/${branch}에 내 브랜치에 없는 커밋이 ${status.behind}개 있습니다.`),field("방법",way).root],
             failed:error => { this.git.failed(error); return undefined; },submit:async () => undefined})
-            .then(agreed => { if (agreed && here()) return way.value === "pull" ? this.pull() : this.send(); });
+            .then(agreed => { if (agreed && here()) return way.value === "pull" ? this.pull() : this.send(status,target); });
     }
-    private send() {
-        const {status,refs} = this.git.folder, {remote,branch} = this.target;
+    private send(status: Status, {remote,branch}: Remotes["target"]) {
+        const {refs} = this.git.folder;
         const where = select(refs!.remoteNames.map(value => ({value,label:value})),{value:remote}), target = input({value:branch,code:true,max:250});
-        const {upstream,ahead} = status!;
+        const {upstream,ahead} = status;
         let follow = !upstream;
         return this.git.ask({
             // A branch that is new there gets its name from the user.
@@ -108,6 +110,7 @@ export class Remotes {
             says:() => ({text:ahead ? `커밋 ${ahead}개를 ${where.value}/${target.value.trim()}에 보냈습니다.` : `${where.value}/${target.value.trim()}에 보냈습니다.`}),
             title:"Push",
             action:"Push",
+            shown:{ids:{head:status.head,branch:status.branch}},
             request:() => target.value.trim() ? {kind:"push",remote:where.value,target:target.value.trim(),...(follow ? {upstream:true} : {})} : undefined,
             fields:refresh => {
                 target.addEventListener("input",refresh);
