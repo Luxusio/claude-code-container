@@ -133,6 +133,8 @@ async function connect(address, linked) {
         "turn/completed":({threadId}) => { if (threadId === thread) { turns++; busy = false; turn = undefined; wake(); } },
         "serverRequest/resolved":({requestId}) => { open.get(requestId)?.abort(); },
     };
+    /** These say nothing about what the user allows: which step asks, how a screen may draw it, and what else could be answered. */
+    const quiet = new Set(["threadId","turnId","itemId","startedAtMs","approvalId","commandActions","proposedExecpolicyAmendment","proposedNetworkPolicyAmendments","availableDecisions"]);
     /** What the screen asks too. Whoever answers first decides, and Codex tells the other one. */
     async function decide({id,method,params}) {
         const isInput = method === "item/tool/requestUserInput", data = {id:randomUUID(),about:{}};
@@ -143,10 +145,14 @@ async function connect(address, linked) {
             data.choices = params.questions.map(q => ({question:q.question,header:q.header,options:(q.options ?? []).map(o => ({label:o.label,description:o.description}))}));
         } else {
             data.tool = method === "item/fileChange/requestApproval" ? "apply_patch" : "exec_command";
-            for (const [name,value] of [["description",params.reason],["command",params.command],["cwd",params.cwd !== process.cwd() && params.cwd],["folder",params.grantRoot]]) if (value) {
+            const {reason,command,cwd,grantRoot,kind,environmentId,networkApprovalContext,additionalPermissions,...others} = params;
+            for (const [name,value] of [["description",reason],["command",command],["kind",kind !== "command" && kind],["cwd",cwd !== process.cwd() && cwd],["folder",grantRoot],
+                ["environment",environmentId !== "local" && environmentId],["network",networkApprovalContext],["permissions",additionalPermissions]]) if (value) {
                 data.about[name] = text(value);
                 if (data.about[name] !== text(value,Infinity)) data.cut = true;
             }
+            // What a later Codex adds could be a permission too.
+            if (Object.entries(others).some(([name,value]) => !quiet.has(name) && value !== null && value !== undefined && value !== false)) data.cut = true;
             // Codex does not say here what it wants to change in the files. Its own screen shows it.
             if (data.tool === "apply_patch") data.cut = true;
         }
