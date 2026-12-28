@@ -12754,7 +12754,9 @@ describe('emitted default-runner Android HTTP responsiveness', () => {
             }
             expect(fixture.records()).toEqual([expect.objectContaining({...fixture.initial, appium: null, status: 'running'})]);
             expect(fixture.nativeCalls().filter(call => call.tool === 'adb' && call.args.at(-1) === 'kill')).toHaveLength(1);
-            expect(fixture.nativeCalls().filter(call => call.tool === 'adb').at(-1)?.args.at(-1)).toBe('kill');
+            // After it the broker only looks whether the emulator went after all.
+            const adbCalls = fixture.nativeCalls().filter(call => call.tool === 'adb').map(call => call.args.slice(call.args[0] === '-s' ? 2 : 0).join(' '));
+            expect(adbCalls.slice(adbCalls.indexOf('emu kill') + 1).filter(call => !['devices -l', 'emu avd name'].includes(call))).toEqual([]);
             // Releasing the external gate after the reply must not resurrect the
             // timed-out native command and mutate the runtime after lock release.
             fixture.release();
