@@ -1,5 +1,5 @@
 import { runtimes } from "../app/labels";
-import { button, choice, dialog, field, h, icon, iconButton, menu, notice, row, section, select, textarea, toast, toggle, type Child, type MenuItem } from "../ui";
+import { button, choice, dialog, field, h, icon, iconButton, menu, notice, row, section, select, textarea, toast, toggle, type Child, type MenuItem, bare } from "../ui";
 import { newId } from "../ui/element";
 import * as blocks from "./blocks";
 import type { Group, Place } from "./blocks";
@@ -206,7 +206,7 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
 
     function card(key: string, content: Child[], body: () => Child[], actions: Child[] = [], label?: string) {
         const shown = open === key;
-        const head = h("button",{type:"button",class:"auto-face",attrs:{"aria-expanded":String(shown),...(label ? {"aria-label":label} : {})},onclick:() => turn(shown ? undefined : key,key)},...content);
+        const head = bare({class:"auto-face",attrs:{"aria-expanded":String(shown),...(label ? {"aria-label":label} : {})},onclick:() => turn(shown ? undefined : key,key)},...content);
         return h("div",{class:"auto-block",data:{block:key}},h("div",{class:"auto-block-head"},head,...actions),
             shown && h("div",{class:"auto-open"},...body(),h("div",{class:"ui-actions"},button("확인",() => turn(undefined,key),{kind:"main"}))));
     }
@@ -269,7 +269,7 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
         };
         const items = (): MenuItem[] => [{label:"조건 고치기",icon:"edit",run:edit},{...moves("묶음을 위로",x => blocks.stepGroup(x,first.id,-1),first.id),icon:"up"},{...moves("묶음을 아래로",x => blocks.stepGroup(x,first.id,1),first.id),icon:"down"},
             {label:"조건만 없애기",icon:"undo",apart:true,run() { blocks.ungroup(group); changed(first.id); }},{label:"블록과 함께 지우기",icon:"close",danger:true,run:() => deleted(group.steps,title)}];
-        const head = h("button",{type:"button",class:"auto-face",onclick:() => void edit()},...face("either",title,exact === title ? "" : exact));
+        const head = bare({class:"auto-face",onclick:() => void edit()},...face("either",title,exact === title ? "" : exact));
         return h("div",{class:"auto-group-of",attrs:{role:"group","aria-label":title}},h("div",{class:"auto-block-head"},head,more(title + " 메뉴",items)),
             room(p => p.step === first.id && !!pathIn(p) && JSON.stringify(group.when).includes("{{" + pathIn(p) + "}}")),
             h("div",{class:"auto-under"},...group.steps.map(s => block(s,"steps",group)),adder("steps",group)));

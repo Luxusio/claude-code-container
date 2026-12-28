@@ -1,10 +1,16 @@
 import type { Ask } from "../../src/agent/application/asks.js";
+import { createDrafts } from "../app/drafts";
 import { button, setButton } from "../ui/atoms/button";
 import { input } from "../ui/atoms/input";
 import { h } from "../ui/element";
 import { verbOf } from "./model";
+import { bare } from "../ui/atoms/bare";
 
-interface Acts { decide(allow: boolean, answers?: Record<string,string>): unknown; terminal(): void }
+/** `decide` tells whether the answer arrived. */
+interface Acts { decide(allow: boolean, answers?: Record<string,string>): Promise<boolean>; terminal(): void }
+/** By question. The card of a question is built anew whenever the user comes back to it. */
+interface Written { picked: string[]; own: string }
+const drafts = createDrafts<Map<string,Written>>({fresh:() => new Map(),written:all => [...all.values()].some(w => w.picked.length > 0 || !!w.own.trim()),join:(a,b) => new Map([...a,...b])});
 /** The argument that says most comes first, the longest last. What a tool gets is shown as it is, because the user decides about exactly this. */
 function given(about: Record<string,string>) {
     const parts = Object.entries(about).filter(([name]) => name !== "description");
@@ -20,24 +26,36 @@ function folderCard(ask: Ask, {decide}: Acts) {
 /** What the CLI wants to know. Its terminal shows the same, and the first answer counts. */
 export function askCard(ask: Ask, acts: Acts) {
     if (ask.tool === "folder_request") return folderCard(ask,acts);
-    const more = button("터미널에서 답하기",acts.terminal,{kind:"quiet"});
+    const more = button("터미널에서 답하기",acts.terminal,{kind:"quiet"}), deciding: HTMLButtonElement[] = [];
+    /** Only the first answer counts. The card stays locked until the session has gone on and the card goes away. */
+    async function decide(allow: boolean, answers?: Record<string,string>) {
+        for (const one of deciding) setButton(one,{busy:true});
+        if (await acts.decide(allow,answers)) return drafts.forget(ask.id);
+        for (const one of deciding) setButton(one,{busy:false});
+    }
+    if (!ask.choices) deciding.push(button("허락",() => { void decide(true); },{kind:"main"}),button("거절",() => { void decide(false); }));
     if (!ask.choices) return h("div",{class:"ui-group talk-ask",data:{ask:ask.id}},h("strong",{},"허락할까요?"),h("p",{class:"ui-quiet"},[verbOf(ask.tool),ask.about.description].filter(Boolean).join(" · ")),...given(ask.about),
-        h("div",{class:"ui-row"},button("허락",() => { acts.decide(true); },{kind:"main"}),button("거절",() => { acts.decide(false); }),more));
-    const picked = new Map<string,Set<string>>(), own = new Map<string,HTMLInputElement>();
+        h("div",{class:"ui-row"},...deciding,more));
+    const kept = drafts.of(ask.id), picked = new Map<string,Set<string>>(), own = new Map<string,HTMLInputElement>();
     const answers = () => Object.fromEntries(ask.choices!.map(c => [c.question,[...picked.get(c.question) ?? [],own.get(c.question)!.value.trim()].filter(Boolean).join(", ")]));
-    const send = button("답하기",() => { if (send.getAttribute("aria-disabled") !== "true") acts.decide(true,answers()); },{kind:"main",blocked:"답을 고르거나 쓰세요."});
+    const send = button("답하기",() => { void decide(true,answers()); },{kind:"main",blocked:"답을 고르거나 쓰세요."});
+    deciding.push(send);
+    const keep = () => { for (const {question} of ask.choices!) kept.set(question,{picked:[...picked.get(question)!],own:own.get(question)!.value}); };
     const ready = () => { setButton(send,{blocked:Object.values(answers()).every(Boolean) ? "" : "답을 고르거나 쓰세요."}); };
     const parts = ask.choices.map(c => {
-        const mine = new Set<string>(), field = input({label:c.question + " 직접 쓰기",placeholder:"직접 쓰기",max:4000,oninput() { if (!c.many && field.value.trim()) { mine.clear(); press(); } ready(); }});
+        const mine = new Set<string>(kept.get(c.question)?.picked), field = input({value:kept.get(c.question)?.own,label:c.question + " 직접 쓰기",placeholder:"직접 쓰기",max:4000,oninput() { if (!c.many && field.value.trim()) { mine.clear(); press(); } keep(); ready(); }});
         picked.set(c.question,mine);
         own.set(c.question,field);
-        const options = c.options.map(o => h("button",{type:"button",class:"talk-option",attrs:{"aria-pressed":"false"},data:{option:o.label},onclick() {
+        const options = c.options.map(o => bare({class:"talk-option",attrs:{"aria-pressed":"false"},data:{option:o.label},onclick() {
             if (mine.has(o.label)) mine.delete(o.label); else { if (!c.many) { mine.clear(); field.value = ""; } mine.add(o.label); }
             press();
+            keep();
             ready();
         }},h("span",{},o.label),!!o.description && h("small",{},o.description)));
         function press() { for (const one of options) one.setAttribute("aria-pressed",String(mine.has(one.dataset.option!))); }
+        press();
         return h("div",{class:"talk-choice"},h("strong",{},c.question),c.many && h("small",{class:"ui-quiet"},"여러 개를 고를 수 있습니다"),...options,field);
     });
+    ready();
     return h("div",{class:"ui-group talk-ask",data:{ask:ask.id}},...parts,h("div",{class:"ui-row"},send,more));
 }

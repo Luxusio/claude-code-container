@@ -35,12 +35,12 @@ it.runIf(windows)("finds a program that was installed after the start, and keeps
     vi.stubEnv("HOME",folder);
     vi.stubEnv("PATH",join(folder,"first"));
     mkdirSync(join(folder,".local","bin"),{recursive:true});
-    copyFileSync(join(process.env.SystemRoot!,"System32","hostname.exe"),join(folder,".local","bin","claude.exe"));
+    copyFileSync(join(process.env.SystemRoot!,"System32","hostname.exe"),join(folder,".local","bin","ccc-probe.exe"));
     refreshProgramFolders();
     const [first,...others] = windowsProgramFolders(process.env.PATH!);
     expect(first).toBe(join(folder,"first"));
     expect(others.map(f => f.toLowerCase())).toContain(join(process.env.SystemRoot!,"system32").toLowerCase());
-    expect(hostProgram("claude")).toBe(join(folder,".local","bin","claude.exe"));
+    expect(hostProgram("ccc-probe")).toBe(join(folder,".local","bin","ccc-probe.exe"));
 });
 
 it("leaves the terminals of the user as they were", () => {

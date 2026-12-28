@@ -1,5 +1,6 @@
 import { icon, toolIcon } from "../atoms/icon";
 import { h, mark } from "../element";
+import { beside, whenMoved } from "./float";
 import "./menu.css";
 
 export interface MenuItem {
@@ -22,24 +23,28 @@ export interface MenuItem {
     data?: Record<string,string>;
     run(): unknown;
 }
-/** Opens a list of actions below a button. The items are asked for anew each time. */
-export function menu(opener: HTMLButtonElement, items: () => MenuItem[]) {
-    const list = h("div",{class:"ui-menu",popover:"auto",attrs:{role:"menu"}});
+/** Opens a list of actions below a button. The items are asked for anew each time. `choice`: they are the values of a `select`. */
+export function menu(opener: HTMLButtonElement, items: () => MenuItem[], {choice = false}: {choice?: boolean} = {}) {
+    const list = h("div",{class:"ui-menu",popover:"auto",attrs:{role:choice ? "listbox" : "menu"}});
+    const roleOf = ({checked}: MenuItem): Record<string,string> => choice ? {role:"option","aria-selected":String(!!checked)}
+        : checked === undefined ? {role:"menuitem"} : {role:"menuitemradio","aria-checked":String(checked)};
     const entries = () => [...list.querySelectorAll<HTMLButtonElement>("button")];
-    let typed = "", typedAt = 0;
+    let typed = "", typedAt = 0, still: (() => void) | undefined;
     opener.popoverTargetElement = list;
-    mark(opener,"aria-haspopup","menu");
+    mark(opener,"aria-haspopup",choice ? "listbox" : "menu");
     opener.after(list);
     // A button that is put into the page later brings its menu along.
-    opener.addEventListener("pointerdown",() => { if (!list.isConnected) opener.after(list); });
+    for (const press of ["pointerdown","click"]) opener.addEventListener(press,() => { if (!list.isConnected) opener.after(list); });
     opener.addEventListener("keydown",event => {
         if (!list.isConnected) opener.after(list);
         if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); list.showPopover(); }
     });
     list.addEventListener("beforetoggle",event => {
         if ((event as ToggleEvent).newState !== "open") return;
-        list.replaceChildren(...items().flatMap(item => [...(item.heading ? [h("strong",{attrs:{role:"presentation"}},item.heading)] : []),h("button",{type:"button",tabIndex:-1,class:[item.danger && "danger",item.apart && "apart"].filter(Boolean).join(" "),title:item.title ?? "",...(item.data ? {data:item.data} : {}),
-            attrs:{role:item.checked === undefined ? "menuitem" : "menuitemradio",...(item.checked === undefined ? {} : {"aria-checked":String(item.checked)}),...(item.blocked ? {"aria-disabled":"true"} : {})},onclick() {
+        // The event that it is open can come after the first picture, which would show the list in the corner of the window.
+        requestAnimationFrame(() => { if (list.matches(":popover-open")) beside(list,opener,{wide:choice}); });
+        list.replaceChildren(...items().flatMap(item => [...(item.heading ? [h("strong",{attrs:{role:"presentation"}},item.heading)] : []),h("button",{type:"button",tabIndex:-1,class:[item.danger && "danger",item.apart && "apart"].filter(Boolean).join(" "),...(item.title ? {tip:item.title} : {}),...(item.data ? {data:item.data} : {}),
+            attrs:{...roleOf(item),...(item.blocked ? {"aria-disabled":"true"} : {})},onclick() {
             if (item.blocked) return;
             list.hidePopover();
             item.run();
@@ -48,12 +53,11 @@ export function menu(opener: HTMLButtonElement, items: () => MenuItem[]) {
             item.logo && item.checked !== undefined && icon(item.checked ? "check" : "none"))]));
     });
     list.addEventListener("toggle",event => {
+        still?.();
         if ((event as ToggleEvent).newState !== "open") return;
-        const place = opener.getBoundingClientRect(), width = list.offsetWidth, height = list.offsetHeight, under = place.bottom + 4 + height < innerHeight;
-        list.style.left = Math.max(8,Math.min(place.left,innerWidth - width - 8)) + "px";
-        list.style.top = Math.max(8,under ? place.bottom + 4 : place.top - height - 4) + "px";
-        list.style.transformOrigin = place.left + place.width / 2 - list.offsetLeft + "px " + (under ? "0" : "100%");
-        (entries().find(e => e.getAttribute("aria-checked") === "true") ?? entries()[0])?.focus();
+        still = whenMoved(opener,() => list.hidePopover());
+        beside(list,opener,{wide:choice});
+        (entries().find(e => (e.getAttribute("aria-checked") ?? e.getAttribute("aria-selected")) === "true") ?? entries()[0])?.focus();
     });
     list.addEventListener("keydown",event => {
         const all = entries(), at = all.indexOf(document.activeElement as HTMLButtonElement);
@@ -63,8 +67,10 @@ export function menu(opener: HTMLButtonElement, items: () => MenuItem[]) {
             // The first letters of a name lead to it, one letter again and again to each that begins with it.
             typed = event.timeStamp - typedAt < 700 && typed !== event.key ? typed + event.key : event.key;
             typedAt = event.timeStamp;
-            const from = typed.length > 1 ? at : at + 1;
-            all.map((_,i) => all[(from + i + all.length) % all.length]).find(e => e.innerText.toLowerCase().startsWith(typed.toLowerCase()))?.focus();
+            const find = (from: number) => all.map((_,i) => all[(from + i + all.length) % all.length]).find(e => e.innerText.toLowerCase().startsWith(typed.toLowerCase()));
+            // Letters that lead nowhere together begin a new name.
+            const found = find(typed.length > 1 ? at : at + 1) ?? (typed = event.key,find(at + 1));
+            found?.focus();
         }
         if (next === undefined) return;
         event.preventDefault();

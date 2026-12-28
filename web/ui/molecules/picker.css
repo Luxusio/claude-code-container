@@ -1,5 +1,0 @@
-.ui-picker-place{display:inline-flex;min-width:0}
-.ui-picker{max-width:260px;gap:7px;padding:4px 8px;color:var(--text-soft)}
-.ui-picker .ui-label{overflow:hidden;text-overflow:ellipsis}
-.ui-picker:after{content:"";flex:none;width:5px;height:5px;margin:-3px 2px 0 1px;border:solid var(--muted);border-width:0 1.5px 1.5px 0;rotate:45deg}
-.ui-picker:has(+.ui-menu:popover-open){background:var(--active);color:var(--text-strong)}

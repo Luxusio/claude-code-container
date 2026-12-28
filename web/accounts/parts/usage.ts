@@ -1,5 +1,5 @@
 import "./usage.css";
-import { h, timeText } from "../../ui";
+import { h, timeText, meter } from "../../ui";
 
 export interface UsageWindow { label: string; remaining: number; reset?: number }
 export type UsageState = "ready" | "unsupported" | "login" | "waiting";
@@ -20,7 +20,7 @@ export const usageProblems: Record<Exclude<UsageState,"ready">,[short: string, l
 export function remainingUsage({state,windows,checkedAt}: Remaining, warning = 20) {
     const problem = state !== "ready" ? usageProblems[state][1] : windows.length ? "" : usageProblems.unsupported[0];
     return h("div",{class:"usage-left"},...windows.map(({label,remaining,reset}) => h("div",{class:"usage-window" + (remaining < warning ? " low" : "")},
-        h("span",{},label),h("meter",{min:0,max:100,value:remaining,ariaLabel:label + " 잔여량"}),
+        h("span",{},label),meter(remaining,{label:label + " 잔여량"}),
         h("span",{},h("b",{},remaining + "% 남음"),h("span",{class:"ui-quiet"},reset ? timeText(reset) + " 초기화" : "초기화 시각 미제공")))),
         problem && h("span",{class:"ui-quiet"},problem),
         checkedAt !== undefined && h("span",{class:"ui-quiet"},timeText(checkedAt) + " 확인"));

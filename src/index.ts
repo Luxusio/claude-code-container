@@ -929,7 +929,7 @@ export function parseArgs(args: string[]): {
 }
 
 export function informationalCommand(args: string[]): "help" | "version" | null {
-    const { filteredArgs } = parseArgs(args);
+    const { filteredArgs, own } = parseArgs(args);
     let command: string | undefined;
     for (let i = 0; i < filteredArgs.length; i += 1) {
         if ((filteredArgs[i] === "--env" || filteredArgs[i] === "--runtime") && i + 1 < filteredArgs.length) {
@@ -941,7 +941,19 @@ export function informationalCommand(args: string[]): "help" | "version" | null 
     }
     if (command === "-h" || command === "--help" || command === "help") return "help";
     if (command === "-v" || command === "--version" || command === "version") return "version";
+    // `ccc rm --help` asks for help as well.
+    if (filteredArgs.slice(0, own).some((arg, i, all) => (arg === "--help" || arg === "-h") && all[i - 1] !== "--env" && all[i - 1] !== "--runtime")) return "help";
     return null;
+}
+
+const FORCE = ["-f", "--force"];
+/** What a command that deletes or stops something does not know. Nothing happens then: `ccc rm feature` without the `@` means something else. */
+export function unknownArgument([command, ...rest]: string[]): string | undefined {
+    const [sub, , ...further] = rest;
+    if (command === "rm" || command === "stop") return rest.find(arg => !FORCE.includes(arg));
+    if (command === "clean") return rest.find(arg => !["--volumes", "--all", "--dry-run", "--yes", "-y"].includes(arg));
+    if (command === "profile" && (sub === "rm" || sub === "add")) return further[0];
+    return undefined;
 }
 
 // Move a pre-layout ~/.ccc into profiles/ and run/ (doc/common/REQ__ccc-home-layout.md).
@@ -1072,6 +1084,12 @@ export async function main(): Promise<void> {
     }
 
     let command = cmdArgs[0];
+    const unknown = unknownArgument(cmdArgs);
+    if (unknown !== undefined) {
+        console.error(`Error: ccc ${command} does not know "${terminalSafeLiteral(unknown)}". Nothing was changed. To see the usage: ccc --help`
+            + (command === "rm" && !unknown.startsWith("-") ? `\nTo remove the workspace of a branch: ccc @${terminalSafeLiteral(unknown)} rm` : ""));
+        process.exit(1);
+    }
     let cwd = process.cwd();
     let worktreeWorkspace = false;
     let expectedWorktreeSourcePath: string | undefined;

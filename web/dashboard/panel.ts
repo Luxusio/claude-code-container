@@ -3,7 +3,7 @@ import { addWidget, checkDashboard, checkLayout, difference, duplicate, formatDo
 import type { App, Panel, PanelModule, Scope } from "../app/contract";
 import { explain } from "../app/errors";
 import { createReading } from "../app/reading";
-import { button, dialog, empty, h, iconButton, input, menu, select, setButton, setOptions, textarea, type MenuItem, type Option } from "../ui";
+import { button, dialog, empty, h, iconButton, input, menu, select, setButton, setOptions, textarea, type MenuItem, type Option, type Select } from "../ui";
 import { issuesConnected } from "../integrations/model";
 import { refuse } from "./failure";
 import { createGrid, type Grid } from "./grid";
@@ -317,7 +317,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             : "제목을 끌어 옮기고 오른쪽 아래를 끌어 크기를 바꿉니다. 편집 중에는 예시 데이터를 표시합니다.";
     }
     /** Changes a list only when it is different, because an open one would close. */
-    function offer(list: HTMLSelectElement, options: Option[], value: string) {
+    function offer(list: Select, options: Option[], value: string) {
         const key = JSON.stringify(options);
         if (list.dataset.offered !== key) setOptions(list,options,value);
         list.dataset.offered = key;

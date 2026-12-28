@@ -1,6 +1,7 @@
 // What goes wrong around the Git panel in the real page of a built server: reads that fail once, late answers, a changed
 // project, double clicks, a cancelled fetch, and what the user typed meanwhile. Local Git only.
 //   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/git-faults.cjs [part of a name]
+const { offeredBy, pickFrom, valueOf } = require("./pick.cjs");
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
 const { randomUUID } = require("node:crypto");
@@ -77,6 +78,9 @@ sandbox(async t => {
         const page = await t.page(context,server.url), panel = page.locator('[data-panel="git"]');
         page.setDefaultTimeout(patience);
         const choose = async key => {
+            // The list on the left has the projects. Their sessions are reached inside of them.
+            const own = Object.values(sessions).find(s => "s:" + s.id === key);
+            if (own) return void await page.evaluate(to => { location.hash = to; },"#p/" + own.project + "/" + own.id);
             await page.locator(`.tree [data-key="${key}"]`).click();
             await page.waitForFunction(k => document.querySelector(".tree [aria-current]")?.dataset.key === k,key);
         };
@@ -93,6 +97,13 @@ sandbox(async t => {
             row:name => panel.locator(".git-work .git-row",{hasText:name}),
             subject:name => panel.locator(".git-graph .subject",{hasText:name}),
             count:action => sent.filter(b => b.action === action).length};
+    }
+
+    /** The other folder is offered as soon as its state is known. */
+    async function pickBeside(v) {
+        const folder = v.panel.locator(".git-bar .ui-select").first();
+        const label = await t.until(async () => (await offeredBy(folder)).find(name => name.includes("beside —")),"the other folder");
+        await pickFrom(folder,{label});
     }
 
     /** The line of this commit is selected and can be seen. */
@@ -122,7 +133,7 @@ sandbox(async t => {
             await v.row("c.txt").click();
             await t.until(() => v.count("gitConflict") >= 2,"read again");
             await read();
-            assert.equal(await field.inputValue(),"x\nby hand\nz\n");
+            assert.equal(await valueOf(field),"x\nby hand\nz\n");
             // The same while the answer is on its way and the user goes on typing.
             const gate = holding();
             answers.gitConflict = gate.answer;
@@ -131,7 +142,7 @@ sandbox(async t => {
             await field.fill("x\nby hand, longer\nz\n");
             gate.go();
             await read();
-            assert.equal(await field.inputValue(),"x\nby hand, longer\nz\n");
+            assert.equal(await valueOf(field),"x\nby hand, longer\nz\n");
             // Changed meanwhile: not put in by itself, but offered.
             put("c.txt","x\n<<<<<<< HEAD\nMAIN\n=======\nOTHER\n>>>>>>> side\nz\n");
             await v.notice.getByText("다른 곳에서 바뀌었습니다").waitFor();
@@ -466,7 +477,7 @@ sandbox(async t => {
             last.broken = false;
             await again.click();
             await gone();
-            assert.equal(await message.inputValue(),one.git("log","-1","--format=%s"));
+            assert.equal(await valueOf(message),one.git("log","-1","--format=%s"));
         },
         async "another parent of the shown merge ends the search for a commit, and is read"() {
             const {git} = one;
@@ -486,13 +497,13 @@ sandbox(async t => {
             await field.fill("target of the search");
             await field.press("Enter");
             await t.until(() => graph.waiting && wanted.waiting,"held");
-            await select.selectOption(parent);
-            await t.until(async () => await select.inputValue() === parent,"the other parent",10000);
+            await pickFrom(select,parent);
+            await t.until(async () => await valueOf(select) === parent,"the other parent",10000);
             graph.go();
             wanted.go();
             await t.delay(1500);
             assert(await v.panel.locator(".git-detail").getByText("the merge").isVisible());
-            assert.equal(await select.inputValue(),parent);
+            assert.equal(await valueOf(select),parent);
             await t.until(async () => /the merge/.test(await line.textContent()),"its line is selected",5000);
             git("branch","-qD","joined");
         },
@@ -985,14 +996,14 @@ sandbox(async t => {
             for (const held of ["gitRepositories","gitStatus"]) for (const next of ["p:" + id("two"),"s:" + sessions.two.id]) {
                 const gate = holding(), answers = {[held]:(route, body) => body.project === id("one") ? gate.answer(route) : route.continue()};
                 const v = await open(answers,"p:" + id("one")), field = v.panel.locator(".git-commit textarea"), name = held + " " + next.slice(0,1);
-                const known = project => v.panel.locator(".git-bar select option",{hasText:project + " —"}).first().waitFor({state:"attached"});
+                const known = project => t.until(async () => (await offeredBy(v.panel.locator(".git-bar .ui-select").first())).some(name => name.includes(project + " —")),"the folder list has " + project);
                 await t.until(() => gate.waiting,"held");
                 await field.fill("message for one");
                 await v.choose(next);
                 await known("two");
                 await v.panel.locator(".git-bar .git-branch",{hasText:"main"}).waitFor();
                 await t.delay(300);
-                assert.equal(await field.inputValue(),"",name);
+                assert.equal(await valueOf(field),"",name);
                 await field.fill("message for two");
                 delete answers[held];
                 gate.go();
@@ -1000,10 +1011,10 @@ sandbox(async t => {
                 await known("one");
                 await v.panel.locator(".git-bar .git-branch",{hasText:"main"}).waitFor();
                 await t.delay(300);
-                assert.equal(await field.inputValue(),"message for one",name);
+                assert.equal(await valueOf(field),"message for one",name);
                 await v.choose(next);
                 await known("two");
-                await t.until(async () => await field.inputValue() === "message for two",name + ": the draft of the other one");
+                await t.until(async () => await valueOf(field) === "message for two",name + ": the draft of the other one");
                 await v.context.close();
             }
         },
@@ -1020,7 +1031,7 @@ sandbox(async t => {
             gate.go();
             await v.panel.locator(".git-bar .git-branch",{hasText:"main"}).waitFor();
             await t.delay(300);
-            assert.equal(await field.inputValue(),"my message");
+            assert.equal(await valueOf(field),"my message");
             assert(await asks(),"a draft of the folder");
         },
         async "another project or session shows nothing of the former one"() {
@@ -1064,8 +1075,10 @@ sandbox(async t => {
             await t.delay(1500);
             assert.equal(v.count("gitRun"),1);
             assert.equal(await v.notice.getByText(refused).count(),0);
-            await v.row("a.txt").last().click();
+            await v.row("a.txt").first().click();
             await v.panel.locator(".git-code .plus",{hasText:"LINE 33"}).locator(".gutter").click();
+            // Chosen while the file may still be read again. What comes back is the same, so the choice stays.
+            await t.delay(1000);
             await v.button("선택한 1줄 스테이징").dblclick();
             await t.until(() => git("diff","--cached").includes("+LINE 33"),"staged");
             await t.delay(1500);
@@ -1120,7 +1133,7 @@ sandbox(async t => {
             const {git,put} = beside;
             put("a.txt","staged\n"); git("add","a.txt"); put("a.txt","more\n"); put("c.txt","changed\n");
             const v = await open({},"p:" + id("left"));
-            await v.panel.locator(".git-bar select").selectOption({label:await v.panel.locator(".git-bar option",{hasText:"beside —"}).textContent()});
+            await pickBeside(v);
             await t.until(async () => await v.row("a.txt").count() === 2,"both parts");
             for (const name of ["a.txt","a.txt","c.txt"].entries()) await v.row(name[1]).nth(name[0] === 1 ? 1 : 0).click({modifiers:["ControlOrMeta"]});
             await v.panel.locator(".git-work .git-list").press("Space");
@@ -1132,7 +1145,7 @@ sandbox(async t => {
         async "a change of several steps stays in the folder where it began"() {
             const leave = {
                 "another project":v => v.show(sessions.two),
-                "another folder":v => v.panel.locator(".git-bar select").selectOption({index:0}),
+                "another folder":v => pickFrom(v.panel.locator(".git-bar .ui-select"),{index:0}),
                 "closed":async v => {
                     await v.page.locator('.icon[aria-label="변경 닫기"]').click();
                     await v.panel.waitFor({state:"detached"});
@@ -1159,7 +1172,7 @@ sandbox(async t => {
                 put("c.txt","changed\n");
                 for (const remote of ["ra","rb"]) git("update-ref","-d",`refs/remotes/${remote}/main`);
                 const v = await open(answers,"p:" + id("left"));
-                await v.panel.locator(".git-bar select").selectOption({label:await v.panel.locator(".git-bar option",{hasText:"beside —"}).textContent()});
+                await pickBeside(v);
                 await v.row("c.txt").waitFor();
                 await v.row("a.txt").waitFor();
                 answers.gitRun = route => v.count("gitRun") === 1 ? gate.answer(route) : works ? route.continue() : fail(route);
@@ -1236,7 +1249,7 @@ sandbox(async t => {
             });
             // The answer arrives in the short time before the new choice is asked about.
             await v.page.exposeFunction("release",() => first.go());
-            await v.sheet.locator("select").evaluate(select => {
+            await v.sheet.locator(".ui-select").evaluate(select => {
                 select.value = "no-ff";
                 select.dispatchEvent(new Event("change",{bubbles:true}));
                 void window.release();

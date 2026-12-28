@@ -4,7 +4,7 @@ import { page } from "../app/page";
 import { createReading } from "../app/reading";
 import type { Session } from "../app/store";
 import { badge, button, checkbox, empty, h, input, select, setButton, setOptions, textarea, timeText,
-    type Child, type Tone } from "../ui";
+    type Child, type Tone, details } from "../ui";
 import { helperWords, sessionWords } from "../../src/agent/domain/index.js";
 import { isJob, runtimes, sessionState, toolName as nameOf } from "../sessions/parts/state";
 import "../ui/molecules/layout.css";
@@ -85,7 +85,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             + "다시 늘려도 이미 있는 자식의 권한은 늘지 않습니다. 부모 세션보다 많이 허용할 수는 없습니다."),h("div",{class:"ui-actions"},save));
     /** Closed until the user needs it. The note says what is inside. */
     const part = (name: string, note: HTMLElement, ...inside: HTMLElement[]) =>
-        h("details",{class:"ui-details"},h("summary",{},name,note),h("section",{},...inside));
+        details([name,note],[h("section",{},...inside)]);
     const childNote = h("small",{class:"ui-quiet"}), linkNote = h("small",{class:"ui-quiet"}), createNote = h("small",{class:"ui-quiet"});
     const content = h("div",{class:"msgs"},
         h("section",{},channel,compose,messages,quiet("본문은 전달되면 디스크에서 지웁니다. 전달된 메시지는 서버를 다시 시작하면 상태만 남습니다.")),

@@ -1,5 +1,5 @@
 import type { App } from "./contract";
-import { button, h, setButton, timeText } from "../ui";
+import { button, h, setButton, timeText, setTip, meter } from "../ui";
 import { runtimes } from "./labels";
 
 interface Window { label: string; remaining: number; reset?: number }
@@ -27,7 +27,7 @@ export function createUsage(app: App) {
     const opener = button("",undefined,{icon:"usage",kind:"quiet"});
     opener.id = "usage";
     opener.hidden = true;
-    opener.title = "잔여량 상세";
+    setTip(opener,"잔여량 상세");
     opener.querySelector(".ui-label")!.classList.add("clip");
     opener.popoverTargetElement = details;
     let target = "", abort: AbortController | undefined, timer = 0, next: (() => void) | undefined;
@@ -41,7 +41,7 @@ export function createUsage(app: App) {
                 : "이 세션이 어느 계정을 쓰는지 확인할 수 없습니다."),
             ...usage.accounts.map(a => h("section",{},h("h3",{},a.profile),
                 ...(a.windows.length ? a.windows.map(w => h("div",{class:"window"},h("span",{},w.label),
-                    h("meter",{min:0,max:100,value:w.remaining,class:w.remaining < usage.warningPercent ? "low" : ""}),h("b",{},w.remaining + "%"),
+                    meter(w.remaining,{low:w.remaining < usage.warningPercent,label:w.label + " 잔여량"}),h("b",{},w.remaining + "%"),
                     h("small",{},w.reset ? timeText(w.reset) + " 초기화" : "초기화 시각 미제공"))) : []),
                 // Nothing was told yet, or never will be.
                 ...(a.state !== "ready" || !a.windows.length ? [h("p",{class:"ui-quiet"},unread.get(a.state) || "잔여량 미제공")] : []))),

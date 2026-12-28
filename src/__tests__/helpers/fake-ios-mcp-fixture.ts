@@ -92,7 +92,7 @@ function nodeInvocationHash(args: readonly string[]): string {
     return hash((process.platform === "win32" ? args.map(quote) : args).join(" "));
 }
 function appiumInvocationHashes(owner: Pick<Owner, "binDir">, port: number): readonly string[] {
-    const args = [process.execPath, join(owner.binDir, "appium"), "server", "--port", String(port)];
+    const args = [process.execPath, join(owner.binDir, "appium"), "server", "--address", "127.0.0.1", "--port", String(port)];
     // Existing direct lifetime controls use the first vector; the public provider
     // adds its fixed base-path flag. Neither admits arbitrary extra arguments.
     return [nodeInvocationHash(args), nodeInvocationHash([...args, "--base-path", "/"])];

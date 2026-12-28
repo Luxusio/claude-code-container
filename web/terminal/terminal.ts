@@ -57,7 +57,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     // Programs count an emoji as two columns. Counted as one, everything behind it on the line is out of place.
     term.loadAddon(new Unicode11Addon());
     term.unicode.activeVersion = "11";
-    const listeners = new Set<() => void>();
+    const listeners = new Set<() => void>(), sent = new Set<() => void>();
     let status: TerminalStatus = {state:"connecting",owner:false,connected:true,answered:false};
     /** Code of the failure that is shown. The same one again brings no news. */
     let failure = "";
@@ -106,7 +106,9 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         }
         if (status.note) tell({note:undefined});
         // Enter hands a line over, Ctrl+C and Ctrl+U drop it.
+        const before = unsent;
         unsent = !["\r","\x03","\x15"].includes(data.at(-1)!);
+        if (before && !unsent) for (const listener of [...sent]) listener();
         input.push(data);
     });
     // The question about the cursor. Its answer cannot be told from a key, so it is not even asked.
@@ -319,6 +321,8 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     return {
         root, target,
         status: () => status,
+        /** The line that was being typed has gone to the program, or the user dropped it. */
+        onSent(listener: () => void) { sent.add(listener); return () => { sent.delete(listener); }; },
         onStatus(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
         /** Only stops reading and drawing. Hiding the element is up to its owner, because that takes the keyboard focus. */
         setVisible(next: boolean) { visible = next; wake(); },

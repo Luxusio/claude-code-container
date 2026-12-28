@@ -1,6 +1,7 @@
 // An agent whose session cannot be stored is not started, the page says why, and the same button works once there is room again.
 // A removed link is gone at once, and the page says that it is not stored yet. A new one is refused.
 // A real server and Chromium, a stand-in for the CLI. Build first, then: PW=<playwright-core> BIN=<chromium> node scripts/real-tests/messages-unsaved.cjs
+const { pickFrom } = require("./pick.cjs");
 const assert = require("node:assert/strict");
 const { randomUUID } = require("node:crypto");
 const { existsSync, mkdirSync, readFileSync, rmSync } = require("node:fs");
@@ -52,7 +53,10 @@ void sandbox(async t => {
     await page.getByText("해제한 연결과 줄인 권한은 지금부터 적용되지만 아직 저장하지 못했습니다.").first().waitFor();
     await remove.waitFor({state:"detached"});
     assert.equal(await linked(),false);
-    await panel.getByLabel("연결할 세션").selectOption(other.id);
+    // Such a message stays until it was read, and it can lie over the panel.
+    const close = page.getByRole("button",{name:"메시지 닫기"}), read = async () => { while (await close.count()) { await close.first().click(); await t.delay(400); } };
+    await read();
+    await pickFrom(panel.getByLabel("연결할 세션"),other.id);
     await panel.getByRole("button",{name:"연결",exact:true}).click();
     await page.getByText("저장하지 못해 실행하지 않았습니다.").first().waitFor();
     assert.equal(await linked(),false);
@@ -61,6 +65,7 @@ void sandbox(async t => {
     rmSync(file,{recursive:true});
     await t.until(() => existsSync(file),"another attempt to store");
     assert.deepEqual(stored(),[]);
+    await read();
     await panel.getByRole("button",{name:"연결",exact:true}).click();
     await remove.waitFor();
     assert.deepEqual(stored(),[other.id]);

@@ -1,6 +1,6 @@
 import type { App, Scope } from "./contract";
 import { explain } from "./errors";
-import { leaveDialog } from "../ui/molecules/held";
+import { leaveDialog } from "../ui/organisms/held";
 import { notice } from "../ui/molecules/notice";
 
 /** A failure where it happened, inside a panel or a dialog. Nothing for what the user cancelled.

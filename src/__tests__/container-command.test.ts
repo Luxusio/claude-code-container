@@ -206,6 +206,18 @@ describe("container command asynchronous native boundary", () => {
         clean();
     });
 
+    it("ends what an interrupted command left in the container, without waiting for it", async () => {
+        const last = Object.assign(new EventEmitter(), { unref: vi.fn() }), finish = ["exec", "exact-container-id", "/bin/sh", "-c", "end", "ccc", "id"];
+        native.spawn.mockReturnValueOnce(child).mockReturnValueOnce(last);
+        const pending = runContainerCommand("docker", args, true, undefined, finish);
+        process.listeners("SIGHUP").find(listener => !baseline.get("SIGHUP")!.includes(listener))!("SIGHUP");
+        expect(await pending).toBe(1);
+        expect(native.spawn).toHaveBeenLastCalledWith("docker", finish, { stdio: "ignore", detached: true, windowsHide: true });
+        expect(last.unref).toHaveBeenCalledOnce();
+        last.emit("error", new Error("gone"));
+        clean();
+    });
+
     it.each(["close", "throw", "false"] as const)("settles once when owned interruption races native %s", async outcome => {
         const terminal = terminalFixture();
         const pending = runContainerCommand("docker", args, true);

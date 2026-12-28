@@ -16,7 +16,7 @@ export function lacking(value: unknown) {
     const tool = toolOf(value);
     if (tool === undefined) return typeof value === "string" ? "이 컴퓨터에서 " + value + " 명령을 찾지 못했습니다. 설치한 뒤 다시 시도하세요." : "고른 도구가 이 컴퓨터에 없습니다. 설치한 뒤 다시 시도하거나 다른 도구를 고르세요.";
     const {name,command} = installs[tool];
-    return `CCC가 ${name}를 쓰려면 이 컴퓨터에 ${command} 명령이 있어야 하는데, 찾지 못했습니다.` + (tool === "claude" ? " Claude 앱에 들어 있는 것은 그 앱만 쓸 수 있습니다." : "")
+    return `CCC가 ${name}를 쓰려면 이 컴퓨터에 ${command} 명령이 있어야 하는데, 실행되는 것을 찾지 못했습니다.` + (tool === "claude" ? " Claude 앱에 들어 있는 것은 그 앱만 쓸 수 있습니다." : "")
         + " 아래 버튼으로 설치하거나, Docker가 있으면 새 세션에서 실행 위치를 Docker로 고르세요.";
 }
 export function installNext(value: unknown): Next | undefined {

@@ -1,3 +1,4 @@
+import { spawn as run } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -39,6 +40,23 @@ it("follows no link out of the folder", async () => {
     mkdirSync(join(home,"other")); file(join(home,"other/x.png"));
     symlinkSync(join(home,"other"),join(folder,"link"),"junction");
     await expect(read("../link/x.png")).rejects.toThrow("no such file");
+});
+
+it.skipIf(process.platform === "win32")("reads nothing outside of the folder while a program swaps a folder of it for a link", async () => {
+    mkdirSync(join(home,"other")); file(join(home,"other/x.txt"),"OUTSIDE");
+    mkdirSync(join(folder,"real")); file(join(folder,"real/x.txt"),"INSIDE");
+    const swap = run(process.execPath,["-e",`const fs = require("node:fs"), [real,outside,name] = process.argv.slice(1);
+        for (;;) { fs.renameSync(real,name); fs.renameSync(name,real); fs.symlinkSync(outside,name); fs.unlinkSync(name); }`,
+    join(folder,"real"),join(home,"other"),join(folder,"swapped")]);
+    try {
+        const found = new Set<string>(), end = Date.now() + 5000, here = process.cwd();
+        for (let last = Infinity; Date.now() < Math.min(end,last);) {
+            const text = await read("../swapped/x.txt").catch(() => "");
+            if (text && !found.has(text)) { found.add(text); last = Date.now() + 1000; }
+        }
+        expect([...found]).toEqual(["x.txt:INSIDE"]);
+        expect(process.cwd()).toBe(here);
+    } finally { swap.kill("SIGKILL"); }
 });
 
 it("shows nothing that can hold keys, wherever it lies", async () => {

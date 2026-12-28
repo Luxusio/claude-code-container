@@ -52,7 +52,7 @@ try {
             const {browser} = await t.browser(), context = await browser.newContext({viewport:{width:1360,height:900}});
             async function talk(runtime, {seen}) {
                 const {id} = await server.api("sessionStart",{project,environment:"docker",runtime,client:randomUUID(),requestId:randomUUID(),cols:100,rows:30});
-                const page = await t.page(context,server.url + "#p/" + project + "/" + id), log = page.getByRole("log",{name:"대화"}), field = page.getByLabel("세션에 할 말");
+                const page = await t.page(context,server.url + "#p/" + project + "/" + id), log = page.getByRole("log",{name:"대화"}), field = page.locator(".term").getByLabel("세션에 할 말");
                 const picture = async name => { if (pictures) { mkdirSync(pictures,{recursive:true}); await page.screenshot({path:join(pictures,`container-${runtime}-${name}.png`)}); } };
                 const say = async text => { await field.fill(text); await field.press("Enter"); };
                 try {

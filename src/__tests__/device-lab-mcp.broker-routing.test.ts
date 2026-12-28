@@ -923,17 +923,20 @@ require('module').syncBuiltinESMExports();
         }]);
         const processIdentity = readDeviceRuntimeProcessIdentity(process.pid);
         if (!processIdentity) throw new Error("current process identity unavailable");
-        const commandRunner = vi.fn((command) => ({
-            mode: command.mode,
-            provider: command.provider,
-            executable: command.executable,
-            args: command.args,
-            status: 0,
-            pid: command.mode === "detached" ? process.pid : undefined,
-            processIdentity: command.mode === "detached" ? processIdentity : undefined,
-            stdout: "ok",
-            stderr: "",
-        }));
+        const commandRunner = vi.fn((command) => {
+            if (command.args?.includes("pull")) writeFileSync(command.args.at(-1)!, "whole video");
+            return {
+                mode: command.mode,
+                provider: command.provider,
+                executable: command.executable,
+                args: command.args,
+                status: 0,
+                pid: command.mode === "detached" ? process.pid : undefined,
+                processIdentity: command.mode === "detached" ? processIdentity : undefined,
+                stdout: "ok",
+                stderr: "",
+            };
+        });
         const killSpy = vi.spyOn(process, "kill").mockImplementation(() => true);
         const server = createDeviceBrokerServer({
             cwd: repoRoot,
@@ -999,7 +1002,7 @@ require('module').syncBuiltinESMExports();
             expect(commandRunner).toHaveBeenCalledWith(expect.objectContaining({
                 mode: "exec",
                 provider: "adb",
-                args: ["-s", "emulator-5572", "pull", "/sdcard/mcp.mp4", projectTestPath("mcp.mp4")],
+                args: ["-s", "emulator-5572", "pull", "/sdcard/mcp.mp4", expect.stringMatching(/pull-\w+[\\/]recording\.mp4$/)],
             }), expect.any(Object));
 
             const implicitStart = await client.callTool({

@@ -84,6 +84,7 @@ Every change of a schema counts, also a new optional field, one more allowed val
 | `shown/<project>.json` | Which files sessions showed the user, and what the user said about places in pictures | Names and comments. The files lie in `attachments/` with those that the user attached |
 | `threads/<project>.json` | Session of the main conversation, what cannot be computed about a thread, turns that are left, decisions of the user | Decisions as sessions wrote them down. No other text of a conversation. [Without the file every conversation is still there](../agent/DESIGN__main-and-threads.md) |
 | `tasks/images/<project>/` | Pictures that an agent put on the page of a task | Copies of files from the folder of the session. [Removed with the last task that shows them](../task/GUIDE__tasks.md) |
+| `tools/chosen.json` | Program files that the user chose for the AI tools | Paths on this computer. [A chosen file is the only one that is started](../environment/DESIGN__ai-tools.md) |
 | `applet/applets.json` | The apps on 홈: name, project, skill or instructions, inputs and the automation that runs them | What the user gave an app last |
 | `applet/proposals.json` | Up to 20 apps that an agent designed from a sentence | Instructions that the agent wrote |
 | `board/starts.json` | Which issue was started from a board, with its automation, run and sessions | Address and key of the issue, no title or text |

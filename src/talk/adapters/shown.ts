@@ -1,6 +1,6 @@
 import { closeSync, constants, fstatSync, openSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import { z } from "zod";
 import { bindNativeRuntimeInvocation } from "../../container-runtime.js";
 import type { PreparedDocker } from "../../execution/adapters/docker.js";
@@ -25,9 +25,22 @@ export interface Ground { folders: {root: string; below?: string}[]; container?:
 
 const inside = (folder: string, path: string) => { const way = relative(folder,path); return way !== "" && way !== ".." && !way.startsWith(".." + sep) && !isAbsolute(way); };
 const real = (path: string) => { try { return realpathSync(path); } catch { return undefined; } };
-/** Not a pipe, which would never end, and not a link that was put there meanwhile. */
-function readPlain(path: string) {
-    const handle = openSync(path,constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+/**
+ * Opens a file whose folders a program in a container may swap for links at any moment. From inside of a folder its real
+ * place no longer changes, whatever happens to its name. Without a pause, so that nobody else sees the other folder.
+ */
+function openWithin(root: string, path: string) {
+    const before = process.cwd();
+    process.chdir(dirname(path));
+    try {
+        const folder = process.cwd();
+        if (folder !== root && !inside(root,folder)) throw new NotShown("The folder changed meanwhile");
+        // Not a pipe, which would never end, and not a link that was put there meanwhile.
+        return openSync("." + sep + basename(path),constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    } finally { process.chdir(before); }
+}
+function readPlain(root: string, path: string) {
+    const handle = openWithin(root,path);
     try {
         const stat = fstatSync(handle);
         if (!stat.isFile()) throw new NotShown("This is no file");
@@ -53,7 +66,7 @@ export async function readShown({folders,container}: Ground, file: string, tempo
     if (!mayShow(file)) throw refused;
     const taken = (root: string, path: string) => {
         if (!mayShow(relative(root,path))) throw refused;
-        return {name:basename(path),bytes:readPlain(path)};
+        return {name:basename(path),bytes:readPlain(root,path)};
     };
     for (const {root:folder,below = "."} of folders) {
         const root = real(folder), there = container && posix.join("/project",getProjectId(folder)), own = there && file.startsWith(there + "/") ? join(root ?? folder,file.slice(there.length + 1)) : resolve(root ?? folder,below,file);

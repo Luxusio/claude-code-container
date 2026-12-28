@@ -29,7 +29,7 @@ async function follow(path: string, part: number, meaning: (line: unknown, numbe
         let value: unknown;
         try { value = JSON.parse(line); } catch { return; }
         // What the agent did in between would only push the words out.
-        for (const told of meaning(value,number)) if ("kind" in told && (told.kind === "user" || told.kind === "answer")) known.take({...told,id:part + ":" + told.id});
+        for (const told of meaning(value,number)) if ("kind" in told && (told.kind === "user" || told.kind === "wrapped" || told.kind === "answer")) known.take({...told,id:part + ":" + told.id});
     }
     try {
         for await (const piece of (plain ? file.pipe(plain) : file) as AsyncIterable<Buffer>) {

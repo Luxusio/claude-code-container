@@ -1,5 +1,5 @@
-import { homedir } from "node:os";
-import { join } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { isAbsolute, join, relative } from "node:path";
 import { separateFolder } from "../../account/adapters/profile-settings.js";
 import { openConversations } from "../../agent/adapters/past-open.js";
 import { pastConversations, type PastConversation } from "../../agent/adapters/past.js";
@@ -39,6 +39,13 @@ type Shared = keyof typeof sharedFolders;
 const isShared = (runtime: TalkRuntime): runtime is Shared => Object.hasOwn(sharedFolders,runtime);
 /** The apps of Claude and Codex make a new folder for every conversation that begins without a project. Those hold nothing that the user chose. */
 const isScratch = (path: string) => /[\\/]scratch-workspaces(?:[\\/][0-9a-f-]{36}){2}[\\/][^\\/]+$/i.test(path) || /[\\/]Documents[\\/]Codex[\\/]\d{4}-\d\d-\d\d[\\/][^\\/]+$/i.test(path);
+const isWithin = (outer: string, path: string) => { const inner = relative(outer,path); return !inner.startsWith("..") && !isAbsolute(inner); };
+/** Tests and agents leave conversations in folders that the system throws away. Nobody has a project there, unless they connect it themselves.
+ *  With the whole home folder in that place, as in the tests of CCC, it tells nothing. */
+function isThrownAway(path: string) {
+    const temporary = [tmpdir(),...(process.platform === "win32" ? [] : ["/tmp"])].flatMap(folder => { try { return [realPath(folder)]; } catch { return []; } });
+    return temporary.some(folder => isWithin(folder,path) && !isWithin(folder,realHome()));
+}
 /** Where a folder belongs that is not the main folder of a project itself. Only Git tells. */
 function belongs(path: string): Pick<TalkFolder,"origin" | "tree" | "branch" | "inner"> {
     const own = treeOf(path), outer = own || isScratch(path) ? undefined : around(path);
@@ -213,7 +220,8 @@ export function pastTalks({projects,profiles,report,container,archive = archiveI
                 else if (state === "ready") folders.push({path,project,checkout,...(loose ? {loose} : placeOf(path)),talks:[]});
             }
             for (const [cwd,path] of real) {
-                const folder = path === undefined ? undefined : add(path);
+                const isKnown = path !== undefined && folders.some(f => sameSpelling(f.path,path));
+                const folder = path === undefined || !isKnown && isThrownAway(path) ? undefined : add(path);
                 if (folder) at.set(cwd,folder);
             }
             // A container names a folder only by a hash of its path. Git knows more folders than those of conversations on this computer.

@@ -16,20 +16,27 @@ import { endTree } from "../../process-tree.js";
 const inherited = new RegExp("^(GIT_(DIR|WORK_TREE|IMPLICIT_WORK_TREE|COMMON_DIR|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|NAMESPACE|PREFIX"
     + "|CONFIG|CONFIG_PARAMETERS|CONFIG_COUNT|CONFIG_KEY_\\d+|CONFIG_VALUE_\\d+|GRAFT_FILE|SHALLOW_FILE|NO_REPLACE_OBJECTS|REPLACE_REF_BASE|ATTR_SOURCE"
     + "|(LITERAL|GLOB|NOGLOB|ICASE)_PATHSPECS|EXTERNAL_DIFF|TEMPLATE_DIR|REFLOG_ACTION|ASKPASS|TRACE.*)|SSH_ASKPASS)$","i");
-/** `ext::<command>` is a command in the place of an address. This variable goes before every setting, so `neverStarted` alone does not refuse it. */
+const addresses = "file:git:http:https:ssh";
+/**
+ * `ext::<command>` is a command in the place of an address. For any other name that Git does not know, such as `zz::x`, it runs
+ * `git remote-zz`, and that can be an alias in the settings of the repository. So only the ways of Git itself count, or those that
+ * the user has listed. This variable goes before every setting, so `neverStarted` alone refuses nothing.
+ */
 export function withoutCommandAddresses(env: NodeJS.ProcessEnv) {
-    if (env.GIT_ALLOW_PROTOCOL) env.GIT_ALLOW_PROTOCOL = env.GIT_ALLOW_PROTOCOL.split(":").filter(name => name !== "ext").join(":");
+    env.GIT_ALLOW_PROTOCOL = (env.GIT_ALLOW_PROTOCOL ?? addresses).split(":").filter(name => name !== "ext").join(":");
     return env;
 }
 function environment(extra: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
     const env = {...process.env};
     for (const name of Object.keys(env)) if (inherited.test(name)) delete env[name];
-    withoutCommandAddresses(env);
     // Without a terminal, askpass program or editor nothing can wait for an answer that nobody sees.
-    return {...env,GIT_TERMINAL_PROMPT:"0",SSH_ASKPASS_REQUIRE:"never",GIT_EDITOR:"true",GIT_SEQUENCE_EDITOR:"true",GIT_PAGER:"cat",...extra};
+    const all: NodeJS.ProcessEnv = {...env,GIT_TERMINAL_PROMPT:"0",SSH_ASKPASS_REQUIRE:"never",GIT_EDITOR:"true",GIT_SEQUENCE_EDITOR:"true",GIT_PAGER:"cat",...extra};
+    return withoutCommandAddresses({...all,GIT_ALLOW_PROTOCOL:all.GIT_ALLOW_PROTOCOL ?? env.GIT_ALLOW_PROTOCOL});
 }
 /** Neither a question nor a change needs these, so the program that a repository names there never runs. Also for worktree.ts. */
 export const neverStarted = ["core.fsmonitor=false","protocol.ext.allow=never"];
+/** With the user's submodule.recurse Git would also reset the files inside of submodules, which no preview shows. */
+export const withoutSubmodules = "submodule.recurse=false";
 const never = [...neverStarted,...(process.platform === "win32" ? ["core.longpaths=true"] : [])];
 const settings = (list: string[]) => list.flatMap(setting => ["-c",setting]);
 

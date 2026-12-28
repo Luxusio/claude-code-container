@@ -40,7 +40,7 @@ import { isSnapshotTool, snapshotInvocationLimits, type SnapshotAllowance } from
 import { createBrokerRecordingApplication } from "./device-lab/application/broker-recording.js";
 type BrokerAppiumVerification = {ok: true; serverUrl: string; port?: number; [field: string]: unknown} | {ok: false; error: string; [field: string]: unknown};
 import { createBrokerAppiumApplication } from "./device-lab/application/broker-appium.js";
-import { validateAppiumParams, appiumParamError, brokerOwnedAppiumPid, brokerOwnedAppiumEndpoint, brokerOwnedAppiumPort, brokerOwnedAppiumRuntime } from "./device-lab/domain/broker-appium.js";
+import { validateAppiumParams, appiumParamError, brokerOwnedAppiumEndpoint, brokerOwnedAppiumPort, brokerOwnedAppiumRuntime, endableAppiumRuntime, isAppiumAssociation } from "./device-lab/domain/broker-appium.js";
 import { createBrokerOwnerApplication } from "./device-lab/application/broker-owner.js";
 import type { BrokerOwnerRegistration as DeviceBrokerOwnerRegistration } from "./device-lab/domain/broker-owner.js";
 import type { BrokerAuthQuarantine } from "./device-lab/ports/broker-owner.js";
@@ -68,7 +68,7 @@ import { createAndroidPreviewPortAllocation, createLifecyclePreview } from "./de
 import { hyperVPreviewConflicts } from "./device-lab/domain/broker-observation-command-plan.js";
 import { desktopGuestCommand, desktopRemoteReadCommand, desktopRemoteReadOutputLimit, observeDesktopExecution, observeDesktopDirect, observeDesktopDirectFailure, desktopReceiptPresentation } from "./device-lab/broker/hyper-v/desktop-native.js";
 import { spawn, spawnSync } from "child_process";
-import { accessSync, closeSync, constants as fsConstants, existsSync, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, opendirSync, readFileSync, readlinkSync, readdirSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync, writeSync } from "fs";
+import { accessSync, closeSync, constants as fsConstants, existsSync, fchmodSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, opendirSync, readFileSync, readlinkSync, readdirSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync, writeSync } from "fs";
 import { Agent as HttpAgent, createServer, request as httpRequest, type IncomingMessage, type Server, type ServerResponse } from "http";
 import { constants as osConstants, homedir, hostname, uptime } from "os";
 import { basename, delimiter, dirname, isAbsolute, join, posix, relative, resolve, sep, win32 } from "path";
@@ -87,7 +87,7 @@ import { readPhysicalLeaseStateFile, readWindowsSandboxLockStateFile, validatePh
 import { deviceLabProjectEnumerationErrorCode, enumerateDeviceProjectIds } from "./device-lab-project-state.js";
 import { assertDeviceLabPathWithinRoot, deviceLabStateFileErrorCode, readDeviceLabBinaryFile, readDeviceLabBinaryFileWithinRoot, readDeviceLabStateFile, readDeviceLabTextFile, withDeviceLabReadableFile, writeDeviceLabBinaryFile } from "./device-lab-state-file.js";
 import { deviceRuntimeProcessIdentityMatches, deviceRuntimeProcessHasEnded, inspectDeviceRuntimeProcessIdentity, inspectDeviceRuntimeProcessIdentityAsync, probeDeviceRuntimeProcessLiveness, readDeviceRuntimeProcessIdentity, readDeviceRuntimeProcessIdentityAsync, readDeviceRuntimeProcessStartToken, rememberOwnChild, sameDeviceRuntimeProcessStart, signalDeviceRuntimeProcess, signalDeviceRuntimeProcessAsync, type DeviceRuntimeProcessIdentity } from "./device-lab-process-identity.js";
-import { withSharedMutationLock, withSharedMutationLockAsync, writeFileAtomically, writeJsonFileAtomically } from "./device-lab-shared-state.js";
+import { copyFileAtomically, withSharedMutationLock, withSharedMutationLockAsync, writeFileAtomically, writeJsonFileAtomically } from "./device-lab-shared-state.js";
 import { canonicalWindowsPowerShellPath, canonicalWindowsPowerShellPathAsync, canonicalWindowsSystemExecutablePath, canonicalWindowsSystemExecutablePathAsync, hiddenWindowsPowerShellArgs, terminateWindowsProcessByStartToken, terminateWindowsProcessByStartTokenAsync, windowsHandleBoundTerminationScript, windowsStartTokenExpression } from "./windows-system-powershell.js";
 import { assertHyperVOperationDeadline, HyperVOperationDeadlineError, hyperVOperationDeadlineExpired, hyperVRemainingTimeout } from "./device-lab/broker/hyper-v/deadline.js";
 import { hyperVCreateVhdReadError, inspectHyperVCreateVhd } from "./device-lab/broker/hyper-v/vhd-create-inspection.js";
@@ -278,6 +278,7 @@ const DEVICE_BROKER_WINDOWS_SANDBOX_MINIMIZE_WATCHDOG_MS = 180000;
 const DEVICE_BROKER_WINDOWS_SANDBOX_MINIMIZE_CONFIRM_TIMEOUT_MS = 30000;
 const DEVICE_BROKER_MACOS_PROVIDER_PATHS = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"];
 const DEVICE_BROKER_DETACHED_READY_MS = 150;
+const DEVICE_BROKER_RECORDING_LIMIT_BYTES = 2 * 1024 * 1024 * 1024;
 const DEVICE_BROKER_RECORDING_STOP_TIMEOUT_MS = 3000;
 const DEVICE_BROKER_PHYSICAL_LEASE_TTL_MS = 60 * 60 * 1000;
 const DEVICE_BROKER_AUTH_LOCK_WAIT_MS = 5000;
@@ -3579,7 +3580,11 @@ function brokerRecordingApplication(normalized: NormalizedBrokerOptions) {
         },
         observeProcess: observeStoredBrokerProcess, publish: transitionOwnerRecordingRuntime,
         resolveIosTarget: (owner, device) => resolveBrokerOwnedIosSimulatorTarget(owner, device, normalized), localPath: ownerRecordingLocalPath,
-        prepareOutput: path => { mkdirSync(dirname(path), {recursive: true}); return undefined; },
+        prepareOutput: path => {
+            assertRecordingOutput(normalized.cwd, path);
+            mkdirSync(dirname(path), {recursive: true});
+            return undefined;
+        },
         launchAndroidRecording: (serial, remote, limit, _local, label) => launch({ mode: "detached", provider: "adb", executable: executableFor("adb", normalized), args: ["-s", serial, "shell", "screenrecord", "--time-limit", String(limit), remote] }, label),
         launchIosRecording: (udid, local, label) => launch({ mode: "detached", provider: "xcrun", executable: executableFor("xcrun", normalized), args: ["simctl", "io", udid, "recordVideo", local] }, label),
         stopAndroidRecording: (context, serial) => artifactEffect(context, serial, null, () => {
@@ -3589,8 +3594,22 @@ function brokerRecordingApplication(normalized: NormalizedBrokerOptions) {
             return observation.status === "match" ? adbEffect(serial, ["shell", "pkill", "-2", "screenrecord"])
                 : observed({mode: "exec", provider: "adb", status: 0});
         }),
-        pullAndroidRecording: (context, serial, remote, local) => artifactEffect(context, serial, remote, () =>
-            context.recording.localPath === local ? adbEffect(serial, ["pull", remote, local]) : refusedAdb("recording-runtime-state-conflict")),
+        pullAndroidRecording: (context, serial, remote, local) => artifactEffect(context, serial, remote, () => {
+            if (context.recording.localPath !== local) return refusedAdb("recording-runtime-state-conflict");
+            // adb would write through a link that a container put into the project since the check.
+            const directory = ownerRecordingDir(context.ownerId, context.target.stateKey, String(context.target.device.id));
+            mkdirSync(directory, { recursive: true, mode: 0o700 });
+            const stage = mkdtempSync(join(directory, "pull-"));
+            try {
+                const staged = join(stage, "recording.mp4"), pulled = adbEffect(serial, ["pull", remote, staged]);
+                if (!pulled.ok) return pulled;
+                assertRecordingOutput(normalized.cwd, local);
+                copyFileAtomically(staged, local, { prefix: "recording-local-path", limitBytes: DEVICE_BROKER_RECORDING_LIMIT_BYTES });
+                return pulled;
+            } catch (error) {
+                return refusedAdb(error instanceof Error ? error.message : String(error));
+            } finally { rmSync(stage, { recursive: true, force: true }); }
+        }),
         removeAndroidRecording: (context, serial, remote) => artifactEffect(context, serial, remote, () => adbEffect(serial, ["shell", "rm", "-f", remote])),
         signal: (recording, signal, context) => {
             const refuse = (error: string) => ({attempted: false, ok: false, reason: error});
@@ -3612,6 +3631,18 @@ function brokerRecordingApplication(normalized: NormalizedBrokerOptions) {
 
 function ownerRecordingDir(ownerId: string, stateKey: string, deviceId: string) {
     return join(brokerRoot(), "owners", ownerId, stateKey, deviceId, "recordings");
+}
+
+class RecordingOutputError extends Error {}
+/** A recording may go to the folder of the broker or into the project, there never through a link. */
+function assertRecordingOutput(project: string, path: string) {
+    if (pathWithin(brokerRoot(), path)) return;
+    if (!pathWithin(project, path)) throw new RecordingOutputError("recording-local-path-outside-project");
+    let current = resolve(project);
+    for (const part of relative(current, resolve(path)).split(sep)) {
+        current = join(current, part);
+        if (lstatSync(current, { throwIfNoEntry: false })?.isSymbolicLink()) throw new RecordingOutputError("recording-local-path-symlink-rejected");
+    }
 }
 
 function ownerRecordingLocalPath(ownerId: string, stateKey: string, deviceId: string, extension: string) {
@@ -3804,9 +3835,12 @@ function joinHostProjectPath(root: string, rel: string): string {
 type BrokerHostPathTranslation = { ok: true; value: unknown } | { ok: false };
 
 function translateContainerProjectPathForHost(value: unknown, normalized: NormalizedBrokerOptions): BrokerHostPathTranslation {
-    if (typeof value !== "string") return { ok: true, value };
-    const absolute = posix.isAbsolute(value) || win32.isAbsolute(value);
-    if (!absolute) return { ok: true, value };
+    if (typeof value !== "string" || !value) return { ok: true, value };
+    if (!posix.isAbsolute(value) && !win32.isAbsolute(value)) {
+        // Relative to the project that asks, and not to the folder in which the broker happens to run.
+        const path = resolve(normalized.cwd, value);
+        return pathWithin(normalized.cwd, path) ? { ok: true, value: path } : { ok: false };
+    }
     const projectMount = deviceLabProjectMountPath(normalized.cwd);
     if (posix.isAbsolute(value) && (value === projectMount || value.startsWith(`${projectMount}/`))) {
         const rel = value.slice(projectMount.length).replace(/^\/+/, "");
@@ -4328,6 +4362,10 @@ async function invokeDeviceTool(ownerId: string, params: unknown, normalized: No
     try {
         return await invokeBrokerExecutor(ownerId, String(parsed.deviceId), executor);
     } catch (error) {
+        if (error instanceof RecordingOutputError) {
+            return { status: 400, payload: { ok: false, error: error.message, ownerId, deviceId: parsed.deviceId, field: "localPath",
+                remedy: "choose a path in a folder of this project that is no link" } };
+        }
         if (executor.acquisitionOwner === "broker" && isHyperVBackend(executor.backend)
             && isSnapshotTool(parsed.tool)) {
             const deadlineError = error instanceof HyperVOperationDeadlineError ? error
@@ -6200,7 +6238,7 @@ async function terminateWindowsProcessTreeAsync(
 
 async function terminateBrokerOwnedAppiumAsync(appium: unknown, normalized?: NormalizedBrokerOptions, stillCurrent: () => boolean = () => true) {
     if (!stillCurrent()) return { attempted: false, ok: false, reason: "owner-device-state-conflict" };
-    const runtime = brokerOwnedAppiumRuntime(appium);
+    const runtime = endableAppiumRuntime(appium);
     if (!runtime) return { attempted: false, ok: true };
     if (normalized && !normalized.usesDefaultCommandRunner)
         return { attempted: false, ok: true, simulated: true, reason: "injected-command-runner" };
@@ -6274,12 +6312,9 @@ async function cleanupAppiumTerminationAsync(appium: unknown, normalized: Normal
     const authorized = () => cleanupExitBudget(normalized, 1) > 0 && stillCurrent();
     if (cleanupExitBudget(normalized, 1) <= 0) return refused("cleanup-operation-deadline-exceeded");
     if (!stillCurrent()) return refused("owner-device-state-conflict");
-    const runtime = brokerOwnedAppiumRuntime(appium);
+    const runtime = endableAppiumRuntime(appium);
     if (!runtime) {
-        const associationOnly = cleanupRecord(appium) && appium.serverPid == null && appium.pid == null
-            && appium.processIdentity == null && appium.processOwner == null && appium.startedBy == null
-            && (typeof appium.sessionId === "string" || typeof appium.serverUrl === "string");
-        return associationOnly ? { ok: true, ended: true, receipt: { attempted: false, ok: true } } : refused("runtime-process-metadata-unverified");
+        return isAppiumAssociation(appium) ? { ok: true, ended: true, receipt: { attempted: false, ok: true } } : refused("runtime-process-metadata-unverified");
     }
     const receipt = await terminateBrokerOwnedAppiumAsync(appium, normalized, authorized);
     if (!stillCurrent()) return { ok: false, ended: false, receipt: { ...receipt, ok: false, reason: "owner-device-state-conflict" } };
@@ -6370,7 +6405,7 @@ function terminateManagedAppiumPortListener(port: number, normalized: Normalized
 
 function terminateBrokerOwnedAppium(appium: unknown, normalized?: NormalizedBrokerOptions, stillCurrent: () => boolean = () => true) {
     if (!stillCurrent()) return { attempted: false, ok: false, reason: "owner-device-state-conflict" };
-    const runtime = brokerOwnedAppiumRuntime(appium);
+    const runtime = endableAppiumRuntime(appium);
     if (!runtime) return { attempted: false, ok: true };
     if (normalized && !normalized.usesDefaultCommandRunner) {
         return { attempted: false, ok: true, simulated: true, reason: "injected-command-runner" };
@@ -6442,7 +6477,7 @@ function terminateBrokerOwnedAppium(appium: unknown, normalized?: NormalizedBrok
 }
 
 async function terminateBrokerOwnedAppiumAndWait(appium: unknown, normalized: NormalizedBrokerOptions) {
-    const pid = brokerOwnedAppiumPid(appium);
+    const pid = endableAppiumRuntime(appium)?.pid;
     const signal = terminateBrokerOwnedAppium(appium, normalized);
     if (!signal.ok) return { ...signal, exited: false, exitVerified: true };
     if (!pid || process.platform === "win32") {
@@ -6454,7 +6489,7 @@ async function terminateBrokerOwnedAppiumAndWait(appium: unknown, normalized: No
     if (await waitForProcessExit(pid, DEVICE_BROKER_RECORDING_STOP_TIMEOUT_MS)) {
         return { ...signal, exited: true, exitVerified: true };
     }
-    const runtime = brokerOwnedAppiumRuntime(appium);
+    const runtime = endableAppiumRuntime(appium);
     const force = runtime ? signalDeviceRuntimeProcess(runtime, "SIGKILL") : { attempted: false, ok: false, reason: "runtime-process-metadata-missing" };
     const exited = force.ok && await waitForProcessExit(pid, 500);
     return {
@@ -6503,13 +6538,9 @@ function cleanupAppiumTermination(appium: unknown, normalized: NormalizedBrokerO
     const authorized = () => cleanupExitBudget(normalized, 1) > 0 && stillCurrent();
     if (cleanupExitBudget(normalized, 1) <= 0) return refused("cleanup-operation-deadline-exceeded");
     if (!stillCurrent()) return refused("owner-device-state-conflict");
-    const runtime = brokerOwnedAppiumRuntime(appium);
+    const runtime = endableAppiumRuntime(appium);
     if (!runtime) {
-        // A session association without process metadata has no owned process to terminate.
-        const associationOnly = cleanupRecord(appium) && appium.serverPid == null && appium.pid == null
-            && appium.processIdentity == null && appium.processOwner == null && appium.startedBy == null
-            && (typeof appium.sessionId === "string" || typeof appium.serverUrl === "string");
-        return associationOnly ? { ok: true, ended: true, receipt: { attempted: false, ok: true } }
+        return isAppiumAssociation(appium) ? { ok: true, ended: true, receipt: { attempted: false, ok: true } }
             : refused("runtime-process-metadata-unverified");
     }
     const receipt = terminateBrokerOwnedAppium(appium, normalized, authorized);
@@ -11228,7 +11259,8 @@ function brokerAppiumApplication(normalized: NormalizedBrokerOptions) {
         runtimeReceipt: runtime => new NativeAppiumRuntimeReceipt(runtime),
         launchServer: async (runtime, request) => {
             const remainingMs = normalized.usesDefaultCommandRunner ? captureBrokerNativeRemainingMs(() => request.timeoutMs) : undefined;
-            const args = ["server", "--port", String(request.port), "--base-path", "/"];
+            // Appium has no password, and listens on every network without an address.
+            const args = ["server", "--address", "127.0.0.1", "--port", String(request.port), "--base-path", "/"];
             if (request.backend.startsWith("android"))
                 args.push("--allow-insecure", "uiautomator2:adb_shell");
             const command: ProviderCommand = { mode: "detached", provider: "appium", executable: runtime.kind === "injected" ? runtime.executable : process.execPath,

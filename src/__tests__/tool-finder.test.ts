@@ -1,0 +1,131 @@
+import { chmodSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { delimiter, dirname, join } from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { choose, localTools, startOf } from "../tool/adapters/local.js";
+import { officialFolder } from "../tool/adapters/official.js";
+import { createFinder, type Answer, type Ports } from "../tool/application/finder.js";
+import { versionIn } from "../tool/domain/index.js";
+import { temporaryHome } from "./helpers/terminal-owner.js";
+
+// The PATH that Windows keeps for the user names real tools of this computer.
+vi.mock("@ccc/device-lab/program-search.js",async load => ({...await load<object>(),refreshProgramFolders() {}}));
+
+/** A computer that is made up: which file is where, and what it says about its version. An error is a program that does not run. */
+function computer() {
+    const files = new Map<string,string | Error>(), changed = new Map<string,number>(), places: Record<"path" | "manager" | "official",(folder: string) => Answer> =
+        {path:() => ({where:"PATH",files:[]}),manager:() => ({where:"",files:[]}),official:() => ({where:"/official/codex",files:["/official/codex"]})};
+    let chosen: string | undefined;
+    const started = vi.fn();
+    const ports: Ports = {home:"/home",chosen:tool => tool === "codex" ? chosen : undefined,behind:file => file.endsWith(".odd") ? undefined : {file,args:[]},
+        places:(["path","manager","official"] as const).map(source => ({source,ask:async (_tool,folder) => places[source](folder)})),
+        identity:file => files.has(file) ? String(changed.get(file) ?? 0) : undefined,
+        async version({file}) { started(file); const said = files.get(file); if (said instanceof Error) throw said; return versionIn(said ?? ""); }};
+    return {files,places,started,finder:createFinder(ports),choose(file?: string) { chosen = file; },
+        put(file: string, said: string | Error) { files.set(file,said); changed.set(file,(changed.get(file) ?? 0) + 1); }};
+}
+const inPath = (...files: string[]) => () => ({where:"PATH",files});
+
+it("asks the places in their order and says where the program came from", async () => {
+    const {files,places,finder,choose:name} = computer(), found = async () => (await finder.find("codex")).found;
+    places.path = inPath("/bin/codex"); places.manager = () => ({where:"mise which codex",files:["/mise/codex"]});
+    for (const [file,version] of [["/own/codex","4.0.0"],["/bin/codex","3.0.0"],["/mise/codex","2.0.0"],["/official/codex","1.0.0"]]) files.set(file,"codex-cli " + version);
+    name("/own/codex");
+    expect(await found()).toEqual({file:"/own/codex",args:[],path:"/own/codex",version:"4.0.0",source:"chosen"});
+    name();
+    for (const [source,version,file] of [["path","3.0.0","/bin/codex"],["manager","2.0.0","/mise/codex"],["official","1.0.0","/official/codex"]]) {
+        expect(await found()).toMatchObject({source,version,path:file});
+        files.delete(file);
+    }
+    expect(await finder.find("codex")).toEqual({tool:"codex",looked:[{source:"path",where:"PATH",problem:"absent"},{source:"manager",where:"mise which codex",problem:"absent"},{source:"official",where:"/official/codex",problem:"absent"}]});
+});
+it("passes over a program that does not run, and says why", async () => {
+    const {files,places,finder} = computer();
+    places.path = inPath("/a/codex","/b/codex.odd","/c/codex");
+    files.set("/a/codex",new Error("No version is set")).set("/b/codex.odd","").set("/c/codex","codex 1.2.3");
+    expect(await finder.find("codex")).toMatchObject({found:{path:"/c/codex"},looked:[{source:"path",where:"/a/codex",problem:"broken",why:"No version is set"},{where:"/b/codex.odd",problem:"broken"}]});
+});
+it("takes no other program in the place of one that the user chose", async () => {
+    const {files,places,finder,choose:name} = computer();
+    places.path = inPath("/bin/codex"); files.set("/bin/codex","1.0.0");
+    name("/gone/codex");
+    expect(await finder.find("codex")).toEqual({tool:"codex",looked:[{source:"chosen",where:"/gone/codex",problem:"absent"}]});
+});
+it("notices what was installed, updated, repaired and removed meanwhile, and starts a program only when its file is new", async () => {
+    const {places,started,finder,put,files} = computer(), version = async () => (await finder.find("codex")).found?.version;
+    places.path = inPath("/bin/codex");
+    expect(finder.missing()).toEqual([]);
+    expect((await finder.all()).changed).toBe(false);
+    expect(finder.missing()).toContain("codex");
+    put("/bin/codex",new Error("cut off"));
+    expect(await version()).toBeUndefined();
+    files.set("/bin/codex","1.0.0");
+    expect(await version()).toBe("1.0.0");
+    expect((await finder.all()).changed).toBe(true);
+    started.mockClear();
+    expect(await version()).toBe("1.0.0");
+    expect(started).not.toHaveBeenCalled();
+    put("/bin/codex","2.0.0");
+    expect(await version()).toBe("2.0.0");
+    files.delete("/bin/codex");
+    expect(await version()).toBeUndefined();
+    expect((await finder.all()).changed).toBe(true);
+});
+it("asks for the folder of the session, and once for two that ask together", async () => {
+    const {files,places,finder,started} = computer();
+    places.manager = folder => ({where:"mise which codex",files:[folder + "/codex"]});
+    files.set("/a/codex","1.0.0").set("/b/codex","2.0.0");
+    const [one,same,other] = await Promise.all([finder.find("codex","/a"),finder.find("codex","/a"),finder.find("codex","/b")]);
+    expect([one,same,other].map(s => s.found?.version)).toEqual(["1.0.0","1.0.0","2.0.0"]);
+    expect(started).toHaveBeenCalledTimes(2);
+});
+it("goes on when a place cannot be asked", async () => {
+    const {files,places,finder} = computer();
+    places.manager = () => { throw new Error("mise hangs"); };
+    files.set("/official/codex","1.0.0");
+    expect(await finder.find("codex")).toMatchObject({found:{source:"official"}});
+});
+it("knows the folders of the official installers", () => {
+    const at = (tool: Parameters<typeof officialFolder>[0], env = {}) => officialFolder(tool,"C:\\Users\\a",{LOCALAPPDATA:"C:\\L",...env},true);
+    expect([at("claude"),at("codex"),at("antigravity"),at("gemini")]).toEqual(["C:\\Users\\a\\.local\\bin","C:\\L\\Programs\\OpenAI\\Codex\\bin","C:\\L\\agy\\bin",undefined]);
+    expect(at("codex",{CODEX_INSTALL_DIR:"D:\\c"})).toBe("D:\\c");
+    expect((["claude","codex","antigravity"] as const).map(tool => officialFolder(tool,"/home/a",{},false)?.replaceAll("\\","/"))).toEqual(Array(3).fill("/home/a/.local/bin"));
+});
+it("reads a version however the program words it", () => {
+    expect(["2.1.283 (Claude Code)","codex-cli 0.169.0","agy version 1.0","0.1.0-beta.2","none"].map(versionIn)).toEqual(["2.1.283","0.169.0","1.0","0.1.0-beta.2",undefined]);
+});
+
+/** Real programs on this system: what npm writes on Windows, and a script elsewhere. */
+let home: string;
+const windows = process.platform === "win32";
+function program(folder: string, name: string, script: string) {
+    const at = join(home,folder), js = join(at,name + ".js"), file = join(at,windows ? name + ".cmd" : name);
+    mkdirSync(at,{recursive:true});
+    writeFileSync(js,script);
+    writeFileSync(file,windows ? `@IF EXIST "%~dp0\\node.exe" (\r\n  "%~dp0\\node.exe"  "%~dp0\\${name}.js" %*\r\n) ELSE (\r\n  node  "%~dp0\\${name}.js" %*\r\n)\r\n` : `#!${process.execPath}\nrequire(${JSON.stringify(js)});\n`);
+    chmodSync(file,0o755);
+    return file;
+}
+beforeEach(() => {
+    home = realpathSync(temporaryHome());
+    vi.stubEnv("CCC_PROGRAM_FOLDERS","");
+    for (const name of ["HOME","USERPROFILE"]) vi.stubEnv(name,home);
+    vi.stubEnv("LOCALAPPDATA",join(home,"local")); vi.stubEnv("CODEX_INSTALL_DIR","");
+});
+afterEach(() => { vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); });
+const says = (version: string) => `console.log("codex-cli ${version}")`;
+
+it("finds a real program in PATH, by the version manager, and by the choice of the user", async () => {
+    const own = program("own","codex",says("3.0.0")), managed = program("node/bin","codex",says("2.0.0")), broken = program("shims","codex","console.error('No version is set for shim: codex'); process.exit(1)");
+    program("tools","mise",`if (process.argv.slice(2).join(" ") !== "which codex") process.exit(1); console.log(${JSON.stringify(windows ? managed.slice(0,-4) : managed)})`);
+    vi.stubEnv("PATH",[join(home,"shims"),join(home,"tools"),...(windows ? [] : [dirname(process.execPath)])].join(delimiter));
+    const search = await localTools.find("codex",home);
+    expect(search).toMatchObject({found:{source:"manager",version:"2.0.0"},looked:[{source:"path",where:broken,problem:"broken",why:"No version is set for shim: codex"}]});
+    expect(search.found!.path.toLowerCase()).toBe(managed.toLowerCase());
+    choose("codex",own);
+    expect(await localTools.find("codex",home)).toMatchObject({found:{source:"chosen",path:own,version:"3.0.0"},looked:[]});
+    expect(await startOf("codex",home)).toEqual({file:search.found!.file === managed ? own : search.found!.file,args:windows ? [join(home,"own/codex.js")] : []});
+    rmSync(own);
+    await expect(startOf("codex",home)).rejects.toMatchObject({code:"runtime-missing",details:{tool:"codex",looked:[{source:"chosen",where:own,problem:"absent"}]}});
+    choose("codex",undefined);
+    expect((await localTools.find("codex",home)).found?.source).toBe("manager");
+});

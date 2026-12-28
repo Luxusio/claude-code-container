@@ -30,7 +30,7 @@ describe("a line of a conversation file", () => {
     });
     it("of Claude that the user did not write is no message", () => {
         for (const more of [{isMeta:true},{isSidechain:true},{isCompactSummary:true}]) expect(claude("user","x",more)).toEqual([]);
-        expect(claude("user","<command-name>/clear</command-name>")).toEqual([]);
+        expect(claude("user","<local-command-caveat>x</local-command-caveat>")).toEqual([]);
         expect(claudeLine({type:"user"})).toEqual([{unknown:true}]);
         expect(claude("assistant",[{type:"hologram"},{type:"text",text:"네"}])).toMatchObject([{unknown:true},{kind:"answer"}]);
         for (const odd of [null,1,"x",{},{type:"new-kind",uuid:"a",timestamp:at}]) expect(claudeLine(odd)).toEqual([]);
@@ -38,13 +38,12 @@ describe("a line of a conversation file", () => {
     it("of Claude that a plugin said has only the words of the plugin", () => {
         expect(claudeLine({type:"user",uuid:"p",timestamp:at,message:{content:"The ccc-link plugin sent a message:\nGo on.\n\nThis is how Claude Code surfaces it."},pluginPrompt:{name:"ccc-link",text:"Go on."}})).toMatchObject([{kind:"user",text:"Go on."}]);
     });
-    it("of a project of Claude is the message in its envelope, and none if the user wrote nothing there", () => {
-        const said = (content: string) => claudeLine({type:"user",uuid:"u",timestamp:"2026-01-01T00:00:00Z",message:{role:"user",content}}).map(t => "text" in t ? t.text : t);
-        expect(said('<wake reason="mention">\n<message from="human" id="1">earlier</message>\n<message trigger="true" from="human" id="2">a &lt; b &amp; c</message>\n</wake>')).toEqual(["a < b & c"]);
-        expect(said('<coordinator-relay><relay><cited author="coordinator">note</cited><cited id="1" author="user" name="A">고쳐 줘</cited></relay></coordinator-relay>')).toEqual(["고쳐 줘"]);
-        expect(said('<wake reason="timer"></wake>')).toEqual([]);
-        expect(said("<wake up> is a tag")).toEqual(["<wake up> is a tag"]);
-        expect(said("Explain <wake> to me")).toEqual(["Explain <wake> to me"]);
+    it("of Claude that arrived while it worked is a message too", () => {
+        const queued = (prompt: unknown, more: object) => claudeLine({type:"attachment",uuid:"q",timestamp:at,attachment:{type:"queued_command",prompt,...more}});
+        expect(queued("이것도 봐 줘",{commandMode:"prompt",origin:{kind:"human"}})).toMatchObject([{kind:"user",id:"q",text:"이것도 봐 줘"}]);
+        expect(queued([{type:"text",text:"그림"},{type:"image"}],{origin:{kind:"human"}})).toMatchObject([{kind:"user",text:"그림",files:1}]);
+        expect(queued("<task-notification><summary>x</summary></task-notification>",{commandMode:"task-notification",origin:{kind:"task-notification"}})).toMatchObject([{kind:"wrapped",proof:"given"}]);
+        expect(claudeLine({type:"attachment",uuid:"q",timestamp:at,attachment:{type:"environment"}})).toEqual([]);
     });
     it("of Codex has the same meanings", () => {
         const line = (payload: object, type = "response_item") => codexLine({timestamp:at,type,payload},7);

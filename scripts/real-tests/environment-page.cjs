@@ -3,6 +3,7 @@
 // Project, defaults and page are real. Container states are stand-in answers, because this check starts no Docker;
 // environment-container.mjs covers the real ones, also in this page.
 //   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/environment-page.cjs [picture folder]
+const { pickFrom, valueOf } = require("./pick.cjs");
 const assert = require("node:assert/strict");
 const { mkdirSync, rmSync } = require("node:fs");
 const { join } = require("node:path");
@@ -48,12 +49,13 @@ sandbox(async t => {
     }
 
     // The saved environment and profile reach the dialog. Everything but the state of the container is real.
-    const dialog = page.locator("dialog"), pick = name => dialog.locator(`select[name=${name}]`), saved = key => panel.locator(`[data-key="${key}"]`);
-    const chosen = async () => [await pick("environment").inputValue(),await pick("profile").inputValue()];
+    const dialog = page.locator("dialog"), pick = name => dialog.locator(`.ui-select[name=${name}]`), saved = key => panel.locator(`[data-key="${key}"]`);
+    const chosen = async () => [await valueOf(pick("environment")),await valueOf(pick("profile"))];
     const create = async () => { await t.newSession(page,"app"); await dialog.waitFor(); };
     const settings = async () => { await page.locator("#settings").click(); await section(page,"environments"); await saved("own-environment").waitFor(); };
     const [{id:project}] = (await server.api("projectList")).projects;
-    const save = async (key, value) => { const done = page.waitForResponse(r => r.request().postDataJSON()?.action === "environmentChoose"); await saved(key).selectOption(value); await done; await t.delay(100); };
+    // What is chosen already is no choice.
+    const save = async (key, value) => { if (await valueOf(saved(key)) === value) return; const done = page.waitForResponse(r => r.request().postDataJSON()?.action === "environmentChoose"); await pickFrom(saved(key),value); await done; await t.delay(100); };
     mkdirSync(join(t.home,".ccc/profiles/work"),{recursive:true});
     await create();
     // Without a saved choice and without Docker the dialog chooses what works.
@@ -62,11 +64,11 @@ sandbox(async t => {
     await page.keyboard.press("Escape");
     await settings();
     // Only the place is chosen, so the login that new sessions use stays, also after a look at the other place.
-    const picked = (key, value) => t.until(async () => await saved(key).inputValue() === value,key + " shows " + value);
+    const picked = (key, value) => t.until(async () => await valueOf(saved(key)) === value,key + " shows " + value);
     await save("standard-profile","work");
     await save("own-environment","docker");
     // A profile that nobody picked for the project looks different from a picked one, so the one that applies now can be picked.
-    const followed = () => saved("own-profile").locator("option:checked").textContent();
+    const followed = () => saved("own-profile").textContent();
     const effective = async () => (await server.api("environmentList",{project})).effective;
     await picked("own-profile","");
     assert.equal(await followed(),"모든 프로젝트와 같게 (work)");
@@ -119,7 +121,7 @@ sandbox(async t => {
     await second.locator(".environments").getByRole("button",{name:"준비",exact:true}).click();
     await t.until(() => sent.some(([action]) => action === "environmentPrepare"),"the preparation");
     assert.deepEqual([...new Set(sent.map(s => s.join(" ")))],[`environmentState ${project} work`,`environmentPrepare ${project} work`]);
-    assert.equal(await second.locator('.environments [data-key="profile"]').inputValue(),"work");
+    assert.equal(await valueOf(second.locator('.environments [data-key="profile"]')),"work");
     await second.close();
     ready = {ready:false,reason:"none"};
     // Without the saved place there is nothing to start from. A default could be another login.
@@ -148,7 +150,7 @@ sandbox(async t => {
     await dialog.waitFor({state:"detached"});
     await panel.getByText("컨테이너 없음").waitFor();
     // The user looks at another container there. The dialog still leads to the one that it is about.
-    await saved("profile").selectOption("default");
+    await pickFrom(saved("profile"),"default");
     await create();
     ready = {ready:false,reason:"replace-needed"};
     await choose(page,{environment:"local"});
@@ -179,12 +181,12 @@ sandbox(async t => {
     await dialog.locator('.further [data-action="environments"]').click();
     await dialog.waitFor({state:"detached"});
     assert.equal((await led).postDataJSON().profile,"work");
-    assert.equal(await saved("profile").inputValue(),"work");
+    assert.equal(await valueOf(saved("profile")),"work");
     ready = {ready:false,reason:"none"};
     rmSync(join(t.home,".ccc/profiles/work"),{recursive:true});
     await create();
     assert.deepEqual(await chosen(),["docker","work"],"a deleted profile is not replaced by another login");
-    assert.equal(await pick("profile").locator("option:checked").textContent(),"work (사용할 수 없음)");
+    assert.equal(await pick("profile").textContent(),"work (사용할 수 없음)");
     assert.equal(await pick("profile").isVisible(),true,"an unusual profile is in view");
     await page.keyboard.press("Escape");
     await save("own-environment","local");

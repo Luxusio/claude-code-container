@@ -1,7 +1,7 @@
 // src/worktree.ts - Git worktree workspace management for ccc
 
 import { commandsIn, notAllowed, refusedFilters, settingsFrom, viewOf, type Setting } from "./git/adapters/settings.js";
-import { neverStarted, withoutCommandAddresses } from "./git/adapters/process.js";
+import { neverStarted, withoutCommandAddresses, withoutSubmodules } from "./git/adapters/process.js";
 import { metadataMounts, type LinkedCheckout } from "./workspace/domain/metadata-mounts.js";
 import { spawnSync as startProgram } from "child_process";
 import { createBrokenWorkspaceRepair } from "./workspace/application/repair-broken.js";
@@ -154,7 +154,8 @@ const spawnSync = ((command: string, args: string[], options: GitOptions = {}) =
     // This one writes settings, so it needs the real file.
     if (args[0] === "submodule") return start(withoutFilters(guarded, filters));
     // A command that is added from now on has no effect either.
-    return start({ ...guarded, ...viewOf({ directory, common }, cwd, own, refused) });
+    const view = { ...guarded, ...viewOf({ directory, common }, cwd, own, refused) };
+    return start(args[0] === "checkout" ? withSettings(view, [withoutSubmodules.split("=") as [string, string]]) : view);
 }) as typeof startProgram;
 
 /** The link itself, not what it leads to. A relative one leads to the same place in the copy. */
@@ -2168,13 +2169,13 @@ function assertWorkspaceOwnership(
         throw new Error(`${terminalSafe(workspacePath)} is a Git repository of its own and not a workspace of ${terminalSafe(resolvedSource)}.`
             + " ccc does not delete it, also not with -f.");
     }
-    // A name like that of a workspace proves nothing: somebody else may have made the folder.
-    if (options.allowMissingRepositories && !sourceRepositories.some((source) => {
-        const destination = join(workspacePath, source.name);
-        return pathExistsStrict(destination) || registryContainsWorktree(source.path, destination);
-    })) {
+    // A name like that of a workspace proves nothing: somebody else may have made the folder, also after a
+    // workspace was deleted by hand that Git still lists. An empty folder holds nothing that could be lost.
+    const hasWorktree = sourceRepositories.some((source) => pathExistsStrict(join(workspacePath, source.name)));
+    if (options.allowMissingRepositories && !hasWorktree && readdirSync(workspacePath).length > 0) {
         throw new Error(`${terminalSafe(workspacePath)} contains no worktree of ${terminalSafe(resolvedSource)}, so ccc cannot tell whether it made this folder.`
-            + " It does not delete it, also not with -f. If you do not need the folder any more, delete it yourself.");
+            + " It does not delete it, also not with -f. If you do not need what is in the folder, delete its content yourself."
+            + " Then run this command again, which also removes the container of the workspace.");
     }
     for (const source of sourceRepositories) {
         const destination = join(workspacePath, source.name);
@@ -2183,7 +2184,8 @@ function assertWorkspaceOwnership(
             throw new Error(
                 `Workspace repository '${source.name}' is missing: ${terminalSafe(destination)}`
                 + `\nTo add it: git -C ${pasteableArgument(source.path)} worktree add ${pasteableArgument(destination)} <branch>`
-                + "\nTo delete the rest of the workspace: ccc rm @<branch>",
+                + (hasWorktree ? "\nTo delete the rest of the workspace: ccc rm @<branch>"
+                    : "\nIt has no worktree left. If you do not need what is in the folder, delete its content yourself and run: ccc rm @<branch>"),
             );
         }
         if (!isValidWorktree(destination, source.path)) {

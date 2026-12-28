@@ -73,7 +73,7 @@ export function connectionsView(host: Host): View {
         const wrong = about === undefined ? undefined : fields.get(about);
         if (!wrong) throw error;
         wrong.error(explain(error)?.text);
-        wrong.root.querySelector<HTMLElement>("input,select")?.focus();
+        wrong.root.querySelector<HTMLElement>("input,.ui-select")?.focus();
     }
     async function save(d: Draft) {
         const builtin = !isAdded(d.kind), {kind,name} = d;

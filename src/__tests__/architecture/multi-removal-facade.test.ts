@@ -4,11 +4,11 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { MultiRemovalRequest } from "../../workspace/ports/multi-removal.js";
-const interception = vi.hoisted(() => ({ calls: [] as MultiRemovalRequest[], refuseFinalScan: false, beforeRegistration: undefined as (() => void) | undefined }));
+const interception = vi.hoisted(() => ({ calls: [] as MultiRemovalRequest[], refuseFinalScan: false, beforeRegistration: undefined as (() => void) | undefined, refuseDeletionOf: undefined as string | undefined }));
 vi.mock("../../workspace/application/multi-removal.js", async () => {
     const actual = await vi.importActual<typeof import("../../workspace/application/multi-removal.js")>("../../workspace/application/multi-removal.js");
     const wrapped: typeof actual.createMultiWorkspaceRemoval = ports => {
-        const operation = actual.createMultiWorkspaceRemoval({ ...ports, captureRegistration(...args) { interception.beforeRegistration?.(); interception.beforeRegistration = undefined; return ports.captureRegistration(...args); }, remainingNames(request) {
+        const operation = actual.createMultiWorkspaceRemoval({ ...ports, captureRegistration(...args) { interception.beforeRegistration?.(); interception.beforeRegistration = undefined; return ports.captureRegistration(...args); }, quarantineCopiedEntry(...args) { if (args[1] === interception.refuseDeletionOf) throw new Error("in use"); ports.quarantineCopiedEntry(...args); }, remainingNames(request) {
             if (interception.refuseFinalScan && !existsSync(join(request.destinationPath, "alpha"))) {
                 const foreign = join(request.destinationPath, "stray"); init(foreign);
             }
@@ -34,7 +34,7 @@ describe("multi removal facade retains native ownership", () => {
         root = mkdtempSync(join(tmpdir(), "ccc-multi-removal-")); const home = join(root, "home"); mkdirSync(home);
         vi.stubEnv("HOME", home); vi.stubEnv("USERPROFILE", home); vi.stubEnv("GIT_CONFIG_GLOBAL", join(home, "gitconfig")); vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
         source = join(root, "source"); mkdirSync(source); init(join(source, "alpha")); init(join(source, "beta")); writeFileSync(join(source, "plain.txt"), "plain\n");
-        interception.calls.length = 0; interception.refuseFinalScan = false; interception.beforeRegistration = undefined;
+        interception.calls.length = 0; interception.refuseFinalScan = false; interception.beforeRegistration = undefined; interception.refuseDeletionOf = undefined;
     });
     afterEach(() => { interception.refuseFinalScan = false; rmSync(root, { recursive: true, force: true }); vi.unstubAllEnvs(); });
     it("composes actual native removal with original options and preserves source files/config/refs", () => {
@@ -87,7 +87,6 @@ describe("multi removal facade retains native ownership", () => {
     });
     it.each([
         ["one repository was removed", (destination: string) => git(join(source, "alpha"), "worktree", "remove", join(destination, "alpha"))],
-        ["every repository was deleted by hand, which Git still lists", (destination: string) => { for (const name of ["alpha", "beta"]) rmSync(join(destination, name), { recursive: true }); }],
     ])("finishes a removal after %s, and says what is missing when it is opened", (_title, start) => {
         const branch = "halfway"; createWorkspace(source, branch); const destination = getWorkspacePath(source, branch); start(destination);
         writeFileSync(join(destination, "notes.md"), "mine\n");
@@ -97,13 +96,29 @@ describe("multi removal facade retains native ownership", () => {
         expect(removeWorkspace(source, branch, { force: true }).errors).toEqual([]); expect(existsSync(destination)).toBe(false);
     });
     it.each([
-        ["a plain folder", (folder: string) => mkdirSync(folder), /contains no worktree of [^]*delete it yourself/],
+        ["a plain folder", (folder: string) => mkdirSync(folder), /contains no worktree of [^]*delete its content yourself/],
         ["a repository of its own", (folder: string) => init(folder), /is a Git repository of its own/],
         ["the rest of a workspace without its repositories", (folder: string) => { createWorkspace(source, "mine"); for (const name of ["alpha", "beta"]) git(join(source, name), "worktree", "remove", join(folder, name)); }, /contains no worktree of/],
+        ["a folder in the place of a workspace that was deleted by hand and that Git still lists", (folder: string) => { createWorkspace(source, "mine"); rmSync(folder, { recursive: true }); mkdirSync(folder); }, /contains no worktree of/],
     ])("never removes %s that only has the name of a workspace, also not with force", (_title, make, reason) => {
         const folder = getWorkspacePath(source, "mine"); make(folder); writeFileSync(join(folder, "draft.md"), "only here\n");
         for (const force of [false, true]) expect(() => removeWorkspace(source, "mine", { force })).toThrow(reason);
         expect(readFileSync(join(folder, "draft.md"), "utf8")).toBe("only here\n");
+    });
+    it("removes an empty folder that is left of a workspace, so that its container goes too", () => {
+        createWorkspace(source, "empty"); const folder = getWorkspacePath(source, "empty");
+        for (const name of ["alpha", "beta"]) git(join(source, name), "worktree", "remove", join(folder, name));
+        expect(() => assertWorkspaceReady(folder, spawnSync, source)).toThrow(/no worktree left[^]*delete its content yourself/);
+        rmSync(join(folder, "plain.txt"));
+        expect(removeWorkspace(source, "empty").errors).toEqual([]); expect(existsSync(folder)).toBe(false);
+    });
+    it.each(["plain.txt", "made-in-container"])("keeps the repositories while %s cannot be deleted, and finishes later", (name) => {
+        createWorkspace(source, "locked"); const folder = getWorkspacePath(source, "locked"); if (name !== "plain.txt") writeFileSync(join(folder, name), "x");
+        interception.refuseDeletionOf = join(folder, name);
+        expect(removeWorkspace(source, "locked", { force: true }).errors).toEqual([expect.stringContaining(name + ": ")]);
+        expect(existsSync(join(folder, "alpha", "tracked.txt"))).toBe(true);
+        interception.refuseDeletionOf = undefined;
+        expect(removeWorkspace(source, "locked", { force: true })).toMatchObject({ errors: [] }); expect(existsSync(folder)).toBe(false);
     });
     it("never removes a workspace around which somebody made a repository", () => {
         createWorkspace(source, "mine"); const folder = getWorkspacePath(source, "mine"); git(folder, "init");

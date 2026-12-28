@@ -2,7 +2,7 @@ import type { App } from "../app/contract";
 import type { List } from "./model";
 import { explain } from "../app/errors";
 import { examplePath } from "../app/folder";
-import { choice as choose, details, field, form, h, input, notice, tabs, type Child, type Field } from "../ui";
+import { choice as choose, details, field, form, h, input, notice, tabs, type Child, type Field, fileField } from "../ui";
 
 const packageLimit = 12 * 1024 * 1024, part = 90000;
 interface Source {
@@ -28,7 +28,7 @@ export function addPlugin(app: App, {kit,shipped = [],add,check}: {kit?: string;
         return control;
     };
     const path = text("path",examplePath("my-plugin")), url = text("url","https://git.example.com/team/plugin.git"), ref = text("ref","main");
-    const file = h("input",{type:"file",class:"ui-input",accept:".cccplugin",name:"file",onchange:() => update()});
+    const file = fileField({accept:".cccplugin",name:"file",onchange:() => update()});
 
     async function install(chosen: File) {
         const content = await chosen.text(), upload = crypto.randomUUID();
@@ -45,7 +45,7 @@ export function addPlugin(app: App, {kit,shipped = [],add,check}: {kit?: string;
     const sources: Record<string,Source> = {
         ...(shipped.length ? {shipped:{label:"CCC 제공",text:"CCC와 함께 설치된 플러그인입니다. CCC를 업데이트하면 함께 바뀝니다.",fields:[],more:h("div",{},shipped.length > 1 ? ours.root : h("h3",{},shipped[0].title),about),blocked:() => "",
             submit:() => add("pluginConnect",{path:ofOurs()!.path})}} : {}),
-        folder:{label:"폴더",text:"이 컴퓨터에 있는 플러그인 폴더를 연결합니다. 그 안의 파일을 저장하면 새 내용을 불러옵니다.",
+        folder:{label:"폴더",text:"이 컴퓨터에 있는 플러그인 폴더를 연결합니다. 그 안의 파일을 저장하면 새 내용을 불러옵니다. 컨테이너에서 작업하는 프로젝트의 폴더라면 바뀔 때마다 먼저 확인을 받습니다.",
             fields:[field("폴더의 전체 경로",path)],
             more:kit && details("직접 만들려면",[h("p",{},"아래 폴더의 README.md를 보세요. 예제와 검사 도구가 함께 있습니다."),h("code",{class:"plugin-path"},kit)]),
             blocked:() => path.value.trim() ? "" : "폴더 경로를 입력하세요.",
@@ -58,13 +58,13 @@ export function addPlugin(app: App, {kit,shipped = [],add,check}: {kit?: string;
                 return add("pluginInstallGit",{url:url.value.trim(),...(name ? {ref:name} : {}),requestId:crypto.randomUUID()});
             }},
         file:{label:"파일",text:"다른 CCC에서 저장한 .cccplugin 파일을 설치합니다. 파일이 손상됐는지는 확인하지만 누가 만들었는지는 확인하지 못합니다.",
-            fields:[field("패키지 파일",file)],
+            fields:[field("패키지 파일",file.control,{around:file.root})],
             blocked() {
-                const chosen = file.files?.[0];
+                const chosen = file.file;
                 if (!chosen) return "패키지 파일을 고르세요.";
                 return chosen.size > packageLimit ? "패키지 파일은 12MB까지 설치할 수 있습니다." : "";
             },
-            submit:() => install(file.files![0])},
+            submit:() => install(file.file!)},
     };
     const body = h("div");
     const show = () => {

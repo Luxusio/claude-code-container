@@ -2,6 +2,39 @@ import type { NoticeContent } from "../ui/molecules/notice";
 import { RequestError, type App, type Change, type Send } from "./contract";
 import { markTold } from "./errors";
 
+/** Whether it may have been done although no answer says so. Asking again with the same id is safe then, and with another one it is not. */
+export const mayBeDone = (error: unknown) => !(error instanceof RequestError) || error.kind === "unsure" || error.uncertain || error.code === "aborted";
+/** The page could not reach the server, so this attempt says nothing about an earlier one. */
+const notSent = (error: unknown) => error instanceof RequestError && error.code === "offline";
+
+/** One wish of the user, however often they have to press for it. */
+export interface Intent {
+    /** Gives the id for the server. It stays the same while nobody knows whether the wish came true, as long as `meaning`, which is everything
+     *  that is sent, is the same. After an answer, or for something else, there is a new one. */
+    run<T>(meaning: unknown, send: (requestId: string) => Promise<T>): Promise<T>;
+    /** Whether the last attempt left it open. */
+    open(): boolean;
+}
+export function createIntent(): Intent {
+    let last: {id: string; key: string} | undefined;
+    return {
+        open:() => last !== undefined,
+        async run(meaning,send) {
+            const key = JSON.stringify(meaning), known = last?.key === key ? last : undefined, mine = known ?? {id:crypto.randomUUID(),key};
+            last = mine;
+            const end = () => { if (last === mine) last = undefined; };
+            try {
+                const answer = await send(mine.id);
+                end();
+                return answer;
+            } catch (error) {
+                if (!mayBeDone(error) && !(notSent(error) && known)) end();
+                throw error;
+            }
+        },
+    };
+}
+
 export interface ChangePorts extends Pick<App,"failed" | "say"> {
     send: Send;
     /** Automations may not work in a project yet. True: the user has just allowed it. */

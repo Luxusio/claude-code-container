@@ -58,7 +58,7 @@ export class ConflictView {
     }
     private side(title: string, value: ConflictSide, how?: "ours" | "theirs") {
         const data = this.data!, nothing = value.binary ? "바이너리 파일" : value.tooLarge ? "너무 큰 파일" : "이쪽에는 파일이 없습니다.";
-        return h("section",{class:"side"},h("h4",{title:value.label},title + " · " + value.label),
+        return h("section",{class:"side"},h("h4",{tip:value.label},title + " · " + value.label),
             value.text === undefined ? h("pre",{tabIndex:0},nothing) : this.lines(value.text,how ? data.base.text : undefined),
             how && button(value.exists ? "이쪽 전체 사용" : "파일 삭제로 해결",() => this.resolve(data,{choice:how})));
     }

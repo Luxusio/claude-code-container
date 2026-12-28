@@ -4,6 +4,7 @@ import { ServerError } from "../../server/adapters/errors.js";
 import type { Outcome, Preview, Worktree } from "../domain/model.js";
 import { commits, compare } from "./history.js";
 import { aftermath, blocked, branchName, contained, headOf, listed, merged, must, names, plan, refused, sessionIds, sessionWarning, settle, unfinished, type Context, type Of, type Plan } from "./plan.js";
+import { withoutSubmodules } from "./process.js";
 import { aliases } from "./reading.js";
 import { commitOf, digest, fileState, identify, isAncestor, operation, published, repeated, series, snapshot, staged as stagedFiles, upcoming, type Repository, type Snapshot } from "./repository.js";
 import { maybe, text, write } from "./run.js";
@@ -11,8 +12,7 @@ import { absent, applied, displaced, hidden, protect, written as files } from ".
 
 const short = (ref: string) => ref.replace(/^refs\/(heads|remotes)\//,"");
 export const usedBy = (list: Worktree[], ref: string) => list.find(w => w.branch === ref || w.holds?.includes(ref));
-/** With the user's submodule.recurse Git would also reset the files inside of submodules, which no preview shows. */
-const apart = {config:["submodule.recurse=false"]};
+const apart = {config:[withoutSubmodules]};
 const symbolic = async (repo: Repository) => await maybe(repo,["symbolic-ref","--quiet","HEAD"]) ?? "";
 const carried = (now: Snapshot) => now.all.length ? [`커밋하지 않은 변경 ${now.all.length}개는 그대로 따라갑니다. 겹치는 파일이 있으면 Git이 거절합니다.`] : [];
 

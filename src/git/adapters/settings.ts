@@ -228,10 +228,10 @@ const views = new Map<string,number>(), unusedMs = 10 * 60000;
 let root: string | undefined;
 /**
  * How Git reads this folder from now on: with the settings of this very moment, and without commands that are not
- * allowed. A command that is added a moment later has no effect. The place of the settings is kept for the next question.
+ * allowed. An alias is one too: CCC uses none, but Git looks for one when it lacks a program. A command that is added a moment later has no effect. The place of the settings is kept for the next question.
  */
 export function viewOf({directory,common}: {directory: string; common: string}, cwd: string, own: Setting[], refused: Setting[]): NodeJS.ProcessEnv {
-    const kept = without(own,refused).filter(([key]) => !/^include(if\..*)?\.path$/s.test(key) && !["core.worktree","extensions.worktreeconfig"].includes(key));
+    const kept = without(own,refused).filter(([key]) => !/^(include(if\..*)?\.path|alias\..*)$/s.test(key) && !["core.worktree","extensions.worktreeconfig"].includes(key));
     if (!root) {
         const made = root = temporaryPlace("view");
         process.once("exit",() => rmSync(made,{recursive:true,force:true}));
