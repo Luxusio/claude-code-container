@@ -46,16 +46,16 @@ export function ensureHyperVWindowsDownloadDestination(root: string, file: strin
                 0o600,
             );
         }
-        const opened = fstatSync(descriptor);
-        const path = lstatSync(file);
+        const opened = fstatSync(descriptor, { bigint: true });
+        const path = lstatSync(file, { bigint: true });
         assertDeviceLabPathWithinRoot(root, file, "hyper-v-windows-e2e-download-destination");
         if (!opened.isFile()
             || !path.isFile()
             || path.isSymbolicLink()
-            || opened.nlink !== 1
-            || path.nlink !== 1
-            || (opened.dev !== 0 && path.dev !== 0 && opened.dev !== path.dev)
-            || (opened.ino !== 0 && path.ino !== 0 && opened.ino !== path.ino)) {
+            || opened.nlink !== 1n
+            || path.nlink !== 1n
+            || (opened.dev !== 0n && path.dev !== 0n && opened.dev !== path.dev)
+            || (opened.ino !== 0n && path.ino !== 0n && opened.ino !== path.ino)) {
             throw new Error("hyper-v-windows-e2e-download-destination-invalid");
         }
         ftruncateSync(descriptor, 0);

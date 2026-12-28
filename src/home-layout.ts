@@ -22,10 +22,12 @@ import {
     statSync,
     unlinkSync,
     writeFileSync,
+    type BigIntStats,
 } from "fs";
 import { homedir } from "os";
 import { withSharedMutationLock } from "@ccc/device-lab/device-lab-shared-state.js";
 import { dirname, join } from "path";
+import { sameFile } from "./file-identity.js";
 import { DEFAULT_PROFILE_NAME as domainDefaultProfileName, normalizeProfile as normalizeProfileRequest } from "./home/domain/profile-request.js";
 
 import { createHomeLayoutPaths } from "./home/application/layout-paths.js";
@@ -288,7 +290,7 @@ export function migrateHomeLayout(options: HomeLayoutMigrationOptions): HomeLayo
         }
         return undefined;
     }
-    return createHomeLayoutMigration<{ path: string; dev: number; ino: number }>({
+    return createHomeLayoutMigration<{ path: string; stat: BigIntStats }>({
         homeExists: () => exists(home),
         readReportedConflicts: () => readReportedConflicts(home),
         defaultProfileExists: () => exists(join(home, "profiles", DEFAULT_PROFILE_NAME)),
@@ -310,13 +312,11 @@ export function migrateHomeLayout(options: HomeLayoutMigrationOptions): HomeLayo
         claimStartupSlot: (slot) => {
             const path = startupPath(slot);
             closeSync(openSync(path, "wx", 0o600));
-            const identity = lstatSync(path);
-            return { path, dev: identity.dev, ino: identity.ino };
+            return { path, stat: lstatSync(path, { bigint: true }) };
         },
         releaseStartupReceipt: (held) => {
             try {
-                const current = lstatSync(held.path);
-                if (current.dev === held.dev && current.ino === held.ino) unlinkSync(held.path);
+                if (sameFile(lstatSync(held.path, { bigint: true }), held.stat)) unlinkSync(held.path);
             } catch { /* Removed by its owner or another process; never remove a replacement. */ }
             return undefined;
         },

@@ -47,6 +47,7 @@ import type { ImageTagOutcome } from "./container/ports/container-image-preparat
 import type { ContainerDestructiveLifecycleOptions } from "./container/ports/container-destructive-lifecycle.js";
 import type { ContainerStartOptions } from "./container/ports/container-exec.js";
 import { ensureIsolatedNetwork } from "./container/adapters/isolated-network.js";
+import { sameFile } from "./file-identity.js";
 import { cccHome, clipboardFilesDir } from "./home-layout.js";
 import { ContainerRestartRequiredError, ContainerSocketAccessError } from "./container-restart-guidance.js";
 import { ATTACHED, attachFolders, attachedBefore, canAttachFolders, FOLDERS_LABEL } from "./container/adapters/attached-folders.js";
@@ -125,7 +126,6 @@ import {
     normalizedHostPath,
     projectPathIdentityMatches,
     proveStoppedContainerProjectBindSource,
-    sameFileIdentity,
     type BindMountSourceIdentity,
     type InspectedContainerMount,
     type RequiredContainerMount,
@@ -190,7 +190,7 @@ type PreparedDeviceLabMountSources = {
 function sourceIdentity(
     path: string,
     kind: MountSourceIdentity["kind"],
-    stat: { dev?: number | bigint; ino?: number | bigint },
+    stat: { dev?: bigint; ino?: bigint },
 ): MountSourceIdentity {
     if (stat.dev === undefined || stat.ino === undefined) {
         throw new Error(`filesystem identity is unavailable for mount source: ${path}`);
@@ -220,7 +220,7 @@ function assertStableDirectory(path: string, label: string): MountSourceIdentity
         throw new Error(`${label} must not traverse symbolic links: ${path}`);
     }
     const after = lstatSync(path, { bigint: true });
-    if (after.isSymbolicLink() || !after.isDirectory() || !sameFileIdentity(before, after)) {
+    if (after.isSymbolicLink() || !after.isDirectory() || !sameFile(before, after)) {
         throw new Error(`${label} changed while it was being validated: ${path}`);
     }
     return sourceIdentity(canonical, "directory", after);
@@ -259,7 +259,7 @@ function stableRegularFile(path: string, label: string): MountSourceIdentity | u
         const opened = fstatSync(fd, { bigint: true });
         const after = lstatSync(path, { bigint: true });
         if (!opened.isFile() || after.isSymbolicLink() || !after.isFile()
-            || !sameFileIdentity(before, opened) || !sameFileIdentity(opened, after)) {
+            || !sameFile(before, opened) || !sameFile(opened, after)) {
             throw new Error(`${label} changed while it was being validated: ${path}`);
         }
         identity = sourceIdentity(canonical, "file", opened);
