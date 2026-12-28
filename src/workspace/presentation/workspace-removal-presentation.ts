@@ -1,3 +1,4 @@
+import { workspaceMark } from "../domain/workspace-command.js";
 import type { WorkspaceRemovalProgress, WorkspaceStrandedRegistration } from "../domain/removal-result.js";
 
 export function workspaceRemovalAdvice(
@@ -31,7 +32,7 @@ export function strandedBranchNotice(
             lines.push(`      locked, held by: ${selectTerminalSafeLiteral()(path)}`);
         }
     }
-    lines.push("Run these, or the next `ccc @" + `${branch}\` will refuse:`);
+    lines.push(`Run these, or the next \`ccc ${workspaceMark(branch)}\` will refuse:`);
     for (const { repository, lockedPaths } of stranded) {
         const repo = selectPasteableArgument()(repository);
         for (const path of lockedPaths) {
@@ -55,7 +56,7 @@ export function workspaceRemovalFailureNote(error: unknown, force: boolean): str
         // Manual deletion leaves registrations; unified roots need source pruning too.
         + "\nThat leaves worktree registrations still holding the branch: run"
         + " `git worktree prune` in the source repository if it is one, and in each nested"
-        + " repository, or the next `ccc @<branch>` will refuse.";
+        + ` repository, or the next \`ccc ${workspaceMark("<branch>")}\` will refuse.`;
 }
 
 export function renderWorkspaceRemovalProgress(

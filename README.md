@@ -630,6 +630,9 @@ ccc @                      # List workspaces
 ccc @feature rm            # Remove workspace
 ```
 
+In PowerShell, write the branch in quotes: `ccc "@feature"`. Without them PowerShell drops the word, and `ccc @feature rm` means the container of
+the current folder. `ccc --workspace feature` works in every shell. On Windows `ccc rm` asks first; `ccc rm --yes` does not.
+
 Each workspace has its own container and can run simultaneously.
 
 `ccc @branch` runs no Git hooks. Filters that only the repository's own settings name run once you have allowed them in

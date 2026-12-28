@@ -1,3 +1,4 @@
+import { workspaceMark } from "../domain/workspace-command.js";
 import { basename, dirname, join } from "node:path";
 import { hostGit } from "../../git/adapters/host-git.js";
 import { iterateWorkspaceSourceBasenames } from "../domain/workspace-naming.js";
@@ -140,7 +141,7 @@ function damagedWorkspaceMetadataError(
         + (repairs.length > 0
             ? "\n\n`git worktree repair` relinks it. ccc can run that for you."
             : "\n\nNo source repository offers a repair for it — the registration itself is"
-                + "\ngone. Recreate the workspace with `ccc @<branch>` from the source"
+                + `\ngone. Recreate the workspace with \`ccc ${workspaceMark("<branch>")}\` from the source`
                 + "\nrepository, then copy back anything that was never committed."),
         repairs,
     );

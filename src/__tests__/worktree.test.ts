@@ -1,3 +1,4 @@
+import { workspaceMark } from "../workspace/domain/workspace-command.js";
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from "vitest";
 import { gitFixturePath, isolateGitFixture, overwriteGitFixtureFile } from "./helpers/git-fixture.js";
 import { directorySymlink } from "./helpers/file-symlink-fixture.js";
@@ -2679,7 +2680,7 @@ describe("assertWorkspaceBranch", () => {
             // The remedy. `git submodule update --init` was measured to leave a workspace ccc
             // cannot open at all, so it must not come back, and `ccc @<branch>` is the only
             // invocation that repairs.
-            expect(notice, "the remedy must be the one that works").toContain("ccc @<branch>");
+            expect(notice, "the remedy must be the one that works").toContain(`ccc ${workspaceMark("<branch>")}`);
             expect(notice, "and must not be the one measured to make things worse")
                 .not.toContain("submodule update --init");
             expect(notice.split("Tracked submodule").length - 1, "once, not once per scan").toBe(1);
@@ -11350,7 +11351,7 @@ describe("the skip NOTE, in both layouts", () => {
 
         const notice = noticeFor(workspacePath, src);
 
-        expect(notice, "here `ccc @<branch>` does repair it").toContain("`ccc @<branch>`");
+        expect(notice, "here `ccc @<branch>` does repair it").toContain(`\`ccc ${workspaceMark("<branch>")}\``);
         expect(notice, "and -f does delete it").toContain("`ccc rm -f` deletes");
     });
 
@@ -11370,7 +11371,7 @@ describe("the skip NOTE, in both layouts", () => {
 
         expect(notice, "the NOTE still fires").toContain("does not exist here");
         expect(notice, "but it must not send them to a command that raises")
-            .not.toContain("`ccc @<branch>`");
+            .not.toContain(`\`ccc ${workspaceMark("<branch>")}\``);
         expect(notice, "nor promise a deletion that is refused")
             .not.toContain("`ccc rm -f` deletes");
         // What it gives instead is the ownership refusal's remedy, which was run end to end

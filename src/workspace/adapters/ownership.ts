@@ -1,3 +1,4 @@
+import { workspaceMark } from "../domain/workspace-command.js";
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { hostGit } from "../../git/adapters/host-git.js";
@@ -88,7 +89,7 @@ export function assertWorkspaceBranch(
             throw new Error(
                 `Workspace repository '${repository.name}' belongs to branch '${actualBranch}', not '${expectedBranch}'.`
                 + ` ${known ? "Go back" : "Give it its old name again"} with \`git -C ${pasteableArgument(repository.path)} ${way}\`,`
-                + ` or use \`ccc @${expectedBranch} rm -f\` to delete the workspace. The branch stays.`,
+                + ` or use \`ccc ${workspaceMark(expectedBranch)} rm -f\` to delete the workspace. The branch stays.`,
             );
         }
     }

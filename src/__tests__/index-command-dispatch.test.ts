@@ -289,6 +289,24 @@ describe("normalized main command dispatch", () => {
         } finally { process.stdin.isTTY = terminal; }
     });
 
+    it.each([[false, undefined], [true, "n"], [true, undefined]] as const)("removes nothing for a bare ccc rm on Windows until the user says which folder is meant: terminal %s, answer %j", async (isTTY, answer) => {
+        const terminal = process.stdin.isTTY, folder = process.cwd();
+        process.stdin.isTTY = isTTY;
+        vi.spyOn(process, "cwd").mockReturnValue(folder);
+        vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+        fixture.prompt.mockResolvedValue(answer);
+        try {
+            // PowerShell drops the first word of `ccc @feature rm -f`.
+            for (const args of [["rm"], ["rm", "-f"]]) await expect(run(args)).rejects.toMatchObject({ status: 1 });
+        } finally { process.stdin.isTTY = terminal; }
+        expect(fixture.prompt).toHaveBeenCalledTimes(isTTY ? 2 : 0);
+        const said = [...vi.mocked(console.error).mock.calls, ...logs.mock.calls].flat().join("\n");
+        expect(said).toContain(folder);
+        expect(said).toContain('ccc "@<branch>" rm');
+        expect(said).toContain("Nothing was removed");
+        expectNoAlternativeEffects();
+    });
+
     it("lets the profile that CCC_PROFILE names be missing where it is not needed", async () => {
         vi.stubEnv("CCC_PROFILE", "work");
         await run(["profile", "add", "work"]);

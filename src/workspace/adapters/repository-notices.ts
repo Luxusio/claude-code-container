@@ -1,3 +1,4 @@
+import { workspaceMark } from "../domain/workspace-command.js";
 import { readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import type { WorkspaceEntry } from "../domain/source-entry.js";
@@ -38,7 +39,7 @@ export function warnBrokenWorktreeLink(candidatePath: string): void {
         `[ccc] NOTE: Skipping nested Git repository ${terminalSafe(candidatePath)}: it is a linked\n`
         + "      worktree whose registration no longer points back to it. Your files are\n"
         + "      untouched; only the link is broken, and `git worktree repair` relinks it.\n"
-        + "      Run `ccc @<branch>` from the source repository and ccc will offer to do it.\n",
+        + `      Run \`ccc ${workspaceMark("<branch>")}\` from the source repository and ccc will offer to do it.\n`,
     );
 }
 
@@ -148,7 +149,7 @@ export function warnUnmanagedNestedRepository(candidatePath: string, protectedFr
             ? "      Continuing without it; ccc is not managing it, and `ccc rm` will not\n"
                 + "      delete it unless you pass -f.\n"
             : "      Continuing without it; there is nothing at that path for ccc to manage.\n")
-        + "      To have ccc set it up as a linked worktree, run `ccc @<branch>` from the source\n"
+        + `      To have ccc set it up as a linked worktree, run \`ccc ${workspaceMark("<branch>")}\` from the source\n`
         + "      repository — that is the only invocation that repairs; plain `ccc` inside the\n"
         + "      workspace will keep printing this. If the directory already holds files, ccc\n"
         + "      asks before touching them.\n",
@@ -267,7 +268,7 @@ export function warnUnreachableNestedRepository(
         + `      names ${terminalSafe(recorded)}, which does not exist here. It is left as ordinary\n`
         + (managedLayout
             ? "      files — which `ccc rm -f` deletes along with the workspace, unless you repair\n"
-                + "      it first by running `ccc @<branch>` from the source repository — the same\n"
+                + `      it first by running \`ccc ${workspaceMark("<branch>")}\` from the source repository — the same\n`
                 + "      invocation the sibling NOTE names, and the only one that repairs.\n"
             // Multi-repo: measured, `ccc @<branch>` raises `Workspace repository '<name>' is
             // not owned by its source repository` and `ccc rm -f` refuses with the same, so
