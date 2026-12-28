@@ -37,7 +37,7 @@ interface Given { id: string; name: string; path?: string; failed?: string; next
 const isWritten = ({draft,files}: Room) => !!draft.trim() || files.length > 0;
 /** What one session has here. It stays while the user looks at another one. */
 interface Room { answer?: Answer; listened?: boolean; draft: string; files: Given[]; own: Map<string,Own>; /** Where the user was reading. Missing: at the end. */ at?: number; /** Of its session. */ project?: string;
-    /** The session that shows this conversation, if the page has another key for it. An earlier one has nothing to do with it any more. */ by?: string }
+    /** The session that showed this conversation last, if the page has another key for it. When another one does, that one has to let go. */ by?: string }
 export interface Source { title: string; say(id: string, text: string): Promise<unknown> }
 /** Where something goes that the user says: the conversation in which they said it, whatever they look at when it is sent. */
 interface Target { mine: () => Room; of: {project: string; session?: string}; open?: Opening }
@@ -90,20 +90,18 @@ function createRooms() {
             const name = names.known(session);
             if (from !== session || !name) return;
             name.key = laterKeys.get(name.key) ?? name.key;
-            if (keyOfSession(session) !== name.key) return;
             store.move(session,name.key);
             for (const moved of views) moved(session,name.key);
         }});
-    function keyOfSession(session: string) {
-        const key = names.known(session)?.key, by = key === undefined ? undefined : store.known(key)?.by;
-        return key === undefined || by !== undefined && by !== session ? session : key;
-    }
+    const keyOfSession = (session: string) => names.known(session)?.key ?? session;
     return {rooms,pins,views,keyOfSession,
         /** This session shows the conversation with that key now, and the one before it does no longer. */
         shows(session: string, key: string) {
-            const isKnown = keyOfSession(session) === key;
-            store.of(key).by = session;
-            if (isKnown) return;
+            const its = store.of(key), before = its.by;
+            its.by = session;
+            // Its name can be one of an earlier page that nobody has asked for in this one.
+            if (before !== undefined && before !== session) names.forget(before);
+            if (keyOfSession(session) === key) return;
             names.keep((_,name) => name.key !== key);
             names.set(session,{key});
             rooms.move(session,key);
