@@ -1,9 +1,10 @@
-import { expect, it } from "vitest";
-import { RequestError } from "../../web/app/contract.js";
+import { expect, it, vi } from "vitest";
+import { RequestError, type App } from "../../web/app/contract.js";
 import { explain } from "../../web/app/errors.js";
 import "../../web/app/messages.js";
 import type { Session } from "../../web/app/store.js";
-import { whyNot } from "../../web/sessions/resume.js";
+import { setPage } from "../../web/app/page.js";
+import { resumeSession, whyNot } from "../../web/sessions/resume.js";
 
 const explained = (session: Session, error: unknown) => explain(error,"",whyNot(session,error));
 const shown = (code: string, refs: Session["refs"], kind: "state" | "outside" | "defect" = "state") =>
@@ -23,4 +24,12 @@ it("explains a refused conversation by where and with what it was started", () =
 it("keeps the request that failed in the report of a defect", () => {
     expect(shown("internal",{runtime:"claude"},"defect")?.copy).toContain("sessionStart");
     expect(explained({refs:{runtime:"claude"}} as Session,new Error("x"))?.text).toContain("화면에서 오류가 났습니다");
+});
+
+it("goes on with another conversation while the first one is still being opened, and with each only once", async () => {
+    const asked: string[] = [], request = (_action: string, params: {resumeOf: string}) => { asked.push(params.resumeOf); return new Promise(() => undefined); };
+    setPage({connection:{request},terminal:{client:"me"},store:{}} as never);
+    const app = {change:({run}: {run(): unknown}) => run(),failed:vi.fn()} as unknown as App, ended = (id: string) => ({id,project:"p",title:id,refs:{runtime:"claude"}}) as Session;
+    for (const id of ["a","a","b"]) void resumeSession(app,ended(id));
+    await vi.waitFor(() => expect(asked).toEqual(["a","b"]));
 });

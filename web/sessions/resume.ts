@@ -45,11 +45,11 @@ export function whyNot({refs:{runtime,environment = "local"}}: Session, error: u
     return ownText(error,action);
 }
 
-let busy = false;
+const busy = new Set<string>();
 /** Opens the conversation of an ended session in a new one: same CLI, folder, environment, profile and account. */
 export async function resumeSession(app: App, session: Session) {
-    if (busy) return;
-    busy = true;
+    if (busy.has(session.id)) return;
+    busy.add(session.id);
     try {
         const {value:opened,told} = await app.change({about:"‘" + session.title + "’ 세션의 대화 이어가기",
             of:{...scopeOf(session),session:session.id},done:value => value && "새 세션에서 열었습니다. 프로젝트의 스레드 목록에서 고르세요.",
@@ -59,5 +59,5 @@ export async function resumeSession(app: App, session: Session) {
         if (opened && !told) app.select({project:opened.project,session:opened.id});
     } catch (error) {
         app.failed(error,{scope:scopeOf(session),why:whyNot(session,error)});
-    } finally { busy = false; }
+    } finally { busy.delete(session.id); }
 }
