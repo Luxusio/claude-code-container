@@ -17,18 +17,20 @@ const unsure = (error: unknown) => error instanceof RequestError && ["unsure","d
 
 export const named = (place: string, profile = "default") => place + " · 프로필 " + profile;
 /** What stopping or replacing ends. Names and paths come from outside and are only ever set as text. */
-function reviewed(purpose: Ending, {sessions,files}: Review): HTMLElement[] {
+function reviewed(purpose: Ending, {container,sessions,files}: Review): HTMLElement[] {
     const lines = (items: string[]) => h("ul",{},...items.map(text => h("li",{},text)));
     const ends = sessions.map(s => [s.title ?? tools[s.tool ?? ""] ?? s.tool ?? "알 수 없는 세션",s.from === "page" ? "웹" : "터미널",
         conversations[s.conversation]].join(" · "));
     const about = purpose === "stop" ? [h("p",{},"컨테이너 안의 파일은 남습니다. 다시 시작하면 그대로 쓸 수 있습니다.")] : [
-        ...(!files ? [notice({kind:"state",text:"사라질 임시 파일을 확인하지 못했습니다. 프로젝트 폴더와 프로필 밖에 둔 파일은 모두 사라집니다."})]
-            : files.total ? [h("div",{},h("strong",{},"사라지는 임시 파일 " + files.total + "개"),
+        ...(!files ? [notice({kind:"state",text:"사라질 파일을 확인하지 못했습니다. 프로젝트 폴더와 프로필 밖에 둔 파일은 모두 사라집니다."})]
+            : files.total ? [h("div",{},h("strong",{},"사라지는 파일 " + files.total + "개"),
                 lines(files.groups.map(g => g.path + " · " + g.count + "개")))]
-                : files.moved ? [] : [h("p",{},"사라지는 임시 파일이 없습니다.")]),
+                : files.moved ? [] : [h("p",{},"사라지는 파일이 없습니다.")]),
         ...(files?.moved ? [h("p",{},"Antigravity 대화 기록과 작업 파일은 먼저 이 프로필의 컨테이너가 함께 쓰는 ~/.gemini/ccc-kept로 옮깁니다. "
             + "파일은 남지만 새 컨테이너에서 대화를 이어가거나 그대로 쓸 수는 없습니다. "
             + "세션의 홈 폴더(~)와 ~/.gemini에 있는 로그인과 숨김 파일, 옮기지 못한 파일은 컨테이너와 함께 사라집니다.")] : []),
+        ...(container.id && (!files || files.total) ? [h("p",{},"필요한 파일은 먼저 이 컴퓨터의 터미널에서 꺼내세요: ",
+            h("code",{},"docker cp " + container.id.slice(0,12) + ":/컨테이너/안의/경로 ."))] : []),
         h("p",{},"프로젝트 폴더, 프로필, mise로 설치한 도구는 남습니다.")];
     return [ends.length ? h("div",{},h("strong",{},"끝나는 세션 " + ends.length + "개"),lines(ends)) : h("p",{},"실행 중인 CCC 세션이 없습니다."),
         ...about,h("p",{class:"ui-quiet"},"CCC가 이 프로젝트에 띄운 테스트 기기도 함께 중지됩니다.")];

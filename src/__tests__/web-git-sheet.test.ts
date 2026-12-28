@@ -49,7 +49,7 @@ it("forgets that Enter if the user goes on typing", async () => {
     expect(sheet.ran).toMatchObject([{name:"fix-2"}]);
 });
 
-it.each([["there is something to read first",{warnings:["w"]},false],["it asks for a decision",{confirm:{field:"force",message:"m"}},false],["it is refused",{blocked:{code:"x",message:"m"}},false],["it takes something away",{},true]])(
+it.each([["there is something to read first",{warnings:["w"]},false],["it sends to an address that was not shown yet",{facts:{remoteUrl:"https://example.test/a.git"}},false],["it asks for a decision",{confirm:{field:"force",message:"m"}},false],["it is refused",{blocked:{code:"x",message:"m"}},false],["it takes something away",{},true]])(
     "does not carry it out if %s",async (_title,more,danger) => {
         const sheet = opened(more as unknown as Partial<Preview>,danger);
         sheet.write("fix");
