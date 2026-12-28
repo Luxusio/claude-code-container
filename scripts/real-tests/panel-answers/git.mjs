@@ -257,4 +257,35 @@ export const parts = {
         await t.page.getByRole("menuitem",{name:/일 0/}).click();
         await t.page.getByText(/최근 커밋 30만 개에 없습니다/).waitFor();
     },
+    async "a push goes nowhere by itself once the folder is on another branch than the user saw"(t) {
+        const refs = {branches:[],remotes:[],tags:[],stashes:[],worktrees:[],remoteNames:["origin"],truncated:false}, moved = {branch:"feature",head:"2".repeat(40)};
+        const press = async (behind = 0) => {
+            const {now} = await begin(t,{one:status("one",{upstream:"origin/main",ahead:1,behind})});
+            await t.on("gitReferences",{answer:refs});
+            await t.scope({project,checkout:"two"});
+            await t.scope({project,checkout:"one"});
+            await t.settle();
+            await t.on("gitPreview",{answer:{ids:{address:"a",remote:"r",...moved},warnings:[],facts:{branch:"feature",target:"origin/main",files:[]}}});
+            await t.page.getByRole("button",{name:"Push",exact:true}).click();
+            return now;
+        };
+        const refused = async () => {
+            await t.page.getByRole("dialog").getByText(/확인한 뒤 바뀐 내용이 있습니다/).waitFor();
+            assert.equal((await t.calls("gitRun")).length,0);
+        };
+        await press();
+        await refused();
+        await t.page.keyboard.press("Escape");
+        await t.close();
+        // The question about commits on both sides is open while the agent switches.
+        const now = await press(1);
+        await t.page.getByRole("combobox",{name:"방법"}).click();
+        await t.page.getByRole("option",{name:/내 커밋으로 바꾸기/}).click();
+        await now({one:status("one",{...moved,upstream:"origin/feature",ahead:1,behind:0})});
+        await t.tell("git.changed",{project});
+        await t.page.waitForTimeout(400);
+        await t.page.getByRole("button",{name:"계속",exact:true}).click();
+        await refused();
+        assert.equal(await t.page.getByRole("textbox",{name:"원격 브랜치"}).inputValue(),"main","what the user was asked about");
+    },
 };
