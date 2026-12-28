@@ -2,27 +2,9 @@
 import { strict as assert } from "node:assert";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { answers, reports } from "./delegating.mjs";
 import { task, until } from "./kit.mjs";
 
-const ccc = "mcp__ccc_agent__", reports = [];
-/** What a model would do. A thread keeps a task for its work, and one of them needs a command that asks first. */
-function answers({text,results,request,use}) {
-    const all = JSON.stringify(request.messages), known = results.join("\n");
-    if (!all.includes("From the main conversation of this project")) {
-        const [,title] = /맡겨: (.+)/.exec(text) ?? [];
-        if (title) return [use(ccc + "thread_start",{title,task:"할 일: " + title,request_id:crypto.randomUUID()})];
-        if (known.includes('"thread"')) return "스레드에 맡겼습니다. 끝나면 알려 드리겠습니다.";
-        if (text.includes("CCC")) { reports.push(text); return "보고를 받았습니다. 잘 끝났습니다."; }
-        return undefined;
-    }
-    const [,work] = /할 일: (.+)/.exec(text) ?? [];
-    if (work) return [use(ccc + "task_add",{title:work.split("\\n")[0],steps:["하기"]})];
-    if (!known.includes('"revision"') && !known.includes("made-by-thread") && !results.length) return undefined;
-    if (known.includes('"state":"done"')) return "다 했습니다.";
-    if (all.includes("할 일: 파일 만들기") && !all.includes("made-by-thread")) return [use("Bash",{command:"touch made-by-thread",description:"파일 만들기"})];
-    const task = /"id\\*":\\*"([0-9a-f-]{36})\\*".*?revision\\*":(\d+)/.exec(all);
-    return task ? [use(ccc + "task_update",{id:task[1],revision:Number(task[2]),finished_steps:["s1"],state:"done",result:"고쳤습니다",evidence:["시험 12개 통과"]})] : undefined;
-}
 await task("B7","메인 대화와 스레드",async t => {
     const project = t.folder("가게 shop",{git:true,files:{"읽어보기.md":"# 가게\n"}});
     t.settleClaude(project);

@@ -359,7 +359,7 @@ export function createThreads(ports: Ports) {
             if (!isAsked && !takesMessages(thread.tool)) throw new ThreadError("unsupported","This tool takes no messages of CCC. The user can go on there, or you start a new thread and give it what it needs to know from thread_read.");
             if (thread.open && !thread.runs) throw new ThreadError("conversation-open","This conversation is open in another program. Ask the user to go on there or to close it first.");
             if (await isBeyond(project,by,placeOf(thread.from).environment))
-                throw new ThreadError("not-permitted","This thread works on the computer of the user, outside of your container, and you may not give work there. Nothing was sent. Tell the user, who can go on in that thread, or allow this session the environment \"local\" on its page in CCC.");
+                throw new ThreadError("not-permitted","This thread works on the computer of the user, outside of your container, and you may not give work there. Nothing was sent. Tell the user, who can go on in that thread, or allow it to you: \"⋯\" at the top right of CCC, then \"메시지\", \"만들기 권한\", \"이 컴퓨터\".");
             // One that works already takes no place of others.
             return thread.state === "working" ? hand() : room(project,thread.session,hand);
             async function hand(taken: (session: string) => void = () => undefined) {
