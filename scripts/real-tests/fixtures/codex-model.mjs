@@ -1,8 +1,11 @@
 // A stand-in for the model behind the real Codex CLI, so that a test spends nothing of an account. It chooses by the words of the user.
 import { createServer } from "node:http";
+import { pictureOf } from "./claude-model.mjs";
 
 /** What the user or a tool said last, turn by turn. Codex also asks for a title of the conversation, which is left out. */
 export const seen = [];
+/** The pictures that came with it, see `pictureOf`. */
+export const pictures = [];
 export const settings = (port, folder) => `model = "stand-in"
 model_provider = "stand"
 check_for_update_on_startup = false
@@ -22,6 +25,10 @@ function answerTo(request) {
     const use = (name,input) => ({type:"function_call",id:"f" + n,call_id:"call" + n,name,arguments:JSON.stringify(input)});
     if (text.includes("task title")) return {text:"",item:say("제목")};
     seen.push(last.type === "function_call_output" ? "result: " + (typeof last.output === "string" ? last.output : JSON.stringify(last.output)) : text);
+    for (const {type,image_url} of [last.content,last.output].flatMap(c => Array.isArray(c) ? c : [])) if (type === "input_image") pictures.push(pictureOf(image_url.split(",")[1],/^data:([^;]+)/.exec(image_url)[1]));
+    // Codex gets files as paths. A model that is to look at a picture opens it.
+    const picture = /그림[\s\S]*^- (.*\.(?:png|jpg))$/m.exec(text)?.[1];
+    if (picture && last.type !== "function_call_output") return {text,item:use("view_image",{path:picture})};
     if (last.type === "function_call_output") return {text,item:say("결과를 받았습니다. " + seen.at(-1).slice(0,300))};
     if (text.includes("명령")) return {text,item:use("exec_command",{cmd:"touch made-by-codex",sandbox_permissions:"require_escalated",justification:"파일 만들기"})};
     return {text,item:say("답: " + text.trim().split("\n").at(-1).slice(0,60))};

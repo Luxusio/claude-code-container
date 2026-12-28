@@ -88,7 +88,7 @@ export async function task(id, title, run, options = {}) {
 
     const t = {
         home, env, windows, mod, models, pages,
-        said: {claude:claude.seen,codex:codex.seen},
+        said: {claude:claude.seen,codex:codex.seen}, codexPictures: codex.pictures,
         step: attempt,
         /** A step whose failure does not end the task. */
         async also(name, body) { try { return await attempt(name,body); } catch (error) { at = undefined; await failed(name,error); } },
