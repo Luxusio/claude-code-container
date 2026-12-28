@@ -314,8 +314,12 @@ class GitPanel implements Panel, Git {
     }
     private report(outcome: Outcome, said?: Said) {
         const {kind,text,next} = resultOf(outcome,said) ?? {};
-        if (text) this.message.say(text,{kind,next}); else this.message.clear();
-        if (outcome.state === "conflict") this.history.toChanges();
+        if (outcome.state === "conflict") {
+            // Said about the conflicts, so that it goes with the last of them.
+            this.message.done("conflicts");
+            this.message.say(text!,{kind,about:"conflicts"});
+            this.history.toChanges();
+        } else if (text) this.message.say(text,{kind,next}); else this.message.clear();
     }
 
     // What is shown ---------------------------------------------------------------
@@ -364,6 +368,7 @@ class GitPanel implements Panel, Git {
     private async follow(before: Status | undefined, own: boolean) {
         const next = this.folder.status!;
         if (!next.running) this.message.idle();
+        if (before?.conflicts && !next.conflicts) this.message.done("conflicts");
         this.changes.keep(next.changes);
         this.draw();
         this.history.graph.redraw();

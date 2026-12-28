@@ -278,7 +278,11 @@ export async function stashApply({repo,now}: Context, request: Of<"stash-apply" 
             catch { return {state:"done",note:"변경을 꺼냈지만 stash를 목록에서 지우지 못했습니다."}; }
         }
         if (written.code === 0) return {state:"done"};
-        if (await unmerged(repo)) return {state:"conflict",...(staging ? {note} : {})};
+        if (await unmerged(repo)) {
+            // Git keeps it until somebody has seen that everything of it is in the files.
+            const notes = [staging ? note : "",request.drop ? "stash는 지우지 않았습니다. 다 해결한 뒤 필요 없으면 직접 지우세요." : ""].filter(Boolean).join(" ");
+            return {state:"conflict",...(notes ? {note:notes} : {})};
+        }
         throw refused("stash-failed","stash를 적용하지 못했습니다. " + await aftermath(repo,before,"일부만 적용되었을 수 있습니다."),written);
     },reason);
 }
