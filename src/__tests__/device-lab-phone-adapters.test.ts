@@ -7,7 +7,7 @@ import { programFile } from "@ccc/device-lab/program-search.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { wdaLocalPort } from "../../packages/device-lab/src/device-lab/domain/broker-appium.js";
 import { deviceShellWord } from "../../packages/device-lab/src/device-lab/domain/device-shell.js";
-import { sourceShowsText } from "../../packages/device-lab/src/device-lab/domain/ui-source.js";
+import { sourceShowsText } from "../../packages/device-lab/providers/domain/ui-source.mjs";
 import { parseXctraceDevices } from "../../packages/device-lab/src/device-lab/domain/xctrace-devices.js";
 import { androidEnvironmentObservation, performAndroidAppEffect } from "../../packages/device-lab/providers/backends/android.mjs";
 import { macosGuestHelperScript } from "../../packages/device-lab/providers/backends/macos-vm.mjs";

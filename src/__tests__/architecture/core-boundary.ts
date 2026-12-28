@@ -46,7 +46,7 @@ function layerOf(file: string, boundary: CoreBoundary): CoreLayer | undefined {
 const sharedPolicies = new Map([
     ["@ccc/device-lab/device-lab/domain/lifecycle/hyper-v-snapshots.js", ["isSnapshotTool", "snapshotInvocationLimits"]],
     ["@ccc/device-lab/device-lab/domain/ios-session-time.js", ["iosSessionPreparationMs"]],
-    ["@ccc/device-lab/device-lab/domain/ui-source.js", ["sourceShowsText"]],
+    ["@ccc/device-lab/providers/domain/ui-source.mjs", ["sourceShowsText"]],
 ]);
 
 /** Pure rules that a provider and the broker have to read the same way. Each file is named by itself. */

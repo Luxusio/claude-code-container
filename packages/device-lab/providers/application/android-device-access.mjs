@@ -1,4 +1,4 @@
-import { sourceShowsText } from "@ccc/device-lab/device-lab/domain/ui-source.js";
+import { sourceShowsText } from "../domain/ui-source.mjs";
 /** Wait-only composition also serves the existing raw native wait exports.
  * @template Target @param {import('../ports/android-device-access.mjs').AndroidAccessWaitPorts<Target>} ports */
 export function createAndroidAccessWait(ports) {

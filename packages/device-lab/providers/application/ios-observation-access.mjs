@@ -1,4 +1,4 @@
-import { sourceShowsText } from "@ccc/device-lab/device-lab/domain/ui-source.js";
+import { sourceShowsText } from "../domain/ui-source.mjs";
 import { iosAccessErrorMessage, iosAccessErrorCode, iosAccessUnsupported, iosExecInputError } from "../domain/ios-observation-access.mjs";
 
 /** @template {import('../ports/ios-observation-access.mjs').IosAccessDevice} Device

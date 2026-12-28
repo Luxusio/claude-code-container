@@ -1,8 +1,8 @@
 /** @typedef {import("../ports/device-request.mjs").DeviceArguments} Args */
 /** @typedef {import("../ports/device-request.mjs").BrokerObservation} BrokerObservation */
 /** @typedef {import("../ports/device-request.mjs").DeviceRequestOptions} Options */
-import { sourceShowsText } from "@ccc/device-lab/device-lab/domain/ui-source.js";
 import {
+    screenShows,
     BROKER_LIFECYCLE_COMMANDS,
     HYPER_V_LIFECYCLE_BACKENDS,
     BROKER_READONLY_DEVICE_TOOLS,
@@ -844,7 +844,7 @@ export function createDeviceRequest(ports) {
                 if (wait.remaining() <= 0) return ports.presentSourceWait({kind:"deadline-during"});
                 observed = true;
                 lastSource = request.sourceText ?? "";
-                if (sourceShowsText(lastSource, text)) return ports.presentSourceWait({kind:"matched",text,source:lastSource,backend:resolvedBackend,receipt:request.receipt});
+                if (screenShows(lastSource, text)) return ports.presentSourceWait({kind:"matched",text,source:lastSource,backend:resolvedBackend,receipt:request.receipt});
                 await wait.pause();
             }
             if (!observed) return ports.presentSourceWait({kind:"deadline-before"});
