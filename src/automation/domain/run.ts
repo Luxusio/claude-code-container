@@ -39,8 +39,6 @@ export function subject({data}: Pick<RunEvent,"data">): {key: string; title?: st
     return {key:issue.key.trim().slice(0,200),...(typeof issue.title === "string" && issue.title.trim() ? {title:issue.title.trim().slice(0,300)} : {})};
 }
 
-/** Steps that begin work on the issue of their run. */
-export const opensWork: ReadonlySet<string> = new Set(["issue.start","session.start","session.delegate"]);
 /** The issue and the connection it was read through, as the trigger for assigned issues tells them. */
 export function trackedIssue(data: Json): {connection: string; key: string; url?: string} | undefined {
     const {connection,issue} = isObject(data) ? data : {}, key = isObject(issue) ? subject({data:{issue}})?.key : undefined, url = isObject(issue) ? issue.url : undefined;
