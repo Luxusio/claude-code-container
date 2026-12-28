@@ -130,7 +130,11 @@ export function terminals(current, project) {
                 if (answer.startsWith("refused ")) throw new Error(answer.slice(8));
                 return JSON.parse(answer);
             },
-            stop: () => current().api("sessionStop",target)};
+            stop: async () => {
+                // A page that shows it may have taken the input meanwhile.
+                await current().api("sessionClaim",target);
+                await current().api("sessionStop",target);
+            }};
         return t;
     }
     return {client,attach,async open(runtime,parent,more = {}) {

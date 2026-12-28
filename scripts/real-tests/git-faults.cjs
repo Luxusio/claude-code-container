@@ -99,6 +99,13 @@ sandbox(async t => {
             count:action => sent.filter(b => b.action === action).length};
     }
 
+    /** The other folder is offered as soon as its state is known. */
+    async function pickBeside(v) {
+        const folder = v.panel.locator(".git-bar .ui-select").first();
+        const label = await t.until(async () => (await offeredBy(folder)).find(name => name.includes("beside —")),"the other folder");
+        await pickFrom(folder,{label});
+    }
+
     /** The line of this commit is selected and can be seen. */
     async function inView(v, subject, name) {
         const list = v.panel.locator(".git-graph"), selected = list.locator('[aria-selected="true"]',{hasText:subject});
@@ -1124,7 +1131,7 @@ sandbox(async t => {
             const {git,put} = beside;
             put("a.txt","staged\n"); git("add","a.txt"); put("a.txt","more\n"); put("c.txt","changed\n");
             const v = await open({},"p:" + id("left"));
-            await pickFrom(v.panel.locator(".git-bar .ui-select"),{label:(await offeredBy(v.panel.locator(".git-bar .ui-select").first())).find(name => name.includes("beside —"))});
+            await pickBeside(v);
             await t.until(async () => await v.row("a.txt").count() === 2,"both parts");
             for (const name of ["a.txt","a.txt","c.txt"].entries()) await v.row(name[1]).nth(name[0] === 1 ? 1 : 0).click({modifiers:["ControlOrMeta"]});
             await v.panel.locator(".git-work .git-list").press("Space");
@@ -1163,7 +1170,7 @@ sandbox(async t => {
                 put("c.txt","changed\n");
                 for (const remote of ["ra","rb"]) git("update-ref","-d",`refs/remotes/${remote}/main`);
                 const v = await open(answers,"p:" + id("left"));
-                await pickFrom(v.panel.locator(".git-bar .ui-select"),{label:(await offeredBy(v.panel.locator(".git-bar .ui-select").first())).find(name => name.includes("beside —"))});
+                await pickBeside(v);
                 await v.row("c.txt").waitFor();
                 await v.row("a.txt").waitFor();
                 answers.gitRun = route => v.count("gitRun") === 1 ? gate.answer(route) : works ? route.continue() : fail(route);

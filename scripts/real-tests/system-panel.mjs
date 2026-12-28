@@ -89,8 +89,6 @@ try {
         await page.evaluate(to => { location.hash = to; },"#p/" + id + "/" + session.id);
         for (const tool of await page.locator("[data-tool]").evaluateAll(all => all.map(b => b.dataset.tool))) {
             const button = page.locator(`[data-tool="${tool}"]`);
-            // This folder has no repository, so the changes go away as soon as the page knows it.
-            if (tool === "git") { await button.waitFor({state:"hidden"}); continue; }
             // The menu with the tool before takes a moment to go.
             await page.waitForFunction(() => ![...document.querySelectorAll("[popover]")].some(e => e.checkVisibility()));
             if (!await button.isVisible()) await page.locator(".tools > [data-action=more]").click();

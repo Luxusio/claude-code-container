@@ -25,7 +25,7 @@ await sandbox(async ({serve,home,root,env}) => {
         const page = await browser.newPage({viewport:{width:1360,height:900},deviceScaleFactor:Number(process.env.SCALE ?? 1)});
         page.setDefaultTimeout(12000);
         await page.goto(server.url + "#p/" + project + "/" + id);
-        const log = page.getByRole("log",{name:"대화"}), field = page.locator(".stage").getByLabel("세션에 할 말");
+        const log = page.getByRole("log",{name:"대화"}), field = page.locator(".term").getByLabel("세션에 할 말");
         const shot = async name => { if (process.argv[2]) await page.screenshot({path:join(process.argv[2],name + ".png")}); };
         const say = async text => { await field.fill(text); await field.press("Enter"); };
         // Codex does not know the folder yet, and must not begin before the user trusts it.

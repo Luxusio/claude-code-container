@@ -28,7 +28,7 @@ await sandbox(async ({serve,home,root,env}) => {
     const {id} = await start(), browser = await chromium.launch({executablePath:process.env.BIN,headless:true});
     try {
         const open = async () => { const page = await browser.newPage({viewport:{width:1360,height:900},deviceScaleFactor:Number(process.env.SCALE ?? 1)}); page.setDefaultTimeout(12000); await page.goto(server.url + "#p/" + project + "/" + id); return page; };
-        const page = await open(), log = page.getByRole("log",{name:"대화"}), field = page.locator(".stage").getByLabel("세션에 할 말");
+        const page = await open(), log = page.getByRole("log",{name:"대화"}), field = page.locator(".term").getByLabel("세션에 할 말");
         const shot = async name => { if (process.argv[2]) await page.screenshot({path:join(process.argv[2],name + ".png")}); };
         const say = async text => { await field.fill(text); await field.press("Enter"); };
         await field.waitFor();
@@ -78,8 +78,8 @@ await sandbox(async ({serve,home,root,env}) => {
 
         const other = await open(), there = other.getByRole("log",{name:"대화"});
         await there.getByText("답: 안녕").waitFor();
-        await other.locator(".stage").getByLabel("세션에 할 말").fill("오래 걸리는 일");
-        await other.locator(".stage").getByLabel("세션에 할 말").press("Enter");
+        await other.locator(".term").getByLabel("세션에 할 말").fill("오래 걸리는 일");
+        await other.locator(".term").getByLabel("세션에 할 말").press("Enter");
         await log.getByText("오래 걸리는 일").waitFor();
         await say("그다음 일");
         await there.getByText("그다음 일").waitFor();

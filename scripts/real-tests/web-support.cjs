@@ -215,7 +215,8 @@ async function sandbox(run, {without = [],...extra} = {}) {
                 async click() { await opener.click(); await entry.click(); },
                 async textContent() {
                     await opener.click();
-                    const text = await entry.textContent();
+                    // The menu is drawn when it opens, so one that opened too early never gets the entry.
+                    const text = await entry.textContent({timeout:1500}).catch(() => undefined);
                     await page.keyboard.press("Escape");
                     return text;
                 },

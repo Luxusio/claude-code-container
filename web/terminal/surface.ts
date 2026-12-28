@@ -20,7 +20,8 @@ function standing(s: TerminalStatus, session: Session): NoticeContent | undefine
 }
 
 /** Shows one terminal at a time, with its state and the way to get the input right. */
-export function createSurface(app: App) {
+/** `sent`: the user has finished the line they were typing. */
+export function createSurface(app: App, sent: () => void = () => undefined) {
     const stage = h("div",{class:"stage"});
     const note = h("div",{class:"note",hidden:true,attrs:{"aria-live":"polite"}});
     const claim: NoticeStep = {label:"여기서 입력하기",data:{action:"claim"},run:take};
@@ -42,7 +43,8 @@ export function createSurface(app: App) {
         view = terminalFor(next.project,next.id,page().terminal,next.mode !== "pipe");
         stage.append(view.root);
         view.root.hidden = false;
-        stop = view.onStatus(draw);
+        const ends = [view.onStatus(draw),view.onSent(sent)];
+        stop = () => { for (const end of ends) end(); };
         view.known(next.state);
         view.setVisible(true);
     }
