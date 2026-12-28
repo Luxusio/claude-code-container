@@ -102,7 +102,11 @@ export function createIosObservationAccess(ports) {
         /** @type {Appium|null} */
         let appium = null;
         if (child) {
-            child.onExit(() => { if (appium) ports.publishAppium(deviceId, appium, null, ports.timestamp()); return undefined; });
+            child.onExit(() => {
+                // What could not be written is seen at the next use, from the process that is gone.
+                try { if (appium) ports.publishAppium(deviceId, appium, null, ports.timestamp()); } catch { /* seen later */ }
+                return undefined;
+            });
             child.unref();
         }
         const usable = (reusable && previous?.serverUrl === serverUrl) || await waitForServer(serverUrl);

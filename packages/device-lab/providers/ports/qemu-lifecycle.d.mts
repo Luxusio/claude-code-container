@@ -38,6 +38,8 @@ export interface QemuLifecyclePorts {
     runtimeId(): string;
     inspectRuntime(runtime:QemuRuntime|null|undefined): {status:"match"|"mismatch"|"exited"|"unavailable"};
     waitRuntimeExit(runtime:QemuRuntime,timeoutMs:number): {exited:boolean;reason?:string};
+    /** True when the machine was told. Whether its system listens shows only in its end. */
+    requestPowerDown(lab:QemuLab): boolean;
     legacyKillAvailable(): boolean;
     legacyKill(pid:unknown): undefined;
     signalRuntime(runtime:QemuRuntime,signal:string): {signaled:boolean;reason?:string};

@@ -615,3 +615,44 @@ describe("finite mobile effect admission and sequencing", () => {
         expect(fixture.ports.executeMobileEffect).toHaveBeenCalledTimes(1);
     });
 });
+
+describe("one broken record or no broker", () => {
+    const broken = { stateKey: "android", devices: [], error: "broker-state-unreadable" };
+    function listing(args: DeviceArguments, inventory: Awaited<ReturnType<DeviceRequestPorts<OpaqueResult>["observeBrokerInventory"]>>) {
+        const ports = requestPorts("device_list", args);
+        ports.implicitBrokerProbeOptions = () => ({});
+        ports.observeBrokerInventory = async () => inventory;
+        ports.ownerId = () => "owner";
+        ports.currentDisplayTarget = () => ({ id: "current-display", backend: "current-display", available: true, capabilities: [] });
+        ports.listLinuxVmDevices = () => [{ id: "owned-vm", backend: "linux-vm" }];
+        return createDeviceRequest(ports).dispatch("device_list", args);
+    }
+
+    it("lists the healthy kinds and the machines of the container, and names the broken kind", async () => {
+        const inventory = { ok: true as const, receipt: {}, devices: [], payloadReceipt: {}, backends: [broken, { stateKey: "windows-vm", devices: [{ id: "win", backend: "windows-vm" }] }] };
+        expect(await listing({}, inventory)).toMatchObject({ value: {
+            devices: [{ id: "current-display" }, { id: "win" }, { id: "owned-vm" }],
+            partial: true, errors: [{ stateKey: "android", error: "broker-state-unreadable" }],
+        } });
+        const windows = await listing({ backend: "windows-vm" }, inventory);
+        expect(windows).toMatchObject({ value: { devices: [{ id: "win" }] } });
+        expect(windows.value).not.toHaveProperty("partial");
+        expect(await listing({ backend: "android-emulator" }, inventory)).toMatchObject({ value: { ok: false, error: "broker-state-unreadable", stateKey: "android" } });
+    });
+
+    it.each([
+        { state: "no broker", inventory: { ok: false as const, receipt: { ok: false, error: "broker-unavailable" }, devices: [], payloadReceipt: {}, backends: null } },
+        { state: "a broken kind", inventory: { ok: true as const, receipt: {}, devices: [], payloadReceipt: {}, backends: [broken] } },
+    ])("reaches a machine of the container with $state", async ({ inventory }) => {
+        const args = { deviceId: "owned-vm" };
+        const ports = requestPorts("device_stop", args);
+        ports.implicitBrokerProbeOptions = () => ({});
+        ports.observeBrokerInventory = async () => inventory;
+        ports.readOwnerDevices = () => [];
+        for (const list of ["listAndroidDevices", "listAndroidRealDevices", "listIosDevices", "listIosRealDevices", "listMacosDevices", "listWindowsDevices", "listWindowsVmDevices"] as const) ports[list] = () => [];
+        ports.listLinuxVmDevices = () => [{ id: "owned-vm", backend: "linux-vm" }];
+        ports.handleLinuxVmManagementTool = async () => jsonReply({ ok: true, stopped: true });
+        const reply = await createDeviceRequest(ports).dispatch("device_stop", args);
+        expect(reply, JSON.stringify(reply)).toMatchObject({ value: { ok: true, stopped: true } });
+    });
+});

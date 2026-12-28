@@ -6414,7 +6414,7 @@ describe("device-lab host broker lifecycle commands", () => {
                     executable: command.executable,
                     args: command.args || [],
                     status: 0,
-                    stdout: "List of devices attached\nemulator-5554 device product:sdk_gphone\n",
+                    stdout: command.args?.includes("emu") ? "Pixel_User\nOK\n" : "List of devices attached\nemulator-5554 device product:sdk_gphone\n",
                     stderr: "",
                 };
             }
@@ -6449,7 +6449,7 @@ describe("device-lab host broker lifecycle commands", () => {
                 error: "android-emulator-port-conflict",
                 detail: "port-5554-already-in-use",
             }));
-            expect(commandRunner).toHaveBeenCalledTimes(1);
+            expect(commandRunner.mock.calls.some(([command]) => command.provider === "emulator")).toBe(false);
             expect(commandRunner).toHaveBeenCalledWith(expect.objectContaining({
                 provider: "adb",
                 args: ["devices", "-l"],
@@ -6561,7 +6561,7 @@ describe("device-lab host broker lifecycle commands", () => {
                 executable: command.executable,
                 args: command.args || [],
                 status: 0,
-                stdout: "ok",
+                stdout: command.args?.[0] === "devices" ? "List of devices attached\n" : "ok",
                 stderr: "",
             };
         });
@@ -6633,7 +6633,7 @@ describe("device-lab host broker lifecycle commands", () => {
                 executable: command.executable,
                 args: command.args || [],
                 status: 0,
-                stdout: "ok",
+                stdout: command.args?.[0] === "devices" ? "List of devices attached\n" : "ok",
                 stderr: "",
             };
         });
@@ -8778,6 +8778,7 @@ if (process.argv[1] === ${JSON.stringify(join(context.binDir, "xcrun"))}
         writeFileSync(logPath, "");
         const startCommand = `rm -f '${remotePath}'; (screencapture -v '${remotePath}' &); wait`;
         const stopCommand = `pkill -INT -f 'screencapture.*${remotePath}' || true`, removeCommand = `rm -f '${remotePath}'`;
+        const askCommand = `pgrep -f '[s]creencapture.*${remotePath.replace(".", "\\.")}' >/dev/null; echo "recorder $?"`;
         const ssh = join(binDir, "ssh"), scp = join(binDir, "scp");
         writeFileSync(ssh, `#!${process.execPath}
 const fs = require('node:fs'), args = process.argv.slice(2);
@@ -8790,6 +8791,7 @@ if (command === ${JSON.stringify(startCommand)}) {
     process.on('SIGINT', () => { clearTimeout(timer); process.exit(0); });
     process.on('SIGTERM', () => { clearTimeout(timer); process.exit(0); });
 } else if (command === ${JSON.stringify(removeCommand)}) fs.rmSync(${JSON.stringify(guestArtifact)}, {force:true});
+else if (command === ${JSON.stringify(askCommand)}) console.log('recorder 1');
 else if (command !== ${JSON.stringify(stopCommand)}) throw new Error('Unexpected recording SSH operation');
 `);
         writeFileSync(scp, `#!${process.execPath}
@@ -9715,6 +9717,10 @@ fs.copyFileSync(${JSON.stringify(guestArtifact)}, stage);
                 killed = true;
                 return result;
             }
+            if (!killed && !deleting && command.args?.[0] === "devices") {
+                return { ...result, stdout: `List of devices attached\n${serial}\tdevice\n${scenario === "unrelated-offline" ? "emulator-5666\toffline\n" : ""}` };
+            }
+            if (command.args?.includes("emu")) return { ...result, stdout: `${avdName}\nOK\n` };
             if (command.provider === "adb" && command.args?.[0] === "devices") {
                 serialChecks++;
                 if (!deleting) {
@@ -9810,6 +9816,7 @@ fs.copyFileSync(${JSON.stringify(guestArtifact)}, stage);
         mkdirSync(artifact, { recursive: true });
         writeFileSync(join(artifact, "userdata-qemu.img"), "registered external AVD must survive");
         let killed = false;
+        let running = false;
         let serialChecks = 0;
         let processChecks = 0;
         const commandRunner = vi.fn((command) => {
@@ -9819,7 +9826,9 @@ fs.copyFileSync(${JSON.stringify(guestArtifact)}, stage);
                 killed = true;
             } else if (command.provider === "adb" && command.args?.[0] === "devices") {
                 if (killed) serialChecks++;
-                result.stdout = `List of devices attached\n${killed && serialChecks === 1 ? "emulator-5586\tdevice\n" : ""}`;
+                result.stdout = `List of devices attached\n${running && (!killed || serialChecks === 1) ? "emulator-5586\tdevice\n" : ""}`;
+            } else if (command.args?.includes("avd")) {
+                result.stdout = `${avdName}\nOK\n`;
             } else if (command.provider === "process-inventory") {
                 processChecks++;
                 result.stdout = processChecks === 1 ? "emulator -avd Pixel_User -port 5586\n" : "";
@@ -9840,6 +9849,7 @@ fs.copyFileSync(${JSON.stringify(guestArtifact)}, stage);
             expect(created.status).toBe(200);
             expect(await created.json()).toEqual(expect.objectContaining({ ok: true,
                 result: expect.objectContaining({ device: expect.objectContaining({ avdName, provisioned: false }) }) }));
+            running = true;
             const stopped = await invoke("device_stop");
             const stopBody = await stopped.json();
             expect(stopped.status, JSON.stringify(stopBody)).toBe(200);
@@ -12705,7 +12715,7 @@ describe('emitted default-runner Android HTTP responsiveness', () => {
             }
             expect(fixture.records()).toEqual([expect.objectContaining({...fixture.initial, appium: null, status: 'running'})]);
             expect(fixture.nativeCalls().filter(call => call.tool === 'adb' && call.args.at(-1) === 'kill')).toHaveLength(1);
-            expect(fixture.nativeCalls().some(call => call.tool === 'adb' && call.args[0] === 'devices')).toBe(false);
+            expect(fixture.nativeCalls().filter(call => call.tool === 'adb').at(-1)?.args.at(-1)).toBe('kill');
             // Releasing the external gate after the reply must not resurrect the
             // timed-out native command and mutate the runtime after lock release.
             fixture.release();

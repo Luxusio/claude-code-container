@@ -1,3 +1,4 @@
+import { endedRecording } from "../../domain/lifecycle/machine-state.mjs";
 import { iosLifecycleClaimStatus, selectIosSimulatorMatches } from "../../domain/lifecycle/ios-simulator-lifecycle.mjs";
 /** @typedef {import("../../ports/lifecycle/ios-simulator-lifecycle.mjs").IosSimulatorDevice} IosSimulatorDevice */
 /** @typedef {import("../../ports/lifecycle/ios-simulator-lifecycle.mjs").IosSimulatorDiscovery} IosSimulatorDiscovery */
@@ -364,9 +365,7 @@ export function createIosSimulatorLifecycle(ports) {
         }
         const current = currentIosLifecycleDevice(deviceId, claim.lifecycle);
         if (!current) return iosLifecycleConflict(deviceId, "stop", { found: Boolean(ports.findIosDevice(deviceId)), matched: false });
-        const recording = current.recording?.active
-            ? { ...current.recording, active: false, endedAt: ports.wallTimestamp() }
-            : current.recording ?? null;
+        const recording = endedRecording(current.recording, ports.wallTimestamp());
         const updated = {
             ...current,
             status: "stopped",

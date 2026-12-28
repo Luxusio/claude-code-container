@@ -1,3 +1,5 @@
+import { endedRecording } from "../domain/lifecycle/machine-state.mjs";
+
 /** @typedef {import("../ports/physical-stop.mjs").PhysicalDevice} PhysicalDevice */
 /** @typedef {import("../ports/physical-stop.mjs").PhysicalLifecycle} PhysicalLifecycle */
 /** @typedef {import("../ports/physical-stop.mjs").PhysicalExitResult} PhysicalExitResult */
@@ -96,7 +98,8 @@ export function createPhysicalStopApplication(ports) {
         }
         const current = currentLifecycleDevice(deviceId, claim.lifecycle);
         if (!current) return stateConflict(deviceId, "stop", { found: Boolean(ports.find(deviceId)) });
-        const updated = { ...current, status: "attached", pid: null, appium: null, recording: null, updatedAt: ports.now() };
+        const updated = { ...current, status: "attached", pid: null, appium: null,
+            recording: ports.backend === "android-device" ? endedRecording(current.recording, ports.now()) : null, updatedAt: ports.now() };
         delete updated.lifecycle;
         const transition = ports.transition(deviceId, current, updated);
         if (!transition.matched) return stateConflict(deviceId, "stop", transition);

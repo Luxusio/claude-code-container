@@ -1,5 +1,8 @@
 import { androidLifecycleRefused, androidLifecycleConflict } from "../../domain/lifecycle/android-emulator-lifecycle.mjs";
+import { endedRecording } from "../../domain/lifecycle/machine-state.mjs";
 
+// How long the kill and the look afterwards get out of the budget of a stop.
+const STOP_CONFIRMATION_MS = 10_000;
 // Identity capture is a separate native phase, bounded like the native identity
 // producer. Boot polling retains its own caller-selected allowance afterward.
 const ANDROID_EMULATOR_START_IDENTITY_TIMEOUT_MS = 10_000;
@@ -86,6 +89,13 @@ export function createAndroidEmulatorLifecycle(ports) {
         return budget.remaining() > 0 ? observation : { kind: "unavailable", reason: "deadline-exhausted" };
     }
 
+    /** The record says it runs, and it does not.
+     * @param {import("../../ports/lifecycle/android-emulator-lifecycle.mjs").AndroidEmulatorDevice} device */
+    function endedByItself(device) {
+        const observed = observeStop(ports.androidDiscovery(), device, ports.stopBudget(10000, 250));
+        return observed.kind === "observed" && !observed.serialPresent && !observed.processActive;
+    }
+
     /** @param {string | undefined} deviceId
      * @param {import("../../ports/lifecycle/android-emulator-lifecycle.mjs").AndroidEmulatorLifecycleClaim} lifecycle
      * @param {import("../../ports/lifecycle/android-emulator-lifecycle.mjs").AndroidEmulatorDiscovery} discovery
@@ -103,6 +113,15 @@ export function createAndroidEmulatorLifecycle(ports) {
             await budget.pause();
         }
         return { kind: "unconfirmed", reason: "deadline-exhausted" };
+    }
+
+    /** An emulator that was asked to end saves its state first. Killing it before that loses what the apps
+     *  just stored; the rest of the budget is for the kill and for the look afterwards.
+     * @param {import("../../ports/lifecycle/android-emulator-lifecycle.mjs").AndroidEmulatorDevice} device
+     * @param {import("../../ports/lifecycle/android-emulator-lifecycle.mjs").AndroidEmulatorStopBudget} budget */
+    async function letEmulatorEnd(device, budget) {
+        const waitMs = budget.remaining() - STOP_CONFIRMATION_MS;
+        if (device.runtime?.pid && waitMs > 0) await ports.waitForProcessExit(device.runtime.pid, waitMs);
     }
 
     /** @param {import("../../ports/lifecycle/android-emulator-lifecycle.mjs").AndroidEmulatorDiscovery} discovery
@@ -241,7 +260,7 @@ export function createAndroidEmulatorLifecycle(ports) {
     /** @param {import("../../ports/lifecycle/android-emulator-lifecycle.mjs").AndroidEmulatorLifecycleInput} args
      * @returns {Promise<import("../../ports/lifecycle/android-emulator-lifecycle.mjs").AndroidEmulatorLifecycleOutcome|undefined>} */
     async function start(args) {
-        const { deviceId, waitForBoot = true, bootTimeoutMs = 60000 } = args;
+        const { deviceId } = args;
         const device = ports.findAndroidDevice(deviceId);
         if (!device) return undefined;
 
@@ -253,9 +272,14 @@ export function createAndroidEmulatorLifecycle(ports) {
             return androidLifecycleRefused(`Refusing to start non-owned Android AVD name: ${device.avdName}`);
         }
 
+        const observed = observeStop(discovery, device, ports.stopBudget(10000, 250));
+        const alreadyRuns = observed.kind === "observed" && (observed.serialPresent || observed.processActive);
         const livePorts = ports.liveAndroidEmulatorPortsForAllocation(discovery);
         if (!livePorts.ok) return androidLifecycleRefused(`${livePorts.error}: ${livePorts.detail}`);
-        if (device.port && livePorts.ports.has(device.port)) {
+        // By hand, or by an earlier start, the AVD may run at another port than the recorded one.
+        const elsewhere = alreadyRuns && observed.kind === "observed" && !observed.serialPresent ? ports.androidAvdSerial(discovery, device.avdName) : null;
+        const taken = alreadyRuns && observed.kind === "observed" && (observed.serialPresent || elsewhere);
+        if (!taken && device.port && livePorts.ports.has(device.port)) {
             return androidLifecycleRefused(`android-emulator-port-conflict: port-${device.port}-already-in-use`);
         }
 
@@ -266,12 +290,15 @@ export function createAndroidEmulatorLifecycle(ports) {
         };
         const claimed = {
             ...device,
+            ...(elsewhere ? { serial: elsewhere, port: Number(elsewhere.slice("emulator-".length)) } : {}),
             status: "starting",
             lifecycle,
             updatedAt: ports.wallTimestamp(),
         };
         const claim = ports.transitionAndroidDevice(deviceId, device, claimed);
         if (!claim.matched) return androidLifecycleConflict(deviceId, "start-claim", claim);
+
+        if (alreadyRuns) return finishStart(discovery, device, claimed, args, null);
 
         let child;
         try {
@@ -326,16 +353,29 @@ export function createAndroidEmulatorLifecycle(ports) {
             return androidLifecycleConflict(deviceId, "start-runtime", started, rollback);
         }
 
+        return finishStart(discovery, device, starting, args, { child, runtime });
+    }
+
+    /** Without `launched` the emulator ran before this start: nothing of it is taken back.
+     * @param {import("../../ports/lifecycle/android-emulator-lifecycle.mjs").AndroidEmulatorDiscovery} discovery
+     * @param {import("../../ports/lifecycle/android-emulator-lifecycle.mjs").AndroidEmulatorDevice} device
+     * @param {import("../../ports/lifecycle/android-emulator-lifecycle.mjs").AndroidEmulatorDevice} starting
+     * @param {import("../../ports/lifecycle/android-emulator-lifecycle.mjs").AndroidEmulatorLifecycleInput} args
+     * @param {{child: Child, runtime: import("../../ports/lifecycle/android-emulator-lifecycle.mjs").AndroidEmulatorRuntime} | null} launched
+     * @returns {Promise<import("../../ports/lifecycle/android-emulator-lifecycle.mjs").AndroidEmulatorLifecycleOutcome>} */
+    async function finishStart(discovery, device, starting, args, launched) {
+        const { deviceId, waitForBoot = true, bootTimeoutMs = 60000 } = args;
+        const rollback = async () => launched ? rollbackStartedAndroidEmulator(discovery, device, launched.runtime) : undefined;
         if (!waitForBoot) return { kind: "started", device: starting, boot: { ready: false, skipped: true } };
 
-        const boot = await ports.waitForAndroidBoot(discovery, starting, bootTimeoutMs, child);
+        const boot = await ports.waitForAndroidBoot(discovery, starting, bootTimeoutMs, launched?.child ?? null);
         if (boot.reason === "emulator-process-exited") {
-            const rollback = await rollbackStartedAndroidEmulator(discovery, device, runtime);
+            const rolledBack = await rollback();
             const reverted = ports.transitionAndroidDevice(deviceId, starting, device);
             return { kind: "boot-process-exited",
                 deviceId,
                 boot,
-                rollback,
+                rollback: rolledBack,
                 stateReverted: reverted.matched,
             };
         }
@@ -347,10 +387,7 @@ export function createAndroidEmulatorLifecycle(ports) {
             updatedAt: ports.wallTimestamp(),
         };
         const transition = ports.transitionAndroidDevice(deviceId, starting, completed);
-        if (!transition.matched) {
-            const rollback = await rollbackStartedAndroidEmulator(discovery, device, runtime);
-            return androidLifecycleConflict(deviceId, "start-complete", transition, rollback);
-        }
+        if (!transition.matched) return androidLifecycleConflict(deviceId, "start-complete", transition, await rollback());
         return { kind: "started", device: completed, boot };
     }
 
@@ -358,29 +395,33 @@ export function createAndroidEmulatorLifecycle(ports) {
      * @returns {Promise<import("../../ports/lifecycle/android-emulator-lifecycle.mjs").AndroidEmulatorLifecycleOutcome|undefined>} */
     async function stop(args) {
         const { deviceId } = args;
-        const device = ports.findAndroidDevice(deviceId);
-        if (!device) return undefined;
-        const claim = claimAndroidLifecycle(deviceId, device, "stop");
+        const recorded = ports.findAndroidDevice(deviceId);
+        if (!recorded) return undefined;
+        const claim = claimAndroidLifecycle(deviceId, recorded, "stop");
         if (!claim.transition.matched) return androidLifecycleConflict(deviceId, "stop-claim", claim.transition);
 
         const discovery = ports.androidDiscovery();
         const budget = ports.stopBudget(30000, 250);
-        const admission = observeStop(discovery, device, budget);
+        const atRecord = observeStop(discovery, recorded, budget);
+        const elsewhere = atRecord.kind === "observed" && !atRecord.serialPresent && atRecord.processActive && recorded.avdName
+            ? ports.androidAvdSerial(discovery, recorded.avdName) : null;
+        const device = elsewhere ? { ...recorded, serial: elsewhere, port: Number(elsewhere.slice("emulator-".length)) } : recorded;
+        const admission = elsewhere ? observeStop(discovery, device, budget) : atRecord;
         if (!currentAndroidLifecycleDevice(deviceId, claim.lifecycle)) return androidLifecycleConflict(deviceId, "stop", { found: Boolean(ports.findAndroidDevice(deviceId)), matched: false });
         if (admission.kind === "unavailable" || budget.remaining() <= 0) {
-            const restored = abortAndroidLifecycle(deviceId, claim.lifecycle, device);
+            const restored = abortAndroidLifecycle(deviceId, claim.lifecycle, recorded);
             return { kind: "stop-unconfirmed", deviceId, reason: admission.kind === "unavailable" ? admission.reason : "deadline-exhausted", stateReverted: restored.matched };
         }
         const recorderSignal = ports.signalAndroidRecorder(device.recording);
         if (device.recording?.active && admission.serialPresent) {
             if (!currentAndroidLifecycleDevice(deviceId, claim.lifecycle)) return androidLifecycleConflict(deviceId, "stop", { found: Boolean(ports.findAndroidDevice(deviceId)), matched: false });
             if (budget.remaining() <= 0) {
-                const restored = abortAndroidLifecycle(deviceId, claim.lifecycle, device);
+                const restored = abortAndroidLifecycle(deviceId, claim.lifecycle, recorded);
                 return { kind: "stop-unconfirmed", deviceId, reason: "deadline-exhausted", stateReverted: restored.matched };
             }
             const recorderStop = ports.stopAndroidRecorder(discovery, device, budget);
             if (recorderStop && !recorderStop.ok) {
-                abortAndroidLifecycle(deviceId, claim.lifecycle, device);
+                abortAndroidLifecycle(deviceId, claim.lifecycle, recorded);
                 return { kind: "native-failure", diagnostic: recorderStop.diagnostic };
             }
         }
@@ -389,36 +430,37 @@ export function createAndroidEmulatorLifecycle(ports) {
         }
         if (!currentAndroidLifecycleDevice(deviceId, claim.lifecycle)) return androidLifecycleConflict(deviceId, "stop", { found: Boolean(ports.findAndroidDevice(deviceId)), matched: false });
         if (budget.remaining() <= 0) {
-            const restored = abortAndroidLifecycle(deviceId, claim.lifecycle, device);
+            const restored = abortAndroidLifecycle(deviceId, claim.lifecycle, recorded);
             return { kind: "stop-unconfirmed", deviceId, reason: "deadline-exhausted", stateReverted: restored.matched };
         }
         if (admission.serialPresent) {
             const stopped = ports.stopAndroidEmulator(discovery, device, budget);
             if (stopped && !stopped.ok) {
-                abortAndroidLifecycle(deviceId, claim.lifecycle, device);
+                abortAndroidLifecycle(deviceId, claim.lifecycle, recorded);
                 return { kind: "native-failure", diagnostic: stopped.diagnostic };
             }
         }
         if (!currentAndroidLifecycleDevice(deviceId, claim.lifecycle)) return androidLifecycleConflict(deviceId, "stop", { found: Boolean(ports.findAndroidDevice(deviceId)), matched: false });
+        if (admission.serialPresent) await letEmulatorEnd(device, budget);
         const runtime = device.runtime ? ports.refreshOwnedRuntimeProcessIdentity(device.runtime) : null;
         if (!currentAndroidLifecycleDevice(deviceId, claim.lifecycle)) return androidLifecycleConflict(deviceId, "stop", { found: Boolean(ports.findAndroidDevice(deviceId)), matched: false });
         const runtimeStop = runtime
             ? await ports.terminateOwnedRuntimeProcessTree(runtime, "Android Emulator", { timeoutMs: 3000 })
             : null;
         if (runtimeStop && !runtimeStop.exited) {
-            abortAndroidLifecycle(deviceId, claim.lifecycle, device);
+            abortAndroidLifecycle(deviceId, claim.lifecycle, recorded);
             return { kind: "runtime-stop-failed", deviceId, runtimeStop };
         }
         const confirmation = await confirmStopped(deviceId, claim.lifecycle, discovery, device, budget);
         if (confirmation.kind === "conflict") return androidLifecycleConflict(deviceId, "stop", { found: Boolean(ports.findAndroidDevice(deviceId)), matched: false });
         if (confirmation.kind === "unconfirmed") {
-            const restored = abortAndroidLifecycle(deviceId, claim.lifecycle, device);
+            const restored = abortAndroidLifecycle(deviceId, claim.lifecycle, recorded);
             return { kind: "stop-unconfirmed", deviceId, reason: confirmation.reason, stateReverted: restored.matched };
         }
         const current = currentAndroidLifecycleDevice(deviceId, claim.lifecycle);
         if (!current) return androidLifecycleConflict(deviceId, "stop", { found: Boolean(ports.findAndroidDevice(deviceId)), matched: false });
         if (budget.remaining() <= 0) {
-            const restored = abortAndroidLifecycle(deviceId, claim.lifecycle, device);
+            const restored = abortAndroidLifecycle(deviceId, claim.lifecycle, recorded);
             return { kind: "stop-unconfirmed", deviceId, reason: "deadline-exhausted", stateReverted: restored.matched };
         }
         const updated = {
@@ -428,7 +470,7 @@ export function createAndroidEmulatorLifecycle(ports) {
             runtime: null,
             lifecycle: null,
             appium: null,
-            recording: null,
+            recording: endedRecording(current.recording, ports.wallTimestamp()),
             updatedAt: ports.wallTimestamp(),
         };
         const transition = ports.transitionAndroidDevice(deviceId, current, updated);
@@ -443,7 +485,7 @@ export function createAndroidEmulatorLifecycle(ports) {
         const devices = ports.readAndroidDevices();
         const device = devices.find((item) => item.id === deviceId);
         if (!device) return undefined;
-        if (!force && device.status !== "stopped") {
+        if (!force && device.status !== "stopped" && !endedByItself(device)) {
             return androidLifecycleRefused(`Refusing to delete ${deviceId} while status is ${device.status}`);
         }
         /** @type {import("../../ports/lifecycle/android-emulator-lifecycle.mjs").AndroidEmulatorDiscovery | null} */
@@ -472,6 +514,7 @@ export function createAndroidEmulatorLifecycle(ports) {
             }
             const adbStop = admission.serialPresent ? ports.stopAndroidEmulator(discovery, device, budget) : null;
             if (!currentAndroidLifecycleDevice(deviceId, claim.lifecycle)) return androidLifecycleConflict(deviceId, "delete-stop", { found: Boolean(ports.findAndroidDevice(deviceId)), matched: false });
+            if (adbStop?.ok) await letEmulatorEnd(device, budget);
             const runtime = device.runtime ? ports.refreshOwnedRuntimeProcessIdentity(device.runtime) : null;
             if (!currentAndroidLifecycleDevice(deviceId, claim.lifecycle)) return androidLifecycleConflict(deviceId, "delete-stop", { found: Boolean(ports.findAndroidDevice(deviceId)), matched: false });
             const runtimeStop = runtime

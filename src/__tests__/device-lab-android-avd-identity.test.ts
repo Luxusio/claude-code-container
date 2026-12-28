@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, lstat, readFile, readdir, realpath, rename, rm, writeFi
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { directorySymlink } from "./helpers/file-symlink-fixture.js";
 import {
     readAndroidAvdIdentity,
     readAndroidAvdIdentityAsync,
@@ -236,6 +237,31 @@ describe("owned Android AVD artifact storage", () => {
         expect(listOwnedAndroidAvdArtifacts(owner, { root })).toEqual([]);
         expect(await readFile(join(root, `${foreignName}.avd`, "config.ini"), "utf8")).toBe("foreign-data");
         expect(await readFile(join(root, `${foreignName}.ini`), "utf8")).toBe("registration:foreign-data");
+    });
+
+    it("follows a link to the AVD home itself, for example to a larger disk", async () => {
+        await seedAvd();
+        const linked = join(fixtureRoot, "linked-home");
+        directorySymlink(root, linked);
+        expect(listOwnedAndroidAvdArtifacts(owner, { root: linked }).map(artifact => artifact.name)).toEqual([name]);
+        await expect(removeOwnedAndroidAvdArtifactsAsync(name, owner, { root: linked, verifyInactive: () => true })).resolves.toMatchObject({ removed: 2 });
+        expect(await quarantineEntries()).toEqual([]);
+        await expect(lstat(dataPath)).rejects.toMatchObject({ code: "ENOENT" });
+    });
+
+    it("does not put half an AVD back when its removal stops midway, and the next deletion finishes it", async () => {
+        await seedAvd();
+        const removal = vi.spyOn(fsPromises, "rm").mockImplementationOnce(async path => {
+            await rm(join(String(path), "data.avd"), { recursive: true });
+            throw Object.assign(new Error("busy"), { code: "EBUSY" });
+        });
+        try {
+            await expect(removeOwnedAndroidAvdArtifactsAsync(name, owner, { root, verifyInactive: () => true })).rejects.toThrow("busy");
+        } finally { removal.mockRestore(); }
+        await expect(lstat(iniPath)).rejects.toMatchObject({ code: "ENOENT" });
+        expect(await quarantineEntries()).toHaveLength(1);
+        await removeOwnedAndroidAvdArtifactsAsync(name, owner, { root, verifyInactive: () => true });
+        expect(await quarantineEntries()).toEqual([]);
     });
 
     it("asynchronously lists the same owned source and recovery artifacts as the synchronous API", async () => {

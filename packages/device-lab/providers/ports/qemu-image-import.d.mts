@@ -13,6 +13,8 @@ export interface QemuImageImportPorts {
     copyDestination(directory: string, format: string): string;
     ensureImageDirectory(directory: string): undefined;
     copyImage(source: string, destination: string): undefined;
+    /** Removes copies of earlier imports that no machine stands on. */
+    removeUnused(directory: string, current: string): undefined;
     timestamp(): unknown;
     publishImage(image: QemuImportedImage): undefined;
 }

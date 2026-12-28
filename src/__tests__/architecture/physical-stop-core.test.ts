@@ -65,8 +65,11 @@ function failureError(result: PhysicalStopOutcome) {
 const effects = (f: Fixture) => f.calls.filter(row => ["discover", "signal", "adb", "wait", "appium"].includes(String(row[0])));
 function success(f: Fixture, result: PhysicalStopOutcome) {
     expect(result).toEqual({ kind: "stopped", device: f.current });
-    expect(f.current).toMatchObject({ id, status: "attached", pid: null, appium: null, recording: null, leaseClaimId: "lease", leaseClaimNonce: "nonce" });
+    expect(f.current).toMatchObject({ id, status: "attached", pid: null, appium: null, leaseClaimId: "lease", leaseClaimNonce: "nonce" });
     expect(Object.hasOwn(f.current!, "lifecycle")).toBe(false);
+    // The file is still on the phone: the record stays until it was fetched.
+    if (f.ports.backend === "android-device") expect(f.current!.recording).toMatchObject({ active: false });
+    else expect(f.current!.recording).toBeNull();
 }
 function restored(f: Fixture, result: PhysicalStopOutcome) {
     expect(result.kind).toBe("failure");

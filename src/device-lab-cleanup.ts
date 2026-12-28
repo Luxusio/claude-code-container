@@ -3,7 +3,7 @@ import type { DeviceAdminPhysicalTransitionPorts } from "./device-admin/ports/de
 export { physicalLeaseMatchesOwnerDevice } from "./device-admin/domain/device-admin-delete.js";
 import { createDeviceAdminCleanup } from "./device-admin/application/device-admin-cleanup.js";
 import type { DeviceAdminCleanupPorts } from "./device-admin/ports/device-admin-cleanup.js";
-import { windowsSandboxClaimMatchesOwnerDevice } from "./device-admin/domain/device-admin-cleanup.js";
+import { MACHINE_STOP_LIMIT_MS, VIRTUAL_MACHINE_LEFT_RUNNING, windowsSandboxClaimMatchesOwnerDevice } from "./device-admin/domain/device-admin-cleanup.js";
 import type { OwnedCleanupRuntime, CleanupDeviceResult, CleanupStopEffect, CleanupStopEffectsResult } from "./device-admin/domain/device-admin-cleanup.js";
 export { shouldCleanupDevice } from "./device-admin/domain/device-admin-cleanup.js";
 // Cohesive native cleanup authority. Legacy admin imports and reexports shared bindings.
@@ -14,10 +14,13 @@ import { dirname, join } from "path";
 import { spawnSync } from "child_process";
 import { isDeepStrictEqual } from "util";
 import { deviceLabOwnerBasis, deviceLabOwnerId as canonicalDeviceLabOwnerId } from "@ccc/device-lab/device-lab-owner.js";
-import { inspectDeviceRuntimeProcessIdentity, signalDeviceRuntimeProcess } from "@ccc/device-lab/device-lab-process-identity.js";
+import { inspectDeviceRuntimeProcessIdentity, recordedDeviceRuntimeProcessEnded, signalDeviceRuntimeProcess } from "@ccc/device-lab/device-lab-process-identity.js";
 import { assertOwnerDeviceStateWritable, readOwnerDeviceStateFile } from "@ccc/device-lab/device-lab-owner-state.js";
 import { readPhysicalLeaseStateFile, readWindowsSandboxLockStateFile, validatePhysicalLease } from "@ccc/device-lab/device-lab-ownership-state.js";
 import { withSharedMutationLock, writeJsonFileAtomically } from "@ccc/device-lab/device-lab-shared-state.js";
+import { reached, sandboxMachineState, simulatorMachineState, tartListArguments, tartMachineState, type MachineState } from "@ccc/device-lab/providers/domain/lifecycle/machine-state.mjs";
+import { windowsSandboxStopGuidValid } from "@ccc/device-lab/providers/domain/lifecycle/windows-sandbox-stop.mjs";
+import { readAndroidAvdIdentity } from "@ccc/device-lab/providers/state/android-avd-identity.mjs";
 import { readDeviceLabStateFile } from "@ccc/device-lab/device-lab-state-file.js";
 
 export const DEVICE_BACKENDS = [
@@ -232,56 +235,100 @@ function simctlTarget(device: DeviceRecord): string | null {
     return null;
 }
 
+function answer(result: CommandResult | null): string | null {
+    return result?.status === 0 ? result.stdout ?? "" : null;
+}
+
+/** An emulator has a port, not a name of its own. Another one may be at the port by now. */
+function emulatorAtSerial(adb: string, serial: string, avdName: unknown, timeoutMs: number): MachineState {
+    const identity = readAndroidAvdIdentity(serial, args => runCommand(adb, args, timeoutMs) ?? { status: null });
+    if (identity.ok) return typeof avdName !== "string" || !avdName ? "unknown" : identity.name === avdName ? "running" : "absent";
+    const listed = answer(runCommand(adb, ["devices"], timeoutMs));
+    if (listed === null || !listed.startsWith("List of devices attached") || !listed.endsWith("\n")) return "unknown";
+    // A line that broke off may be this one.
+    return listed.split(/\r?\n/).some(line => { const [name, state] = line.trim().split(/\s+/); return name === serial || !!name && !state && serial.startsWith(name); })
+        ? "unknown" : "absent";
+}
+
+function simulatorState(xcrun: string, target: string, timeoutMs: number): MachineState {
+    const listed = answer(runCommand(xcrun, ["simctl", "list", "devices", "-j"], timeoutMs));
+    if (listed === null) return "unknown";
+    try {
+        const devices = Object.values((JSON.parse(listed) as { devices: Record<string, { udid?: string; name?: string; state?: string }[]> }).devices).flat();
+        const found = devices.filter(device => device.udid === target || device.name === target);
+        return found.length === 0 ? "absent" : found.length === 1 ? simulatorMachineState(found[0].state) : "unknown";
+    } catch { return "unknown"; }
+}
+
+function sandboxState(wsb: string, sandboxId: string, timeoutMs: number): MachineState {
+    const listed = answer(runCommand(wsb, ["list", "--raw"], timeoutMs));
+    return sandboxMachineState(listed === null ? null : listed.match(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi) ?? [], sandboxId);
+}
+
+/** Observes, then acts. A machine that is off already needs no stop, and one that is not ours gets none. */
 function executeStopEffects(effects: readonly CleanupStopEffect[], timeoutMs: number): CleanupStopEffectsResult {
     const commands: CommandResult[] = [];
-    let adb: string | null | undefined;
+    let ok = true, reason: string | undefined;
+    // These wait until the machine is off, longer than the answer to a question takes.
+    const machineStopLimit = Math.max(timeoutMs, MACHINE_STOP_LIMIT_MS);
+    const failed = (why: string) => { ok = false; reason ??= why; };
+    /** Runs the stop. The tool also fails when the machine is off already, so then the machine is looked at. */
+    const stop = (tool: string | null, args: string[], look: (tool: string) => MachineState, limitMs = timeoutMs) => {
+        const result = runCommand(tool, args, limitMs);
+        if (!tool || !result) return failed("provider-tool-missing");
+        commands.push(result);
+        if (!reached("stop", result.status === 0, () => look(tool))) failed("provider-stop-failed");
+    };
+    let adb: string | null | undefined, emulator: MachineState | undefined;
     for (const effect of effects) {
         const device = effect.device;
-        let result: CommandResult | null = null;
         switch (effect.kind) {
         case "android-recording-stop":
         case "android-emulator-stop": {
-            if (adb === undefined) adb = commandPath("adb");
+            adb ??= commandPath("adb");
             const serial = serialForAndroid(device);
-            if (adb && serial) {
-                const args = effect.kind === "android-recording-stop"
-                    ? ["-s", serial, "shell", "pkill", "-2", "screenrecord"]
-                    : ["-s", serial, "emu", "kill"];
-                result = runCommand(adb, args, timeoutMs);
+            if (!adb || !serial) { failed(adb ? "device-target-missing" : "provider-tool-missing"); break; }
+            if (effect.emulator) {
+                emulator ??= emulatorAtSerial(adb, serial, device.avdName, timeoutMs);
+                if (emulator === "absent") break;
+                if (emulator === "unknown") { failed("android-emulator-identity-unavailable"); break; }
             }
+            if (effect.kind === "android-emulator-stop") {
+                stop(adb, ["-s", serial, "emu", "kill"], tool => emulatorAtSerial(tool, serial, device.avdName, timeoutMs));
+                break;
+            }
+            // It fails when nothing records. Whether the recording ended shows on its own process.
+            const result = runCommand(adb, ["-s", serial, "shell", "pkill", "-2", "screenrecord"], timeoutMs);
+            if (result) commands.push(result);
             break;
         }
         case "ios-simulator-stop": {
-            const xcrun = commandPath("xcrun");
             const target = simctlTarget(device);
-            if (xcrun && target) result = runCommand(xcrun, ["simctl", "shutdown", target], timeoutMs);
+            if (!target) { failed("device-target-missing"); break; }
+            stop(commandPath("xcrun"), ["simctl", "shutdown", target], tool => simulatorState(tool, target, timeoutMs), machineStopLimit);
             break;
         }
         case "windows-sandbox-stop": {
-            const sandboxId = typeof device.sandboxId === "string"
-                && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(device.sandboxId)
-                ? device.sandboxId : null;
-            if (sandboxId) {
-                result = withSharedMutationLock(windowsSandboxMutationLockFile(), () => {
-                    const current = readWindowsSandboxLockStateFile(windowsSandboxLockFile());
-                    if (!windowsSandboxClaimMatchesOwnerDevice(effect.ownerId, device, current)) return null;
-                    return runCommand(commandPath("wsb"), ["stop", "--id", sandboxId], timeoutMs);
-                });
-            }
+            const sandboxId = typeof device.sandboxId === "string" && windowsSandboxStopGuidValid(device.sandboxId) ? device.sandboxId : null;
+            if (!sandboxId) { failed("device-target-missing"); break; }
+            withSharedMutationLock(windowsSandboxMutationLockFile(), () => {
+                const current = readWindowsSandboxLockStateFile(windowsSandboxLockFile());
+                if (!windowsSandboxClaimMatchesOwnerDevice(effect.ownerId, device, current)) return failed("windows-sandbox-claim-mismatch");
+                stop(commandPath("wsb"), ["stop", "--id", sandboxId], tool => sandboxState(tool, sandboxId, timeoutMs));
+            });
             break;
         }
         case "macos-instance-stop": {
             const provider = typeof device.provider === "string" ? device.provider : null;
             const instance = typeof device.providerInstance === "string" ? device.providerInstance : null;
-            if (provider && instance && ["tart", "vz", "utmctl"].includes(provider)) {
-                result = runCommand(commandPath(provider), ["stop", instance], timeoutMs);
-            }
+            if (!provider || !instance || !["tart", "vz", "utmctl"].includes(provider)) { failed("device-target-missing"); break; }
+            stop(commandPath(provider), ["stop", instance],
+                tool => provider === "tart" ? tartMachineState(answer(runCommand(tool, tartListArguments(), timeoutMs)), instance) : "unknown", machineStopLimit);
             break;
         }
         }
-        if (result) commands.push(result);
     }
-    return { ok: commands.length > 0 && commands.every(command => command.status === 0), commands };
+    return { ok, commands, ...(reason ? { reason } : {}) };
 }
 
 export function hardwareIdForPhysicalDevice(backend: Backend, device: DeviceRecord): string | null {
@@ -348,7 +395,7 @@ function brokerOwnedAppiumCleanupBlock(device: DeviceRecord): string | null {
         || metadata.startedBy !== "broker.appium.start"
         || typeof metadata.runtimeId !== "string") return null;
     const observation = inspectDeviceRuntimeProcessIdentity(metadata.processIdentity, metadata.serverPid);
-    if (observation.status === "exited" || observation.status === "mismatch") return null;
+    if (recordedDeviceRuntimeProcessEnded(metadata.processIdentity, observation)) return null;
     return observation.status === "match" ? "appium-runtime-active" : "appium-runtime-identity-unavailable";
 }
 
@@ -359,13 +406,13 @@ function runtimeCleanupBlock(device: DeviceRecord): string | null {
     const metadata = recording as Record<string, unknown>;
     if (metadata.processOwner !== "host-broker" || metadata.startedBy !== "broker.device.recording.start") return null;
     const observation = inspectDeviceRuntimeProcessIdentity(metadata.processIdentity, metadata.pid);
-    if (observation.status === "exited" || observation.status === "mismatch") return null;
+    if (recordedDeviceRuntimeProcessEnded(metadata.processIdentity, observation)) return null;
     return observation.status === "match" ? "recording-runtime-active" : "recording-runtime-identity-unavailable";
 }
 
 function runtimeExited(runtime: OwnedCleanupRuntime): boolean {
     const observation = inspectDeviceRuntimeProcessIdentity(runtime.runtime.processIdentity, runtime.runtime.pid);
-    return observation.status === "exited" || observation.status === "mismatch";
+    return recordedDeviceRuntimeProcessEnded(runtime.runtime.processIdentity, observation);
 }
 
 function waitForRuntimeExit(runtime: OwnedCleanupRuntime, timeoutMs: number): boolean {
@@ -398,9 +445,14 @@ export function deviceAdminCleanupNativePorts(): DeviceAdminCleanupPorts<Backend
   releaseWindowsClaim: (ownerId, backend, device) => { releaseWindowsSandboxLockForOwner(ownerId, backend, device); return undefined; },
  };
 }
-export function stopOwnerDeviceRecord(ownerId: string, backend: Backend, expected: DeviceRecord, timeoutMs?: number, releaseWindowsClaim = false): CleanupDeviceResult {
- return createDeviceAdminCleanup(deviceAdminCleanupNativePorts()).stopRecord(ownerId, backend, expected, timeoutMs, releaseWindowsClaim);
+/** What is still on after a clean-up, and what to do about it. */
+function cleanupNotice(result: CleanupDeviceResult): string | null {
+    const device = `${result.id} (${result.backend})`, stop = `Stop it with "ccc devices stop ${result.id}".`;
+    if (result.reason === VIRTUAL_MACHINE_LEFT_RUNNING) return `[ccc] ${device} is still running. ${stop}`;
+    return result.status === "failed" ? `[ccc] ${device} could not be stopped: ${result.reason ?? "device-stop-failed"}. ${stop}` : null;
 }
 export function cleanupOwnerDevices(cwd = process.cwd(), timeoutMs = 5000, profile?: string): { ownerId: string; results: CleanupDeviceResult[] } {
- return createDeviceAdminCleanup(deviceAdminCleanupNativePorts()).owner(cwd, timeoutMs, profile);
+ const report = createDeviceAdminCleanup(deviceAdminCleanupNativePorts()).owner(cwd, timeoutMs, profile);
+ for (const result of report.results) { const notice = cleanupNotice(result); if (notice) console.error(notice); }
+ return report;
 }

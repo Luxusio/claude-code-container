@@ -6,13 +6,11 @@ import { dirname, join, resolve } from "path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
     cleanupOwnerDevices,
-    deleteOwnerDevice,
     devicesCli,
     devicesCliAsync,
     pruneAllProjectDevices,
     pruneOwnerDevices,
     stopAllProjectDevices,
-    stopOwnerDevice,
 } from "../device-lab-admin.js";
 import { readDeviceRuntimeProcessIdentity } from "@ccc/device-lab/device-lab-process-identity.js";
 import { createDeviceLabAdminTestFixture } from "./helpers/device-lab-admin-fixture.js";
@@ -26,99 +24,12 @@ import { getProjectId } from "../utils.js";
 import { createDeviceAdminCleanup, createDeviceAdminAllProjectCleanup } from "../device-admin/application/device-admin-cleanup.js";
 import type { DeviceAdminCleanupPorts, DeviceAdminAllProjectCleanupPorts } from "../device-admin/ports/device-admin-cleanup.js";
 import type { CleanupBackend, CleanupRecord, CleanupCommandResult } from "../device-admin/domain/device-admin-cleanup.js";
-import { createDeviceAdminDelete } from "../device-admin/application/device-admin-delete.js";
-import type { DeviceAdminDeletePorts } from "../device-admin/ports/device-admin-delete.js";
 import { fileSymlinkOrSkip } from "./helpers/file-symlink-fixture.js";
 import { nativeRuntimeInvocationFixture } from "./helpers/native-runtime-fixture.js";
 import { runWithNativeRuntimeInvocation } from "../container-runtime.js";
 import { captureNativeSessionOwnership } from "../session/adapters/session-ownership.js";
 import { createNativeSessionClaimObservationStore } from "../session/adapters/session-claim-observation.js";
 
-describe("semantic device deletion authority", () => {
-    function deletionTrace(outcome: "success" | "failure" | "no-result" = "success", matched = true) {
-        const trace: unknown[][] = [];
-        const record: CleanupRecord = {
-            id: "owned", status: "stopped", providerResourceManaged: true, provider: "tart", providerInstance: "main",
-            snapshots: [{ id: "a", provider: "tart", providerInstance: "repeat" }, { id: "b", provider: "tart", providerInstance: "repeat" }],
-            restoreRecovery: { provider: "tart", candidateProviderInstance: "later" },
-        };
-        const lease = { ownerId: "owner", deviceId: "owned", hardwareId: "hardware" };
-        const receipts: { identity: string; attempt: number }[] = [];
-        const ports: DeviceAdminDeletePorts<CleanupBackend, (typeof receipts)[number]> = {
-            withRecordLock: (_owner, _backend, _id, operation) => { trace.push(["record-lock"]); return operation(); },
-            readDevices: () => { trace.push(["fresh-read"]); return [record]; },
-            sameRecord: (current, expected) => { trace.push(["compare"]); return isDeepStrictEqual(current, expected); },
-            hardwareId: () => "hardware",
-            withLeaseLock: (_owner, _backend, _record, _hardware, operation) => {
-                trace.push(["lease-lock"]);
-                return operation({
-                    readLease: () => { trace.push(["lease-read"]); return lease; },
-                    readAggregate: () => { trace.push(["aggregate-read"]); return [lease]; },
-                    writeAggregate: next => { trace.push(["aggregate-write", next]); return undefined; },
-                    writeLease: () => { throw new Error("unexpected compensation"); },
-                    removeLease: () => { trace.push(["lease-remove"]); return undefined; },
-                });
-            },
-            sameAggregate: isDeepStrictEqual,
-            missingLease: () => false,
-            deleteManagedResource: (provider, instance, timeout) => {
-                trace.push(["delete", provider, instance, timeout]);
-                if (outcome === "no-result") return { state: "no-result" };
-                const evidence = { identity: instance, attempt: receipts.length };
-                receipts.push(evidence);
-                return { state: outcome === "failure" && instance === "repeat" ? "failure" : "success", evidence };
-            },
-            releaseWindowsClaim: () => { trace.push(["windows-claim"]); return undefined; },
-            transitionRecord: () => { trace.push(["cas"]); return { matched }; },
-        };
-        return { policy: createDeviceAdminDelete(ports), ports, record, trace, receipts };
-    }
-
-    it.each([true, false])("releases the matching lease, then Windows claim, then performs final CAS (matched=%s)", matched => {
-        const { policy, record, trace, receipts } = deletionTrace("success", matched);
-        const result = policy.deleteDevice("owner", { stateKey: "macos", name: "macos-vm" }, "owned", record, 1234);
-        expect(trace).toEqual([
-            ["record-lock"], ["fresh-read"], ["compare"],
-            ["delete", "tart", "repeat", 1234], ["delete", "tart", "repeat", 1234],
-            ["delete", "tart", "later", 1234], ["delete", "tart", "main", 1234],
-            ["lease-lock"], ["lease-read"], ["aggregate-read"], ["aggregate-write", []], ["lease-remove"], ["windows-claim"], ["cas"],
-        ]);
-        expect(result).toEqual(matched ? { ok: true, evidence: receipts } : { ok: false, reason: "owner-device-state-conflict", evidence: receipts });
-        result.evidence.forEach((evidence, index) => expect(evidence).toBe(receipts[index]));
-    });
-
-    it("attempts later and repeated resources after failure, retains evidence, and refuses before authority effects", () => {
-        const { policy, record, trace, receipts } = deletionTrace("failure");
-        const result = policy.deleteDevice("owner", { stateKey: "macos", name: "macos-vm" }, "owned", record);
-        expect(trace).toEqual([
-            ["record-lock"], ["fresh-read"], ["compare"], ["delete", "tart", "repeat", undefined],
-            ["delete", "tart", "repeat", undefined], ["delete", "tart", "later", undefined], ["delete", "tart", "main", undefined],
-        ]);
-        expect(result).toEqual({ ok: false, reason: "provider-delete-failed", evidence: receipts });
-        expect(receipts.map(receipt => receipt.identity)).toEqual(["repeat", "repeat", "later", "main"]);
-    });
-
-    it("continues after native no-result without inventing receipt evidence", () => {
-        const { policy, record, trace } = deletionTrace("no-result");
-        const result = policy.deleteDevice("owner", { stateKey: "macos", name: "macos-vm" }, "owned", record);
-        expect(result).toEqual({ ok: true, evidence: [] });
-        expect(trace.filter(event => event[0] === "delete")).toHaveLength(4);
-        expect(trace.slice(-3)).toEqual([["lease-remove"], ["windows-claim"], ["cas"]]);
-    });
-
-    it("preserves a Windows claim exception after provider deletion and prevents CAS", () => {
-        const { ports, record, trace } = deletionTrace();
-        const failure = new Error("claim-release");
-        ports.releaseWindowsClaim = () => { trace.push(["windows-claim"]); throw failure; };
-        let caught: unknown;
-        try { createDeviceAdminDelete(ports).deleteDevice("owner", { stateKey: "macos", name: "macos-vm" }, "owned", record); }
-        catch (error) { caught = error; }
-        expect(caught).toBe(failure);
-        expect(trace.filter(event => event[0] === "delete")).toHaveLength(4);
-        expect(trace.at(-1)).toEqual(["windows-claim"]);
-        expect(trace.some(event => event[0] === "cas")).toBe(false);
-    });
-});
 
 vi.mock("fs", async original => ({ ...await original<typeof import("fs")>() }));
 vi.mock("../device-lab-cleanup.js", async original => ({ ...await original<typeof import("../device-lab-cleanup.js")>() }));
@@ -356,7 +267,7 @@ describe("device-admin cleanup current policy traces", () => {
         const appium = { processOwner: "device-lab-mcp", startedBy: "direct-provider", runtimeId: "appium", serverPid: 42, processIdentity: { raw: "birth" } };
         const runtime = { runtimeId: "runtime", pid: 43, processIdentity: { raw: "birth" } };
         const record = { id: "unit", status: "stopped", serial: "emulator-7", pid: 99, recording, appium, runtime, absent: undefined, nested: new Map([["raw", new Set([1])]]) };
-        const replacement = { ...record, status: "stopped", pid: null, recording: null, appium: null, updatedAt: "raw-time" };
+        const replacement = { ...record, status: "stopped", pid: null, recording: { ...recording, active: false, endedAt: "raw-time" }, appium: null, updatedAt: "raw-time" };
         const command = { command: "android-recording-stop", status: 0, stdout: "raw stdout", stderr: "raw stderr", absent: undefined };
         const pair = cleanupFixtures({ "owner/android": [record] });
         for (const f of pair) {
@@ -364,8 +275,8 @@ describe("device-admin cleanup current policy traces", () => {
                 ownerId: "owner", results: [{ id: "unit", backend: "android-emulator", previousStatus: "stopped", status: "stopped", commands: [command] }],
             });
             expect(f.trace.filter(event => event[0] === "signal")).toEqual([["signal", "recording", "SIGINT"], ["signal", "appium", "SIGTERM"]]);
-            expect(f.trace.filter(event => event[0] === "effects")).toEqual([["effects", [{ kind: "android-recording-stop", device: record }], 37]]);
-            expect(f.trace.filter(event => event[0] === "wait")).toEqual([["wait", "recording", 37], ["wait", "appium", 37], ["wait", "runtime", 37]]);
+            expect(f.trace.filter(event => event[0] === "effects")).toEqual([["effects", [{ kind: "android-recording-stop", emulator: true, device: record }], 37]]);
+            expect(f.trace.filter(event => event[0] === "wait")).toEqual([["wait", "recording", 37], ["wait", "appium", 37], ["wait", "runtime", 60_000]]);
             expect(f.trace.findIndex(event => event[0] === "effects")).toBeLessThan(f.trace.findIndex(event => event[0] === "wait"));
             expect(f.trace.findIndex(event => event[0] === "wait")).toBeLessThan(f.trace.findIndex(event => event[0] === "publish"));
             expect(f.rows["owner/android"]).toEqual([replacement]);
@@ -376,15 +287,13 @@ describe("device-admin cleanup current policy traces", () => {
         }
     });
 
-    it("completes earlier backend effects before a later raw read error", () => {
-        const record = { id: "unit", status: "stopped", pid: 9 }, fault = { raw: "later read", absent: undefined };
+    it("names a kind whose record cannot be read and cleans the others", () => {
+        const record = { id: "unit", status: "stopped", pid: 9 }, fault = new Error("later read");
         const pair = cleanupFixtures({ "owner/android": [record], "owner/ios-device": [{ id: "later", status: "attached" }] }, {
             backends: [cleanupAndroid, cleanupPhysicalIos], readFault: { owner: "owner", backend: "ios-device", error: fault },
         });
         for (const f of pair) {
-            let caught: unknown;
-            try { f.policy.owner("/chosen"); } catch (error) { caught = error; }
-            expect(caught).toBe(fault);
+            expect(f.policy.owner("/chosen").results.map(({ id, status, reason }) => [id, status, reason])).toEqual([["unit", "stopped", undefined], ["(unknown)", "failed", "later read"]]);
             expect(f.rows).toEqual({
                 "owner/android": [{ ...record, pid: null, appium: null, recording: null, updatedAt: "raw-time" }],
                 "owner/ios-device": [{ id: "later", status: "attached" }],
@@ -393,20 +302,19 @@ describe("device-admin cleanup current policy traces", () => {
         }
     });
 
-    it("completes an earlier owner's effects before a later owner read error without eager inventory", () => {
+    it("goes on with the other projects when the record of one cannot be read", () => {
         const fault = new Error("later owner failed"), record = { id: "unit", status: "stopped", pid: 9 };
         const pair = cleanupFixtures({ "later/android": [record], "owner/android": [{ id: "untouched", status: "running" }] }, {
             readFault: { owner: "owner", backend: "android", error: fault },
         });
         for (const f of pair) {
-            let caught: unknown;
-            try { f.policy.allProjects(37); } catch (error) { caught = error; }
-            expect(caught).toBe(fault);
+            const result = f.policy.allProjects(37);
+            expect(result.ok).toBe(false);
+            expect(result.projects.map(project => project.results.map(({ status, reason }) => [status, reason]))).toEqual([[["stopped", undefined]], [["failed", "later owner failed"]]]);
             expect(f.rows["later/android"]).toEqual([{ ...record, pid: null, appium: null, recording: null, updatedAt: "raw-time" }]);
             expect(f.rows["owner/android"]).toEqual([{ id: "untouched", status: "running" }]);
             expect(f.trace[0]).toEqual(["owners"]);
             expect(f.trace.at(-1)).toEqual(["read", "owner", "android"]);
-            expect(f.trace.filter(row => row[0] === "release")).toEqual([]);
             expect(f.trace.findIndex(row => row[0] === "publish")).toBeLessThan(f.trace.length - 1);
         }
     });
@@ -486,7 +394,7 @@ describe("device-admin cleanup current policy traces", () => {
             backends: [{ stateKey, name: stateKey }], ...(stateKey === "android-device" ? { hardwareId: "physical" } : {}),
         });
         expect(f.policy.owner("/chosen", 37).results[0].status).toBe("stopped");
-        expect(f.trace.filter(event => event[0] === "effects")).toEqual([["effects", [{ kind, ...(stateKey === "windows" ? { ownerId: "owner" } : {}), device: record }], 37]]);
+        expect(f.trace.filter(event => event[0] === "effects")).toEqual([["effects", [{ kind, ...(stateKey === "windows" ? { ownerId: "owner" } : stateKey.startsWith("android") ? { emulator: stateKey === "android" } : {}), device: record }], 37]]);
         expect(f.rows[`owner/${stateKey}`][0].status).toBe(stateKey === "android-device" ? "detached" : "stopped");
     });
 
@@ -503,7 +411,7 @@ describe("device-admin cleanup current policy traces", () => {
         }
     });
 
-    it("keeps the current-owner Windows release flag after matching publication while all-project stop omits it", () => {
+    it("releases the Windows claim after matching publication, for one project and for all", () => {
         const record = { id: "unit", status: "running", sandboxId: "12345678-1234-4234-9234-1234567890ab" };
         {
             const currentOwner = cleanupTrace({ "owner/windows": [record] }, { backends: [cleanupWindows] });
@@ -511,7 +419,7 @@ describe("device-admin cleanup current policy traces", () => {
             expect(currentOwner.trace.slice(-2).map(row => row[0])).toEqual(["publish", "release"]);
             const all = cleanupTrace({ "owner/windows": [record] }, { backends: [cleanupWindows], owners: ["owner"] });
             expect(all.policy.allProjects().ok).toBe(true);
-            expect(all.trace.filter(row => row[0] === "release")).toEqual([]);
+            expect(all.trace.slice(-2).map(row => row[0])).toEqual(["publish", "release"]);
             const refused = cleanupTrace({ "owner/windows": [record] }, { backends: [cleanupWindows], matched: false });
             expect(refused.policy.owner("/chosen").results[0].reason).toBe("owner-device-state-conflict");
             expect(refused.trace.filter(row => row[0] === "release")).toEqual([]);
@@ -519,22 +427,16 @@ describe("device-admin cleanup current policy traces", () => {
         }
     });
 
-    it("preserves command and native publication errors by identity without extra wait/publication/rollback", () => {
-        const commandFault = { raw: "command" }, publication = { raw: "publication" }, rollback = { raw: "rollback" };
+    it("reports command and publication errors without extra wait/publication/rollback", () => {
+        const commandFault = new Error("command"), publication = { raw: "publication" }, rollback = { raw: "rollback" };
         const aggregate = new AggregateError([publication, rollback], "physical-lease-owner-state-rollback-failed");
         const record = { id: "unit", status: "attached", udid: "owned" };
         for (const f of cleanupFixtures({ "owner/android": [{ id: "unit", status: "running", serial: "owned" }] }, { commandFault })) {
-            let caught: unknown;
-            try { f.policy.owner("/chosen"); } catch (error) { caught = error; }
-            expect(caught).toBe(commandFault);
+            expect(f.policy.owner("/chosen").results).toMatchObject([{ status: "failed", reason: "command" }]);
             expect(f.trace.filter(row => ["wait", "hardware", "publish", "physical-publish", "release"].includes(String(row[0])))).toEqual([]);
         }
         for (const f of cleanupFixtures({ "owner/ios-device": [record] }, { backends: [cleanupPhysicalIos], hardwareId: "owned", transitionFault: aggregate })) {
-            let caught: unknown;
-            try { f.policy.owner("/chosen"); } catch (error) { caught = error; }
-            expect(caught).toBe(aggregate);
-            expect((caught as AggregateError).errors[0]).toBe(publication);
-            expect((caught as AggregateError).errors[1]).toBe(rollback);
+            expect(f.policy.owner("/chosen").results).toMatchObject([{ status: "failed", reason: aggregate.message }]);
             expect(f.rows["owner/ios-device"]).toEqual([record]);
             expect(f.trace.at(-1)?.[0]).toBe("physical-publish");
         }
@@ -562,15 +464,13 @@ describe("device-admin cleanup current policy traces", () => {
                 { id: "good", status: "stopped", serial: "good", pid: null, appium: null, recording: null, updatedAt: "raw-time" },
                 { id: "skip", status: "stopped" },
             ]);
-            expect(f.trace.filter(row => row[0] === "release")).toEqual([]);
         }
     });
-
 
     it("preserves the stop default timeout for semantic effects and recorder waits", () => {
         const recording = { runtimeId: "recording", pid: 41, processIdentity: { raw: "birth" } };
         for (const f of cleanupFixtures({ "owner/android": [{ id: "unit", status: "running", serial: "owned", recording }] })) {
-            expect(f.policy.stopRecord("owner", cleanupAndroid, { id: "unit", status: "running", serial: "owned", recording }).status).toBe("stopped");
+            expect(f.policy.project("owner")[0].status).toBe("stopped");
             expect(f.trace.filter(row => row[0] === "effects").map(row => row[2])).toEqual([5000]);
             expect(f.trace.filter(row => row[0] === "wait")).toEqual([["wait", "recording", 5000]]);
         }
@@ -691,6 +591,12 @@ function holdLeaseThenOwnerMutationLock(leaseMutationFile: string, ownerMutation
     }
 }
 
+/** The clean-up of a project, seen from one of its devices. */
+function stopOwnerDevice(id: string, cwd: string) {
+    const result = cleanupOwnerDevices(cwd).results.find(candidate => candidate.id === id);
+    return { ...result, ok: result?.status === "stopped" };
+}
+
 describe("device-lab admin cleanup and stop commands", () => {
     const fixture = createDeviceLabAdminTestFixture();
 
@@ -737,7 +643,7 @@ describe("device-lab admin cleanup and stop commands", () => {
 
         if (action === "owner") {
             expect(cleanupOwnerDevices(cwd, 5_000).results).toEqual([{
-                id: f.record.id, backend: "windows-sandbox", previousStatus: "running", status: "failed", commands: [], reason: "provider-stop-failed",
+                id: f.record.id, backend: "windows-sandbox", previousStatus: "running", status: "failed", commands: [], reason: "windows-sandbox-claim-mismatch",
             }]);
         } else if (action === "single") expect(stopOwnerDevice(f.record.id, cwd).ok).toBe(false);
         else expect(stopAllProjectDevices(5_000).ok).toBe(false);
@@ -748,13 +654,13 @@ describe("device-lab admin cleanup and stop commands", () => {
         expect(existsSync(f.mutationFile)).toBe(false);
     });
 
-    it.each(["delete", "release"])("admin Sandbox claim regression: inactive %s preserves same-coordinate successor B byte for byte", action => {
+    it.each(["prune", "release"])("admin Sandbox claim regression: inactive %s preserves same-coordinate successor B byte for byte", action => {
         const cwd = "/project/admin-sandbox-inactive-successor";
         const f = sandboxOnly(cwd, { status: "stopped" }, { claimId: "claim-B", marker: "keep spacing and newline" });
         const claimBefore = readFileSync(f.claimFile, "utf8"), ownerBefore = readFileSync(f.windowsFile, "utf8");
 
-        if (action === "delete") {
-            expect(deleteOwnerDevice(f.record.id, cwd).ok).toBe(true);
+        if (action === "prune") {
+            expect(pruneOwnerDevices(cwd).ok).toBe(true);
             expect(fixture.readDevices(f.windowsFile)).toEqual([]);
         } else {
             nativeCleanup.releaseWindowsSandboxLockForOwner(f.owner, f.backend, f.record);
@@ -766,10 +672,9 @@ describe("device-lab admin cleanup and stop commands", () => {
         expect(existsSync(f.mutationFile)).toBe(false);
     });
 
-    it.each(["owner", "single", "all-projects"])("admin Sandbox claim regression: matching modern %s uses caller owner and preserves release policy", action => {
+    it.each(["owner", "single", "all-projects"])("admin Sandbox claim regression: matching modern %s uses caller owner and frees the host for the next Sandbox", action => {
         const cwd = "/project/admin-sandbox-matching-generation";
         const f = sandboxOnly(cwd);
-        const claimBefore = readFileSync(f.claimFile, "utf8");
         const spawnCalls = vi.mocked(childProcess.spawnSync);
 
         if (action === "owner") expect(cleanupOwnerDevices(cwd, 2_345).results[0].status).toBe("stopped");
@@ -780,8 +685,7 @@ describe("device-lab admin cleanup and stop commands", () => {
         const timeouts = spawnCalls.mock.calls.filter(([command]) => command === join(f.binDir, "wsb.mjs")).map(([, , options]) => options?.timeout);
         expect(timeouts).toEqual([action === "single" ? 5_000 : 2_345]);
         expect(fixture.readDevices(f.windowsFile)[0]).toEqual({ ...f.record, status: "stopped", pid: null, appium: null, recording: null, updatedAt: expect.any(String) });
-        expect(existsSync(f.claimFile)).toBe(action !== "owner");
-        if (action !== "owner") expect(readFileSync(f.claimFile, "utf8")).toBe(claimBefore);
+        expect(existsSync(f.claimFile)).toBe(false);
         expect(existsSync(f.mutationFile)).toBe(false);
     });
 
@@ -799,7 +703,7 @@ describe("device-lab admin cleanup and stop commands", () => {
         const ownerBefore = readFileSync(f.windowsFile, "utf8");
         const claimBefore = existsSync(f.claimFile) ? readFileSync(f.claimFile, "utf8") : null;
 
-        expect(cleanupOwnerDevices(cwd, 5_000).results[0]).toEqual(expect.objectContaining({ status: "failed", reason: "provider-stop-failed", commands: [] }));
+        expect(cleanupOwnerDevices(cwd, 5_000).results[0]).toEqual(expect.objectContaining({ status: "failed", reason: "windows-sandbox-claim-mismatch", commands: [] }));
         nativeCleanup.releaseWindowsSandboxLockForOwner(f.owner, f.backend, f.record);
 
         expect(existsSync(f.logFile)).toBe(false);
@@ -834,7 +738,7 @@ describe("device-lab admin cleanup and stop commands", () => {
         const f = sandboxOnly(cwd, { singletonClaimId: null }, { claimId: undefined, ...patch });
         const claimBefore = readFileSync(f.claimFile, "utf8"), ownerBefore = readFileSync(f.windowsFile, "utf8");
 
-        expect(cleanupOwnerDevices(cwd, 5_000).results[0]).toEqual(expect.objectContaining({ status: "failed", reason: "provider-stop-failed", commands: [] }));
+        expect(cleanupOwnerDevices(cwd, 5_000).results[0]).toEqual(expect.objectContaining({ status: "failed", reason: "windows-sandbox-claim-mismatch", commands: [] }));
         nativeCleanup.releaseWindowsSandboxLockForOwner(f.owner, f.backend, f.record);
 
         expect(existsSync(f.logFile)).toBe(false);
@@ -866,7 +770,7 @@ describe("device-lab admin cleanup and stop commands", () => {
         const successor = { ...f.claim, claimId: "claim-B", marker: "installed while waiting" };
         replaceStateFromLockedChild(f.mutationFile, f.claimFile, successor);
 
-        expect(cleanupOwnerDevices(cwd, 5_000).results[0]).toEqual(expect.objectContaining({ status: "failed", reason: "provider-stop-failed", commands: [] }));
+        expect(cleanupOwnerDevices(cwd, 5_000).results[0]).toEqual(expect.objectContaining({ status: "failed", reason: "windows-sandbox-claim-mismatch", commands: [] }));
 
         expect(existsSync(f.logFile)).toBe(false);
         expect(readFileSync(f.windowsFile, "utf8")).toBe(ownerBefore);
@@ -874,13 +778,13 @@ describe("device-lab admin cleanup and stop commands", () => {
         expect(existsSync(f.mutationFile)).toBe(false);
     });
 
-    it("admin Sandbox claim regression: inactive delete rereads same-coordinate B after waiting for the real host guard", () => {
+    it("admin Sandbox claim regression: prune rereads same-coordinate B after waiting for the real host guard", () => {
         const cwd = "/project/admin-sandbox-delete-guard-reread";
         const f = sandboxOnly(cwd, { status: "stopped" });
         const successor = { ...f.claim, claimId: "claim-B", marker: "installed while waiting" };
         replaceStateFromLockedChild(f.mutationFile, f.claimFile, successor);
 
-        expect(deleteOwnerDevice(f.record.id, cwd).ok).toBe(true);
+        expect(pruneOwnerDevices(cwd).ok).toBe(true);
 
         expect(fixture.readDevices(f.windowsFile)).toEqual([]);
         expect(readFileSync(f.claimFile, "utf8")).toBe(JSON.stringify(successor));
@@ -960,14 +864,14 @@ describe("device-lab admin cleanup and stop commands", () => {
         { label: "invalid JSON", bytes: "{invalid-json" },
         { label: "null host generation", bytes: null, claimId: null },
         { label: "empty host generation", bytes: null, claimId: "" },
-    ])("admin Sandbox claim regression: propagates $label without dispatch, unlink or owner publication", ({ bytes, claimId }) => {
+    ])("admin Sandbox claim regression: names $label without dispatch, unlink or owner publication", ({ bytes, claimId }) => {
         const cwd = "/project/admin-sandbox-invalid-host-claim";
         const f = sandboxOnly(cwd);
         const invalidBytes = bytes ?? JSON.stringify({ ...f.claim, claimId });
         writeFileSync(f.claimFile, invalidBytes);
         const ownerBefore = readFileSync(f.windowsFile, "utf8");
 
-        expect(() => cleanupOwnerDevices(cwd, 5_000)).toThrow();
+        expect(cleanupOwnerDevices(cwd, 5_000).results[0]).toMatchObject({ status: "failed", reason: expect.stringContaining("state-") });
         expect(() => nativeCleanup.releaseWindowsSandboxLockForOwner(f.owner, f.backend, f.record)).toThrow();
 
         expect(existsSync(f.logFile)).toBe(false);
@@ -985,7 +889,7 @@ describe("device-lab admin cleanup and stop commands", () => {
         fileSymlinkOrSkip(context, target, f.claimFile);
         const ownerBefore = readFileSync(f.windowsFile, "utf8");
 
-        expect(() => cleanupOwnerDevices(cwd, 5_000)).toThrow();
+        expect(cleanupOwnerDevices(cwd, 5_000).results[0]).toMatchObject({ status: "failed", reason: expect.stringContaining("state-") });
         expect(() => nativeCleanup.releaseWindowsSandboxLockForOwner(f.owner, f.backend, f.record)).toThrow();
 
         expect(existsSync(f.logFile)).toBe(false);
@@ -997,18 +901,17 @@ describe("device-lab admin cleanup and stop commands", () => {
 
     it("admin Sandbox claim regression: host guard failure propagates unchanged and unwinds the owner operation", () => {
         const cwd = "/project/admin-sandbox-host-guard-fault";
-        const f = sandboxOnly(cwd), fault = { native: "host mutation guard unavailable" };
+        const f = sandboxOnly(cwd), fault = new Error("host mutation guard unavailable");
         const ownerBefore = readFileSync(f.windowsFile, "utf8"), claimBefore = readFileSync(f.claimFile, "utf8");
         const actualLock = sharedState.withSharedMutationLock;
         vi.spyOn(sharedState, "withSharedMutationLock").mockImplementation((file, operation, options) => {
             if (file === f.mutationFile) throw fault;
             return actualLock(file, operation, options);
         });
-        let stopFault: unknown, releaseFault: unknown;
-        try { cleanupOwnerDevices(cwd, 5_000); } catch (error) { stopFault = error; }
+        let releaseFault: unknown;
+        expect(cleanupOwnerDevices(cwd, 5_000).results[0]).toMatchObject({ status: "failed", reason: fault.message });
         try { nativeCleanup.releaseWindowsSandboxLockForOwner(f.owner, f.backend, f.record); } catch (error) { releaseFault = error; }
 
-        expect(stopFault).toBe(fault);
         expect(releaseFault).toBe(fault);
         expect(existsSync(f.logFile)).toBe(false);
         expect(readFileSync(f.windowsFile, "utf8")).toBe(ownerBefore);
@@ -1059,26 +962,8 @@ describe("device-lab admin cleanup and stop commands", () => {
         expect(existsSync(f.mutationFile)).toBe(false);
     });
 
-    it("admin Sandbox claim regression: prune remains a metadata-only neighbor without host claim release", () => {
-        const cwd = "/project/admin-sandbox-prune-no-release";
-        const f = sandboxOnly(cwd, { status: "stopped" }, { claimId: "claim-B" });
-        const claimBefore = readFileSync(f.claimFile, "utf8"), actualLock = sharedState.withSharedMutationLock;
-        const hostEntries: string[] = [];
-        vi.spyOn(sharedState, "withSharedMutationLock").mockImplementation((file, operation, options) => {
-            if (file === f.mutationFile) hostEntries.push(file);
-            return actualLock(file, operation, options);
-        });
-
-        expect(pruneOwnerDevices(cwd).ok).toBe(true);
-
-        expect(fixture.readDevices(f.windowsFile)).toEqual([]);
-        expect(readFileSync(f.claimFile, "utf8")).toBe(claimBefore);
-        expect(hostEntries).toEqual([]);
-        expect(existsSync(f.logFile)).toBe(false);
-    });
-
     it.each([
-        ["androidFile", { id: "unit", status: "running", port: 5554 }, "adb", ["-s", "emulator-5554", "emu", "kill"]],
+        ["androidFile", { id: "unit", status: "running", port: 5554, avdName: "avd-emulator-5554" }, "adb", ["-s", "emulator-5554", "emu", "kill"]],
         ["iosFile", { id: "unit", status: "booted", simulatorName: "fallback simulator" }, "xcrun", ["simctl", "shutdown", "fallback simulator"]],
         ["iosFile", { id: "unit", status: "booted" }, "xcrun", ["simctl", "shutdown", "unit"]],
         ["macosFile", { id: "unit", status: "running", provider: "tart", providerInstance: "owned instance" }, "tart", ["stop", "owned instance"]],
@@ -1102,11 +987,11 @@ describe("device-lab admin cleanup and stop commands", () => {
     });
 
     it.each([
-        ["androidFile", { id: "unit", status: "running" }],
-        ["windowsFile", { id: "unit", status: "running" }],
-        ["macosFile", { id: "unit", status: "running", provider: "tart" }],
-        ["macosFile", { id: "unit", status: "running", provider: "unsupported-provider", providerInstance: "owned" }],
-    ] as const)("actual cleanup refuses missing or unsupported lifecycle identity in %s", (fileKey, record) => {
+        ["androidFile", { id: "unit", status: "running" }, "device-target-missing"],
+        ["windowsFile", { id: "unit", status: "running" }, "device-target-missing"],
+        ["macosFile", { id: "unit", status: "running", provider: "tart" }, "device-target-missing"],
+        ["macosFile", { id: "unit", status: "running", provider: "unsupported-provider", providerInstance: "owned" }, "device-target-missing"],
+    ] as const)("actual cleanup refuses missing or unsupported lifecycle identity in %s", (fileKey, record, reason) => {
         const cwd = "/project/admin-cleanup-native-target-refusal";
         const files = cleanupOnly(cwd);
         writeFileSync(files[fileKey], JSON.stringify({ devices: [record] }));
@@ -1120,36 +1005,31 @@ describe("device-lab admin cleanup and stop commands", () => {
 
         const result = cleanupOwnerDevices(cwd, 37);
 
-        expect(result.results[0]).toEqual(expect.objectContaining({ status: "failed", reason: "provider-stop-failed" }));
+        expect(result.results[0]).toEqual(expect.objectContaining({ status: "failed", reason }));
         expect(readFileSync(files[fileKey], "utf8")).toBe(before);
         expect(existsSync(effects)).toBe(false);
     });
 
-    it.each(["owner", "all-projects", "sync-cli", "async-cli"])("actual %s cleanup propagates a later native read fault after an earlier committed cleanup", async action => {
+    it.each(["owner", "all-projects", "sync-cli", "async-cli"])("actual %s cleanup names a kind that cannot be read after it cleaned the others", async action => {
         const cwd = "/project/admin-cleanup-partial-native";
         const { owner, androidFile, iosFile } = cleanupOnly(cwd);
         const earlier = { id: "early", status: "stopped", pid: 999999, nested: { raw: "kept" } };
         writeFileSync(androidFile, JSON.stringify({ devices: [earlier] }));
         writeFileSync(iosFile, JSON.stringify({ devices: [{ id: "later", status: "booted", udid: "later" }] }));
-        const laterBefore = readFileSync(iosFile, "utf8"), fault = { native: "later owner state read" };
+        const laterBefore = readFileSync(iosFile, "utf8"), fault = new Error("later owner state read");
         const actualRead = ownerState.readOwnerDeviceStateFile;
         vi.spyOn(ownerState, "readOwnerDeviceStateFile").mockImplementation((file, limit) => {
             if (file === iosFile) throw fault;
             return actualRead(file, limit);
         });
-        const log = vi.spyOn(console, "log").mockImplementation(() => undefined), error = vi.spyOn(console, "error").mockImplementation(() => undefined);
-        let caught: unknown;
-        try {
-            if (action === "owner") cleanupOwnerDevices(cwd, 37);
-            else if (action === "all-projects") stopAllProjectDevices(37);
-            else if (action === "sync-cli") devicesCli(["stop", "--all-projects"], cwd);
-            else await devicesCliAsync(["stop", "--all-projects"], cwd);
-        } catch (err) { caught = err; }
-        expect(caught).toBe(fault);
+        const said: string[] = [];
+        for (const method of ["log", "error"] as const) vi.spyOn(console, method).mockImplementation(text => { said.push(String(text)); });
+        if (action === "owner") expect(cleanupOwnerDevices(cwd, 37).results.at(-1)).toMatchObject({ status: "failed", reason: fault.message });
+        else if (action === "all-projects") expect(stopAllProjectDevices(37)).toMatchObject({ ok: false, text: expect.stringContaining(fault.message) });
+        else expect(action === "sync-cli" ? devicesCli(["stop", "--all-projects"], cwd) : await devicesCliAsync(["stop", "--all-projects"], cwd)).toBe(1);
+        if (action !== "all-projects") expect(said.join("\n")).toContain(fault.message);
         expect(fixture.readDevices(androidFile)).toEqual([{ ...earlier, pid: null, appium: null, recording: null, updatedAt: expect.any(String) }]);
         expect(readFileSync(iosFile, "utf8")).toBe(laterBefore);
-        expect(log).not.toHaveBeenCalled();
-        expect(error).not.toHaveBeenCalled();
         expect(owner).not.toBe("other-owner");
     });
 
@@ -1181,30 +1061,6 @@ describe("device-lab admin cleanup and stop commands", () => {
         expect(existsSync(operationLock)).toBe(false);
     });
 
-    it.each(["owner", "all-projects"])("actual %s cleanup retains the Windows claim release-flag distinction after publication", action => {
-        const cwd = "/project/admin-cleanup-windows-release-flag";
-        const { owner, windowsFile } = cleanupOnly(cwd);
-        const current = { id: "windows-owned", status: "stopped", pid: 999999, sandboxId: "12345678-1234-4234-9234-1234567890ab" };
-        writeFileSync(windowsFile, JSON.stringify({ devices: [current] }));
-        const claimFile = join(fixture.homeDir, ".ccc/devices/host-locks/windows-sandbox.json");
-        mkdirSync(dirname(claimFile), { recursive: true });
-        const claim = { provider: "windows-sandbox", ownerId: owner, deviceId: current.id, sandboxId: current.sandboxId };
-        writeFileSync(claimFile, JSON.stringify(claim));
-        const actualUnlink = nativeFs.unlinkSync, releases: string[] = [];
-        vi.spyOn(nativeFs, "unlinkSync").mockImplementation(file => {
-            if (file === claimFile) {
-                releases.push("windows-claim");
-                expect(fixture.readDevices(windowsFile)).toEqual([{ ...current, pid: null, appium: null, recording: null, updatedAt: expect.any(String) }]);
-            }
-            return actualUnlink(file);
-        });
-        if (action === "owner") expect(cleanupOwnerDevices(cwd, 37).results[0].status).toBe("stopped");
-        else expect(stopAllProjectDevices(37).ok).toBe(true);
-        expect(releases).toEqual(action === "owner" ? ["windows-claim"] : []);
-        expect(existsSync(claimFile)).toBe(action !== "owner");
-        if (action === "all-projects") expect(JSON.parse(readFileSync(claimFile, "utf8"))).toEqual(claim);
-    });
-
     it("actual cleanup preserves the Windows claim when matching publication loses its generation", () => {
         const cwd = "/project/admin-cleanup-windows-publication-conflict";
         const { owner, windowsFile } = cleanupOnly(cwd);
@@ -1234,7 +1090,7 @@ describe("device-lab admin cleanup and stop commands", () => {
         expect(readFileSync(claimFile, "utf8")).toBe(claimBefore);
     });
 
-    it("actual cleanup leaves the committed Windows record when claim release throws a raw native fault", () => {
+    it("actual cleanup keeps the committed Windows record and says so when the claim cannot be released", () => {
         const cwd = "/project/admin-cleanup-windows-release-fault";
         const { owner, windowsFile } = cleanupOnly(cwd);
         const current = { id: "windows-owned", status: "stopped", pid: 999999, sandboxId: "12345678-1234-4234-9234-1234567890ab" };
@@ -1242,14 +1098,12 @@ describe("device-lab admin cleanup and stop commands", () => {
         const claimFile = join(fixture.homeDir, ".ccc/devices/host-locks/windows-sandbox.json");
         mkdirSync(dirname(claimFile), { recursive: true });
         writeFileSync(claimFile, JSON.stringify({ provider: "windows-sandbox", ownerId: owner, deviceId: current.id, sandboxId: current.sandboxId }));
-        const claimBefore = readFileSync(claimFile, "utf8"), fault = { native: "windows unlink" }, actualUnlink = nativeFs.unlinkSync;
+        const claimBefore = readFileSync(claimFile, "utf8"), fault = new Error("windows unlink"), actualUnlink = nativeFs.unlinkSync;
         vi.spyOn(nativeFs, "unlinkSync").mockImplementation(file => {
             if (file === claimFile) throw fault;
             return actualUnlink(file);
         });
-        let caught: unknown;
-        try { cleanupOwnerDevices(cwd, 37); } catch (err) { caught = err; }
-        expect(caught).toBe(fault);
+        expect(cleanupOwnerDevices(cwd, 37).results[0]).toMatchObject({ status: "failed", reason: fault.message });
         expect(fixture.readDevices(windowsFile)).toEqual([{ ...current, pid: null, appium: null, recording: null, updatedAt: expect.any(String) }]);
         expect(readFileSync(claimFile, "utf8")).toBe(claimBefore);
     });
@@ -1350,7 +1204,7 @@ describe("device-lab admin cleanup and stop commands", () => {
             expect(existsSync(`${claimFile}.guardian.json`)).toBe(true);
             expect(existsSync(`${claimFile}.runtime.json`)).toBe(true);
             expect(session.cleanupSession()).toBeUndefined();
-            expect(error).toHaveBeenCalledExactlyOnceWith("[ccc] device cleanup failed during session cleanup: exact later native read fault");
+            expect(error.mock.calls.flat().join("\n")).toContain("exact later native read fault");
             expect(fixture.readDevices(androidFile)).toEqual([{ ...earlier, pid: null, appium: null, recording: null, updatedAt: expect.any(String) }]);
             expect(existsSync(claimFile)).toBe(false);
             expect(existsSync(`${claimFile}.guardian.json`)).toBe(false);
@@ -1361,6 +1215,34 @@ describe("device-lab admin cleanup and stop commands", () => {
         } finally { session.clearSession(); }
     });
 
+
+    it.each([
+        { name: "another emulator at the port of a closed one", tool: "adb", file: "androidFile", record: { status: "running", serial: "emulator-5554", avdName: "ccc-owned" }, body: "process.exit(9)", stops: [] },
+        { name: "a simulator that is off already", tool: "xcrun", file: "iosFile", record: { status: "booted", udid: "UDID-1" },
+            body: `if (args[1] === "shutdown") process.exit(149); process.stdout.write(JSON.stringify({ devices: { runtime: [{ udid: "UDID-1", state: "Shutdown" }] } }));`, stops: ["simctl shutdown UDID-1"] },
+        { name: "a machine that is off already", tool: "tart", file: "macosFile", record: { status: "running", provider: "tart", providerInstance: "ccc-mac" },
+            body: `if (args[0] === "stop") process.exit(2); process.stdout.write(JSON.stringify([{ Name: "ccc-mac", State: "stopped" }]));`, stops: ["stop ccc-mac"] },
+    ] as const)("counts $name as stopped", ({ tool, file, record, body, stops }) => {
+        const cwd = "/project/admin-cleanup-already-off", files = cleanupOnly(cwd);
+        writeFileSync(files[file], JSON.stringify({ devices: [{ id: "unit", ...record }] }));
+        const binDir = join(fixture.homeDir, "bin");
+        mkdirSync(binDir, { recursive: true });
+        fixture.writeNodeTool(binDir, tool, body);
+        const [result] = cleanupOwnerDevices(cwd).results;
+        expect(result.status, result.reason).toBe("stopped");
+        expect(result.commands.map(({ command }) => command.split(/ (?=simctl|stop)/).slice(1).join(" "))).toEqual(stops);
+    });
+
+    it("leaves a virtual machine to the broker and says how to stop it", () => {
+        const cwd = "/project/admin-cleanup-hyper-v", files = cleanupOnly(cwd);
+        const file = join(dirname(dirname(files.androidFile)), "windows-vm", "devices.json");
+        mkdirSync(dirname(file), { recursive: true });
+        writeFileSync(file, JSON.stringify({ devices: [{ id: "windows-vm-1", status: "running" }] }));
+        const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+        expect(cleanupOwnerDevices(cwd).results).toMatchObject([{ id: "windows-vm-1", status: "skipped", reason: "virtual-machine-left-running" }]);
+        expect(error).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("ccc devices stop windows-vm-1"));
+        expect(stopAllProjectDevices()).toMatchObject({ ok: true, text: expect.stringContaining("ccc devices stop windows-vm-1") });
+    });
 
     it("stops an owned device without mutating other owner devices", () => {
         const cwd = "/project/admin-stop-test";
@@ -1373,7 +1255,6 @@ describe("device-lab admin cleanup and stop commands", () => {
         const result = stopOwnerDevice("android-running", cwd);
 
         expect(result.ok).toBe(true);
-        expect(result.text).toContain("stopped: android-running");
         expect(fixture.readDeviceIds(androidFile)).toEqual(["android-owned:stopped", "android-running:stopped"]);
         expect(fixture.readDeviceIds(otherOwnerFile)).toEqual(["android-foreign:running"]);
     });
@@ -1385,20 +1266,20 @@ describe("device-lab admin cleanup and stop commands", () => {
         const operationLock = join(dirname(androidFile), "operations", `${operationKey}.lock`);
         mkdirSync(dirname(operationLock), { recursive: true });
         const successorState = {
-            devices: [{ id: "android-running", name: "Successor", status: "running", platform: "android", serial: "emulator-5682", runtimeId: "successor-runtime" }],
+            devices: [{ id: "android-running", name: "Successor", status: "running", platform: "android", avdName: "avd-emulator-5682", serial: "emulator-5682", runtimeId: "successor-runtime" }],
         };
         replaceStateFromLockedChild(operationLock, androidFile, successorState);
         const binDir = join(fixture.homeDir, "bin");
         const commandLog = join(fixture.homeDir, "adb.log");
         mkdirSync(binDir, { recursive: true });
         process.env.PATH = binDir;
-        fixture.writeNodeTool(binDir, "adb", `appendFileSync(${JSON.stringify(commandLog)}, "invoked\\n");`);
+        fixture.writeNodeTool(binDir, "adb", `appendFileSync(${JSON.stringify(commandLog)}, args.join(" ") + "\\n");`);
 
         const result = stopOwnerDevice("android-running", cwd);
 
         expect(result.ok).toBe(false);
-        expect(result.text).toContain("reason: owner-device-state-conflict");
-        expect(existsSync(commandLog)).toBe(false);
+        expect(result).toMatchObject({ reason: "owner-device-state-conflict" });
+        expect(readFileSync(commandLog, "utf8")).not.toContain("emulator-");
         expect(JSON.parse(readFileSync(androidFile, "utf8"))).toEqual(successorState);
         expect(existsSync(operationLock)).toBe(false);
     });
@@ -1407,7 +1288,7 @@ describe("device-lab admin cleanup and stop commands", () => {
         const cwd = "/project/admin-stop-cas-race-test";
         const { androidFile } = fixture.setupFixture(cwd);
         const successorState = {
-            devices: [{ id: "android-running", name: "Successor", status: "running", platform: "android", serial: "emulator-5782", runtimeId: "successor-after-provider" }],
+            devices: [{ id: "android-running", name: "Successor", status: "running", platform: "android", avdName: "avd-emulator-5782", serial: "emulator-5782", runtimeId: "successor-after-provider" }],
         };
         const binDir = join(fixture.homeDir, "bin");
         mkdirSync(binDir, { recursive: true });
@@ -1416,31 +1297,8 @@ describe("device-lab admin cleanup and stop commands", () => {
 
         const result = stopOwnerDevice("android-running", cwd);
 
-        expect(result.ok).toBe(false);
-        expect(result.text).toContain("reason: owner-device-state-conflict");
+        expect(result).toMatchObject({ ok: false, reason: "owner-device-state-conflict" });
         expect(JSON.parse(readFileSync(androidFile, "utf8"))).toEqual(successorState);
-    });
-
-    it("preserves a same-id successor written while provider deletion is running", () => {
-        const cwd = "/project/admin-delete-cas-race-test";
-        const { macosFile } = fixture.setupFixture(cwd);
-        const devices = fixture.readDevices(macosFile).map((device) => device.id === "macos-stopped"
-            ? { ...device, snapshots: [{ provider: "tart", providerInstance: "ccc-mac-stopped-snapshot" }] }
-            : device);
-        writeFileSync(macosFile, JSON.stringify({ devices }));
-        const successorState = {
-            devices: [{ id: "macos-stopped", name: "Successor", status: "stopped", platform: "macos", provider: "tart", providerInstance: "ccc-successor", runtimeId: "successor-delete" }],
-        };
-        const binDir = join(fixture.homeDir, "bin");
-        mkdirSync(binDir, { recursive: true });
-        process.env.PATH = binDir;
-        fixture.writeNodeTool(binDir, "tart", `writeFileSync(${JSON.stringify(macosFile)}, ${JSON.stringify(JSON.stringify(successorState))});`);
-
-        const result = deleteOwnerDevice("macos-stopped", cwd);
-
-        expect(result.ok).toBe(false);
-        expect(result.text).toContain("reason: owner-device-state-conflict");
-        expect(JSON.parse(readFileSync(macosFile, "utf8"))).toEqual(successorState);
     });
 
     it("preserves a live broker-owned Appium runtime during direct cleanup", () => {
@@ -1550,7 +1408,8 @@ describe("device-lab admin cleanup and stop commands", () => {
 
     it("preserves a concurrent successor physical state and lease during cleanup finalization", () => {
         const cwd = "/project/admin-physical-cleanup-successor-test";
-        const { owner, androidDeviceFile } = fixture.setupFixture(cwd);
+        const { owner, androidDeviceFile, androidFile } = fixture.setupFixture(cwd);
+        writeFileSync(androidFile, JSON.stringify({ devices: [] }));
         const leaseFile = fixture.physicalLeaseLockPath("android-device", "R5CREAL456");
         const successorDevice = {
             id: "android-real-recording",
@@ -1584,7 +1443,7 @@ describe("device-lab admin cleanup and stop commands", () => {
         const result = stopOwnerDevice("android-real-recording", cwd);
 
         expect(result.ok).toBe(false);
-        expect(result.text).toContain("reason: owner-device-state-conflict");
+        expect(result).toMatchObject({ reason: "owner-device-state-conflict" });
         expect(JSON.parse(readFileSync(androidDeviceFile, "utf8"))).toEqual(successorState);
         expect(JSON.parse(readFileSync(leaseFile, "utf8"))).toEqual(successorLease);
     });
@@ -1610,9 +1469,7 @@ describe("device-lab admin cleanup and stop commands", () => {
         const result = stopOwnerDevice("android-running", cwd);
 
         expect(result.ok).toBe(false);
-        expect(result.text).toContain("failed: android-running");
-        expect(result.text).toContain("command:");
-        expect(result.text).toContain("-> 9");
+        expect(result).toMatchObject({ status: "failed", reason: "provider-stop-failed", commands: [{ status: 9 }] });
         expect(fixture.readDeviceIds(androidFile)).toEqual(["android-owned:stopped", "android-running:running"]);
         expect(fixture.readDeviceIds(otherOwnerFile)).toEqual(["android-foreign:running"]);
     });
@@ -1690,7 +1547,7 @@ describe("device-lab admin cleanup and stop commands", () => {
         };
         replaceStateFromLockedChild(mutationFile, leaseFile, successor);
 
-        const result = deleteOwnerDevice("android-real", cwd);
+        const result = pruneOwnerDevices(cwd);
 
         expect(result.ok).toBe(true);
         expect(JSON.parse(readFileSync(leaseFile, "utf-8"))).toEqual(successor);
@@ -1723,14 +1580,14 @@ describe("device-lab admin cleanup and stop commands", () => {
         };
         replaceStateFromLockedChild(mutationFile, leaseFile, successor);
 
-        const result = deleteOwnerDevice("android-real", cwd);
+        const result = pruneOwnerDevices(cwd);
 
         expect(result.ok).toBe(true);
         expect(JSON.parse(readFileSync(leaseFile, "utf-8"))).toEqual(successor);
         expect(existsSync(mutationFile)).toBe(false);
     });
 
-    it("removes matching physical lease lock and aggregate entry when deleting a device", () => {
+    it("removes matching physical lease lock and aggregate entry when pruning a detached device", () => {
         const cwd = "/project/admin-physical-lease-aggregate-delete-test";
         const { owner, androidDeviceFile } = fixture.setupFixture(cwd);
         const devices = fixture.readDevices(androidDeviceFile);
@@ -1749,7 +1606,7 @@ describe("device-lab admin cleanup and stop commands", () => {
         writeFileSync(leaseFile, JSON.stringify(lease));
         writeFileSync(aggregateFile, JSON.stringify({ leases: [lease] }));
 
-        const result = deleteOwnerDevice("android-real", cwd);
+        const result = pruneOwnerDevices(cwd);
 
         expect(result.ok, result.text).toBe(true);
         expect(existsSync(leaseFile)).toBe(false);
@@ -1783,7 +1640,7 @@ describe("device-lab admin cleanup and stop commands", () => {
 
         const result = stopOwnerDevice("android-real-recording", cwd);
 
-        expect(result.ok, result.text).toBe(true);
+        expect(result).toMatchObject({ ok: true });
         expect(existsSync(leaseFile)).toBe(false);
         expect(JSON.parse(readFileSync(aggregateFile, "utf-8"))).toEqual({ leases: [] });
         expect(fixture.readDevices(androidDeviceFile).find((device) => device.id === "android-real-recording")?.status).toBe("detached");
@@ -1906,7 +1763,7 @@ describe("device-lab admin cleanup and stop commands", () => {
         writeFileSync(aggregateFile, JSON.stringify({ leases: [previous] }));
         replacePhysicalLeaseFromLockedChild(leaseMutationFile, aggregateMutationFile, leaseFile, aggregateFile, successor);
 
-        const result = deleteOwnerDevice("android-real", cwd);
+        const result = pruneOwnerDevices(cwd);
 
         expect(result.ok).toBe(true);
         expect(JSON.parse(readFileSync(leaseFile, "utf-8"))).toEqual(successor);
@@ -1926,37 +1783,14 @@ describe("device-lab admin cleanup and stop commands", () => {
         const aggregateFile = join(fixture.homeDir, ".ccc/devices/physical-leases/android-device.json");
         writeFileSync(aggregateFile, "{invalid-aggregate");
 
-        const result = deleteOwnerDevice("android-real", cwd);
+        expect(() => pruneOwnerDevices(cwd)).toThrow("physical-lease-aggregate-state-invalid");
 
-        expect(result.ok).toBe(false);
-        expect(result.text).toContain("reason: physical-lease-release-failed");
         expect(fixture.readDevices(androidDeviceFile).find((device) => device.id === "android-real")).toEqual(devices[0]);
         expect(readFileSync(leaseFile, "utf-8")).toBe(leaseBefore);
         expect(readFileSync(aggregateFile, "utf-8")).toBe("{invalid-aggregate");
     });
 
-    it("deletes detached metadata without reading an invalid aggregate belonging to a foreign authoritative lease", () => {
-        const cwd = "/project/admin-delete-foreign-lease-invalid-aggregate-test";
-        const { androidDeviceFile } = fixture.setupFixture(cwd);
-        const devices = fixture.readDevices(androidDeviceFile);
-        devices[0].status = "detached";
-        writeFileSync(androidDeviceFile, JSON.stringify({ devices }));
-        const leaseFile = fixture.physicalLeaseLockPath("android-device", "R5CREAL123");
-        const foreignLease = JSON.stringify({ backend: "android-device", hardwareId: "R5CREAL123", ownerId: "other-owner", deviceId: "foreign-real" });
-        writeFileSync(leaseFile, foreignLease);
-        const aggregateFile = join(fixture.homeDir, ".ccc/devices/physical-leases/android-device.json");
-        writeFileSync(aggregateFile, "{invalid-foreign-aggregate");
-
-        const result = deleteOwnerDevice("android-real", cwd);
-
-        expect(result.ok, result.text).toBe(true);
-        expect(result.text).toContain("deleted: android-real");
-        expect(fixture.readDevices(androidDeviceFile)).toEqual(devices.filter(device => device.id !== "android-real"));
-        expect(readFileSync(leaseFile, "utf-8")).toBe(foreignLease);
-        expect(readFileSync(aggregateFile, "utf-8")).toBe("{invalid-foreign-aggregate");
-    });
-
-    it("preserves a same-owner lease with the same claim id and a different operation nonce during deletion", () => {
+    it("preserves a same-owner lease with the same claim id and a different operation nonce during a prune", () => {
         const cwd = "/project/admin-delete-physical-lease-nonce-mismatch-test";
         const { owner, androidDeviceFile } = fixture.setupFixture(cwd);
         const devices = fixture.readDevices(androidDeviceFile);
@@ -1970,7 +1804,7 @@ describe("device-lab admin cleanup and stop commands", () => {
         writeFileSync(leaseFile, leaseBytes);
         writeFileSync(aggregateFile, aggregateBytes);
 
-        const result = deleteOwnerDevice("android-real", cwd);
+        const result = pruneOwnerDevices(cwd);
 
         expect(result.ok, result.text).toBe(true);
         expect(fixture.readDevices(androidDeviceFile)).toEqual(devices.filter(device => device.id !== "android-real"));
@@ -2023,7 +1857,7 @@ describe("device-lab admin cleanup and stop commands", () => {
         };
         replaceStateFromLockedChild(mutationFile, lockFile, successor);
 
-        const result = deleteOwnerDevice("windows-owned", cwd);
+        const result = pruneOwnerDevices(cwd);
 
         expect(result.ok).toBe(true);
         expect(JSON.parse(readFileSync(lockFile, "utf-8"))).toEqual(successor);
@@ -2036,13 +1870,13 @@ describe("device-lab admin cleanup and stop commands", () => {
         const mutationFile = join(dirname(androidFile), "devices.mutation.lock");
         const successorState = {
             devices: [
-                { id: "android-owned", name: "Pixel", status: "stopped", platform: "android", serial: "emulator-5554" },
+                { id: "android-owned", name: "Pixel", status: "stopped", platform: "android", avdName: "avd-emulator-5554", serial: "emulator-5554" },
                 { id: "concurrent-device", name: "Concurrent", status: "stopped", platform: "android", ownerId: owner },
             ],
         };
         replaceStateFromLockedChild(mutationFile, androidFile, successorState);
 
-        const result = deleteOwnerDevice("android-owned", cwd);
+        const result = pruneOwnerDevices(cwd);
 
         expect(result.ok).toBe(true);
         expect(fixture.readDeviceIds(androidFile)).toEqual(["concurrent-device:stopped"]);
@@ -2058,7 +1892,7 @@ describe("device-lab admin cleanup and stop commands", () => {
             name: "Pixel Stale Recording",
             status: "stopped",
             platform: "android",
-            serial: "emulator-5590",
+            avdName: "avd-emulator-5590", serial: "emulator-5590",
             pid: 10101,
             appium: { serverPid: 20202 },
             recording: { active: true, pid: 30303, provider: "adb-screenrecord" },
@@ -2124,13 +1958,13 @@ describe("device-lab admin cleanup and stop commands", () => {
             status: "stopped",
             pid: null,
             appium: null,
-            recording: null,
+            recording: expect.objectContaining({ active: false }),
         }));
         const iosAfter = fixture.readDevices(iosFile);
         expect(iosAfter.find((device) => device.id === "ios-stale-recording")).toEqual(expect.objectContaining({
             status: "stopped",
             appium: null,
-            recording: null,
+            recording: expect.objectContaining({ active: false }),
         }));
         expect(fixture.readDevices(windowsFile).find((device) => device.id === "windows-stale-pid")).toEqual(expect.objectContaining({
             status: "stopped",
@@ -2157,7 +1991,7 @@ describe("device-lab admin cleanup and stop commands", () => {
             name: "Pixel Invalid Pids",
             status: "stopped",
             platform: "android",
-            serial: "emulator-5594",
+            avdName: "avd-emulator-5594", serial: "emulator-5594",
             pid: 0,
             appium: { serverPid: "not-a-number" },
             recording: { active: true, pid: 80808, provider: "adb-screenrecord" },
@@ -2180,7 +2014,7 @@ describe("device-lab admin cleanup and stop commands", () => {
             status: "stopped",
             pid: null,
             appium: null,
-            recording: null,
+            recording: expect.objectContaining({ active: false }),
         }));
         expect(readFileSync(logPath, "utf-8")).toContain("adb -s emulator-5594 shell pkill -2 screenrecord");
     });
@@ -2374,152 +2208,6 @@ describe("device-lab admin cleanup and stop commands", () => {
             pid: 999999,
         }));
         expect(fixture.readDeviceIds(otherOwnerFile)).toEqual(["android-foreign:running"]);
-    });
-
-    it("refuses to stop unknown devices from other owner namespaces", () => {
-        const cwd = "/project/admin-foreign-stop-test";
-        const { otherOwnerFile } = fixture.setupFixture(cwd);
-
-        const result = stopOwnerDevice("android-foreign", cwd);
-
-        expect(result.ok).toBe(false);
-        expect(result.text).toContain("Device not found for owner");
-        expect(fixture.readDeviceIds(otherOwnerFile)).toEqual(["android-foreign:running"]);
-    });
-
-    it("deletes managed stopped macOS VM provider resources before removing device metadata", () => {
-        const cwd = "/project/admin-delete-macos-managed-test";
-        const { macosFile } = fixture.setupFixture(cwd);
-        const macos = fixture.readDevices(macosFile);
-        const stopped = macos.find((device) => device.id === "macos-stopped");
-        Object.assign(stopped!, {
-            providerResourceManaged: true,
-            snapshots: [
-                { id: "snap-clean", name: "Clean", provider: "tart", providerInstance: "ccc-mac-stopped-snap" },
-            ],
-            restoreRecovery: {
-                provider: "tart",
-                candidateProviderInstance: "ccc-mac-stopped-restore",
-            },
-        });
-        writeFileSync(macosFile, JSON.stringify({ devices: macos }));
-        const binDir = join(fixture.homeDir, "bin");
-        const logPath = join(fixture.homeDir, "admin-delete-macos-managed.log");
-        mkdirSync(binDir, { recursive: true });
-        process.env.PATH = binDir;
-        fixture.writeNodeTool(binDir, "tart", `appendFileSync(${JSON.stringify(logPath)}, 'tart ' + args.join(' ') + '\\n');`);
-
-        const result = deleteOwnerDevice("macos-stopped", cwd);
-
-        expect(result.ok).toBe(true);
-        expect(result.text).toContain("deleted: macos-stopped");
-        expect(fixture.readDeviceIds(macosFile)).toEqual(["macos-owned:running"]);
-        const log = readFileSync(logPath, "utf-8");
-        expect(log).toContain("tart delete ccc-mac-stopped-snap");
-        expect(log).toContain("tart delete ccc-mac-stopped-restore");
-        expect(log).toContain("tart delete ccc-mac-stopped");
-    });
-
-    it("preserves managed macOS VM metadata when provider resource deletion fails", () => {
-        const cwd = "/project/admin-delete-macos-managed-failure-test";
-        const { macosFile } = fixture.setupFixture(cwd);
-        const macos = fixture.readDevices(macosFile);
-        const stopped = macos.find((device) => device.id === "macos-stopped");
-        Object.assign(stopped!, { providerResourceManaged: true });
-        writeFileSync(macosFile, JSON.stringify({ devices: macos }));
-        const binDir = join(fixture.homeDir, "bin");
-        mkdirSync(binDir, { recursive: true });
-        process.env.PATH = binDir;
-        fixture.writeNodeTool(binDir, "tart", "if (args[1] === 'ccc-mac-stopped') { process.stderr.write('tart-delete-failed'); process.exit(7); }");
-
-        const result = deleteOwnerDevice("macos-stopped", cwd);
-
-        expect(result.ok).toBe(false);
-        expect(result.text).toContain("failed: macos-stopped");
-        expect(result.text).toContain("-> 7");
-        expect(fixture.readDeviceIds(macosFile)).toEqual(["macos-owned:running", "macos-stopped:stopped"]);
-    });
-
-    it("omits a native null deletion result without fabricating a command receipt", () => {
-        const cwd = "/project/admin-delete-macos-null-result-test";
-        const { macosFile } = fixture.setupFixture(cwd);
-        const devices = fixture.readDevices(macosFile);
-        Object.assign(devices.find(device => device.id === "macos-stopped")!, { providerResourceManaged: true });
-        writeFileSync(macosFile, JSON.stringify({ devices }));
-        const binDir = join(fixture.homeDir, "bin");
-        mkdirSync(binDir, { recursive: true });
-        process.env.PATH = binDir;
-        fixture.writeNodeTool(binDir, "tart", "throw new Error('native result replaced at the leaf');");
-        const deletion = vi.spyOn(nativeCleanup, "runCommand").mockReturnValue(null);
-
-        const result = deleteOwnerDevice("macos-stopped", cwd);
-
-        expect(deletion).toHaveBeenCalledWith(join(binDir, "tart.mjs"), ["delete", "ccc-mac-stopped"], undefined);
-        expect(result.ok).toBe(true);
-        expect(result.text).not.toContain("command:");
-        expect(result.text).not.toContain("-> 0");
-        expect(result.text).not.toContain("-> unknown");
-        expect(fixture.readDeviceIds(macosFile)).toEqual(["macos-owned:running"]);
-    });
-
-    it("attempts every managed macOS resource in order, including repeats after a failure, and retains every receipt", () => {
-        const cwd = "/project/admin-delete-macos-all-attempts-test";
-        const { macosFile } = fixture.setupFixture(cwd);
-        const devices = fixture.readDevices(macosFile);
-        Object.assign(devices.find(device => device.id === "macos-stopped")!, {
-            providerResourceManaged: true,
-            snapshots: [
-                { id: "first", provider: "tart", providerInstance: "repeated" },
-                { id: "second", provider: "tart", providerInstance: "repeated" },
-            ],
-            restoreRecovery: { provider: "tart", candidateProviderInstance: "later" },
-        });
-        const original = JSON.stringify({ devices });
-        writeFileSync(macosFile, original);
-        const binDir = join(fixture.homeDir, "bin");
-        const logPath = join(fixture.homeDir, "all-attempts.log");
-        mkdirSync(binDir, { recursive: true });
-        process.env.PATH = binDir;
-        fixture.writeNodeTool(binDir, "tart", `appendFileSync(${JSON.stringify(logPath)}, args.join(' ') + '\\n'); if (args[1] === 'repeated') process.exit(7);`);
-
-        const result = deleteOwnerDevice("macos-stopped", cwd);
-
-        expect(result.ok).toBe(false);
-        expect(readFileSync(logPath, "utf8").trim().split("\n")).toEqual([
-            "delete repeated", "delete repeated", "delete later", "delete ccc-mac-stopped",
-        ]);
-        expect(result.text.match(/command: .*delete repeated -> 7/g)).toHaveLength(2);
-        expect(result.text).toContain("delete later -> 0");
-        expect(result.text).toContain("delete ccc-mac-stopped -> 0");
-        expect(result.text).toContain("reason: provider-delete-failed");
-        expect(readFileSync(macosFile, "utf8")).toBe(original);
-    });
-
-    it.each(["unsupported-provider", "tart"])("retains managed macOS metadata when %s cannot delete its resource", provider => {
-        const cwd = `/project/admin-delete-macos-unavailable-${provider}-test`;
-        const { owner, macosFile } = fixture.setupFixture(cwd);
-        const devices = fixture.readDevices(macosFile);
-        Object.assign(devices.find(device => device.id === "macos-stopped")!, { provider, providerResourceManaged: true });
-        const original = JSON.stringify({ devices });
-        writeFileSync(macosFile, original);
-        const binDir = join(fixture.homeDir, "bin");
-        const commandEffects = join(fixture.homeDir, "unexpected-provider-delete.log");
-        mkdirSync(binDir, { recursive: true });
-        process.env.PATH = binDir;
-        fixture.writeNodeTool(binDir, "unsupported-provider", `appendFileSync(${JSON.stringify(commandEffects)}, 'deleted');`);
-
-        const result = deleteOwnerDevice("macos-stopped", cwd);
-
-        expect(result).toEqual({ ok: false, text: [
-            "failed: macos-stopped",
-            "backend: macos-vm",
-            `owner: ${owner}`,
-            "reason: provider-delete-failed",
-            `command: ${provider} delete ccc-mac-stopped -> unknown`,
-            "",
-        ].join("\n") });
-        expect(readFileSync(macosFile, "utf-8")).toBe(original);
-        expect(existsSync(commandEffects)).toBe(false);
     });
 
     it("preserves managed stopped macOS VM provider resources during owner prune", () => {
