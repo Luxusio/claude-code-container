@@ -1,5 +1,5 @@
 // Folders of Windows that other programs name or hold differently from what CCC expects.
-import { execSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -41,7 +41,9 @@ it.runIf(windows)("opens a terminal in a network folder",{timeout:60_000}, async
 
 it.runIf(windows)("shows a temporary file by its short name too", async context => {
     writeFileSync(join(home,"a.png"),"A");
-    const short = execSync(`for %I in ("${home}") do @echo %~sI`,{encoding:"utf8"}).trim();
+    // With /u it answers in Unicode. Otherwise a letter like é would arrive as another one.
+    const short = spawnSync("cmd.exe",["/d","/u","/s","/c",`"for %I in ("${home}") do @echo %~sI"`],{encoding:"utf16le",windowsVerbatimArguments:true}).stdout.trim();
+    expect(existsSync(short),short).toBe(true);
     if (short.toLowerCase() === home.toLowerCase()) context.skip();
     const read = async (file: string, temporary: string) => String((await readShown({folders:[]},file,temporary)).bytes);
     expect(await read(join(home,"a.png"),short)).toBe("A");
