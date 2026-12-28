@@ -410,7 +410,7 @@ function feature(shared: {sessions: ListedSession[]; begins: string[]}) {
             const id = "s" + shared.begins.push(requestId); shared.sessions.push({...session(id),requestId} as never); return {id};
         }}} as unknown as FeatureContext;
     const made = createThreadFeature(context);
-    return {made,say:async (requestId: string) => await made.actions!.threadSay.run({project,tool:"claude",text:"안녕",requestId} as never) as {session: string}};
+    return {made,say:async (requestId: string, text = "안녕") => await made.actions!.threadSay.run({project,tool:"claude",text,requestId} as never) as {session: string}};
 }
 it("finds the session that a repeated request opened for a server that ended before it could answer", async () => {
     const shared = {sessions:[] as ListedSession[],begins:[] as string[]}, first = await feature(shared).say("r1");
@@ -418,6 +418,12 @@ it("finds the session that a repeated request opened for a server that ended bef
     // It ended before it noted which session is the main one.
     threadStore(project).update(state => { delete state.main; });
     expect(await feature(shared).say("r1")).toEqual(first); expect(threadStore(project).read().main?.session).toBe(first.session);
+});
+
+it("opens nothing for a command, which only a terminal runs", async () => {
+    const shared = {sessions:[] as ListedSession[],begins:[] as string[]}, {say} = feature(shared);
+    await expect(say("r1","/compact")).rejects.toMatchObject({code:"is-command"}); expect(shared.begins).toEqual([]);
+    await expect(say("r1","/a/b.ts 봐 줘")).rejects.not.toMatchObject({code:"is-command"});
 });
 
 it("looks after a server start at the work that the last one wanted to look at later", async () => {

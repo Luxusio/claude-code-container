@@ -14,10 +14,10 @@ vi.mock("../../workspace/application/unified-creation.js", async () => {
     const actual = await vi.importActual<typeof import("../../workspace/application/unified-creation.js")>("../../workspace/application/unified-creation.js");
     const wrapped: typeof actual.createUnifiedWorkspaceCreation = ports => actual.createUnifiedWorkspaceCreation({
         ...ports,
-        repairNestedWorktrees(request) {
+        repairNestedWorktrees(request, action) {
             interception.calls.push(request);
             if (interception.repairFailure) return interception.repairFailure(request);
-            return ports.repairNestedWorktrees(request);
+            return ports.repairNestedWorktrees(request, action);
         },
     });
     return { ...actual, createUnifiedWorkspaceCreation: wrapped };

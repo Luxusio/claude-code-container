@@ -7,7 +7,7 @@ type SharedBrokenRepairOperations = "resolve" | "join" | "dirname" | "primarySou
     | "pathExistsStrict" | "captureDirectoryIdentity" | "assertDirectoryIdentity" | "readDirectoryEntries"
     | "isValidWorktree" | "withPinnedNestedRepository" | "captureMissingWorktreeRegistrationFence"
     | "quarantineMissingWorktreeRegistration" | "restoreQuarantinedMissingWorktreeRegistration"
-    | "branchExistsInRepo" | "prepareWorktreeCreation" | "runPreparedWorktreeAdd" | "requireWorktreeRegistrationFence"
+    | "branchExistsInRepo" | "recordedCommit" | "prepareWorktreeCreation" | "runPreparedWorktreeAdd" | "requireWorktreeRegistrationFence"
     | "pinnedNestedRepositoryEnvironment" | "removeRegisteredWorktree" | "rollbackFailedCreatedBranch" | "rollbackFailedWorktreeAdd";
 
 export interface BrokenWorkspaceRepairPorts<A extends WorkspaceRepairAuthority> extends Pick<NestedWorkspaceRepairPorts<A>, SharedBrokenRepairOperations> {
