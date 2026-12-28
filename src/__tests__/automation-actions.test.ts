@@ -199,5 +199,10 @@ it("asks before a start by hand with what the user has to know, and not with wha
     expect(await asked("schedule")).not.toContain("{");
     expect(await asked("schedule",'{"late":true}')).toContain('"late"');
     expect(await asked("issue.assigned")).toContain("ABC-123");
+    // Without the button of 홈 only the user can say which issue is meant.
+    w.draft.steps = [{id:"start",type:"issue.start",title:"시작",input:{issue:"{{issue.key}}"}}];
+    expect(await asked("manual",'{"issue":{"key":"ABC-7"}}')).toContain("ABC-7");
+    await expect(asked("manual")).rejects.toThrow();
+    expect(told.tell).toHaveBeenLastCalledWith(expect.stringContaining("홈의 이슈 목록에서"),expect.anything());
     confirm.mockResolvedValue(true);
 });

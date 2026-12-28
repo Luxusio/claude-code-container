@@ -184,7 +184,7 @@ export async function task(id, title, run, options = {}) {
         },
         /** What the shown terminal of the page has on its screen. */
         screen: (page, where = '[data-panel="session"]') => page.evaluate(selector => [...document.querySelectorAll(selector + " .term-screen:not([hidden]) .xterm-rows > div")].map(r => r.textContent.replaceAll("\u00a0"," ").trimEnd()).join("\n"),where),
-        sees: (page, text, where, timeout) => until(async () => (await t.screen(page,where)).includes(text),"page shows " + text,timeout),
+        sees: (page, text, where, timeout) => until(async () => { const s = await t.screen(page,where); return text instanceof RegExp ? text.test(s) : s.includes(text); },"page shows " + text,timeout),
         /** The Claude of this home has been used before: it asks for no theme, login or trust, but for commands. */
         settleClaude(...folders) { writeFileSync(join(home,".claude.json"),JSON.stringify({...claude.settled(folders[0]),projects:Object.assign({},...folders.map(f => claude.settled(f).projects))}));
             // Newer versions of Claude Code start in a mode that allows most commands by itself.

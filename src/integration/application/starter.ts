@@ -233,8 +233,9 @@ export function createStarter(ports: StartPorts) {
                 bases?: IssueRecord["bases"], account?: IssueRecord["account"]): IssueRecord => ({...base,reason,text,
                 ...(account ? {account} : {}),...(until === undefined ? {} : {until}),...(choice ? {choice} : {}),...(bases ? {bases} : {})});
 
-            // It leaves the queue: when that work is over, the issue needs no second one by itself.
-            if (isTaken) { const {watch:_watch,...rest} = base; return {...rest,state:"dismissed",text:elsewhereText}; }
+            // It leaves the queue: when that work is over, the issue needs no second one by itself. The user decided nothing,
+            // so an automation gets it when it asks again. That work may be its own run, which waits for this very issue.
+            if (isTaken) { const {watch:_watch,...rest} = base; return {...rest,state:"dismissed",withdrawn:true,text:elsewhereText}; }
             const decision = decide(mapping,issue,connection);
             // An active watch looks at it again by itself.
             if (decision.state === "waiting") return wait("mapping",decision.explanation.at(-1)!,active(watched) ? undefined : now + later);

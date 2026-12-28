@@ -10,7 +10,7 @@ import { closedSessions, restoredSessions } from "../server/adapters/closed.js";
 import { sessionNames } from "../server/adapters/names.js";
 import { sessionClosing } from "../server/composition/closing.js";
 import { restoreSessions } from "../server/composition/restoring.js";
-import { createSessions, type StartSession } from "../server/composition/sessions.js";
+import { createSessions, withoutWindow, type StartSession } from "../server/composition/sessions.js";
 import { ownerClient } from "../terminal/adapters/owner-client.js";
 import { TerminalError } from "../terminal/domain/session.js";
 import { alive, gone, launcher, ownerPid, stopOwner, temporaryHome, type OwnerConnection } from "./helpers/terminal-owner.js";
@@ -154,6 +154,16 @@ local("opens the terminals again after a restart, once, in their folder and with
     await server().restore();
     expect((await server().list()).map(o => o.id).sort()).toEqual(list.map(o => o.id).sort());
     expect(report).not.toHaveBeenCalled();
+});
+
+local("leaves the input of a session that a feature started to the first window that shows it", async () => {
+    const {sessions} = server(), window = randomUUID();
+    const {id} = await withoutWindow(sessions,client).start(shell({client:randomUUID(),origin:"automation"}));
+    expect(await owner.call("claim",{project,id,client:window,open:[window]})).toEqual({lease:2});
+    // One that a window started stays with it.
+    const own = await sessions.start(shell({client:window}));
+    const other = randomUUID();
+    await expect(owner.call("claim",{project,id:own.id,client:other,open:[other]})).rejects.toMatchObject({code:"not-owner"});
 });
 
 local("leaves a terminal to the next server if this one ends while it opens it", async () => {

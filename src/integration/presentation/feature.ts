@@ -24,7 +24,8 @@ export function createIntegrationFeature(context: FeatureContext, {answerMs = 10
         const page = await integration.open(c).search(query,integration.wanted(c.id,mapping),200);
         // One look at the records for all issues. `record`: the ID of what CCC knows of it.
         const known = await starter.known(c.id,page.issues.map(i => i.key));
-        const others = await context.services.board?.working?.(page.issues.map(i => issueId(c,i.key)));
+        // Without an answer the list is shown all the same. A start asks again, and is refused then.
+        const others = await Promise.resolve(context.services.board?.working?.(page.issues.map(i => issueId(c,i.key)))).catch(() => undefined);
         const issues = page.issues.map((issue: Issue, i) => ({...issue,record:known[i]?.id,decision:decide(mapping,issue,c.id),...elsewhere(others?.get(issueId(c,issue.key)))}));
         return {complete:page.complete,issues};
     }

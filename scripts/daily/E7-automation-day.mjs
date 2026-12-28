@@ -175,6 +175,8 @@ await task("E7","자동화 만들고 쓰기",async t => {
         await notice.getByText("오류",{exact:false}).waitFor({timeout:60000});
         await t.picture(page,"14-failed");
         await plain(notice);
+        const cut = await notice.locator(".inbox-card").first().getByRole("button").evaluateAll(all => all.filter(b => b.getBoundingClientRect().bottom > b.closest(".tile-body").getBoundingClientRect().bottom + .5).map(b => b.textContent));
+        assert.deepEqual(cut,[],"no button is cut off");
         await notice.getByRole("button",{name:"세션 열기"}).click();
         await page.locator('[data-panel="session"]').waitFor();
         await delay(1500);
