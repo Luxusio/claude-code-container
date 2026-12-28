@@ -840,7 +840,7 @@ it.each(["retry","wait"] as const)("leaves a scheduled run that has worked in th
     expect([state(s,first),state(s,own()[3].id)]).toEqual(["answer","queued"]);
 });
 
-it.each([["soon"],[{reason:"later",key:"x"}],[{reason:"approval",key:"x",question:"?"}],[{reason:"time",key:"x",until:"tomorrow"}],[{reason:"answer",key:"x",choices:"yes"}]])("fails a step whose wait nothing can end, so the user can go on (%j)",async wait => {
+it.each([["soon"],[{reason:"later",key:"x"}],[{reason:"time",key:"x",until:1e300}],[{reason:"time",key:"x",until:"tomorrow"}],[{reason:"answer",key:"x",choices:"yes"}]])("fails a step whose wait nothing can end, so the user can go on (%j)",async wait => {
     const s = await serve(), rule = enable(s,manual([step("w","fake/write")]));
     lookup.mockResolvedValue("not-done");
     execute.mockResolvedValueOnce({wait} as never);
@@ -851,9 +851,20 @@ it.each([["soon"],[{reason:"later",key:"x"}],[{reason:"approval",key:"x",questio
     expect(state(s,run)).toBe("done");
 });
 
+it("offers the usual choices for an approval of a step that names none",async () => {
+    const s = await serve(), rule = enable(s,manual([step("w","fake/write")]));
+    execute.mockResolvedValueOnce({wait:{reason:"approval",key:"x",question:"?"}} as never);
+    const run = await start(s,rule), {wait} = s.run(run).activities.w;
+    expect(wait?.choices?.map(c => c.id)).toEqual(["approve","reject"]);
+    s.engine.answer(run,wait!.id,{choice:"approve"});
+    await s.engine.idle();
+    expect(execute.mock.lastCall![1].answer).toEqual({choice:"approve"});
+    expect(state(s,run)).toBe("done");
+});
+
 it("looks again when a step waits for a time that it did not name",async () => {
     const s = await serve(), rule = enable(s,manual([step("w","fake/write")]));
-    execute.mockResolvedValueOnce({wait:{reason:"time",key:"x"}});
+    execute.mockResolvedValueOnce({wait:{reason:"time",key:"x",until:null}} as never);
     const run = await start(s,rule);
     expect(state(s,run)).toBe("time");
     await later(s,900001);
