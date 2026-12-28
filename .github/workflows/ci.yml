@@ -1,7 +1,8 @@
+# Replaces .github/workflows/ci.yml on a throwaway branch claude/try-daily-<topic> only. Put the wanted tasks into IDS and the wanted systems into os.
 name: CI
 on:
   push:
-    branches: ["claude/try-daily-container-paste"]
+    branches: ["claude/try-daily-paste-mac"]
 permissions:
   contents: read
 concurrency:
@@ -9,8 +10,17 @@ concurrency:
   cancel-in-progress: true
 jobs:
   daily:
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      IDS: F9 B5 B6
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -18,17 +28,29 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: sudo apt-get update && sudo apt-get install -y xclip xvfb
-      - run: |
+      - name: Real Claude Code, Codex and Chromium
+        run: |
           mkdir -p "$RUNNER_TEMP/tools" && cd "$RUNNER_TEMP/tools" && npm init -y > /dev/null
           npm install @anthropic-ai/claude-code @openai/codex playwright-core
+          node node_modules/@anthropic-ai/claude-code/install.cjs
+          npx playwright-core install chromium
           node -e 'console.log("DAILY_TOOLS=" + process.cwd())' >> "$GITHUB_ENV"
-      - run: node scripts/build-distribution-image.mjs --runtime docker
-      - run: xvfb-run -a node scripts/daily/run.mjs B11 F9
-      - if: failure()
+      - name: The app
+        run: npm ci --prefix desktop && node desktop/node_modules/electron/install.js && node desktop/build/build.mjs --built
+      - run: node scripts/daily/run.mjs $IDS
+      - name: In the packed app
+        if: ${{ !cancelled() }}
+        env:
+          DAILY_APP: "1"
+          DAILY_OUT: results/daily-app
+        run: node scripts/daily/run.mjs $IDS
+      - name: The clipboard of CCC in containers
+        if: ${{ !cancelled() }}
+        run: for i in 1 2 3; do npx vitest run src/__tests__/clipboard-real.integration.test.ts || exit 1; done
+      - if: ${{ failure() }}
         run: sh pics.sh
       - if: always()
         uses: actions/upload-artifact@v5
         with:
-          name: daily
-          path: results/daily
+          name: daily-${{ matrix.os }}
+          path: results
