@@ -284,7 +284,7 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
 
     function trigger() {
         const [title,detail] = whenText(d(),ports.title,catalog), {from,words} = look(d().steps[0],"steps"), {when} = d();
-        const lacks = ports.lacks(), note = lacks ?? (w.unclear ? "시작할 때를 문장에서 찾지 못했습니다. 눌러서 고르세요" : "");
+        const lacks = ports.lacks(), note = lacks ?? (w.unclear === "all" ? "시작할 때를 문장에서 찾지 못했습니다. 눌러서 고르세요" : w.unclear ? "문장에 적은 때를 모두 읽지는 못했습니다. 눌러서 확인하세요" : "");
         const only = when?.length ? blocks.sentence(when,from,words) : "";
         return h("div",{},card("when",face(startPicture(d().trigger.type),title,[!note && detail,only].filter(Boolean).join(" · "),note),() => {
             const host = h("div"), about = () => blocks.material(d(),[],blocks.known(d(),d().steps[0],"steps",catalog));

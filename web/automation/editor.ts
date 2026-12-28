@@ -6,7 +6,7 @@ import { comparisons, compatible, sources, type Catalog, type Choices, type Defi
 import { isPluginList, pick } from "./names";
 import { schedule } from "./schedule";
 import { known as knownBy, wording, type Wording } from "./blocks";
-import { group, offered, written } from "./values";
+import { basis, basisOf, group, offered, written } from "./values";
 
 const together: Option[] = [["all","모두 맞으면"],["any","하나라도 맞으면"],["not","모두 맞지는 않으면"]].map(([value,label]) => ({value,label})), deepest = 2;
 /** A group without tests says nothing, so it goes with its last one. */
@@ -185,9 +185,10 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
                 select(comparisons,{label:"비교",value:test.is,onchange(v) {
                     test.is = v as Comparison["is"];
                     if (v === "exists" || v === "missing") delete test.to;
+                    else if (Array.isArray(test.to) || v === "one-of") test.to = basisOf(test.is,basis(test.to));
                     redraw();
                 }}),
-                test.is !== "exists" && test.is !== "missing" && input({label:"기준 값",value:written(test.to),oninput:v => { test.to = v; changed(); }})];
+                test.is !== "exists" && test.is !== "missing" && input({label:"기준 값",value:basis(test.to),oninput:v => { test.to = basisOf(test.is,v); changed(); }})];
         };
         // Belongs to the holder only once something is in it.
         const top = holder.when ?? [], put = (list: Test[], test: Test) => { list.push(test); if (list === top) holder.when = top; redraw(); };

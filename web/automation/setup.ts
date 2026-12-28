@@ -2,7 +2,7 @@ import type { Intent } from "../app/change";
 import { RequestError, type App } from "../app/contract";
 import { button, h, notice, select, working } from "../ui";
 
-export interface Asked { text: string; /** Unknown if the sentence names none and there are several. */ project?: string; runtime: "claude" | "codex" }
+export interface Asked { text: string; /** Unknown if the sentence names none and there are several. */ project?: string; /** Offered first when the user has to say which one. */ likely?: string; runtime: "claude" | "codex" }
 interface State { state?: "running" | "completed" | "failed" | "cancelled" | "unknown"; waiting?: boolean; answer?: string; reason?: string; rule?: string }
 export interface SetupPorts {
     app: App;
@@ -19,7 +19,7 @@ export interface SetupPorts {
     alone(text: string): void;
 }
 /** An agent sets up what the user asked for in one sentence. It works in an ordinary session, so leaving this view ends nothing. */
-export function setupView({text,project,runtime}: Asked, {app,starting,projects,made,again,back,alone}: SetupPorts) {
+export function setupView({text,project,likely,runtime}: Asked, {app,starting,projects,made,again,back,alone}: SetupPorts) {
     const title = h("h2"), body = h("div",{attrs:{role:"status"}});
     let session: string | undefined, gone = false, reading = false, stale = false;
     const seeSession = () => session !== undefined && button("세션 보기",() => app.select({project,session}));
@@ -27,7 +27,7 @@ export function setupView({text,project,runtime}: Asked, {app,starting,projects,
     /** Only the user knows it, and one answer is enough. */
     function ask() {
         title.textContent = "새 자동화";
-        const chosen = select(projects.map(p => ({value:p.id,label:p.name})),{label:"프로젝트"});
+        const chosen = select(projects.map(p => ({value:p.id,label:p.name})),{label:"프로젝트",...(likely ? {value:likely} : {})});
         body.replaceChildren(h("p",{},"어느 프로젝트의 일인가요?"),h("div",{class:"auto-actions"},chosen,button("계속",() => { project = chosen.value; void start(); },{kind:"main"}),
             button("문장 고치기",() => again(text),{kind:"quiet"})));
     }

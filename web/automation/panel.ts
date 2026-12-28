@@ -167,8 +167,9 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     const settingUp = createIntent();
     /** An agent makes the rule. Whoever wants none gets a first version from the words alone. */
     function openSetup(text: string) {
-        const wish = readWish(text,projects,zone);
-        alone(setupView({text,project:wish.project ?? project ?? (projects.length === 1 ? projects[0].id : undefined),runtime:wish.tool ?? (ground.tool === "codex" ? "codex" : "claude")},
+        const wish = readWish(text,projects,zone), {mentions} = wish, isOpen = mentions !== undefined && mentions !== project;
+        // A name that may be an ordinary word starts nothing in another project without a question.
+        alone(setupView({text,...(isOpen ? {likely:project ?? mentions} : {}),project:wish.project ?? (isOpen ? undefined : project) ?? (projects.length === 1 ? projects[0].id : undefined),runtime:wish.tool ?? (ground.tool === "codex" ? "codex" : "claude")},
             {app,starting:settingUp,projects,made(rule) { close(); void open(rule); },again:openStart,back:toList,alone:text => { void make(wish,text); }}));
     }
     /** Something before there is a rule, over the whole width. */
@@ -183,15 +184,15 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         show("main");
     }
     /** Makes the rule at once and leaves it off. The user reads it and turns it on. */
-    async function make({trigger,task,name,tool,project:named}: Wish, said?: string) {
-        const place = named ?? project ?? (projects.length === 1 ? projects[0].id : undefined), {solutions} = ground, asked = asking;
+    async function make({trigger,task,name,tool,project:named,mentions,partly}: Wish, said?: string) {
+        const place = named ?? project ?? mentions ?? (projects.length === 1 ? projects[0].id : undefined), {solutions} = ground, asked = asking;
         const standard = place && await app.request<{effective: {environment: string}}>("environmentList",{project:place}).catch(() => undefined);
         if (disposed || asking !== asked) return;
         const draft = {...blank(),...(trigger ? {trigger:structuredClone(trigger)} : {}),limit:1,notify:true};
         // The settings of the integrations choose for an issue as soon as they have a rule for that. A named project counts more.
         const mapped = trigger?.type === "issue.assigned" && !!solutions && !named;
         setTask(draft,{tool:tool ?? ground.tool,text:task,mapped,environment:standard && standard.effective.environment === "docker" ? "docker" : "local"});
-        openWork({name,project:mapped ? undefined : place,draft,...(said ? {said} : {}),...(trigger ? {} : {unclear:true as const})});
+        openWork({name,project:mapped ? undefined : place,draft,...(said ? {said} : {}),...(!trigger || partly ? {unclear:trigger ? "part" as const : "all" as const} : {})});
         await actions.save(work!);
     }
     /** Where the list would only distract, it is away. */
