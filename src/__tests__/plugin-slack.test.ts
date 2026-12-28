@@ -184,6 +184,21 @@ it("tells what it read last once more when it begins again, because CCC may have
     expect(found).toEqual(["perhaps lost","new"]);
 },60000);
 
+it("tells again what it reported before a long break, but not what it left out as too old", async () => {
+    const seconds = (ago: number) => (Date.now() / 1000 - ago).toFixed(6), found: string[] = [], raised = vi.fn(() => "notice");
+    (s.context.services as {inbox?: unknown}).inbox = {raise:raised,settle:() => undefined};
+    const watch = () => { const end = new AbortController(); s.service.get("triggers","slack/message")!.watch({channel,from:"A00000001"},event => { found.push((event.data as {text: string}).text); },end.signal); return end; };
+    const end = watch(), work = await until(() => readdirSync(join(home,".ccc/server/plugins"),{recursive:true,encoding:"utf8"}).find(f => /read-\w+\.json$/.test(f)),"the place is kept");
+    await until(() => service.asked.some(a => a.method === "conversations.history"),"the first reading");
+    end.abort();
+    writeFileSync(join(home,".ccc/server/plugins",work),JSON.stringify({at:seconds(7200),late:seconds(7400),owner:"earlier"}));
+    service.messages.splice(0,service.messages.length,...[[7500,"left out"],[7300,"perhaps lost"],[5000,"too old"],[5,"new"]].map(([ago,text]) => ({ts:seconds(ago as number),app_id:"A00000001",text})));
+    watch();
+    await until(() => found.includes("new") && raised.mock.calls.length,"the new one and the notice",30000);
+    expect(found).toEqual(["perhaps lost","new"]);
+    expect(raised).toHaveBeenCalledWith(expect.objectContaining({title:expect.stringContaining("1개")}));
+},60000);
+
 it("does not start without an author, and tells the user when a channel cannot be read", async () => {
     const trigger = s.service.get("triggers","slack/message")!, raised = vi.fn(() => "notice"), end = new AbortController();
     (s.context.services as {inbox?: unknown}).inbox = {raise:raised,settle:() => undefined};

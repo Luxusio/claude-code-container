@@ -193,6 +193,10 @@ export function createAutomations(context: FeatureContext, now: () => number = D
     }
     /** The trigger does not offer this event again, so the user has to know. */
     const tooLarge = (rule: Rule, more = "", at = moment()) => tellAbout(rule,"dropped",`${at}에 ${maxEvent / 1024}KB보다 큰 이벤트를 받지 못했습니다. 이 이벤트로는 실행하지 않습니다.${more}`);
+    /** Whether the rule heard this event before that time. A memory that cannot be read must not hold up the event: its ID keeps a run from starting twice. */
+    function heardBefore(rule: string, event: string, time: number) {
+        try { return pastEvents.read(rule).some(e => e.id === event && e.at < time); } catch (error) { report(error); return false; }
+    }
     function begin(event: Incoming, chainOf: () => string[] = () => [], only?: string, off = false, backlog = false) {
         const text = JSON.stringify(event.data ?? {});
         if (!event.id || event.id.length > 500) throw new AutomationError("invalid","이벤트 ID가 없거나 너무 깁니다.");
@@ -398,7 +402,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
                     const from = meant();
                     if (!from || event.at !== undefined && event.at < (from.on ?? from.since)) return;
                     // It was heard before the user changed the rule, and did not start it then.
-                    if (trigger.plugin.revision && event.at !== undefined && event.at < from.since && pastEvents.read(id).some(e => e.id === incoming.id && e.at < from.since)) return;
+                    if (trigger.plugin.revision && event.at !== undefined && event.at < from.since && heardBefore(id,incoming.id,from.since)) return;
                     const {asked,declined} = beforeOf(id);
                     if (!asked.includes(incoming.id) && !declined.includes(incoming.id)) offer(rule,incoming,{there,backlog:false,since},failed);
                 });

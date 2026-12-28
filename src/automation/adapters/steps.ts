@@ -88,8 +88,7 @@ export function builtinSteps({projects,sessions,services,report}: FeatureContext
         if (!room.available) return account(runtime,room);
         // A start with a chosen account goes ahead without room, because a user may know better. A rule does not.
         const usage = chosen === undefined ? undefined : await services.accounts.usageOf?.(chosen);
-        // An older answer counts only until the reset that it names.
-        const full = usage && exhausted(usage.state === "ready" ? usage.windows : usage.windows.filter(w => w.reset !== undefined),now());
+        const full = usage && exhausted(usage.windows,now(),usage.checkedAt);
         return full && account(runtime,{reason:"limit",...(full.until === undefined ? {} : {retryAt:full.until})});
     }
     /** The same for a refused start. `freed`: the event after which there may be room again. */

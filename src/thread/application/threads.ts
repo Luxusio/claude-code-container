@@ -412,6 +412,8 @@ export function createThreads(ports: Ports) {
                 if (against.length) throw new ThreadError("conflict","There is already a decision about this topic: " + JSON.stringify(against.map(({id,text}) => ({id,text})))
                     + ". Nothing was recorded. If it says the same, leave it. Otherwise tell the user about it and ask which one counts. If the new one does, call decision_add again with the old ID in `replaces`.");
                 for (const d of s.decisions) if (replaces.includes(d.id)) d.over = true;
+                if (confined && s.decisions.length >= limits.decisions && !s.decisions.some(d => d.over || d.inside))
+                    throw new ThreadError("limit","The list of decisions is full, and a session in a container cannot take out one that was recorded outside of it. Nothing was recorded. Tell the user to remove one on the page that no longer counts, and record it then.");
                 const decision: Decision = {id,topic,text,by,at:now(),...(confined ? {inside:true} : {})};
                 s.decisions.push(decision);
                 // Those that no longer hold go first.
