@@ -1,6 +1,6 @@
 import type { Kind } from "../../src/failure/domain/index.js";
 import type { Requests } from "./answers";
-import { RequestError } from "./contract";
+import { aboutOf, RequestError, type Scope } from "./contract";
 import { textOf } from "./errors";
 
 const refused = (code: string, kind: Kind, action?: string) => new RequestError(code,textOf(undefined,code,kind,""),undefined,{kind,action});
@@ -11,11 +11,11 @@ const unconfirmed = (action: string) => {
     return new RequestError("unconfirmed",text,undefined,{kind:"unsure",action,original:text});
 };
 interface Refusal { code?: string; message?: string; details?: unknown; kind?: Kind; incident?: string; uncertain?: boolean }
-function refusal(action: string, {code = "invalid",message = "",details,kind,incident,uncertain}: Refusal) {
+function refusal(action: string, {code = "invalid",message = "",details,kind,incident,uncertain}: Refusal, about: Scope | undefined) {
     // What panels show that do not know kinds yet.
     const text = kind === "defect" ? "CCC 내부 오류가 났습니다. 사용자의 잘못이 아닙니다." + (incident ? " 서버 기록의 번호: " + incident : "")
         : textOf(undefined,code,kind ?? "state",message,(details ?? {}) as Record<string,unknown>);
-    return new RequestError(code,text,details,{kind,incident,uncertain,action,original:message});
+    return new RequestError(code,text,details,{kind,incident,uncertain,action,about,original:message});
 }
 const text = new TextEncoder();
 const hex = (bytes: Uint8Array) => Array.from(bytes,b => b.toString(16).padStart(2,"0")).join("");
@@ -95,7 +95,7 @@ export function createConnection({key,build}: {key: string; build: string}) {
         lost();
         throw refused("offline","outside");
     }
-    async function send<T>(action: string, address: string, type: string, body: BodyInit, signal?: AbortSignal): Promise<T> {
+    async function send<T>(action: string, address: string, type: string, body: BodyInit, about: Scope | undefined, signal?: AbortSignal): Promise<T> {
         // The browser breaks every open request when the page ends. That says nothing about the server, and nothing can be waited for any more.
         if (leaving) { /* sent as it is */ }
         else if (checking) await checking;
@@ -118,20 +118,20 @@ export function createConnection({key,build}: {key: string; build: string}) {
         // Only a server that does not know this path answers so. It has not processed anything.
         if (response.status === 404 && !value) { lost(); throw refused("offline","outside",action); }
         await loadTexts();
-        throw refusal(action,(value ?? {}) as Refusal);
+        throw refusal(action,(value ?? {}) as Refusal,about);
     }
     return {
         start: () => recover(250),
         online: () => online,
         reachable,
         request:(<T>(action: string, params: object = {}, signal?: AbortSignal) => send<T>(action,"/api","application/json",
-            JSON.stringify({...params,action}),signal)) as Requests,
+            JSON.stringify({...params,action}),aboutOf(params),signal)) as Requests,
         async image(project: string, session: string, image: Blob) {
             if (image.size > maxImageBytes) {
                 await loadTexts();
                 throw refused("image-large","input","image");
             }
-            return send<{path: string}>("image","/image/" + project + "/" + session,/^image\/[a-z]+$/.test(image.type) ? image.type : "image/png",image);
+            return send<{path: string}>("image","/image/" + project + "/" + session,/^image\/[a-z]+$/.test(image.type) ? image.type : "image/png",image,{project});
         },
         /** CCC keeps it. It goes to an agent along with the words that name it. */
         async file(project: string, name: string, file: Blob, signal?: AbortSignal) {
@@ -139,7 +139,7 @@ export function createConnection({key,build}: {key: string; build: string}) {
                 await loadTexts();
                 throw refused("attachment-large","input","file");
             }
-            return send<{path: string}>("file","/file/" + project + "/" + encodeURIComponent(name),"application/octet-stream",file,signal);
+            return send<{path: string}>("file","/file/" + project + "/" + encodeURIComponent(name),"application/octet-stream",file,{project},signal);
         },
         onChange(listener: (change: Change) => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     };

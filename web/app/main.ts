@@ -3,7 +3,7 @@ import { createChange } from "./change";
 import { tabClient } from "./client";
 import { createConnection } from "./connection";
 import { RequestError, type App, type PanelEntry, type Scope } from "./contract";
-import { explain, setBuild } from "./errors";
+import { explain, placeOfNext, setBuild } from "./errors";
 // One by one: the list of all parts would bring every part into the first view. The styles that all parts share come with the page.
 import "../ui/atoms/atoms.css";
 import "../ui/molecules/molecules.css";
@@ -91,7 +91,7 @@ const app: App = {
                 // The message can lie in a dialog, and the place where the user can do something is behind it.
                 if (!leaveDialog(made)) return;
                 close();
-                app.open(next.panel,next.scope ?? scope);
+                app.open(next.panel,placeOfNext(next,scope));
             }},
         });
         const close = toast(made,{stay:true,key:shown.incident ?? shown.kind + shown.text});

@@ -4,6 +4,8 @@ import { RequestError, type Scope } from "./contract";
 
 /** Where the user can do something about it. */
 export interface Next { label: string; panel: string; scope?: Scope }
+/** `scope`: what the place of the failure knows about it. That is more than the request told. */
+export const placeOfNext = ({scope: asked}: Next, scope?: Scope) => asked && scope ? {...asked,...scope} : asked ?? scope;
 export interface Explained extends NoticeContent { kind: Kind; title: string; next?: Next }
 /** What happened and what to do next. A function gets what the server added to the failure. */
 export type Words = string | ((details: Record<string,unknown>) => string);
@@ -109,7 +111,8 @@ function describe(error: unknown): Explained | undefined {
         text:(code === "bad-request" ? "화면이 서버가 이해하지 못하는 요청을 보냈습니다. 사용자의 잘못이 아닙니다. CCC를 업데이트했다면 페이지를 새로고침하세요." : general.defect)
             + (uncertain ? " 변경이 일부 적용됐을 수 있으니 현재 상태를 확인하세요." : ""),
         copy:lines(["번호",incident],["요청",action],["코드",code],["시각",new Date().toISOString()],["빌드",build])};
-    const own = registered(action,code), step = Object.hasOwn(steps,code) ? steps[code] : undefined, next = own?.next ?? (typeof step === "function" ? step(details) : step);
+    const own = registered(action,code), step = Object.hasOwn(steps,code) ? steps[code] : undefined, way = own?.next ?? (typeof step === "function" ? step(details) : step);
+    const next = way && error.about ? {...way,scope:{...error.about,...way.scope}} : way;
     const title = kind === "outside" ? titlesByCode.find(([start]) => code.startsWith(start))?.[1] ?? titles.outside : titles[kind];
     return {kind,title,text:withWay(textOf(own?.text,code,kind,original,details),kind,next),...(next ? {next} : {}),...(useless.has(code) ? {useless:true} : {})};
 }

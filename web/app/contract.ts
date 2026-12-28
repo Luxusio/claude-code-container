@@ -30,8 +30,15 @@ interface Answered {
     uncertain?: boolean;
     /** The request that failed. */
     action?: string;
+    /** What it was for. What helps leads there, and not to what another page shows. */
+    about?: Scope;
     /** The message as the server wrote it. */
     original?: string;
+}
+/** The project that a request is for, with the folder and the profile if it names them. */
+export function aboutOf(params: object): Scope | undefined {
+    const {project,checkout,profile} = params as Record<string,unknown>;
+    return typeof project !== "string" ? undefined : {project,...(typeof checkout === "string" ? {checkout} : {}),...(typeof profile === "string" ? {profile} : {})};
 }
 /** A request that was refused or got no answer. `web/app/errors.ts` turns it into words. */
 export class RequestError extends Error {
@@ -39,14 +46,16 @@ export class RequestError extends Error {
     readonly incident?: string;
     readonly uncertain: boolean;
     readonly action?: string;
+    readonly about?: Scope;
     readonly original: string;
     constructor(readonly code: string, message: string, readonly details?: unknown,
-        {kind = "state",incident,uncertain = false,action,original = ""}: Answered = {}) {
+        {kind = "state",incident,uncertain = false,action,about,original = ""}: Answered = {}) {
         super(message);
         this.kind = kind;
         this.incident = incident;
         this.uncertain = uncertain;
         this.action = action;
+        this.about = about;
         this.original = original;
     }
 }

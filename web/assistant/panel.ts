@@ -81,7 +81,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         }});
 
     const acts: Acts = {
-        next:step => nextButton(app,step),
+        next(step) { const project = reader.value()?.status.session?.project; return nextButton(app,step,project ? {project} : undefined); },
         open:({project,session}) => app.select({project,session}),
         again:entry => say(entry.id,entry.text),
         answer:(question,answer) => act("답 보내기",async send => { await send("assistantAnswer",{question,answer}); answered(question,answer); }),
