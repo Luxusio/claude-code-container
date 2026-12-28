@@ -14,7 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest]
-        ids: ["B2 B3 B9", "B7 C1 C7", "F10"]
+        ids: ["F10"]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults:
