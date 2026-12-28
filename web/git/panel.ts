@@ -83,6 +83,8 @@ class GitPanel implements Panel, Git {
     private readonly turns = new Map<string,number>();
     /** A branch that the user wants to merge here. The question needs the state of the folder. */
     private wished: string | undefined;
+    /** `held` runs. What it does can have such parts, and only the end of all of it tells where the user is. */
+    private holding = false;
     /** Readings that hiding the panel cut off. */
     private cut: {about: string; current: Choice; again(): unknown}[] = [];
 
@@ -106,7 +108,7 @@ class GitPanel implements Panel, Git {
     constructor(private readonly root: HTMLElement, readonly app: App, scope: Scope) {
         this.folder = new Folder(app,scope,this.choices,{
             draw:() => {
-                this.drawBar();
+                this.held(() => this.drawBar());
                 this.commit.draw();
                 this.review.arrive();
             },
@@ -138,7 +140,7 @@ class GitPanel implements Panel, Git {
             },
         });
         this.wished = scope.merge;
-        this.message = new Message(app,() => this.folder.poll());
+        this.message = new Message(app,() => this.folder.poll(),work => this.held(work));
         this.history = new History(this);
         this.rowMenu = createMenu();
         this.branch.classList.add("git-branch");
@@ -179,8 +181,8 @@ class GitPanel implements Panel, Git {
     private get home(): Tab { return this.full ? "work" : "graph"; }
     get narrow() { return this.tabs.root.checkVisibility(); }
     /** Kept for this browser. A change of the level also changes the size. Small again, it stays what it was. */
-    showFull(full: boolean, resize = true) {
-        if (full === this.full) return;
+    showFull(full: boolean, resize = true) { if (full !== this.full) this.held(() => this.turnFull(full,resize)); }
+    private turnFull(full: boolean, resize: boolean) {
         if (resize) this.app.enlarge?.(full);
         this.full = full;
         this.root.dataset.level = full ? "full" : "simple";
@@ -191,6 +193,17 @@ class GitPanel implements Panel, Git {
         this.compare.close();
         this.showTab(this.home);
         this.draw();
+    }
+    held(work: () => void) {
+        const at = document.activeElement, own = !this.holding && at instanceof HTMLElement && this.root.contains(at);
+        if (!own) return work();
+        this.holding = true;
+        try { work(); } finally { this.holding = false; }
+        const now = document.activeElement;
+        if (at.checkVisibility() || now !== at && now !== document.body) return;
+        const {changes,history,branches} = this, lists = [changes.body,history.graph.body,branches.body];
+        if (this.main.dataset.tab === "graph") lists.unshift(history.graph.body);
+        lists.find(list => list.checkVisibility())?.focus({preventScroll:true});
     }
     enlarged(large: boolean) { if (large) this.showFull(true,false); }
     showTab(tab: Tab) {
@@ -211,9 +224,9 @@ class GitPanel implements Panel, Git {
         if (!(error instanceof RequestError) || error.code !== "not-a-repository") return false;
         const above = insideOf(error);
         if (above) this.message.say(`이 폴더의 변경은 위에 있는 저장소가 이미 기록합니다: ${above} 그 폴더를 프로젝트로 열면 여기서 볼 수 있습니다.`,
-            {kind:"state",about:"state",next:{label:"이 폴더만 따로 기록",run:() => this.apart()}});
+            {kind:"state",about:"state",stays:true,next:{label:"이 폴더만 따로 기록",run:() => this.apart()}});
         else this.message.say("이 폴더는 아직 변경을 기록하지 않습니다. 시작하면 무엇이 바뀌었는지 여기서 보고, 저장하고, 되돌릴 수 있습니다.",
-            {kind:"state",about:"state",next:this.start});
+            {kind:"state",about:"state",stays:true,next:this.start});
         return true;
     }
     /** A repository inside of another one hides the outer one from every command in this folder, also from those of the agents. */
@@ -228,6 +241,7 @@ class GitPanel implements Panel, Git {
         try {
             await app.change({about:"Git 시작",of:{project},shown,done:() => "이제 Git이 변경을 기록합니다.",run:send => send("gitInit",{project,checkout,...(inside ? {inside} : {})})});
             if (!shown()) return;
+            this.message.done("state");
             this.message.clear();
             await folder.loadRepositories();
         } catch (error) {
@@ -430,8 +444,10 @@ class GitPanel implements Panel, Git {
         ]);
     }
     private draw() {
-        this.drawBar();
-        this.operation.draw();
+        this.held(() => {
+            this.drawBar();
+            this.operation.draw();
+        });
         this.changes.draw();
         this.commit.draw();
         this.review.arrive();

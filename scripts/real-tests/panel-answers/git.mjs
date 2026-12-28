@@ -721,4 +721,98 @@ export const parts = {
         await t.page.locator(".git-code").getByText("two",{exact:true}).waitFor();
         assert.equal(await t.page.locator(".git-notice").isVisible(),false);
     },
+    async "a folder without Git keeps its way on, also after something else was said and closed"(t) {
+        await begin(t);
+        await t.on("gitStatus",{failure:{code:"not-a-repository",text:"Git 저장소가 아닙니다."}});
+        await t.scope({project,checkout:"two"});
+        const start = t.page.getByRole("button",{name:"변경 기록 시작"}), close = t.page.locator(".git-notice").getByRole("button",{name:"닫기"});
+        await start.waitFor();
+        assert.equal(await close.count(),0,"there would be nothing left in the panel");
+        await start.click();
+        await t.fail((await t.open("gitInit")).number,{});
+        await t.page.getByText("지금은 할 수 없습니다").waitFor();
+        await close.click();
+        await t.page.getByText(/아직 변경을 기록하지 않습니다/).waitFor();
+    },
+    async "the keys go on in a list when the pressed button goes away"(t) {
+        const {now} = await begin(t), at = () => t.page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.tagName);
+        const press = async button => { await button.focus(); await t.page.keyboard.press("Enter"); await t.settle(); };
+        await t.page.getByText("a.txt",{exact:true}).first().click();
+        await t.settle();
+        await press(t.page.getByRole("button",{name:"파일 비교 닫기"}));
+        assert.equal(await at(),"변경된 파일");
+        await press(t.page.getByRole("button",{name:"간단히",exact:true}));
+        assert.equal(await at(),"커밋 그래프");
+        await press(t.page.getByRole("button",{name:"Git 전체 보기",exact:true}));
+        assert.equal(await at(),"변경된 파일");
+        // Of the next conflict it is the first button.
+        const both = ["a.txt","b.txt"].map(path => row(path,"conflict","UU")), side = text => ({exists:true,text,label:"x"});
+        const text = "<<<<<<< HEAD\n1\n=======\n2\n>>>>>>> b\n";
+        await t.on("gitConflict",{answer:"=>({id:asked.id,path:asked.id.slice(8),seen:'1',base:" + JSON.stringify(side("0")) + ",ours:" + JSON.stringify(side("1")) + ",theirs:" + JSON.stringify(side("2")) + ",result:{editable:true,text:" + JSON.stringify(text) + "}})"});
+        await now({one:status("one",{changes:both,conflicts:2})});
+        await t.tell("git.changed",{project,data:{repository:"one"}});
+        await t.page.getByText("b.txt",{exact:true}).first().waitFor();
+        await t.page.getByText("a.txt",{exact:true}).first().click();
+        await t.settle();
+        for (const [left,next] of [[[both[1]],"BUTTON"],[[],"변경된 파일"]]) {
+            await t.page.getByRole("button",{name:"위쪽 사용"}).click();
+            await press(t.page.getByRole("button",{name:"이 내용으로 해결"}));
+            const run = await t.open("gitRun");
+            await now({one:status("one",{changes:left,conflicts:left.length})});
+            await t.answer(run.number,done);
+            await t.page.waitForFunction(wanted => (document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.tagName) === wanted,next,{timeout:8000});
+            if (left.length) assert.equal(await t.page.evaluate(() => document.activeElement.textContent),"위쪽 사용");
+        }
+    },
+    async "the menu key opens the menu of a changed file"(t) {
+        await begin(t);
+        const list = t.page.getByRole("listbox",{name:"변경된 파일"});
+        await list.focus();
+        await t.page.keyboard.press("End");
+        await t.page.keyboard.press("Shift+F10");
+        await t.page.getByRole("menuitem",{name:"변경 되돌리기"}).waitFor();
+        await t.page.keyboard.press("Escape");
+        assert.equal(await list.evaluate(e => e === document.activeElement),true);
+    },
+    async "the message of a commit that is taken back is handed back if the box is in use"(t) {
+        const {message,commit,now} = await begin(t), next = "2".repeat(40);
+        await message.fill("긴 설명");
+        await commit.click();
+        const made = await t.open("gitRun");
+        await now({one:status("one",{head:next})});
+        await t.answer(made.number,{state:"done",head:next});
+        await t.settle();
+        await message.fill("쓰던 글");
+        await t.on("gitCommitDetail",{answer:{sha:next,parents:["1".repeat(40)],subject:"긴 설명",body:"",files:[]}});
+        await t.page.getByRole("button",{name:"되돌리기",exact:true}).click();
+        const back = await t.open("gitRun");
+        await now({one:status("one")});
+        await t.answer(back.number,{state:"done",head:"1".repeat(40)});
+        await t.page.locator(".git-output",{hasText:"긴 설명"}).waitFor();
+        assert.equal(await message.inputValue(),"쓰던 글");
+        assert.equal(await t.page.getByText(/입력란에 그대로/).count(),0);
+    },
+    async "a low window shows the list of files beside the lines of one"(t) {
+        await begin(t);
+        const list = t.page.getByRole("listbox",{name:"변경된 파일"}), height = () => list.evaluate(e => e.clientHeight);
+        for (const [width,tall] of [[380,500],[380,700],[1360,500]]) {
+            await t.page.setViewportSize({width,height:tall});
+            await t.page.getByText("a.txt",{exact:true}).first().click();
+            await t.settle();
+            assert.ok(await height() >= 56,`${width} x ${tall}: ${await height()}`);
+            await t.page.getByRole("button",{name:"파일 비교 닫기"}).click();
+        }
+    },
+    async "a newer commit has a line to the present one, and only the uncommitted changes a dashed one"(t) {
+        const {now} = await begin(t,{one:status("one",{changes:[]})}), [newer,present] = ["a".repeat(40),"1".repeat(40)], commit = {subject:"일",author:"나",at:1,refs:[],through:[]};
+        const rows = [{...commit,sha:newer,parents:[present],lane:1,into:[],out:[0]},{...commit,sha:present,parents:[],lane:0,into:[0],out:[],refs:[{name:"main",kind:"head",current:true}]}];
+        await t.on("gitGraph",{answer:{graph:"h",total:2,capped:false,from:0,work:0,rows}});
+        const line = t.page.locator(".git-graph .git-row",{hasText:"일"}).first().locator("svg path[stroke-width='2']");
+        for (const changes of [[],[row("a.txt")]]) {
+            await now({one:status("one",{changes,refs:"r" + changes.length + "x"})});
+            await t.tell("git.changed",{project,data:{repository:"one"}});
+            await line.waitFor({state:"attached"});
+            assert.equal(await line.getAttribute("class"),null);
+        }
+    },
 };

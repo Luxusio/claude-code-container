@@ -35,7 +35,7 @@ export class Branches {
     private leaving = 0;
     private readonly closed = new Set(["remote","tag"]);
     private readonly filter = input({type:"search",label:"브랜치 찾기",placeholder:"브랜치 찾기",oninput:() => this.draw()});
-    private readonly body = h("div",{tabIndex:0,attrs:{role:"listbox","aria-label":"브랜치와 작업 사본"},onkeydown:event => this.key(event)});
+    readonly body = h("div",{tabIndex:0,attrs:{role:"listbox","aria-label":"브랜치와 작업 사본"},onkeydown:event => this.key(event)});
     private readonly list = new VirtualList(this.body,28,i => this.drawItem(i));
     readonly root = h("section",{class:"git-refs",ariaLabel:"브랜치"},h("div",{class:"git-head git-line"},this.filter),this.body);
     constructor(private readonly git: Git) {}

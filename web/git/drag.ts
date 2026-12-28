@@ -1,3 +1,4 @@
+import { withParticle } from "../app/particle";
 import type { Branch } from "../../src/git/domain/model";
 import type { MenuItem } from "../ui";
 import type { Reference } from "./branches";
@@ -15,9 +16,9 @@ export class Drag {
     offers(from: Held, to: Held): MenuItem[] {
         const {branchActions:act} = this.git, a = from.branch, b = to.branch;
         if (a.ref === b.ref) return [];
-        if (b.current) return [{label:`${a.name}을(를) ${b.name}에 병합`,run:() => act.merge(a.ref,a.name)},
-            {label:`${b.name}을(를) ${a.name} 위로 rebase`,run:() => act.rebase(a.ref)}];
-        const onto = {label:`${a.name}을(를) ${b.name} 위로 rebase`,run:() => act.rebase(b.ref)};
+        if (b.current) return [{label:`${withParticle(a.name,"을","를")} ${b.name}에 병합`,run:() => act.merge(a.ref,a.name)},
+            {label:`${withParticle(b.name,"을","를")} ${a.name} 위로 rebase`,run:() => act.rebase(a.ref)}];
+        const onto = {label:`${withParticle(a.name,"을","를")} ${b.name} 위로 rebase`,run:() => act.rebase(b.ref)};
         const into = {label:`${b.name}(으)로 전환한 뒤 ${a.name} 병합`,run:() => act.switchTo(b,() => act.merge(a.ref,a.name))};
         return [...(to.remote ? [] : [into]),...(a.current ? [onto] : [])];
     }

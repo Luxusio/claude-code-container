@@ -1,3 +1,4 @@
+import { withParticle } from "../app/particle";
 import { button, checkbox, field, form, h, iconButton, input, select, setButton } from "../ui";
 import type { Status } from "../../src/git/domain/model";
 import type { Send } from "../app/contract";
@@ -154,7 +155,7 @@ export class Remotes {
                     target.value = either.value;
                     refresh();
                 });
-                return [...(either ? [h("p",{},`${branch} 브랜치는 이름이 다른 ${upstream}을(를) 따라갑니다. 어디로 보낼지 고르세요.`),field("보낼 곳",either).root] : []),field("원격",where).root,field("원격 브랜치",target).root,checkbox("이 원격 브랜치를 계속 사용",{checked:follow,onchange(checked) {
+                return [...(either ? [h("p",{},`${branch} 브랜치는 이름이 다른 ${withParticle(upstream!,"을","를")} 따라갑니다. 어디로 보낼지 고르세요.`),field("보낼 곳",either).root] : []),field("원격",where).root,field("원격 브랜치",target).root,checkbox("이 원격 브랜치를 계속 사용",{checked:follow,onchange(checked) {
                     follow = checked;
                     refresh();
                 }})];

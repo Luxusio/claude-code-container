@@ -66,14 +66,15 @@ export class Compare {
         this.conflicts.put(row);
         this.show({kind:"row",row});
         this.git.changes.draw();
-        void this.load();
+        return this.load();
     }
     openFile(file: CommitFile) {
         this.conflicts.put();
         this.show(file);
         void this.load();
     }
-    close() {
+    close() { this.git.held(() => this.end()); }
+    private end() {
         this.conflicts.put();
         this.show(undefined);
         this.git.main.classList.add("nofile");

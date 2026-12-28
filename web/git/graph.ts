@@ -27,7 +27,7 @@ function work(height: number, width: number, leads: boolean) {
 function lanes(row: GraphRow, height: number, width: number, above: "" | "empty" | "work") {
     const own = x(row.lane), middle = height / 2, node = svg("svg",{width,height,"aria-hidden":"true"}), color = colorOf(row.lane);
     const path = (lane: number, d: string, into = false) => {
-        const waits = lane === 0 && above && (into || row.lane !== 0);
+        const waits = lane === 0 && above && into;
         if (x(lane) >= width + wide || (waits && above === "empty")) return;
         node.append(svg("path",waits ? {d,class:"work"} : {d,stroke:colorOf(lane),"stroke-width":2,fill:"none"}));
     };

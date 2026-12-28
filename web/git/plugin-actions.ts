@@ -1,3 +1,4 @@
+import { withParticle } from "../app/particle";
 import { createIntent } from "../app/change";
 import type { MenuItem } from "../ui";
 import type { PluginAction } from "./folder";
@@ -12,7 +13,7 @@ export class PluginActions {
     }
     private async run({id,title,effect,plugin}: PluginAction, commits: string[]) {
         const {app,folder,message} = this.git, here = this.git.choices.now("folder");
-        const question = {title,text:`플러그인 ${plugin.id}이(가) 이 저장소나 외부 서비스를 바꿀 수 있습니다.`,action:"실행"};
+        const question = {title,text:`플러그인 ${withParticle(plugin.id,"이","가")} 이 저장소나 외부 서비스를 바꿀 수 있습니다.`,action:"실행"};
         if (effect === "write" && !await app.confirm(question)) return;
         if (!here()) return;
         const end = message.progress(title + " 실행 중…");

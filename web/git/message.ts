@@ -12,6 +12,8 @@ interface More {
     next?: {label: string; run(): unknown};
     /** What was read, if this is said after every reading. It is said once and goes when `done` is called for it. */
     about?: string;
+    /** There is nothing else in the panel and no other way on. It cannot be closed, and comes back after what else is said here. */
+    stays?: boolean;
 }
 /** For a failure of something that only reads. */
 export interface Reading {
@@ -47,24 +49,31 @@ export class Message {
     private readonly told = new Set<string>();
     /** What was said about a reading. */
     private readonly said = new Map<string,string>();
-    constructor(private readonly app: App, private readonly check: () => unknown) {}
-    private show(content: NoticeContent, actions: Parameters<typeof notice>[1], output?: Node) {
+    /** Says again what stays as long as nothing else is said. */
+    private standing: {about: string; show(): void} | undefined;
+    /** `held`: does what may take a button away that has the focus. */
+    constructor(private readonly app: App, private readonly check: () => unknown, private readonly held: (work: () => void) => void = work => { work(); }) {}
+    private show(content: NoticeContent, actions: Parameters<typeof notice>[1], output?: Node, stays = false) {
         this.count++;
         this.about = "";
         this.text = content.text;
         this.code = "";
         this.root.hidden = false;
-        this.root.replaceChildren(notice(content,{...actions,close:() => this.clear()}),...(output ? [output] : []));
+        this.held(() => this.root.replaceChildren(notice(content,{...actions,...(stays ? {} : {close:() => this.clear()})}),...(output ? [output] : [])));
     }
-    say(text: string, {kind = "info",output,next,about = ""}: More = {}) {
+    say(text: string, {kind = "info",output,next,about = "",stays = false}: More = {}) {
         if (about) {
             // Drawn again after every reading, it would push away what else is said here, and come back after the user closed it.
             if (this.said.get(about) === text) return;
             this.said.set(about,text);
         }
-        this.show({kind,text},{next},output ? h("pre",{class:"git-output",tabIndex:0},output) : undefined);
-        this.about = about;
-        this.choice = () => true;
+        const show = () => {
+            this.show({kind,text},{next},output ? h("pre",{class:"git-output",tabIndex:0},output) : undefined,stays);
+            this.about = about;
+            this.choice = () => true;
+        };
+        if (stays) this.standing = {about,show};
+        show();
     }
     /** Hands back what the user wrote, with the reason. This is the last place that has it. */
     giveBack(text: string, words: string) {
@@ -99,16 +108,21 @@ export class Message {
         this.show(shown,{check:repeated ?? this.check,...(repeated ? {again:repeated} : {}),
             next:next ? {label:next.label,run:() => this.app.open(next.panel,next.scope)} : step});
         this.about = about;
-        this.said.delete(about);
+        this.forget(about);
         if (about) this.told.add(about);
         this.code = error instanceof RequestError ? error.code : "";
     }
     /** The user turned to something else. */
     settle() { if (this.about && !this.choice()) this.done(this.about); }
+    /** What was said about this does not hold any more. */
+    private forget(about: string) {
+        this.said.delete(about);
+        if (about && this.standing?.about === about) this.standing = undefined;
+    }
     /** This was read, so its earlier failure is over. */
     done(about: string) {
         this.told.delete(about);
-        this.said.delete(about);
+        this.forget(about);
         if (this.about === about) this.clear();
     }
     /** Git ended, so nobody has to wait for it any more. */
@@ -116,12 +130,14 @@ export class Message {
     clear() {
         this.about = "";
         this.code = "";
-        this.root.hidden = true;
+        if (this.standing) this.standing.show();
+        else this.held(() => { this.root.hidden = true; });
     }
     /** Another folder is shown. */
     reset() {
         this.told.clear();
         this.said.clear();
+        this.standing = undefined;
         this.clear();
     }
 }
