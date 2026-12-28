@@ -402,7 +402,7 @@ describe("private native facade, real lock and direct filesystem publication", (
         const { claude, codex } = prepare(); f.faults.set(`write:${codex}`, Object.assign(new Error("fixture denied"), { code }));
         let message = ""; try { api.buildMcpConfig(); } catch (error) { message = (error as Error).message; }
         expect(message).toContain(`Unable to write Codex config at ${codex}: fixture denied.`);
-        expect(message.includes("sudo chown")).toBe(code !== "EIO"); expect(existsSync(claude)).toBe(false); expect(existsSync(lockPath())).toBe(false);
+        expect(message.includes("sudo chown")).toBe(code !== "EIO" && process.platform !== "win32"); expect(existsSync(claude)).toBe(false); expect(existsSync(lockPath())).toBe(false);
     });
 
 });
