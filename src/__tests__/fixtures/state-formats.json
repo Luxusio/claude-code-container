@@ -4087,6 +4087,46 @@
    "type": "object"
   }
  },
+ "environment/folder-requests.json": {
+  "1": {
+   "items": {
+    "properties": {
+     "at": {
+      "type": "number"
+     },
+     "id": {
+      "type": "string"
+     },
+     "path": {
+      "type": "string"
+     },
+     "project": {
+      "type": "string"
+     },
+     "readonly": {
+      "type": "boolean"
+     },
+     "reason": {
+      "type": "string"
+     },
+     "session": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "project",
+     "session",
+     "path",
+     "reason",
+     "readonly",
+     "at"
+    ],
+    "type": "object"
+   },
+   "type": "array"
+  }
+ },
  "environment/operations.json": {
   "1": {
    "items": {
@@ -10146,35 +10186,6 @@
      "type": "object"
     }
    ]
-  }
- },
- "tools/chosen.json": {
-  "1": {
-   "additionalProperties": false,
-   "properties": {
-    "files": {
-     "additionalProperties": {
-      "maxLength": 4096,
-      "minLength": 1,
-      "type": "string"
-     },
-     "propertyNames": {
-      "enum": [
-       "claude",
-       "codex",
-       "gemini",
-       "antigravity",
-       "opencode"
-      ],
-      "type": "string"
-     },
-     "type": "object"
-    }
-   },
-   "required": [
-    "files"
-   ],
-   "type": "object"
   }
  }
 }
