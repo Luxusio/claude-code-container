@@ -3,7 +3,6 @@ import { readdir } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { readBelow, replaceBelow } from "@ccc/safe-files";
 import { isHeld } from "../../git/adapters/files.js";
 import type { Args } from "../../git/adapters/process.js";
 import { aliases, entries, hiddenEdits, worktreeList, type Entry, type Read } from "../../git/adapters/reading.js";
@@ -12,7 +11,7 @@ import { parseTodo } from "../../git/domain/porcelain.js";
 import { RepositoryError, type Base } from "../domain/index.js";
 import { drives } from "../../project/adapters/drives.js";
 import type { Git, Status } from "../ports/index.js";
-import { movedBack, tryMove } from "./moving.js";
+import { movedBack, tryMove, wholeLink } from "./moving.js";
 import { clone, correctMarker, explain, line, linked, named, output, readLink, real, run, slashes, temporaryPlace, text, view, type Result, type View } from "./safe-git.js";
 
 /** The real settings, only for questions that never run a hook, a filter, a transport or another program named in the repository. */
@@ -333,17 +332,6 @@ function absoluteLink(path: string) {
     if (!existsSync(back) || isAbsolute(line(back))) return;
     rmSync(back);
     writeFileSync(back,join(path,".git").replaceAll("\\","/") + "\n",{flag:"wx"});
-}
-/**
- * Git on a Mac starts a relative link at the folder with the syllables of its name put together, and compares the text of the whole path with the place
- * of the repository. Answers with a function that puts the link back.
- */
-export function wholeLink(path: string): () => void {
-    // The files of a project can change at any moment, so only the link itself is replaced, never what something in its place leads to.
-    const before = readBelow(path,".git",4096), to = before.toString().trim().replace(/^gitdir: /,"");
-    if (isAbsolute(to)) return () => undefined;
-    replaceBelow(path,".git","gitdir: " + resolve(path,to) + "\n");
-    return () => { if (lstatSync(join(path,".git"),{throwIfNoEntry:false})) replaceBelow(path,".git",before); };
 }
 export const nativeGit: Git = {
     link:readLink,
