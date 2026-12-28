@@ -138,6 +138,98 @@ export const parts = {
         await t.settle();
         assert.equal(await result.inputValue(),"b를 고침");
     },
+    async "an edit of a conflict comes back when somebody else resolved the file, and stays until the user closes it"(t) {
+        const side = text => ({exists:true,text,label:"x"}), {now} = await begin(t,{one:status("one",{changes:[row("a.txt","conflict","UU"),row("b.txt")],conflicts:1})});
+        await t.on("gitConflict",{answer:{id:"conflicta.txt",path:"a.txt",seen:"1",base:side("0"),ours:side("1"),theirs:side("2"),result:{editable:true,text:"a"}}});
+        await t.page.getByText("a.txt",{exact:true}).first().click();
+        await t.page.getByLabel("해결한 결과").fill("내가 고친 글");
+        await t.on("gitPreview",{answer:{ids:{},warnings:[],facts:{files:[row("b.txt")]}}});
+        await now({one:status("one",{changes:[row("b.txt")]})});
+        await t.tell("git.changed",{project,data:{repository:"one"}});
+        await t.page.getByText(/저장할 수 없습니다. 파일을 닫으세요/).waitFor();
+        await t.page.getByText("b.txt",{exact:true}).first().click();
+        const back = t.page.locator(".git-output",{hasText:"내가 고친 글"});
+        await back.waitFor();
+        // Neither what is said about something else nor another folder takes it away.
+        await t.page.getByLabel("커밋 메시지",{exact:true}).fill("다른 일");
+        await t.page.locator(".git-commit-run .ui-button").first().click();
+        await t.answer((await t.open("gitRun")).number,done);
+        await t.settle();
+        await t.scope({project,checkout:"two"});
+        await t.settle();
+        assert.equal(await back.isVisible(),true);
+        await t.page.locator(".git-returned",{has:back}).getByRole("button",{name:/닫기/}).click();
+        assert.equal(await back.count(),0);
+    },
+    async "nothing is said about an edit that is being saved while the user looks at another file"(t) {
+        const both = ["a.txt","b.txt"].map(path => row(path,"conflict","UU")), side = text => ({exists:true,text,label:"x"});
+        const {now} = await begin(t,{one:status("one",{changes:both,conflicts:2})});
+        await t.on("gitConflict",{answer:"=>({id:asked.id,path:asked.id.slice(8),seen:'1',base:" + JSON.stringify(side("0")) + ",ours:" + JSON.stringify(side("1")) + ",theirs:" + JSON.stringify(side("2")) + ",result:{editable:true,text:asked.id}})"});
+        for (const leaves of [true,false]) {
+            await t.page.getByText("a.txt",{exact:true}).first().click();
+            await t.settle();
+            await t.page.getByLabel("해결한 결과").fill("a를 고침");
+            await t.page.getByRole("button",{name:"이 내용으로 해결"}).click();
+            const run = await t.open("gitRun");
+            if (leaves) await t.page.getByText("b.txt",{exact:true}).first().click();
+            await now({one:status("one",{changes:[both[1]],conflicts:1})});
+            await t.tell("git.changed",{project,data:{repository:"one"}});
+            await t.settle();
+            assert.equal(await t.page.getByText(/넣지 않았습니다|저장할 수 없습니다/).count(),0);
+            await t.answer(run.number,done);
+            await t.settle();
+            assert.equal(await t.page.getByText(/넣지 않았습니다|저장할 수 없습니다|들어가지 않았습니다/).count(),0);
+            await now({one:status("one",{changes:both,conflicts:2})});
+            await t.tell("git.changed",{project,data:{repository:"one"}});
+            await t.settle();
+        }
+    },
+    async "staging all of a long list goes on while the panel is hidden"(t) {
+        const files = Array.from({length:1200},(_,i) => row("f" + i,"unstaged")), {now} = await begin(t,{one:status("one",{changes:files.slice(0,1000),truncated:true})});
+        await t.on("gitPreview",{answer:{ids:{},warnings:[],facts:{}}});
+        await t.page.getByRole("button",{name:"모두 스테이징"}).click();
+        const first = await t.open("gitRun");
+        assert.equal(first.params.request.files.length,1000);
+        await t.visible(false);
+        await now({one:status("one",{changes:files.slice(1000)})});
+        await t.answer(first.number,done);
+        const second = await t.open("gitRun");
+        assert.equal(second.params.request.files.length,200);
+        await t.answer(second.number,done);
+    },
+    async "a wish to merge from another panel asks at once, whether the folder is open already or not"(t) {
+        const {repositories} = await begin(t);
+        Object.assign(repositories[0],{branch:"job",changes:0});
+        await t.on("gitRepositories",{answer:{repositories}});
+        await t.on("gitPreview",{answer:{ids:{},warnings:[],facts:{branch:"main",target:"job"}}});
+        const dialog = t.page.getByRole("dialog"), ask = async () => {
+            await t.scope({project,checkout:"two",merge:"job"});
+            await dialog.getByText("병합: job").waitFor();
+            await t.settle();
+        };
+        await ask();
+        await t.page.keyboard.press("Escape");
+        await dialog.waitFor({state:"hidden"});
+        // Nobody is asked twice for one press.
+        await t.tell("git.changed",{project,data:{repository:"two"}});
+        await t.settle();
+        assert.equal(await dialog.count(),0);
+        // The copy got more work after the panel had read the folders.
+        repositories[0].changes = 2;
+        // Another repository has a branch of the same name.
+        const stranger = {...repositories[0],checkout:"three",name:"three",common:"/other",changes:7};
+        for (const repository of repositories) repository.common = "/same";
+        await t.on("gitRepositories",{answer:{repositories:[stranger,...repositories]}});
+        await t.scope({project,checkout:"two"});
+        await ask();
+        await dialog.getByText(/커밋하지 않은 변경 2개는 합쳐지지 않습니다/).waitFor();
+        await dialog.getByRole("button",{name:"병합",exact:true}).click();
+        const run = await t.open("gitRun");
+        assert.deepEqual([run.params.checkout,run.params.request],["two",{kind:"merge",source:"refs/heads/job",mode:"ff"}]);
+        await t.answer(run.number,done);
+        await t.page.getByRole("button",{name:"저장소 열기"}).click();
+        await t.page.getByRole("button",{name:"저장소 열기"}).waitFor({state:"detached"});
+    },
     async "a part of a conflict that was chosen by mistake can be taken back, and the file as it was"(t) {
         const text = "a\n<<<<<<< HEAD\n1\n=======\n2\n>>>>>>> b\nz", side = value => ({exists:true,text:value,label:"x"});
         await begin(t,{one:status("one",{changes:[row("a.txt","conflict","UU")],conflicts:1})});

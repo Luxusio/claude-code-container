@@ -77,7 +77,7 @@ try {
                     await say("안녕");
                     await log.getByText("답: 안녕").waitFor({timeout:20_000});
                     pass(runtime + " in a container takes a message and its answer is in the conversation");
-                    await page.locator("input[type=file]").setInputFiles([{name:"요구 사항.txt",mimeType:"text/plain",buffer:Buffer.from("비밀 단어는 펠리컨\n")}]);
+                    await page.locator(".term input[type=file]").setInputFiles([{name:"요구 사항.txt",mimeType:"text/plain",buffer:Buffer.from("비밀 단어는 펠리컨\n")}]);
                     await t.until(async () => await page.locator(".talk-files .talk-file").count() && !await page.locator(".talk-files").getByText("전달하는 중").count(),"upload");
                     await say("이 파일 봐 줘");
                     const path = await t.until(() => /- (\/tmp\/ccc-files\/.*요구 사항\.txt)/.exec(JSON.stringify(seen))?.[1],"the path");

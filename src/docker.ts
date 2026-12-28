@@ -31,6 +31,7 @@ import { CONTAINER_DEVICES_CONTAINER_DIR, SSH_AGENT_LABEL } from "./container/do
 import { createContainerLaunchArguments } from "./container/application/container-launch-arguments.js";
 import { createContainerRuntimeReadiness } from "./runtime/application/container-runtime-readiness.js";
 import type { ContainerRuntimeRepairCategory } from "./runtime/ports/container-runtime-readiness.js";
+import { userClaims } from "./session/adapters/claim-owner.js";
 import type { SessionContainerInspection, SessionContainerInspectionReason } from "./session/ports/session-acquisition.js";
 import { createContainerExecReadiness } from "./container/application/container-exec-readiness.js";
 import { ContainerEngineUnavailableError } from "./runtime/domain/container-runtime.js";
@@ -49,10 +50,12 @@ import type { ContainerStartOptions } from "./container/ports/container-exec.js"
 import { ensureIsolatedNetwork } from "./container/adapters/isolated-network.js";
 import { sameFile } from "./file-identity.js";
 import { cccHome, clipboardFilesDir } from "./home-layout.js";
+import { ContainerReplacementUnapprovedError } from "./container/domain/container-replacement.js";
 import { ContainerRestartRequiredError, ContainerSocketAccessError } from "./container-restart-guidance.js";
 import { ATTACHED, attachFolders, attachedBefore, canAttachFolders, FOLDERS_LABEL } from "./container/adapters/attached-folders.js";
 import type { AttachedFolder } from "./container/domain/attached-folders.js";
 import { recordContainerFolders } from "./container-folders.js";
+import { hasEarlierContainers, ownToolsLabel } from "./folders-of-containers.js";
 import { allowedFolders, isSameFolder, placeInContainer } from "./folder-access.js";
 import { dockerNote, dockerNoteInstall, hostSocketAllowed, hostSocketUsed } from "./docker-access.js";
 import {
@@ -96,7 +99,7 @@ import { prepareLabStateOwnership } from "./lab-state-ownership.js";
 import { prepareCodexStateOwnership } from "./codex-state-ownership.js";
 import { createHostCredentialRefresh } from "./credentials/application/host-refresh.js";
 import { separateFolder } from "./account/adapters/profile-settings.js";
-import { copyToolSettings, earlierToolBind, forgetShared, noteShared, toolBind } from "./credentials/adapters/tool-folders.js";
+import { forgetSharedTools, noteSharedTools, toolBind } from "./credentials/adapters/tool-folders.js";
 import { createHostCredentialPaths } from "./credentials/application/host-paths.js";
 import { createNativeHostCredentialRefreshPorts } from "./credentials/adapters/host-refresh.js";
 import { gitSshCommand } from "./credentials/adapters/ssh-material.js";
@@ -466,6 +469,7 @@ export function buildDockerRunArgs(opts: DockerRunArgsOptions): string[] {
                     "--label", "com.docker.compose.version=2",
                     "--label", "com.docker.compose.container-number=1",
                     "--label", "ccc.managed=true",
+                    "--label", ownToolsLabel,
                     "--label", `ccc.project.path=${operation.projectPath}`,
                     "--label", `ccc.profile=${operation.profile}`,
                     "--label", `ccc.cli.version=${operation.cliVersion}`);
@@ -1229,8 +1233,14 @@ export function getImageLabel(imageName: string, label: string): string | null {
     }
 }
 
-export function pullImage(imageRef: string): boolean {
-    const result = runtimeSpawnSync(["pull", imageRef], { stdio: PROGRESS_STDIO });
+/** `heard` gets why it failed, if no terminal shows it. */
+export function pullImage(imageRef: string, heard?: (said: string) => void): boolean {
+    const shown = !heard || process.stderr.isTTY;
+    const result = runtimeSpawnSync(["pull", imageRef], shown ? { stdio: PROGRESS_STDIO } : { stdio: ["ignore", 2, "pipe"], encoding: "utf-8" });
+    if (!shown && result.stderr) {
+        console.error(String(result.stderr).trim());
+        if (result.status !== 0) heard(String(result.stderr).trim());
+    }
     return result.status === 0;
 }
 
@@ -1450,6 +1460,7 @@ function containerRunContract(
         identity,
         labRunner,
         brokerAuthContainerPath: DEVICE_BROKER_AUTH_CONTAINER_FILE,
+        needsHostNetwork: process.platform === "linux" && !isContainerHostRemote(),
     }, createNativeContainerRunContractPorts({
         containerId,
         projectPath,
@@ -1639,8 +1650,9 @@ export function prepareProjectContainerStartup(restriction?: { existingContainer
             imageId = normalizeImageId(inspected.Image);
             identity = Object.freeze({ ...resolveContainerIdentity() });
         } else {
-            ensureImage();
+            // Refuses a user or an engine that CCC cannot work with before an image of several GB is loaded.
             identity = resolveContainerIdentity();
+            ensureImage();
             const baseImageId = getCurrentImageId();
             if (!baseImageId) throw new Error("Cannot resolve the current CCC base image.");
             imageId = ensureIdentityImage(baseImageId, identity);
@@ -1719,7 +1731,8 @@ function startProjectContainerLocked(
     ensureDirs: () => void,
     options: ProjectContainerStartOptions = {},
 ): string {
-    const { mounts: extraMounts, clipboardPortFile, profile, onRecreate, replacementGuard = () => false, assertReplacementApproved, onReady, onStarted, onBeforeMutation } = options;
+    const { mounts: extraMounts, clipboardPortFile, profile, onRecreate, replacementGuard = () => false, onReady, onStarted, onBeforeMutation } = options;
+    const assertReplacementApproved = options.assertReplacementApproved ?? (replacement => { throw new ContainerReplacementUnapprovedError(replacement); });
     const initiallyRunningContainerId = options.expectedRunningId;
     if (bindGuard.root !== resolve(cccHome())) throw new Error("Container startup requires the current CCC home's bind-publication guard.");
     const { identity, imageId, existingContainerId } = prepared;
@@ -1796,7 +1809,7 @@ function startProjectContainerLocked(
 
     const debug = !!process.env.DEBUG;
     const managerSocket = hostSocketAllowed(fullPath);
-    const credentialMounts = getAllCredentialMounts().map((mount) => toolBind(mount, ensureCredentialHostDir(mount, profile), profile));
+    const credentialMounts = getAllCredentialMounts().map((mount) => toolBind(mount, ensureCredentialHostDir(mount, profile), profile, hasEarlierContainers));
     const gitIdentityMounts = getHostGitIdentityMounts();
     const labRunner = buildContainerVmRunConfig(containerName);
     const filesystemBind = (
@@ -1977,15 +1990,12 @@ function startProjectContainerLocked(
     // While it runs, the link says which agent it was started with.
     if (!alreadyRunning) pointAgent();
     // One that an earlier version made goes on with the folders of the tools that it shares with this computer, and gets nothing else.
-    const sharedTools = credentialMounts.flatMap(mount => {
-        const earlier = earlierToolBind(mount, sourceAt(mount.containerPath), profile);
-        return earlier === mount ? [] : [earlier];
-    });
+    const hasOwnTools = (previousContainer?.Config as { Labels?: Record<string, unknown> } | undefined)?.Labels?.[ownToolsLabel.split("=")[0]] === "own";
+    const sharedTools = previousContainer && !hasOwnTools ? credentialMounts.flatMap(({ containerPath, shared }) => shared ? [{ hostPath: shared, containerPath }] : []) : [];
     for (const { hostPath, containerPath } of sharedTools) {
         verificationMounts[verificationMounts.findIndex(mount => mount.containerPath === containerPath)] = filesystemBind(hostPath, containerPath, false);
     }
     if (sharedTools.length) recordContainerFolders(sharedTools.map(mount => mount.hostPath));
-    else if (previousContainer) copyToolSettings(credentialMounts, containerName, profile);
     let takeStandInAway: (() => void) | undefined;
     let agentNote: string | undefined;
     if (agentPlace && presentAgent) {
@@ -2151,13 +2161,13 @@ function startProjectContainerLocked(
             managedProjectPath: fullPath,
             initiallyRunningContainerId,
             replacementGuard: existingContainerId === undefined ? replacementGuard : () => false,
-            assertReplacementApproved: replacement => { assertReplacementApproved?.(sharedTools.length ? { ...replacement, sharedTools: true } : replacement); },
+            assertReplacementApproved,
             onRecreate,
         });
     } finally { takeStandInAway?.(); }
     if (existingLifecycle.kind === "joined") {
         if (agentNote) console.error(`[ccc] ${agentNote}`);
-        if (sharedTools.length && noteShared(containerName, profile)) {
+        if (sharedTools.length && noteSharedTools(projectId, profile)) {
             console.error("[ccc] This container goes on using this computer's sign-ins and conversations of Gemini, Antigravity and OpenCode. A new container has its own, "
                 + "so you sign in there once. To make it anew: `ccc rm`, then `ccc`. What was installed or saved in it outside of the project is lost then.");
         }
@@ -2198,7 +2208,7 @@ function startProjectContainerLocked(
                 bindGuard,
             );
             if (verification.kind === "verified") {
-                forgetShared(containerName, profile);
+                forgetSharedTools(projectId, profile);
                 publishStarted(id);
             }
             return verification;
@@ -2212,7 +2222,6 @@ function startProjectContainerLocked(
         prepareRunArgs: () => {
             beforeMutation();
             pointAgent();
-            copyToolSettings(credentialMounts, containerName, profile);
             // CCC_DISABLE_PROXY is the escape hatch when the runtime-detect
             // heuristics get it wrong (exotic VPN/networking setups, mirrored
             // mode we failed to recognize, etc). Without the proxy only the host
@@ -2277,9 +2286,10 @@ function projectContainerDestructiveLifecycle() {
         projectId: getProjectId,
         containerName: getContainerName,
         withLifecycleLock: (prefix, operation) => withContainerLifecycleLock(prefix, operation),
-        sessionClaims: (prefix, fullPath, profile) => getSessionLockClaimsForContainer(prefix, {
+        // What only keeps the container ready for the page ends with it, and is nothing that the user could find and exit.
+        sessionClaims: (prefix, fullPath, profile) => userClaims(prefix, getSessionLockClaimsForContainer(prefix, {
             projectPath: fullPath, profile,
-        }),
+        })),
         ensureRuntime: () => { ensureDockerRunning(); },
         managedIdentity: (name, path) => {
             const listed = getListedContainerId(name);
@@ -2311,4 +2321,5 @@ export function stopProjectContainer(projectPath: string, profile?: string, opti
 
 export function removeProjectContainer(projectPath: string, profile?: string, options: DestructiveContainerOptions = {}): void {
     projectContainerDestructiveLifecycle().remove(projectPath, profile, options);
+    forgetSharedTools(getProjectId(resolve(projectPath)), profile);
 }

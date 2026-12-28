@@ -11,6 +11,8 @@ import { laterArchives } from "../server/adapters/closed.js";
 import { pastTalks } from "../server/composition/past-talks.js";
 import { createSessions, type Sessions, type StartSession } from "../server/composition/sessions.js";
 import type { OwnerClient } from "../terminal/adapters/owner-client.js";
+import { noteSharedTools } from "../credentials/adapters/tool-folders.js";
+import { ownToolFolder } from "../home-layout.js";
 import { getProjectId } from "../utils.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
@@ -307,6 +309,27 @@ it("finds what OpenCode kept, and archives only with a version that has a way", 
     expect(asked).toEqual([expect.objectContaining({runtime:"opencode",id:"ses_put",archived:false})]);
     await start({runtime:"opencode",conversation:"ses_moved"});
     expect(open[0].args).toEqual(["--session","ses_moved"]);
+});
+
+it("lists what OpenCode in a container kept on this computer before, but neither opens it nor asks the CLI about it", async () => {
+    const cwd = "/project/" + getProjectId(root), put = (folder: string, id: string) => {
+        mkdirSync(folder,{recursive:true});
+        const db = new DatabaseSync(join(folder,"opencode.db"));
+        db.exec("create table session_v2 (id text,parent_id text,directory text,title text,time_updated integer,time_archived integer)");
+        db.prepare("insert into session_v2 values (?,null,?,'일',1,null)").run(id,cwd);
+        db.close();
+    };
+    put(join(home,".local/share/opencode"),"ses_before"); put(ownToolFolder(".local/share/opencode"),"ses_now");
+    container = true;
+    expect((await list()).map(t => [t.id,t.unopenable]).sort()).toEqual([["ses_before",true],["ses_now",undefined]]);
+    await expect(start({runtime:"opencode",environment:"docker",profile:"default",conversation:"ses_before"})).rejects.toMatchObject({code:"unsupported"});
+    expect(await sessions.archiveTalk({runtime:"opencode",environment:"docker",profile:"default"},"ses_before",true)).toEqual({inTool:false});
+    expect([open,asked]).toEqual([[],[]]);
+    // The container of an earlier version is still in use.
+    noteSharedTools(getProjectId(root));
+    expect((await list()).map(t => [t.id,t.unopenable]).sort()).toEqual([["ses_before",undefined],["ses_now",undefined]]);
+    await start({runtime:"opencode",environment:"docker",profile:"default",conversation:"ses_before"});
+    expect(open[0].args.slice(-2)).toEqual(["--session","ses_before"]);
 });
 
 it("runs the command of the CLI itself", async () => {

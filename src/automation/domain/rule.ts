@@ -101,8 +101,8 @@ const working = new Set(["session.start","session.delegate","repository.prepare"
 export const needsTrust = (d: Definition) => allSteps(d).some(s => (s.type === "code" ? s.grants ?? [] : [s.type]).some(id => working.has(id)));
 export const trustText = (name: string) => `‘${name}’ 프로젝트를 신뢰해야 자동화가 AI와 명령을 실행할 수 있습니다.`;
 
-/** Steps that touch nothing outside of their run. */
-const ownBusiness: ReadonlySet<string> = new Set(["condition","transform","delay","ask","approve","session.wait"]);
+/** Steps that touch nothing outside of their run, or only read the clock and the earlier events of their own rule. */
+const ownBusiness: ReadonlySet<string> = new Set(["condition","transform","delay","ask","approve","session.wait","time.check","events.count","events.since"]);
 const opensSession: ReadonlySet<string> = new Set(["session.start","session.delegate"]);
 /** Whether its steps may work outside of every container: on this computer, or with the sign-ins that CCC keeps there. Every step counts that is not
  *  known to stay inside, those of plugins too, and a session whose place is not certainly Docker. What a code step asks for is known only when it runs. */

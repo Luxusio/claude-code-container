@@ -1,6 +1,8 @@
 import { sessionWords } from "../../src/agent/domain/index.js";
 import type { Ask } from "../../src/agent/application/asks.js";
 import type { Decision, Thread } from "../../src/thread/domain/index.js";
+import { talkRuntimes } from "../../src/agent/domain/conversation.js";
+import { relations, treeRows, type TreeSession } from "../app/tree";
 import { ownTool, type TalkEntry } from "../talk/model";
 
 export interface ShownThread extends Thread { /** Why it waits. */ why?: string; /** What its CLI wants to know now. */ asks?: Ask[] }
@@ -32,12 +34,13 @@ export const groups = (threads: readonly ShownThread[]) => (["waiting","working"
     return own.length ? [{state,threads:own}] : [];
 });
 /** One line below the title. */
-export function lineOf({state,text,why,asks,words,app,failed}: ShownThread) {
+export function lineOf({state,text,why,asks,words,app,unopenable,failed}: ShownThread) {
     if (state === "waiting") return text ?? (asks?.length ? asks[0].choices?.[0].question ?? "허락을 기다립니다" : why === "stuck" ? "막혔습니다" : "답을 기다립니다");
     if (state === "working") return text ?? "일하는 중";
     if (text) return text;
     if (failed) return "답하지 못했습니다. 터미널에서 이어가면 까닭을 볼 수 있습니다.";
     if (app) return "앱에서 나눈 대화";
+    if (unopenable) return "이어갈 수 없는 대화";
     return words?.answer ? "마지막 답: " + words.answer : words?.said ? "내 마지막 말: " + words.said : "";
 }
 /** Only these take what the user writes here. The others open in their terminal or their app. */
@@ -59,4 +62,12 @@ export function madeBy(steps: readonly (TalkEntry & {kind: "step"})[], threads: 
         const thread = threads.find(t => t.id === about || t.session === about);
         return thread ? [{thread,title:thread.title,how:"sent"}] : [];
     });
+}
+
+/** What stands below the threads: sessions that hold no conversation, and those in other terminals. The extra shells of a session are in its
+ *  terminal tool, but one that goes on after its session is over, or beside the main conversation, has no thread that leads to it. */
+export function terminalsOf<S extends TreeSession & {refs: {runtime: string}}>(sessions: S[], threads: readonly Pick<ShownThread,"open" | "tool" | "session">[]): S[] {
+    const open = new Set(threads.filter(t => t.open).map(t => t.tool)), reached = new Set(threads.map(t => t.session)), {shells} = relations(sessions);
+    const own = treeRows(sessions).active.flatMap(({session:s}) => s && (s.source === "external" ? !open.has(s.refs.runtime) : !(talkRuntimes as readonly string[]).includes(s.refs.runtime)) ? [s] : []);
+    return [...own,...sessions.filter(s => !reached.has(s.id)).flatMap(s => shells(s.id))];
 }

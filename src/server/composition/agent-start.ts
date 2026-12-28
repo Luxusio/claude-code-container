@@ -92,7 +92,7 @@ function firstInput(provider: Provider, {text,mode,reports}: Prompt): string {
     const refused = provider === "antigravity" && mode === "terminal";
     if (refused || text.includes("\0") || !text.trim() || text.length > maximumPrompt + (reports ? longestAssigned : 0))
         throw new ServerError("unsupported","This CLI cannot start with this input.");
-    return /^(-|\w+$)/.test(text.trimEnd()) ? "\n" + text : text;
+    return /^(-|[\w-]+$)/.test(text.trimEnd()) ? "\n" + text : text;
 }
 /** Windows accepts so many characters for a program and all its arguments, with the end of the text. */
 const longestWindowsCommand = 32766;

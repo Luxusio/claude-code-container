@@ -1,10 +1,10 @@
 import { spawn } from "node:child_process";
 import { mkdirSync, readdirSync, realpathSync, statSync } from "node:fs";
-import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { ProjectError, type FolderIdentity } from "../domain/registry.js";
 import type { Folders } from "../ports/store.js";
 import { drives } from "./drives.js";
+import { workFolders } from "../../home-layout.js";
 import { realPath, sameSpelling } from "../../real-path.js";
 
 export { realPath };
@@ -20,8 +20,7 @@ function observe(path: string): FolderIdentity | undefined {
 }
 /** Below ~/.ccc like everything that CCC makes, but the content is the user's: CCC never deletes or empties these two. Folders of
  *  earlier versions stay in ~/ccc-sessions, where their projects know them. */
-export const looseFolders = () => join(homedir(),".ccc","sessions");
-export const newProjects = () => join(homedir(),".ccc","projects");
+const {loose:looseFolders,projects:newProjects} = workFolders;
 /** A new empty folder. Fails for a name that is taken, so nobody gets the folder of someone else. */
 function numbered(parent: string, name: string, joint: string): string {
     mkdirSync(parent,{recursive:true,mode:0o700});

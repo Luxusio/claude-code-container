@@ -19,14 +19,19 @@ interface Full extends Run { event: {data?: {app?: {values?: Record<string,strin
 /** What the place around the app does for it. */
 export interface Around { covers(sessions: string[]): void; open(): void; edit(): void; remove(): void; tell?: Tell }
 const past = 20;
+/** The fields on the page, by app, for values that come in later. */
+const shownFields = new Map<string,() => void>();
 /** What was given and not started yet, by app. A widget is made anew when its app or the page changes. */
-const drafts = createDrafts<Record<string,string> | undefined>({fresh:() => undefined,written:Boolean,join:mine => mine});
+const drafts = createDrafts<Record<string,string> | undefined>({fresh:() => undefined,written:Boolean,join:(_,later) => later,moved:(_,id) => shownFields.get(id)?.(),
+    kept:{name:"applet",out:values => values,in:value => value as Record<string,string>}});
 
 /** An app where it stands: its inputs and one button, then how it goes, then the result in the same place. Opened, it also lists what it did before. */
 export function mountApplet(root: HTMLElement, app: App, applet: Applet, {covers,open,edit,remove,tell}: Around): Panel {
     const {rule} = applet, reading = createReading(app), problem = h("div");
     const same = (values: Record<string,string>) => applet.inputs.every(({name}) => values[name] === (applet.values?.[name] ?? ""));
     const fields = inputsOf(applet.inputs,{...applet.values,...drafts.known(applet.id)},values => { if (same(values)) drafts.forget(applet.id); else drafts.set(applet.id,values); }), label = applet.action || "실행";
+    const come = () => { const values = drafts.known(applet.id); if (values) fields.set(values); };
+    shownFields.set(applet.id,come);
     /** The run on show. Without a choice the newest one. `fresh`: the user turned back to the inputs. */
     let chosen: string | undefined, fresh = false, runs: Run[] = [], shown: Full | undefined, sending = false;
     const starting = createIntent();
@@ -118,5 +123,5 @@ export function mountApplet(root: HTMLElement, app: App, applet: Applet, {covers
     const panel = reading.panel({});
     return {ready:panel.ready!,setScope:panel.setScope,dirty:() => drafts.known(applet.id) !== undefined || !!notices.dirty?.(),
         setVisible(next) { panel.setVisible(next); notices.setVisible(next); },
-        dispose() { panel.dispose(); notices.dispose(); covers([]); root.replaceChildren(); }};
+        dispose() { if (shownFields.get(applet.id) === come) shownFields.delete(applet.id); panel.dispose(); notices.dispose(); covers([]); root.replaceChildren(); }};
 }
