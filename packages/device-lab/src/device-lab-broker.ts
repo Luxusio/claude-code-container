@@ -1966,9 +1966,8 @@ function hostBrokerRuntimeFromStatus(ownerId: string, port: number, compatibilit
         port,
         version: typeof record.version === "string" ? record.version : null,
         platform: typeof serviceManager.platform === "string" ? serviceManager.platform : null,
-        command: serviceCommand[0] || null,
-        args: serviceCommand.slice(1),
-        cwd,
+        // Only an older broker tells how it was started. What is not told must not replace what the record knows.
+        ...(serviceCommand.length > 0 ? { command: serviceCommand[0], args: serviceCommand.slice(1), cwd } : {}),
         startedAt: typeof record.startedAt === "string" ? record.startedAt : null,
         processStartToken: typeof processRecord.startToken === "string" ? processRecord.startToken : null,
         source: "broker-status",
@@ -2068,7 +2067,11 @@ function hostBrokerRuntimeFromPortProcess(
     }
     const processIdentity = process.processIdentity || readDeviceRuntimeProcessIdentity(process.pid, { platform });
     if (!processIdentity && !metadataVerified) return deny("process-identity-unavailable");
+    const recorded = persistedMetadataMatches || typeof statusRuntime?.command === "string";
+    const entry = recorded || !commandLineVerified ? undefined
+        : [expectedCliPath ?? []].flat().find(path => isBrokerServeCommand(process, port, path, ownNodeExecutable));
     return {
+        ...(entry ? { command: ownNodeExecutable, args: [entry, "devices", "broker", "serve", "--port", String(port)] } : {}),
         name: DEVICE_BROKER_NAME,
         managedBy: commandLineVerified ? "ccc-host-port" : "ccc-host-port-metadata",
         ownerId,
