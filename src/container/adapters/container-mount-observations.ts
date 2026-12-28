@@ -14,7 +14,7 @@ import type { ContainerMountSourceFacts, ContainerMountVerificationPorts } from 
 import type { RuntimeBindGuard } from "../../runtime/ports/runtime-bind-authority.js";
 import { beginRuntimeBindCreation, settleRuntimeBindCreation } from "../../runtime/adapters/runtime-bind-authority.js";
 import { sameFile } from "../../file-identity.js";
-import { mountMarker } from "../domain/mount-marker.js";
+import { mountMarker } from "../../mount-marker.js";
 import { cccHome } from "../../home-layout.js";
 import { createMountMarker, removeMountMarker } from "./mount-markers.js";
 

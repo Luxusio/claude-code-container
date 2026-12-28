@@ -153,8 +153,9 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
             if (params.thread !== undefined) await Promise.all([store.load(),threads.refresh()]);
             const thread = params.thread === undefined ? undefined : read?.threads.find(t => t.id === params.thread), own = store.project(thread?.project ?? of);
             if (!own) throw error;
-            const refs = sessionOf(thread?.session ?? (params.thread === undefined ? read?.main?.session : undefined))?.refs;
-            return run(await prepared(own,of,thread?.talk ?? (params.thread === undefined ? read?.main?.talk : undefined) ?? (refs ? {checkout:refs.cwdRef,profile:refs.profile} : {}),params.thread === undefined && !read?.main));
+            // With another tool a new main conversation begins, wherever the one so far works.
+            const goesOn = params.thread === undefined && read?.main?.tool === params.tool ? read?.main : undefined, refs = sessionOf(thread?.session ?? goesOn?.session)?.refs;
+            return run(await prepared(own,of,thread?.talk ?? goesOn?.talk ?? (refs ? {checkout:refs.cwdRef,profile:refs.profile} : {}),params.thread === undefined && !goesOn));
         });
         if (!store.project(opened)) await store.load();
         await store.loadSessions(opened);

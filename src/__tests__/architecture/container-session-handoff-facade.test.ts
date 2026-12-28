@@ -64,6 +64,7 @@ vi.mock("child_process", async original => ({
 }));
 vi.mock("fs", async original => ({
     ...await original<typeof import("node:fs")>(),
+    readdirSync: () => [], // The folders of this fixture are empty.
     existsSync: native.exists, statSync: native.stat, lstatSync: native.lstat,
     readFileSync: native.read, writeFileSync: native.write, realpathSync: native.realpath,
     mkdirSync: native.mkdir, openSync: native.open, fstatSync: native.fstat,

@@ -58,11 +58,12 @@ await task("F7","일하는 중에 갑자기 끝남",async t => {
         assert.equal(await log(later).getByText("No response requested.").count(),0,"no words that Claude Code writes for itself");
         assert.equal(t.said.claude.filter(s => s.text.trim().endsWith("오래 걸리는 첫 일")).length,1,"the first long task was asked once");
     });
-    await t.also("home says what the number at it is about",async () => { await later.getByText("홈",{exact:true}).first().click(); await delay(1500); await t.picture(later,"home");
-        // It is about the program that was killed. The session is open again, so the way there has to lead to the talk.
-        await later.getByRole("button",{name:"세션 열기"}).click();
+    await t.also("home leads to the talk that goes on",async () => { await later.getByText("홈",{exact:true}).first().click(); await delay(1500); await t.picture(later,"home");
+        // The session is open again, so no notice about its end is left, and its card leads to the talk.
+        assert.equal(await later.getByRole("button",{name:"세션 열기"}).count(),0);
+        await later.locator('[data-part="work"] [data-job]').first().click();
         await delay(1500);
-        await t.picture(later,"from-notice");
+        await t.picture(later,"from-home");
         await answered(later,"전기가 돌아온 뒤",3000);
     });
     await t.step("the server ends with Ctrl+C",() => server.stop());

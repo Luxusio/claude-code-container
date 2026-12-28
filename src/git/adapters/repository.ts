@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { appendFile, lstat, readFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import { isMountMarker } from "../../container/domain/mount-marker.js";
+import { isMountMarker } from "../../mount-marker.js";
 import { insteadOfGit } from "../../process/adapters/git-places.js";
 import { realPathAsync } from "../../real-path.js";
 import { ServerError } from "../../server/adapters/errors.js";
