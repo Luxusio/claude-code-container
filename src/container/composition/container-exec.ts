@@ -206,9 +206,11 @@ export function createNativeContainerExecPorts(bindings: ContainerExecNativeBind
                 return image && clipboardImageAsPng(target, image);
             } }),
         installProjectTools(target, workdir) {
-            // Keep download progress visible and retain the existing nonfatal shell.
+            // Keep download progress visible. A failure does not stop the session; the setup stays open, so the next one tries again.
             const result = runtimeSpawnSync(["exec", "-w", workdir, target, "sh", "-c",
-                "mise trust -a >/dev/null 2>&1 || true; mise install -y || true"], { stdio: PROGRESS_STDIO });
+                "mise trust -a >/dev/null 2>&1 || true; mise install -y"], { stdio: PROGRESS_STDIO });
+            if (!result.error && !result.signal && result.status !== 0)
+                console.error("Some project tools could not be installed. The next ccc start tries again; or run mise install in a shell of this project.");
             return !result.error && !result.signal && result.status === 0;
         },
         startClipboardBridge(target, connection, readiness = { required: true }) {
