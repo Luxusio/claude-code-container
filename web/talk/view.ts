@@ -85,7 +85,7 @@ function createRooms() {
     const rooms: typeof store = {...store,save() { store.save(); names.save(); }};
     /** By session: the conversation that it shows, if the page has another key for that. A session that goes on with it takes this along.
      *  Kept as long as something of the user is kept there, or the page of the session would not find that after a reload. */
-    const laterKeys = new Map<string,string>(), names = createDrafts<{key: string; since: number; /** Its words may be known a moment later than this. */ found?: true}>({fresh:() => ({key:"",since:0}),written:() => false,join:(_,b) => b,
+    const laterKeys = new Map<string,string>(), names = createDrafts<{key: string; since: number; /** Its words may be known a moment later than this. */ found?: true}>({fresh:() => ({key:"",since:0}),written:() => false,join:(a,b) => a.since > b.since ? a : b,
         kept:{name:"talk-of",out({key,since,found}) { const its = store.known(key); return (its ? roomOut(its) : found) ? {key,since} : undefined; },in:value => ({...value as {key: string; since: number},found:true})},
         moved(from,session) {
             const name = names.known(session);
@@ -332,11 +332,17 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     }
     const sayNew = (text: string, to: Target, tool?: string) => say(crypto.randomUUID(),text,to,tool);
     /** Whether nobody gets it any more. What the server never got needs nothing of it. */
-    async function takeBack(own: ReturnType<typeof pending>[number], {mine,of}: Target) {
+    /** `ended`: the program that it was given to ended without it, so nobody can have it. */
+    async function takeBack(own: ReturnType<typeof pending>[number], {mine,of}: Target, ended: boolean) {
         if (of.session !== undefined) try {
             const {value:{taken}} = await app.change({about:"보낸 말 지우기",of,done:() => undefined,run:send => send<{taken: boolean}>("talkUnsay",{...of,requestId:own.id})});
             // One that nobody knows any more is only here.
-            if (!taken && own.state !== "failed" && (own.state !== "unsure" || mine().answer?.said.some(s => s.id === own.id))) { app.say("그 사이에 전달되어 지울 수 없습니다."); return false; }
+            if (!taken && !ended && own.state !== "failed" && (own.state !== "unsure" || mine().answer?.said.some(s => s.id === own.id))) { app.say("그 사이에 전달되어 지울 수 없습니다."); return false; }
+            // The page may not have read yet what the program entered before it ended.
+            if (ended) {
+                const {entries = [],...now} = await app.request<Answer>("talkRead",{project:of.project,session:of.session,wait:0});
+                if (!pending([own],{...now,entries}).some(o => o.id === own.id)) { app.say("이미 전달된 말입니다."); return false; }
+            }
         } catch (error) { app.failed(error); return false; }
         mine().own.delete(own.id);
         rooms.save();
@@ -344,9 +350,9 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     }
     /** What did not arrive. With an id that the server may have, the same is asked for once more, and nothing has to be taken back.
      *  Otherwise it is a new message, and the old one goes first: if it cannot be taken back, nothing is said. */
-    async function repeat(own: ReturnType<typeof pending>[number], to: Target) {
+    async function repeat(own: ReturnType<typeof pending>[number], to: Target, ended: boolean) {
         if (own.state === "failed") return say(own.id,own.text,to);
-        if (await takeBack(own,to)) await sayNew(own.text,to,own.tool);
+        if (await takeBack(own,to,ended)) await sayNew(own.text,to,own.tool);
     }
     const bytesOf = (data: string) => Uint8Array.from(atob(data),c => c.charCodeAt(0));
     const urlOf = (path: string) => {
@@ -473,8 +479,8 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         // Its program may end before it says a word, for example because it could not be installed. Then nothing more comes of what was said.
         const isDead = (own: (typeof open)[number]) => (own.state === "sending" || own.state === "unsure") && own.session !== undefined && own.session === session?.id && (session.state === "exited" || session.state === "lost");
         for (const own of open) put("own:" + own.id,own.state + isDead(own) + canSay + begins + waits + (own.failed ?? ""),() => {
-            const drop = button("지우기",async () => { if (await takeBack(own,target())) draw(); },{kind:"quiet"});
-            const again = canSay && button(own.state === "kept" ? "보내기" : "다시 보내기",() => repeat(own,target()),{kind:"quiet"});
+            const drop = button("지우기",async () => { if (await takeBack(own,target(),isDead(own))) draw(); },{kind:"quiet"});
+            const again = canSay && button(own.state === "kept" ? "보내기" : "다시 보내기",() => repeat(own,target(),isDead(own)),{kind:"quiet"});
             const note = own.state === "failed" ? [own.failed!,!own.isCommand && nextButton(app,own.next,place()),own.isCommand ? !!session && button("터미널 열기",acts.terminal,{kind:"quiet"}) : again,drop] : isDead(own) ? ["답하기 전에 프로그램이 끝났습니다. 터미널에 까닭이 남아 있습니다.",button("까닭 보기",acts.terminal,{kind:"quiet"}),again,drop] : (own.state === "unsure" || own.state === "sending") && begins ? [waits ? "터미널에서 먼저 답하면 전달됩니다." : "시작하면 전달합니다."] : own.state === "unsure" ? ["전달됐는지 확인하지 못했습니다.",again,drop]
                 : own.state === "refused" ? ["세션이 이 말을 받지 않았습니다.",again,drop]
                 : own.state === "kept" ? ["앞의 일이 끊겨 보내지 않았습니다.",again,drop]
