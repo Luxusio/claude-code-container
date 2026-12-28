@@ -239,7 +239,9 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     const json = (route, body, status = 200) => route.fulfill({status,contentType:"application/json",body:JSON.stringify(body)});
     let blocked = {reason:"login"};
     answers.accountList = route => json(route,{accounts:[{...connected,blocked}],logins:[],real:[],profiles:[{name:"work",accounts:[connected.id]},{name:"default",accounts:[]}]});
-    const inWork = async () => { await open("two"); await choose(page,{environment:"docker"}); await unfold(page); await choose(page,{profile:"work"}); };
+    // The form may have begun with Docker, and it takes this computer by itself once the engine turns out to be missing.
+    const checked = async () => t.until(async () => !(await offeredBy(l("dialog .ui-select[name=environment]"))).some(o => o.includes("확인 중")),"the engine was asked");
+    const inWork = async () => { await open("two"); await checked(); await choose(page,{environment:"docker"}); await unfold(page); await choose(page,{profile:"work"}); };
     await inWork();
     // The form says why before the start.
     await l("dialog").getByText(/회사 계정/).waitFor();

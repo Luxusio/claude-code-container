@@ -21,7 +21,7 @@ color-scheme:dark;
 --size-small:12px;--size:13px;--size-title:15px;--size-head:20px;
 --radius-small:6px;--radius:8px;--radius-card:10px;--radius-dialog:14px;
 --target:28px;--radius-group:12px;
-/* `--edge-field` is the one thin line, and only the box in which the user writes to an agent has it. Everything else that is pressed, typed in or
+/* `--edge-field` is the one thin line, and only what the user types in has it, on `--bg-field`. Everything else that is pressed or
    stands apart has `--ground`, which shows on any other ground too, and `--edge`. Whoever asks the system for more contrast sees both, so that rule must be stronger than the one of the light theme below. */
 --edge:transparent;--edge-field:#ffffff1f;--ground:#ffffff0d;
 --bg-group:#202022;--thumb:#3d3d41;--blue:#7db3ff;--border-control:#89898f;--knob:#fff;--scroll:#ffffff38;

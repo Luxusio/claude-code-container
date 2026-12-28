@@ -15,7 +15,7 @@ small,.quiet{font-size:var(--size-small);color:var(--muted)}
 .plain{border:1px solid var(--edge);background:var(--chip);min-height:var(--target);padding:4px 11px}
 .icon{flex:none;padding:6px}
 .line{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-input:not([type=checkbox]){border:1px solid var(--edge);background-color:var(--chip);border-radius:var(--radius);padding:6px 8px}
+input:not([type=checkbox]){border:1px solid var(--edge-field);background-color:var(--bg-field);border-radius:var(--radius);padding:6px 8px}
 body>aside{display:flex;flex-direction:column;min-height:0;background:var(--bg-side);padding:0 10px}
 body>aside>*{flex:none}
 body>aside button{height:32px;color:var(--text-side);width:100%}

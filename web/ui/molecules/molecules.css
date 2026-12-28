@@ -3,7 +3,7 @@
 .ui-problem{color:var(--text);font-size:var(--size-small);font-weight:550}.ui-problem:empty{display:none}
 .ui-stack{display:grid;gap:10px}.ui-stack:empty{display:none}
 .ui-stack+.ui-stack{margin-top:10px}
-.ui-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:10px}.ui-actions.end{justify-content:flex-end;margin-top:18px}
+.ui-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:10px}.ui-actions.end{justify-content:flex-end;margin-top:16px}.ui-actions.end>.ui-button{min-width:68px;min-height:32px}
 /* Its text, not its unseen edge, stands below the text above. */
 .ui-actions:not(.end)>.ui-button.quiet:first-child{margin-left:-12px}
 .ui-notice{padding:11px 14px;border:1px solid var(--edge);border-radius:var(--radius-group);background:var(--bg-group);color:var(--text);overflow-wrap:anywhere}

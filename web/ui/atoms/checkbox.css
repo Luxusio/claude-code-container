@@ -1,6 +1,9 @@
-.ui-check{display:inline-flex;align-items:center;gap:8px;min-height:var(--target);cursor:pointer}
-.ui-check input{appearance:none;flex:none;display:grid;place-content:center;width:16px;height:16px;margin:0;border:1.5px solid var(--border-control);border-radius:5px;background:none;cursor:pointer}
-.ui-check:hover input{background:var(--hover)}.ui-check input:is(:checked,:indeterminate){border-color:var(--main);background:var(--main)}
-.ui-check input:checked:after{content:"";width:4px;height:8px;margin-top:-2px;border-right:2px solid var(--on-main);border-bottom:2px solid var(--on-main);rotate:45deg}
-.ui-check input:indeterminate:after{content:"";width:8px;height:2px;margin:0;border:0;border-radius:1px;background:var(--on-main);rotate:none}
-.ui-check:has(:disabled){color:var(--muted);cursor:default}
+/* As high as the switch, so both stand in one line. It keeps to the first line of a name that takes several. */
+.ui-check{display:inline-flex;align-items:flex-start;gap:8px;min-height:var(--target);padding-block:max(0px,(var(--target) - 1lh) / 2);cursor:pointer}
+.ui-check input{appearance:none;flex:none;display:grid;place-items:center;width:18px;height:18px;margin:calc((1lh - 18px) / 2) 0;border:1.5px solid var(--border-control);border-radius:5px;background:var(--bg-field);font:inherit;line-height:inherit;cursor:pointer}
+.ui-check:hover input:enabled{border-color:var(--text-soft)}
+.ui-check input:is(:checked,:indeterminate){border-color:var(--main);background:var(--main)}.ui-check:hover input:enabled:is(:checked,:indeterminate){border-color:var(--main-hover);background:var(--main-hover)}
+/* The same mark as in a list of choices. */
+.ui-check input:checked:after{content:"";width:15px;height:15px;background:var(--on-main);mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12.500 4.500 4.500L19 7.500'/%3E%3C/svg%3E") center/contain no-repeat}
+.ui-check input:indeterminate:after{content:"";width:8px;height:2px;border-radius:1px;background:var(--on-main);mask:none}
+.ui-check:has(:disabled){color:var(--muted);cursor:default}.ui-check input:disabled{opacity:.5;cursor:default}
