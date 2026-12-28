@@ -8,24 +8,28 @@ import { texts } from "./words";
 import "./parts/card.css";
 
 /** `missing`: what the user has to do before there is one. */
-interface Androids { missing?: "android-missing" | "android-image-missing"; running: {project: string; session: string; waits?: true}[] }
+interface Fresh { missing?: "android-missing" | "android-image-missing" | "windows-missing"; running: {project: string; session: string; waits?: true}[] }
 interface Holder { project: string; session: string; waits?: true }
 interface Shown extends Browser { holder?: Holder; signingIn?: true }
 type Handy = Omit<Phone,"serial"> & {holder?: Holder}
 
-/** Browsers in which the user signs in once and phones, which agents then borrow, and the Androids that agents have now. */
+/** Browsers in which the user signs in once and phones, which agents then borrow, and the new Androids and Windows that agents have now. */
 export const mount: PanelModule["mount"] = (root,app) => {
     const problem = h("div",{class:"ui-stack"}), list = h("div",{class:"ui-stack"});
     const add = button("추가",() => ask(),{icon:"plus",data:{key:"borrow-add"}});
-    const androids = h("div",{class:"ui-stack"}), mine = h("div",{class:"ui-stack"}), addPhone = button("추가",() => askPhone(),{icon:"plus",data:{key:"borrow-add-phone"}});
+    const androids = h("div",{class:"ui-stack"}), windows = h("div",{class:"ui-stack"}), mine = h("div",{class:"ui-stack"}), addPhone = button("추가",() => askPhone(),{icon:"plus",data:{key:"borrow-add-phone"}});
+    const windowsPart = section("가상 윈도우",[windows],{hint:"AI가 프로그램을 테스트할 때 새로 켜고, 끝나면 버립니다. 이 컴퓨터의 파일과 계정은 들어 있지 않습니다."});
+    windowsPart.hidden = true;
     root.append(problem,section("내 브라우저",[list],{hint:"로그인이 필요한 사이트를 AI가 테스트할 때 빌려줍니다. 평소 쓰는 브라우저와는 별개입니다."}),
         section("내 휴대폰",[mine],{hint:"AI가 만든 앱을 진짜 휴대폰에서 테스트할 때 빌려줍니다. 안드로이드만 됩니다."}),
-        section("가상 안드로이드",[androids],{hint:"AI가 앱을 테스트할 때 새로 켜고, 끝나면 버립니다. 내 계정은 들어 있지 않습니다."}));
+        section("가상 안드로이드",[androids],{hint:"AI가 앱을 테스트할 때 새로 켜고, 끝나면 버립니다. 내 계정은 들어 있지 않습니다."}),windowsPart);
     const reading = createReading(app), browsers = reading.reader({of:() => "all",place:problem,waiting:"불러오는 중",events:["borrow.changed"],
-        read:(_all,signal) => app.request<{browsers: Shown[]; phones: Handy[]; android: Androids}>("borrowList",{},signal),draw(value) {
+        read:(_all,signal) => app.request<{browsers: Shown[]; phones: Handy[]; android: Fresh; windows?: Fresh}>("borrowList",{},signal),draw(value) {
             mine.replaceChildren(...(!value ? [] : value.phones.length ? [...value.phones.map(handy),h("div",{},addPhone)]
                 : [empty("케이블로 한 번 연결해 두면, AI가 허락을 받고 빌려 씁니다.",{title:"아직 휴대폰이 없습니다",action:{label:"휴대폰 추가",run:askPhone}})]));
-            androids.replaceChildren(...(value ? phones(value.android) : []));
+            androids.replaceChildren(...(value ? fresh(value.android,"가상 안드로이드") : []));
+            windowsPart.hidden = !value?.windows;
+            windows.replaceChildren(...(value?.windows ? fresh(value.windows,"가상 윈도우") : []));
             list.replaceChildren(...(!value ? [] : value.browsers.length ? [...value.browsers.map(entry),h("div",{},add)]
                 : [empty("사이트에 한 번 로그인해 두면, AI가 허락을 받고 빌려 씁니다.",{title:"아직 브라우저가 없습니다",action:{label:"브라우저 추가",main:true,run:ask}})]));
         }});
@@ -53,11 +57,11 @@ export const mount: PanelModule["mount"] = (root,app) => {
     void app.request("projectList").then(({projects}) => { for (const {id,name} of projects) names.set(id,name); }).catch(() => undefined);
     const sessionOf = ({project,session}: {project: string; session: string}) => "‘" + (app.sessionName?.(project,session) ?? "세션") + "’ 세션";
     const visit = ({project,session}: {project: string; session: string}) => button("세션 보기",() => { app.select({project,session}); },{kind:"quiet"});
-    function phones({missing,running}: Androids) {
-        if (missing) return [empty(texts[missing],missing === "android-missing" ? {title:"안드로이드 스튜디오가 필요합니다",action:{label:"안드로이드 스튜디오 받기",run:() => { window.open("https://developer.android.com/studio","_blank","noopener"); }}} : {title:"가상 기기가 필요합니다"})];
+    function fresh({missing,running}: Fresh, name: string) {
+        if (missing) return [empty(texts[missing],missing === "android-missing" ? {title:"안드로이드 스튜디오가 필요합니다",action:{label:"안드로이드 스튜디오 받기",run:() => { window.open("https://developer.android.com/studio","_blank","noopener"); }}} : {title:missing === "windows-missing" ? "윈도우 샌드박스가 필요합니다" : "가상 기기가 필요합니다"})];
         if (!running.length) return [h("p",{class:"ui-quiet"},"지금 켜져 있는 것이 없습니다.")];
-        return running.map(own => row({title:sessionOf(own),tone:own.waits ? "wait" : "good",state:own.waits ? "켜는 중" : "켜짐",detail:own.waits ? "켜는 중" : "쓰는 중",data:{android:own.session},stacked:true,
-            actions:[visit(own),button("끄기",() => change("가상 안드로이드 끄기","borrowTurnOff",{session:own.session}).then(() => undefined,app.failed),{data:{key:"borrow-off-" + own.session}})]}));
+        return running.map(own => row({title:sessionOf(own),tone:own.waits ? "wait" : "good",state:own.waits ? "켜는 중" : "켜짐",detail:own.waits ? "켜는 중" : "쓰는 중",data:{fresh:own.session},stacked:true,
+            actions:[visit(own),button("끄기",() => change(name + " 끄기","borrowTurnOff",{session:own.session}).then(() => undefined,app.failed),{data:{key:"borrow-off-" + own.session}})]}));
     }
     const lent = (holder: Holder) => ({tone:holder.waits ? "wait" as const : "good" as const,state:holder.waits ? "허락 기다림" : "빌려줌",detail:sessionOf(holder) + (holder.waits ? "이 허락을 기다립니다" : "에서 쓰는 중")});
     function handy({id,name,holder,agreed:kept}: Handy) {

@@ -31,6 +31,7 @@
     "scripts/claude-link/",
     "scripts/codex-link/",
     "scripts/scrcpy/",
+    "scripts/windows-guest/",
     "scripts/lib/clipboard-x11-sync.sh",
     "scripts/clipboard-helper-darwin.m",
     "README.md",

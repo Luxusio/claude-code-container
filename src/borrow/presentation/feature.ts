@@ -4,13 +4,14 @@ import { ServerError } from "../../server/adapters/errors.js";
 import { action, reading, typed, type FeatureFactory } from "../../server/presentation/feature.js";
 import { chrome, type Chrome } from "../adapters/chrome.js";
 import { android, type Android } from "../adapters/android/index.js";
+import { windows, type Windows } from "../adapters/windows/sandbox.js";
 import { phones as cable, type Phones } from "../adapters/android/usb.js";
 import { browserStore, noteStore, phoneStore } from "../adapters/store.js";
 import { createClean } from "../application/clean.js";
 import { browserKind, phoneKind } from "../application/kinds.js";
 import { createLoans } from "../application/loans.js";
 import { complete, nameFor, siteOf, type Browser, type Note, type Phone } from "../domain/index.js";
-import { Unfit, type Holder, type LoanPorts } from "../ports/index.js";
+import { Unfit, type CleanPorts, type Holder, type LoanPorts } from "../ports/index.js";
 import { withCopy } from "../adapters/files.js";
 import { registerBorrowTools } from "./tools.js";
 
@@ -25,12 +26,13 @@ const restMs = 30 * 60_000;
 const helps: Record<string,string> = {
     "android-missing":"Tell the user: install Android Studio from https://developer.android.com/studio and open it once, so that it loads the emulator. CCC finds it by itself then.",
     "android-image-missing":"Tell the user: open Android Studio, choose Virtual Device Manager under More Actions, and create any device once. That loads an Android. CCC finds it by itself then.",
+    "windows-missing":process.platform === "win32" ? "Tell the user: turn on \"Windows Sandbox\" (Windows 샌드박스) under \"Turn Windows features on or off\", restart the computer, and open Windows Sandbox once. It needs Windows 11 24H2 or newer, and not the Home edition." : "Test without it, or tell the user that this needs CCC on a computer with Windows 11.",
     "android-acceleration":process.platform === "win32" ? "Tell the user: turn on \"Windows Hypervisor Platform\" (Windows 하이퍼바이저 플랫폼) under \"Turn Windows features on or off\", and restart the computer."
         : "Tell the user: virtualization is off on this computer. It is turned on in its firmware settings, on Linux the user also needs access to /dev/kvm.",
 };
 
 /** Devices for agents: browsers in which the user has signed in, and new Androids. See doc/borrow. */
-export const borrowFeature = (device: Chrome = chrome, patience = patienceMs, phones: Android = android, held: Phones = cable): FeatureFactory => ({projects,sessions,services,events,report}) => {
+export const borrowFeature = (device: Chrome = chrome, patience = patienceMs, phones: Android = android, held: Phones = cable, sandbox: Windows = windows): FeatureFactory => ({projects,sessions,services,events,report}) => {
     const store = browserStore(), handy = phoneStore(), notes = noteStore();
     const changed = (project?: string) => { events.publish({type:"borrow.changed",...(project === undefined ? {} : {project})}); };
     const find = (id: string) => {
@@ -73,8 +75,7 @@ export const borrowFeature = (device: Chrome = chrome, patience = patienceMs, ph
             const {serial} = findPhone(id);
             return held.start(serial,may,{all:() => findPhone(id).own,add(own) { changePhone(id,p => { p.own = [...p.own.filter(o => o.app !== own.app),own]; }); }},gone);
         }},phoneKind);
-    const clean = createClean({
-        start:gone => phones.start(gone),
+    const cleanPorts: Omit<CleanPorts,"start"> = {
         explain(error) {
             if (!(error instanceof ServerError || error instanceof Unfit)) report(error);
             return {why:error instanceof Error ? error.message : String(error),...(error instanceof ServerError && Object.hasOwn(helps,error.code) ? {next:helps[error.code]} : {})};
@@ -82,10 +83,11 @@ export const borrowFeature = (device: Chrome = chrome, patience = patienceMs, ph
         tell({project,session},text) { services.delegation?.registry(project)?.tell(session,text,randomUUID()); },
         note:remember,forget,changed,patience:wait,report,
         rest(over) { const timer = setTimeout(over,restMs); timer.unref(); return () => { clearTimeout(timer); }; },
-    });
+    };
+    const clean = createClean({...cleanPorts,start:gone => phones.start(gone)}), cleanWindows = createClean({...cleanPorts,start:gone => sandbox.start(gone)},"Windows");
     services.borrow = {tools(server,project,session) {
         const own = async () => (await sessions.list(project)).sessions.find(s => s.id === session);
-        registerBorrowTools(server,{loans,phones:phoneLoans,clean,async holder(): Promise<Holder | undefined> {
+        registerBorrowTools(server,{loans,phones:phoneLoans,clean,windows:cleanWindows,async holder(): Promise<Holder | undefined> {
             const found = await own();
             return found?.source === "ccc" ? {project,session,local:found.refs.environment !== "docker"} : undefined;
         },async file(path,use) {
@@ -99,13 +101,13 @@ export const borrowFeature = (device: Chrome = chrome, patience = patienceMs, ph
         await device.signIn(id,address,() => { changed(); });
         changed();
     };
-    const leave = events.subscribe(({type,session}) => { if (type === "session.ended" && session) { void loans.sessionEnded(session).catch(report); void phoneLoans.sessionEnded(session).catch(report); void clean.giveBack(session).catch(report); } });
+    const leave = events.subscribe(({type,session}) => { if (type === "session.ended" && session) { void loans.sessionEnded(session).catch(report); void phoneLoans.sessionEnded(session).catch(report); void clean.giveBack(session).catch(report); void cleanWindows.giveBack(session).catch(report); } });
     return {
         actions:{
             borrowList:reading(z.strictObject({}),async () => ({browsers:await Promise.all(store.read().map(async b => {
                 const holder = loans.holder(b.id);
                 return {...b,...(holder ? {holder} : await device.inUse(b.id) ? {signingIn:true as const} : {})};
-            })),phones:handy.read().map(({serial:_serial,...p}) => { const holder = phoneLoans.holder(p.id); return {...p,...(holder ? {holder} : {})}; }),android:{...phones.state(),running:clean.list()}})),
+            })),phones:handy.read().map(({serial:_serial,...p}) => { const holder = phoneLoans.holder(p.id); return {...p,...(holder ? {holder} : {})}; }),android:{...phones.state(),running:clean.list()},...(sandbox.canBe ? {windows:{...sandbox.state(),running:cleanWindows.list()}} : {})})),
             /** Opens a window at once. What stays without a sign-in does no harm. */
             borrowAdd:action(z.strictObject({address}),async ({address}) => {
                 const made = store.update(all => { const made: Browser = {id:randomUUID(),name:nameFor(new URL(address).host,all.map(b => b.name)),address,at:Date.now(),agreed:[]}; all.push(made); return made; });
@@ -134,7 +136,7 @@ export const borrowFeature = (device: Chrome = chrome, patience = patienceMs, ph
                 changed();
                 return {};
             }),
-            borrowTurnOff:action(z.strictObject({session:z.uuid()}),async ({session}) => { await clean.takeBack(session); return {}; }),
+            borrowTurnOff:action(z.strictObject({session:z.uuid()}),async ({session}) => { await Promise.all([clean.takeBack(session),cleanWindows.takeBack(session)]); return {}; }),
             /** The next time this project is asked about again. */
             borrowForget:action(z.strictObject({browser,project:z.uuid()}),({browser,project}) => { change(browser,b => { b.agreed = b.agreed.filter(a => a.project !== project); }); return {}; }),
             borrowRemove:action(z.strictObject({browser}),async ({browser}) => {
@@ -155,15 +157,16 @@ export const borrowFeature = (device: Chrome = chrome, patience = patienceMs, ph
         /** After a sudden end nobody has a browser any more. Whoever had one or waited for it hears that. */
         async start() {
             phones.sweep().catch(report);
+            sandbox.sweep().catch(report);
             const before = notes.read();
             if (!before.length) return;
             notes.update(all => { all.splice(0); });
             for (const {project,session,browser} of before) try {
                 const own = (await sessions.list(project)).sessions.find(s => s.id === session);
-                if (own?.source === "ccc" && own.state === "running") services.delegation?.registry(project)?.tell(session,browser === "android" ? "CCC was restarted, so your Android is gone. Start a new one with device_borrow if you still need it." : "CCC was restarted, so you do not have the user's device any more. Ask for it again if you still need it.",randomUUID());
+                if (own?.source === "ccc" && own.state === "running") services.delegation?.registry(project)?.tell(session,browser === "android" || browser === "windows" ? "CCC was restarted, so your " + (browser === "android" ? "Android" : "Windows") + " is gone. Start a new one with device_borrow if you still need it." : "CCC was restarted, so you do not have the user's device any more. Ask for it again if you still need it.",randomUUID());
             } catch (error) { report(error); }
         },
-        async stop() { leave(); await Promise.all([loans.stop(),phoneLoans.stop(),clean.stop()]); },
+        async stop() { leave(); await Promise.all([loans.stop(),phoneLoans.stop(),clean.stop(),cleanWindows.stop()]); },
     };
 };
 export const createBorrowFeature: FeatureFactory = borrowFeature();
