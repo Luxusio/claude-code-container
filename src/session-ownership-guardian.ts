@@ -57,9 +57,9 @@ function finish(status: 0 | 1 = 0, error?: unknown): void {
     finishing = true;
     if (pendingSends === 0) process.exit(exitStatus);
 }
-// Loaded from the start, because an update can replace the files of this version long before the clean-up. READY does not wait for it.
-const cleaning = import("./session/composition/session-ownership.js");
-cleaning.catch(() => { /* The clean-up reports it. */ });
+let cleaning: Promise<typeof import("./session/composition/session-ownership.js")> | undefined;
+/** Loaded right after READY, which must not wait for it: an update can replace the files of this version long before the clean-up. */
+const loadCleaning = () => cleaning ??= import("./session/composition/session-ownership.js");
 const guardian = createSessionOwnershipGuardian({
     decodeRuntimeInvocation: decodeNativeSessionRuntimeInvocation,
     async validate(binding, receipt, runtimeInvocation) {
@@ -90,7 +90,7 @@ const guardian = createSessionOwnershipGuardian({
     },
     rollback: rollbackCapturedNativeSessionOwnership,
     async cleanup(binding, receipt, containerId, runtimeInvocation) {
-        const { cleanupCapturedNativeSessionOwnership } = await cleaning;
+        const { cleanupCapturedNativeSessionOwnership } = await loadCleaning();
         await cleanupCapturedNativeSessionOwnership(binding, receipt, containerId, runtimeInvocation);
     },
     send(message) {
@@ -107,6 +107,7 @@ const guardian = createSessionOwnershipGuardian({
                 settled = true;
                 clearTimeout(timer);
                 if (error) { exitStatus = 1; reject(error); } else resolve();
+                if (!error && message.type === "ready") loadCleaning().catch(() => { /* The clean-up reports it. */ });
                 pendingSends--;
                 if (finishing && pendingSends === 0) process.exit(exitStatus);
             }
