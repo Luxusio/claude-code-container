@@ -3,6 +3,7 @@ import { lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "os";
 import { join, normalize, posix, resolve } from "path";
 import { containerEngineFailureHint, getRuntimeInfo, runtimeSpawnSync, getRuntimeInvocation, bindNativeRuntimeInvocation, runWithNativeRuntimeInvocation } from "../../container-runtime.js";
+import { readFromEngine } from "../../runtime/adapters/engine-wait.js";
 import { ContainerEngineUnavailableError } from "../../runtime/domain/container-runtime.js";
 import { projectPathsEquivalent } from "../../utils.js";
 import { proveWslBindSourceIdentity } from "../../wsl-bind-source-proof.js";
@@ -168,7 +169,7 @@ function combineLiveSourceProof(
 
 export function readDirectoryMountMarker(containerId: string, markerPath: string) {
     const options = { encoding: "utf-8" as const, stdio: ["pipe", "pipe", "pipe"] as ["pipe", "pipe", "pipe"], timeout: 5000, killSignal: "SIGKILL" as const };
-    const result = runtimeSpawnSync(["exec", containerId, "cat", markerPath], options);
+    const result = readFromEngine(() => runtimeSpawnSync(["exec", containerId, "cat", markerPath], options));
     const engineFailure = result.status !== 0 ? containerEngineFailureHint(result.stderr) : undefined;
     if (engineFailure) throw new ContainerEngineUnavailableError(engineFailure);
     // Only this generated, non-secret challenge may need traversal through a
@@ -638,9 +639,9 @@ function normalizeInspectedTmpfsMounts(inspected: Record<string, unknown>): bool
 }
 
 export function inspectContainerJsonOnce(containerId: string): Record<string, unknown> | null {
-    const result = runtimeSpawnSync(["inspect", "-f", "{{json .}}", containerId],
+    const result = readFromEngine(() => runtimeSpawnSync(["inspect", "-f", "{{json .}}", containerId],
         { encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"], timeout: 5000, killSignal: "SIGKILL" },
-    );
+    ));
     const engineFailure = result.status !== 0 ? containerEngineFailureHint(result.stderr) : undefined;
     if (engineFailure) throw new ContainerEngineUnavailableError(engineFailure);
     if (result.error || result.status !== 0) return null;
