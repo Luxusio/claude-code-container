@@ -361,7 +361,7 @@ export function createBrokerAndroidEmulatorLifecycle<Effect, Receipt>(ports: Bro
         if (!success && running) success = Boolean(name) && await inactive(name!);
         // One that never gave its name and does not take the order either has nothing left to save.
         if (!success && name && running?.silent) {
-            execution = await ports.endAvdProcesses(name, commandLimits);
+            execution = await ports.endAvdProcesses(name, running.silent, commandLimits);
             success = brokerAndroidCommandSucceeded(execution);
         }
         if (success && target) {

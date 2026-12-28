@@ -73,7 +73,7 @@ function execFixture() {
         }),
         setCleanupEnabled: vi.fn<ContainerExecPorts<symbol>["setCleanupEnabled"]>(enabled => { cleanupEnabled = enabled; }), confirmOwnership: vi.fn(async () => { events.push("confirm"); }),
         configLock<T>(operation: () => T) { return operation(); },
-        containerSetup: () => ({ state: "complete", begin: vi.fn(), finish: vi.fn() }),
+        containerSetup: () => ({ state: "complete", begin: vi.fn(), finish: vi.fn(), postpone: vi.fn() }),
         restoreConfig: vi.fn(() => { events.push("restore"); }), ensureUv: vi.fn(), buildMcpConfig: async () => [],
         setupProxy: vi.fn(), containerRunning: () => true, installTools: vi.fn(), ensureClaude: vi.fn(),
         prepareCodexConfig: vi.fn(), assertCodexState: vi.fn(), ensureCodexHarness: vi.fn(), syncClipboard: vi.fn(), ensureSocketAccess: vi.fn(),
@@ -216,11 +216,11 @@ describe("non-destructive Codex launch", () => {
         expect(mock).toHaveBeenCalledTimes(3);
     });
 
-    it.each([["-p", "custom"], ["--profile=custom"]])("does not initialize a daemon under a silently different profile: %j", (...profile) => {
+    it.each([["-p", "custom"], ["--profile=custom"]])("starts a named profile also before Codex ran for the first time: %j", (...profile) => {
         const command = ["codex", ...profile, "resume", "session-id"];
-        const mock = runner(missingDaemon(), probe(0, startHelp));
-        expect(prepare(command, mock)).toEqual(expect.objectContaining({ ok: false, command, status: 1, error: expect.stringMatching(/profile/i) }));
-        expect(mock).toHaveBeenCalledTimes(2);
+        const mock = runner(missingDaemon(), probe(0, startHelp), probe(0));
+        expect(prepare(command, mock)).toEqual(ready(command));
+        expect(mock).toHaveBeenCalledTimes(3);
     });
 
     it("does not block profiles on older CLIs without daemon start support", () => {

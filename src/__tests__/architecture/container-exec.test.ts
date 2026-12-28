@@ -67,7 +67,7 @@ function fixture(options: {running?: boolean; replace?: boolean} = {}) {
         publishSessionReadyInHeldLifecycleLock: vi.fn(), setCleanupEnabled: vi.fn(),
         confirmOwnership: vi.fn(async () => { events.push("confirm"); }),
         configLock<T>(operation: () => T): T { return operation(); },
-        containerSetup: vi.fn(() => ({state: options.running ? "complete" as const : "begun" as const, begin: vi.fn(), finish: vi.fn()})),
+        containerSetup: vi.fn(() => ({state: options.running ? "complete" as const : "begun" as const, begin: vi.fn(), finish: vi.fn(), postpone: vi.fn()})),
         restoreConfig: vi.fn(() => { events.push("restore"); }), ensureUv: vi.fn(), buildMcpConfig: vi.fn(async () => []), setupProxy: vi.fn(),
         containerRunning: id => id !== "setup-id", installTools: vi.fn(), ensureClaude: vi.fn(), prepareCodexConfig: vi.fn(), assertCodexState: vi.fn(), ensureCodexHarness: vi.fn(),
         syncClipboard: vi.fn(), ensureSocketAccess: vi.fn(), isRestartRequired: () => false,
@@ -142,7 +142,7 @@ describe("setup of a container that runs already", () => {
         "this version": () => JSON.stringify({version: 3, pid: process.pid, startToken: processStartToken(process.pid), ownershipKind: "direct"}),
     };
     function joined(state: "unknown" | "begun", others: string[]) {
-        const f = fixture({running: true}), recreate = vi.fn(), setup = {state, begin: vi.fn(), finish: vi.fn()};
+        const f = fixture({running: true}), recreate = vi.fn(), setup = {state, begin: vi.fn(), finish: vi.fn(), postpone: vi.fn()};
         const directory = locksDir(), prefix = "repo-id";
         mkdirSync(directory, {recursive: true, mode: 0o700});
         const files = ["own", ...others.map((_, index) => `other${index}`)].map(name => join(directory, `${prefix}--${name}.lock`));
@@ -181,7 +181,7 @@ describe("setup of a container that runs already", () => {
     });
 
     it("sets up a container that it started itself, although others wait for it", async () => {
-        const f = fixture(), setup = {state: "unknown" as const, begin: vi.fn(), finish: vi.fn()};
+        const f = fixture(), setup = {state: "unknown" as const, begin: vi.fn(), finish: vi.fn(), postpone: vi.fn()};
         f.ports.containerSetup = () => setup;
         f.ports.lockName = path => path === "/owned/session.lock" ? "session.lock" : path;
         f.ports.sessionClaims = () => ["session.lock", "waiting.lock"];
@@ -191,11 +191,12 @@ describe("setup of a container that runs already", () => {
     });
 
     it("does not count an interrupted installation as done", async () => {
-        const f = fixture(), setup = {state: "begun" as const, begin: vi.fn(), finish: vi.fn()};
+        const f = fixture(), setup = {state: "begun" as const, begin: vi.fn(), finish: vi.fn(), postpone: vi.fn()};
         f.ports.containerSetup = () => setup;
         vi.mocked(f.ports.installProjectTools).mockReturnValue(false);
         await f.exec("/repo", ["codex"]);
         expect(setup.finish).not.toHaveBeenCalled();
+        expect(setup.postpone).toHaveBeenCalledExactlyOnceWith("final-id");
 
         const ports = createNativeContainerExecPorts({ensureDirectories: vi.fn(), ensureProjectTools: async () => {}, assetDirectory: "/fixture/dist", trustedCliPath: "/fixture/cli.js"});
         const answers = [{status: 0, signal: null}, {status: 130, signal: null}, {status: null, signal: "SIGINT"}, {status: null, signal: null, error: new Error("no engine")}];

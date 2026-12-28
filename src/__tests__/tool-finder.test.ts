@@ -1,10 +1,12 @@
-import { chmodSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { FeatureContext } from "../server/presentation/feature.js";
 import { choose, localTools, startOf } from "../tool/adapters/local.js";
 import { officialFolder } from "../tool/adapters/official.js";
 import { createFinder, type Answer, type Ports } from "../tool/application/finder.js";
 import { versionIn } from "../tool/domain/index.js";
+import { createToolFeature } from "../tool/presentation/feature.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
 // The PATH that Windows keeps for the user names real tools of this computer.
@@ -113,6 +115,28 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); });
 const says = (version: string) => `console.log("codex-cli ${version}")`;
+
+it.skipIf(windows)("starts a tool that npm of a version manager installed, though PATH has no Node.js", async () => {
+    const managed = join(home,"node/bin/codex");
+    program("node/bin","codex",says("2.0.0"));
+    writeFileSync(managed,`#!/usr/bin/env node\nrequire(${JSON.stringify(managed + ".js")});\n`);
+    const tools = program("tools","mise",`console.log(${JSON.stringify(managed)})`);
+    writeFileSync(tools,`#!/bin/sh\necho ${managed}\n`);
+    vi.stubEnv("PATH",dirname(tools));
+    expect((await localTools.find("codex",home)).found).toMatchObject({file:process.execPath,args:[managed],path:managed,version:"2.0.0"});
+    // The Node.js that npm belongs to goes first.
+    symlinkSync(process.execPath,join(home,"node/bin/node"));
+    writeFileSync(managed,`#!/usr/bin/env node\n\nrequire(${JSON.stringify(managed + ".js")});\n`);
+    expect((await localTools.find("codex",home)).found).toMatchObject({file:join(home,"node/bin/node"),args:[managed]});
+});
+
+it("takes only a full path from the user", async () => {
+    const {actions} = createToolFeature({events:{publish:vi.fn()}} as unknown as FeatureContext), {input,run} = actions!.toolChoose;
+    expect(input.safeParse({tool:"codex",file:"bin/codex"}).success).toBe(false);
+    const own = program("own","codex",says("3.0.0"));
+    await run(input.parse({tool:"codex",file:`"${own}"`}) as never);
+    expect((await localTools.find("codex",home)).found).toMatchObject({source:"chosen",path:own});
+});
 
 it("finds a real program in PATH, by the version manager, and by the choice of the user", async () => {
     const own = program("own","codex",says("3.0.0")), managed = program("node/bin","codex",says("2.0.0")), broken = program("shims","codex","console.error('No version is set for shim: codex'); process.exit(1)");

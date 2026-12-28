@@ -47,14 +47,14 @@ describe("inward synchronous MCP regeneration", () => {
             expect(() => createMcpConfigRegenerator({ ...absent, [name]: value } as never)).toThrow(name);
         }
     });
-    it("retains host arrays and unknown primitive entries without schema hardening", () => {
+    it("retains host arrays and leaves out an entry that is no server", () => {
         const array = selectHostMcpServers({mcpServers: [{command: "node"}]});
         expect(Array.isArray(array)).toBe(true);
         const map: Record<string, McpServerConfig> = {};
         expect(forwardHostMcpServers(map, array)).toEqual(["0"]);
-        expect(forwardHostMcpServers(map, { scalar: 42 } as never)).toEqual(["scalar"]);
-        expect(map.scalar).toEqual({});
-        expect(() => forwardHostMcpServers(map, { bad: null } as never)).toThrow(TypeError);
+        const skipped: string[] = [];
+        expect(forwardHostMcpServers(map, { scalar: 42, bad: null, good: { command: "node" } } as never, false, name => { skipped.push(name); })).toEqual(["good"]);
+        expect([Object.keys(map), skipped]).toEqual([["0", "good"], ["scalar", "bad"]]);
     });
     it("constructs without effects and publishes Codex inside the lock before Claude", () => {
         const f = fixture(undefined, JSON.stringify({ mcpServers: { remote: { url: "http://localhost:7/sse" } } }));

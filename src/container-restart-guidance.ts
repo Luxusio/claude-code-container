@@ -71,7 +71,7 @@ export function formatContainerLifecycleCommandHint(request: {
 
 /** Refusals of CCC that have no code. Their message is for the user as well, and a stack would hide it. They are known by name,
  *  so that this file does not load what defines them. */
-const refusals = ["ContainerEngineUnavailableError", "ContainerReplacementDeclinedError", "ContainerRestartRequiredError", "ContainerSilentError", "ContainerSocketAccessError",
+const refusals = ["ContainerReplacementDeclinedError", "ContainerRestartRequiredError", "ContainerSilentError", "ContainerSocketAccessError",
     "DamagedWorkspaceMetadataError", "FolderAttachError", "FolderInUseError"];
 
 /** The error that CCC raised on purpose or foresaw, also when a step around it added its own. */

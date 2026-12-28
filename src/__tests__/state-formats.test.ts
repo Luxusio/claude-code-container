@@ -25,6 +25,7 @@ import "../git/adapters/settings.js";
 import { sessionNotices } from "../inbox/adapters/sessions.js";
 import { noticeStore } from "../inbox/adapters/store.js";
 import * as integration from "../integration/adapters/store.js";
+import { runningServers } from "../plugin/adapters/leftovers.js";
 import * as plugin from "../plugin/adapters/state.js";
 import { registry } from "../project/adapters/store.js";
 import { nativeStore } from "../repository/adapters/store.js";
@@ -55,7 +56,7 @@ const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", now = () => 0, report = (erro
 function makeStores() {
     for (const make of [appletStore,proposalStore,automation.ruleStore,automation.sessionStore,automation.beforeStore,startStore,documentStore,environment.settingsStore,
         environment.operationStore,environment.requestStore,noticeStore,integration.settingsStore,integration.roomStore,integration.recordStore,integration.secretStore,
-        plugin.stateStore,plugin.secretStore,nativeStore,archivedTalks,closedSessions,laterArchives,restoredSessions,readOperations]) make();
+        plugin.stateStore,plugin.secretStore,runningServers,nativeStore,archivedTalks,closedSessions,laterArchives,restoredSessions,readOperations]) make();
     assistantState(0);
     taskStore(id);
     threadStore(id);

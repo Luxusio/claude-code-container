@@ -301,6 +301,35 @@ function foreignTables(block: readonly TomlStatement[], again: readonly string[]
     });
 }
 
+/** What the user sets for a server in Codex itself, and what Codex saves there when the user allows a tool for good. */
+const ofUser = new Set(["enabled", "required", "startup_timeout_sec", "startup_timeout_ms", "tool_timeout_sec", "enabled_tools", "disabled_tools", "default_tools_approval_mode"]);
+/** These settings of the servers in the block: `lines` for the table of a server itself, `tables` for those below it. */
+function userSettings(configToml: string): Map<string, {lines: string; tables: string}> {
+    const statements = tomlStatements(configToml), found = new Map<string, {lines: string; tables: string}>();
+    const at = (mark: string) => statements.findIndex(({raw}) => raw.trim() === mark);
+    const begin = at(CODEX_MANAGED_BEGIN), end = at(CODEX_MANAGED_END);
+    let path: string[] = [];
+    for (const {raw, code} of begin === -1 || end < begin ? [] : statements.slice(begin + 1, end)) try {
+        if (isTomlTableHeader(code)) path = tomlKeyComponents(code.trim().replace(/^\[+|\]+$/g, "").trim()) ?? [];
+        const [servers, name, below] = path;
+        if (servers !== "mcp_servers" || name === undefined || !raw.trim()) continue;
+        const own = found.get(name) ?? {lines: "", tables: ""}, key = /^\s*([^=]+?)\s*=/.exec(code)?.[1];
+        const line = raw.endsWith("\n") ? raw : raw + "\n";
+        if (below === "tools") own.tables += line;
+        else if (below === undefined && !isTomlTableHeader(code) && key !== undefined) {
+            const [first] = tomlKeyComponents(key) ?? [];
+            if (first === "tools" || ofUser.has(first)) own.lines += line;
+        }
+        found.set(name, own);
+    } catch { /* A key that CCC cannot read is none of these. */ }
+    return found;
+}
+/** Only what CCC does not write into the table itself: a key may stand there once. */
+function withUserSettings(block: string, own: {lines: string; tables: string} | undefined, server: McpServerConfig): string {
+    const lines = tomlStatements(own?.lines ?? "").filter(({code}) => !Object.hasOwn(server, tomlKeyComponents(/^\s*([^=]+?)\s*=/.exec(code)![1])![0])).map(({raw}) => raw).join("").trimEnd();
+    return [block + (lines && "\n" + lines), own?.tables.trimEnd()].filter(Boolean).join("\n\n");
+}
+
 /** Whether these settings of Codex choose a service that knows no login of OpenAI. Codex then asks for none. */
 export function hasOtherModelProvider(configToml: string): boolean {
     let table: string[] = [], chosen: string | undefined;
@@ -398,11 +427,12 @@ export function renderCodexManagedMcpConfig(mcpServers: Record<string, McpServer
     const preserved = stripCodexManagedMcpTables(existing, Object.keys(mcpServers), earlier);
     // A second table of the same name would make the whole file unreadable. The user's own one counts.
     const defined = definedServers(tomlStatements(preserved)), servers = hasClosedServers(preserved) ? [] : Object.entries(mcpServers).filter(([name]) => !defined.has(name));
+    const own = userSettings(existing);
     const managedBlock = [
         CODEX_MANAGED_BEGIN,
         CODEX_MANAGED_NOTE,
         CODEX_MANAGED_NAMES + JSON.stringify(servers.map(([name]) => name)),
-        ...servers.map(([name, server]) => codexMcpServerBlock(name, server)),
+        ...servers.map(([name, server]) => withUserSettings(codexMcpServerBlock(name, server), own.get(name), server)),
         CODEX_MANAGED_END,
     ].join("\n\n");
 

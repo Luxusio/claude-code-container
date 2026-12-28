@@ -5,14 +5,25 @@ export const CODEX_DAEMON_PACKAGE_BOOTSTRAP = String.raw`
 import fcntl, json, os, platform, shutil, subprocess, tempfile
 root = '/home/ccc/.codex/packages/app-server-daemon'
 current = root + '/current'
-if os.path.isfile(current + '/bin/codex') and os.access(current + '/bin/codex', os.X_OK):
-    raise SystemExit(0)
-help = subprocess.run(['/home/ccc/.local/bin/mise', 'exec', 'node@24', '--', 'codex', 'app-server', 'daemon', 'start', '--help'], capture_output=True, text=True, timeout=10)
-if help.returncode != 0 or 'app-server daemon start' not in help.stdout:
-    raise SystemExit(0)
+def usable(): return os.path.isfile(current + '/bin/codex') and os.access(current + '/bin/codex', os.X_OK)
+# The version that CCC chose earlier. A package that the user or Codex put there is never replaced.
+def chosen():
+    name = os.readlink(current) if os.path.islink(current) else ''
+    return name[len('ccc-cli-'):] if name.startswith('ccc-cli-') else None
+def order(version):
+    release, _, early = version.partition('-')
+    return ([int(part) if part.isdigit() else 0 for part in release.split('.')], not early, [(part.isdigit(), int(part) if part.isdigit() else 0, part) for part in early.split('.')])
+if usable() and chosen() is None: raise SystemExit(0)
 node = subprocess.check_output(['/home/ccc/.local/bin/mise', 'exec', 'node@24', '--', 'node', '-p', 'process.execPath'], text=True).strip()
 launcher = os.path.dirname(node) + '/codex'
 package = os.path.dirname(os.path.dirname(os.path.realpath(launcher)))
+# Containers with an older Codex share this folder, and leave a newer choice alone.
+if usable():
+    with open(package + '/package.json') as metadata: installed = json.load(metadata)['version']
+    if order(installed) <= order(chosen()): raise SystemExit(0)
+help = subprocess.run(['/home/ccc/.local/bin/mise', 'exec', 'node@24', '--', 'codex', 'app-server', 'daemon', 'start', '--help'], capture_output=True, text=True, timeout=10)
+if help.returncode != 0 or 'app-server daemon start' not in help.stdout:
+    raise SystemExit(0)
 with open(package + '/package.json') as metadata:
     if json.load(metadata).get('name') != '@openai/codex':
         raise RuntimeError('Cannot identify the installed official Codex package')
@@ -39,11 +50,13 @@ with open(root + '/.ccc-package.lock', 'a') as lock:
     fcntl.flock(lock, fcntl.LOCK_EX)
     # Copies that a time limit or an ending container cut off.
     for name in os.listdir(root):
-        if name.startswith('.ccc-package-'): shutil.rmtree(root + '/' + name, ignore_errors=True)
-    # The package that CCC chose earlier is gone. Nobody can start anything through this link.
-    if os.path.islink(current) and not os.path.exists(current) and os.readlink(current).startswith('ccc-cli-'): os.unlink(current)
-    if os.path.lexists(current):
-        if os.path.isfile(current + '/bin/codex') and os.access(current + '/bin/codex', os.X_OK): raise SystemExit(0)
+        if not name.startswith('.ccc-package-'): continue
+        if os.path.islink(root + '/' + name): os.unlink(root + '/' + name)
+        else: shutil.rmtree(root + '/' + name, ignore_errors=True)
+    before = chosen()
+    if usable() and (before is None or order(version) <= order(before)): raise SystemExit(0)
+    # Where the package that CCC chose earlier is gone, nobody can start anything through this link.
+    if os.path.lexists(current) and (before is None or os.path.exists(current) and not usable()):
         raise RuntimeError('Existing daemon package selection requires repair; it was preserved')
     destination = root + '/ccc-cli-' + version
     if not os.path.lexists(destination):
@@ -58,7 +71,11 @@ with open(root + '/.ccc-package.lock', 'a') as lock:
     else:
         if os.path.islink(destination) or subprocess.check_output([destination + '/bin/codex', '--version'], text=True).strip() != expected:
             raise RuntimeError('Existing cached daemon package does not match the installed CLI')
-    os.symlink(os.path.basename(destination), current)
+    os.symlink(os.path.basename(destination), root + '/.ccc-package-current')
+    os.replace(root + '/.ccc-package-current', current)
+    # The package before can still run in another container.
+    for name in os.listdir(root):
+        if name.startswith('ccc-cli-') and name not in ('ccc-cli-' + version, 'ccc-cli-' + str(before)): shutil.rmtree(root + '/' + name, ignore_errors=True)
 print('Codex daemon package prepared from the installed CLI')
 `;
 

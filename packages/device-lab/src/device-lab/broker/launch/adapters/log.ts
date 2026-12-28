@@ -1,6 +1,7 @@
 import { randomBytes } from "crypto";
-import { closeSync, constants as fsConstants, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, unlinkSync } from "fs";
+import { closeSync, constants as fsConstants, fchmodSync, lstatSync, mkdirSync, openSync, readdirSync, unlinkSync } from "fs";
 import { join } from "path";
+import { sameFile, sameOpenedFile, statOfOpened, statOfPath } from "@ccc/device-lab/providers/adapters/state/file-identity.mjs";
 
 function deviceBrokerLogDirectoryChain(root: string): string[] {
     return [root, join(root, "broker"), join(root, "broker", "logs")];
@@ -54,23 +55,20 @@ export function createHostBrokerLogFile(root: string) {
         let descriptor: number | null = null;
         try {
             descriptor = openSync(path, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | noFollow, 0o600);
-            const opened = fstatSync(descriptor);
-            const current = lstatSync(path);
-            if (!opened.isFile() || !current.isFile() || current.isSymbolicLink() || opened.nlink !== 1 || current.nlink !== 1
-                || (opened.dev !== 0 && current.dev !== 0 && opened.dev !== current.dev)
-                || (opened.ino !== 0 && current.ino !== 0 && opened.ino !== current.ino)) {
+            const opened = statOfOpened(descriptor);
+            const current = statOfPath(path);
+            if (!sameOpenedFile(opened, current)) {
                 throw new Error("host-broker-log-file-invalid");
             }
             try { fchmodSync(descriptor, 0o600); } catch { /* best effort on non-POSIX filesystems */ }
             return { path, descriptor, discardEmpty() {
                 // Only the launch that created this file can retire it this early.
                 try {
-                    if (!opened.ino || !opened.dev || !opened.birthtimeMs) return;
+                    if (!opened.ino || !opened.dev || !opened.birthtimeNs) return;
                     if (!deviceBrokerLogDirectoryChain(root).every(dir => lstatSync(dir).isDirectory())) return;
-                    const live = lstatSync(path);
-                    if (live.isFile() && live.nlink === 1 && live.size === 0
-                        && live.dev === opened.dev && live.ino === opened.ino
-                        && live.birthtimeMs === opened.birthtimeMs) unlinkSync(path);
+                    const live = statOfPath(path);
+                    if (live.isFile() && live.nlink === 1n && live.size === 0n
+                        && sameFile(live, opened) && live.birthtimeNs === opened.birthtimeNs) unlinkSync(path);
                 } catch { /* losing cleanup authority must not fail the launch */ }
             } };
         } catch (error) {

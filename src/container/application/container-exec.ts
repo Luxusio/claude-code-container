@@ -232,7 +232,7 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
                 // Skip heavy setup if an earlier session finished it for this run of the
                 // container. A session that was stopped in between leaves no record.
                 const setup = ports.containerSetup(readyContainerName);
-                // A session of an earlier version set the container up without a record. While others work in it, nothing is installed
+                // A session of an earlier version set the container up without a record, or some project tools failed. While others work in it, nothing is installed
                 // under their hands: the setup waits for a start without them.
                 const leave = setup.state === "unknown" && !invocationStartedContainers.has(readyContainerName)
                     && ports.sessionClaims(sessionContainerPrefix, sessionLockFile).some(claim => claim !== ports.lockName(sessionLockFile));
@@ -272,6 +272,7 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
                 if (needsSetup) {
                     ports.report({ kind: "progress", phase: "mise" });
                     if (ports.installProjectTools(readyContainerName, projectMountPath) !== false) setup.finish(readyContainerName);
+                    else setup.postpone(readyContainerName);
                 }
 
                 // This is deliberately the final restart-capable readiness step. A

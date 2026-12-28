@@ -41,21 +41,23 @@ const outputGone = "이 세션의 출력은 더 이상 남아 있지 않습니�
 /** How often a window asks for an input that another one may have left. */
 const askEvery = 4000;
 /** A program chose the text of the link, so the user sees where it leads. xterm would ask in English, and its way to open a page fails in the desktop app. */
-async function openLink(address: string) {
+async function openLink(address: string, signal: AbortSignal) {
     const {href} = new URL(address);
-    if (await ask({title:"링크를 열까요?",text:"터미널의 프로그램이 표시한 주소입니다.\n" + href,action:"열기"})) window.open(href,"_blank","noopener,noreferrer");
+    if (await ask({title:"링크를 열까요?",text:"터미널의 프로그램이 표시한 주소입니다.\n" + href,action:"열기",signal})) window.open(href,"_blank","noopener,noreferrer");
 }
 const wait = (ms: number) => new Promise<void>(done => setTimeout(done,ms));
 
 /** One terminal on screen. It can be hidden, moved and removed without touching the process. */
 export function openTerminal(target: TerminalTarget, ports: TerminalPorts, interactive: boolean) {
     const root = h("div",{class:"term-screen",hidden:true});
+    /** Ends when the terminal is hidden, and its question with it. */
+    let looking = new AbortController();
     const term = new Terminal({allowProposedApi:true,disableStdin:true,scrollback:5000,convertEol:!interactive,
         fontFamily:'"SFMono-Regular", Menlo, Consolas, "D2Coding", "Malgun Gothic", monospace',fontSize:13,lineHeight:1.2,
         // Programs choose their colors for a black or a white terminal. Text stays readable in both themes.
         theme:terminalTheme(),minimumContrastRatio:4.5,
         // xterm passes only http and https on.
-        linkHandler:{activate:(_event,address) => { void openLink(address); }}});
+        linkHandler:{activate:(_event,address) => { void openLink(address,looking.signal); }}});
     const offTheme = onTheme(() => {
         const next = terminalTheme();
         if (JSON.stringify(next) !== JSON.stringify(term.options.theme)) term.options.theme = next;
@@ -145,8 +147,13 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         if (event.type === "keydown") root.addEventListener("copy",() => { setTimeout(() => term.clearSelection(),0); },{once:true});
         return true;
     }
-    // On a Mac only Option can select while a program takes the mouse. Otherwise it goes on selecting columns.
-    root.addEventListener("mousedown",() => { term.options.macOptionClickForcesSelection = term.modes.mouseTrackingMode !== "none"; },true);
+    // On a Mac only Option can select while a program takes the mouse. Otherwise it goes on selecting columns, and a click moves the cursor
+    // with arrow keys. Such a program would take those for its own.
+    root.addEventListener("mousedown",() => {
+        const taken = term.modes.mouseTrackingMode !== "none";
+        term.options.macOptionClickForcesSelection = taken;
+        term.options.altClickMovesCursor = !taken;
+    },true);
     // Every other state in which keys are not taken has its own note.
     root.addEventListener("keydown",event => {
         const types = event.key.length === 1 || event.key === "Enter";
@@ -239,7 +246,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     async function read() {
         if (reading || drained || !shown()) return;
         reading = true;
-        let delay = 0;
+        let delay = 0, late = false;
         const mark = input.mark(), own = abort = new AbortController();
         try {
             const doubt = input.doubt();
@@ -252,9 +259,12 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
                 return;
             }
             const focused = document.hasFocus();
-            // Ask again at once while it is not known who may type.
+            // Hiding the terminal meanwhile takes this back.
+            late = !following;
+            following = true;
+            // Ask again at once while it is not known who may type. What was printed while nobody looked comes without waiting, or what follows would pass for old too.
             const settled = status.state !== "connecting" && status.connected && (!status.owner || input.lease() !== undefined);
-            const output = await ports.request<Output>("sessionRead",{...holder,after:cursor,wait:focused && settled ? 5000 : 0},own.signal);
+            const output = await ports.request<Output>("sessionRead",{...holder,after:cursor,wait:focused && settled && !late ? 5000 : 0},own.signal);
             if (disposed) return;
             // An answer from before a claim or a failed input says nothing about the input right now.
             const current = mark === input.mark();
@@ -263,11 +273,10 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             tell({connected:true,trouble:undefined,...(current ? {owner:output.owner} : {}),...(status.state === "connecting" ? {state:output.state} : {})});
             const {picture,sizes = [],end,console:build} = output;
             if (build !== undefined && term.options.windowsPty?.buildNumber !== build) term.options.windowsPty = {backend:"conpty",buildNumber:build};
-            if (output.gap || !following) {
+            if (output.gap || late) {
                 replaying = true;
                 if (end !== undefined) goal = end;
             }
-            following = true;
             if (!sizes.length && !status.owner) sized(output);
             if (output.gap) {
                 const lost = output.missing ? output.missing.to - output.missing.from : 0;
@@ -305,8 +314,8 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             if (!output.data && !focused) delay = 1000;
             else if (!output.data) delay = 40;
         } catch (error) {
+            if (late || !own.signal.aborted) following = false;
             if (disposed || own.signal.aborted) return;
-            following = false;
             const {code} = error as RequestError;
             if (code === "not-found" || code === "owner-absent") {
                 drained = true;
@@ -346,7 +355,12 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         onSent(listener: () => void) { sent.add(listener); return () => { sent.delete(listener); }; },
         onStatus(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
         /** Only stops reading and drawing. Hiding the element is up to its owner, because that takes the keyboard focus. */
-        setVisible(next: boolean) { visible = next; wake(); },
+        setVisible(next: boolean) {
+            if (!next) looking.abort();
+            else if (looking.signal.aborted) looking = new AbortController();
+            visible = next;
+            wake();
+        },
         wake,
         focus() { if (opened) term.focus(); },
         /** A line was begun here and not handed over. */
@@ -383,6 +397,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         disposed: () => disposed,
         dispose() {
             disposed = true;
+            looking.abort();
             clearTimeout(timer);
             cancelAnimationFrame(frame);
             abort?.abort();

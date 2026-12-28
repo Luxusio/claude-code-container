@@ -55,7 +55,7 @@ it("tells where it could not look, and still finds the others",async () => {
     const seen = async (wrong: (action: string, params: object) => boolean) => { const {prepared,unknown} = await preparedContainers(failing(wrong),nothing); return [prepared.map(p => p.name).sort(),unknown.sort()]; };
     expect(await seen((action,params) => action === "environmentState" && "project" in params && params.project === "p2")).toEqual([["/old/ccc-old","shop"],["blog","shop · work"]]);
     expect(await seen(action => action === "projectList")).toEqual([["/old/ccc-old"],["연결된 프로젝트"]]);
-    expect(await seen(action => action === "environmentLeft")).toEqual([["blog","shop"],["shop · work","연결을 끊은 폴더"]]);
+    expect(await seen(action => action === "environmentLeft")).toEqual([["blog","shop"],["shop · work","목록에 없는 폴더"]]);
 });
 it("does not wait longer than allowed for a server that hangs",async () => {
     const {ask} = server([{}]), {prepared} = await preparedContainers(ask,nothing), started = Date.now();

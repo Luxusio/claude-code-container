@@ -1,4 +1,4 @@
-import type { Outcome, References, RepositorySummary, Request, Status } from "../../src/git/domain/model";
+import type { Outcome, Preview, References, RepositorySummary, Request, Row, Status } from "../../src/git/domain/model";
 import { RequestError, type App, type Change, type Scope, type Send } from "../app/contract";
 import { createIntent, mayBeDone } from "../app/change";
 import type { Choices } from "./choices";
@@ -219,6 +219,12 @@ export class Folder {
     }
     /** The state of now, also while the panel is hidden and reads nothing for itself. */
     now() { return this.app.request<Status>("gitStatus",{project:this.scope.project,checkout:this.checkout}); }
+    /** Which of these staged files nobody could stage again, because Git ignores them. */
+    async onlyStaged(rows: Row[]): Promise<Set<string>> {
+        if (!rows.some(r => ["A","C","R"].includes(r.code))) return new Set();
+        const {facts:{ignored = []}} = await this.app.request<Preview>("gitPreview",{project:this.scope.project,checkout:this.checkout,request:{kind:"unstage",files:rows.map(r => r.id)}});
+        return new Set(ignored);
+    }
     private apply(next: Status) {
         const before = this.status, listed = this.repositories.find(r => r.checkout === this.checkout);
         this.status = next;

@@ -1,5 +1,5 @@
-import { workspaceMark } from "./workspace-command.js";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { workspaceMark } from "./workspace-command.js";
 import { basename, dirname, join, resolve } from "node:path";
 import type { WorkspaceEntry } from "../domain/source-entry.js";
 import { pathExistsStrict } from "./file-identity.js";
@@ -109,7 +109,9 @@ export function unmanagedPathRefusal(path: string, content: PathContent): string
             return `workspace holds a linked Git worktree whose registration is broken: ${where}`
                 + " — your files are there and only the link is broken;"
                 + " `git worktree repair` relinks it, and ccc offers to do that when the"
-                + " worktree is its own — move it out of the workspace to keep it" + anyway;
+                + " worktree is its own — move it out of the workspace to keep it" + anyway
+                // For another one nobody can tell what would be lost, so there -f refuses as well.
+                + " if it is its own, or delete it yourself";
         case "absent":
             // Not reachable from either veto — both guard with `existsSync` first — but this
             // function is exported and enumerable, and without this arm `absent` fell through

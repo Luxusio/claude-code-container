@@ -228,12 +228,18 @@ it("leaves nothing on the signal of a trigger that asks for years", async () => 
 
 it("tells once about each time that a channel cannot be read, whatever failed first", async () => {
     const told: string[] = [], end = new AbortController(), before = process.cwd();
-    const refused = {body:{ok:false,error:"not_in_channel"}}, lost = {drop:"before" as const};
-    let next: object | undefined = lost, asked = 0;
-    service.answer(method => { if (method !== "conversations.history") return undefined; asked++; return next; });
+    const refused = {ok:false,error:"not_in_channel"}, lost = "lost", fine = {ok:true,messages:[]};
+    let next: object | string = lost, asked = 0;
+    // No real connection: it has timers of its own, and would answer after a time that nothing here controls.
+    vi.stubGlobal("fetch",async (address: URL) => {
+        if (!address.pathname.endsWith("/conversations.history")) return Response.json({ok:true,user_id:"UBOT00001",url:"https://shop.slack.com/"});
+        asked++;
+        if (typeof next === "string") throw new TypeError(next);
+        return Response.json(next);
+    });
     process.chdir(home);
     vi.useFakeTimers({toFake:["setTimeout","clearTimeout"]});
-    const look = async (answer: object | undefined) => {
+    const look = async (answer: object | string) => {
         const already = asked;
         next = answer;
         while (asked === already) { await vi.advanceTimersByTimeAsync(10000); await new Promise(done => setImmediate(done)); }
@@ -250,7 +256,7 @@ it("tells once about each time that a channel cannot be read, whatever failed fi
         await look(refused);
         for (let i = 0; i < 7; i++) await look(lost);
         expect(told).toHaveLength(1);
-        await look(undefined);
+        await look(fine);
         for (let i = 0; i < 5; i++) await look(lost);
         expect(told).toHaveLength(1);
         await look(lost);
@@ -258,6 +264,7 @@ it("tells once about each time that a channel cannot be read, whatever failed fi
         expect(told).toEqual([expect.anything(),expect.stringContaining("연결하지 못했습니다")]);
     } finally {
         end.abort();
+        vi.unstubAllGlobals();
         vi.useRealTimers();
         process.chdir(before);
     }
