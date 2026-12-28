@@ -119,18 +119,23 @@ describe("finite container installation policy", () => {
         const f = fixture(); f.state.uv = { kind }; f.app.ensureUv("target"); expect(f.calls).toEqual(kind === "available" ? ["uv-probe"] : ["uv-probe", "uv-install"]);
         expect(f.events).toEqual(kind === "available" ? [] : [{ kind: "uv-installing" }]);
     });
+    it("goes on without uv when it cannot be installed", () => {
+        const f = fixture(); f.state.uv = { kind: "missing" }; f.state.effects["uv-install"] = { kind: "failed", reason: "timeout", evidence: f.evidence };
+        f.app.ensureUv("target");
+        expect(f.failures).toEqual([]); expect(f.events).toEqual([{ kind: "uv-installing" }, { kind: "uv-missing", reason: "timeout" }]);
+    });
     it.each(["timeout", "failure"] as const)("refuses uv %s without installation", reason => {
         const f = fixture(); f.state.uv = { kind: "failed", reason, evidence: f.evidence }; expect(() => f.app.ensureUv("target")).toThrow("refused");
         expect(f.calls).toEqual(["uv-probe"]); expect(f.events).toEqual([]); expect(f.failures).toEqual([[{ kind: "uv-probe-failed", reason }, f.evidence]]);
     });
     it.each([
         ["claude-install", "claude-install"], ["runtime", "npm-runtime"], ["npm-install", "npm-install"],
-        ["wrapper", "npm-wrapper"], ["index", "bubblewrap-update"], ["bubble-install", "bubblewrap-install"], ["uv-install", "uv-install"],
+        ["wrapper", "npm-wrapper"], ["index", "bubblewrap-update"], ["bubble-install", "bubblewrap-install"],
     ] as const)("stops after failed %s mutation", (stage, mutation) => {
         const f = fixture(); f.state.effects[stage] = { kind: "failed", reason: "failure", evidence: f.evidence };
         f.state.claude = { kind: "install-needed" }; f.state.cache = { kind: "missing" }; f.state.bubble = [{ kind: "missing" }]; f.state.uv = { kind: "missing" };
-        const run = stage === "claude-install" ? () => f.app.ensureClaude("target") : stage === "uv-install" ? () => f.app.ensureUv("target") : stage === "index" || stage === "bubble-install" ? () => f.app.ensureCodexBubblewrap("target") : () => f.app.ensureNpm("target", active);
+        const run = stage === "claude-install" ? () => f.app.ensureClaude("target") : stage === "index" || stage === "bubble-install" ? () => f.app.ensureCodexBubblewrap("target") : () => f.app.ensureNpm("target", active);
         expect(run).toThrow("refused"); expect(f.calls.at(-1)).toBe(stage);
-        expect(f.failures).toEqual([[{ kind: "mutation-failed", mutation, reason: "failure", ...(!["claude-install", "index", "bubble-install", "uv-install"].includes(stage) ? { command: "gemini" } : {}) }, f.evidence]]);
+        expect(f.failures).toEqual([[{ kind: "mutation-failed", mutation, reason: "failure", ...(!["claude-install", "index", "bubble-install"].includes(stage) ? { command: "gemini" } : {}) }, f.evidence]]);
     });
 });

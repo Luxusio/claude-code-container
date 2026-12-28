@@ -280,7 +280,8 @@ async function foreign(git: View, path: string, commit: string) {
         if (mode === "120000" && stat.isSymbolicLink()) {
             const target = readlinkSync(join(path,name),{encoding:"buffer"});
             if (createHash(sha.length === 40 ? "sha1" : "sha256").update("blob " + target.length + "\0").update(target).digest("hex") !== sha) changed.add(name);
-        } else if (mode.startsWith("100") && stat.isFile()) check.push(name); else changed.add(name);
+        // Where Git makes no links (core.symlinks) it writes a file with the target in its place.
+        } else if ((mode.startsWith("100") || mode === "120000") && stat.isFile()) check.push(name); else changed.add(name);
     }
     // As the commit has it, or as a filter or a line ending setting of the user wrote it. A filter that fails proves nothing.
     for (let i = 0; i < check.length; i += 200) {
@@ -407,6 +408,15 @@ export const nativeGit: Git = {
         },url);
         return {defaultBranch:(await nativeGit.origin(common)).defaultBranch};
     },
+    serves:(common, url) => view({directory:common,common},undefined,async ({run,read}) => {
+        const result = await run(["fetch","--quiet","--no-tags","--no-recurse-submodules","--refmap=","origin","HEAD"],30 * 60000,remotes);
+        if (result.code !== 0) throw remoteFailure(result.err);
+        const there = (await inside(common,["rev-parse","--verify","FETCH_HEAD^{commit}"])).trim();
+        const firsts = async (...from: string[]) => (await read(["rev-list","--max-parents=0",...from])).split("\n").filter(Boolean);
+        const here = new Set(await firsts("--branches","--remotes","--tags"));
+        return (await firsts(there)).some(commit => here.has(commit));
+    },url),
+    async setOrigin(common, url) { output(await query(common,["config","--replace-all","remote.origin.url",url])); },
     async candidates(common, text) {
         // Git on macOS stores names in composed form, whatever the keyboard or the page sent.
         const name = text.normalize("NFC");

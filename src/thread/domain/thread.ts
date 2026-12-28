@@ -41,6 +41,8 @@ export interface Thread {
     /** The session that shows it now, or showed it last. */
     session?: string;
     runs: boolean;
+    /** What runs is one question that ends with its answer. No terminal shows it. */
+    asked?: true;
     byMain?: true;
     /** Why it waits, or how far it is. */
     text?: string;

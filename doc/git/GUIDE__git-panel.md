@@ -301,8 +301,8 @@ connects follow the same rule, because Git on this computer would send the user'
   directory. `core.worktree` is left out, so Git writes in the folder that the panel shows. A hook runs at its real place, among the real
   files and with the variables that Git itself gives (`hook-start.ts`). CCC never moves or deletes a file for it. The text of a shell
   script comes from the private folder, with the real path as `$0`. Any other hook, and every file next to a hook, is the real one and is
-  compared with the allowed content right before the start. If one has changed, a hook that can stop Git stops it, and the next
-  try asks about the new content. One that runs after Git's work is left out, and the answer names it. Filters,
+  compared with the allowed content right before the start. If one has changed or is new, a hook that can stop Git stops it, and the next
+  try asks about the new content. One that runs after Git has changed something is left out, and the answer names it. Filters,
   merge drivers, credential helpers and signature programs get no variables that lead to the private folders, so they can work in
   another repository. Only Git LFS keeps them, because it reads settings that name programs. Edits inside of submodules are not looked for, because Git would start itself
   there with other settings. Automatic cleanup of Git does not start after a change of the panel. The next start of CCC removes the folders of
