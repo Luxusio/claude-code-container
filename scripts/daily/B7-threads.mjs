@@ -2,6 +2,7 @@
 import { strict as assert } from "node:assert";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { leaveNone } from "./containers.mjs";
 import { answers, reports } from "./delegating.mjs";
 import { task, until } from "./kit.mjs";
 
@@ -48,5 +49,5 @@ await task("B7","메인 대화와 스레드",async t => {
         await say("아직 거기 있어?"); await log.getByText("답: 아직 거기 있어?").waitFor(); await t.picture(page,"11-again");
         assert.equal(reports.length,2);
     });
-    await server.stop();
+    await server.stop(); leaveNone(t.home);
 },{claude:answers});

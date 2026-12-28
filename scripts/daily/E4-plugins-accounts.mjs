@@ -113,7 +113,7 @@ await task("E4","플러그인과 계정",async t => {
         const box = next.locator("dialog[open]");
         await press("계정 추가",next);
         await press("로그인 화면 열기",box);
-        await box.getByText(/Docker가 꺼져 있거나/).waitFor();
+        await box.getByText(/Docker가 (꺼져 있거나|설치되어 있지 않습니다)/).waitFor();
         await t.picture(next,"account-no-docker");
         await press("이 컴퓨터에서 실행",box);
         await press("로그인 화면 열기",box);

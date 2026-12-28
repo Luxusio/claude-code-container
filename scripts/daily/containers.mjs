@@ -7,6 +7,8 @@ export function containers(home) {
     const ids = run("ps","-aq","--no-trunc").split("\n").filter(Boolean);
     return ids.length ? JSON.parse(run("inspect",...ids)).filter(c => c.Mounts.some(m => (m.Source ?? "").startsWith(home + "/"))).map(c => ({id:c.Id,name:c.Name.replace(/^\//,""),state:c.State.Status,labels:c.Config.Labels})) : [];
 }
+/** The page keeps a container that it prepared until somebody stops it, also when the message then went to this computer. */
+export function leaveNone(home) { if (spawnSync(engine,["info"],{stdio:"ignore"}).status === 0) cleanUp(home); }
 export function cleanUp(home) { for (const {id} of containers(home)) run("rm","-f",id); }
 /** What an update brings: another image under the same name. */
 export function newImage() {
