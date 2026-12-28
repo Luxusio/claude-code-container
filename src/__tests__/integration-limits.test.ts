@@ -102,3 +102,48 @@ it("stops reading a request to the page that says no length and is too large", a
     expect(api).not.toHaveBeenCalled();
     expect(await send(path + "/image/p/s","image/png",megabyte)).toMatchObject({status:200});
 });
+
+it("tells a change that never left from one without an answer", async () => {
+    const write = {path:"/x",body:{},write:true}, at = (root: string, options = {}) => httpClient(connection,root,() => ({}),{timeoutMs:60000,...options});
+    const gone = createServer();
+    gone.listen(0,"127.0.0.1");
+    await once(gone,"listening");
+    const {port} = gone.address() as AddressInfo;
+    await new Promise(done => gone.close(done));
+    for (const host of ["127.0.0.1","localhost"]) await expect(at("http://" + host + ":" + port)(write),host).rejects.toMatchObject({code:"unreachable"});
+    await expect(at("https://name.invalid")(write)).rejects.toMatchObject({code:"unreachable"});
+    const asked = vi.fn(), call = await client(req => { asked(); req.socket.destroy(); });
+    await expect(call({...write,signal:AbortSignal.abort()})).rejects.toMatchObject({code:"unreachable"});
+    expect(asked).not.toHaveBeenCalled();
+    await expect(call(write)).rejects.toMatchObject({code:"unconfirmed"});
+    expect(asked).toHaveBeenCalledOnce();
+});
+it("says that a certificate is not trusted before anything was sent", async () => {
+    const fetched = vi.spyOn(globalThis,"fetch");
+    try {
+        const failing = async (cause: object) => {
+            fetched.mockRejectedValueOnce(new TypeError("fetch failed",{cause}));
+            return httpClient(connection,"https://x.example",() => ({}))({path:"/x",body:{},write:true}).catch((e: {code?: string}) => e.code);
+        };
+        for (const code of ["DEPTH_ZERO_SELF_SIGNED_CERT","CERT_HAS_EXPIRED","ERR_TLS_CERT_ALTNAME_INVALID","UNABLE_TO_VERIFY_LEAF_SIGNATURE","UND_ERR_CONNECT_TIMEOUT"]) expect(await failing({code}),code).toBe("unreachable");
+        for (const cause of [{code:"ECONNRESET",syscall:"read"},{code:"UND_ERR_SOCKET"},{code:"UND_ERR_HEADERS_TIMEOUT"},{code:"EPIPE",syscall:"write"},{errors:[{syscall:"connect"},{syscall:"read"}]},{}]) expect(await failing(cause),JSON.stringify(cause)).toBe("unconfirmed");
+    } finally { fetched.mockRestore(); }
+});
+it("takes the second limit of GitHub for a limit, and not for a missing permission", async () => {
+    let answer: [number,object,string] = [200,{},"{}"];
+    const ask = async (...now: typeof answer) => {
+        answer = now;
+        const call = await client((_req,res) => { res.writeHead(answer[0],{...answer[1]}).end(answer[2]); });
+        return await call({path:"/x"}).catch((e: unknown) => e) as {code: string; retryAt?: number};
+    };
+    const said = (message: string) => JSON.stringify({message}), later = {"x-ratelimit-remaining":"4000","x-ratelimit-reset":String(Math.floor(Date.now() / 1000) + 3000)};
+    for (const [status,text] of [[403,"You have exceeded a secondary rate limit. Please wait a few minutes before you try again."],[403,"You have triggered an abuse detection mechanism."],[429,"x"]] as const) {
+        const {code,retryAt} = await ask(status,later,said(text));
+        expect(code,text).toBe("limited");
+        // The time in the answer belongs to the other limit.
+        expect(retryAt! - Date.now(),text).toBeLessThanOrEqual(60000);
+        expect(retryAt! - Date.now(),text).toBeGreaterThan(50000);
+    }
+    expect((await ask(403,{...later,"x-ratelimit-remaining":"0"},said("API rate limit exceeded"))).retryAt! - Date.now()).toBeGreaterThan(2000000);
+    expect((await ask(403,later,said("Resource not accessible by personal access token"))).code).toBe("refused");
+});

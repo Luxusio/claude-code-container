@@ -180,7 +180,10 @@ export function starter(program: string, {place,common,directory,cwd,state,first
             `for name in ${pointers.join(" ")}; do from=${private_}/$name; to=${its}/$name; next=$to.${basename(place)}; shown=${at}/shown-$name`,
             '    if [ -e "$from" ]; then cat "$from" >> "$shown"; else echo gone >> "$shown"; fi',
             '    if [ ! -e "$from" ]; then rm -f "$to"; elif [ ! -L "$from" ]; then cp "$from" "$next" && mv -f "$next" "$to"; fi',
-            "done",line,"code=$?",`cat ${its}/HEAD >> ${at}/shown-HEAD`,`cp ${its}/HEAD ${private_}/HEAD.ccc && mv -f ${private_}/HEAD.ccc ${private_}/HEAD`,
+            "done",line,"code=$?",
+            `for name in ${pointers.join(" ")}; do from=${its}/$name; to=${private_}/$name; shown=${at}/shown-$name`,
+            '    if [ -e "$from" ]; then cat "$from" >> "$shown"; else echo gone >> "$shown"; fi',
+            '    if [ ! -e "$from" ]; then rm -f "$to"; elif [ ! -L "$to" ]; then cp "$from" "$to.ccc" && mv -f "$to.ccc" "$to"; fi',"done",
             // With `core.splitIndex` a Git that the program starts writes the index in two files, and the second one gets a new name.
             `for from in ${its}/sharedindex.*; do to=${private_}/\${from##*/}; if [ -e "$from" ] && [ ! -e "$to" ]; then ln -s "$from" "$to"; fi; done`,"exit $code"] : ["exec " + line]),""].join("\n");
 }

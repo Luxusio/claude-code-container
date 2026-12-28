@@ -1,3 +1,4 @@
+import { backendEmulatorInventory } from "./android-process-inventory.js";
 import { canonicalWindowsPowerShellPath } from "@ccc/device-lab/providers/state/windows-system-powershell.mjs";
 import { join } from "node:path";
 
@@ -180,7 +181,7 @@ fs.statSync = function(file, ...args) {
 cp.spawnSync = function(command, args = [], options = {}) {
     // This SDK fixture owns no native emulator.exe/qemu processes. Model only
     // the exact AVD liveness probe; process identity probes remain native.
-    const avdProbe = "Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $_.Name -match '^(emulator|qemu-system-.*)\\.exe$' } | ForEach-Object { if ([string]::IsNullOrWhiteSpace([string]$_.CommandLine)) { throw 'android-emulator-process-command-unavailable' }; [string]$_.CommandLine }";
+    const avdProbe = ${JSON.stringify(backendEmulatorInventory)};
     const probeArgs = args[0] === '-WindowStyle' && args[1] === 'Hidden' ? args.slice(2) : args;
     if (command === '/bin/ps' && args.length === 2 && args[0] === '-eo' && args[1] === 'args=') {
         fs.appendFileSync(process.env.FAKE_ANDROID_LOG, 'android-avd-liveness process-query\n');
