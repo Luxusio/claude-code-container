@@ -1,5 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { ServerError } from "../../server/adapters/errors.js";
+import { connectionProblem } from "../domain/connection.js";
 import type { Outcome } from "../domain/model.js";
 import { commits } from "./history.js";
 import { blocked, branchName, follow, plan, refused, type Context, type Of, type Plan } from "./plan.js";
@@ -17,12 +18,19 @@ async function pushAddress(repo: Repository, remote: string) {
     if (list.length !== 1) throw new ServerError("several-addresses","push 주소가 여러 개인 원격입니다. 터미널에서 push하세요.");
     return list[0];
 }
+/** The remote did not answer as it should. `code` and `message` are for what Git's words do not explain. `end`: what became of the work. */
+function unreached(code: string, message: string, said: Parameters<typeof refused>[2], end = "") {
+    const problem = said.timedOut ? undefined : connectionProblem(said.output);
+    const text = problem === "login-required" ? "이 컴퓨터에 저장된 Git 로그인이 없거나 맞지 않습니다. 터미널에서 평소 쓰는 방법으로 Git에 로그인한 뒤 다시 시도하세요."
+        : problem === "host-unknown" ? "이 컴퓨터에서 처음 접속하는 서버입니다. 터미널에서 ssh로 한 번 접속해 서버 키를 확인한 뒤 다시 시도하세요." : message;
+    return refused(problem ?? code,text + end,said);
+}
 /** With a person there, a program can ask for the sign-in in a browser. Ending it early would only make it ask again. */
 const signIn = 5 * 60000, alone = 60000;
 /** Asks the remote itself, and passes its words on if it does not answer. */
 async function askRemote(repo: Repository, options: string[], address: string, what: string, timeout: number) {
     const {out,err,code} = await read(repo,["ls-remote",...options,"--",address,what],{timeout,codes:[0,128,1],env:{GIT_ALLOW_PROTOCOL:undefined}});
-    if (code !== 0) throw refused("remote-unreachable","원격에 연결하지 못했습니다. 네트워크와 접근 권한을 확인하세요. 보낸 내용은 없습니다.",{output:err.trim(),timedOut:false});
+    if (code !== 0) throw unreached("remote-unreachable","원격에 연결하지 못했습니다. 네트워크와 접근 권한을 확인하세요.",{output:err.trim(),timedOut:false}," 보낸 내용은 없습니다.");
     return out.toString("utf8");
 }
 /** The local copy of its branches may be old. Empty: the branch does not exist there. */
@@ -46,7 +54,7 @@ export async function fetch({repo,signal}: Context, {remote}: Of<"fetch">): Prom
     return plan({},{target:remote},async () => {
         const written = await write(repo,["fetch","--progress","--no-recurse-submodules","--",remote],{idle:silence,signal});
         if (written.cancelled) throw new ServerError("cancelled","가져오기를 취소했습니다.");
-        if (written.code !== 0) throw refused("fetch-failed","가져오지 못했습니다. 네트워크와 접근 권한을 확인하세요.",written);
+        if (written.code !== 0) throw unreached("fetch-failed","가져오지 못했습니다. 네트워크와 접근 권한을 확인하세요.",written);
         return {state:"done"};
     });
 }
