@@ -1,6 +1,7 @@
 import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 import { separateFolder } from "../../account/adapters/profile-settings.js";
+import { ownToolFolder } from "../../credentials/adapters/tool-folders.js";
 import { openConversations } from "../../agent/adapters/past-open.js";
 import { pastConversations, type PastConversation } from "../../agent/adapters/past.js";
 import { talkRuntimes, type TalkRuntime } from "../../agent/domain/index.js";
@@ -101,12 +102,18 @@ export function pastTalks({projects,profiles,report,container,archive = archiveI
             const folder = runtime === "opencode" ? undefined : separateFolder(".gemini",profile);
             return folder === undefined ? [] : [{profile,folder}];
         });
+        // What Antigravity knows about the conversations of the other profiles is in a database of their own.
+        const listed = runtime === "antigravity" ? all.filter(profile => !own.some(o => o.profile === profile)) : [];
         const others = all.find(p => !own.some(o => o.profile === p)) ?? "default";
         const local = {runtime,environment:"local" as const,profile:"default"}, inside = (profile: string) => ({runtime,environment:"docker" as const,profile});
-        return (await Promise.all([
+        const found = await Promise.all([
+            ...listed.map(profile => files[runtime](ownToolFolder(".gemini",profile)).then(found => kept(look,found.filter(talk => isInside(talk.cwd)),() => inside(profile)))),
             files[runtime](sharedFolders[runtime]()).then(found => kept(look,found,cwd => isInside(cwd) ? inside(others) : local)),
             ...own.map(({profile,folder}) => files[runtime](folder).then(found => kept(look,found,() => inside(profile)))),
-        ])).flat();
+        ]);
+        // A database of a profile began as a copy of the one of this computer.
+        const ids = new Set<string>();
+        return found.flat().filter(({talk}) => runtime !== "antigravity" || !ids.has(talk.id) && ids.add(talk.id));
     }
     async function at({runtime,environment,profile}: TalkPlace): Promise<Kept[]> {
         if (isShared(runtime)) return (await shared(runtime)).filter(({talk}) => talk.environment === environment && talk.profile === profile);

@@ -458,8 +458,9 @@ and join/restart remains pending; portable tests alone do not certify those path
 ## Antigravity CLI
 
 Use `ccc agy` or `ccc antigravity`. Run `ccc agy login` for interactive sign-in.
-CCC installs Google's native CLI on first use and retains the existing
-`~/.gemini` mount because Antigravity keeps data under `~/.gemini/antigravity-cli`.
+CCC installs Google's native CLI on first use and shares the login and the
+conversations under `~/.gemini` with it. Settings are copied into the container:
+what you change in there is not saved on your computer. The same holds for Gemini and OpenCode.
 `ccc gemini` still runs Gemini CLI, and both tools use the same `~/.gemini`. Use
 `ccc --default agy` to make Antigravity the default tool.
 
