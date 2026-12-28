@@ -4,7 +4,9 @@ export interface Box { left: number; top: number; right: number; bottom: number 
 /** One that is on the screen now. */
 export interface Window extends Box { id: string; app: string; kind: string }
 
-/** What `dumpsys window windows` says of the first screen, the topmost window first. Undefined if it cannot be read for sure: an app may write what it wants into the title of its window. */
+/** Which windows there are, and which one gets the keys. Android tells that in two places. */
+export const askWindows = "dumpsys window windows; dumpsys window displays | grep mCurrentFocus=";
+/** What Android answers to that, the topmost window first. Undefined if it cannot be read for sure: an app may write what it wants into the title of its window. */
 export function readWindows(said: string): {all: Window[]; front?: Window} | undefined {
     const all: Window[] = [], ids = new Set<string>();
     for (const [,id,rest] of said.matchAll(/^ {0,4}Window #\d+ Window\{(\w+) [^\n]*\n([^]*?)(?=^ {0,4}Window #\d+ |^ {0,2}m\w+=|(?![^]))/gm)) {
@@ -12,7 +14,7 @@ export function readWindows(said: string): {all: Window[]; front?: Window} | und
         ids.add(id);
         const one = (words: RegExp) => { const found = [...new Set([...rest.matchAll(words)].map(m => m[1]))]; return found.length === 1 ? found[0] : undefined; };
         const isSeen = one(/^\s*isVisible=(true|false)\s*$/gm), app = one(/^\s*mOwnerUid=\d+ [^\n]*?\bpackage=([\w.]+)/gm), kind = one(/^\s*mAttrs=\{[^\n]*? ty=(\w+)/gm);
-        const box = one(/\bframe=(\[-?\d+,-?\d+\]\[-?\d+,-?\d+\])/g)?.match(/-?\d+/g)?.map(Number);
+        const box = one(/^\s*Frames: [^\n]*?\bframe=(\[-?\d+,-?\d+\]\[-?\d+,-?\d+\])/gm)?.match(/-?\d+/g)?.map(Number);
         if (isSeen === "false") continue;
         if (!isSeen || !app || !kind || !box) return undefined;
         const [left,over,right,bottom] = box;
@@ -21,8 +23,8 @@ export function readWindows(said: string): {all: Window[]; front?: Window} | und
         const top = keyboard.length > 1 && keyboard.every(y => y >= over && y <= bottom) ? Math.min(...keyboard) : over;
         if (right > left && bottom > top) all.push({id,app,kind,left,top,right,bottom});
     }
-    const front = [...new Set([...said.matchAll(/^\s*mCurrentFocus=(?:Window\{(\w+) |null)/gm)].map(m => m[1]))];
-    if (!all.length || front.length !== 1) return undefined;
+    const front = [...new Set([...said.matchAll(/^\s*mCurrentFocus=Window\{(\w+) /gm)].map(m => m[1]))];
+    if (!all.length || front.length > 1) return undefined;
     return {all,front:all.find(w => w.id === front[0])};
 }
 const meet = (a: Box, b: Box) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;

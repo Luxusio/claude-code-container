@@ -7,7 +7,7 @@ import { cut, keys, launch } from "./phone.js";
 import { pictureOf, readCapture } from "./picture.js";
 import { readScreen, type Place } from "./screen.js";
 import { type } from "./typing.js";
-import { lookOf, readWindows } from "./windows.js";
+import { askWindows, lookOf, readWindows } from "./windows.js";
 
 /** An app that CCC put on the phone. `first`: when. If somebody else installs an app of this name later, the time is another one. */
 export interface Own { app: string; first: string }
@@ -38,7 +38,7 @@ export async function leadPhone(link: Link, may: May, owns: Owns): Promise<Runni
 
     const windows = async () => {
         for (let tries = 0; tries < 5; tries++) {
-            const found = readWindows(await shell("dumpsys window windows",dumpMs));
+            const found = readWindows(await shell(askWindows,dumpMs));
             if (found) return found;
             await pause(pauseMs);
         }

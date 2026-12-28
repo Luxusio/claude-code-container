@@ -5,7 +5,7 @@ import { afterEach, expect, it } from "vitest";
 import { leadPhone, type Own } from "../borrow/adapters/android/lent.js";
 import type { Link } from "../borrow/adapters/android/link.js";
 import { pictureOf, readCapture } from "../borrow/adapters/android/picture.js";
-import { lookOf, readWindows } from "../borrow/adapters/android/windows.js";
+import { askWindows, lookOf, readWindows } from "../borrow/adapters/android/windows.js";
 import { phoneKind } from "../borrow/application/kinds.js";
 import { createLoans } from "../borrow/application/loans.js";
 import { Elsewhere, type LoanPorts, type Running } from "../borrow/ports/index.js";
@@ -14,7 +14,7 @@ interface Stand { id: string; app: string; kind?: string; box?: string; isHidden
 const whole = "[0,0][4,8]";
 /** As Android 14 writes it, without what CCC does not read. */
 const said = (all: Stand[], front = all.find(w => !w.kind)?.id) => "WINDOW MANAGER WINDOWS (dumpsys window windows)\n" + all.map(({id,app,kind = "BASE_APPLICATION",box = whole,isHidden,keys,title},i) =>
-    `  Window #${i} Window{${id} u0 ${title ?? app + "/.Main"}}:\n    mDisplayId=0 mSession=Session{1 2:u0a3} mClient=android.os.BinderProxy@4\n    mOwnerUid=10123 showForAllUsers=false package=${app} appop=NONE\n    mAttrs={(0,0)(fillxfill) sim={adjust=resize} ty=${kind} fmt=TRANSPARENT}\n${keys === undefined ? "" : `    mGivenContentInsets=[0,${keys}][0,0] mGivenVisibleInsets=[0,0][0,0]\n    mTouchableInsets=3 mGivenInsetsPending=false\n    touchable region=SkRegion((0,${keys + 1},4,8))\n`}    Frames: parent=[0,0][4,8] display=[0,0][4,8] frame=${box} last=[0,0][0,0] insetsChanged=false\n    isOnScreen=true\n    isVisible=${isHidden ? "false" : "true"}\n`).join("")
+    `  Window #${i} Window{${id} u0 ${title ?? app + "/.Main"}}:\n    mDisplayId=0 mSession=Session{1 2:u0a3} mClient=android.os.BinderProxy@4\n    mOwnerUid=10123 showForAllUsers=false package=${app} appop=NONE\n    mAttrs={(0,0)(fillxfill) sim={adjust=resize} ty=${kind} fmt=TRANSPARENT}\n${keys === undefined ? "" : `    mGivenContentInsets=[0,${keys}][0,0] mGivenVisibleInsets=[0,0][0,0]\n    mTouchableInsets=3 mGivenInsetsPending=false\n    touchable region=SkRegion((0,${keys + 1},4,8))\n`}    Frames: parent=[0,0][4,8] display=[0,0][4,8] frame=${box} last=[0,0][0,0] insetsChanged=false\n    mInsetsSource={frame=[0,0][1,1]}\n    isOnScreen=true\n    isVisible=${isHidden ? "false" : "true"}\n`).join("")
     + `\n  mGlobalConfiguration={1.0}\n  mHasPermanentDpad=false\n  mCurrentFocus=${front ? "Window{" + front + " u0 x}" : "null"}\n  mFocusedApp=ActivityRecord{1}\n`;
 const shop = {id:"a1",app:"kr.shop"}, bank = {id:"b1",app:"kr.bank"}, bar = {id:"c1",app:"com.android.systemui",kind:"STATUS_BAR",box:"[0,0][4,1]"};
 
@@ -54,7 +54,7 @@ function phone() {
     const state = {all:[bar,bank] as Stand[],front:undefined as string | undefined,apps:new Map([["kr.shop","2020"],["kr.bank","2020"]]),nodes:"",onCapture:() => undefined as void,apk:"t.app",letter:"s"};
     const front = () => state.all.find(w => !w.kind)!;
     const answer = (command: string): string => {
-        if (command === "dumpsys window windows") return said(state.all,state.front);
+        if (command === askWindows) return said(state.all,state.front);
         const guarded = /mCurrentFocus=Window\{(\w+) ' && (.*) && echo ccc-did$/.exec(command);
         if (guarded) { if (front().id !== guarded[1]) return ""; asked.push(guarded[2]); if (guarded[2] === "input tap 2 5") state.nodes = state.nodes.replace("Signed out","Hello"); return "ccc-did\n"; }
         if (command.startsWith("uiautomator")) return `<hierarchy rotation="0"><node class="android.widget.FrameLayout" package="${front().app}" bounds="${whole}">${state.nodes}</node></hierarchy>`;
