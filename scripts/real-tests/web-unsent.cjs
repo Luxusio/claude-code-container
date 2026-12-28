@@ -108,7 +108,8 @@ sandbox(async t => { try {
     await field(page).fill("보낼 말");
     await t.delay(700);
     await field(page).press("Enter");
-    // There is no container here, so it is still on its way.
+    // There is no container here, so it is still on its way, and says what that takes.
+    await page.locator(".thread-main .talk-note").getByText("대화를 시작하는 중입니다").waitFor();
     await page.locator(".thread-main .talk-bubble").getByText("보낼 말").waitFor();
     await t.delay(400);
     await crash(context);

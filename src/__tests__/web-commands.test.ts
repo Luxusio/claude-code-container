@@ -35,7 +35,7 @@ it("offers the sessions of the current project first and leaves out archived pro
         rows:(project: string) => ({active:[session(project + "1")],archived:[]}),
     } as unknown as Parameters<typeof sessionCommands>[0];
     const list = sessionCommands(store,project => made.push(project));
-    expect(list.map(c => c.label)).toEqual(["Claude b1","Claude a1","Claude d1","새 세션","새 세션","새 세션","beta","alpha"]);
+    expect(list.map(c => c.label)).toEqual(["Claude b1","Claude a1","Claude d1","새 세션","새 스레드","새 스레드","beta","alpha"]);
     // A session without a project does not name the folder that CCC made for it.
     expect(list.slice(2,4).map(c => c.hint)).toEqual(["최근 · 종료됨","프로젝트 없이"]);
     list[1].run();

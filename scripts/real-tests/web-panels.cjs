@@ -290,5 +290,6 @@ sandbox(async t => {
     // The conversation with the main agent stands there first, and beside it every list, so they come with the page.
     // 2026-12-28: 90181, 86300 before, because the lists, tips and checkboxes there are drawn by CCC and not by the browser.
     // Later that day: 95230, because of the same, and because a dialog of a task or an app keeps what the user wrote when somebody else changed it meanwhile.
-    assert(homeSize < 97000,"the home page grew to " + homeSize);
+    // In the night to 2026-12-29: 99582, for the same reason as the first screen.
+    assert(homeSize < 101000,"the home page grew to " + homeSize);
 });

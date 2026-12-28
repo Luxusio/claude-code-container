@@ -139,7 +139,7 @@ export async function createSession(app: App, projectId: string, like?: Session,
         if (held) choice.focus();
     }).catch(error => waiting.replaceChildren(failure(app,error,{again:read,check:read}) ?? ""));
     void read();
-    const accepted = await form({title:project.loose ? "프로젝트 없이 새 세션" : project.name + "에 새 세션",about:project.id,action:"시작",back,body:[body],
+    const accepted = await form({title:project.loose ? "프로젝트 없이 새 세션" : project.name + "에 새 스레드",about:project.id,action:"시작",back,body:[body],
         opened(own) { main = own; update(); },
         prepare:() => choice?.prepare(),
         submit:() => choice?.submit(),

@@ -1,6 +1,8 @@
 /* The tools and the quota of the session screen. Loaded with it. */
 .tools{display:flex;align-items:center;gap:2px;margin-left:auto;flex:none}
 .tools .tool{color:var(--text-soft);padding:4px 9px}
+/* What cannot be used now is paler than its neighbours. Pointed at or pressed, it says why. */
+.tools .tool[aria-disabled=true]{opacity:.5}
 .tools [aria-pressed=true]{color:var(--text-strong);background:var(--active);border-color:transparent}
 .tools>.bare>.ui-label{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .tools .count{margin:0;padding:0;background:none;color:inherit;font-variant-numeric:tabular-nums}
