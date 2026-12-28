@@ -85,7 +85,7 @@ function text(file: string, value: unknown, name: string, limit: number): string
 
 const roots = ["${PLUGIN_ROOT}","${PLUGIN_DATA}"];
 /** Inside the plugin or its data. The caller replaces the placeholders. */
-function folder(value: unknown): string {
+function folder(value: unknown, files: ReadonlySet<string>): string {
     if (value === undefined) return roots[0];
     if (typeof value !== "string") return refuse(serversFile,"cwd 값을 확인하세요.");
     const path = value.startsWith("./") ? roots[0] + value.slice(1) : value;
@@ -93,6 +93,8 @@ function folder(value: unknown): string {
     if (!root) return refuse(serversFile,"cwd는 플러그인 폴더나 데이터 폴더 안이어야 합니다.");
     const inside = path.slice(root.length + 1).replace(/\/$/,"");
     if (inside) checkPath(inside);
+    // CCC makes the folders of the data.
+    if (inside && root === roots[0] && ![...files].some(f => f.startsWith(inside + "/"))) refuse(serversFile,"cwd의 폴더가 플러그인에 없습니다: " + inside);
     return inside ? root + "/" + inside : root;
 }
 function localServer(name: string, value: Data, files: ReadonlySet<string>): LocalServer {
@@ -104,7 +106,7 @@ function localServer(name: string, value: Data, files: ReadonlySet<string>): Loc
     } else if (/[\s/\\]/.test(command)) refuse(serversFile,name + "의 command는 프로그램 이름이나 ./로 시작하는 경로 하나여야 합니다.");
     if (!isTexts(args) || !isTextMap(env)) return refuse(serversFile,name + "의 args나 env를 확인하세요.");
     if (Object.keys(env).some(key => /^PLUGIN_(ROOT|DATA)$/i.test(key))) refuse(serversFile,"PLUGIN_ROOT와 PLUGIN_DATA는 CCC가 정합니다.");
-    return {type:"stdio",command,args,env,cwd:folder(value.cwd)};
+    return {type:"stdio",command,args,env,cwd:folder(value.cwd,files)};
 }
 const isLoopback = (host: string) => host === "localhost" || host === "[::1]" || /^127\.\d+\.\d+\.\d+$/.test(host);
 function remoteServer(name: string, value: Data): RemoteServer {
@@ -222,17 +224,27 @@ function readAutomations(name: string, {automations,needs}: Data, files: Readonl
     return {automations:all,needs:wanted.filter(n => n.plugin !== name)};
 }
 
+function checkVersion(own: Data) {
+    const api = text(pluginFile,own.api,"api",20);
+    if (!/^\d+\.\d+$/.test(api)) refuse(pluginFile,"api는 0.1 형식으로 작성하세요.");
+    if (!compatible(api,pluginApi)) throw new PluginError("incompatible","플러그인 API " + api + "가 필요하지만 이 CCC는 " + pluginApi + "를 제공합니다.");
+}
+/** For files that an earlier or later CCC installed. */
+export function checkApi(files: readonly SourceFile[]) {
+    const manifest = files.find(f => f.path === pluginFile), own = manifest && vendorPart(readObject(pluginFile,manifest.bytes).extensions);
+    if (own?.api !== undefined) checkVersion(own);
+}
+
 type Own = Pick<Plugin,"title" | "permissions" | "settings" | "main" | "provides" | "sessionState" | "server" | "views" | "state" | "domains">;
 function readVendor(name: string, extensions: unknown, files: ReadonlySet<string>, platform: string): Own {
     if (extensions !== undefined && !isObject(extensions)) return refuse(pluginFile,"extensions는 객체여야 합니다.");
     const own = extensions?.[vendor];
     if (own === undefined) return {title:name,permissions:[],settings:[],provides:[],views:[],state:[],domains:[]};
     if (!isObject(own)) return refuse(pluginFile,vendor + "는 객체여야 합니다.");
+    // First, because a plugin for a later CCC may have parts that this one does not know.
+    checkVersion(own);
     // A part that this version does not carry out yet is refused, so that nothing is left out silently.
     onlyKnown(pluginFile,own,vendorFields);
-    const api = text(pluginFile,own.api,"api",20);
-    if (!/^\d+\.\d+$/.test(api)) refuse(pluginFile,"api는 0.1 형식으로 작성하세요.");
-    if (!compatible(api,pluginApi)) throw new PluginError("incompatible","플러그인 API " + api + "가 필요하지만 이 CCC는 " + pluginApi + "를 제공합니다.");
     if (own.platforms !== undefined && !choices(own.platforms,"platforms",platforms).some(p => p === platform))
         throw new PluginError("incompatible","이 운영체제를 지원하지 않는 플러그인입니다.");
     const granted = choices(own.permissions ?? [],"permissions",permissions), main = readMain(own.main,files), provides = choices(own.provides ?? [],"provides",provided);

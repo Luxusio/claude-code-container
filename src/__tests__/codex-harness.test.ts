@@ -159,6 +159,19 @@ describe("Harness bootstrap script", () => {
         expect(readFileSync(join(f.home, "git-calls"), "utf8")).toBe(beforeCalls);
         expect(readFileSync(join(f.cache, ".codex-plugin/plugin.json"), "utf8")).toBe(beforeManifest);
     });
+    it("finishes an installation of its own that was cut off", () => {
+        const f = fixture(), installer = readFileSync(join(f.home, "installer.py"), "utf8");
+        // Ends before the registration.
+        writeFileSync(join(f.home, "installer.py"), installer.replace(" p.parent.mkdir", " if name.endswith('config.toml'): continue\n p.parent.mkdir") + "sys.exit(9)\n");
+        expect(f.run().status).toBe(1);
+        expect(existsSync(join(f.cache, "hooks.json"))).toBe(true);
+        writeFileSync(join(f.home, "installer.py"), installer);
+        const again = f.run();
+        expect(again.status, again.stderr).toBe(0);
+        // From here on a payload without a registration is no longer ours.
+        writeFileSync(f.config, "");
+        expect(f.run().stderr).toContain("preserved");
+    });
     it.each(["", "PYTHONDONTWRITEBYTECODE=1 "])("installs once and reuses registration with hook prefix %s", (prefix) => {
         const f = fixture(prefix);
         const first = f.run();
@@ -288,7 +301,7 @@ describe("ensureCodexHarness", () => {
     it("prepares and restores under lock, keeping the default container identity and outer timeout", () => {
         ensureCodexHarness("test-container");
         expect(withCodexConfigLock).toHaveBeenCalledOnce();
-        expect(spawnSync).toHaveBeenCalledWith("podman", expect.arrayContaining(["test-container", "python3", "-"]), expect.objectContaining({ input: CODEX_HARNESS_BOOTSTRAP, timeout: 135000 }));
+        expect(spawnSync).toHaveBeenCalledWith("podman", expect.arrayContaining(["test-container", "python3", "-I", "-"]), expect.objectContaining({ input: CODEX_HARNESS_BOOTSTRAP, timeout: 135000 }));
         expect(vi.mocked(spawnSync).mock.calls[0][1]).not.toContain("--user");
         expect(prepareCodexConfigForContainer).toHaveBeenCalledWith("test-container", undefined);
         expect(restoreCodexConfigHostOwnership).toHaveBeenCalledWith("test-container", undefined);
