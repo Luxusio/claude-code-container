@@ -7,7 +7,7 @@ function* blocking(tree: ts.SourceFile): Generator<Found> {
     for (const node of nodes(tree)) if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === "commandRunner") yield { symbol: "commandRunner", node };
 }
 
-// Listed: recordings, physical devices and the service query still run this way. The others are the two runners themselves, commands
+// Listed: physical devices and the service query still run this way. The others are the two runners themselves, commands
 // that do nothing (`noop`), and starting a program that goes on by itself.
 it("runs device commands without stopping the broker", () => hold("device-commands", {
     rule: "One broker serves every project of the computer. Run a command with `await runBudgetedProviderCommand(...)`, never with `commandRunner(...)`.",

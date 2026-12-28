@@ -9431,6 +9431,34 @@ fs.copyFileSync(${JSON.stringify(guestArtifact)}, stage);
         }
     });
 
+    it.skipIf(process.platform === "win32")("fetches a video that takes longer than a short command, and answers others meanwhile", async () => {
+        const ownerId = deviceLabOwnerId(process.env.HOME!);
+        const fakeAdb = join(process.env.HOME!, "fake-adb-slow-pull"), started = join(process.env.HOME!, "pull-started"), localPath = join(process.env.HOME!, "slow.mp4");
+        writeFileSync(fakeAdb, `#!/bin/sh\nif [ "$3" = "pull" ]; then : > "${started}"; sleep 3; printf 'video' > "$5"; fi\nexit 0\n`);
+        chmodSync(fakeAdb, 0o755);
+        writeBrokerDevices(ownerId, "android", [{ id: "pixel", status: "running", backend: "android-emulator", port: 5584, recording: {
+            active: false, stoppedAt: "2026-12-28T00:00:00.000Z", artifactCopyPending: true, provider: "adb-screenrecord", authority: "host-broker", processOwner: "host-broker",
+            startedBy: "broker.device.recording.start", runtimeId: "slow-pull", pid: 12345, processIdentity: { pid: 12345, startToken: "ended", commandHash: "a".repeat(64) },
+            remotePath: "/sdcard/slow.mp4", localPath,
+        } }]);
+        const server = createDeviceBrokerServer({ cwd: process.env.HOME!, host: "127.0.0.1", port: 0, providerPaths: { adb: fakeAdb }, commandTimeoutMs: 1000 });
+        const baseUrl = await listen(server);
+        try {
+            let ended = false;
+            const stop = fetch(ownerRpcEndpoint(baseUrl, ownerId), { method: "POST", headers: ownerRpcHeaders(ownerId), body: JSON.stringify({
+                method: "broker.device.tool.invoke", params: { tool: "device_record_video_stop", backend: "android-emulator", deviceId: "pixel" },
+            }) }).finally(() => { ended = true; });
+            await vi.waitFor(() => expect(existsSync(started)).toBe(true), { timeout: 5000 });
+            expect((await fetch(`${baseUrl}/health`)).status).toBe(200);
+            expect(ended).toBe(false);
+            expect(await (await stop).json()).toMatchObject({ ok: true, result: { stopped: true } });
+            expect(readFileSync(localPath, "utf8")).toBe("video");
+        } finally {
+            await close(server);
+            cleanupOwner(ownerId);
+        }
+    });
+
     // This real-runner fixture requires POSIX shell traps and process-group signals.
     it.skipIf(process.platform === "win32")("keeps recording state active when a default-runner recorder does not exit on stop", async () => {
         const ownerId = deviceLabOwnerId("/project/broker-recording-stubborn-stop-test");

@@ -54,7 +54,7 @@ import type { BrokerWindowsSandboxLifecyclePorts } from "./device-lab/ports/life
 import { ownProcessStartToken } from "./device-lab/adapters/own-process.js";
 import { createBrokerRequestQueue } from "./device-lab/application/broker-request-queue.js";
 import { brokerRequestLanes } from "./device-lab/domain/broker-request-lanes.js";
-import { bootLimitMs, BOOT_MAXIMUM_MS, deviceStopLimitMs, operationLimitMs, operationProcessLimitMs, OPERATION_USUAL_MS } from "../providers/domain/operation-limits.mjs";
+import { bootLimitMs, BOOT_MAXIMUM_MS, deviceStopLimitMs, operationLimitMs, operationProcessLimitMs, OPERATION_USUAL_MS, TRANSFER_USUAL_MS } from "../providers/domain/operation-limits.mjs";
 import { IOS_SIMULATOR_INVENTORY_LIMIT_BYTES, iosSimulatorOwnerRefusal, resolveOwnedIosSimulator } from "./device-lab/domain/ios-simulator-target.js";
 import { createBrokerIosSimulatorLifecycle, createBrokerIosRecord, rollbackBrokerIosCreate } from "./device-lab/application/lifecycle/ios-simulator-lifecycle.js";
 import { createBrokerMacosVmLifecycle, createBrokerMacosRecord, rollbackBrokerMacosCreate } from "./device-lab/application/lifecycle/macos-vm-lifecycle.js";
@@ -722,6 +722,7 @@ type DeviceToolParamSuccess = {
     remotePath: string | null;
     localPath: string | null;
     timeLimitSec: number | null;
+    force?: boolean;
     params: Record<string, unknown>;
 };
 type AttachParamError = { ok: false; status: number; error: string; allowed?: string[] };
@@ -3509,7 +3510,7 @@ function validateDeviceToolParams(params: unknown): DeviceToolParamError | Devic
         return { ok: false, status: 400, error: "recording-time-limit-invalid" };
     }
     const timeLimitSec = typeof record.timeLimitSec === "number" ? record.timeLimitSec : null;
-    return { ok: true, tool, backend, stateKey: stateKey || null, deviceId, remotePath, localPath, timeLimitSec, params: record };
+    return { ok: true, tool, backend, stateKey: stateKey || null, deviceId, remotePath, localPath, timeLimitSec, force: record.force === true, params: record };
 }
 
 function invokeDeviceInventory(ownerId: string, parsed: DeviceToolParamSuccess, normalized: NormalizedBrokerOptions) {
@@ -3592,7 +3593,10 @@ function brokerRecordingApplication(normalized: NormalizedBrokerOptions) {
     const launch = async (command: ProviderCommand, label: string) => observed(normalized.usesDefaultCommandRunner
         ? await startDetachedProviderCommand(command, normalized, label)
         : normalized.commandRunner(command, { timeoutMs: normalized.commandTimeoutMs, outputLimit: DEVICE_BROKER_COMMAND_OUTPUT_LIMIT }));
-    const adbEffect = (serial: string, args: string[]) => observed(normalized.commandRunner({ mode: "exec", provider: "adb", executable: executableFor("adb", normalized), args: ["-s", serial, ...args] }, { timeoutMs: normalized.commandTimeoutMs, outputLimit: DEVICE_BROKER_COMMAND_OUTPUT_LIMIT }));
+    const adbCommand = (serial: string, args: string[], timeoutMs = normalized.commandTimeoutMs) => runBudgetedProviderCommand(normalized,
+        { mode: "exec", provider: "adb", executable: executableFor("adb", normalized), args: ["-s", serial, ...args] }, { timeoutMs, outputLimit: DEVICE_BROKER_COMMAND_OUTPUT_LIMIT });
+    const adbEffect = async (serial: string, args: string[], timeoutMs?: number) => observed(await adbCommand(serial, args, timeoutMs));
+    /** Starts the effect while the recording is known to be ours. A lock is not kept until a slow command ends: others wait for it. */
     const recordingEffect = <T>(context: BrokerRecordingArtifactContext, refuse: (error: string) => T, effect: () => T): T => {
         const {ownerId, target, recording} = context;
         if (recording.authority !== "host-broker" || recording.processOwner !== "host-broker" || recording.startedBy !== "broker.device.recording.start")
@@ -3615,8 +3619,8 @@ function brokerRecordingApplication(normalized: NormalizedBrokerOptions) {
         return serial ? withSharedMutationLock(physicalLeaseMutationLockFile(target.stateKey, serial), run) : refuse("physical-device-not-attached");
     };
     const refusedAdb = (error: string) => observed({mode: "exec", provider: "adb", status: 1, error});
-    const artifactEffect = (context: BrokerRecordingArtifactContext, serial: string, remote: string | null, effect: () => ReturnType<typeof adbEffect>) =>
-        recordingEffect(context, refusedAdb, () => recordingSerial(context.target.device) === serial
+    const artifactEffect = (context: BrokerRecordingArtifactContext, serial: string, remote: string | null, effect: () => ReturnType<typeof adbEffect> | ReturnType<typeof refusedAdb>) =>
+        recordingEffect<ReturnType<typeof adbEffect> | ReturnType<typeof refusedAdb>>(context, refusedAdb, () => recordingSerial(context.target.device) === serial
             && (remote === null || context.recording.remotePath === remote) ? effect() : refusedAdb("recording-runtime-state-conflict"));
     return createBrokerRecordingApplication({
         findTarget: recordingNativeTarget,
@@ -3634,33 +3638,36 @@ function brokerRecordingApplication(normalized: NormalizedBrokerOptions) {
         },
         launchAndroidRecording: (serial, remote, limit, _local, label) => launch({ mode: "detached", provider: "adb", executable: executableFor("adb", normalized), args: ["-s", serial, "shell", "screenrecord", "--time-limit", String(limit), remote] }, label),
         launchIosRecording: (udid, local, label) => launch({ mode: "detached", provider: "xcrun", executable: executableFor("xcrun", normalized), args: ["simctl", "io", udid, "recordVideo", local] }, label),
-        stopAndroidRecording: (context, serial) => artifactEffect(context, serial, null, () => {
+        stopAndroidRecording: async (context, serial) => artifactEffect(context, serial, null, () => {
             const observation = observeStoredBrokerProcess(context.recording.processIdentity, Number(context.recording.pid));
             if (observation.status === "unavailable") return refusedAdb("recording-process-identity-unavailable");
             // A process-name command must never stop a successor after the captured host recorder ended.
             return observation.status === "match" ? adbEffect(serial, ["shell", "pkill", "-2", "screenrecord"])
                 : observed({mode: "exec", provider: "adb", status: 0});
         }),
-        pullAndroidRecording: (context, serial, remote, local) => artifactEffect(context, serial, remote, () => {
+        pullAndroidRecording: async (context, serial, remote, local) => {
             if (context.recording.localPath !== local) return refusedAdb("recording-runtime-state-conflict");
             // adb would write through a link that a container put into the project since the check.
             const directory = ownerRecordingDir(context.ownerId, context.target.stateKey, String(context.target.device.id));
             mkdirSync(directory, { recursive: true, mode: 0o700 });
             const stage = mkdtempSync(join(directory, "pull-"));
             try {
-                const staged = join(stage, "recording.mp4"), pulled = adbEffect(serial, ["pull", remote, staged]);
+                const staged = join(stage, "recording.mp4");
+                const pulled = await artifactEffect(context, serial, remote, () => adbEffect(serial, ["pull", remote, staged], TRANSFER_USUAL_MS));
                 if (!pulled.ok) return pulled;
-                assertRecordingOutput(normalized.cwd, local);
-                copyFileAtomically(staged, local, { prefix: "recording-local-path", limitBytes: DEVICE_BROKER_RECORDING_LIMIT_BYTES });
-                return pulled;
+                // Minutes may have passed, so it is asked again whose recording this is.
+                return await artifactEffect(context, serial, remote, () => {
+                    assertRecordingOutput(normalized.cwd, local);
+                    copyFileAtomically(staged, local, { prefix: "recording-local-path", limitBytes: DEVICE_BROKER_RECORDING_LIMIT_BYTES });
+                    return pulled;
+                });
             } catch (error) {
                 return refusedAdb(error instanceof Error ? error.message : String(error));
             } finally { rmSync(stage, { recursive: true, force: true }); }
-        }),
-        recordedFile: (context, serial, remote) => recordingEffect<RecordedFile>(context, () => ({ state: "unknown" }), () =>
-            recordedFileAnswer(normalized.commandRunner({ mode: "exec", provider: "adb", executable: executableFor("adb", normalized), args: ["-s", serial, "shell", recordedFileQuestion(remote)] },
-                { timeoutMs: normalized.commandTimeoutMs, outputLimit: DEVICE_BROKER_COMMAND_OUTPUT_LIMIT }))),
-        removeAndroidRecording: (context, serial, remote) => artifactEffect(context, serial, remote, () => adbEffect(serial, ["shell", "rm", "-f", remote])),
+        },
+        recordedFile: async (context, serial, remote) => recordingEffect<RecordedFile | Promise<RecordedFile>>(context, () => ({ state: "unknown" }), async () =>
+            recordedFileAnswer(await adbCommand(serial, ["shell", recordedFileQuestion(remote)]))),
+        removeAndroidRecording: async (context, serial, remote) => artifactEffect(context, serial, remote, () => adbEffect(serial, ["shell", "rm", "-f", remote])),
         signal: (recording, signal, context) => {
             const refuse = (error: string) => ({attempted: false, ok: false, reason: error});
             const stop = () => {

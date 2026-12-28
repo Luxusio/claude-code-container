@@ -55,7 +55,7 @@ describe("preparation-free public contract", () => {
         expect(normalizePublicToolArgs("screenshot", step)).toMatchObject({ deviceId: "vm", helperTimeoutMs: 2500 });
         expect(args).not.toHaveProperty("helperTimeoutMs");
         expect(toolInputError("screenshot", { ...args, timeoutMs: -1 })).toContain("timeoutMs");
-        expect(toolInputError("screenshot", { ...args, timeoutMs: 300001 })).toContain("timeoutMs");
+        expect(toolInputError("screenshot", { ...args, timeoutMs: 600001 })).toContain("timeoutMs");
     });
     it("keeps full simulator erasure separate from app clearing and retains confirmation", () => {
         expect(toolInputError("reset", { deviceId: "sim", bundleId: "app" })).toContain("clear_app_data");

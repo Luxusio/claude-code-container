@@ -53,6 +53,9 @@ const sharedPolicies = new Map([
 const sharedProviderRules = [
     "providers/domain/lifecycle/machine-state.mjs", // what a look at a machine means
     "providers/domain/recorded-file.mjs", // what a look at a recording's file means
+    "providers/domain/operation-limits.mjs", // how long a device operation may take
+    "providers/domain/macos-vm-size.mjs", // the memory and processors of a macOS machine
+    "providers/domain/ssh-target.mjs", // which SSH targets are usable
     "providers/domain/android-wireless.mjs", // which Android serials are network addresses
 ];
 function namesSharedProviderRule(specifier: string, file: string): boolean {
@@ -123,10 +126,7 @@ export function coreBoundaryViolations(source: string, file: string, boundary: C
             : boundary.providerRoot && specifier.text.startsWith(".")
                 ? relative(resolve(boundary.providerRoot), resolve(dirname(file), specifier.text)).split(sep).join("/")
                 : undefined;
-        // The broker and its providers share the rules in the providers' domain layer, which this graph checks too.
-        const peerLayer = !boundary.providerRoot || !peerSuffix ? undefined
-            : boundary.language === "ts" && peerSuffix.startsWith("domain/") && peerSuffix.endsWith(".mjs") ? "domain"
-            : flowPeerLayers.get(peerSuffix);
+        const peerLayer = boundary.providerRoot && peerSuffix ? flowPeerLayers.get(peerSuffix) : undefined;
         if (peerLayer) {
             if (!(layer === "application" || peerLayer === "domain" || layer === "ports" && peerLayer === "ports" && typeOnly)) {
                 errors.push(`forbidden ${layer} dependency: ${specifier.text}`);
