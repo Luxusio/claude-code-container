@@ -253,7 +253,7 @@ function showStatus(): void {
             "--filter",
             "name=^ccc-",
             "--format",
-            "{{.Names}}\t{{.Status}}\t{{.Label \"ccc.project.path\"}}",
+            "{{.Names}}\t{{.Status}}",
         ],
         { encoding: "utf-8" },
     );
@@ -264,8 +264,11 @@ function showStatus(): void {
     if (containers.length === 0) {
         console.log("  (none)");
     } else {
+        // Docker and Podman list labels in different ways, and show them alike here.
+        const labels = runtimeSpawnSync(["container", "inspect", "--format", "{{.Name}}\t{{index .Config.Labels \"ccc.project.path\"}}", ...containers.map(line => line.split("\t")[0])], { encoding: "utf-8" });
+        const folders = new Map((labels.stdout ?? "").split("\n").map(line => line.replace(/^\//, "").split("\t") as [string, string]));
         containers.forEach((c) => {
-            const [name, statusStr, folder = ""] = c.split("\t");
+            const [name, statusStr] = c.split("\t"), folder = folders.get(name);
             // Parse profile from container name: ccc-{projectId}--p--{profile}
             const profileMatch = name.match(/--p--(.+)$/);
             const profileSuffix = profileMatch ? `  (profile: ${profileMatch[1]})` : "";
