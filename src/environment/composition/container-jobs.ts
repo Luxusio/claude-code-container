@@ -5,7 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { createContainerExec } from "../../container/application/container-exec.js";
 import { createNativeContainerDestructiveLifecycle } from "../../container/composition/container-destructive-lifecycle.js";
-import { createNativeContainerExecPorts } from "../../container/composition/container-exec.js";
+import { assertProjectFolder, createNativeContainerExecPorts } from "../../container/composition/container-exec.js";
 import { ensureDirs } from "../../container/composition/host-directories.js";
 import { tooDeep } from "../../container/domain/folder-depth.js";
 import { ContainerReplacementDeclinedError } from "../../container/domain/container-replacement.js";
@@ -149,6 +149,7 @@ export async function replace(job: Job, progress: Progress, ready: () => void) {
     // What would keep the new container from starting must be found before the old one is gone.
     const deep = tooDeep(job.root);
     if (deep) throw deep;
+    assertProjectFolder(job.root);
     progress("image");
     prepareProjectContainerStartup();
     progress("removing");

@@ -20,6 +20,7 @@ export const problems: Record<string,string> = register("environment",{
     unconfirmed:"작업이 끝났는지 알 수 없습니다. 아래 현재 상태를 확인하세요.",
     "prepare-failed":"컨테이너를 준비하지 못했습니다. 다시 준비하고, 계속되면 Docker가 응답하는지 확인하세요.",
     "folder-deep":"폴더가 드라이브에서 16단계보다 깊이 있어 Docker 컨테이너가 읽지 못합니다. 더 짧은 경로로 옮기거나, 컨테이너 대신 이 컴퓨터에서 작업하세요.",
+    "folder-too-wide":"홈 폴더나 CCC 설정이 들어 있는 폴더는 프로젝트로 쓸 수 없습니다. 컨테이너가 로그인 정보까지 바꿀 수 있기 때문입니다. 프로젝트용 폴더를 만들거나 골라서 연결하세요.",
     "no-agent":"맡길 AI가 이 컴퓨터에 없습니다. Claude나 Codex를 먼저 설치하세요.",
     "unknown-profile":"이 프로필이 없습니다. 다른 프로필을 고르세요.",
 });

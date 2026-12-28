@@ -539,7 +539,7 @@ describe("container-runtime", () => {
             expect(info.dockerDesktop).toBe(false);
         });
 
-        it("WSL2 NAT mode (no loopback0) is treated as remote", () => {
+        it("an engine of its own in a WSL2 distribution is local, also in NAT mode (no loopback0)", () => {
             vi.spyOn(process, "platform", "get").mockReturnValue("linux");
             process.env.CCC_RUNTIME = "docker";
             process.env.WSL_DISTRO_NAME = "Ubuntu";
@@ -550,7 +550,7 @@ describe("container-runtime", () => {
                 .mockReturnValue(result(0, "[]"));
 
             const info = getRuntimeInfo();
-            expect(info.remote).toBe(true);
+            expect(info.remote).toBe(false);
             expect(info.dockerDesktop).toBe(false);
             delete process.env.WSL_DISTRO_NAME;
         });

@@ -56,7 +56,10 @@ export function createNativeRuntimeCapabilitiesObservations(
             const match = (result.stdout ?? "").toString().match(/\b(\d+\.\d+(?:\.\d+)?)/);
             return match ? match[1] : null;
         },
-        observeDockerOperatingSystem: () => info("docker", "{{.OperatingSystem}}").toLowerCase().includes("docker desktop") ? "desktop" : "other",
+        observeDockerOperatingSystem: () => {
+            const system = info("docker", "{{.OperatingSystem}}").toLowerCase();
+            return system.includes("docker desktop") ? "desktop" : system.includes("rancher desktop") ? "rancher" : "other";
+        },
         readSelectedDockerEndpoint,
         observePodmanRemote: () => {
             if (runner) return runner.invocation.transport.kind === "podman-remote";

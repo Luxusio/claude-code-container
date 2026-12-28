@@ -152,7 +152,7 @@ const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=
   console.log("PASS the keyboard focus stays through questions, cancelling, work and background events");
 
   await page.evaluate(()=>{window.server.left=[{name:"ccc-old",path:"/work/<b>old</b>",profile:"work",container:{state:"running",id:"c".repeat(64),kept:true},sessions:[{key:"o1",tool:"codex",from:"terminal",conversation:"kept"}],operation:null}];window.emit([{type:"environment.changed",project:"other"}],false);});
-  await root.getByText("연결이 끊긴 폴더의 컨테이너").waitFor();
+  await root.getByText("목록에 없는 폴더의 컨테이너").waitFor();
   assert.match(await root.innerText(),/\/work\/<b>old<\/b> · work/);
   await button("중지").nth(1).click();
   await dialog.getByText("끝나는 세션 1개").waitFor();
@@ -162,7 +162,7 @@ const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=
   await root.getByText("중지하는 중",{exact:true}).waitFor();
   assert.deepEqual(await page.evaluate(()=>{const {requestId,...rest}=window.log.find(l=>l[0]==="environmentStopLeft")[1];return rest;}),{name:"ccc-old",container:"c".repeat(64),accepted:["o1"]});
   await page.evaluate(()=>{window.server.left=[];window.emit([{type:"environment.changed",project:"other"}],false);});
-  await root.getByText("연결이 끊긴 폴더의 컨테이너").waitFor({state:"detached"});
+  await root.getByText("목록에 없는 폴더의 컨테이너").waitFor({state:"detached"});
   assert.equal(await dialog.count(),0);
   // Nobody can look at one of them. It says so, offers another look and does not hide the other one.
   const running={name:"ccc-b",path:"/work/b",profile:"default",container:{state:"running",id:"d".repeat(64),kept:true},sessions:[],operation:null};
@@ -177,7 +177,7 @@ const page2={id:"31111111-1111-4111-8111-111111111111",name:"<img src=x onerror=
   await button("다시 확인").and(root.locator('[data-key="left-ccc-a"]')).click();
   await root.getByText("/work/a",{exact:true}).waitFor({state:"detached"});
   await page.evaluate(()=>{window.server.left=[];window.emit([{type:"environment.changed",project:"other"}],false);});
-  await root.getByText("연결이 끊긴 폴더의 컨테이너").waitFor({state:"detached"});
+  await root.getByText("목록에 없는 폴더의 컨테이너").waitFor({state:"detached"});
   // The answer is lost. Nothing is sent again, and the user can look at the present state.
   await page.evaluate(()=>{window.failures.length=0;});
   await button("중지").click();await dialog.waitFor();

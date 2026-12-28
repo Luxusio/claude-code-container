@@ -1,11 +1,11 @@
-import { chmodSync, existsSync, mkdirSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { ServerError } from "../../server/adapters/errors.js";
+import { slashes, text } from "./files.js";
 import type { Args } from "./process.js";
-import type { Kept } from "./hook-moves.js";
-import { plantHooks } from "./hook-tree.js";
-import { alsoInside, apart, contentWith, noHooks, quoted, slashes, starter, userFile, type Hooks } from "./hooks.js";
+import { hookStarter, program } from "./hook-start.js";
+import { alsoInside, apart, contentWith, noHooks, quoted, starter, userFile, type Hooks } from "./hooks.js";
 import { fillPlace, lastValue, noteAdded, noteProcess, ownPrograms, temporaryPlace, userSettings, visible, writeSettings, type Setting, type Settings } from "./settings.js";
 import { bringBack, goesOn, holdState, keepApart, MovedOn, withCommands } from "./stopped.js";
 
@@ -20,8 +20,8 @@ export interface Frozen { place: string; env: NodeJS.ProcessEnv;
     isReal: boolean; started(pid: number): void;
     /** What Git said, with the names that the user knows. */
     said(words: string): string;
-    /** Everything that Git has written is in its place after this. */
-    done(): Kept | undefined }
+    /** Everything that Git has written is in its place after this. Answers which hooks did not run, because a file of theirs had changed. */
+    done(): string[] }
 
 const contents = new WeakMap<Hooks,Map<string,Buffer>>();
 /** The allowed content of every hook and of its neighbours, from before the first change. A hook may replace itself or another one after that. */
@@ -81,8 +81,7 @@ export function freeze({cwd,gitDir,commonDir,settings,hooks,refused,submodules =
         const signer = ([key,value]: Setting): Setting => {
             if (!/^gpg\.(.*\.)?program$/s.test(key)) return [key,value];
             const at = join(place,"sign-" + signers++);
-            writeFileSync(at,`#!/bin/sh\n${apart("exec " + quoted(slashes(value.replace(/^~(?=\/)/,homedir()))) + ' "$@"')}\n`,{mode:0o700});
-            chmodSync(at,0o700);
+            program(at,`#!/bin/sh\n${apart("exec " + quoted(slashes(value.replace(/^~(?=\/)/,homedir()))) + ' "$@"')}\n`);
             return [key,slashes(at)];
         };
         // Work in the background would go on when this folder is gone.
@@ -95,13 +94,8 @@ export function freeze({cwd,gitDir,commonDir,settings,hooks,refused,submodules =
         // branch of the main folder when it gets another name: Git puts a file of its own in the place of the link.
         const real = (!linked && rewrites(args,commonDir,settings)) || args[0] === "branch";
         const state = continues ? holdState(place,{cwd,gitDir,commonDir}) : undefined;
-        const {base} = used, planted = used.folder !== undefined && base !== undefined ? plantHooks({...used,folder:used.folder,base},path => scripts.get(path)!,place) : undefined;
-        for (const hook of used.list) {
-            const at = join(folder,hook.name);
-            writeFileSync(at,starter(planted?.programs.get(hook) ?? hook.path,{place,common:commonDir,directory:gitDir,cwd,...(state ? {state} : {}),...(planted?.first ? {first:planted.first} : {})}),{mode:0o700});
-            // The mask of this process may have taken the right to run it.
-            for (const path of [at,...(planted ? [planted.programs.get(hook)!] : [])]) chmodSync(path,0o700);
-        }
+        const start = used.list.length ? hookStarter(used,path => scripts.get(path)!,place) : undefined;
+        for (const hook of used.list) program(join(folder,hook.name),starter(start!(hook),{place,common:commonDir,directory:gitDir,cwd,...(state ? {state} : {})}));
         noteAdded(place,args,commonDir);
         // The user can have settings for some Git directories only, and this one is at another path now.
         const all = join(place,"user");
@@ -121,8 +115,8 @@ export function freeze({cwd,gitDir,commonDir,settings,hooks,refused,submodules =
                     }
                     throw new ServerError("unconfirmed","Git은 끝났지만 결과를 .git 폴더에 옮기지 못했습니다. 디스크 공간과 폴더 권한을 확인한 뒤 CCC를 다시 시작하면 이어서 옮깁니다: " + gitDir,undefined,{cause:error});
                 }
-                try { return planted?.keep(); }
-                catch (error) { throw new ServerError("unconfirmed","Git은 끝났지만 훅이 자기 폴더에서 바꾼 파일을 제자리에 옮기지 못했습니다. 훅 폴더의 권한과 디스크 공간을 확인하세요.",undefined,{cause:error}); }
+                const skipped = join(place,"skipped");
+                try { return existsSync(skipped) ? text(skipped).trimEnd().split("\n") : []; }
                 finally { clear(); }
             }};
     } catch (error) { clear(); throw error; }

@@ -260,8 +260,7 @@ if (mode === 'hold') {
         // The folder of the user itself is nowhere in a container, only what the tools of both share in it.
         const mounted = witnesses().find(w => w.args.some(arg => arg.includes("/home/ccc/.gemini")))!.args.join("\n");
         expect(mounted).toContain(join(home, ".ccc/tools/default/home/.gemini"));
-        expect(mounted).toContain(join(home, ".gemini/tmp"));
-        expect(mounted).not.toMatch(new RegExp(home + "/(?:\\.gemini|\\.config/opencode|\\.agents|\\.omx)(?:[:,]|$)", "m"));
+        expect(mounted).not.toMatch(new RegExp(home + "/(?:\\.gemini|\\.config/opencode|\\.agents|\\.omx)(?:[:,/]|$)", "m"));
     });
 
     it("caller SIGKILL and a late native effect leave durable uncertainty that a later successful helper cannot clear", async () => {

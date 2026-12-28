@@ -209,7 +209,7 @@ sandbox(async t => {
     await panel.getByText("컨테이너 없음").waitFor();
     await look("none");
     await refresh({container:{...kept,outdated:true,socket:true},sessions,newSocket:true},[{name:"ccc-old",path:"/work/old",profile:"work",container:{...kept,id:"c".repeat(64)},sessions:[],operation:null}]);
-    await panel.getByText("연결이 끊긴 폴더의 컨테이너").waitFor();
+    await panel.getByText("목록에 없는 폴더의 컨테이너").waitFor();
     await look("running");
     await refresh({container:{...kept,kept:false},sessions:[{key:"1",title:"Shell",tool:"shell",from:"page",conversation:"lost"}]});
     await panel.getByText("실행 중인 세션 1개").waitFor();

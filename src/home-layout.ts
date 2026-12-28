@@ -125,6 +125,15 @@ export function profilesDir(): string {
     return layoutPaths.profilesDir();
 }
 
+/** What containers of a profile have of the tools other than Claude and Codex. No tool on this computer reads it. */
+export function ownToolsDir(profile = DEFAULT_PROFILE_NAME): string {
+    return join(cccHome(), "tools", profile);
+}
+/** The folder of such a tool as containers of this profile have it. */
+export function ownToolFolder(hostDir: string, profile?: string): string {
+    return join(ownToolsDir(profile), "home", hostDir);
+}
+
 export function defaultProfileDir(): string {
     return layoutPaths.defaultProfileDir();
 }
@@ -291,7 +300,7 @@ export function migrateHomeLayout(options: HomeLayoutMigrationOptions): HomeLayo
         }
         return undefined;
     }
-    return createHomeLayoutMigration<{ path: string; dev: number; ino: number }>({
+    return createHomeLayoutMigration<{ path: string; dev: bigint; ino: bigint }>({
         homeExists: () => exists(home),
         readReportedConflicts: () => readReportedConflicts(home),
         defaultProfileExists: () => exists(join(home, "profiles", DEFAULT_PROFILE_NAME)),
@@ -313,12 +322,12 @@ export function migrateHomeLayout(options: HomeLayoutMigrationOptions): HomeLayo
         claimStartupSlot: (slot) => {
             const path = startupPath(slot);
             closeSync(openSync(path, "wx", 0o600));
-            const identity = lstatSync(path);
+            const identity = lstatSync(path, { bigint: true });
             return { path, dev: identity.dev, ino: identity.ino };
         },
         releaseStartupReceipt: (held) => {
             try {
-                const current = lstatSync(held.path);
+                const current = lstatSync(held.path, { bigint: true });
                 if (current.dev === held.dev && current.ino === held.ino) unlinkSync(held.path);
             } catch { /* Removed by its owner or another process; never remove a replacement. */ }
             return undefined;

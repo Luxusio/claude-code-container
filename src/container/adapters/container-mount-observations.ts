@@ -13,6 +13,7 @@ import type { LiveSourceProof, MountVerification, ObservedMountContract, Require
 import type { ContainerMountSourceFacts, ContainerMountVerificationPorts } from "../ports/container-mount-verification.js";
 import type { RuntimeBindGuard } from "../../runtime/ports/runtime-bind-authority.js";
 import { beginRuntimeBindCreation, settleRuntimeBindCreation } from "../../runtime/adapters/runtime-bind-authority.js";
+import { sameFile } from "../../file-identity.js";
 import { cccHome } from "../../home-layout.js";
 
 const CONTAINER_MANAGER_SOCKET = "/var/run/docker.sock";
@@ -175,7 +176,7 @@ export function captureBindMountSourceIdentity(path: string): BindMountSourceIde
     const after = lstatSync(canonical, { bigint: true });
     if (after.isSymbolicLink()
         || (!after.isDirectory() && !after.isFile())
-        || !sameFileIdentity(before, after)) {
+        || !sameFile(before, after)) {
         throw new Error(`bind mount source changed while it was being validated: ${path}`);
     }
     return {
@@ -656,13 +657,6 @@ function containerManagerSocketTargetsCurrentDockerDaemon(containerId: string): 
     return mountedIdentity === hostIdentity
         ? { kind: "verified", via: "daemon" }
         : { kind: "mismatch", reason: "container manager socket targets a different daemon" };
-}
-
-export function sameFileIdentity(
-    left: { dev?: number | bigint; ino?: number | bigint },
-    right: { dev?: number | bigint; ino?: number | bigint },
-): boolean {
-    return left.dev === right.dev && left.ino === right.ino;
 }
 
 export type InspectedContainerMount = {

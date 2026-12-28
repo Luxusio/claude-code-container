@@ -61,6 +61,7 @@ import {
 } from "./profile.js";
 import { liveSessionsOfProfile } from "./profile-sessions.js";
 import { getToolByName, getAllTools, type ToolDefinition } from "./tool-registry.js";
+import { endWhenAsked } from "./terminal/adapters/asked.js";
 import { heldVariable, staysOpen } from "./terminal/domain/held.js";
 import { resolveTool, getDefaultToolPreference, setDefaultToolPreference } from "./tool-detect.js";
 import { formatRuntimeSummary, runtimeSpawnSync, getRuntimeInvocation, runWithNativeRuntimeInvocation, setRuntimeOverride } from "./container-runtime.js";
@@ -254,7 +255,7 @@ function showStatus(): void {
             "--filter",
             "name=^ccc-",
             "--format",
-            "{{.Names}}\t{{.Status}}",
+            "{{.Names}}\t{{.Status}}\t{{.Label \"ccc.project.path\"}}",
         ],
         { encoding: "utf-8" },
     );
@@ -266,14 +267,15 @@ function showStatus(): void {
         console.log("  (none)");
     } else {
         containers.forEach((c) => {
-            const [name, ...statusParts] = c.split("\t");
-            const statusStr = statusParts.join("\t");
+            const [name, statusStr, folder = ""] = c.split("\t");
             // Parse profile from container name: ccc-{projectId}--p--{profile}
             const profileMatch = name.match(/--p--(.+)$/);
             const profileSuffix = profileMatch ? `  (profile: ${profileMatch[1]})` : "";
             // Determine running/stopped label
             const runningLabel = statusStr.toLowerCase().startsWith("up") ? "running" : "stopped";
             console.log(`  ${name}  ${runningLabel}${profileSuffix}`);
+            // Letters that Docker does not allow are missing in the name.
+            if (folder) console.log(`      ${terminalSafeLiteral(folder)}`);
         });
     }
 
@@ -877,6 +879,7 @@ const YES = ["--yes", "-y"];
 /** What a command that deletes or stops something does not know. Nothing happens then: `ccc rm feature` without the `@` means something else. */
 export function unknownArgument([command, ...rest]: string[]): string | undefined {
     const [sub, , ...further] = rest;
+    if (command === "shell") return sub;
     if (command === "rm") return rest.find(arg => !FORCE.includes(arg) && !YES.includes(arg));
     if (command === "stop") return rest.find(arg => !FORCE.includes(arg));
     if (command === "clean") return rest.find(arg => !["--volumes", "--all", "--dry-run", "--yes", "-y"].includes(arg));
@@ -889,7 +892,10 @@ export function unknownArgument([command, ...rest]: string[]): string | undefine
 /** These look after what is there already, with or without the profile that CCC_PROFILE names. */
 const NEEDS_NO_PROFILE = ["profile", "doctor", "status", "clean", "runtime", "docker-access"];
 /** For a branch without a workspace there is nothing that these could look at or stop. */
-const NEEDS_WORKSPACE = ["stop", "status", "doctor", "clean", "profile", "runtime"];
+const NEEDS_WORKSPACE = ["stop", "status", "doctor", "clean", "profile", "runtime", "docker-access", "devices"];
+const needsWorkspace = ([command, sub]: string[]) => NEEDS_WORKSPACE.includes(command)
+    // These two run something in the container of the lab, which needs the folder.
+    || command === "labs" && sub !== "shell" && sub !== "run";
 
 // Move a pre-layout ~/.ccc into profiles/ and run/ (doc/common/REQ__ccc-home-layout.md).
 // Host-side only: inside a ccc container ~/.ccc holds container state, not the host layout.
@@ -914,6 +920,7 @@ function migrateHostHomeLayout(preparation?: RuntimeBindHomePreparation): void {
 
 // === Main ===
 export async function main(): Promise<void> {
+    endWhenAsked();
     const args = process.argv.slice(2);
 
     // Any other use of this word is a command of the project, as it was before CCC had agents.
@@ -934,6 +941,11 @@ export async function main(): Promise<void> {
     if (informational === "version") {
         console.log(CLI_VERSION);
         return;
+    }
+
+    if (filteredArgs[own] === "agent" && isAgentAction(filteredArgs[own + 1])) {
+        console.error("Error: Nothing may stand before `agent`, so nothing was started. Go to the folder that you mean and run there: ccc agent " + terminalSafeLiteral(filteredArgs[own + 1]));
+        process.exit(1);
     }
 
     // Resolve the runtime before inspecting containers for layout migration.
@@ -1028,6 +1040,7 @@ export async function main(): Promise<void> {
     const unknown = unknownArgument(cmdArgs);
     if (unknown !== undefined) {
         console.error(`Error: ccc ${command} does not know "${terminalSafeLiteral(unknown)}". Nothing was changed. To see the usage: ccc --help`
+            + (command === "shell" ? "\nTo run a command in the container, leave out the word shell, for example: ccc npm install" : "")
             + (command === "rm" && !unknown.startsWith("-") ? `\nTo remove the workspace of a branch: ccc ${workspaceMark(terminalSafeLiteral(unknown))} rm` : ""));
         process.exit(1);
     }
@@ -1052,7 +1065,7 @@ export async function main(): Promise<void> {
                 return;
             }
 
-            if (NEEDS_WORKSPACE.includes(command) && !workspaceExists(cwd, parsed.branch)) {
+            if (needsWorkspace(cmdArgs) && !workspaceExists(cwd, parsed.branch)) {
                 console.error(`Error: There is no workspace @${terminalSafeLiteral(parsed.branch)}. Nothing was created. To see the workspaces: ccc ${workspaceMark("")}`);
                 process.exit(1);
             }
@@ -1237,8 +1250,12 @@ export async function main(): Promise<void> {
                         process.exit(1);
                     };
                     refuseWhileInUse();
-                    // Scripts have nobody who could answer.
-                    if (process.stdin.isTTY && profileExists(name) && !cmdArgs.some(arg => YES.includes(arg))) {
+                    if (profileExists(name) && !cmdArgs.some(arg => YES.includes(arg))) {
+                        // Scripts have nobody who could answer.
+                        if (!process.stdin.isTTY) {
+                            console.error(`Nothing was removed. This deletes the sign-ins, settings and conversations of profile "${name}". If you want that, run: ccc profile rm ${name} --yes`);
+                            process.exit(1);
+                        }
                         console.log(`This deletes the sign-ins, settings and conversations of profile "${name}". They cannot be brought back.`);
                         const answer = await prompt("Proceed? [y/N] ", true);
                         if (answer !== "y" && answer !== "yes") {

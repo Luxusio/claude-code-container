@@ -2,7 +2,6 @@ import { createContainerExistingLifecycle } from "../application/container-exist
 import { containerEngineFailureHint, getRuntimeInvocation, bindNativeRuntimeInvocation, runWithNativeRuntimeInvocation } from "../../container-runtime.js";
 import { ContainerRestartRequiredError } from "../../container-restart-guidance.js";
 import { restoreIsolatedNetwork } from "../adapters/isolated-network.js";
-import { PROGRESS_STDIO } from "../../progress-output.js";
 import { rescueWork } from "../../credentials/adapters/kept-work.js";
 import type { ContainerExistingLifecyclePorts } from "../ports/container-existing-lifecycle.js";
 import { ContainerEngineUnavailableError } from "../../runtime/domain/container-runtime.js";
@@ -30,7 +29,8 @@ export function createNativeContainerExistingLifecycle(
         ...ports,
         start: (id) => {
             context.beforeStart?.();
-            const start = () => runner.spawnSync(["start", id], { stdio: PROGRESS_STDIO, timeout: 30_000, killSignal: "SIGKILL" });
+            // The engine prints the ID of the container, which tells nobody anything.
+            const start = () => runner.spawnSync(["start", id], { stdio: ["ignore", "ignore", 2], timeout: 30_000, killSignal: "SIGKILL" });
             let started = start();
             const refused = () => !started.error && started.status !== null && started.status !== 0;
             if (refused() && invocation.runtime === "docker" && restoreIsolatedNetwork(runner.spawnSync, id)) started = start();

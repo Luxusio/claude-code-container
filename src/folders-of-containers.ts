@@ -1,6 +1,6 @@
 import { text } from "node:stream/consumers";
 import { z } from "zod";
-import { bindNativeRuntimeInvocation, captureNativeRuntimeInvocation, resolveRuntime } from "../../container-runtime.js";
+import { bindNativeRuntimeInvocation, captureNativeRuntimeInvocation, resolveRuntime } from "./container-runtime.js";
 
 const labels = z.record(z.string(),z.string()).nullish().transform(value => value ?? {});
 const described = z.array(z.object({Config:z.object({Labels:labels}),

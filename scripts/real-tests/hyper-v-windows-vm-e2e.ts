@@ -1,9 +1,10 @@
 import { hyperVMemoryFailureReason } from "./hyper-v-memory-diagnostic.ts";
 import { TOOLS, publicToolName } from "../../device-lab-mcp/src/tools.mjs";
 import assert from "assert";
-import { closeSync, constants as fsConstants, copyFileSync, existsSync, fstatSync, ftruncateSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { closeSync, constants as fsConstants, copyFileSync, existsSync, ftruncateSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { homedir } from "os";
 import { basename, dirname, join, resolve } from "path";
+import { sameOpenedFile, statOfOpened, statOfPath } from "#device-lab/providers/adapters/state/file-identity.mjs";
 import { windowsVmBackend } from "#device-lab/providers/backends/windows-vm.mjs";
 import { ownerId } from "#device-lab/providers/context.mjs";
 import { assertDeviceLabPathWithinRoot } from "#device-lab/device-lab-state-file.js";
@@ -46,16 +47,10 @@ export function ensureHyperVWindowsDownloadDestination(root: string, file: strin
                 0o600,
             );
         }
-        const opened = fstatSync(descriptor);
-        const path = lstatSync(file);
+        const opened = statOfOpened(descriptor);
+        const path = statOfPath(file);
         assertDeviceLabPathWithinRoot(root, file, "hyper-v-windows-e2e-download-destination");
-        if (!opened.isFile()
-            || !path.isFile()
-            || path.isSymbolicLink()
-            || opened.nlink !== 1
-            || path.nlink !== 1
-            || (opened.dev !== 0 && path.dev !== 0 && opened.dev !== path.dev)
-            || (opened.ino !== 0 && path.ino !== 0 && opened.ino !== path.ino)) {
+        if (!sameOpenedFile(opened, path)) {
             throw new Error("hyper-v-windows-e2e-download-destination-invalid");
         }
         ftruncateSync(descriptor, 0);

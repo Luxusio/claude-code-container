@@ -16,8 +16,7 @@
   },
   "assistant": {
     "board": 1,
-    "server": 1,
-    "talk": 1
+    "server": 1
   },
   "automation": {
     "account": 1,

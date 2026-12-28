@@ -1,12 +1,14 @@
 import { createHash, randomUUID } from "node:crypto";
-import { chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { z } from "zod";
 import { ServerError } from "../../server/adapters/errors.js";
-import { clear, digest, text } from "./files.js";
-import { pointers, quoted, slashes, starter, type Surroundings } from "./hooks.js";
+import { notAllowed } from "./allowed.js";
+import { clear, digest, slashes, text } from "./files.js";
+import { program } from "./hook-start.js";
+import { pointers, quoted, starter, type Surroundings } from "./hooks.js";
 import type { Args } from "./process.js";
-import { notAllowed, type Setting } from "./settings.js";
+import type { Setting } from "./settings.js";
 
 /**
  * A stopped rebase, `am`, cherry-pick or revert. Git keeps what is left to do in files, and goes on with whatever is in them:
@@ -126,8 +128,7 @@ export function holdState(place: string, {cwd,gitDir,commonDir}: {cwd: string; g
         // Git starts the lines of its list with its own variables, which lead to the private folders.
         const script = join(place,"line-" + index), run = join(place,"exec-" + index);
         writeFileSync(script,decoded(command + "\n"),{mode:0o600});
-        writeFileSync(run,starter(script,around,"/bin/sh"),{mode:0o700});
-        chmodSync(run,0o700);
+        program(run,starter(start => `${start}/bin/sh ${quoted(slashes(script))} "$@"`,around));
         commands[command] = Buffer.from(quoted(slashes(run))).toString("latin1");
     });
     if (rest.commands.length) writeFileSync(join(state,list),bytes(join(state,list)).split("\n").map(entry => {

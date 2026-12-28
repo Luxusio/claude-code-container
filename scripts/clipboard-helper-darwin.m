@@ -21,9 +21,31 @@ static NSData *PNGDataFromImage(NSImage *image) {
     return [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
 }
 
+/// The paths of all copied files. Nil: something else was copied.
+static NSArray<NSString *> *CopiedFiles(NSPasteboard *pb) {
+    NSMutableArray<NSString *> *paths = nil;
+    for (NSPasteboardItem *item in pb.pasteboardItems) {
+        NSString *address = [item stringForType:NSPasteboardTypeFileURL];
+        if (!address) continue;
+        if (!paths) paths = [NSMutableArray new];
+        // Finder names a file by its number.
+        NSString *path = [NSURL URLWithString:address].filePathURL.path;
+        if (path) [paths addObject:path];
+    }
+    return paths;
+}
+
 static NSData *PNGDataFromPasteboard(NSPasteboard *pb) {
+    NSArray<NSString *> *files = CopiedFiles(pb);
+    // The same as IMAGE_FILE_EXTENSIONS in src/clipboard-server.ts. The server reads such a file itself.
+    NSSet *pictures = [NSSet setWithArray:@[@"png", @"jpg", @"jpeg", @"gif", @"bmp", @"webp", @"avif", @"tif", @"tiff"]];
+    for (NSString *path in files) {
+        if ([pictures containsObject:path.pathExtension.lowercaseString] && [NSFileManager.defaultManager isReadableFileAtPath:path]) return nil;
+    }
     NSData *png = [pb dataForType:NSPasteboardTypePNG];
     if (png.length > 0) return png;
+    // What else comes with a file can be its icon.
+    if (files) return nil;
 
     NSData *tiff = [pb dataForType:NSPasteboardTypeTIFF];
     if (tiff.length > 0) {
@@ -78,6 +100,8 @@ int main(int argc, const char *argv[]) {
                 if (png.length > 0) {
                     [targets addObject:@"image/png"];
                     result[@"imagePng"] = [png base64EncodedStringWithOptions:0];
+                } else {
+                    result[@"files"] = CopiedFiles(pb) ?: @[];
                 }
 
                 // Read text

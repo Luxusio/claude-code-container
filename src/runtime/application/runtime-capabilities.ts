@@ -7,16 +7,12 @@ import type { RuntimeName } from "../domain/container-runtime.js";
 import type { RuntimeCapabilitiesPorts } from "../ports/runtime-capabilities.js";
 
 export function createRuntimeCapabilitiesCollector(ports: RuntimeCapabilitiesPorts): () => RuntimeInfo {
-    function desktop(runtime: RuntimeName): boolean {
-        if (runtime !== "docker") return false;
-        return ports.observeDockerOperatingSystem() === "desktop" && dockerCapabilityEndpointIsLocal(ports.readSelectedDockerEndpoint());
-    }
-
-    function remote(runtime: RuntimeName, dockerDesktop: boolean): boolean {
+    function remote(runtime: RuntimeName, dockerDesktop: boolean, ownEngine: () => boolean): boolean {
         if (ports.readPlatform() !== "linux") return true;
         if (runtime === "docker") {
             if (dockerDesktop) return true;
-            if (ports.readWslDistributionName()) return !ports.observeWslMirroredLoopback();
+            // An engine that was installed in this distribution shares its network, as on any Linux.
+            if (ports.readWslDistributionName()) return !ownEngine() && !ports.observeWslMirroredLoopback();
             return false;
         }
         return ports.observePodmanRemote();
@@ -49,8 +45,10 @@ export function createRuntimeCapabilitiesCollector(ports: RuntimeCapabilitiesPor
     return () => {
         const runtime = ports.selectRuntime();
         const detectedVersion = ports.observeVersion(runtime);
-        const dockerDesktop = desktop(runtime);
-        const detectedRemote = remote(runtime, dockerDesktop);
+        const system = runtime === "docker" ? ports.observeDockerOperatingSystem() : undefined;
+        const localEndpoint = () => dockerCapabilityEndpointIsLocal(ports.readSelectedDockerEndpoint());
+        const dockerDesktop = system === "desktop" && localEndpoint();
+        const detectedRemote = remote(runtime, dockerDesktop, () => system === "other" && localEndpoint());
         const detectedRootless = rootless(runtime);
         const flavor = deriveRuntimeFlavor(runtime, detectedRemote, detectedRootless);
         const socketPath = socket(runtime, detectedRootless);

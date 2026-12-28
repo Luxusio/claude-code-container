@@ -107,7 +107,7 @@ vi.mock("../wsl-bind-source-proof.js", () => ({
 }));
 // These tests replace the whole file system, so no profile state can be read.
 vi.mock("../account/adapters/profile-settings.js", () => ({ separateFolder: () => undefined }));
-vi.mock("../credentials/adapters/tool-folders.js", () => ({ toolBinds: (mount: { containerDir: string }, hostPath: string) => [{ hostPath, containerPath: mount.containerDir }], forgetToolFolders: () => undefined }));
+vi.mock("../credentials/adapters/tool-folders.js", () => ({ toolBind: (mount: { containerDir: string }, hostPath: string) => ({ hostPath, containerPath: mount.containerDir }), forgetToolFolders: () => undefined }));
 vi.mock("../lab-state-ownership.js", () => ({
     prepareLabStateOwnership: (...args: unknown[]) => mockPrepareLabStateOwnership(...args),
 }));
@@ -5136,9 +5136,9 @@ describe("docker.ts module exports", () => {
             try { stopProjectContainer(projectPath); } catch (error) { failure = error; }
             expect(failure).toBeInstanceOf(Error);
             expect((failure as Error).message).toBe(
-                `Container for workspace ${JSON.stringify(resolve(projectPath))} has 1 remaining session ownership claim(s) after reconciliation; active or unobservable sessions and incomplete cleanup records are preserved.\n`
-                + "Remaining records are not necessarily active sessions. --force can interrupt active sessions and clean this project's devices; uncertain predecessor records remain unresolved.\n"
-                + `To explicitly force this operation, run in a POSIX shell:\n\`\`\`\n(cd '${resolve(projectPath).replace(/'/g, "'\\''")}' && CCC_PROFILE='default' ccc --runtime docker stop --force)\n\`\`\``,
+                `A session of ${JSON.stringify(resolve(projectPath))} is still open, so the container was left as it is.\n`
+                + "Look for it in other terminals and on the CCC page. A session goes on there when its terminal window was closed.\n"
+                + `Exit it and try again. To end it now, with what runs in it and the devices of this project, run in a POSIX shell:\n\`\`\`\n(cd '${resolve(projectPath).replace(/'/g, "'\\''")}' && CCC_PROFILE='default' ccc --runtime docker stop --force)\n\`\`\``,
             );
             expect(spawnSyncMock).not.toHaveBeenCalled();
 
