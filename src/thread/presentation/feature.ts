@@ -11,6 +11,7 @@ import { startWork } from "../../server/presentation/start-work.js";
 import { family, homeId, homeOfFolder } from "../../project/domain/index.js";
 import { keptFile } from "../../talk/adapters/attachments.js";
 import { keptTalks } from "../../talk/adapters/kept.js";
+import { spoken } from "../../talk/domain/index.js";
 import { createHandover } from "../../talk/presentation/attach.js";
 import { localTime } from "../adapters/local-time.js";
 import { threadStore, type ThreadStore } from "../adapters/store.js";
@@ -21,7 +22,7 @@ import { registerThreadTools } from "./tools.js";
 /** What can change how the work of a thread goes. */
 const facts = new Set(["task.changed","agent.activity","session.ended","session.started","inbox.changed","delegate.changed"]);
 const project = z.uuid(), thread = z.string().min(1).max(200), size = {cols:120,rows:32};
-const words = typed(z.string().trim().min(1).max(32_000),"1자부터 32,000자까지 보낼 수 있습니다.");
+const words = typed(z.string().transform(spoken).pipe(z.string().min(1).max(32_000)),"1자부터 32,000자까지 보낼 수 있습니다.");
 /** A CLI that was opened just now first asks for its work after this time at the latest. In Docker its container may have to start. */
 const opensWithin = 90_000;
 const isOver = (s: {state: string} | undefined) => s?.state === "exited" || s?.state === "lost";

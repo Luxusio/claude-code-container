@@ -39,7 +39,8 @@ function answerTo(request) {
 export async function model() {
     const server = createServer((req,res) => {
         let body = "";
-        req.on("data",d => { body += d; }).on("end",() => {
+        // A character can come in two pieces.
+        req.setEncoding("utf8").on("data",d => { body += d; }).on("end",() => {
             if (!req.url.endsWith("/responses")) return res.writeHead(404).end();
             n++;
             const {text,item} = answerTo(JSON.parse(body)), response = {id:"r" + n,usage:{input_tokens:1,output_tokens:1,total_tokens:2}};

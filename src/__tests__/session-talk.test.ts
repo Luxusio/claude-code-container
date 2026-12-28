@@ -14,7 +14,7 @@ import { claudeLine } from "../talk/domain/claude.js";
 import { codexLine } from "../talk/domain/codex.js";
 import { talk } from "../talk/domain/entry.js";
 import { matching, mention } from "../talk/domain/find.js";
-import { filesIn, plainName, withFiles } from "../talk/domain/files.js";
+import { filesIn, plainName, spoken, withFiles } from "../talk/domain/files.js";
 import { madeBy } from "../../web/threads/model.js";
 import { beganOtherwise, cutOff, doingNow, parts, pending, summary, verbOf } from "../../web/talk/model.js";
 
@@ -174,6 +174,7 @@ describe("attached files", () => {
         const said = withFiles("봐 줘",["/a/b/결제 화면.png","/a/c.pdf"]);
         expect(filesIn(said)).toEqual({text:"봐 줘",paths:["/a/b/결제 화면.png","/a/c.pdf"]});
         expect(filesIn(withFiles("",["/a"]))).toEqual({text:"",paths:["/a"]});
+        for (const [text,kept] of [["\n \r\n    if (a) {\n\t\tb();\n    }\n \n","    if (a) {\n\t\tb();\n    }"],["  말","  말"],[" \n\t\n",""]]) expect(spoken(text)).toBe(kept);
         expect(filesIn("Attached files:\nnothing")).toEqual({text:"Attached files:\nnothing",paths:[]});
     });
     it("get a name that stays in its folder", () => {

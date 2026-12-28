@@ -1,4 +1,5 @@
 import { kindOf } from "../../src/failure/domain/index.js";
+import { meansFiles } from "../app/pasted";
 
 /** Problems the user has to know about. Input is never sent a second time. `unknown`: it is being checked. `undecided`: nobody can tell. */
 export type InputProblem = "undelivered" | "unknown" | "undecided" | "too-large" | "offline" | "image";
@@ -186,13 +187,10 @@ export type Input = ReturnType<typeof createInput>;
 // eslint-disable-next-line no-control-regex
 export const pastedText = (text: string) => text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g,"");
 
-/** What a paste means. Office programs add a picture of the copied text, and the text is what the user wants then.
- *  A copied image file comes with its own name as text. */
+/** What a paste means. A terminal takes text and images. */
 export function pastedContent<T extends {name: string; type: string}>(text: string, files: T[]): {text: string} | {images: T[]} {
-    const images = files.filter(f => f.type.startsWith("image/")), names = new Set(files.map(f => f.name));
-    const lines = text.split(/[\r\n]+/).filter(line => line.trim());
-    const onlyNames = lines.every(line => names.has(line.split("/").at(-1)!));
-    return images.length && onlyNames ? {images} : {text};
+    const images = files.filter(f => f.type.startsWith("image/"));
+    return images.length && meansFiles(text,files) ? {images} : {text};
 }
 
 /** What xterm sends by itself: answers to questions of the program and reports about the focus
