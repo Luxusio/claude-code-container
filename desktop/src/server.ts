@@ -73,11 +73,26 @@ export async function retireTerminals() {
 
 export class StartError extends Error { constructor(message: string, readonly log: string) { super(message); } }
 
-/** Whether version `a` is later than `b`. */
+/** Whether version `a` is later than `b`, by the rules of semver.org. A trial version such as 1.2.0-rc.1 comes before 1.2.0. */
 export function later(a: string, b: string) {
-    const [left,right] = [a,b].map(version => version.split(/[.+-]/).slice(0,3).map(Number));
-    const at = left.findIndex((part,i) => part !== right[i]);
-    return at >= 0 && left[at] > right[at];
+    const [left,right] = [a,b].map(version => {
+        const [,numbers,trial] = /^([^-+]*)(?:-([^+]*))?/.exec(version)!;
+        return {numbers:numbers.split("."),trial:trial ? trial.split(".") : undefined};
+    });
+    const order = (x: string[], y: string[]) => {
+        for (let i = 0; i < Math.max(x.length,y.length); i++) {
+            const [p,q] = [x[i],y[i]];
+            if (p === q) continue;
+            if (p === undefined || q === undefined) return p === undefined ? -1 : 1;
+            const [m,n] = [p,q].map(part => /^\d+$/.test(part));
+            // Numbers come before words.
+            return m && n ? Number(p) - Number(q) : m !== n ? (m ? -1 : 1) : p < q ? -1 : 1;
+        }
+        return 0;
+    };
+    const numbers = order(left.numbers,right.numbers);
+    if (numbers || !left.trial || !right.trial) return numbers ? numbers > 0 : !left.trial && right.trial !== undefined;
+    return order(left.trial,right.trial) > 0;
 }
 
 /** Whether this app brings something else than what runs. Versions have an order. Of two copies of one version the one that the user opens now counts. */
@@ -86,6 +101,8 @@ export const brings = (app: {release: string; build?: string}, present: Pick<Add
 
 export function userServer({programs,release,build,mayReplace,kept,log,note}: Options) {
     let child: ChildProcess | undefined, own: string | undefined;
+    /** `child` has not answered yet. Later it may be the parent of the server that everybody uses. */
+    let starting = false;
     /** The server that stays although it is an earlier one. Nobody is asked twice. */
     let refused: string | undefined;
     try { own = readFileSync(note,"utf8"); } catch { /* none */ }
@@ -129,6 +146,7 @@ export function userServer({programs,release,build,mayReplace,kept,log,note}: Op
         const errors = openSync(log,"a",0o600), before = statSync(log).size;
         // A group of its own: ending this app must not end the server while sessions run.
         child = spawn(node,["--optimize-for-size",server,"serve"],{cwd:homedir(),env,detached:true,windowsHide:true,stdio:["ignore","ignore",errors]});
+        starting = true;
         closeSync(errors);
         child.on("error",() => { /* no exit code follows, `find` notices it */ });
         child.unref();
@@ -147,6 +165,7 @@ export function userServer({programs,release,build,mayReplace,kept,log,note}: Op
             for (const patience = Date.now() + 120000; Date.now() < patience; await pause(150)) {
                 const ended = !running(), address = published();
                 if (address && await answers(address)) {
+                    starting = false;
                     // It ends at once with 0 if another server was there first.
                     remember(ended ? undefined : address.id);
                     return address;
@@ -160,7 +179,7 @@ export function userServer({programs,release,build,mayReplace,kept,log,note}: Op
             const address = published();
             if (address && lives(address.identity.pid)) {
                 // The first server of this app stays as the parent of its successors.
-                if (running()) remember(address.id);
+                if (running()) { starting = false; remember(address.id); }
                 return {address,gone:false};
             }
             return {gone:!running()};
@@ -170,7 +189,7 @@ export function userServer({programs,release,build,mayReplace,kept,log,note}: Op
         mayStop:(address: Address, state: State) => address.id === own && state.login !== "on",
         stop,
         /** Ends a server that is still starting. Nobody uses it yet, and later nobody would know that it is of this app. */
-        giveUp() { if (running() && published()?.identity.pid !== child!.pid) child!.kill(); },
+        giveUp() { if (starting && running()) child!.kill(); },
     };
 }
 export type UserServer = ReturnType<typeof userServer>;
