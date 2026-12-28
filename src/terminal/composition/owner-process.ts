@@ -2,7 +2,7 @@
 import "@ccc/device-lab/program-search.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
 import type { Server } from "node:http";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -10,6 +10,7 @@ import { withSharedMutationLockAsync } from "@ccc/device-lab/device-lab-shared-s
 import { ownProcessRecord } from "@ccc/device-lab/device-lab-process-identity.js";
 import { noted } from "../../failure/adapters/incidents.js";
 import { terminalSessions, type TerminalSessions } from "../application/sessions.js";
+import { lastingAbsence } from "../domain/absence.js";
 import { recovered, type SessionRecord } from "../domain/session.js";
 import { nativeTerminalHost, survivor } from "../adapters/node-pty.js";
 import { ownerStatus } from "../adapters/owner-client.js";
@@ -20,6 +21,13 @@ import { helperFile, journalFile, journalOwner, lockFile, ownerDirectory, prepar
 const emptyMs = 5000;           // nothing to keep
 const finishedMs = 30 * 60000;  // only ended sessions, kept for reading
 const watchMs = 1000;
+const homelessMs = 60000;       // a network folder or an external disk may come back
+
+/** `unreadable`: something else than its absence keeps CCC from seeing it. */
+function homeFolder(): "there" | "absent" | "unreadable" {
+    try { return statSync(homedir()).isDirectory() ? "there" : "absent"; }
+    catch (error) { return (error as NodeJS.ErrnoException).code === "ENOENT" ? "absent" : "unreadable"; }
+}
 
 function earlier(directory: string): SessionRecord[] {
     try {
@@ -76,11 +84,18 @@ async function main() {
         const next = ownerHttp(ownerListener(id,key,manager,() => { lastUse = Date.now(); },() => void shutdown()));
         const socket = process.platform === "win32" ? "\\\\.\\pipe\\ccc-pty-" + randomUUID() : join(directory,randomBytes(3).toString("hex") + ".s");
         if (process.platform !== "win32" && Buffer.byteLength(socket) > 103) throw new Error("The home folder path is too long for a local socket.");
-        next.listen(socket);
-        await once(next,"listening");
-        const identity = ownProcessRecord();
-        if (!identity) throw new Error("Unable to identify the terminal owner process.");
-        publishDescriptor(directory,{version:1,id,key,socket,identity});
+        let identity: ReturnType<typeof ownProcessRecord>;
+        try {
+            next.listen(socket);
+            await once(next,"listening");
+            identity = ownProcessRecord();
+            if (!identity) throw new Error("Unable to identify the terminal owner process.");
+            publishDescriptor(directory,{version:1,id,key,socket,identity});
+        } catch (error) {
+            // Nobody can find this address, and the next attempt opens another one.
+            next.close();
+            throw error;
+        }
         self = identity;
         // Loading can take seconds on the first start. That was not idle time.
         lastUse = Date.now();
@@ -134,13 +149,16 @@ async function main() {
     process.on("unhandledRejection",error => noted("Unexpected",error));
 
     let checking = false, reported = "";
+    const homeless = lastingAbsence(homelessMs);
     setInterval(() => {
         const idle = Date.now() - lastUse;
         if (!manager.busy() && idle > (manager.size() ? finishedMs : emptyMs)) return void shutdown();
         if (checking || stopping) return;
         checking = true;
         void (async () => {
-            if (!existsSync(homedir())) return shutdown();
+            const home = homeFolder(), forGood = homeless(home === "absent",Date.now());
+            // Without its home folder nothing can be saved or repaired. Programs that run go on, whether it comes back or not.
+            if (home !== "there") return forGood && !manager.busy() ? shutdown() : undefined;
             if (self) showLife("terminals",self);
             if (!reachable()) {
                 // Removed or damaged. Nobody else can end or show these shells, so become reachable again.

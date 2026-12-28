@@ -1,3 +1,4 @@
+import { deviceNameSlug } from "../../../../providers/domain/device-name.mjs";
 import {addressWasFound, withoutFoundAddress} from "../../../../providers/domain/lifecycle/machine-state.mjs";
 export const BROKER_MACOS_TART_CLONE_TIMEOUT_MS = 600000;
 export const BROKER_MACOS_TART_CREATE_TIMEOUT_MS = 630000;
@@ -83,7 +84,7 @@ export function brokerMacosField(device: unknown, name: string): string | null {
 }
 export function brokerMacosCommandSucceeded(result: BrokerMacosProviderResult): boolean { return result.ok; }
 function slug(value: unknown): string {
-    return String(value || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0,48) || "device";
+    return deviceNameSlug(value, { fallback: "device" }) || "device";
 }
 
 export function brokerMacosRecord(ownerId: string, parsed: BrokerMacosLifecycleRequest, create: Record<string, unknown>, now: string): Record<string, unknown> {

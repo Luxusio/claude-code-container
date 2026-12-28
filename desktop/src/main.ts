@@ -7,11 +7,13 @@ import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { userEnvironment, type Environment } from "./environment.js";
 import { chrome, joinTitleBar } from "./chrome.js";
+import { preparedContainers, stopPrepared } from "./containers.js";
 import { tell as show, unseen } from "./dialogs.js";
 import { applicationMenu, contextMenu, zoom } from "./menu.js";
-import { runtime } from "./program.js";
+import { shownPage, type ShownPage } from "./page.js";
+import { runtime, type Programs } from "./program.js";
 import { prepareRemoval, removal } from "./removal.js";
-import { published, request, retireTerminals, StartError, userServer, type Address, type Session, type State } from "./server.js";
+import { request, retireTerminals, StartError, userServer, type Address, type Session, type State } from "./server.js";
 
 const name = "CCC";
 const files = runtime(process.resourcesPath,join(process.env.LOCALAPPDATA || join(homedir(),"AppData","Local"),"CCC","runtime"));
@@ -23,6 +25,8 @@ const log = () => data("server.log");
 
 let own: ReturnType<typeof userServer>;
 let window: BrowserWindow | undefined;
+/** Of `window`. */
+let view: ShownPage | undefined, resize: ReturnType<typeof zoom> | undefined;
 let address: Address | undefined;
 let environment: Promise<Environment> | undefined;
 let quitting = false, asking = false, again = false;
@@ -47,10 +51,11 @@ const connect = () => finding ??= (async () => {
         const found = await own.find(() => environment ??= shellEnvironment());
         address = found;
         if (!tidied) { tidied = true; void own.state(found).then(({sessions}) => sessions.length ? undefined : files.tidy()).catch(() => undefined); }
-        if (window && !window.isDestroyed() && !isPage(window.webContents.getURL())) await window.loadURL(found.url);
+        if (window && !window.isDestroyed() && (view?.failed() || !isPage(window.webContents.getURL()))) await window.loadURL(found.url);
         return;
     } catch (error) {
-        environment = undefined;
+        // The next try looks at the programs again.
+        environment = programs = undefined;
         if (quitting) return;
         const response = await tell({type:"error",message:error instanceof StartError ? error.message : "CCC 화면을 열지 못했습니다.",
             detail:(error instanceof StartError ? error.log : (error as Error).message) || undefined,buttons:["다시 시도","종료"],defaultId:0,cancelId:1});
@@ -65,23 +70,26 @@ async function watch() {
     watching = true;
     try { await look(); } finally { watching = false; }
 }
-/** Notices a server that ended, or one that took over at another address. */
+/** Notices a server that ended, a page that could not be loaded, or one that took over at another address. */
 async function look() {
     if (finding || quitting || asking || !address) return;
     const {address:now,gone} = own.look();
     if (now) {
-        if (now.id !== address.id) await connect();
+        // The page may have been loaded again while no server was there.
+        if (now.id !== address.id || view?.failed()) await connect();
         return;
     }
     if (!gone) return;
     // `ccc agent serve` or an update may be about to start the next one.
     await new Promise(done => setTimeout(done,5000));
     if (!own.look().gone || quitting || asking || finding) return;
+    let response: number;
     asking = true;
     try {
-        const response = await tell({type:"warning",message:"CCC 서버가 꺼졌습니다",detail:"열려 있던 터미널은 계속 실행됩니다. 서버를 시작하면 이어집니다.",buttons:["서버 시작","CCC 종료"],defaultId:0,cancelId:0});
-        if (response === 1) leave(); else await connect();
+        response = await tell({type:"warning",message:"CCC 서버가 꺼졌습니다",detail:"열려 있던 터미널은 계속 실행됩니다. 서버를 시작하면 이어집니다.",buttons:["서버 시작","CCC 종료"],defaultId:0,cancelId:0});
     } finally { asking = false; }
+    // The user may close the window or quit while the server starts.
+    if (response === 1) leave(); else await connect();
 }
 
 interface Bounds { x?: number; y?: number; width: number; height: number; zoom?: number; maximized?: boolean }
@@ -114,11 +122,12 @@ function openWindow() {
     // With a scaled display Windows makes a window without a title bar a little larger than asked for, more with every start.
     if (bounds.x !== undefined) shown.setBounds({x:bounds.x,y:bounds.y,width:bounds.width,height:bounds.height});
     if (bounds.maximized && !unseen) shown.maximize();
-    contextMenu(shown,() => shell.showItemInFolder(log()));
-    const bar = joinTitleBar(shown);
-    zoom(shown,bounds.zoom ?? 0,bar.zoomed);
+    view = shownPage(shown.webContents);
+    const bar = joinTitleBar(shown,view);
+    const change = resize = zoom(shown,bounds.zoom ?? 0,bar.zoomed);
+    contextMenu(shown,() => shell.showItemInFolder(log()),change);
     shown.on("close",() => { try { writeFileSync(data("window.json"),JSON.stringify({...shown.getNormalBounds(),zoom:shown.webContents.getZoomLevel(),maximized:shown.isMaximized()})); } catch { /* only a convenience */ } });
-    shown.on("closed",() => { if (window === shown) window = undefined; });
+    shown.on("closed",() => { if (window === shown) window = view = resize = undefined; });
     const {webContents:page} = shown;
     // The page asks this if a file has unsaved changes. Electron would keep the window open without a word.
     page.on("will-prevent-unload",event => {
@@ -160,15 +169,16 @@ async function endSessions(from: Address, sessions: Session[]) {
     }));
     return sessions.filter((_,i) => results[i].status === "rejected");
 }
-const named = (sessions: Session[]) => sessions.slice(0,8).map(s => "• " + s.projectName + " · " + s.title).join("\n")
-    + (sessions.length > 8 ? "\n외 " + (sessions.length - 8) + "개" : "");
+const listed = (names: string[]) => names.slice(0,8).map(name => "• " + name).join("\n") + (names.length > 8 ? "\n외 " + (names.length - 8) + "개" : "");
+const named = (sessions: Session[]) => listed(sessions.map(s => s.projectName + " · " + s.title));
 
 /** Sessions belong to a process of their own and outlive this app. The user decides, and knows it. */
 async function quit() {
     if (asking || quitting) return;
     asking = true;
     try {
-        const at = published();
+        // The file of a server that crashed is still there.
+        const at = own.look().address;
         let state: State | undefined;
         if (at) state = await own.state(at).catch(() => undefined);
         let end = false;
@@ -182,7 +192,7 @@ async function quit() {
         }
         again = false;
         if (!await closeWindow()) return;
-        if (!at) own.giveUp();
+        if (!state) own.giveUp();
         if (at && state && (end || !state.sessions.length)) {
             if (end) {
                 const left = await endSessions(at,state.sessions);
@@ -208,6 +218,12 @@ async function remove() {
             detail:named(sessions) + "\n\nCCC를 제거하려면 이 세션을 끝내야 합니다. 프로젝트 파일과 대화 기록은 지우지 않습니다.",
             buttons:["세션을 끝내고 제거","취소"],defaultId:1,cancelId:1}) === 0,
         end:sessions => endSessions(at!,sessions),
+        prepared:ending => preparedContainers((action,params) => request(at!,action,params),new Set(ending.map(s => s.id))),
+        askPrepared:process.argv.includes("--silent") ? undefined : async prepared => (["stop","leave","cancel"] as const)[await tell({type:"question",
+            message:"미리 켜 둔 컨테이너가 " + prepared.length + "개 실행 중입니다",
+            detail:listed(prepared.map(p => p.name)) + "\n\nCCC를 제거해도 컨테이너는 저절로 멈추지 않습니다. 멈춰도 컨테이너와 그 안의 파일은 지우지 않습니다.",
+            buttons:["멈추고 제거","켜 둔 채 제거","취소"],defaultId:0,cancelId:2})],
+        stopPrepared:prepared => stopPrepared(prepared,pause),
         stop:async () => { await own.stop(at!); await retireTerminals(); }}).catch(() => removal.busy);
     app.exit(code);
 }
@@ -215,8 +231,9 @@ async function remove() {
 /** For the installer: everything that a first start would have to wait for. Changes nothing of the user. */
 async function prepareStart() {
     try {
-        const {node,server} = await ready();
-        await new Promise<void>(done => { execFile(node,[server,"check"],{cwd:homedir(),timeout:60000,windowsHide:true},() => done()); });
+        const check = async ({node,server}: Programs) => new Promise<boolean>(done => { execFile(node,[server,"check"],{cwd:homedir(),timeout:60000,windowsHide:true},(_error,out) => done(out.trim() !== "")); });
+        // Installing again repairs what does not run.
+        if (!await check(await ready())) await check(await files.ready(true));
     } catch { /* the first start tries again, and says what is wrong */ }
     app.exit(0);
 }
@@ -255,7 +272,7 @@ else {
         const allowed = new Set(["notifications","clipboard-read","clipboard-sanitized-write"]);
         session.defaultSession.setPermissionRequestHandler((_page,permission,answer,{requestingUrl}) => answer(allowed.has(permission) && isPage(requestingUrl)));
         session.defaultSession.setPermissionCheckHandler((_page,permission,origin) => allowed.has(permission) && isPage(origin));
-        applicationMenu(name,{quit:() => app.quit(),open:openWindow,server:() => { openWindow(); void connect(); },log:() => shell.showItemInFolder(log())});
+        applicationMenu(name,{quit:() => app.quit(),open:openWindow,server:() => { openWindow(); void connect(); },log:() => shell.showItemInFolder(log()),zoom:step => resize?.(step)});
         if (removing) return remove();
         openWindow();
         setInterval(() => void watch(),3000);

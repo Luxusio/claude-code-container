@@ -101,11 +101,11 @@ describe("session liveness public facade preserves native adapters", () => {
             expect(kill).toHaveBeenCalledExactlyOnceWith(pid, 0);
             expect(mocks.spawn).not.toHaveBeenCalled();
         });
-        it.each([null, undefined])(`${nativePlatform} preserves TypeError for a native probe throwing %s`, exception => {
+        it.each([null, undefined])(`${nativePlatform} does not know a process whose probe throws %s`, exception => {
             platform(nativePlatform);
             const kill = vi.fn(() => { throw exception; });
             Object.defineProperty(process, "kill", { configurable: true, value: kill });
-            expect(() => facade.sessionLockLiveness(String(pid))).toThrow(TypeError);
+            expect(facade.sessionLockLiveness(String(pid))).toBe("unknown");
             expect(kill).toHaveBeenCalledExactlyOnceWith(pid, 0);
             expect(mocks.spawn).not.toHaveBeenCalled();
         });
@@ -120,10 +120,18 @@ describe("session liveness public facade preserves native adapters", () => {
 
     it.each(["Z", "X"])("Linux exited state %s is stale even when its birth ticks match", state => {
         mocks.read.mockReturnValue(`4242 (fixture ) name) ${[state, ...Array(18).fill("0"), "987"].join(" ")}`);
+        // It still takes signals until its parent asks for its result.
+        Object.defineProperty(process, "kill", { configurable: true, value: vi.fn(() => true) });
         expect(facade.sessionLockLiveness(lock("linux:987"))).toBe("stale");
         expect(facade.sessionLockLiveness(String(pid))).toBe("stale");
         expect(facade.processStartToken(pid)).toBeNull();
-        expect(process.kill).not.toHaveBeenCalled();
+    });
+
+    it("a process whose first thread ended before the others still runs", () => {
+        mocks.read.mockReturnValue(`4242 (fixture) ${["Z", ...Array(16).fill("0"), "3", "0", "987"].join(" ")}`);
+        Object.defineProperty(process, "kill", { configurable: true, value: vi.fn(() => true) });
+        expect(facade.sessionLockLiveness(lock("linux:987"))).toBe("active");
+        expect(facade.sessionLockLiveness(String(pid))).toBe("active");
     });
 
     it.each(["R", "S"])("Linux running state %s keeps matching ownership active", state => {
@@ -150,16 +158,20 @@ describe("session liveness public facade preserves native adapters", () => {
         Object.defineProperty(process, "kill", { configurable: true, value: vi.fn(() => true) });
         expect(facade.sessionLockLiveness(String(pid))).toBe("active");
     });
-    it.each([["ENOENT", "stale"], ["EACCES", "unknown"]])("Linux %s keeps its conservative result", (code, expected) => {
+    it.each(["ENOENT", "EACCES"])("Linux %s proves no end while somebody has the number", code => {
         mocks.read.mockImplementation(() => { throw Object.assign(new Error("fixture"), { code }); });
-        expect(facade.sessionLockLiveness(lock("linux:987"))).toBe(expected);
-        Object.defineProperty(process, "kill", { configurable: true, value: vi.fn(() => true) });
-        expect(facade.sessionLockLiveness(String(pid))).toBe(code === "ENOENT" ? "stale" : "active");
+        const kill = vi.fn((): boolean => { throw Object.assign(new Error("not permitted"), { code: "EPERM" }); });
+        Object.defineProperty(process, "kill", { configurable: true, value: kill });
+        expect(facade.sessionLockLiveness(lock("linux:987"))).toBe("unknown");
+        expect(facade.sessionLockLiveness(String(pid))).toBe("active");
+        kill.mockImplementation(() => { throw Object.assign(new Error("nobody"), { code: "ESRCH" }); });
+        expect(facade.sessionLockLiveness(lock("linux:987"))).toBe(code === "ENOENT" ? "stale" : "unknown");
+        expect(facade.sessionLockLiveness(String(pid))).toBe("stale");
         expect(mocks.spawn).not.toHaveBeenCalled();
     });
 
     it.each([
-        [result(" Tue Jan 2 03:04:05 2024\n"), "ps:Tue Jan 2 03:04:05 2024", "active"],
+        [result(" Tue Jan 2 03:04:05 2024\n"), "utc:Tue Jan 2 03:04:05 2024", "active"],
         [result("", 1), null, "stale"], [result("", 0), null, "unknown"],
         [result("date", 2), null, "unknown"], [result("date", 0, "warning"), null, "unknown"],
         [{ ...result("date"), error: new Error("fixture") }, null, "unknown"],
@@ -167,7 +179,9 @@ describe("session liveness public facade preserves native adapters", () => {
         platform("darwin"); mocks.spawn.mockReturnValue(answer);
         expect(facade.processStartToken(pid)).toBe(token);
         expect(facade.sessionLockLiveness(lock("ps:Tue Jan 2 03:04:05 2024"))).toBe(expected);
-        expect(mocks.spawn.mock.calls).toEqual(Array(2).fill(["/bin/ps", ["-p", String(pid), "-o", "lstart="], options(1000)]));
+        // What is recorded is worded the same for everybody. A record of an older version is compared in the words of whoever asks.
+        const question = ["/bin/ps", ["-p", String(pid), "-o", "lstart="]];
+        expect(mocks.spawn.mock.calls).toEqual([[...question, { ...options(1000), env: { LC_ALL: "C", TZ: "UTC" } }], [...question, options(1000)]]);
         expect(mocks.read).not.toHaveBeenCalled();
     });
 
@@ -182,7 +196,7 @@ describe("session liveness public facade preserves native adapters", () => {
             "try { Write-Output ('FOUND:' + $P.StartTime.ToUniversalTime().Ticks) }", "catch { Write-Output 'UNKNOWN' }",
         ].join("\n");
         expect(mocks.spawn).toHaveBeenCalledExactlyOnceWith("C:\\fixture\\powershell.exe",
-            ["-WindowStyle", "Hidden", "-NoProfile", "-NonInteractive", "-Command", script], options(5000));
+            ["-WindowStyle", "Hidden", "-NoProfile", "-NonInteractive", "-Command", script], options(20_000));
         expect(mocks.tasklist).not.toHaveBeenCalled();
     });
 
@@ -191,7 +205,7 @@ describe("session liveness public facade preserves native adapters", () => {
         platform("win32"); mocks.spawn.mockReturnValueOnce(answer).mockReturnValueOnce(result(taskRow(pid)));
         expect(facade.sessionLockLiveness(String(pid), new Map([[pid, { status: "unknown" }]]))).toBe("active");
         expect(mocks.spawn).toHaveBeenCalledTimes(2);
-        expect(mocks.spawn.mock.calls[1]).toEqual(["C:\\fixture\\tasklist.exe", ["/FO", "CSV", "/NH"], options(5000)]);
+        expect(mocks.spawn.mock.calls[1]).toEqual(["C:\\fixture\\tasklist.exe", ["/FO", "CSV", "/NH"], options(20_000)]);
         expect(process.kill).not.toHaveBeenCalled();
     });
     it("PowerShell MISSING is authoritative without tasklist", () => {
@@ -209,7 +223,7 @@ describe("session liveness public facade preserves native adapters", () => {
     ])("missing PowerShell uses conservative tasklist CSV behavior %#", (answer, expected) => {
         platform("win32"); mocks.powershell.mockReturnValue(null); mocks.spawn.mockReturnValue(answer);
         expect(facade.sessionLockLiveness(String(pid))).toBe(expected);
-        expect(mocks.spawn).toHaveBeenCalledExactlyOnceWith("C:\\fixture\\tasklist.exe", ["/FO", "CSV", "/NH"], options(5000));
+        expect(mocks.spawn).toHaveBeenCalledExactlyOnceWith("C:\\fixture\\tasklist.exe", ["/FO", "CSV", "/NH"], options(20_000));
         expect(process.kill).not.toHaveBeenCalled();
     });
     it("missing both Windows tools preserves unknown", () => {
@@ -230,7 +244,7 @@ describe("session liveness public facade preserves native adapters", () => {
             "  catch { Write-Output ([string]$id + ' UNKNOWN') }", "}",
         ].join("\n");
         expect(mocks.spawn).toHaveBeenCalledExactlyOnceWith("C:\\fixture\\powershell.exe",
-            ["-WindowStyle", "Hidden", "-NoProfile", "-NonInteractive", "-Command", script], options(5000));
+            ["-WindowStyle", "Hidden", "-NoProfile", "-NonInteractive", "-Command", script], options(20_000));
     });
     it.each([result("4242 MISSING", 1), result("4242 MISSING", 0, "warning"),
         { ...result(), error: new Error("fixture") }])("batch failure returns an empty fallback map %#", answer => {

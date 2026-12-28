@@ -5,6 +5,7 @@ import { RequestError, type App, type Panel, type PanelModule, type Scope } from
 import { explain } from "../app/errors";
 import { setText } from "../app/dom";
 import { page as screen } from "../app/page";
+import { looseFolder } from "../app/loose";
 import { createReading } from "../app/reading";
 import { badge, button, details, effects, empty, field, form, h, iconButton, input, menu, notice, section, select, table,
     type Child, type Field, type MenuItem } from "../ui";
@@ -144,7 +145,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     function opener() {
         const folder = createStep<{id: string}>(), starting = createIntent();
         return async (profile: string, runtime: Runtime, here: boolean, known?: {id: string}) => {
-            const project = known ?? (await app.change({about:names[runtime] + " 로그인",done:() => "로그인에 쓸 폴더를 만들었습니다.",run:send => folder("",() => send("projectLoose"))})).value;
+            const project = known ?? (await app.change({about:names[runtime] + " 로그인",done:() => "로그인에 쓸 폴더를 만들었습니다.",run:send => folder("",() => looseFolder(send))})).value;
             const params = {project:project.id,...(here ? {environment:"local"} : {environment:"docker",profile,signIn:true}),runtime,client:screen().terminal.client,cols:100,rows:30};
             const {value:{id},told} = await app.change({about:names[runtime] + " 로그인",
                 done:() => "로그인할 세션을 열었습니다. 왼쪽 목록에서 고르세요.",run:send => starting.run(params,requestId => send<{id: string}>("sessionStart",{...params,requestId}))});

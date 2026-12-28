@@ -5,6 +5,8 @@ interface WorkspaceOpenPresentationPorts {
     report(message: string): undefined;
     reportError(message: string): undefined;
     safeLiteral(text: string): string;
+    /** The text as one argument of a command that is copied into a terminal. */
+    pasteable(text: string): string;
 }
 function errorMessage(error: unknown): unknown {
     return error !== null && (typeof error === "object" || typeof error === "function") && "message" in error ? error.message : undefined;
@@ -16,6 +18,7 @@ export function createWorkspaceOpenPresentation(ports: WorkspaceOpenPresentation
             case "missing-registration": question = "Recreate the missing Git worktree registration now? (y/N) "; break;
             case "broken-content": question = "Stash content and recreate as proper worktrees? (y/N) "; break;
             case "initialize-submodules": question = "Initialize as git repo and add them as submodules? (y/N) "; break;
+            case "other-branch": question = `Open the workspace of '${request.current}' instead? (y/N) `; break;
             case "damaged-registration": question = `Run ${request.repairCount === 1 ? "this" : "these"} now? (y/N) `; break;
         }
         const answer = await ports.prompt(question);
@@ -26,6 +29,9 @@ export function createWorkspaceOpenPresentation(ports: WorkspaceOpenPresentation
             case "missing-registration": ports.reportError(String(errorMessage(event.error))); ports.reportError(""); break;
             case "registration-recreated": ports.report(`Recreated Git worktree registration: ${event.path}`); break;
             case "existing": ports.report(`Using existing workspace: ${event.path}`); break;
+            case "other-branch": ports.report(event.current === "HEAD"
+                ? `This workspace is on no branch now (a rebase or a checked out commit), not on '${event.branch}'.`
+                : `This workspace is on branch '${event.current}' now, not on '${event.branch}'.`); break;
             case "nested-repaired": ports.report(`  ${event.repo.name}: worktree (repaired)`); break;
             case "broken-content":
                 ports.report(`Found ${event.entries.length} broken worktree(s):`);
@@ -41,7 +47,7 @@ export function createWorkspaceOpenPresentation(ports: WorkspaceOpenPresentation
                 break;
             case "damaged-registration":
                 ports.reportError(event.damage.message); ports.reportError("");
-                for (const repair of event.damage.repairs) { ports.reportError(`  git worktree repair ${repair.checkoutPath}`); ports.reportError(`    in ${repair.sourcePath}`); }
+                for (const repair of event.damage.repairs) ports.reportError(`  git -C ${ports.pasteable(repair.sourcePath)} worktree repair ${ports.pasteable(repair.checkoutPath)}`);
                 break;
             case "registration-repair": ports.reportError(event.outcome.ok ? `  repaired ${event.repair.checkoutPath}` : `  could not repair ${event.repair.checkoutPath}${event.outcome.detail ? `: ${event.outcome.detail}` : ""}`); break;
         }

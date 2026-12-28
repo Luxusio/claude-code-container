@@ -135,7 +135,8 @@ export async function gitlab(token) {
         if (p === "/projects") return send(200,[{id:7,path_with_namespace:"group/sub/app",default_branch:"main"}]);
         if (p === "/merge_requests") return send(200,query.get("reviewer_username") === "me" ? state.reviews.map(r => ({iid:r.number,title:r.title,author:{name:r.author},web_url:"javascript:1",references:{full:r.repository + "!" + r.number}})) : []);
         const [,,project,kind,iid] = p.split("/");
-        if (kind === "merge_requests" && iid) { const r = state.reviews.find(r => r.repository === decodeURIComponent(project) && r.number === Number(iid)); return r?.files === undefined ? send(404,{}) : send(200,{changes_count:String(r.files)}); }
+        if (kind === "merge_requests" && iid && method === "GET" && state.merges.some(m => m.iid === Number(iid))) return send(200,{iid:Number(iid),reviewers:(state.merges.find(m => m.iid === Number(iid)).reviewers ?? []).map(id => ({id}))});
+        if (kind === "merge_requests" && iid && method === "GET") { const r = state.reviews.find(r => r.repository === decodeURIComponent(project) && r.number === Number(iid)); return r?.files === undefined ? send(404,{}) : send(200,{changes_count:String(r.files)}); }
         const deeper = p.split("/")[5], one = kind === "issues" && state.issues.find(i => i.iid === Number(iid));
         if (one && deeper === "notes" && method === "POST") { (one.said ??= []).push({author:{username:"me"},body:body.body,created_at:new Date().toISOString()}); return send(201,{id:1}); }
         if (one && deeper === "notes") return send(200,[...one.said ?? []].reverse());

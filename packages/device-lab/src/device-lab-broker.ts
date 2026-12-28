@@ -1,3 +1,4 @@
+import { deviceNameSlug } from "@ccc/device-lab/providers/domain/device-name.mjs";
 import { waitForExpectedRuntimeExitSync, waitForExpectedRuntimeExitAsync } from "./device-lab/adapters/process/runtime-exit.js";
 import { recordedFileAnswer, recordedFileQuestion, type RecordedFile } from "../providers/domain/recorded-file.mjs";
 import { isUnfinishedMp4 } from "./device-lab/adapters/unfinished-mp4.js";
@@ -5370,11 +5371,7 @@ const observePhysicalComposite = createPhysicalComposite({
 });
 
 function brokerSlug(value: unknown): string {
-    return String(value || "")
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-+|-+$/g, "")
-        .slice(0, 48) || "device";
+    return deviceNameSlug(value, { fallback: "device" }) || "device";
 }
 
 function defaultDeviceIdForBackend(backend: string, name: string): string {

@@ -23,7 +23,7 @@ export async function share(app: App, {name,definition,catalog,choices}: {name: 
         if (type === "text") return value.length > 60 ? value.slice(0,59) + "…" : value;
         if (type === "connection") return connections.find(c => c.value === value)?.label ?? value;
         if (!isPluginList(type)) return choices[type as keyof Choices]?.find(c => c.id === value)?.label ?? value;
-        const given = at(document,place.split(".").slice(0,-1)) as JsonObject;
+        const given = at(document,place.slice(0,-1)) as JsonObject;
         await catalog.names?.read(type,given).catch(() => undefined);
         return catalog.names?.of(type,given,value) ?? value;
     }

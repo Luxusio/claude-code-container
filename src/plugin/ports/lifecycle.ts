@@ -17,7 +17,7 @@ export interface LifecyclePorts {
     open(plugin: string, version: Version, settings: Stored, events: HostEvents): Host;
     /** Turns descriptions into objects that call the host. */
     bind(plugin: string, version: Version, items: Described[], host: Host): Registration[];
-    /** Another version is active, or none, or its settings changed. Resolves when servers of the one before are gone. */
+    /** Another version is active, or none, or its settings or projects changed. Resolves when servers of the one before are gone. */
     settle(plugin: string): Promise<void>;
     /** Follow a connected folder. Undefined stops it. */
     follow(plugin: string, path: string | undefined): void;

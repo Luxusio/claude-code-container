@@ -12,6 +12,14 @@ export interface SessionLockOwner {
     ownershipKind?: "direct" | "monitored";
 }
 
+/** What a full disk or a power cut leaves of a record: nothing, zeros, or its beginning. A whole record of a later version is none. */
+export function isUnfinishedClaim(content: string): boolean {
+    const text = content.replaceAll("\0", "").trim();
+    if (!text) return true;
+    if (!text.startsWith("{")) return false;
+    try { JSON.parse(text); return false; } catch { return true; }
+}
+
 export function sessionLockOwner(content: string): SessionLockOwner | null {
     try {
         const parsed = JSON.parse(content) as unknown;

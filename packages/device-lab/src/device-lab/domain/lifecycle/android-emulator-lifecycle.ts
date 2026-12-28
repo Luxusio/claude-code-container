@@ -1,3 +1,4 @@
+import { deviceNameSlug } from "../../../../providers/domain/device-name.mjs";
 /** The authenticated broker variant deliberately keeps its own lifecycle DTOs. */
 export interface BrokerAndroidLifecycleRequest {
     ok: true;
@@ -111,7 +112,7 @@ export function brokerAndroidCommandSucceeded(result: BrokerAndroidProviderResul
 
 export function brokerAndroidAvdName(ownerId: string, create: Record<string, unknown>, fallbackName: string): string {
     return typeof create.avdName === "string" && create.avdName ? create.avdName
-        : `ccc-${ownerId}-${String(fallbackName || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48) || "device"}`;
+        : `ccc-${ownerId}-${deviceNameSlug(fallbackName, { fallback: "device" }) || "device"}`;
 }
 
 export function brokerAndroidRecord(ownerId: string, parsed: BrokerAndroidLifecycleRequest, create: Record<string, unknown>, name: string, avdName: string, avdRoot: string, now: string): Record<string, unknown> {

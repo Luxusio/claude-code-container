@@ -1,6 +1,7 @@
 import { CccError } from "../../failure/domain/index.js";
 import { PluginError, restartDelay, type Described, type SettingDefinition } from "../domain/index.js";
 import type { Host, HostEvents, Invocation, Stored } from "../ports/index.js";
+import { printed } from "./printed.js";
 import { AnsweredError, pluginProcess, type PluginProcess, type Launcher, type Limits } from "./process.js";
 
 export interface HostOptions {
@@ -26,7 +27,7 @@ export interface HostOptions {
     launcher?: Launcher;
     limits: Limits;
 }
-const queued = 200, printedLimit = 8000;
+const queued = 200;
 interface Watch { trigger: string; settings: unknown; emit(event: {id: string; data: unknown; at?: number}): void; off?: () => void }
 
 const signalMark = {$signal:true};
@@ -44,15 +45,11 @@ export function pluginHost(options: HostOptions): Host {
     const {events} = options;
     const watches = new Set<Watch>();
     let settings = options.settings, current: PluginProcess | undefined, launching: Promise<PluginProcess> | undefined, items: Described[] = [];
-    let crashes: number[] = [], open = 0, resident = false, stopped = false, given = false, output = "", dropped = 0, wake: (() => void) | undefined;
+    let crashes: number[] = [], open = 0, resident = false, stopped = false, given = false, dropped = 0, wake: (() => void) | undefined;
     const queue: {listener: string; event: unknown}[] = [];
     let delivering = false;
-    // Also earlier values: the code may still print a secret that was replaced meanwhile.
-    const secrets = new Set<string>();
-    const remember = () => { for (const secret of options.secrets()) if (secret.length >= 4) secrets.add(secret); };
-    remember();
-    const mask = (text: string) => [...secrets].sort((a,b) => b.length - a.length).reduce((result,secret) => result.replaceAll(secret,"***"),text);
-    const clean = (text: string) => mask(text).slice(0,1000);
+    const output = printed(options.secrets);
+    const clean = (text: string) => output.mask(text).slice(0,1000);
     const idle = () => open === 0 && !queue.length && !delivering && !launching;
     const settle = () => { if (idle() && !resident && !stopped) events.idle(); };
 
@@ -64,7 +61,7 @@ export function pluginHost(options: HostOptions): Host {
         const process = pluginProcess({...options,settings,
             problem:message => events.problem("plugin-error",clean(message)),
             contributions(list) { items = latest = list; events.contributions(list); },
-            printed(text) { output = mask(output + text).slice(-printedLimit); },
+            printed:output.add,
             exited({code,message}) { if (ready) crashed({code,message:clean(message)}); },
         });
         current = process;
@@ -177,7 +174,7 @@ export function pluginHost(options: HostOptions): Host {
             if (current && !launching) watch.off = current.watch(trigger,values,emit);
             return () => { watches.delete(watch); watch.off?.(); };
         },
-        configure(values) { remember(); settings = values; current?.configure(values); },
+        configure(values) { output.remember(); settings = values; current?.configure(values); },
         resident(value) { resident = value; },
         idle,
         async stop() {
@@ -188,7 +185,7 @@ export function pluginHost(options: HostOptions): Host {
             current = undefined;
         },
         pid:() => current?.pid,
-        output:() => mask(output),
+        output:output.text,
     };
 }
 

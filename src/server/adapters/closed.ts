@@ -1,5 +1,4 @@
 import { existsSync } from "node:fs";
-import { uptime } from "node:os";
 import { z } from "zod";
 import { jsonStore } from "./json-store.js";
 
@@ -26,13 +25,24 @@ export function closedSessions() {
 }
 export type ClosedSessions = ReturnType<typeof closedSessions>;
 
+/** Sessions that the user archived while they ran. Their own CLI hears of it after their end, whichever server runs by then. */
+export function laterArchives() {
+    const store = jsonStore<z.infer<typeof closed>>({file:"sessions/archive-later.json",version:1,schema:closed,initial:() => ({})});
+    return {
+        all:store.read,
+        add(project: string, session: string, at: number) { store.update(list => { list[session] = {project,at}; }); },
+        remove(session: string) { if (store.read()[session]) store.update(list => { delete list[session]; }); },
+    };
+}
+export type LaterArchives = ReturnType<typeof laterArchives>;
+
 /** Which sessions that ended with the computer were opened again. Each one gets a single attempt, noted before it is made. */
 export function restoredSessions() {
     const store = jsonStore<z.infer<typeof restored>>({file:"sessions/restored.json",version:1,schema:restored,initial:() => ({})});
     return {
         /** Which of them get no attempt (any more). One that a running server saw as lost still gets it after a restart of the computer:
          *  a server can outlive the terminals for a moment while the computer stops. */
-        settled(now: number, booted = now - uptime() * 1000): Set<string> {
+        settled(booted: number): Set<string> {
             return new Set(Object.entries(store.read()).filter(([,r]) => !r.seen || r.at > booted).map(([id]) => id));
         },
         /** No server of this version was here before. */
@@ -44,6 +54,8 @@ export function restoredSessions() {
             const known = store.read(), added = sessions.filter(id => !Object.hasOwn(known,id));
             if (added.length) store.update(list => { for (const id of added) list[id] ??= {project,at,seen:true}; });
         },
+        /** Its attempt was not made. The next server makes it. */
+        untried(session: string) { store.update(list => { if (list[session] && !list[session].by) delete list[session]; }); },
         by(session: string, next: string) { store.update(list => { if (list[session]) list[session].by = next; }); },
         /** Drops what no list shows any more. */
         prune(project: string, listed: Set<string>, now: number) {

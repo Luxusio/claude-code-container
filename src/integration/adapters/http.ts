@@ -81,12 +81,23 @@ async function text(response: Response) {
     }
     return Buffer.concat(chunks).toString("utf8");
 }
+/** What a service says about a refusal: a text, a list, or texts by the name of a field, one in the other. */
+function reasons(value: unknown, field = ""): string[] {
+    if (typeof value === "string") return value.trim() ? [field && field !== "base" ? field + ": " + value : value] : [];
+    if (Array.isArray(value)) return value.flatMap(v => reasons(v,field));
+    if (typeof value !== "object" || value === null) return [];
+    const {message,field:at,code} = value as {message?: unknown; field?: unknown; code?: unknown};
+    if (typeof message === "string") return [message];
+    // GitHub names only the field.
+    if (at === "head" && code === "invalid") return ["작업 브랜치가 원격 저장소에 없습니다. 브랜치를 먼저 push하세요."];
+    if (typeof code === "string") return [typeof at === "string" ? at + ": " + code : code];
+    return Object.entries(value).flatMap(([name,v]) => reasons(v,name));
+}
 /** Why the service refused. Shown as text, for example an error in a JQL query. */
 function reason(body: string) {
     try {
         const value = JSON.parse(body) as {message?: unknown; errorMessages?: unknown; errors?: unknown};
-        const parts = [value.errorMessages,value.message].flat().concat(Array.isArray(value.errors) ? value.errors.map(e => (e as {message?: unknown})?.message) : []);
-        return plain(parts.filter(p => typeof p === "string").join(" "),300);
+        return plain([value.errorMessages,value.message,value.errors].flatMap(v => reasons(v)).join(" "),300);
     } catch { return ""; }
 }
 

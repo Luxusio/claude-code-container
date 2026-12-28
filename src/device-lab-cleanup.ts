@@ -1,3 +1,4 @@
+import { releaseLocksOfEndedContainers } from "./device-lab-container-locks.js";
 import { createDeviceAdminPhysicalTransition } from "./device-admin/application/device-admin-delete.js";
 import type { DeviceAdminPhysicalTransitionPorts } from "./device-admin/ports/device-admin-delete.js";
 export { physicalLeaseMatchesOwnerDevice } from "./device-admin/domain/device-admin-delete.js";
@@ -452,6 +453,7 @@ function cleanupNotice(result: CleanupDeviceResult): string | null {
     return result.status === "failed" ? `[ccc] ${device} could not be stopped: ${result.reason ?? "device-stop-failed"}. ${stop}` : null;
 }
 export function cleanupOwnerDevices(cwd = process.cwd(), timeoutMs = 5000, profile?: string): { ownerId: string; results: CleanupDeviceResult[] } {
+ releaseLocksOfEndedContainers(join(homedir(), ".ccc/devices/owners", deviceLabOwnerId(cwd, profile)));
  const report = createDeviceAdminCleanup(deviceAdminCleanupNativePorts()).owner(cwd, timeoutMs, profile);
  for (const result of report.results) { const notice = cleanupNotice(result); if (notice) console.error(notice); }
  return report;

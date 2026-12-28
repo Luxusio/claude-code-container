@@ -1,3 +1,4 @@
+import { deviceNameSlug } from "./device-name.mjs";
 /** @typedef {{[key:string]:unknown,name?:unknown,labId?:unknown,force?:unknown,dryRun?:unknown,startIfStopped?:unknown,baseImageId?:unknown,sourceImage?:unknown,memoryMb?:unknown,cpus?:unknown,timeoutMs?:unknown}} QemuLifecycleArguments */
 /** @typedef {{[key:string]:unknown,id?:string,state?:string,ok?:boolean,error?:unknown,status?:unknown}} QemuAgentStatus */
 /** @typedef {{host:string,port:number,user:string,keyPath?:string|null,readinessCommand?:string,keyConfigured?:boolean,readinessCommandConfigured?:boolean}} QemuSsh */
@@ -213,6 +214,6 @@ export function requireRunningLab(lab) {
     return { ok: true };
 }
 /** @param {unknown} value */
-export function qemuLifecycleSlug(value) { return String(value || "").toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(0,64) || ""; }
+export function qemuLifecycleSlug(value) { return deviceNameSlug(value, { fallback: "vm", kept: "._", limit: 64 }); }
 /** @param {unknown} value */
 export function validQemuLabId(value) { return typeof value === "string" && value.length > 0 && value.length <= 128 && value !== "." && value !== ".." && /^[a-zA-Z0-9._-]+$/.test(value); }

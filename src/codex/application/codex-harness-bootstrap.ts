@@ -6,7 +6,7 @@ def probe(ports):
     if registration_disabled(plugin, mcp, features):
         return "disabled"
     if registration_absent(plugins, plugin, mcp, market):
-        if ports.unregistered_payload_present():
+        if ports.unregistered_payload_present() and not ports.installation_begun():
             raise RuntimeError("existing Harness payload has no registration; preserved")
         return "absent"
     require_enabled_registration(plugin, mcp, market, features)
@@ -69,9 +69,12 @@ def run_bootstrap(ports):
                 if actual != REVISION:
                     raise RuntimeError("downloaded Harness revision does not match pinned revision")
                 ports.checkout_fetched_revision(temp)
+                # Until the registration is there, what the installer leaves behind is ours. It replaces that itself.
+                ports.begin_installation()
                 ports.install_codex(temp)
             if probe(ports) != "ready":
                 raise RuntimeError("installer did not produce an enabled Harness registration")
+            ports.finish_installation()
     except Exception as error:
         ports.report_failure(error)
         ports.exit_failure()

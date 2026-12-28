@@ -13,7 +13,7 @@ import { labelOf, labels } from "./session-title.js";
 type Terminal = OwnerReplies["start"];
 type Agent = ReturnType<Coordinator["registry"]["list"]>[number];
 /** `ccc` commands that run in a folder, in whichever terminal. */
-export type ElsewherePort = (root: string) => {session: string; pid: number; profile: string; tool?: string}[];
+export type ElsewherePort = (root: string) => Promise<{session: string; pid: number; profile: string; tool?: string}[]>;
 interface Ports {
     projects: Pick<Projects,"list">;
     elsewhere?: ElsewherePort;
@@ -55,14 +55,15 @@ export function sessionList({projects,owner,agentsOf,conversations,names,closed,
     }
     /** Agents without a terminal of CCC: opened in the user's own terminal, or a job whose output is no longer kept. */
     function agentsElsewhere(project: string, agents: Agent[], hosted: Terminal[]) {
-        /** A terminal that CCC opened, whose end is known. Those of the user have no folder here. */
-        const isFinished = (a: Agent) => a.mode === "terminal" && agentsOf(project)?.place(a.id)?.checkout !== undefined && (a.over || a.phase === "completed");
+        /** A terminal that CCC opened, whose end is known. */
+        const isFinished = (a: Agent) => a.mode === "terminal" && agentsOf(project)?.place(a.id)?.checkouts !== undefined && (a.over || a.phase === "completed");
         return agents.filter(a => !a.removed && !hosted.some(s => s.id === a.id) && !isFinished(a));
     }
     /** Before the terminals are read: a session that starts meanwhile would look like one of another terminal. */
-    function commands(project: string) {
+    async function commands(project: string) {
         const folders = projects.list(true).find(p => p.id === project)?.checkouts.filter(c => c.state === "ready") ?? [];
-        try { return commandsIn ? folders.flatMap(({id,path}) => commandsIn(path).map(command => ({...command,checkout:id}))) : []; }
+        if (!commandsIn) return [];
+        try { return (await Promise.all(folders.map(async ({id,path}) => (await commandsIn(path)).map(command => ({...command,checkout:id}))))).flat(); }
         catch (error) { report?.(error); return []; }
     }
     function stateOf(a: Agent) {
@@ -86,7 +87,7 @@ export function sessionList({projects,owner,agentsOf,conversations,names,closed,
 
     async function list(project: string) {
         if (!projects.list(true).some(p => p.id === project)) throw new ProjectError("unknown-project","Select a registered project.");
-        const claimed = commands(project), hosted = await terminals(project), agents = agentsOf(project)?.list() ?? [];
+        const claimed = await commands(project), hosted = await terminals(project), agents = agentsOf(project)?.list() ?? [];
         const elsewhere = agentsElsewhere(project,agents,hosted), about = new Map(agents.map(a => [a.id,a])), offered = offers(hosted);
         const isKnown = (c: typeof claimed[number]) => about.has(c.session) || hosted.some(s => s.id === c.session || s.pid === c.pid);
         const outside = claimed.filter(c => !isKnown(c));
@@ -140,12 +141,18 @@ export function sessionList({projects,owner,agentsOf,conversations,names,closed,
                 ...(agent ? {agent:link(agent)} : {}),
             };
         });
+        /** Without a folder it is not known where it works. */
+        function placed({id,provider:runtime,parent}: Agent): {runtime: string; parent?: string} | Terminal["refs"] {
+            const {checkout,checkouts = [],folder,profile = "default",environment = "docker"} = agentsOf(project)?.place(id) ?? {};
+            if (checkout === undefined) return {runtime,parent};
+            return {runtime,parent,environment,profile,cwdRef:checkout,checkouts:[...new Set([checkout,...checkouts])],folder,startFolder:undefined,otherFolders:undefined};
+        }
         const others = elsewhere.map(a => ({
             id:a.id,
             project,
             source:"external" as const,
             ...wording(a.id,labels[a.provider],true),
-            refs:{runtime:a.provider,parent:a.parent},
+            refs:placed(a),
             parent:now(a.parent),
             ...relations(a.id),
             state:stateOf(a),

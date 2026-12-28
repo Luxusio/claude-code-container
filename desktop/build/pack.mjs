@@ -1,10 +1,10 @@
 import { build } from "esbuild-wasm";
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 
 /** What runs as a program of its own. Each starts from hundreds of small files, and Windows looks at every one of them when it is read
  *  the first time, or again after a while: that took up to 20 seconds. In one file it takes one look. */
-const programs = ["index.js","session-ownership-guardian.js","system/composition/server-process.js","terminal/composition/owner-process.js",
+export const programs = ["index.js","session-ownership-guardian.js","system/composition/server-process.js","terminal/composition/owner-process.js",
     "environment/composition/environment-process.js","plugin/composition/host-process.js","server/composition/container-thread.js","packages/device-lab/dist/broker-entry.js"];
 /** Many modules find files beside themselves. They go on to do so from inside of the program that has them now. */
 const places = program => ({name:"places",setup(b) {
@@ -38,4 +38,9 @@ export function thin(folder) {
         const path = join(entry.parentPath,entry.name), at = relative(folder,path).replaceAll("\\","/");
         if (entry.isFile() && /^(?:dist|node_modules)\//.test(at) && !at.startsWith("dist/packages/plugin-sdk/") && !at.startsWith("dist/plugins/") && /\.(?:[cm]?ts|map|md|eslintrc)$/.test(at) && !/licen[cs]e/i.test(entry.name)) rmSync(path);
     }
+}
+/** Every file of a folder with its size. On Windows the app compares its copy with it, see src/program.ts. */
+export function list(folder) {
+    return Object.fromEntries(readdirSync(folder,{recursive:true,withFileTypes:true}).filter(entry => entry.isFile())
+        .map(entry => join(entry.parentPath,entry.name)).map(path => [relative(folder,path).replaceAll("\\","/"),statSync(path).size]));
 }

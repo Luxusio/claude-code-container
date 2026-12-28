@@ -68,7 +68,7 @@ describe("complete workspace admission and dispatch", () => {
         const error = new Error("wrong requested branch");
         f.remove.assertRequestedBranch = (...args) => { f.trace.push(["assert", ...args]); throw error; };
         expect(() => createWorkspaceRemovalDispatch(f.remove).removeWorkspace("raw", "feature")).toThrow(error);
-        expect(f.trace).toEqual([["branch", "feature"], ["resolve", "raw"], ["path", "source", "feature"], ["exists", "workspace"], ["assert", "workspace", "feature", "source"]]);
+        expect(f.trace).toEqual([["branch", "feature"], ["resolve", "raw"], ["path", "source", "feature"], ["exists", "workspace"], ["assert", "workspace", "feature", "source", false]]);
     });
     it.each([true, false])("forwards original removal options and opaque identity (unified=%s)", unified => {
         const f = fixture(unified);
@@ -91,7 +91,7 @@ describe("complete workspace admission and dispatch", () => {
         if (result.kind !== "unmanaged") throw new Error("Expected inventory refusal");
         expect(result.paths[0].content).toBe(f.content.first);
         expect(result.paths[1].content).toBe(f.content.second);
-        expect(f.trace).toEqual([["branch", "feature"], ["resolve", "raw"], ["path", "source", "feature"], ["exists", "workspace"], ["assert", "workspace", "feature", "source"], ["scan"], ["content", "first"], ["content", "second"]]);
+        expect(f.trace).toEqual([["branch", "feature"], ["resolve", "raw"], ["path", "source", "feature"], ["exists", "workspace"], ["assert", "workspace", "feature", "source", false], ["scan"], ["content", "first"], ["content", "second"]]);
     });
     it.each([true, false])("scans reachable removal before identity and selected dispatch (unified=%s)", unified => {
         const f = fixture(unified);

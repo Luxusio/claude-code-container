@@ -8,7 +8,7 @@ import type { App, RequestError } from "../app/contract";
 import { isLetter, windows } from "../app/keys";
 import { onTheme } from "../app/theme";
 import { h, type NoticeContent } from "../ui";
-import { automaticAnswer, createInput, droppedPath, leavesText, pastedContent, pastedText } from "./input";
+import { automaticAnswer, createInput, droppedPath, lineAfter, pastedContent, pastedText, type Line } from "./input";
 import { inputProblem, readProblem } from "./texts";
 import { terminalTheme } from "./theme";
 
@@ -64,7 +64,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     /** The note that the last input is being checked. */
     let checking: NoticeContent | undefined;
     let visible = false, disposed = false, opened = false, drawing = false, reading = false, drained = false, replaying = true;
-    let asked = 0, asking = false, unsent = false;
+    let asked = 0, asking = false, unsent: Line = false;
     /** The end of the output when this page asked first or had fallen behind. What is before it was printed earlier, for other sizes. */
     let goal = 0, started = false;
     let cursor = 0, sentSize = "", resizing = false, resized = false, timer = 0, frame = 0, abort: AbortController | undefined;
@@ -106,7 +106,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         }
         if (status.note) tell({note:undefined});
         const before = unsent;
-        unsent = leavesText(unsent,data);
+        unsent = lineAfter(unsent,data);
         if (before && !unsent) for (const listener of [...sent]) listener();
         input.push(data);
     });
@@ -333,7 +333,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         wake,
         focus() { if (opened) term.focus(); },
         /** A line was begun here and not handed over. */
-        typing: () => unsent && status.state === "running",
+        typing: () => unsent === true && status.state === "running",
         /** The keyboard follows only a user who is still where they asked for it. */
         async claim() {
             const from = document.activeElement;

@@ -69,7 +69,7 @@ export function openDetached(command: string, args: readonly string[], patience 
     return new Promise(resolve => {
         try {
             // In a group of its own: the browser stays when this server ends.
-            const child = spawn(command, args, { stdio: "ignore", detached: true, windowsHide: true });
+            const child = spawn(command, args, { stdio: "ignore", detached: true, shell: false, windowsHide: true });
             const finish = (opened: boolean) => { clearTimeout(timer); child.unref(); resolve(opened); };
             const timer = setTimeout(() => finish(true), patience);
             child.once("error", () => finish(false));

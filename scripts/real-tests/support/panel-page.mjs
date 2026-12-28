@@ -14,6 +14,7 @@ import { mountPluginView } from "./web/plugins/view";
 import { connectFolder, createSession } from "./web/sessions/create";
 import { contextMenu } from "./web/ui/context";
 import { panels } from "./web/app/panels";
+import { openTerminal } from "./web/terminal/terminal";
 import { createTalk } from "./web/talk/view";
 import { createStore } from "./web/app/store";
 import { homes } from "./web/home/homes";
@@ -48,7 +49,8 @@ let shownHome = {elsewhere:[]};
 const store = {home:() => shownHome,setHome(next) { shownHome = next; },rows:() => ({active:[],archived:[]}),projects:() => state.projects,project:id => state.projects.find(p => p.id === id),sessions:id => state.sessions.filter(s => s.project === id),
     session:(project,id) => state.sessions.find(s => s.project === project && s.id === id),scope:() => state.scope ?? {},listed:() => "read",
     load:async () => undefined,loadSessions:async () => undefined,loadOptions:async () => state.options,put() {},on:() => () => undefined,options:() => state.options};
-setPage({app,store,connection,terminal:{client:"c"},newSession() {},open:panel => opened.push([panel]),failed:fail});
+const shared = {app,connection,terminal:{client:"c"},newSession() {},open:panel => opened.push([panel]),failed:fail};
+setPage({...shared,store});
 let host, talk, real, dock;
 const root = document.getElementById("panel");
 globalThis.t = {calls,said,failures,opened,agrees:true,
@@ -66,11 +68,20 @@ globalThis.t = {calls,said,failures,opened,agrees:true,
     async sidebar() {
         const {createSidebar} = await import("./web/app/sidebar");
         real = createStore({request:send,online:() => true},{on:app.onEvents},fail);
+        setPage({...shared,store:real});
         root.append(createSidebar(app,real,{newProject() {},newSession() {}}).root);
         await real.load();
     },
     go(view) { real.show(view); },
-    pluginView(plugin,scope) { mountPluginView(root,app,{plugin,view:"v",title:"화면"},scope).setVisible(true); },
+    pluginView(plugin,scope) { host = mountPluginView(root,app,{plugin,view:"v",title:"화면"},scope); host.setVisible(true); },
+    /** One terminal on its own. */
+    terminal(session) {
+        const one = openTerminal({project:"p",id:session},{request:send,image:async () => ({path:""}),client:"c",ended() {}},true);
+        one.root.style.flex = "1";
+        root.append(one.root);
+        one.root.hidden = false;
+        one.setVisible(true);
+    },
     newSession(id,like) { void createSession(app,id,like); },
     relink(id,checkout) { void connectFolder(app,store.project(id),checkout); },
     /** A button with a menu of its own, as in every list. */
@@ -110,7 +121,7 @@ export async function openPanels(browser) {
         const t = name => (...given) => page.evaluate(([to,all]) => globalThis.t[to](...all),[name,given]);
         /** What was asked with this name, the earliest first. */
         const calls = action => page.evaluate(wanted => globalThis.t.calls.filter(c => c.action === wanted).map(({number,params,open,gone}) => ({number,params,open:!!open,gone:!!gone})),action);
-        return {page,errors,calls,...Object.fromEntries(["state","on","answer","fail","tell","panel","edit","scope","visible","close","dirty","talk","talkOf","threads","sidebar","go","pluginView","newSession","relink","row","dock","dockOpen"].map(name => [name,t(name)])),
+        return {page,errors,calls,...Object.fromEntries(["state","on","answer","fail","tell","panel","edit","scope","visible","close","dirty","talk","talkOf","threads","sidebar","go","pluginView","terminal","newSession","relink","row","dock","dockOpen"].map(name => [name,t(name)])),
             said:() => page.evaluate(() => globalThis.t.said), failures:() => page.evaluate(() => globalThis.t.failures), opened:() => page.evaluate(() => globalThis.t.opened),
             agrees:yes => page.evaluate(value => { globalThis.t.agrees = value; },yes),
             /** The next one that waits for its answer. */

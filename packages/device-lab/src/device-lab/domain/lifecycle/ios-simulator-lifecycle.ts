@@ -1,4 +1,5 @@
 import { bootLimitMs } from "../../../../providers/domain/operation-limits.mjs";
+import { deviceNameSlug } from "../../../../providers/domain/device-name.mjs";
 /** Raw mutable broker carriers remain independent of direct-provider DTOs. */
 export interface BrokerIosLifecycleRequest {
     ok: true; backend: string; stateKey: string; command: string; deviceId: string;
@@ -54,7 +55,7 @@ export function brokerIosField(device: unknown, name: string): string | null {
 }
 export function brokerIosCommandSucceeded(result: BrokerIosProviderResult): boolean { return result.ok; }
 function slug(value: unknown): string {
-    return String(value || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0,48) || "device";
+    return deviceNameSlug(value, { fallback: "device" }) || "device";
 }
 
 export function brokerIosRecord(ownerId: string, parsed: BrokerIosLifecycleRequest, create: Record<string, unknown>, now: string): Record<string, unknown> {

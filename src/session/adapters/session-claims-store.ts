@@ -1,13 +1,18 @@
-import { chmodSync, lstatSync, mkdirSync, readdirSync, unlinkSync, writeFileSync } from "fs";
+import { chmodSync, lstatSync, mkdirSync, readdirSync, unlinkSync } from "fs";
 import { basename, join } from "path";
 import type { NativeSessionFileReceipt } from "../ports/session-claim-observation.js";
 import type { SessionOwnershipReceipt } from "../ports/session-ownership.js";
+import type { LeftContainer } from "../ports/session-claims.js";
+import { writeJsonFileAtomically } from "@ccc/device-lab/device-lab-shared-state.js";
+import { decodeNativeSessionRuntimeInvocation } from "./session-ownership.js";
+import { createWholeFile } from "./whole-file.js";
 import { CleanupResponsibilityIncomplete } from "../domain/session-claims.js";
-import { sessionLockOwner } from "../domain/session-lock.js";
+import { isUnfinishedClaim, sessionLockOwner } from "../domain/session-lock.js";
 import { captureNativeSessionFile, captureNativeSessionOwnership, nativeSessionOwnershipMatches,
     removeCapturedNativeSessionOwnership } from "./session-ownership.js";
 
 export function createSessionClaimsStore(location: { directory(): string; platform(): string }) {
+    const leftFile = (prefix: string) => join(location.directory(), `${prefix}.left-container.json`);
     return {
         ensureDirectory(): undefined {
             mkdirSync(location.directory(), { recursive: true, mode: 0o700 });
@@ -57,8 +62,33 @@ export function createSessionClaimsStore(location: { directory(): string; platfo
             return undefined;
         },
         writeClaim(path: string, content: string): undefined {
-            writeFileSync(path, content, { mode: 0o600, flag: "wx" });
+            createWholeFile(path, content);
             return undefined;
+        },
+        // The caller holds the lifecycle guard. A minute covers earlier versions, which wrote the record in its place.
+        retireUnfinishedClaim(name: string): undefined {
+            const path = join(location.directory(), name), receipt = captureNativeSessionFile(path, 4096);
+            if (Date.now() - lstatSync(path).mtimeMs < 60_000 || !isUnfinishedClaim(Buffer.from(receipt.bytes, "base64").toString("utf8"))) return undefined;
+            unlinkSync(path);
+            return undefined;
+        },
+        leftContainer: {
+            read(prefix: string): LeftContainer | undefined {
+                try {
+                    const { containerId, runtimeInvocation } = JSON.parse(Buffer.from(captureNativeSessionFile(leftFile(prefix), 65536).bytes, "base64").toString("utf8")) as Record<string, unknown>;
+                    if (typeof containerId !== "string" || !/^[a-f0-9]{64}$/.test(containerId)) return undefined;
+                    return { containerId, runtimeInvocation: decodeNativeSessionRuntimeInvocation(runtimeInvocation) };
+                } catch { return undefined; }
+            },
+            write(prefix: string, left: LeftContainer): undefined {
+                writeJsonFileAtomically(leftFile(prefix), left);
+                return undefined;
+            },
+            clear(prefix: string): undefined {
+                try { unlinkSync(leftFile(prefix)); }
+                catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+                return undefined;
+            },
         },
         removeClaim(path: string): undefined {
             const receipt = captureNativeSessionOwnership(path);

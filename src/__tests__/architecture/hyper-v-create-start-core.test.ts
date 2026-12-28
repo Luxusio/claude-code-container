@@ -263,6 +263,41 @@ function powerFixture(deviceInPlan = true) {
     return { device, observation, execution, result, ports, request, application };
 }
 
+function windowsBootFixture() {
+    const f = powerFixture(), readiness = readinessFixture();
+    const privateRoot = resolve("owned-private"), deviceRoot = resolve(f.ports.deviceRoot());
+    const credentialPath = join(privateRoot, "secrets", "guest.credential.xml");
+    const provisioningMediaPath = join(deviceRoot, "disks", "autounattend.iso");
+    const start = 123.25;
+    let now = start;
+    Object.assign(f.device, { privateRoot, guestCredentialPath: credentialPath,
+        guestUnattendPath: provisioningMediaPath, networkAddress: readiness.request.expectedNetworkAddress });
+    readiness.ports.now = () => now;
+    readiness.ports.sleep = async (milliseconds: number) => { now += milliseconds; };
+    const ports = {
+        privateRoot: () => privateRoot,
+        deviceRoot: () => deviceRoot,
+        assertPrivateRoot: vi.fn(() => undefined),
+        marker: () => readiness.request.identity.expectedNotes,
+        now: () => now,
+        assertDeadline: vi.fn(() => undefined),
+        maxBootTimeout: 20 * 60 * 1000,
+        windowsNoProgressTimeout: 30_000,
+        windowsReadiness: vi.fn(() => readiness.ports),
+        observeWindowsReadiness: vi.fn<PowerPorts["observeWindowsReadiness"]>(outcome => ({
+            backend: "windows-vm", ok: outcome.ok, ready: outcome.ok, outcome,
+            execution: { ...f.execution, ok: outcome.ok, dispatched: outcome.attempts > 0 },
+            failureCode: outcome.ok ? "" : outcome.reason, failureDetail: { evidence: outcome },
+        })),
+        // Keep the pre-fix refusal observable without making a native diagnostic effect.
+        bootDiagnostic: vi.fn<PowerPorts["bootDiagnostic"]>(async () => { throw new Error("readiness refused"); }),
+        errorInfo: () => null,
+        boundedErrorCode: (_error: unknown, fallback: string) => fallback,
+    } satisfies Pick<PowerPorts, "privateRoot" | "deviceRoot" | "assertPrivateRoot" | "marker" | "now" | "assertDeadline" | "maxBootTimeout" | "windowsNoProgressTimeout" | "windowsReadiness" | "observeWindowsReadiness" | "bootDiagnostic" | "errorInfo" | "boundedErrorCode">;
+    Object.assign(f.ports, ports);
+    return { f, readiness, ports, privateRoot, deviceRoot, credentialPath, provisioningMediaPath, start, now: () => now };
+}
+
 describe("Hyper-V inward power observations", () => {
     it.each([
         { claimFailure: "deadline", rollbackFails: false },
@@ -469,36 +504,23 @@ describe("Hyper-V inward power observations", () => {
         expect(f.ports.power).toHaveBeenCalledTimes(1);
     });
 
+    it.each([[undefined, false], [60_000, true]] as const)("waits as long as the caller says for a first boot without visible progress (%s)", async (bootTimeoutMs, ready) => {
+        const { f, readiness, start, now } = windowsBootFixture();
+        Object.assign(f.ports, { windowsNoProgressTimeout: 10_000 });
+        const answer = readiness.ports.probe.getMockImplementation()!;
+        // Windows sets itself up for 40 seconds and says the same all the time.
+        readiness.ports.probe.mockImplementation(async () => {
+            const { probe } = await answer();
+            return { kind: "valid", probe: now() - start < 40_000 ? { ...probe, firstLogonCompleted: "" } : probe };
+        });
+        const outcome = await f.application.execute("owner", { ...f.request, waitForBoot: true, ...(bootTimeoutMs ? { bootTimeoutMs } : {}) }, {},
+            start + 100_000, start + 130_000);
+        expect(outcome.kind).toBe(ready ? "started" : "operation-failed");
+        expect(now() - start >= 40_000).toBe(ready);
+    });
+
     it("admits parent-limited fractional initial readiness through lifecycle execution", async () => {
-        const f = powerFixture(), readiness = readinessFixture();
-        const privateRoot = resolve("owned-private"), deviceRoot = resolve(f.ports.deviceRoot());
-        const credentialPath = join(privateRoot, "secrets", "guest.credential.xml");
-        const provisioningMediaPath = join(deviceRoot, "disks", "autounattend.iso");
-        const now = 123.25;
-        Object.assign(f.device, { privateRoot, guestCredentialPath: credentialPath,
-            guestUnattendPath: provisioningMediaPath, networkAddress: readiness.request.expectedNetworkAddress });
-        readiness.ports.now = () => now;
-        const ports = {
-            privateRoot: () => privateRoot,
-            deviceRoot: () => deviceRoot,
-            assertPrivateRoot: vi.fn(() => undefined),
-            marker: () => readiness.request.identity.expectedNotes,
-            now: () => now,
-            assertDeadline: vi.fn(() => undefined),
-            maxBootTimeout: 20 * 60 * 1000,
-            windowsNoProgressTimeout: 30_000,
-            windowsReadiness: vi.fn(() => readiness.ports),
-            observeWindowsReadiness: vi.fn<PowerPorts["observeWindowsReadiness"]>(outcome => ({
-                backend: "windows-vm", ok: outcome.ok, ready: outcome.ok, outcome,
-                execution: { ...f.execution, ok: outcome.ok, dispatched: outcome.attempts > 0 },
-                failureCode: outcome.ok ? "" : outcome.reason, failureDetail: { evidence: outcome },
-            })),
-            // Keep the pre-fix refusal observable without making a native diagnostic effect.
-            bootDiagnostic: vi.fn<PowerPorts["bootDiagnostic"]>(async () => { throw new Error("readiness refused"); }),
-            errorInfo: () => null,
-            boundedErrorCode: (_error: unknown, fallback: string) => fallback,
-        } satisfies Pick<PowerPorts, "privateRoot" | "deviceRoot" | "assertPrivateRoot" | "marker" | "now" | "assertDeadline" | "maxBootTimeout" | "windowsNoProgressTimeout" | "windowsReadiness" | "observeWindowsReadiness" | "bootDiagnostic" | "errorInfo" | "boundedErrorCode">;
-        Object.assign(f.ports, ports);
+        const { f, readiness, ports, privateRoot, deviceRoot, credentialPath, provisioningMediaPath, start: now } = windowsBootFixture();
 
         const outcome = await f.application.execute("owner", { ...f.request, waitForBoot: true, bootTimeoutMs: 10_000 }, {},
             now + 15_000 + 5000.5, now + 50_000.5);

@@ -1,14 +1,13 @@
-import { existsSync, lstatSync, mkdirSync, writeFileSync } from "fs";
+import { existsSync, lstatSync, mkdirSync } from "fs";
 import { homedir } from "os";
 import { basename, dirname, join } from "path";
 import { overwriteBelow, readBelow, readFileNow, UnsafeFile } from "@ccc/safe-files";
 import { withCodexConfigLock } from "../../codex-config-lock.js";
 import { getClaudeJsonFile, getCodexConfigFile } from "../../utils.js";
 import { LIVE_WEB_VARIABLE } from "../domain/live-web.js";
+import { longestDocument as longest, readClaudeDocument, withClaudeDocument, writeClaudeDocument } from "./claude-document.js";
 import type { McpConfigRegenerationPorts } from "../ports/mcp-forward.js";
 
-/** More than any CLI writes into its settings, so that a file without an end does not fill the memory. */
-const longest = 256 * 1024 * 1024;
 /** Observe existence now; defer the native read to the application fallback. */
 function readOptionalDocument(file: string): (() => string) | undefined {
     if (!existsSync(file)) return undefined;
@@ -49,7 +48,8 @@ const START_CHROME_DEVTOOLS = `if tr '\\0' '\\n' < /proc/1/environ | grep -qx '$
 export function createNativeMcpConfigPorts(): McpConfigRegenerationPorts<string, string> {
     return {
         resolveClaudeProfile: profile => getClaudeJsonFile(profile),
-        readClaudeProfileDocument: file => readOptionalDocument(file),
+        withClaudeProfile: withClaudeDocument,
+        readClaudeProfileDocument: file => existsSync(file) ? () => readClaudeDocument(file) : undefined,
         readHostMcpDocument: () => readHostMcpDocument(),
         createManagedMcpServers: () => ({
             chromeDevtools: {
@@ -69,6 +69,10 @@ export function createNativeMcpConfigPorts(): McpConfigRegenerationPorts<string,
                 env: { CCC_DEVICE_BROKER_AUTH_FILE: "/run/ccc-device-broker-auth/owner.json" },
             },
         }),
+        skipped: (name, command) => {
+            console.warn(`[ccc] The MCP server ${name} runs ${command}, a program for Windows. It is not available in the Linux container of CCC. `
+                + "Register it with a command that Linux knows too, such as npx, to use it there.");
+        },
         withCodexProfileLock: (profile, operation) => withCodexConfigLock(operation, profile),
         prepareCodexProfile: profile => {
             const codexConfigFile = getCodexConfigFile(profile);
@@ -92,7 +96,7 @@ export function createNativeMcpConfigPorts(): McpConfigRegenerationPorts<string,
             return undefined;
         },
         publishClaudeProfile: (file, text) => {
-            writeFileSync(file, text, {mode: 0o600, flush: true});
+            writeClaudeDocument(file, text);
             return undefined;
         },
     };

@@ -1,4 +1,4 @@
-// The thread of the server that waits for Docker. It lives as long as the server, so it looks for the container engine only once.
+// The thread of the server that waits for Docker. It looks for the container engine only once, so `containers.ts` starts another one from time to time.
 import "@ccc/device-lab/program-search.js";
 import { parentPort } from "node:worker_threads";
 import { engine, preparedContainer, runningContainer } from "../adapters/container-lookup.js";

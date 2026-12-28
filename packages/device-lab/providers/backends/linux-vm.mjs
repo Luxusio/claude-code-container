@@ -41,14 +41,6 @@ export function ownerId(env = process.env, cwd = process.cwd()) {
     return canonicalOwnerId(env, cwd);
 }
 
-export function slug(value) {
-    return String(value || "")
-        .toLowerCase()
-        .replace(/[^a-z0-9._-]+/g, "-")
-        .replace(/^-+|-+$/g, "")
-        .slice(0, 64) || "";
-}
-
 function validId(value) {
     return typeof value === "string" && value.length > 0 && value.length <= 128 && value !== "." && value !== ".." && /^[a-zA-Z0-9._-]+$/.test(value);
 }

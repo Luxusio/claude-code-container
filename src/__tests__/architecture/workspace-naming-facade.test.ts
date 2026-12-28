@@ -40,10 +40,10 @@ function fixture() {
     native.spawn.mockImplementation((command: string, given: string[], options: { cwd: string }) => {
         const args = gitArguments(given);
         expect(command).toBe("git"); expect(sources).toContain(options.cwd);
-        if (args.join(" ") === "worktree list --porcelain") {
+        if (args.join(" ") === "worktree list --porcelain -z") {
             events.push(`registry:${path.basename(options.cwd)}`);
             // Duplicate registry lines never create duplicate repair ownership.
-            return { status: 0, stdout: `worktree ${workspace}\nworktree ${workspace}\n`, stderr: "" };
+            return { status: 0, stdout: `worktree ${workspace}\0\0worktree ${workspace}\0\0`, stderr: "" };
         }
         expect(args).toEqual(["ls-files", "--stage", "-z"]);
         events.push(`nested:${path.basename(options.cwd)}`);
@@ -68,7 +68,7 @@ describe("public native workspace naming facade", () => {
         const failure = capture(() => detectWorktreeWorkspaceBranch(workspace));
         expect(failure).toBeInstanceOf(DamagedWorkspaceMetadataError);
         expect((failure as DamagedWorkspaceMetadataError).repairs).toEqual([{ checkoutPath: workspace, sourcePath: sources[0] }]);
-        const registrationWalk = ["index:initial", "registry:a", "nested:a", "scan:a:1", "index:3", "registry:a--b", "nested:a--b", "scan:a--b:1", "index:6"];
+        const registrationWalk = ["index:initial", "registry:a", "nested:a", "scan:a:1", "index:2", "registry:a--b", "nested:a--b", "scan:a--b:1", "index:5"];
         expect(f.events.slice(1, 10)).toEqual(registrationWalk);
         // Two registration passes, then the repair pass. First proven owner wins:
         // later candidates are still scanned but cannot reassign the root repair.
@@ -87,7 +87,7 @@ describe("public native workspace naming facade", () => {
         const observed = capture(() => detectWorktreeWorkspaceBranch(workspace));
         expect(observed).toBeInstanceOf(DamagedWorkspaceMetadataError);
         expect((observed as DamagedWorkspaceMetadataError).repairs).toEqual([{ checkoutPath: workspace, sourcePath: sources[0] }]);
-        expect(f.events.slice(-7)).toEqual(["registry:a", "nested:a", "scan:a:3", "index:3", "nested:a--b", "scan:a--b:3", "index:6"]);
+        expect(f.events.slice(-7)).toEqual(["registry:a", "nested:a", "scan:a:3", "index:2", "nested:a--b", "scan:a--b:3", "index:5"]);
     });
 
     it("never infers source authority from a leading separator", () => {

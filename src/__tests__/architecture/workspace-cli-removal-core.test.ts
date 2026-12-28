@@ -154,7 +154,7 @@ function removalFixture() {
         selectExists: () => exists,
         selectContainerRuntime: () => runtime,
         selectRemoveWorkspace: () => removeWorkspace,
-        selectStrandedRegistrations: () => stranded,
+        workspaceState: () => "present", selectStrandedRegistrations: () => stranded,
         publish: event => {
             expect(locked).toBe(event.kind === "started" || event.kind === "containers-removed");
             trace.push(`event:${event.kind}`); events.push(event); return undefined;
@@ -165,6 +165,31 @@ function removalFixture() {
 }
 
 describe("complete workspace removal application", () => {
+    it("removes the containers that a stopped removal left after the folder", () => {
+        const f = removalFixture();
+        f.ports.workspaceState = () => "missing";
+        expect(core.createWorkspaceRemoval(f.ports)(f.request)).toMatchObject({ kind: "removed", removedContainers: ["base"] });
+        expect(f.removeWorkspace).not.toHaveBeenCalled();
+        expect(f.ownership).not.toHaveBeenCalled();
+    });
+
+    it("says that there is no such workspace if there is no container either, also without a container engine", () => {
+        for (const listNames of [() => ({ kind: "listed" as const, names: [] }), () => ({ kind: "unavailable" as const })]) {
+            const f = removalFixture(), missing = new Error("no longer exists");
+            f.ports.workspaceState = () => "missing";
+            f.runtime.listNames = listNames;
+            f.ownership.mockImplementation(() => { throw missing; });
+            expect(core.createWorkspaceRemoval(f.ports)(f.request)).toEqual({ kind: "failed", error: missing, result: null });
+        }
+    });
+
+    it("succeeds if the rest of a stopped removal is gone by now", () => {
+        const f = removalFixture();
+        f.ports.workspaceState = () => "finished";
+        f.runtime.listNames = () => ({ kind: "listed", names: [] });
+        expect(core.createWorkspaceRemoval(f.ports)(f.request)).toMatchObject({ kind: "removed", removedContainers: [] });
+    });
+
     it("returns native facts and semantic progress without console or exit capabilities", () => {
         const f = removalFixture();
         const outcome = core.createWorkspaceRemoval(f.ports)(f.request);
@@ -296,7 +321,7 @@ describe("complete workspace removal application", () => {
                 selectExists: () => () => true,
                 selectContainerRuntime: () => ({ listNames: () => ({ kind: "listed", names: ["container-A", "container-B"] }), stop, remove }),
                 selectRemoveWorkspace: () => removeWorkspace,
-                selectStrandedRegistrations: () => stranded,
+                workspaceState: () => "present", selectStrandedRegistrations: () => stranded,
                 publish: event => { if (event.kind === "started") currentDirectory = sourceB; return undefined; },
             };
             const outcome = core.createWorkspaceRemoval(ports)({ sourcePath: ".", branch: "branch", force: false });

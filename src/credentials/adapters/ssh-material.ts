@@ -50,7 +50,8 @@ export function gitSigningKeyRewriteShell(): string {
         "  normalized_signing_key=$(printf '%s' \"$signing_keys\" | tr '\\\\' '/')",
         "  key_name=${normalized_signing_key##*/}",
         "  case \"$key_name\" in",
-        "    id_rsa|id_ed25519|id_ecdsa|id_dsa|id_ed25519_sk|id_ecdsa_sk)",
+        // For a signature Git also takes the public half. The private one lies beside it.
+        "    id_rsa|id_ed25519|id_ecdsa|id_dsa|id_ed25519_sk|id_ecdsa_sk|id_rsa.pub|id_ed25519.pub|id_ecdsa.pub|id_dsa.pub|id_ed25519_sk.pub|id_ecdsa_sk.pub)",
         "      expected_signing_key=$host_ssh_root/$key_name",
         "      copied_signing_key=$copied_ssh_root/$key_name",
         "      if [ -f \"$copied_ssh_root/.ccc-copy-complete\" ] && [ ! -L \"$copied_ssh_root/.ccc-copy-complete\" ] && [ \"$normalized_signing_key\" = \"$expected_signing_key\" ] && [ -f \"$copied_signing_key\" ] && [ ! -L \"$copied_signing_key\" ]; then",

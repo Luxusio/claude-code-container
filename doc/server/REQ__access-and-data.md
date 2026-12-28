@@ -104,6 +104,7 @@ Every change of a schema counts, also a new optional field, one more allowed val
 | `sessions/names.json` | Name of each session | First line of a prompt, at most 60 characters. [It can be turned off](../terminal/REQ__session-server.md#what-is-on-disk) |
 | `sessions/archived-talks.json` | Conversations that the user archived or brought back here: tool, ID, time and whether the tool did it too | No |
 | `sessions/restored.json` | Sessions that ended with the computer and were opened again once: ID, project, time and the new session | No |
+| `sessions/archive-later.json` | Sessions that the user archived while they ran, until their own CLI has heard of it: ID, project and time | No |
 | `state/coordinator-<project>.json` | Hashes of agent keys, relations, states of messages, port | No |
 | `state/server.json`, `state/page.json` | Address and keys of the server | Key. [A browser and `ccc` find the server with it](../terminal/REQ__session-server.md#what-is-on-disk) |
 | `system/login.log` | Errors of a server that started at login | No |

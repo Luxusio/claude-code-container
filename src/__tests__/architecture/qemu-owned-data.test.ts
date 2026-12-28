@@ -122,6 +122,14 @@ describe("QEMU owned data", () => {
         }));
     });
 
+    it.each(["restore", "delete"])("finds a snapshot that an earlier version named without its Korean letters on %s", (action) => {
+        const { ports, lab } = dataPorts();
+        lab.snapshots = [{ id: "2", name: "2", createdAt: "before", diskSnapshot: true }];
+        const data = createQemuOwnedDataApplication(ports);
+        expect(data.snapshotLab(action, { labId: "lab", snapshotName: "버전 2" })).toMatchObject({ ok: true, snapshotName: "2" });
+        expect(data.snapshotLab("create", { labId: "lab", snapshotName: "버전 2" })).toMatchObject({ ok: true, snapshotName: expect.stringMatching(/^2-/) });
+    });
+
     it.each(["restore", "delete"])("accepts a listed snapshot ID for %s", (action) => {
         const { ports, lab } = dataPorts(); lab.activeSnapshot = "previous";
         lab.snapshots = [{ id: "baseline", name: "baseline", createdAt: "before", diskSnapshot: true }];

@@ -2169,7 +2169,6 @@ function projectContainerDestructiveLifecycle() {
         withLifecycleLock: (prefix, operation) => withContainerLifecycleLock(prefix, operation),
         sessionClaims: (prefix, fullPath, profile) => getSessionLockClaimsForContainer(prefix, {
             projectPath: fullPath, profile,
-            inspectContainer: () => inspectSessionContainerOwnership(fullPath, profile),
         }),
         ensureRuntime: () => { ensureDockerRunning(); },
         managedIdentity: (name, path) => {

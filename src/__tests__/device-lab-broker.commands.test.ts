@@ -8504,7 +8504,11 @@ if (process.argv[1] === ${JSON.stringify(join(context.binDir, "xcrun"))}
             remotePath: "/sdcard/pending.mp4", localPath: join(ownerRoot(ownerId), "pending.mp4"),
         };
         const root = writeBrokerDevices(ownerId, "android", [{ id: deviceId, status: "stopped", backend: "android-emulator", port: 5580, avdName: `ccc-${ownerId}-pending`, recording }]);
-        const commandRunner = vi.fn(() => { throw new Error("pending recording cleanup must not execute a provider command"); });
+        const commandRunner = vi.fn((command) => {
+            const looking = command.provider === "process-inventory" || command.args?.join(" ") === "devices -l";
+            if (!looking) throw new Error("pending recording cleanup must not change anything through a provider command");
+            return { ...command, status: 0, stdout: command.provider === "adb" ? "List of devices attached\n" : "", stderr: "" };
+        });
         const killSpy = vi.spyOn(process, "kill").mockImplementation(() => true);
         const server = createDeviceBrokerServer({ cwd, host: "127.0.0.1", port: 0, providerPaths: { adb: "/fake/adb" }, commandRunner });
         const baseUrl = await listen(server);
@@ -8523,7 +8527,6 @@ if (process.argv[1] === ${JSON.stringify(join(context.binDir, "xcrun"))}
                 results: [{ stateKey: "android", devices: [{ deviceId, recording: { cleared: false, signal: { attempted: false, ok: false, reason: "recording-artifact-copy-pending" } } }] }],
             } });
             expect(JSON.parse(readFileSync(join(root, "devices.json"), "utf8")).devices[0].recording).toEqual(recording);
-            expect(commandRunner).not.toHaveBeenCalled();
             expect(killSpy.mock.calls.filter(([, signal]) => signal !== 0)).toEqual([]);
         } finally { killSpy.mockRestore(); await close(server); cleanupOwner(ownerId); }
     });
@@ -10132,7 +10135,7 @@ fs.copyFileSync(${JSON.stringify(guestArtifact)}, stage);
         }
     });
 
-    it("preserves auxiliary metadata and blocks lifecycle commands when cleanup fails", async () => {
+    it.skipIf(process.platform === "win32")("preserves auxiliary metadata and blocks lifecycle commands when cleanup fails", async () => {
         const ownerId = deviceLabOwnerId("/project/broker-android-cleanup-failure-test");
         const processIdentity = readDeviceRuntimeProcessIdentity(process.pid);
         if (!processIdentity) throw new Error("current process identity unavailable");
@@ -10156,11 +10159,20 @@ fs.copyFileSync(${JSON.stringify(guestArtifact)}, stage);
         const killSpy = vi.spyOn(process, "kill").mockImplementation(() => {
             throw signalError;
         });
+        // The broker's own runner is needed: with an injected one no recording process is signalled.
+        const adb = join(androidRoot, "adb");
+        writeFileSync(adb, `#!/bin/sh
+case "$*" in
+  "devices -l") printf 'List of devices attached\\nemulator-5590\\tdevice\\n' ;;
+  "-s emulator-5590 emu avd name") printf 'ccc-cleanup-failure\\nOK\\n' ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o755 });
         const server = createDeviceBrokerServer({
             cwd: "/project/broker-android-cleanup-failure-test",
             host: "127.0.0.1",
             port: 0,
-            providerPaths: { adb: "/fake/adb" },
+            providerPaths: { adb },
         });
         const baseUrl = await listen(server);
         try {

@@ -375,6 +375,7 @@ export const nativeGit: Git = {
     foreign:(path, commit) => within(path,git => foreign(git,path,commit)),
     preparing:directory => existsSync(join(directory,"index.lock")),
     contains:async (path, commit) => (await run(["cat-file","-e",commit + "^{commit}"],path)).code === 0,
+    firstCommit:path => within(path,async git => (await git.read(["rev-list","--max-parents=0","--first-parent","HEAD"])).trim() || undefined),
     async clone(url, directory) {
         const result = await clone(["--quiet","--no-checkout","--no-recurse-submodules","--template=","--origin","origin","--",url,directory],dirname(directory),30 * 60000,remotes);
         if (result.code !== 0) throw remoteFailure(result.err);
