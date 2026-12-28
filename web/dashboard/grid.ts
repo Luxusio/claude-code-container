@@ -89,9 +89,10 @@ export function createGrid(app: App, options: GridOptions) {
         const element = h("section",{class:"dash-widget",data:{id:entry.id},ariaLabel:title,attrs:{role:"listitem"}},header,body);
         if (editing) {
             element.tabIndex = 0;
+            element.dataset.key = "widget:" + entry.id;
             element.setAttribute("aria-description","화살표로 이동, Shift와 화살표로 크기 변경, Enter로 설정, Delete로 빼기");
             element.addEventListener("keydown",event => keys(event,entry.id));
-            const tools = [iconButton("edit","설정",() => options.settings?.(entry.id)),iconButton("close","빼기",() => remove(entry.id))];
+            const tools = [iconButton("edit","설정",() => options.settings?.(entry.id),{data:{key:"settings:" + entry.id}}),iconButton("close","빼기",() => remove(entry.id),{data:{key:"remove:" + entry.id}})];
             for (const tool of tools) tool.addEventListener("pointerdown",event => event.stopPropagation());
             header.append(...tools);
             header.addEventListener("pointerdown",event => follow(event,entry.id,false));

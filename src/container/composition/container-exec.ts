@@ -22,7 +22,7 @@ import {
 } from "../../docker.js";
 import {
     acquireHostSessionOwnership, withProjectFamilyLifecycleLockAsync, withContainerLifecycleLockAsync,
-    withContainerSetupLockAsync, getActiveSessionsForContainer,
+    withContainerSetupLockAsync, getSessionsHoldingContainer,
     beginSessionStartupInHeldLifecycleLock, recordSessionOwnStartInHeldLifecycleLock,
     publishSessionReadyInHeldLifecycleLock,
     setSessionCleanupEnabled, confirmSessionOwnership, cleanupSession, getCurrentSessionOwnershipReceipt,
@@ -34,9 +34,21 @@ import { setupLocalhostProxy } from "../../localhost-proxy-setup.js";
 import { assertCodexStateAccessible } from "../../codex-state-ownership.js";
 import { ensureCodexHarness } from "../../codex-harness.js";
 import { ContainerRestartRequiredError, ContainerSocketAccessError } from "../../container-restart-guidance.js";
-import { maybeAttachCodexClipboardImage } from "../../codex-clipboard-image.js";
+import { maybeAttachCodexClipboardImage, readClipboardImagePng } from "../../codex-clipboard-image.js";
 import { prepareCodexLaunchSemantic, presentCodexLaunchPreparation } from "../../codex-launch.js";
 import { DEVICE_BROKER_DEFAULT_HOST, DEVICE_BROKER_DEFAULT_PORT, ensureHostDeviceBroker } from "@ccc/device-lab/device-lab-broker.js";
+
+const PNG_START = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const isPng = (image: Buffer) => image.subarray(0, 8).equals(PNG_START);
+/** The computer gives a copied file as it is, and Codex does not read every format. The converter is in the container. */
+export function clipboardImageAsPng(target: string, image: Buffer): Buffer {
+    if (isPng(image)) return image;
+    const converted = runtimeSpawnSync(["exec", "-i", target, "sh", "-c",
+        'f=$(mktemp) && cat >"$f" && /usr/local/bin/ccc-clipboard-png "$f"; s=$?; rm -f -- "$f"; exit "$s"'],
+    { input: image, stdio: ["pipe", "pipe", "ignore"], timeout: 15000, maxBuffer: 256 * 1024 * 1024 });
+    const png = converted.stdout as unknown;
+    return !converted.error && converted.status === 0 && Buffer.isBuffer(png) && isPng(png) ? png : image;
+}
 
 export interface ContainerExecNativeBindings {
     ensureDirectories(profile?: string): void;
@@ -151,7 +163,7 @@ export function createNativeContainerExecPorts(bindings: ContainerExecNativeBind
         worktreeMounts: getWorktreeGitMounts,
         containerName: getContainerName,
         containerStatus: getContainerStatus,
-        sessionClaims: getActiveSessionsForContainer,
+        sessionClaims: getSessionsHoldingContainer,
         lockName: basename,
         async prepareDeviceBroker(path, profile) {
             const result = await ensureHostDeviceBroker({ ...deviceBrokerSharing(), cwd: path, profile, trustedCliPaths: [bindings.trustedCliPath],
@@ -188,7 +200,11 @@ export function createNativeContainerExecPorts(bindings: ContainerExecNativeBind
         syncClipboard: id => syncClipboardShims(id, bindings.assetDirectory),
         ensureSocketAccess(id) { installDockerNote(id); ensureContainerManagerSocketAccess(id); },
         isRestartRequired: error => error instanceof ContainerRestartRequiredError || error instanceof ContainerSocketAccessError,
-        attachClipboardImage: maybeAttachCodexClipboardImage,
+        attachClipboardImage: (path, command, { target, ...options }) => maybeAttachCodexClipboardImage(path, command, { ...options,
+            readImage: async (url, token) => {
+                const image = await readClipboardImagePng(url, token);
+                return image && clipboardImageAsPng(target, image);
+            } }),
         installProjectTools(target, workdir) {
             // Keep download progress visible and retain the existing nonfatal shell.
             const result = runtimeSpawnSync(["exec", "-w", workdir, target, "sh", "-c",

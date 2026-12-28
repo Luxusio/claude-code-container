@@ -17,7 +17,7 @@ startsManyProcesses();
 
 /** The real feature with real Git and state files in a temporary HOME. Only the session list is a stand-in. */
 export function gitSandbox(name = "app") {
-    const home = shortFolder("ccc-g-");
+    const home = shortFolder("ccc-g 홍-");
     const saved = {HOME:process.env.HOME,USERPROFILE:process.env.USERPROFILE,GIT_CONFIG_GLOBAL:process.env.GIT_CONFIG_GLOBAL,GIT_CONFIG_NOSYSTEM:process.env.GIT_CONFIG_NOSYSTEM};
     Object.assign(process.env,{HOME:home,USERPROFILE:home,GIT_CONFIG_GLOBAL:join(home,"gitconfig"),GIT_CONFIG_NOSYSTEM:"1"});
     writeFileSync(join(home,"gitconfig"),"[user]\n\tname = 김 테스트\n\temail = test@example.org\n[init]\n\tdefaultBranch = main\n[protocol \"file\"]\n\tallow = always\n");

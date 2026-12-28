@@ -1,3 +1,4 @@
+import { backendEmulatorInventory } from "./android-process-inventory.js";
 import { canonicalWindowsPowerShellPath } from "@ccc/device-lab/providers/state/windows-system-powershell.mjs";
 import { join } from "node:path";
 
@@ -82,8 +83,8 @@ async function main() {
     if (args[0] === 'shell' && args[1] === 'uiautomator' && args[2] === 'dump') { console.log('UI hierchary dumped to: ' + args[3]); return; }
     if ((args[0] === 'exec-out' || args[0] === 'shell') && args[1] === 'cat') { console.log('<hierarchy><node text="Hello" resource-id="com.example:id/title"/></hierarchy>'); return; }
     if (args[0] === 'exec-out' && args[1] === 'screencap' && args[2] === '-p') {
-        process.stdout.write(Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), Buffer.from('FAKEPNG')]));
-        if (has('fake-screencap-large')) process.stdout.write(Buffer.alloc(2 * 1048576));
+        const part = (name, bytes) => { const size = Buffer.alloc(4); size.writeUInt32BE(bytes); return Buffer.concat([size, Buffer.from(name), Buffer.alloc(bytes + 4)]); };
+        process.stdout.write(Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), part('IHDR', 13), part('IDAT', has('fake-screencap-large') ? 2 * 1048576 : 7), part('IEND', 0)]));
         process.exitCode = has('fake-screencap-exit-1') ? 1 : 0; return;
     }
     if (args[0] === 'shell' && args[1] === 'screenrecord') {
@@ -180,7 +181,7 @@ fs.statSync = function(file, ...args) {
 cp.spawnSync = function(command, args = [], options = {}) {
     // This SDK fixture owns no native emulator.exe/qemu processes. Model only
     // the exact AVD liveness probe; process identity probes remain native.
-    const avdProbe = "Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $_.Name -match '^(emulator|qemu-system-.*)\\.exe$' } | ForEach-Object { if ([string]::IsNullOrWhiteSpace([string]$_.CommandLine)) { throw 'android-emulator-process-command-unavailable' }; [string]$_.CommandLine }";
+    const avdProbe = ${JSON.stringify(backendEmulatorInventory)};
     const probeArgs = args[0] === '-WindowStyle' && args[1] === 'Hidden' ? args.slice(2) : args;
     if (command === '/bin/ps' && args.length === 2 && args[0] === '-eo' && args[1] === 'args=') {
         fs.appendFileSync(process.env.FAKE_ANDROID_LOG, 'android-avd-liveness process-query\n');

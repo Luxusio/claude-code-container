@@ -9,6 +9,8 @@ import { outputOf } from "./message";
 export interface Said { text: string; next?: {label: string; run(): unknown} }
 export interface SheetOptions {
     title: string;
+    /** The commit or branch that it starts from, if the title does not name it. What was typed for one does not appear for another. */
+    about?: string;
     action: string;
     danger?: boolean;
     /** Runs at once if there is nothing that the user has to read first. */
@@ -31,6 +33,8 @@ export interface SheetOptions {
     ended?(): unknown;
 }
 export interface SheetHost {
+    /** The folder. */
+    about: string;
     preview(request: Request): Promise<Preview>;
     run(request: Request, seen: Record<string,string>): Promise<Outcome>;
     /** Shows what this request would start or change on this computer, and allows it if the user wants that. */
@@ -241,7 +245,7 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
             void run();
         },onkeydown(event: KeyboardEvent) { if (busy && event.key === "Escape") event.preventDefault(); }},
         ...fields,body,message,h("div",{class:"ui-actions end"},cancel,go))];
-    },{draft:draftOf}).then(() => {
+    },{draft:draftOf(host.about + " " + (options.about ?? ""))}).then(() => {
         open = false;
         generation++;
         clearTimeout(timer);

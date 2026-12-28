@@ -68,12 +68,16 @@ _fetch_text() {
     printf '%s' "$_data"
 }
 
-# Helper: fetch binary endpoint to temp file, fail if empty
+# A client that is older than its image has no converter beside it.
+_png="$(dirname "$0")/ccc-clipboard-png"
+[ -x "$_png" ] || _png=cat
+
+# Helper: fetch binary endpoint to temp file and print it with a program, fail if empty
 _fetch_binary() {
     _tmp=$(mktemp)
     trap 'rm -f "$_tmp"' EXIT
     if curl -sf --connect-timeout 3 --max-time 10 -H "Authorization: Bearer $CCC_CLIPBOARD_TOKEN" -o "$_tmp" "$1" 2>/dev/null && [ -s "$_tmp" ]; then
-        cat "$_tmp"
+        "$2" "$_tmp"
     else
         echo "wl-paste: clipboard is empty or server error" >&2
         exit 1
@@ -87,13 +91,13 @@ fi
 
 case "$TYPE" in
     image/png)
-        _fetch_binary "$CCC_CLIPBOARD_URL/clipboard/image/png"
+        _fetch_binary "$CCC_CLIPBOARD_URL/clipboard/image/png" "$_png"
         ;;
     image/bmp)
-        _fetch_binary "$CCC_CLIPBOARD_URL/clipboard/image/bmp"
+        _fetch_binary "$CCC_CLIPBOARD_URL/clipboard/image/bmp" cat
         ;;
     image/*)
-        _fetch_binary "$CCC_CLIPBOARD_URL/clipboard/image/png"
+        _fetch_binary "$CCC_CLIPBOARD_URL/clipboard/image/png" "$_png"
         ;;
     "")
         _fetch_text "$CCC_CLIPBOARD_URL/clipboard/text"

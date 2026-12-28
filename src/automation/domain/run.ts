@@ -39,8 +39,6 @@ export function subject({data}: Pick<RunEvent,"data">): {key: string; title?: st
     return {key:issue.key.trim().slice(0,200),...(typeof issue.title === "string" && issue.title.trim() ? {title:issue.title.trim().slice(0,300)} : {})};
 }
 
-/** Steps that begin work on the issue of their run. */
-export const opensWork: ReadonlySet<string> = new Set(["issue.start","session.start","session.delegate"]);
 /** The issue and the connection it was read through, as the trigger for assigned issues tells them. */
 export function trackedIssue(data: Json): {connection: string; key: string; url?: string} | undefined {
     const {connection,issue} = isObject(data) ? data : {}, key = isObject(issue) ? subject({data:{issue}})?.key : undefined, url = isObject(issue) ? issue.url : undefined;
@@ -272,6 +270,8 @@ export function lookOf(run: Run) {
 }
 /** Runs that hold one of the places of their rule. A failed run gives its place up until it is continued. */
 export const occupies = (run: Run) => !run.ended && run.admitted && !mainOf(run).some(a => a.state === "failed" || a.state === "waiting" && a.wait?.yields);
+/** Nothing of it has happened yet, and nobody wants it to go on. A run that has worked waits for a place again after an answer or another attempt. */
+export const isUntouched = (run: Run) => !run.ended && !run.admitted && !run.paused && !run.retried && !Object.keys(run.activities).length;
 /** Open runs of one rule that may start now, oldest first. The caller holds the lock of the rule. */
 export function admissible(runs: Run[], limit: number): Run[] {
     const free = limit - runs.filter(occupies).length;

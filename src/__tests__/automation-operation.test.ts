@@ -795,3 +795,37 @@ it("keeps the locks of runs out of their folder, removes files of crashed writer
     expect(await send("0")).toBe(first);
     expect(runsOf(s,rule)).toHaveLength(8);
 });
+
+it("keeps only the newest time of a schedule behind a run that goes on",async () => {
+    const s = await serve(), clocked = enable(s,{trigger:{type:"schedule",settings:{zone:"UTC",every:5}},limit:1,steps:[step("a","ask",{question:"?"})]});
+    const tick = async () => { clock += 300000; s.round(); await s.engine.idle(); clock += 1000; };
+    await tick();
+    const byHand = await start(s,clocked);
+    for (let i = 0; i < 3; i++) await tick();
+    const own = () => runsOf(s,clocked).sort((a,b) => a.createdAt - b.createdAt), first = own()[0].id;
+    expect(own().map(r => state(s,r.id))).toEqual(["answer","queued","cancelled","cancelled","queued"]);
+    expect(own()[2].ended?.message).toContain("건너뛰었습니다");
+    // The user started the second one, and paused the last one. No clock takes their place.
+    s.engine.pause(own()[4].id);
+    await tick(); await tick();
+    expect(own().map(r => state(s,r.id))).toEqual(["answer","queued","cancelled","cancelled","paused","cancelled","queued"]);
+    s.engine.answer(first,"a#1",{text:"끝"});
+    await s.engine.idle();
+    expect([state(s,first),state(s,byHand)]).toEqual(["done","answer"]);
+});
+
+it.each(["retry","wait"] as const)("leaves a scheduled run that has worked in the line when the next time comes (%s)",async kind => {
+    const s = await serve(), clocked = enable(s,{trigger:{type:"schedule",settings:{zone:"UTC",every:5}},limit:1,steps:[step("w","fake/write"),step("a","ask",{question:"?"})]});
+    const tick = async () => { clock += 300000; s.round(); await s.engine.idle(); clock += 1000; };
+    if (kind === "retry") execute.mockRejectedValueOnce(Object.assign(new Error("no"),{code:"failed"}));
+    else execute.mockResolvedValueOnce({wait:{reason:"time",cause:"setup",key:"m",question:"매핑이 없습니다",until:clock + 900000}});
+    await tick(); await tick();
+    const own = () => runsOf(s,clocked).sort((a,b) => a.createdAt - b.createdAt), [first,second] = own().map(r => r.id);
+    // The second one has the place now, so the first one has to wait for it again.
+    if (kind === "retry") s.engine.retry(first,"w",1);
+    await tick(); await tick();
+    expect(own().map(r => [r.ended?.outcome,r.admitted])).toEqual([[undefined,false],[undefined,true],["cancelled",false],[undefined,false]]);
+    s.engine.answer(second,"a#1",{text:"끝"});
+    await s.engine.idle();
+    expect([state(s,first),state(s,own()[3].id)]).toEqual(["answer","queued"]);
+});

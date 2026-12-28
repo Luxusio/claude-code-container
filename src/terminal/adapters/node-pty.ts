@@ -1,5 +1,6 @@
 import { execFile, spawn as spawnProcess, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { closeSync, constants, existsSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, isAbsolute, join, resolve } from "node:path";
@@ -121,8 +122,37 @@ async function run(file: string, args: string[]) {
     return code === 0 ? out : undefined;
 }
 
+/** What /proc/<pid>/stat says after the name: state, parent, group, session, terminal, foreground group, … */
+const statFields = (text: string) => text.slice(text.lastIndexOf(")") + 2).split(" ");
+/** Whether only ended processes are left of this job. They keep their number until their parent asks for them, and in a container
+ *  without an init nobody ever does. */
+function onlyEnded(job: number) {
+    if (process.platform !== "linux") return false;
+    let found = false;
+    try {
+        for (const pid of readdirSync("/proc")) {
+            if (!/^\d+$/.test(pid)) continue;
+            let fields: string[];
+            try { fields = statFields(readFileSync(`/proc/${pid}/stat`,"utf8")); } catch { continue; }
+            if (Number(fields[2]) !== job) continue;
+            // The first thread can end before the others do.
+            if (!["Z","X"].includes(fields[0]) || Number(fields[17]) > 1) return false;
+            found = true;
+        }
+    } catch { return false; }
+    return found;
+}
+
 /** The job currently in the foreground of the terminal led by this shell. Undefined if nobody can tell. */
 async function foreground(pid: number): Promise<{job?: number} | undefined> {
+    // Small images have no `ps`.
+    if (process.platform === "linux") {
+        let text: string;
+        try { text = await readFile(`/proc/${pid}/stat`,"utf8"); }
+        catch (error) { return ["ENOENT","ESRCH"].includes((error as NodeJS.ErrnoException).code ?? "") ? {} : undefined; }
+        const group = Number(statFields(text)[5]);
+        return Number.isSafeInteger(group) ? group > 1 && group !== pid ? {job:group} : {} : undefined;
+    }
     const {code,out} = await ask("/bin/ps",["-o","tpgid=","-p",String(pid)]);
     // This is how `ps` says that there is no such process. A terminal without its shell has no foreground.
     if (code === 1 && !out) return {};
@@ -138,7 +168,7 @@ async function hangUp({pid,started}: Pick<SessionRecord,"pid" | "started">, hang
     const ended = await endProcess({
         exited,
         replaced:async () => await survivorAsync({pid,started}) === "gone",
-        jobGone:() => job === undefined || signal(-job,0) === "gone",
+        jobGone:() => job === undefined || signal(-job,0) === "gone" || onlyEnded(job),
         hangUp:hangup,
         kill:() => { signal(pid,"SIGKILL"); },
         killJob:() => { if (job !== undefined) signal(-job,"SIGKILL"); },

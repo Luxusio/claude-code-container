@@ -1,6 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { asWords } from "../../slash-words.js";
 import type { FeatureContext } from "../../server/presentation/feature.js";
 import { startWork } from "../../server/presentation/start-work.js";
 import type { Assistant } from "../application/index.js";
@@ -69,7 +70,7 @@ export function registerMainTools(server: McpServer, assistant: Assistant, conte
         projectOf(project);
         assistant.doing("starting");
         await assistant.room();
-        const {session:id,wakes} = await startWork(context,{project,title,text:task + howToReport,tool,requestId:request_id,client});
+        const {session:id,wakes} = await startWork(context,{project,title,text:asWords(task) + howToReport,tool,requestId:request_id,client});
         assistant.noted({project,session:id,at:Date.now(),...(wakes ? {linked:true} : {})},"started",title,"work:" + request_id);
         return answer({session:id,state:"started",...await repeated(project,"work:" + request_id,same_as)});
     });

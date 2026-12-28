@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { AutomationStep, AutomationTrigger } from "@ccc/plugin-sdk";
 import { github, gitlab, jira } from "../../scripts/real-tests/integration-standins.mjs";
+import { roomStore } from "../integration/adapters/store.js";
 import { createIntegrationFeature, type IntegrationFeatureOptions } from "../integration/presentation/feature.js";
 import { localRegistry } from "../integration/presentation/contributions.js";
 import { nativeProjects } from "../project/composition/native.js";
@@ -298,6 +299,39 @@ it("links and creates a merge request for the branch of the connected folder", a
     expect(hub.merges).toHaveLength(1);
     expect((await w.call("MergeRequests",{id})).repositories[0].requests).toEqual([made]);
     await expect(w.call("MergeCreate",{...input,source:"other",requestId:randomUUID()})).rejects.toMatchObject({code:"changed"});
+});
+it("uses the connection that is named, although another one leads to the same service", async () => {
+    const w = world(), hub = await github(token);
+    cleanup.push(hub.close);
+    const git = (...args: string[]) => execFileSync("git",args,{cwd:join(home,"app"),env:{PATH:process.env.PATH,HOME:home}});
+    git("init","-q","-b","feature/AB-1");
+    git("remote","add","origin",hub.url + "/team/app.git");
+    const connect = async (kind: string, name: string, baseUrl: string, saved = true) => {
+        const {id} = await w.call("ConnectionSave",{kind,name,baseUrl});
+        if (saved) await w.call("TokenSet",{id,token,baseUrl});
+        return id as string;
+    };
+    const s = await tracker([tmf(1)]), jira = await connected(w,s.url), first = await connect("github","회사",hub.url), second = await connect("github","개인",hub.url);
+    await connect("gitlab","다른 곳","https://gitlab.example");
+    await connect("github","빈 연결",hub.url,false);
+    const merge = w.registry.list("steps").find(x => x.id === "merge-request.create") as AutomationStep;
+    const used = async (connection?: string) => {
+        hub.merges.length = 0;
+        const rooms = roomStore(), run = randomUUID();
+        rooms.update(places => { places.push({rule:randomUUID(),run,made:[]}); });
+        const input = {checkout,target:"main",title:"t",...(connection === undefined ? {} : {connection})};
+        await merge.execute(input,{run,step:"mr",requestId:randomUUID(),project,signal:new AbortController().signal} as never);
+        return rooms.read().find(p => p.run === run)!.made[0].connection;
+    };
+    expect([await used("개인"),await used(second),await used("회사"),await used()]).toEqual([second,second,first,first]);
+    // A connection for issues only cannot be meant for the repository.
+    expect(await used(jira)).toBe(first);
+    await expect(used("다른 곳")).rejects.toMatchObject({code:"refused",message:expect.stringContaining("다른 곳")});
+    hub.issues.push({number:3,title:"t",repository:"team/app"});
+    const map = {...mapping(["*"]),solutionField:"repository"};
+    await w.call("MappingSave",{mapping:{...map,solutions:[{...map.solutions[0],repositories:[{repository:checkout,mode:"shared",bases:[{branch:"develop"}]}]}]},revision:1});
+    const {id} = await w.call("IssueStart",{connection:second,key:"team/app#3"});
+    expect((await w.call("MergeRequests",{id})).repositories).toMatchObject([{repository:"team/app",connection:second}]);
 });
 it("never sends a token to another address than the one it was entered for", async () => {
     const w = world(), old = await gitlab("OLD"), next = await gitlab("NEW");

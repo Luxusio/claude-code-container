@@ -125,11 +125,12 @@ export async function commit({repo,now}: Context, request: Of<"commit">): Promis
         : amend && (!now.head || active) ? blocked("no-amend","지금 고칠 수 있는 커밋이 없습니다.")
         : !amend && !staged.length && active?.kind !== "merge" ? blocked("nothing-staged","커밋할 변경을 먼저 스테이징하세요.") : {};
     return plan(ids,facts,async (): Promise<Outcome> => {
-        // Git commits this private copy, so nothing that someone else stages from now on can slip in.
-        const copy = join(repo.gitDir,"ccc-index-" + randomUUID()), env = {GIT_INDEX_FILE:copy};
+        // Git commits this private copy, so nothing that someone else stages from now on can slip in. Git tells its place to every hook, and
+        // one that works in another repository would use it there. So with hooks it is the real one, and `altered` names what got in.
+        const copy = join(repo.gitDir,"ccc-index-" + randomUUID()), isCopy = !repo.hooks.list.length && ![...repo.settings.user,...repo.settings.own].some(([key]) => key.startsWith("hook.")), env = isCopy ? {GIT_INDEX_FILE:copy} : undefined;
         try {
             await forgetCopies(repo);
-            await copyFile(join(repo.gitDir,"index"),copy);
+            if (isCopy) await copyFile(join(repo.gitDir,"index"),copy);
             if (await indexHash(repo,env) !== now.index) throw new ServerError("changed","방금 스테이징이 바뀌었습니다. 다시 확인하세요.");
             const tree = (await text(repo,["write-tree"],{env})).trim();
             const known = now.head ? await positions(repo,50) : [];
@@ -162,8 +163,7 @@ export async function commit({repo,now}: Context, request: Of<"commit">): Promis
             if (settled) await noteSettled(repo,head,settled).catch(() => undefined);
             const content = (await text(repo,["rev-parse",head + "^{tree}"])).trim();
             const altered = content === tree ? undefined : (await compare(repo,tree,content)).files;
-            const kept = await indexHash(repo,env) !== now.index && !await installIndex(repo,copy,now.index);
-            return {state:"done",head,...(altered ? {altered} : {}),...(kept ? {indexKept:true} : {})};
+            return {state:"done",head,...(altered ? {altered} : {})};
         } finally { await rm(copy,{force:true}); await rm(copy + ".lock",{force:true}); }
     },{...reason,warnings:open ? [`이 커밋은 남은 ${active!.kind}에 속하지 않습니다. 커밋한 뒤 이 패널의 '계속'을 누르세요. 터미널에서 git ${active!.kind} --continue를 실행하면 Git이 다음 커밋을 빼고 넘어갑니다: ${open.sha.slice(0,8)} ${open.subject}`]
         : more ? [`${active!.kind}할 커밋이 ${more}개 더 남아 있습니다. 커밋한 뒤 '계속'을 누르세요.`] : [],...(shared ? {confirm:{field:"rewrite",message:"이 커밋은 이미 원격에 있습니다. 바꾸면 다음 push에서 원격 이력을 다시 써야 합니다."}} : {})});
@@ -212,6 +212,10 @@ export async function stash({repo,now}: Context, {message,untracked,files:chosen
     // Git finds a chosen file only by its name in the index, and gives up at one that `git add -N` has only announced.
     const entries = picked ? rows.flatMap(({layer,code,path,from,entry}) => layer === "staged" && (code === "D" || code === "R") ? [entry.modes[0] + " " + entry.hashes[0] + "\t" + (from ?? path) + "\0"] : []).join("") : "";
     const added = rows.filter(row => row.layer === "unstaged" && ["A","R","C"].includes(row.code)).map(row => row.path + "\0").join("");
+    // The index has no room for a file and a folder of one name.
+    const gone = picked ? rows.flatMap(row => row.layer === "staged" && ["D","R"].includes(row.code) ? [row.from ?? row.path] : []) : [];
+    const under = (path: string, folder: string) => path.startsWith(folder + "/");
+    const clash = now.all.filter(row => row.layer === "staged" && row.code !== "D" && gone.some(path => under(path,row.path) || under(row.path,path))).map(row => row.path);
     const run = async (undo?: () => Promise<unknown>): Promise<Outcome> => {
         const before = await maybe(repo,["rev-parse","--verify","--quiet","refs/stash"]);
         const written = await write(repo,["stash","push","--message",message || "CCC",...(untracked || (picked && loose.size) ? ["--include-untracked"] : []),
@@ -233,6 +237,7 @@ export async function stash({repo,now}: Context, {message,untracked,files:chosen
         try { return await run(prepared.back); } finally { await prepared.done(); }
     },{warnings:[...(both.length ? ["스테이징한 부분과 작업 중인 부분이 함께 들어갑니다: " + names(both)] : []),...(nameless && !picked ? [`이름을 표시할 수 없는 변경 ${nameless}개도 함께 들어갑니다.`] : [])],
         ...(now.conflicts ? blocked("conflicts","충돌을 먼저 해결하세요.") : active ?? (others.length ? blocked("others-staged","선택하지 않은 스테이징 파일도 stash에 들어갑니다. 먼저 커밋하거나 스테이징을 해제하세요: " + names(others)) : !now.head ? blocked("no-commit","첫 커밋을 만든 뒤 stash를 사용할 수 있습니다.")
+        : clash.length ? blocked("overlap","삭제한 폴더나 파일의 자리에 같은 이름을 새로 스테이징해서, 고른 파일만 stash에 넣을 수 없습니다. 파일을 고르지 않고 모두 stash에 넣거나 먼저 커밋하세요: " + names(clash))
         : !rows.length ? blocked("nothing","stash에 넣을 변경이 없습니다.")
         : quiet.length ? blocked("hidden","Git에 숨긴 수정(assume-unchanged)은 stash에 들어가지 않고 사라집니다. 넣을 파일만 선택해서 stash하세요: " + names(quiet)) : await protect(repo,back,path => stored.has(path)) ?? {}))});
 }

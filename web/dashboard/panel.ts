@@ -1,6 +1,7 @@
 import { addWidget, checkDashboard, checkLayout, difference, duplicate, formatDocument, movePanel, panelsOf, parseCode, sameDocument, updateWidget,
     type Change, type DashboardDocument, type Kind, type Known, type LayoutDocument, type Problem } from "../../src/dashboard/domain/index.js";
 import type { App, Panel, PanelModule, Scope } from "../app/contract";
+import { keepFocus } from "../app/dom";
 import { explain } from "../app/errors";
 import { createReading } from "../app/reading";
 import { button, dialog, empty, h, iconButton, input, menu, select, setButton, setOptions, textarea, type MenuItem, type Option, type Select } from "../ui";
@@ -51,7 +52,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         add,h("div",{class:"dash-switch"},undo,redo),
         h("div",{class:"dash-end"},button("기본값",toStandard,{kind:"quiet"}),button("편집 끝내기",() => leave().then(() => {})),save));
     const note = h("p",{class:"dash-note ui-quiet",hidden:true}), problem = h("div"), main = h("div",{class:"dash-main"});
-    const frame = h("div",{class:"dash-root"},viewBar,editBar,note,problem,main);
+    /** Takes the focus when what had it is gone. Without it the next Ctrl+Z would be the browser's own, which changes the name field. */
+    const frame = h("div",{class:"dash-root",tabIndex:-1},viewBar,editBar,note,problem,main);
     root.replaceChildren(frame);
 
     const titles = () => panelTitles(catalog.panels);
@@ -143,7 +145,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         typing = true;
         draft.doc = (text ? {...draft.doc,title:text} : bare) as Doc;
         draft.text = formatDocument(draft.doc);
-        drawBar();
+        draw(); // the next move starts from what the drawing was given
     }
     function change(next: Doc) {
         if (!draft) return;
@@ -284,7 +286,11 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             result.firstElementChild!.replaceChildren(head);
         } else { const scheme = createScheme(titles()); scheme.draw(d.doc as LayoutDocument); result.replaceChildren(head,scheme.element); }
     }
+    /** While editing, a panel or widget that is drawn anew keeps the focus. In the others only their own content has it. */
     function draw(replace = false) {
+        if (draft?.view === "visual") keepFocus(main,frame,() => { drawAll(replace); }); else drawAll(replace);
+    }
+    function drawAll(replace: boolean) {
         drawBar();
         const shown = draft?.doc ?? item()?.doc;
         if (!shown) return;

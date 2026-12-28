@@ -46,9 +46,9 @@ export const register: Register = (on) => {
       method: 'POST', headers: { Authorization: 'Bearer ' + key }, body: JSON.stringify(data), timeoutMs,
     })
     /** No turn begins with it, so a stop that came meanwhile has nothing left to stop. */
-    function dropped(ids: string[]) {
+    function dropped(ids: string[], unsure = false) {
       isBusy = isEntering = isStopped = false
-      return ask('refused', { ids })
+      return ask('refused', { ids, ...(unsure ? { unsure } : {}) })
     }
     function follow(order: Order) {
       if (order.op === 'stop') {
@@ -69,7 +69,8 @@ export const register: Register = (on) => {
           if (entered.drop === undefined) return ask('entered', { ids })
           return dropped(ids)
         },
-        () => dropped(ids),
+        // It failed, and nobody knows whether before or after it entered.
+        () => dropped(ids, true),
       ).catch(() => undefined)
     }
     $.clock.every(300, async () => {
