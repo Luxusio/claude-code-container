@@ -62,7 +62,7 @@ await task("F4","오래 쓰기",async t => {
                 await newSession(page,name);
                 await choose(page,{runtime:"shell",environment:"local"});
                 await page.locator("dialog[open] button[type=submit]").click();
-                await page.locator("dialog[open]").getByText("열린 터미널이 너무 많습니다").waitFor();
+                await page.locator("dialog[open]").getByText("개가 실행 중이라 더 열 수 없습니다").waitFor();
                 await page.locator("dialog[open]").getByRole("button",{name:"취소"}).click();
             }
             const before = (await list()).map(s => s.id);
