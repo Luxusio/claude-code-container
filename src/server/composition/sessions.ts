@@ -9,7 +9,7 @@ import type { OwnerRequests } from "../../terminal/adapters/protocol.js";
 import { localShell, terminalEnvironment } from "../../terminal/adapters/shell.js";
 import { Hold } from "../../terminal/application/hold.js";
 import type { Origin } from "../../terminal/domain/index.js";
-import { TerminalError } from "../../terminal/domain/session.js";
+import { nobody, TerminalError } from "../../terminal/domain/session.js";
 import type { Command } from "../../terminal/ports/host.js";
 import { preparedContainer } from "../adapters/containers.js";
 import { protectShell } from "../adapters/environments.js";
@@ -70,6 +70,8 @@ export interface HostedProject { coordinator: Coordinator; port: number; watch(i
 export interface SessionPorts {
     projects: Projects;
     owner: OwnerClient;
+    /** This server itself. It opens sessions, but types into none. */
+    client?: string;
     entry: string;
     /** Coordinator of a project, or undefined if an earlier CCC version still serves it. */
     hosted(project: string): HostedProject | undefined;
@@ -175,7 +177,7 @@ export function createSessions(ports: SessionPorts) {
     /** The only way from here to the terminal owner. `about`: what the title of an earlier session said. */
     function openIn({request,project,refs,hold}: Start, id: string, command: Command, runtime = labelOf(request.runtime), about?: string) {
         const {client,requestId,cols,rows,title} = request;
-        return openTerminal(owner,{project:project.id,client,id,requestId,size:{cols,rows},label:named(title ?? about,runtime),refs,command},
+        return openTerminal(owner,{project:project.id,client:client === ports.client ? nobody : client,id,requestId,size:{cols,rows},label:named(title ?? about,runtime),refs,command},
             hold,left => names?.began(project.id,id,left));
     }
     /** A runtime or an environment of a plugin. */

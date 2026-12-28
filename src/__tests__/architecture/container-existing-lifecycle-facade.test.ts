@@ -114,7 +114,7 @@ describe("existing container application through native composition", () => {
         expect(native.spawn).not.toHaveBeenCalled();
     });
 
-    it("uses captured runtime only for pinned restart, and shows its errors but not the id that it prints", () => {
+    it("uses captured runtime only for pinned restart, without the ID that it prints", () => {
         const f = fixture({ isRunning: () => false });
         expect(f.lifecycle.run({ containerName: name, debug: true, replacementGuard: () => false })).toEqual({ kind: "joined", containerId: id });
         expect(native.spawn).toHaveBeenCalledExactlyOnceWith("podman", ["start", id], { stdio: ["ignore", "ignore", 2], timeout: 30000, killSignal: "SIGKILL" });

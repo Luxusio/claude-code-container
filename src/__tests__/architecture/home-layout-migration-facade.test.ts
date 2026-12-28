@@ -129,6 +129,22 @@ describe("home layout migration actual native facade", () => {
         expect(fs.existsSync(path("clipboard.starting"))).toBe(false); expect(fs.existsSync(orphan)).toBe(true);
         expect(fs.existsSync(path("run", "clipboard.starting"))).toBe(false); expect(fs.existsSync(path(".layout-migration.lock"))).toBe(false);
     });
+    it("tells a replacement startup claim by numbers that an ordinary number cannot hold", () => {
+        seed(); const claim = path("clipboard.starting"); let replaced = false;
+        hook("lstatSync", (args, native) => {
+            const stat = native(...args) as { ino: number | bigint };
+            const inode = 2n ** 60n + (replaced ? 1n : 0n);
+            return args[0] === claim ? Object.assign(stat, { ino: typeof stat.ino === "bigint" ? inode : Number(inode) }) : stat;
+        });
+        hook("renameSync", (args, native) => {
+            const result = native(...args);
+            if (!replaced && args[0] === path("codex")) { fs.writeFileSync(claim, "replacement"); replaced = true; }
+            return result;
+        });
+        layout.migrateHomeLayout(options);
+        expect(replaced).toBe(true);
+        expect(fs.readFileSync(claim, "utf8")).toBe("replacement");
+    });
     it("preserves a replacement startup claim while releasing the other held claims in acquisition order", () => {
         seed(); const replacement = path("clipboard.starting"); const deleted: string[] = [];
         hook("renameSync", (args, native) => {

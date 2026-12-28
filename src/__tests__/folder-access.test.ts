@@ -1,17 +1,24 @@
 import { mkdirSync, realpathSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import { dirname, join, parse } from "node:path";
+import { isAnswer } from "../agent/domain/index.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createAsks } from "../agent/application/asks.js";
 import { changesFor, mountedAt } from "../container/domain/attached-folders.js";
-import { allowedFolders, allowFolder, forgetFolder, isSameFolder, leavingFolders, openableFolder, placeInContainer, takeFolder } from "../folder-access.js";
+import { allowedFolders, allowFolder, forgetFolder, isSameFolder, leavingFolders, openableFolder, placeInContainer, takeFolder, tooWideForProject } from "../folder-access.js";
 import { allowHostSocket, hostSocketAllowed } from "../docker-access.js";
 import { updateCccConfig } from "../home-layout.js";
+import { assertProjectFolder } from "../container/composition/container-exec.js";
 import { getProjectId } from "../utils.js";
 import { folderRequests } from "../environment/presentation/folders.js";
 import { requestStore } from "../environment/adapters/state.js";
 import type { FeatureContext } from "../server/presentation/feature.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
+// Paths of Windows tell by their text whether they lead to another computer. Here they do on every system.
+vi.mock("../real-path.js",async original => {
+    const real = await original<typeof import("../real-path.js")>();
+    return {...real,isElsewhere:(path: string, folder: string) => real.isElsewhere(path,folder,true)};
+});
 let home: string, project: string, photos: string;
 beforeEach(() => {
     home = realpathSync.native(temporaryHome());
@@ -27,6 +34,21 @@ it("opens one folder, and never a drive, the home folder, the settings of CCC or
     const refused = (path: string) => (openableFolder(path,project) as {refused?: string}).refused;
     expect(["photos",join(home,"none"),parse(home).root,home,dirname(home),join(home,".ccc"),join(home,".ccc","run"),project,join(project,"src")].map(refused))
         .toEqual(["not-absolute","missing","too-wide","too-wide","too-wide","settings","settings","own","own"]);
+});
+
+it("takes no folder for a project that holds the home folder or the settings of CCC", () => {
+    const own = ["sessions","projects"].map(name => join(home,".ccc",name,"one"));
+    for (const path of own) mkdirSync(path,{recursive:true});
+    symlinkSync(home,join(photos,"all"),"junction");
+    expect([home,dirname(home),parse(home).root,join(home,".ccc"),join(home,".ccc","run"),join(home,".ccc","projects"),join(photos,"all")].map(tooWideForProject)).not.toContain(false);
+    expect([project,photos,join(home,"none"),...own].map(tooWideForProject)).not.toContain(true);
+    expect(() => { assertProjectFolder(home); }).toThrow(/Make or choose a folder for the project[^]*ccc rm/);
+    // Also when the home folder is reached through a link.
+    symlinkSync(home,home + "-link","junction");
+    vi.stubEnv("HOME",home + "-link");
+    vi.stubEnv("USERPROFILE",home + "-link");
+    try { expect([tooWideForProject(home),tooWideForProject(home + "-link"),tooWideForProject(project)]).toEqual([true,true,false]); }
+    finally { rmSync(home + "-link"); }
 });
 
 it("does not follow a link that was put in the place of an opened folder", () => {
@@ -115,6 +137,8 @@ it("opens a folder only after the user allowed it, and tells the session where i
     await asks.answer("s",asks.read("s")[0].id,{allow:true});
     expect(change).toHaveBeenCalledWith({root:project,path:photos,open:true});
     expect(tell.mock.calls[0][1]).toContain(placeInContainer(photos));
+    // An idle session begins a turn for an answer of the user.
+    expect(isAnswer(tell.mock.calls[0][2] as string)).toBe(true);
     expect(await request(photos)).toEqual({state:"open",path:placeInContainer(photos)});
     await folders.close("p",project,photos);
     expect(change).toHaveBeenLastCalledWith({root:project,path:photos,open:false});
@@ -134,6 +158,25 @@ it("opens it only for reading if the user chose that, and nothing after a refusa
     await asks.answer("s",id(),{allow:false});
     expect(tell.mock.calls[1][1]).toContain("did not open");
     expect(allowedFolders(project)).toMatchObject([{readonly:true}]);
+});
+
+it("takes a folder back from every container when one of them could not get it", async () => {
+    const {asks,change,request,folders} = asking(), id = () => asks.read("s")[0].id;
+    await request(photos);
+    change.mockRejectedValueOnce(new Error("one failed"));
+    await expect(asks.answer("s",id(),{allow:true})).rejects.toThrow("one failed");
+    expect(change).toHaveBeenLastCalledWith({root:project,path:photos,open:false});
+    expect(folders.list(project)).toEqual([]);
+    // One that still has it stays on the list.
+    change.mockRejectedValueOnce(new Error("one failed")).mockRejectedValueOnce(new Error("in use"));
+    await expect(asks.answer("s",id(),{allow:true})).rejects.toThrow("one failed");
+    expect(folders.list(project)).toMatchObject([{path:photos,leaving:true}]);
+    // What was open for reading stays so.
+    allowFolder(project,{path:photos,at:1,readonly:true});
+    change.mockRejectedValueOnce(new Error("one failed"));
+    await expect(asks.answer("s",id(),{allow:true})).rejects.toThrow("one failed");
+    expect(change).toHaveBeenLastCalledWith({root:project,path:photos,open:true,readonly:true});
+    expect(folders.list(project)).toEqual([{path:photos,at:1,readonly:true}]);
 });
 
 it("asks nothing for a session on this computer or for a whole home folder", async () => {
@@ -178,4 +221,10 @@ it("asks again after a restart of the server, until the session knows the decisi
     const third = asking();
     await third.folders.resume();
     expect(third.asks.read("s")).toEqual([]);
+});
+
+it("does not ask for a folder on another computer", async () => {
+    const {asks,request} = asking();
+    expect(await request("//nas/share/photos")).toEqual({state:"refused",why:expect.stringContaining("on another computer")});
+    expect(asks.read("s")).toEqual([]);
 });

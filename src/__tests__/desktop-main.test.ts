@@ -106,6 +106,21 @@ it("lets macOS end the session of the user, but not over unsaved changes",async 
     await settle();
     expect([prevented.mock.calls.length,boxes.map(b => b.message)]).toEqual([1,["실행 중인 세션이 1개 있습니다"]]);
 });
+it("asks about sessions again when another app stopped the end of the session, and not while it goes on",async () => {
+    const {app,boxes,powerMonitor} = await start("darwin"), prevented = vi.fn(), ask = () => app.emit("before-quit",{preventDefault:prevented});
+    vi.mocked(server.state as () => Promise<object>).mockResolvedValue({sessions:[{project:"p",id:"s",title:"t",projectName:"n"}],login:"off",owner:{state:"running"}});
+    powerMonitor.emit("shutdown");
+    // Another app ends, and this one comes to the front by itself.
+    app.emit("browser-window-focus");
+    ask();
+    await settle();
+    expect([prevented.mock.calls.length,boxes.length]).toEqual([0,0]);
+    await vi.advanceTimersByTimeAsync(60000);
+    app.emit("browser-window-focus");
+    ask();
+    await settle();
+    expect([prevented.mock.calls.length,boxes.map(b => b.message)]).toEqual([1,["실행 중인 세션이 1개 있습니다"]]);
+});
 it("opens again after its end if the user started it meanwhile, and not for an installer",async () => {
     for (const [args,times] of [[[[]],1],[[[],["--quit"]],0]] as [string[][],number][]) {
         vi.resetModules();
@@ -118,4 +133,26 @@ it("opens again after its end if the user started it meanwhile, and not for an i
         await settle();
         expect([app.relaunch.mock.calls.length,app.exit.mock.calls.length]).toEqual([times,1]);
     }
+});
+it("opens no window on macOS while it ends, but after its end or when the end is cancelled",async () => {
+    const {app,windows,boxes} = await start("darwin"), ask = () => app.emit("before-quit",{preventDefault() { /* asks first */ }});
+    windows[0].close();
+    // Without a window, the question about the sessions is all that is there.
+    vi.mocked(server.state as () => Promise<object>).mockResolvedValue({sessions:[{project:"p",id:"s",title:"t",projectName:"n"}],login:"off",owner:{state:"running"}});
+    ask();
+    await settle();
+    app.emit("activate");
+    expect(windows.length).toBe(1);
+    await boxes[0].choose("취소");
+    expect(windows.length).toBe(2);
+    let stopped!: () => void;
+    vi.mocked(server.state as () => Promise<object>).mockResolvedValue({sessions:[],login:"off",owner:{state:"running"}});
+    vi.mocked(server.stop as () => Promise<void>).mockReturnValue(new Promise(done => { stopped = done; }));
+    ask();
+    await settle();
+    app.emit("activate");
+    expect(windows.length).toBe(2);
+    stopped();
+    await settle();
+    expect([app.relaunch.mock.calls.length,app.exit.mock.calls.length]).toEqual([1,1]);
 });

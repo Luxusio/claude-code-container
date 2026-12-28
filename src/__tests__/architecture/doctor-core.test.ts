@@ -6,7 +6,7 @@ const request = { projectId: "project", containerName: "container" };
 const info = { runtime: "docker", version: "fallback", flavor: "native" };
 function fixture(overrides: Partial<DoctorPorts> = {}) {
     const ports: DoctorPorts = {
-        runtimeInfo: () => info, daemonRunning: () => true, runtimeVersion: () => "27",
+        runtimeInfo: () => info, engineTrouble: () => undefined, runtimeVersion: () => "27",
         image: () => ({ kind: "local" }), cliVersion: "1",
         containerRunning: () => true, containerExists: () => false,
         miseCache: () => ({ volumeName: "cache", exists: true }),
@@ -29,10 +29,10 @@ describe("semantic doctor diagnosis", () => {
     });
     it("refuses all downstream observations after absent daemon", () => {
         const deny = (): never => { throw new Error("downstream observation"); };
-        expect(fixture({ daemonRunning: () => false, runtimeVersion: deny, image: deny,
+        expect(fixture({ engineTrouble: () => ({ problem: "docker is not running.", help: "Start it." }), runtimeVersion: deny, image: deny,
             containerRunning: deny, containerExists: deny, miseCache: deny,
             activeSessionCount: deny, lockNames: deny, claudeLauncherReport: deny })())
-            .toEqual({ ok: false, checks: [{ kind: "runtime", status: "error", info, version: null }] });
+            .toEqual({ ok: false, checks: [{ kind: "runtime", status: "error", info, problem: "docker is not running.", help: "Start it." }] });
     });
     it.each([
         { observed: "27", fallback: "fallback", version: "27" },
@@ -113,7 +113,7 @@ describe("semantic doctor diagnosis", () => {
     });
     it("says why the engine could not be found out, and observes nothing else", () => {
         const deny = (): never => { throw new Error("downstream observation"); };
-        expect(fixture({ runtimeInfo: () => { throw new Error("docker did not answer"); }, daemonRunning: deny })())
+        expect(fixture({ runtimeInfo: () => { throw new Error("docker did not answer"); }, engineTrouble: deny })())
             .toEqual({ ok: false, checks: [{ kind: "runtime-unknown", status: "error", reason: "docker did not answer" }] });
     });
     it.each(["runtimeVersion", "image", "miseCache", "lockNames", "claudeLauncherReport"] as const)

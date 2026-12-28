@@ -207,9 +207,10 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
         choices.replaceChildren();
         open(forkForm);
     }
-    function offer(error: unknown) {
+    /** `asked`: the base that this is an answer about. */
+    function offer(error: unknown, asked: string) {
         const {candidates = [],known} = ((error instanceof RequestError ? error.details : undefined) ?? {}) as {candidates?: Candidate[]; known?: Candidate};
-        choices.replaceChildren(...known ? [act("마지막으로 받은 " + short(known.ref) + " " + known.sha.slice(0,8) + "에서 만들기",() => makeFork(true))] : [],
+        choices.replaceChildren(...known ? [act("마지막으로 받은 " + short(known.ref) + " " + known.sha.slice(0,8) + "에서 만들기",() => makeFork(asked))] : [],
             ...candidates.map(({ref,sha}) => act(short(ref) + " " + sha.slice(0,8) + (ref.startsWith("refs/remotes/") ? " 원격" : " 로컬"),() => {
                 base.control.value = ref;
                 base.field.error();
@@ -217,10 +218,11 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
                 base.control.focus();
             })));
     }
-    function makeFork(offline = false) {
+    /** `known`: goes on with what was last received of this base, without asking the remote. */
+    function makeFork(known?: string) {
         const repository = forking, {project} = scope;
         if (!repository) return undefined;
-        const from = base.control.value.trim(), name = branch.control.value.trim();
+        const offline = known !== undefined, from = known ?? base.control.value.trim(), name = branch.control.value.trim();
         const params = {project,repository:repository.id,...(from ? {base:from} : {}),...(name ? {branch:name} : {}),...(offline ? {offline} : {})};
         const asks = asker();
         return change(repository.name + (name ? " " + name : "") + " 작업 사본 만들기","작업 사본을 만드는 중입니다.",async send => {
@@ -230,7 +232,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
                 if (asks()) close();
                 return made.branch + " 브랜치로 만들었습니다. 세션을 시작할 때 이 폴더를 고르세요.";
             } catch (error) {
-                if (asks()) offer(error);
+                if (asks()) offer(error,from);
                 throw error;
             }
         },{repeat:true,at({code,details}) {
@@ -238,6 +240,25 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
             const aboutBase = code.startsWith("base-") || code === "default-missing" || (details as {field?: string} | undefined)?.field === "base";
             return aboutBase ? base.field : branch.field;
         }});
+    }
+
+    // The new address of a repository that CCC cloned
+    let moved: Repository | undefined;
+    const target = typing("새 주소","https://host/group/name.git","같은 저장소인지 확인한 뒤 바꿉니다. 작업 폴더와 브랜치는 그대로 둡니다. 이 저장소를 쓰는 다른 프로젝트에도 적용됩니다.");
+    const addressTitle = h("h3");
+    const addressForm: Form = {inputs:[target.control],fields:[target.field],first:target.control,root:formRoot(addressTitle,entry("바꾸기",() => {
+        const repository = moved, {project} = scope, asks = asker(), url = needed(target.field,target.control,"저장소 주소를 입력하세요.");
+        if (!repository || !url) return undefined;
+        return change(repository.name + " 저장소 주소 바꾸기","새 주소의 저장소를 확인하는 중입니다.",async send => {
+            await send("repositoryAddress",{project,repository:repository.id,url});
+            if (asks()) close();
+            return "저장소 주소를 바꿨습니다.";
+        },{at:() => asks() ? target.field : undefined});
+    },[target.field.root]))};
+    function openAddress(repository: Repository) {
+        moved = repository;
+        addressTitle.textContent = repository.name + " 저장소 주소 바꾸기";
+        open(addressForm);
     }
 
     // The new place of a folder that was moved
@@ -356,7 +377,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
             if (left(project)) return "정리하지 않았습니다. 정리하려면 저장소 화면에서 다시 누르고 지워지는 내용을 확인하세요.";
             if (!await confirm({title:"작업 사본을 정리할까요?",effects:losses(facts),action:"정리",danger:true})) return undefined;
             if (!left(project)) show("정리하는 중입니다.");
-            const seen = {...(facts.head ? {head:facts.head} : {}),contents:facts.contents,deletesBranch:facts.branchEnd === "deleted"};
+            const seen = {...(facts.head ? {head:facts.head} : {}),contents:facts.contents,missing:facts.missing,deletesBranch:facts.branchEnd === "deleted"};
             const {branch} = await write<{branch?: BranchEnd}>(send,"repositoryClean",{project,copy,...seen});
             const ends: Record<BranchEnd,string> = {
                 deleted:" 로컬 브랜치도 지웠습니다.",
@@ -462,7 +483,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
         const rows = (some: Folder[]) => some.map(f => folderRow(f,alone));
         const origin = ({kind,url}: Repository) => kind === "managed" ? "CCC 관리" + (url ? " · " + url : "") : "내 저장소";
         const parts = repositories.map(r => section(r.name,rows(folders.filter(f => f.repository === r.id)),{hint:origin(r),
-            actions:[inRow(r.id)("작업 사본 만들기",() => openFork(r))]}));
+            actions:[r.kind === "managed" && inRow(r.id)("주소 바꾸기",() => openAddress(r),"quiet"),inRow(r.id)("작업 사본 만들기",() => openFork(r))].filter(b => b !== false)}));
         const inside = folders.filter(f => !f.repository && f.inside), plain = folders.filter(f => !f.repository && !f.inside);
         if (inside.length) parts.push(section("저장소의 하위 폴더",rows(inside)));
         if (plain.length) parts.push(section("Git 없는 폴더",rows(plain)));
@@ -493,7 +514,8 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
             const changed = next.project !== scope.project;
             scope = next;
             if (!changed) return;
-            forking = moving = undefined;
+            forking = moved = undefined;
+            moving = undefined;
             close();
             results.replaceChildren();
             show();

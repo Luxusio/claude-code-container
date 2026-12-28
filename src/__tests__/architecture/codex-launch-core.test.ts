@@ -64,10 +64,10 @@ describe("semantic Codex launch operation", () => {
         expect(f.ports.probeDaemonExecutable).not.toHaveBeenCalled();
         expect(f.ports.initializeDaemon).not.toHaveBeenCalled();
     });
-    it.each([["-p", "named"], ["--profile", "named"], ["-pnamed"], ["--profile=named"]])("keeps named-profile launch refusal for %j", (...profile) => {
+    it.each([["-p", "named"], ["--profile", "named"], ["-pnamed"], ["--profile=named"]])("prepares the server for a named profile as a start without one does: %j", (...profile) => {
         const f = fixture(), command = ["codex", ...profile, "resume", "thread"];
-        expect(f.app.prepare(command)).toEqual({ ok: false, command, status: 1, reason: "profile-unsupported" });
-        expect(f.ports.initializeDaemon).not.toHaveBeenCalled();
+        expect(f.app.prepare(command)).toEqual({ ok: true, command });
+        expect(f.ports.initializeDaemon).toHaveBeenCalledExactlyOnceWith(f.handle, []);
     });
     it("does not prepare a start without positive absence", () => {
         const f = fixture(); vi.mocked(f.ports.probeDaemonExecutable).mockReturnValue({ kind: "available-or-inconclusive" });
@@ -92,10 +92,8 @@ describe("semantic Codex launch operation", () => {
         expect(f.app.prepare(["codex"])).toEqual({ ok: false, command: ["codex"], status: 1, reason: "engine-unavailable", cause });
         expect(f.ports.initializeDaemon).not.toHaveBeenCalled(); expect(f.ports.probeDaemonFallbackHelp).not.toHaveBeenCalled();
     });
-    it("requires supported start before refusing a profile", () => {
+    it("starts a named profile without the server where Codex has none", () => {
         const f = fixture(), command = ["codex", "--profile", "named"];
-        expect(f.app.prepare(command)).toEqual({ ok: false, command, status: 1, reason: "profile-unsupported" });
-        expect(f.ports.initializeDaemon).not.toHaveBeenCalled();
         vi.mocked(f.ports.probeDaemonStartHelp).mockReturnValue({ kind: "unsupported-or-inconclusive" });
         expect(f.app.prepare(command)).toEqual({ ok: true, command });
     });

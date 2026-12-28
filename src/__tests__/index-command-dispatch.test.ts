@@ -1,3 +1,4 @@
+import { hostSocketAllowed } from "../docker-access.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
@@ -267,11 +268,28 @@ describe("normalized main command dispatch", () => {
         ["profile", "rm", "work", "--runtime", "podman"],
     ])("removes only the normalized requested profile: %j", async (...args) => {
         fixture.profiles.add("work");
-        await run(args);
+        await run([...args, "--yes"]);
         expect(fixture.removeProfile).toHaveBeenCalledExactlyOnceWith("work");
         expect(fixture.createProfile).not.toHaveBeenCalled();
         expect(fixture.clean).not.toHaveBeenCalled();
         expect(fixture.native).not.toHaveBeenCalled();
+    });
+
+    it("deletes no profile without a terminal until --yes says so", async () => {
+        const terminal = process.stdin.isTTY;
+        process.stdin.isTTY = false;
+        try {
+            fixture.profiles.add("work");
+            await expect(run(["profile", "rm", "work"])).rejects.toMatchObject({ status: 1 });
+        } finally { process.stdin.isTTY = terminal; }
+        expect(console.error).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("ccc profile rm work --yes"));
+        expectNoAlternativeEffects();
+    });
+
+    it.each([["@feature", "agent", "serve"], ["--runtime", "podman", "agent", "list"]])("says where ccc agent works instead of starting a container: %j", async (...args) => {
+        await expect(run(args)).rejects.toMatchObject({ status: 1 });
+        expect(console.error).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("run there: ccc agent " + args.at(-1)));
+        expectNoAlternativeEffects();
     });
 
     it("keeps a profile that a session still uses", async () => {
@@ -298,6 +316,26 @@ describe("normalized main command dispatch", () => {
         } finally { process.stdin.isTTY = terminal; }
     });
 
+    it.each([[false, undefined], [true, "n"], [true, undefined]] as const)("removes nothing for a bare ccc rm on Windows until the user says which folder is meant: terminal %s, answer %j", async (isTTY, answer) => {
+        const terminal = process.stdin.isTTY, folder = process.cwd();
+        process.stdin.isTTY = isTTY;
+        vi.spyOn(process, "cwd").mockReturnValue(folder);
+        vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+        fixture.prompt.mockResolvedValue(answer);
+        try {
+            // PowerShell drops the first word of `ccc @feature rm -f`.
+            for (const args of [["rm"], ["rm", "-f"], ["docker-access", "on"]]) await expect(run(args)).rejects.toMatchObject({ status: 1 });
+        } finally { process.stdin.isTTY = terminal; }
+        expect(fixture.prompt).toHaveBeenCalledTimes(isTTY ? 3 : 0);
+        const said = [...vi.mocked(console.error).mock.calls, ...logs.mock.calls].flat().join("\n");
+        expect(said).toContain(folder);
+        expect(said).toContain('ccc "@<branch>" rm');
+        expect(said).toContain("Nothing was removed");
+        expect(said).toContain("Nothing was changed");
+        expect(hostSocketAllowed(folder)).toBe(false);
+        expectNoAlternativeEffects();
+    });
+
     it("lets the profile that CCC_PROFILE names be missing where it is not needed", async () => {
         vi.stubEnv("CCC_PROFILE", "work");
         await run(["profile", "add", "work"]);
@@ -309,7 +347,7 @@ describe("normalized main command dispatch", () => {
         expect(console.error).toHaveBeenLastCalledWith(expect.stringMatching(/ccc profile add work[^]*unset CCC_PROFILE/));
     });
 
-    it.each(["stop", "status", "doctor", "clean", "profile", "runtime"])("makes no workspace for ccc @branch %s", async command => {
+    it.each(["stop", "status", "doctor", "clean", "profile", "runtime", "docker-access", "devices", "labs"])("makes no workspace for ccc @branch %s", async command => {
         fixture.workspaceThere = false;
         await expect(run(["@featur", command])).rejects.toMatchObject({ status: 1 });
         expect(console.error).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("no workspace @featur"));

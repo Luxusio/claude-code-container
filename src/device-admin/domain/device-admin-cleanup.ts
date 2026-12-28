@@ -65,8 +65,8 @@ export function ownedCleanupRuntimes(device: CleanupRecord): OwnedCleanupRuntime
     const appium = device.appium;
     if (appium && typeof appium === "object" && !Array.isArray(appium)) {
         const metadata = appium as Record<string, unknown>;
-        if (metadata.processOwner === "device-lab-mcp"
-            && metadata.startedBy === "direct-provider"
+        if ((metadata.processOwner === "device-lab-mcp" && metadata.startedBy === "direct-provider"
+                || metadata.authority === "host-broker" && metadata.processOwner === "host-broker" && metadata.startedBy === "broker.appium.start")
             && typeof metadata.runtimeId === "string"
             && typeof metadata.serverPid === "number"
             && metadata.processIdentity) {

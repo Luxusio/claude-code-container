@@ -7,7 +7,7 @@ export function createCodexLaunchPreparation<Start>(ports: CodexLaunchPorts<Star
         const unchanged = { ok: true as const, command: original };
         const interactive = interactiveCommand(command);
         if (!interactive) return unchanged;
-        const failure = (reason: "engine-unavailable" | "profile-unsupported" | "initialization-failed", status = 1, cause?: unknown): CodexLaunchSemanticPreparation => ({ ok: false, command: original, status, reason, cause });
+        const failure = (reason: "engine-unavailable" | "initialization-failed", status = 1, cause?: unknown): CodexLaunchSemanticPreparation => ({ ok: false, command: original, status, reason, cause });
         try {
             const executable = ports.probeDaemonExecutable();
             if (executable.kind === "engine-unavailable") return failure("engine-unavailable", 1, executable.cause);
@@ -24,7 +24,6 @@ export function createCodexLaunchPreparation<Start>(ports: CodexLaunchPorts<Star
         } catch {
             return unchanged;
         }
-        if (interactive.profile) return failure("profile-unsupported");
         try {
             const initialized = ports.initializeDaemon(start, interactive.daemonArgs);
             if (initialized.kind === "success") return unchanged;

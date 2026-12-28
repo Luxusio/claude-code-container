@@ -12,6 +12,13 @@ import type { ProjectFolders } from "../project/ports/store.js";
 import { sessionList } from "../server/composition/session-list.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
+/** Other names under which the system answers, as macOS does for a folder that was renamed only in its letter case. */
+const system = vi.hoisted(() => ({renamed:undefined as {from: string; to: string} | undefined}));
+vi.mock("../real-path.js",async original => {
+    const actual = await original<typeof import("../real-path.js")>();
+    return {...actual,realPath(path: string) { const real = actual.realPath(path), {from,to} = system.renamed ?? {from:"",to:""}; return from && real.startsWith(from) ? to + real.slice(from.length) : real; }};
+});
+
 let home: string, file: string;
 const folder = (path: string) => { mkdirSync(join(home,path),{recursive:true}); return join(home,path); };
 beforeEach(() => {
@@ -20,6 +27,7 @@ beforeEach(() => {
     vi.stubEnv("HOME",home);
 });
 afterEach(() => {
+    system.renamed = undefined;
     vi.unstubAllEnvs();
     rmSync(home,{recursive:true,force:true});
 });
@@ -246,7 +254,7 @@ it("does not wait for a drive that is gone, never calls its folders missing, and
         let hangs = false, back!: () => void;
         const asked: string[] = [], changed = vi.fn(), {projects,all,touched,watch,states} = onDrives(["disk","network"],path => {
             asked.push(path);
-            return hangs && path === "/network" ? new Promise(done => { back = () => done({dev:2n}); }) : Promise.resolve({dev:1n});
+            return hangs && path === "/network" ? new Promise(done => { back = () => done({dev:2n}); }) : Promise.resolve({dev:path === "/network" ? 2n : 1n});
         });
         watch.onChange(changed);
         await projects.look();
@@ -282,6 +290,29 @@ it("tells a drive that refuses at once from a folder that is gone", async () => 
     code = "ENOENT";
     await projects.look();
     expect(watch.isAway("/network")).toBe(false);
+});
+it("goes by the drive where a folder is now, not by the number that was recorded once", async () => {
+    vi.useFakeTimers();
+    try {
+        const own = {path:"/home/app",identity:{device:"1",inode:"1",born:"1"}}, stick = {path:"/stick/app",identity:{device:"7",inode:"2",born:"1"}};
+        // The network folder was recorded when it had the number that the disk of CCC has today, and another one the number of the stick.
+        const gone = {path:"/network/app",identity:{device:"1",inode:"3",born:"1"}}, other = {path:"/share/app",identity:{device:"7",inode:"4",born:"1"}};
+        const watch = driveWatch(path => /^\/(network|share)/.test(path) ? new Promise(() => { /* never answers */ }) : Promise.resolve({dev:path.startsWith("/stick") ? 7n : 1n}));
+        const looked = watch.look([own,stick,gone,other]), aways = () => [own,stick,gone,other].map(f => watch.isAway(f.path,f.identity));
+        await vi.advanceTimersByTimeAsync(2100);
+        await looked;
+        expect(aways()).toEqual([false,false,true,true]);
+        await watch.look([own,stick,gone,other]);
+        expect(aways()).toEqual([false,false,true,true]);
+    } finally { vi.useRealTimers(); }
+});
+it("opens a project after only the letter case of its folder was changed", () => {
+    const projects = nativeProjects(), path = folder("App"), {id} = projects.open(path).project;
+    folder("App/src"); folder("app/src");
+    system.renamed = {from:path,to:join(home,"app")};
+    expect(projects.resolve(id).cwd).toBe(path);
+    expect(projects.resolve(id,undefined,"src").cwd).toBe(join(path,"src"));
+    expect(() => projects.resolve(id,undefined,"..")).toThrow(expect.objectContaining({code:"folder-outside"}));
 });
 it("forgets nothing about sessions while the folder of a command cannot be asked for", async () => {
     const projects = nativeProjects(), path = folder("app"), {id} = projects.open(path).project, read = vi.fn(() => new Map<string,string>());

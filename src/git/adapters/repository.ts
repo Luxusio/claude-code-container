@@ -4,7 +4,7 @@ import { appendFile, lstat, readFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { realPathAsync } from "../../real-path.js";
 import { ServerError } from "../../server/adapters/errors.js";
-import type { FileChange, Layer, Operation, OperationKind, Row, Status } from "../domain/model.js";
+import type { FileChange, Followed, Layer, Operation, OperationKind, Row, Status } from "../domain/model.js";
 import { rowLimit } from "../domain/limits.js";
 import { conflicted, parseRaw, parseStatus2, parseTodo, type Entry } from "../domain/porcelain.js";
 import { surviving } from "./lock.js";
@@ -233,6 +233,20 @@ export async function staged(repo: Repository, head: string): Promise<FileChange
     return parseRaw(out.toString("utf8")).map(({code,path,from,modes,hashes}) => ({id:rowId("staged",path),seen:digest(code,from ?? "",...modes,...hashes,""),path,code,...(from ? {from} : {})}));
 }
 
+/** The mark that the user wants the work of a branch to go to one of another name. It is among the settings of the branch, so Git
+ *  renames and deletes it with the branch, and it only counts for what the branch followed then. */
+export const meantFor = (branch: string, {remote,merge}: Followed): [key: string, value: string] => ["branch." + branch + ".cccpush",remote + " " + merge];
+/** What a branch follows, as its own settings say. */
+export function followedBy({settings}: Repository, branch: string): Followed | undefined {
+    const [remote,merge] = ["remote","merge"].map(key => lastValue(settings,"branch." + branch + "." + key));
+    return remote && merge ? {remote,merge} : undefined;
+}
+function isMeant(repo: Repository, branch: string) {
+    const followed = followedBy(repo,branch);
+    if (!followed) return false;
+    const [key,value] = meantFor(branch,followed);
+    return lastValue(repo.settings,key) === value;
+}
 export async function snapshot(repo: Repository): Promise<Snapshot> {
     const look = (renames: string) => read(repo,["status","--porcelain=v2","-z","--branch",renames,"--untracked-files=all","--ignore-submodules=dirty"],{limit:32 * 1024 * 1024});
     const [first,refs,config,index] = await Promise.all([
@@ -264,7 +278,7 @@ export async function snapshot(repo: Repository): Promise<Snapshot> {
     const changes = (await identify(repo,rows)).map(row => waiting.has(row.id) ? {...row,behind:true} : row), running = surviving(repo.commonDir)?.cwd === repo.cwd, {untrusted} = repo;
     const active = await operation(repo,status.branch);
     const refsHash = digest(refs.out,config,status.head,status.branch);
-    return {repository:repo.name,common:repo.common,branch:status.branch,detached:status.detached,head:status.head,index,upstream:status.upstream,ahead:status.ahead,behind:status.behind,...(sent ? {pushRemote:sent} : {}),
+    return {repository:repo.name,common:repo.common,branch:status.branch,detached:status.detached,head:status.head,index,upstream:status.upstream,...(isMeant(repo,status.branch) ? {meant:true} : {}),ahead:status.ahead,behind:status.behind,...(sent ? {pushRemote:sent} : {}),
         changes,all,unlisted:status.unlisted,unlistedNew:status.unlistedNew,conflicts,truncated,operation:active,...(running ? {running} : {}),...(untrusted ? {untrusted} : {}),refs:refsHash,
         stamp:digest(refsHash,index,raw.out,JSON.stringify([active,running,untrusted,sent,...waiting]),...changes.map(c => c.seen))};
 }

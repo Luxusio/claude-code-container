@@ -36,6 +36,11 @@ it("finds a program by its ending in the order of the folders", () => {
     expect(() => find("codex","npm","local")).toThrow("codex is not installed");
 });
 
+it("finds a program in a folder that PATH names in quotes", () => {
+    const own = file("Tools; new/claude.exe");
+    expect(program("claude",terminalEnvironment(root,{Path:`/none;"${join(root,"Tools; new")}";/other`},true),true)).toEqual({file:own,args:[]});
+});
+
 it("starts the program behind a command file of npm or pnpm itself, and refuses one that it does not know", () => {
     file("npm/codex","# sh");
     file("npm/codex.cmd",shim("node_modules\\@openai\\codex\\bin\\codex.js"));
