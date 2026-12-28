@@ -131,6 +131,18 @@ it.each([["다시 보내기",2,true],["지우기",1,false]])("lets the user do s
     expect(root.textContent.includes("안녕")).toBe(stays); talk.dispose();
 });
 
+it("does not say twice what a program had entered before it ended, when the page has not read that yet", async () => {
+    let reads = 0; const say = vi.fn(async (_id: string, _text: string) => "first"), its = opened({key:"twice",say}), own = app();
+    own.app.change = (async ({run}: {run(send: unknown): Promise<unknown>}) => ({value:await run(async () => ({value:{taken:false}}))})) as never;
+    own.app.request = ((_: string, {wait}: {wait: number}) => wait ? new Promise(() => undefined) : Promise.resolve({state:"" + ++reads,entries:reads > 1 ? [{id:"u",at:Date.now(),kind:"user",text:"안녕"}] : [],listens:false,busy:false,said:[],entered:[]})) as never;
+    const talk = createTalk(own.app,{terminal() {},changed() {}}), root = inPage(talk.root);
+    talk.setVisible(true); talk.show(undefined,true,false,its);
+    type(labelled(root,"세션에 할 말"),"안녕"); labelled(root,"보내기").press(); await settle();
+    talk.show({id:"first",project:"p",state:"exited",refs:{runtime:"claude"}} as never,true,false,its);
+    [...root.querySelectorAll("button")].find(b => b.textContent.includes("다시 보내기"))!.press(); await settle(); await settle();
+    expect(say).toHaveBeenCalledOnce(); expect(root.textContent).toContain("안녕"); talk.dispose();
+});
+
 it("shows what was written and not sent wherever the same conversation is open", async () => {
     const change = createChange({allow:async () => false,failed() {},say() {},send:(async () => { throw new RequestError("limit","자리가 없습니다."); }) as never,tell() {},projectName:() => undefined});
     const read = {state:"1",entries:[],listens:true,busy:false,said:[],entered:[]};

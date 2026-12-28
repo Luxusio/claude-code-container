@@ -338,6 +338,11 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             const {value:{taken}} = await app.change({about:"보낸 말 지우기",of,done:() => undefined,run:send => send<{taken: boolean}>("talkUnsay",{...of,requestId:own.id})});
             // One that nobody knows any more is only here.
             if (!taken && !ended && own.state !== "failed" && (own.state !== "unsure" || mine().answer?.said.some(s => s.id === own.id))) { app.say("그 사이에 전달되어 지울 수 없습니다."); return false; }
+            // The page may not have read yet what the program entered before it ended.
+            if (ended) {
+                const {entries = [],...now} = await app.request<Answer>("talkRead",{project:of.project,session:of.session,wait:0});
+                if (!pending([own],{...now,entries}).some(o => o.id === own.id)) { app.say("이미 전달된 말입니다."); return false; }
+            }
         } catch (error) { app.failed(error); return false; }
         mine().own.delete(own.id);
         rooms.save();
