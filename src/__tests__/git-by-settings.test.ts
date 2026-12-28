@@ -119,9 +119,37 @@ describe("a submodule", () => {
         await f.stage(await f.rows("sub","unstaged"));
         expect(box.git("ls-files","--stage","sub").split(" ")[1]).toBe(before);
     });
+    it("that waits at the update of another branch is no work of the user either", async () => {
+        const sub = join(box.root,"sub");
+        box.git("switch","-qc","side");
+        const second = next("2\n"); inside(sub,"fetch","-q"); inside(sub,"checkout","-q",second); box.git("commit","-qam","update");
+        // The other branch records a commit that the folder does not have.
+        box.git("switch","-q","main"); box.git("update-index","--cacheinfo","160000," + next("3\n") + ",sub"); box.git("commit","-qm","newer");
+        expect(await behind()).toEqual([true]);
+    });
     it("in which the user has gone on is", async () => {
         inside(join(box.root,"sub"),"commit","-q","--allow-empty","-m","own");
         expect(await behind()).toEqual([false]);
+    });
+    it("in which the user has gone on is, also when the repository records an update that is not in there", async () => {
+        inside(join(box.root,"sub"),"commit","-q","--allow-empty","-m","own");
+        box.git("update-index","--cacheinfo","160000," + next("2\n") + ",sub"); box.git("commit","-qm","update");
+        expect(await behind()).toEqual([false]);
+    });
+    it("that was set back from the recorded commit is, unless the repository recorded that one later", async () => {
+        const sub = join(box.root,"sub"), before = inside(sub,"rev-parse","HEAD"), after = next("2\n");
+        const at = (time: number, folder: string, ...args: string[]) => execFileSync("git",args,{cwd:folder,stdio:"ignore",env:{...process.env,GIT_COMMITTER_DATE:`${time} +0000`}});
+        const start = Math.floor(Date.now() / 1000) + 100;
+        box.git("switch","-qc","side");
+        inside(sub,"fetch","-q"); at(start,sub,"checkout","-q",after);
+        at(start + 10,box.root,"commit","-qam","update");
+        at(start + 20,sub,"checkout","-q",before);
+        expect(await behind()).toEqual([false]);
+        // The folder follows the other branch, and then the first one comes back.
+        at(start + 30,box.root,"switch","-q","main");
+        at(start + 40,sub,"checkout","-q",after); at(start + 50,sub,"checkout","-q",before);
+        at(start + 60,box.root,"switch","-q","side");
+        expect(await behind()).toEqual([true]);
     });
 });
 
@@ -142,6 +170,23 @@ describe("a push", () => {
         box.git("config","branch.main.pushRemote",join(box.home,"fork.git"));
         expect(await place()).toBeUndefined();
     });
+    it("of an automation goes where the merge request is made, also if the branch follows another remote", async () => {
+        for (const name of ["origin","fork"]) box.git("push","-q",name,"main");
+        const has = (name: string) => inside(join(box.home,name + ".git"),"branch","--list","job*","--format=%(refname:short)");
+        const publish = () => f.services.git!.publish!(f.base.project,f.base.checkout);
+        box.git("config","remote.pushDefault","fork");
+        box.git("switch","-qc","job"); save("a","2\n");
+        expect(await publish()).toMatchObject({branch:"job",base:"main"});
+        expect([has("origin"),has("fork")]).toEqual(["job",""]);
+        box.git("switch","-qc","job2"); save("a","3\n"); box.git("config","branch.job2.remote","fork");
+        await publish();
+        expect([has("origin"),has("fork")]).toEqual(["job\njob2",""]);
+        // Without an `origin` it is the one that the branch follows.
+        box.git("remote","rename","origin","other");
+        box.git("switch","-qc","job3"); save("a","4\n"); box.git("config","branch.job3.remote","fork");
+        await publish();
+        expect([has("origin"),has("fork")]).toEqual(["job\njob2","job3"]);
+    });
     it("leaves time for a sign-in, and is not ended while data flows", async () => {
         const timers = vi.spyOn(globalThis,"setTimeout"), waits = () => timers.mock.calls.map(([,time]) => time ?? 0), push = {kind:"push" as const,remote:"origin",target:"main"};
         const {ids} = await f.preview(push);
@@ -158,4 +203,20 @@ it("writes and reads messages in UTF-8, also if the settings name another encodi
     const {head} = await f.go({kind:"commit",message:"한글 메시지"});
     expect(box.git("cat-file","commit",head!)).toMatch(/^(?![^]*\nencoding )[^]*\n\n한글 메시지$/);
     expect((await f.preview({kind:"uncommit",commit:head!})).facts.commits?.[0].subject).toBe("한글 메시지");
+});
+
+it.each(["--merge","--apply"])("goes on with a rebase %s of the terminal in the encoding that its message is in", async way => {
+    box.git("config","user.name","Kim");
+    save("a","1\n"); box.git("switch","-qc","side"); save("a","side\n","한글 메시지"); save("b","1\n","다음 커밋");
+    box.git("switch","-q","main"); save("a","main\n"); box.git("switch","-q","side");
+    box.git("config","i18n.commitEncoding","euc-kr");
+    const subjects = () => box.git("log","-2","--encoding=UTF-8","--format=%s").split("\n");
+    const solve = async () => { box.put("a","both\n"); box.git("add","a"); await f.go({kind:"continue"}); };
+    const start = box.git("rev-parse","HEAD");
+    conflicting("rebase",way,"main"); await solve();
+    expect(subjects()).toEqual(["다음 커밋","한글 메시지"]);
+    // One that the panel has begun is in UTF-8.
+    box.git("reset","-q","--hard",start);
+    await f.go({kind:"rebase",onto:"refs/heads/main"}); await solve();
+    expect(subjects()).toEqual(["다음 커밋","한글 메시지"]);
 });

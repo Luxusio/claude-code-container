@@ -18,7 +18,7 @@ export function foldersOf(connected: readonly {id: string; path: string}[], {che
     const start = connected.find(c => c.id === cwdRef);
     if (!start || folder === undefined) return folders;
     const path = resolve(start.path,folder);
-    if (drives.isAway(path)) return [...folders,path];
+    if (drives.isAway(path) || drives.isPending(path)) return [...folders,path];
     // It may be gone already. Then only its name is left.
     try { return [...folders,realPath(path)]; } catch { return [...folders,path]; }
 }

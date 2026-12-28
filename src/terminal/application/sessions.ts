@@ -4,7 +4,7 @@ import { maxRunning, nobody, recovered, TerminalError, type SessionRecord, type 
 import type { Command, Shell, TerminalHost, TerminalSize } from "../ports/host.js";
 
 /** Without the archived ones, which stay until the user removes them. */
-const maxRetained = 16;
+const maxRetained = 2 * maxRunning;
 const maxTotal = 64;
 /** Of all projects, also archived. The file that lists them holds 4096. */
 const maxRecords = 2000;

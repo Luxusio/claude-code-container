@@ -56,18 +56,18 @@ function workspaceOf(path: string): Tree | undefined {
 /** The working trees that were made from this folder and are still there. */
 export function treesOf(path: string): string[] {
     const link = readLink(path);
-    if (link.kind === "repository") return registered(link.common).filter(tree => { const t = treeOf(tree); return t !== undefined && sameSpelling(t.origin,path); });
+    if (link.kind === "repository") return registered(link.common,path).filter(tree => { const t = treeOf(tree); return t !== undefined && sameSpelling(t.origin,path); });
     if (link.kind !== "none") return [];
-    const all = foldersIn(path).flatMap(folder => { const one = readLink(folder); return one.kind === "repository" ? registered(one.common) : []; });
+    const all = foldersIn(path).flatMap(folder => { const one = readLink(folder); return one.kind === "repository" ? registered(one.common,folder) : []; });
     return [...new Set(all.map(tree => dirname(tree)))].filter(folder => { const t = treeOf(folder); return t !== undefined && sameSpelling(t.origin,path); });
 }
-function registered(common: string) {
+function registered(common: string, tree: string) {
     const place = join(common,"worktrees");
     let names: string[];
     try { names = readdirSync(place); } catch { return []; }
     return names.flatMap(name => {
         try {
-            const folder = real(dirname(resolve(place,name,line(join(place,name,"gitdir")))));
+            const folder = named(join(place,name),dirname(line(join(place,name,"gitdir"))),tree);
             return folder === undefined ? [] : [folder];
         } catch { return []; }
     });

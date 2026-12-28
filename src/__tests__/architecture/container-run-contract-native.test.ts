@@ -11,7 +11,7 @@ const options: ContainerRunContractOptions = {
     containerId: "pinned-id", identity: { uid: 1000, gid: 1001, mapping: "host", contractVersion: "1" },
     labRunner: { status: "ready", stateVolumeName: "state", stateContainerDir: "/lab-state",
         networkMode: "user", kvmDevicePath: "/dev/kvm", kvmGroupId: 107 },
-    brokerAuthContainerPath: authPath,
+    brokerAuthContainerPath: authPath, needsHostNetwork: true,
 };
 
 function fixture() {
@@ -77,12 +77,18 @@ describe("native run contract observations", () => {
         expect(f.ports.inspect()?.projectPathIdentity()).toBe("different");
     });
 
+    it("knows the network that CCC gives containers in a virtual machine", () => {
+        const f = fixture();
+        const own = (mode: string) => { f.host.NetworkMode = mode; return f.ports.inspect()?.hostConfiguration()?.ownNetwork; };
+        expect(["ccc-isolated", "host", "bridge"].map(own)).toEqual([true, false, false]);
+    });
+
     it("splits environment at the first equals sign, retains empty values and uses the last occurrence", () => {
         const f = fixture(); f.config.Env = ["CCC_LAB_RUNNER=old", "=ignored", "CCC_LAB_RUNNER=1",
-            "CCC_DEVICE_BROKER_AUTH_FILE=", "CCC_LAB_RUNNER_UNSUPPORTED_REASON=reason=detail", 12, null];
+            "CCC_DEVICE_BROKER_AUTH_FILE=", "CCC_LAB_STATE_DIR=/lab=state", 12, null];
         expect(f.ports.inspect()?.environment()).toEqual({
-            labRunner: "1", brokerAuthFile: "", unsupportedReason: "reason=detail",
-            labStatus: undefined, labStateDirectory: undefined, labNetworkMode: undefined,
+            labRunner: "1", brokerAuthFile: "", labStateDirectory: "/lab=state",
+            labStatus: undefined, labNetworkMode: undefined,
         });
         f.config.Env = "CCC_LAB_RUNNER=1";
         expect(f.ports.inspect()?.environment().labRunner).toBeUndefined();

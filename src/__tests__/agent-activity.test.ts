@@ -9,7 +9,7 @@ import { unixHooks } from "../agent/adapters/hook-command.js";
 import { nativeArguments } from "../agent/adapters/native.js";
 import { coordinator, parseCoordinator, type Continuity, type LimitWindow, type SavedCoordinator, type Surroundings } from "../agent/adapters/server.js";
 import type { AgentFact } from "../agent/ports/host.js";
-import { askedAfter, stillAsked } from "../agent/domain/activity.js";
+import { askedAfter, askedWithout, stillAsked } from "../agent/domain/activity.js";
 import { runHook, type HookCommand } from "./helpers/hook-command.js";
 import { startsManyProcesses } from "./helpers/limits.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
@@ -100,6 +100,7 @@ it("follows answers that do not say what they are about", () => {
     expect(askedAfter(one,undefined)).toBeUndefined(); expect(askedAfter(asked,"a")?.tools).toEqual([{key:"b"}]);
     // The tool of the first answer ends, and the other question still waits.
     const left = stillAsked(one,{key:"a"},2)!; expect(left.tools).toEqual([{key:"b"}]); expect(askedAfter(left,undefined)).toBeUndefined();
+    const helped = askedAfter({since:1,tools:[{key:"a",agent:"h"},{key:"b"}]},undefined)!; expect(askedWithout(helped,"h")?.tools).toEqual([{key:"b"}]);
     // Something else that runs beside them changes nothing.
     expect(stillAsked(one,{key:"c",took:9},2)).toEqual(one);
 });

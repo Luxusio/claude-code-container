@@ -4,6 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { RepositoryError } from "../domain/index.js";
 import { line } from "../../git/adapters/files.js";
+import { namedPlace } from "../../real-path.js";
 
 /** Finds out whether another program keeps this folder: Windows then refuses to give it another name. It has its own name again afterwards. */
 export async function tryMove(path: string, rename: (from: string, to: string) => void = renameSync) {
@@ -25,7 +26,7 @@ export function movedBack(path: string) {
     for (const name of existsSync(parent) ? readdirSync(parent) : []) if (name.startsWith(".ccc-removing-")) {
         const aside = join(parent,name);
         try {
-            const directory = resolve(path,line(join(aside,".git")).replace(/^gitdir: /,""));
+            const directory = namedPlace(path,line(join(aside,".git")).replace(/^gitdir: /,""));
             if (resolve(directory,line(join(directory,"gitdir"))) !== join(path,".git")) continue;
             renameSync(aside,path);
             return true;

@@ -28,7 +28,7 @@ function settingUp(request, use) {
     if (!used.includes("automation_save")) return tool(request,"automation_save",{words:"매일 아침 저장소의 변경을 요약해 줘",name:"매일 변경 요약",definition:everyMorning},use);
     return used.includes("finish_task") ? undefined : tool(request,"finish_task",{result:"매일 아침 9시에 어제의 변경을 요약합니다."},use);
 }
-function answerTo(request) {
+function answerTo(request, script) {
     const from = request.messages.findLastIndex(m => m.role === "assistant") + 1;
     const blocks = request.messages.slice(from).filter(m => m.role === "user").flatMap(m => typeof m.content === "string" ? [{type:"text",text:m.content}] : m.content);
     const text = blocks.filter(b => b.type === "text").map(b => b.text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g,"")).filter(t => t.trim()).join("\n").trim();
@@ -37,6 +37,9 @@ function answerTo(request) {
     const shown = blocks.flatMap(b => b.type === "tool_result" && Array.isArray(b.content) ? b.content : [b]).filter(b => b.type === "image");
     if (request.tools?.length) { seen.push({text,results}); pictures.push(...shown.map(({source}) => ({type:source.media_type,data:Buffer.from(source.data ?? "","base64")}))); }
     if (!request.tools?.length) return {text,out:[{type:"text",text:"제목"}]};
+    const given = blocks.filter(b => b.type === "tool_result").flatMap(r => Array.isArray(r.content) ? r.content.map(c => c.text ?? "") : [String(r.content)]);
+    const own = script?.({text,results:given,request,use});
+    if (own) return {text,out:typeof own === "string" ? [{type:"text",text:own}] : own};
     for (const reply of replies) { const out = reply({text,results,tools:request.tools.map(t => t.name),use}); if (out) return {text,out}; }
     const report = () => tool(request,"finish_task",{result:"맡은 일을 마쳤습니다."},use);
     const made = settingUp(request,use);
@@ -54,14 +57,15 @@ function answerTo(request) {
     if (text.includes("골라")) return {text,out:[use("AskUserQuestion",{questions:[question]})]};
     return {text,out:[{type:"text",text:"답: " + text.split("\n").at(-1).slice(0,60)}]};
 }
-export async function model() {
+/** `script`: answers for one test. It gets the last words, the results of tools and `use(name,input)`, and returns a text, uses of tools or nothing. */
+export async function model(script) {
     const server = createServer((req,res) => {
         let body = "";
         req.on("data",d => { body += d; }).on("end",() => {
             const json = (status,value) => res.writeHead(status,{"content-type":"application/json"}).end(JSON.stringify(value));
             if (req.url.includes("count_tokens")) return json(200,{input_tokens:10});
             if (!req.url.startsWith("/v1/messages")) return json(404,{});
-            const request = JSON.parse(body), {text,out} = answerTo(request);
+            const request = JSON.parse(body), {text,out} = answerTo(request,script);
             if (out.status) return json(out.status,{type:"error",error:{type:"api_error",message:out.message}});
             const stop_reason = out.some(c => c.type === "tool_use") ? "tool_use" : "end_turn";
             const message = {id:"msg_" + Date.now(),type:"message",role:"assistant",model:request.model,content:[],stop_reason:null,stop_sequence:null,usage:{input_tokens:10,output_tokens:1}};

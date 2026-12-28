@@ -146,9 +146,9 @@ export function mountItem(root: HTMLElement, app: App, back: () => void): Panel 
         turn = mine;
         return mine;
     }
-    const saying = createIntent();
+    const saying = createIntent(undefined,"task");
     /** What was written about each task and not sent. */
-    const drafts = createTexts();
+    const drafts = createTexts("task",(_,to) => { if (to === id) { field.value = drafts.known(to) ?? ""; drawWrite(); } });
     /** Deleted tasks, whose text can go nowhere any more, and the project of each task that was shown. */
     const gone = new Set<string>(), homes = new Map<string,string>();
     const keep = () => { if (id) if (field.value.trim()) drafts.set(id,field.value); else drafts.forget(id); };

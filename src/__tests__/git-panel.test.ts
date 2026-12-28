@@ -174,3 +174,15 @@ it("belongs to the latest failure, although the same notice stays", () => {
     root.all.find(e => e.tag === "button" && e.textContent === "다시 시도")!.press();
     expect([first.mock.calls.length,second.mock.calls.length]).toEqual([0,1]);
 });
+
+it("keeps what was said while an action ran when that action ends", () => {
+    const message = new Message({} as App,() => undefined);
+    message.say("before");
+    const first = message.present();
+    first();
+    expect(message.root.hidden).toBe(true);
+    const second = message.present();
+    message.say("the next click has to wait");
+    second();
+    expect(message.root.hidden).toBe(false);
+});

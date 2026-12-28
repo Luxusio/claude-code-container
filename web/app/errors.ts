@@ -27,7 +27,7 @@ const ways: Record<Kind,string> = {
     defect:"계속되면 CCC를 다시 시작하세요.",
 };
 /** Whether a text says what to do, or that nothing is left to do. A test holds every text of the page to that. */
-export const saysWay = (text: string) => /세요(?=[.,\s)]|$)|할 일은 없습니다/.test(text);
+export const saysWay = (text: string) => /세요(?=[.,:\s)]|$)|할 일은 없습니다/.test(text);
 const withWay = (text: string, kind: Kind, next?: Next) => next || saysWay(text) ? text : text + (/[.!?)]$/.test(text) ? " " : /\n/.test(text) ? "\n" : ". ") + ways[kind];
 /** For a code that nobody wrote a text for. */
 const general: Record<Kind,string> = {

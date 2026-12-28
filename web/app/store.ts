@@ -1,5 +1,5 @@
 import type { Connection } from "./connection";
-import type { Scope } from "./contract";
+import { RequestError, type Scope } from "./contract";
 import type { Events } from "./events";
 import { continued } from "./drafts";
 import { treeRows } from "./tree";
@@ -60,6 +60,9 @@ export function parse(hash: string): View {
 }
 const format = (view: View) => "page" in view ? "#v/" + encodeURIComponent(view.page) : "#p/" + view.project + (view.session ? "/" + view.session : "");
 
+/** An answer that never comes must not keep the page from asking again. */
+const readLimitMs = 60_000;
+
 /** Projects, sessions and what the user looks at. Panels keep everything else themselves. */
 export function createStore(connection: Connection, events: Events, failed: (error: unknown) => void) {
     const listeners = new Set<() => void>();
@@ -97,7 +100,8 @@ export function createStore(connection: Connection, events: Events, failed: (err
                 } while (entry.again);
             } catch (error) {
                 reads.set(key,"failed");
-                failed(error);
+                // The lists say themselves that they are read again.
+                if (!(error instanceof RequestError && error.code === "aborted")) failed(error);
             }
             finally {
                 loading.delete(key);
@@ -107,29 +111,38 @@ export function createStore(connection: Connection, events: Events, failed: (err
         loading.set(key,entry);
         return entry.task;
     }
+    /** A notice, a saved link or going back can name a session that was opened again under a new ID since. */
+    function followed(to: View): View {
+        if (!("project" in to) || to.session === undefined) return to;
+        const own = sessions.get(to.project) ?? [], next = own.some(s => s.id === to.session) ? undefined : own.find(s => s.restored === to.session);
+        return next ? {project:to.project,session:next.id} : to;
+    }
     const loadSessions = (project: string) => once(project,async () => {
-        const answer = await connection.request<{sessions: Session[]}>("sessionList",{project});
+        const answer = await connection.request<{sessions: Session[]}>("sessionList",{project},AbortSignal.timeout(readLimitMs));
         sessions.set(project,answer.sessions);
         for (const s of answer.sessions) if (s.restored !== undefined) continued(s.restored,s.id);
         // The session that the user looks at was opened again under a new ID.
-        const next = "project" in view && view.project === project && !answer.sessions.some(s => s.id === (view as {session?: string}).session)
-            ? answer.sessions.find(s => s.restored !== undefined && s.restored === (view as {session?: string}).session) : undefined;
         // Nobody chose this, so it is no visit.
-        if (next) { view = {project,session:next.id}; history.replaceState(null,"",format(view)); }
+        const next = followed(view);
+        if (next !== view) { view = next; history.replaceState(null,"",format(view)); }
     });
     /** Whether its sessions are read with every poll. */
     const polled = (id: string) => projects.some(p => p.id === id && (!p.archived || "project" in view && view.project === id));
-    const load = () => once("",async () => {
-        projects = (await connection.request("projectList",{archived:true})).projects;
+    const loadProjects = () => once("",async () => {
+        projects = (await connection.request("projectList",{archived:true},AbortSignal.timeout(readLimitMs))).projects;
         for (const id of sessions.keys()) if (!projects.some(p => p.id === id)) sessions.delete(id);
         // Nobody reads these again, so nothing would take the failure back.
         for (const [id,came] of reads) if (id && came === "failed" && !polled(id)) reads.delete(id);
-        // The sessions can take longer, for example while the terminal owner does not answer.
         changed();
+    });
+    /** The sessions can take longer, for example while the terminal owner does not answer. New projects appear meanwhile. */
+    async function load() {
+        await loadProjects();
+        if (reads.get("") === "failed") return;
         await Promise.all(projects.filter(p => polled(p.id)).map(p => loadSessions(p.id)));
         loaded = true;
         changed();
-    });
+    }
     events.on(["session.*","project.*","message.*","delegate.*","agent.*"],(list,gap) => {
         if (gap || list.some(e => e.type.startsWith("project."))) return void load();
         for (const id of new Set(list.map(e => e.project))) if (id) void loadSessions(id);
@@ -137,7 +150,8 @@ export function createStore(connection: Connection, events: Events, failed: (err
     // Going back can also bring the path of an earlier server, which the connection corrects. No `hashchange` follows that.
     // Both events come for one step.
     for (const moved of ["hashchange","popstate"]) window.addEventListener(moved,() => {
-        const next = parse(location.hash);
+        const asked = parse(location.hash), next = followed(asked);
+        if (next !== asked) history.replaceState(null,"",format(next));
         if (format(next) !== format(view)) visits++;
         view = next;
         changed();
@@ -186,7 +200,7 @@ export function createStore(connection: Connection, events: Events, failed: (err
         /** `instead`: nobody chose this. It takes the place of the address that led here, so that going back does not come here again. */
         show(next: View, instead = false) {
             visits++;
-            view = next;
+            view = followed(next);
             // The address is what counts: after it changes, the event for that comes only later.
             // Going back to an empty one would only choose a place again.
             if (instead || isFresh()) history.replaceState(null,"",format(view));
