@@ -34,10 +34,10 @@ it("gives a container one folder per tool, whatever this computer has, and no lo
     expect(text(own(".gemini","oauth_creds.json"))).toBe("inside");
 });
 
-it("puts no folder of a tool inside of another one, which Docker Desktop on Windows cannot always read", () => {
+it("puts no folder of a tool inside of another one", () => {
     const places = [...new Set(getAllCredentialMounts().map(mount => mount.containerDir))];
     expect(places.length).toBeGreaterThan(5);
-    // Claude's folder for the connection to an editor has always been one, and two levels work.
+    // Claude's folder for the connection to an editor has always been one.
     expect(places.filter(inner => places.some(outer => inner.startsWith(outer + "/")))).toEqual(["/home/ccc/.claude/ide"]);
 });
 
