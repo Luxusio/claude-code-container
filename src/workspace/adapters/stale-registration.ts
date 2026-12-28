@@ -508,6 +508,9 @@ export function assertCapturedDirectoryTree(
     }
 }
 
+/** The last name of something before it is gone. A folder gets it when nothing is in it any more. */
+export const emptied = ".ccc-delete-";
+
 function removeCapturedDirectoryTree(
     path: string,
     tree: CapturedDirectoryTree,
@@ -522,7 +525,7 @@ function removeCapturedDirectoryTree(
             }
             const tombstone = join(
                 directory,
-                `.ccc-delete-${randomBytes(16).toString("hex")}`,
+                `${emptied}${randomBytes(16).toString("hex")}`,
             );
             renameSync(filePath, tombstone);
             assertFileIdentity(tombstone, file.identity);
@@ -542,7 +545,7 @@ function removeCapturedDirectoryTree(
         const parentIdentity = captureDirectoryIdentity(parent);
         const tombstone = join(
             parent,
-            `.ccc-delete-${randomBytes(16).toString("hex")}`,
+            `${emptied}${randomBytes(16).toString("hex")}`,
         );
         renameSync(directory, tombstone);
         assertDirectoryIdentity(parent, parentIdentity);

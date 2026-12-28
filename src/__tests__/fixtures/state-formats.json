@@ -7037,6 +7037,255 @@
     "members"
    ],
    "type": "object"
+  },
+  "2": {
+   "properties": {
+    "copies": {
+     "items": {
+      "properties": {
+       "at": {
+        "type": "number"
+       },
+       "base": {
+        "properties": {
+         "ref": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "type": "string"
+         },
+         "sha": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "type": "string"
+         }
+        },
+        "required": [
+         "ref",
+         "sha"
+        ],
+        "type": "object"
+       },
+       "branch": {
+        "maxLength": 8192,
+        "minLength": 1,
+        "type": "string"
+       },
+       "checkout": {
+        "format": "uuid",
+        "type": "string"
+       },
+       "earlier": {
+        "items": {
+         "maxLength": 8192,
+         "minLength": 1,
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "id": {
+        "format": "uuid",
+        "type": "string"
+       },
+       "identity": {
+        "properties": {
+         "born": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "type": "string"
+         },
+         "device": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "type": "string"
+         },
+         "inode": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "type": "string"
+         }
+        },
+        "required": [
+         "device",
+         "inode",
+         "born"
+        ],
+        "type": "object"
+       },
+       "last": {
+        "maxLength": 8192,
+        "minLength": 1,
+        "type": "string"
+       },
+       "newBranch": {
+        "type": "boolean"
+       },
+       "path": {
+        "maxLength": 8192,
+        "minLength": 1,
+        "type": "string"
+       },
+       "project": {
+        "format": "uuid",
+        "type": "string"
+       },
+       "registration": {
+        "properties": {
+         "born": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "type": "string"
+         },
+         "device": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "type": "string"
+         },
+         "inode": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "type": "string"
+         }
+        },
+        "required": [
+         "device",
+         "inode",
+         "born"
+        ],
+        "type": "object"
+       },
+       "repository": {
+        "format": "uuid",
+        "type": "string"
+       },
+       "request": {
+        "maxLength": 8192,
+        "minLength": 1,
+        "type": "string"
+       },
+       "shared": {
+        "type": "boolean"
+       },
+       "start": {
+        "maxLength": 8192,
+        "minLength": 1,
+        "type": "string"
+       },
+       "state": {
+        "enum": [
+         "planned",
+         "ready",
+         "removing"
+        ],
+        "type": "string"
+       },
+       "upstream": {
+        "maxLength": 8192,
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "required": [
+       "id",
+       "request",
+       "project",
+       "repository",
+       "path",
+       "branch",
+       "start",
+       "base",
+       "newBranch",
+       "state",
+       "at"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "members": {
+     "additionalProperties": {
+      "properties": {
+       "head": {
+        "maxLength": 8192,
+        "minLength": 1,
+        "type": "string"
+       },
+       "repository": {
+        "format": "uuid",
+        "type": "string"
+       },
+       "root": {
+        "maxLength": 8192,
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "required": [
+       "repository"
+      ],
+      "type": "object"
+     },
+     "propertyNames": {
+      "type": "string"
+     },
+     "type": "object"
+    },
+    "repositories": {
+     "items": {
+      "properties": {
+       "common": {
+        "maxLength": 8192,
+        "minLength": 1,
+        "type": "string"
+       },
+       "defaultBranch": {
+        "maxLength": 8192,
+        "minLength": 1,
+        "type": "string"
+       },
+       "id": {
+        "format": "uuid",
+        "type": "string"
+       },
+       "key": {
+        "maxLength": 8192,
+        "minLength": 1,
+        "type": "string"
+       },
+       "kind": {
+        "enum": [
+         "folder",
+         "managed"
+        ],
+        "type": "string"
+       },
+       "name": {
+        "maxLength": 8192,
+        "minLength": 1,
+        "type": "string"
+       },
+       "url": {
+        "maxLength": 8192,
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "required": [
+       "id",
+       "kind",
+       "name",
+       "common"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    }
+   },
+   "required": [
+    "repositories",
+    "copies",
+    "members"
+   ],
+   "type": "object"
   }
  },
  "said/<id>.json": {
@@ -8437,6 +8686,179 @@
     "heard"
    ],
    "type": "object"
+  }
+ },
+ "tools/chosen.json": {
+  "1": {
+   "additionalProperties": false,
+   "properties": {
+    "files": {
+     "additionalProperties": {
+      "maxLength": 4096,
+      "minLength": 1,
+      "type": "string"
+     },
+     "propertyNames": {
+      "enum": [
+       "claude",
+       "codex",
+       "gemini",
+       "antigravity",
+       "opencode"
+      ],
+      "type": "string"
+     },
+     "type": "object"
+    }
+   },
+   "required": [
+    "files"
+   ],
+   "type": "object"
+  }
+ },
+ "workspaces/<id>.json": {
+  "1": {
+   "oneOf": [
+    {
+     "properties": {
+      "at": {
+       "type": "number"
+      },
+      "checkout": {
+       "type": "string"
+      },
+      "directory": {
+       "type": "string"
+      },
+      "foreign": {
+       "type": "boolean"
+      },
+      "ino": {
+       "type": "string"
+      },
+      "kind": {
+       "const": "move",
+       "type": "string"
+      },
+      "links": {
+       "properties": {
+        "force": {
+         "type": "boolean"
+        },
+        "gitFile": {
+         "type": "string"
+        },
+        "gitdir": {
+         "type": "string"
+        },
+        "registration": {
+         "type": "string"
+        },
+        "repository": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "repository",
+        "registration",
+        "gitFile",
+        "gitdir",
+        "force"
+       ],
+       "type": "object"
+      },
+      "original": {
+       "type": "string"
+      },
+      "path": {
+       "type": "string"
+      },
+      "pid": {
+       "exclusiveMinimum": 0,
+       "maximum": 9007199254740991,
+       "type": "integer"
+      },
+      "started": {
+       "type": "string"
+      },
+      "state": {
+       "enum": [
+        "aside",
+        "deleting"
+       ],
+       "type": "string"
+      }
+     },
+     "required": [
+      "kind",
+      "pid",
+      "at",
+      "original",
+      "directory",
+      "path",
+      "ino",
+      "state"
+     ],
+     "type": "object"
+    },
+    {
+     "properties": {
+      "at": {
+       "type": "number"
+      },
+      "branch": {
+       "type": "string"
+      },
+      "earlierModules": {
+       "type": "string"
+      },
+      "ino": {
+       "type": "string"
+      },
+      "kind": {
+       "const": "creation",
+       "type": "string"
+      },
+      "pid": {
+       "exclusiveMinimum": 0,
+       "maximum": 9007199254740991,
+       "type": "integer"
+      },
+      "purpose": {
+       "enum": [
+        "make",
+        "repair",
+        "remove",
+        "initialize"
+       ],
+       "type": "string"
+      },
+      "source": {
+       "type": "string"
+      },
+      "started": {
+       "type": "string"
+      },
+      "temporary": {
+       "type": "string"
+      },
+      "workspace": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "kind",
+      "pid",
+      "at",
+      "purpose",
+      "workspace",
+      "source",
+      "branch"
+     ],
+     "type": "object"
+    }
+   ]
   }
  }
 }

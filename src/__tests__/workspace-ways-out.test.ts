@@ -1,6 +1,6 @@
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { getWorkspacePath, isWorktreeWorkspace } from "../worktree.js";
 import { at, git, repository, useRepositoryHome } from "./helpers/repository-home.js";
 import { open, remove } from "./helpers/workspace-commands.js";
@@ -115,4 +115,62 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("makes and d
         expect([readdirSync(docs).sort(),readdirSync(join(docs,"deep"))]).toEqual([["deep","open.txt"],[]]);
         expect((await remove(folder,"feature")).errors).toEqual([]);
     } finally { for (const path of closed) chmodSync(path,0o700); }
+});
+
+describe("commits that only the workspace knows", () => {
+    /** Deletes the workspace with force and gives what CCC said to keep a commit. */
+    async function deleted(folder: string) {
+        const said: string[] = [], write = vi.spyOn(process.stderr,"write").mockImplementation(text => { said.push(String(text)); return true; });
+        try { expect((await remove(folder,"feature",true)).errors).toEqual([]); }
+        finally { write.mockRestore(); }
+        expect(existsSync(getWorkspacePath(folder,"feature"))).toBe(false);
+        return /To keep it: (.*)/.exec(said.join(""))?.[1];
+    }
+    async function committed() {
+        const folder = repository("work"), workspace = getWorkspacePath(folder,"feature");
+        await open(folder,"feature");
+        return {folder,workspace,commit:() => { git(workspace,"commit","-q","--allow-empty","-m","mine"); return git(workspace,"rev-parse","HEAD"); }};
+    }
+    it("are named when their branch was deleted", async () => {
+        const {folder,workspace,commit} = await committed(), mine = commit();
+        git(folder,"update-ref","-d","refs/heads/feature");
+        const message = await refusal(remove(folder,"feature"));
+        expect(message).toContain(mine);
+        const keep = await deleted(folder);
+        expect(git(folder,"for-each-ref","--contains",mine)).toBe("");
+        paste(keep!);
+        expect(git(folder,"rev-parse","feature")).toBe(mine);
+        await open(folder,"feature");
+        git(folder,"update-ref","-d","refs/heads/feature");
+        paste(/`(git -C .*?)`/.exec(await refusal(remove(folder,"feature")))![1]);
+        expect((await remove(folder,"feature")).errors).toEqual([]);
+        expect(existsSync(workspace)).toBe(false);
+    });
+    it("are named when no branch was checked out", async () => {
+        const {folder,workspace,commit} = await committed();
+        git(workspace,"checkout","-q","--detach");
+        const mine = commit();
+        paste((await deleted(folder))!);
+        expect(git(folder,"for-each-ref","--contains",mine)).toContain("refs/heads/");
+    });
+    it("are not made up when a branch has them all", async () => {
+        const {folder,workspace,commit} = await committed();
+        commit();
+        git(workspace,"checkout","-q","--detach");
+        expect(await deleted(folder)).toBeUndefined();
+        await open(folder,"feature");
+        git(workspace,"checkout","-q","--orphan","fresh");
+        expect(await deleted(folder)).toBeUndefined();
+    });
+    it("can be saved when Git noted nothing about them", async () => {
+        const {folder,workspace,commit} = await committed();
+        commit();
+        git(folder,"update-ref","-d","refs/heads/feature");
+        rmSync(join(folder,".git/worktrees/work--feature/logs"),{recursive:true});
+        const message = await refusal(remove(folder,"feature",true));
+        expect(git(workspace,"symbolic-ref","HEAD")).toBe("refs/heads/feature");
+        expect(message).toContain("commit --allow-empty");
+        git(workspace,"commit","-q","--allow-empty","-m","Keep");
+        expect(await deleted(folder)).toBeUndefined();
+    });
 });

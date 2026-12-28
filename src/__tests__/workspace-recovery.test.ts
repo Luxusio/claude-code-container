@@ -158,3 +158,16 @@ it("says what to do when it cannot write its notes", async () => {
     await expect(remove(folder,"feature").then(({errors}) => { throw new Error(errors.join()); })).rejects.toThrow(/Make room|run this command again/);
     expect(statSync(folder + "--feature").isDirectory()).toBe(true);
 });
+
+it("forgets a repair that was stopped before its last folder was gone", async () => {
+    const [folder] = await killedAt("open",/^renameSync .*\/\.ccc-worktree-quarantine-[^/]+\/[^/]+ -> .*\.ccc-delete-[0-9a-f]+$/,async name => {
+        const folder = repository(name);
+        repository(name + "/inner");
+        await open(folder,"feature");
+        rmSync(join(folder + "--feature/inner/.git"));
+        return [folder,"feature"];
+    });
+    await open(folder,"feature");
+    expect(git(folder + "--feature/inner","symbolic-ref","--short","HEAD")).toBe("feature");
+    expect([notes(),strays(folder)]).toEqual([[],[]]);
+});

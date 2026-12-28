@@ -215,10 +215,13 @@ const writers: Record<string,string[]> = {
     "terminal/adapters/owner-client.ts":["pty/owner.log"],
     "terminal/adapters/state.ts":["pty/owner.json","pty/sessions.json"],
     "web/adapters/address.ts":["state/page.json"],
+    "workspace/adapters/moves.ts":["workspaces/<note>.json"],
     "web/adapters/images.ts":["images/"],
     // Only the store itself, locks, folders, and reading.
+    "feature-directory.ts":[],
     "repository/adapters/store.ts":[],
     "server/adapters/json-store.ts":[],
+    "terminal/adapters/local-sessions.ts":[],
     "task/adapters/images.ts":["tasks/images/<project>/"],
     "task/adapters/store.ts":["tasks/<project>.json"],
     "server/composition/user-server.ts":[],
@@ -228,6 +231,7 @@ const writers: Record<string,string[]> = {
     "terminal/composition/owner-process.ts":[],
     // Other folders than ~/.ccc/server.
     "device-lab-cleanup.ts":[],
+    "device-lab-container-locks.ts":[],
     "profile.ts":[],
     "runtime/adapters/runtime-bind-authority.ts":[],
 };
