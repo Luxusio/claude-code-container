@@ -131,23 +131,27 @@ await task("A2","쓰는 중에 업데이트",async t => {
             assert.equal(await field.inputValue(),typed);
         });
         const reload = page.getByRole("button",{name:"새 버전으로 새로고침"});
-        await t.step("the page asks before it loads itself again and would lose the words",async () => {
-            const asked = page.waitForEvent("dialog",{timeout:5000}).then(async dialog => { const type = dialog.type(); await dialog.dismiss(); return type; });
-            await reload.click();
-            assert.equal(await asked,"beforeunload");
-            assert.equal(await field.inputValue(),typed);
-            await t.picture(page,name + "-stayed");
+        await t.step("the page loads itself again without a question, and the words are still there",async () => {
+            let asked = "";
+            const answer = dialog => { asked = dialog.type(); void dialog.accept(); };
+            page.on("dialog",answer);
+            await Promise.all([page.waitForEvent("load"),reload.click()]);
+            page.off("dialog",answer);
+            assert.equal(asked,"");
+            await goOn();
+            await until(async () => await field.inputValue() === typed,"the words come back",10000);
+            assert.equal(await reload.isVisible(),false);
+            await t.picture(page,name + "-reloaded");
         });
-        await t.step("the words are sent once, and the new page shows everything",async () => {
+        await t.step("the words are sent once, and stay after one more reload",async () => {
             await field.click();
             await page.keyboard.press("Enter");
             await log.getByText("답: " + words[1]).waitFor();
             assert.equal(t.said.claude.filter(m => m.text.includes(words[0])).length,1);
-            await Promise.all([page.waitForEvent("load"),reload.click()]);
+            await page.reload();
             await goOn();
             await log.getByText("답: " + words[1]).waitFor();
-            assert.equal(await reload.isVisible(),false);
-            await t.picture(page,name + "-reloaded");
+            assert.equal(await field.inputValue(),"");
         });
     };
     await update(next,"newer");

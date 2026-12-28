@@ -1,6 +1,6 @@
 // What the everyday tasks share: a new user on this computer, with CCC installed the way npm installs it, a real terminal, the real
 // Claude Code and Codex, and a real Chromium. Works on Linux, macOS and Windows. Only the models behind the CLIs are stand-ins.
-//   DAILY_TOOLS  folder whose node_modules holds playwright-core, @anthropic-ai/claude-code and @openai/codex
+//   DAILY_TOOLS  folder where tools/package.json was installed: playwright-core, @anthropic-ai/claude-code, @openai/codex and what a team uses for its hooks
 //   DAILY_CCC    prefix into which CCC was installed (see run.mjs)
 //   DAILY_OUT    folder for results and pictures
 import { execFileSync, spawnSync } from "node:child_process";
