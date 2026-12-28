@@ -4,6 +4,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { chrome, program } from "../borrow/adapters/chrome.js";
+import { browserKind } from "../borrow/application/kinds.js";
 import { createLoans } from "../borrow/application/loans.js";
 import type { LoanPorts, Running, View } from "../borrow/ports/index.js";
 import { startsManyProcesses } from "./helpers/limits.js";
@@ -35,7 +36,7 @@ function lending(address: string, patience = 60_000) {
     const ports: LoanPorts = {browsers:() => [{id:"one",name:"shop",address,at:0,agreed:[]}],agree:() => undefined,inUse:async () => false,start:async (id,may,gone) => { const r = await chrome.start(id,may,gone); open.push(r); return r; },
         ask:(_of,_id,tool,about,decided) => { cards.push({tool,about,decide:(a,k = false) => { decided(a,k); }}); return true; },withdraw:() => undefined,tell:(_of,text) => { told.push(text); },note:() => undefined,forget:() => undefined,changed:() => undefined,
         id:() => String(++n),patience:s => new Promise(done => { const t = setTimeout(done,patience); s.addEventListener("abort",() => { clearTimeout(t); done(); }); }),report:() => undefined};
-    const loans = createLoans(ports);
+    const loans = createLoans(ports,browserKind);
     return {loans,cards,told,async lend(where: string) { const a = loans.borrow(holder,{address:where,reason:"r"},signal); await vi.waitFor(() => { expect(cards.length).toBe(1); }); cards[0].decide(true); return a; }};
 }
 
@@ -135,7 +136,7 @@ it.skipIf(!installed)("tokens in addresses", async () => {
     const a = await serve("A"), b = await start();
     pages["A/cb"] = `<a href="/x?token=TOK2">l</a><script>console.log("at "+location.href)</script>`;
     await b.open(a + "/cb?code=TOK1"); const v = await b.see();
-    expect([v.address,v.text,...b.log()].join("\n").match(/TOK\d/g) ?? []).toEqual([]);
+    expect([v.address,v.text,...await b.log()].join("\n").match(/TOK\d/g) ?? []).toEqual([]);
 });
 it.skipIf(!installed)("a part of another site is neither in the text nor in the picture, nor can it be tapped", async () => {
     const other = await serve("MAIL"), a = await serve("A"), l = lending(a);
@@ -152,11 +153,11 @@ it.skipIf(!installed)("a part of another site is neither in the text nor in the 
 it.skipIf(!installed)("a further site is shown after a yes, on the page as it is, and the first one can be opened again", async () => {
     const a = await serve("A"), other = await serve("MAIL"), l = lending(a);
     const first = await l.lend(a + "/go?to=" + encodeURIComponent(other + "/step2?state=TOK4"));
-    expect(first).toMatchObject({state:"elsewhere",site:other});
+    expect(first).toMatchObject({state:"elsewhere",place:other});
     expect(JSON.stringify(first)).not.toContain("TOK4");
     const more = l.loans.borrow(holder,{address:other,reason:"r"},signal);
     await vi.waitFor(() => { expect(l.cards.length).toBe(2); });
-    expect(l.cards[1].about).toMatchObject({site:other,more:"site"});
+    expect(l.cards[1].about).toMatchObject({place:other,more:"place"});
     l.cards[1].decide(true);
     expect((await more).text).toContain("MAIL /step2");
     expect(hits.filter(h => h.startsWith("MAIL") && !h.includes("favicon"))).toHaveLength(1);
@@ -192,7 +193,7 @@ it.skipIf(!installed)("the log has the lines of the agreed site only", async () 
     pages["A/"] = `<h1>app</h1><script>console.log("own line");setTimeout(()=>{throw new Error("own fault")},300)</script><iframe src="${other}/box"></iframe>`;
     await l.lend(a + "/");
     await wait(1200);
-    const log = JSON.stringify(l.loans.log("s"));
+    const log = JSON.stringify(await l.loans.log("s"));
     expect(log.match(/SEC\w/g) ?? []).toEqual([]);
     for (const own of ["own line","own fault","left out"]) expect(log).toContain(own);
 });

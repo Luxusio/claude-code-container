@@ -2,7 +2,7 @@ import type { Browser, Note, Planned, Step } from "../domain/index.js";
 
 export interface View { address: string; title: string; /** Every place with its ref. */ text: string; picture?: Buffer; /** The page waits for this answer and shows nothing else. */ dialog?: string; /** Of the open tabs, this one first. */ tabs?: string[] }
 /** Steps that belong to the page as it is now. */
-export interface Plan { steps: Planned[]; pictures: Buffer[]; /** Of every picture. */ size: {width: number; height: number}; address: string;
+export interface Plan { steps: Planned[]; /** Nothing of the user is where they happen, so nobody is asked. */ isFree?: boolean; pictures: Buffer[]; /** Of every picture. */ size: {width: number; height: number}; address: string;
     /** Carries them out. Stops at the first one whose place is not what it was. */
     run(): Promise<{done: number; stopped?: string}> }
 /** Whether the user agreed to this place of a device: the site in a browser. Everything that shows or does something there asks it. */
@@ -15,8 +15,24 @@ export interface Running {
     see(tab?: number): Promise<View>;
     /** Throws `Unfit` with words for the agent if a step has no place on the page. */
     plan(steps: Step[]): Promise<Plan>;
-    log(): string[];
+    log(): string[] | Promise<string[]>;
     close(): Promise<void>;
+}
+/** One sort of device with the user's accounts: how its places are called, and what the agent reads about it. */
+export interface Kind {
+    /** As the agent calls it. */
+    name: string;
+    /** What the user agrees to, written in one way. */
+    exact(address: string): string;
+    /** Undefined for an address that nobody can agree to. */
+    placeOf(address: string): string | undefined;
+    /** What to ask for so that this place is shown. */
+    addressOf(place: string): string;
+    wrongAddress: string;
+    /** There is none yet. What the agent tells the user. */
+    missing: string;
+    /** The user has it open themselves. */
+    inUse: string;
 }
 /** The agent can do something about it. */
 export class Unfit extends Error {}

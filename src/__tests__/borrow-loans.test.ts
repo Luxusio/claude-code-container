@@ -1,5 +1,6 @@
 // The rules of lending, with a stand-in for the browser. The real one is in borrow-browser.test.ts.
 import { expect, it, vi } from "vitest";
+import { browserKind } from "../borrow/application/kinds.js";
 import { createLoans } from "../borrow/application/loans.js";
 import { complete, isLooking, nameFor, siteOf, wrongIn, type Browser, type Note, type Step } from "../borrow/domain/index.js";
 import type { LoanPorts, Running } from "../borrow/ports/index.js";
@@ -31,7 +32,7 @@ function setUp({browsers = [structuredClone(one)],inUse = false,startFails = fal
         patience:signal => new Promise(end => { over = end; signal.addEventListener("abort",() => { end(); }); }),
         report:error => { throw error; },
     };
-    const loans = createLoans(ports);
+    const loans = createLoans(ports,browserKind);
     const card = async () => { await vi.waitFor(() => { expect(cards.length).toBeGreaterThan(0); }); return cards.shift()!; };
     return {loans,cards,told,notes,opened,done,card,browsers,wait:() => { over!(); },leave:() => { gone!(); },closed:() => closed,
         async lent(session = "s1") { const got = loans.borrow(holder(session),wish,never); (await card()).decided(true,false); return got; }};
@@ -40,7 +41,7 @@ const tap: Step[] = [{do:"tap",ref:"e1"}];
 
 it("opens nothing before the user agrees, and then only the address they agreed to", async () => {
     const {loans,card,opened} = setUp(), first = loans.borrow(holder("s1"),wish,never), asked = await card();
-    expect(asked).toMatchObject({tool:"device_borrow",about:{address:wish.address,site:"https://shop.example",reason:"보려고"}});
+    expect(asked).toMatchObject({tool:"device_borrow",about:{address:wish.address,place:"https://shop.example",reason:"보려고"}});
     expect(opened).toEqual([]);
     asked.decided(true,false);
     expect(await first).toMatchObject({state:"open",address:wish.address});
@@ -50,7 +51,7 @@ it("opens nothing before the user agrees, and then only the address they agreed 
     expect(await two).toMatchObject({state:"open"});
     expect(await loans.borrow(holder("s1"),wish,never)).toMatchObject({state:"open"});
     const other = loans.borrow(holder("s1"),{...wish,address:"https://bank.example/"},never), second = await card();
-    expect(second.about).toMatchObject({site:"https://bank.example",more:"site"});
+    expect(second.about).toMatchObject({place:"https://bank.example",more:"place"});
     second.decided(false,false);
     expect(await other).toMatchObject({state:"refused"});
     expect(opened).toEqual([wish.address,"https://shop.example/two",wish.address]);

@@ -45,7 +45,7 @@ export function registerBorrowTools(server: McpServer, {loans,clean,holder,file}
         return said(wrong ? refused(wrong) : await clean.act(session,steps));
     });
     server.registerTool("borrowed_log",{description:"What went wrong on the borrowed device. Browser: the console and requests that failed. Android: crashes and the log of the app that you installed.",inputSchema:{}},
-        async () => said(clean.has(session) ? await clean.log(session) : loans.log(session)));
+        async () => said(clean.has(session) ? await clean.log(session) : await loans.log(session)));
     server.registerTool("borrowed_install",{description:"Android: install an app from an .apk file of the project, and start it. An installed one is replaced.",inputSchema:{path:line(1000)}},
         async ({path}) => said(clean.has(session) ? await file(path,copy => clean.install(session,copy)) : refused("You have no Android. Get one with device_borrow.")));
     server.registerTool("borrowed_run",{description:"Android: run a command in the shell of the device, such as `am`, `pm`, `settings` or `logcat -d`.",inputSchema:{command:line(4000)}},

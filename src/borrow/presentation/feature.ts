@@ -6,6 +6,7 @@ import { chrome, type Chrome } from "../adapters/chrome.js";
 import { android, type Android } from "../adapters/android/index.js";
 import { browserStore, noteStore } from "../adapters/store.js";
 import { createClean } from "../application/clean.js";
+import { browserKind } from "../application/kinds.js";
 import { createLoans } from "../application/loans.js";
 import { complete, nameFor, siteOf, type Browser, type Note } from "../domain/index.js";
 import { Unfit, type Holder } from "../ports/index.js";
@@ -58,7 +59,7 @@ export const borrowFeature = (device: Chrome = chrome, patience = patienceMs, ph
         note:remember,forget,
         changed,id:randomUUID,report,
         patience:wait,
-    });
+    },browserKind);
     const clean = createClean({
         start:gone => phones.start(gone),
         explain(error) {

@@ -54,7 +54,7 @@ it.skipIf(!installed)("shows a page without passwords and tokens, and does exact
     expect(view.text).toContain("홍길동 님");
     expect(view.text).not.toContain("geheim");
     expect(view.picture!.length).toBeGreaterThan(1000);
-    expect(browser.log().join("\n")).toMatch(/error: 망가짐[^]*404: GET \S+\/missing\?token=…$/m);
+    expect((await browser.log()).join("\n")).toMatch(/error: 망가짐[^]*404: GET \S+\/missing\?token=…$/m);
     const plan = await browser.plan([{do:"type",ref:refOf(view,"메모"),text:"안녕 & 잘 가"},{do:"choose",ref:refOf(view,"크기"),text:"크게"},{do:"tap",ref:refOf(view,"주문")}]);
     expect(plan.steps.map(s => [s.do,s.name,s.text])).toEqual([["type","메모","안녕 & 잘 가"],["choose","크기","크게"],["tap","주문",undefined]]);
     expect(plan.pictures).toHaveLength(1);
