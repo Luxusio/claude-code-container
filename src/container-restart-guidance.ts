@@ -22,6 +22,7 @@ export class ContainerSocketAccessError extends Error {
         readonly workspacePath: string,
         readonly runtime: RuntimeName,
         readonly profile?: string,
+        readonly containerId?: string,
     ) {
         super("Existing container has host Docker access. Preserve files and recreate it without the socket, or run ccc docker-access on for trusted work.");
         this.name = "ContainerSocketAccessError";
@@ -36,10 +37,11 @@ function copyable(shell: string, command: string) {
 }
 
 /** Why a container that can control Docker is refused, what is lost with it, and how to go on. */
-function socketAccessGuidance(command: string) {
+function socketAccessGuidance(command: string, copy: string) {
     return "The existing container of this workspace can control Docker on this computer. CCC no longer gives this access by default, "
         + "and left the container unchanged.\n"
-        + `Copy what you need from it first: files outside the project and the mounted settings are deleted with it. Then run in ${command}\n`
+        + `Copy what you need from it first: files outside the project and the mounted settings are deleted with it. To copy a file or folder out: ${copy}\n`
+        + `Then run in ${command}\n`
         + "Then retry your original command. To keep the access for trusted work, run ccc docker-access on in this folder instead."
         + " Copy the files first in that case too: once it stopped, CCC may have to make it anew, and asks you before.";
 }
@@ -92,7 +94,7 @@ export function formatContainerStartupError(failed: unknown, debug = false, plat
     if (!debug && error instanceof ContainerSocketAccessError) {
         return "[ccc] " + socketAccessGuidance(formatContainerLifecycleCommandHint({
             workspacePath: error.workspacePath, runtime: error.runtime, profile: error.profile, operation: "rm",
-        }, platform));
+        }, platform), `${error.runtime} cp ${error.containerId?.slice(0, 12) ?? "<container>"}:/path/in/the/container .`);
     }
     if (!debug && !(error instanceof ContainerRestartRequiredError) && error instanceof Error && (error instanceof CccError || refusals.includes(error.name))) {
         const damaged = error instanceof CccError && error.code === "state-unreadable";
