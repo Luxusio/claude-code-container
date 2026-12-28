@@ -13,13 +13,12 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const projectRoot = resolve(__dirname, "..");
 // Source installs run before compilation; installed distributions use the embedded
 // provider package. Neither form depends on a workspace symlink in node_modules.
-const powershellModule = [
-    join(projectRoot, "packages", "device-lab", "providers", "state", "windows-system-powershell.mjs"),
-    join(projectRoot, "dist", "packages", "device-lab", "providers", "state", "windows-system-powershell.mjs"),
-].find(path => existsSync(path));
-if (!powershellModule) throw new Error("CCC provider runtime is missing; reinstall the complete package.");
-const { canonicalWindowsPowerShellPath, hiddenWindowsPowerShellArgs } = await import(pathToFileURL(powershellModule).href);
-const { withSharedMutationLock } = await import(pathToFileURL(join(dirname(powershellModule), "shared-mutation-lock.mjs")).href);
+// The packed CCC has single files of the workspace beside the complete provider package.
+const providerState = ["packages", join("dist", "packages")].map(root => join(projectRoot, root, "device-lab", "providers", "state"))
+    .find(directory => ["windows-system-powershell.mjs", "shared-mutation-lock.mjs"].every(name => existsSync(join(directory, name))));
+if (!providerState) throw new Error("CCC provider runtime is missing; reinstall the complete package.");
+const { canonicalWindowsPowerShellPath, hiddenWindowsPowerShellArgs } = await import(pathToFileURL(join(providerState, "windows-system-powershell.mjs")).href);
+const { withSharedMutationLock } = await import(pathToFileURL(join(providerState, "shared-mutation-lock.mjs")).href);
 const distFile = join(projectRoot, "dist", "index.js");
 const isWindows = process.platform === "win32";
 const runtimeProbeTimeout = 5000;
