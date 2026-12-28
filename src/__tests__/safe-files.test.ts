@@ -149,7 +149,9 @@ it.skipIf(windows).each(ways)("neither reads nor writes elsewhere while a progra
     const swap = spawn(process.execPath,["-e",`const fs = require("node:fs"), [real,outside,name] = process.argv.slice(1);
         // The other side makes the folder too when it is away.
         const now = run => { for (;;) try { return run(); } catch { try { fs.rmSync(name,{recursive:true,force:true}); } catch { /* once more */ } } };
-        for (;;) { now(() => fs.renameSync(real,name)); fs.renameSync(name,real); now(() => fs.symlinkSync(outside,name)); fs.unlinkSync(name); }`,join(root,"sub"),outside,join(root,"swapped")]);
+        // It rests now and then with the folder in place. On a busy computer a slow reader would never meet it otherwise.
+        const rest = new Int32Array(new SharedArrayBuffer(4));
+        for (let n = 0;; n++) { now(() => fs.renameSync(real,name)); if (n % 8 === 0) Atomics.wait(rest,0,0,2); fs.renameSync(name,real); now(() => fs.symlinkSync(outside,name)); fs.unlinkSync(name); }`,join(root,"sub"),outside,join(root,"swapped")]);
     const before = process.cwd();
     try {
         as(way);

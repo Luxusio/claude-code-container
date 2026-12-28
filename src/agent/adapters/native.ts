@@ -121,6 +121,8 @@ export function nativeArguments(provider: Provider, url: string, task?: string, 
     }
     if (provider === "codex") {
         return ["codex", ...(job ? ["exec", "--json"] : []), ...more,
+            // Its offer would stand before the conversation, and Enter would install another version for all of the user's terminals.
+            "-c", "check_for_update_on_startup=false",
             "-c", 'mcp_servers.ccc_agent.url="' + url + '/mcp"',
             "-c", 'mcp_servers.ccc_agent.bearer_token_env_var="CCC_AGENT_KEY"',
             ...(reports ? [reportTool,inputTool].flatMap(tool => ["-c", "mcp_servers." + reportServer + ".tools." + tool + '.approval_mode="approve"']) : []),

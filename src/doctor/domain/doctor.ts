@@ -24,7 +24,7 @@ export type DoctorLauncherObservation =
 export type DoctorCheck =
     | { kind: "runtime"; status: "ok"; info: DoctorRuntimeInfo; version: string | null }
     | { kind: "runtime"; status: "error"; info: DoctorRuntimeInfo } & DoctorEngineTrouble
-    /** Which engine it is could not be found out. */
+    /** Which engine it is could not be found out, or CCC cannot work with it as this user. */
     | { kind: "runtime-unknown"; status: "error"; reason: string }
     | { kind: "image"; status: DoctorSeverity; image: DoctorImageObservation; expectedVersion: string }
     | { kind: "container"; status: "ok" | "warn"; state: "running" | "stopped" | "missing"; name: string }

@@ -83,15 +83,18 @@ It shares nothing with this computer's folder, so what a tool does here never ch
   changed in the same file. What is removed here is removed there.
 - What a container changes stays in that copy. It never comes to this computer.
 - Logins are not copied. The profile keeps its own.
-- Conversations of Gemini and Antigravity are copied once, when the profile gets the folder, so that those from containers go on there. OpenCode has
-  its logins in the same database, so its earlier conversations can only be read. CCC lists those of this computer and of each profile.
-- A link is copied only if it is relative. Files over 32 MB, `~/.gemini/history` and downloaded packages are not copied.
+- Conversations of Gemini and Antigravity are copied when the profile gets the folder, so that those from containers go on there. As long as a container
+  of an earlier version is left, each start also copies what is new, but nothing over a conversation that a container has changed or deleted.
+  Copies keep the time of the original. CCC lists those of this computer and of each profile.
+- OpenCode has its logins in the same database, so its conversations are not copied. CCC lists those that containers of earlier versions held, but
+  cannot open them once that container is gone. `opencode export <id>` on this computer prints one.
+- A link is copied only if it is relative and among the settings. Files over 32 MB, `~/.gemini/history` and downloaded packages are not copied.
 - `ccc profile rm` removes the copy.
 
-A container from before containers had such folders was made with those of this computer. It goes on with them and gets nothing else,
-so its sign-ins and conversations stay. CCC says so once, when it uses the container for the first time, and copies nothing for it
-until it is made anew: in a terminal with `ccc rm` and then `ccc`, on the page with "교체" under "실행 환경". The new one has the folders above.
-Conversations of Gemini and Antigravity held in the old one meanwhile come along. Any other difference is still asked about.
+A container from before containers had such folders, one without the label `ccc.tools=own`, was made with those of this computer. It goes on with
+them and gets nothing else, so its sign-ins and conversations stay, also those of OpenCode. CCC says so once and notes the project in
+`~/.ccc/tools/<profile>/shared/`, so that the page knows where they are. A new container never gets those folders. To make one: in a terminal
+`ccc rm` and then `ccc`, on the page "교체" under "실행 환경". Any other difference is still asked about.
 
 ## Separate settings
 

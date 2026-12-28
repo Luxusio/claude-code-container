@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync, utimesSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 // eslint-disable-next-line n/no-unsupported-features/node-builtins -- as in the reader
@@ -41,6 +41,9 @@ it("reads a conversation of Antigravity", async () => {
     put(".ccc/tools/default/home/.gemini/antigravity-cli/brain/" + id + "/.system_generated/logs/transcript.jsonl",lines(
         {step_index:0,source:"USER_EXPLICIT",type:"USER_INPUT",created_at:"2026-12-01T00:00:00Z",content:"<USER_REQUEST>\n이어서\n</USER_REQUEST>"}));
     expect(await read("antigravity","docker")).toEqual([["user","이어서"]]);
+    // Somebody went on in a container that still shares the folder of this computer.
+    utimesSync(join(home,".ccc/tools/default/home/.gemini/antigravity-cli/brain",id,".system_generated/logs/transcript.jsonl"),1,1);
+    expect(await read("antigravity","docker")).toHaveLength(2);
 });
 
 it("says so when a conversation is gone or belongs to a tool that it cannot read", async () => { expect(await read("claude")).toBeUndefined(); expect(await read("gemini")).toBeUndefined(); });

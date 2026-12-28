@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { closeSync, constants, fchmodSync, fchownSync, fstatSync, fsyncSync, ftruncateSync, lstatSync, mkdirSync, opendirSync, openSync, readdirSync, readSync, realpathSync,
+import { closeSync, constants, fchmodSync, fchownSync, fstatSync, fsyncSync, ftruncateSync, futimesSync, lstatSync, mkdirSync, opendirSync, openSync, readdirSync, readSync, realpathSync,
     renameSync, rmdirSync, statSync, unlinkSync, writeFileSync, type Dirent } from "node:fs";
 import { open as openHandle, type FileHandle } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -292,8 +292,9 @@ export function makeFolders(root: string, path: string, mode = 0o777) {
     });
 }
 export interface Writing { mode?: number; /** The new file gets all of `mode`, also what the user's umask takes from others. */ exact?: boolean; /** Of folders that are made on the way. */ folders?: number; /** Waits until the disk has it. */ flush?: boolean }
-function fill(fd: number, bytes: string | Uint8Array, flush = false) {
+function fill(fd: number, bytes: string | Uint8Array, flush = false, time?: number) {
     writeFileSync(fd,bytes);
+    if (time !== undefined) futimesSync(fd,time / 1000,time / 1000);
     if (flush) fsyncSync(fd);
 }
 /** Opens a new file of a held folder, never one that a link of this name leads to. */
@@ -322,8 +323,8 @@ export function createBelow(root: string, path: string, bytes: string | Uint8Arr
         }
     });
 }
-/** Puts a file there in one step, whatever was there. Nobody ever reads half of it. */
-export function replaceBelow(root: string, path: string, bytes: string | Uint8Array, {mode = 0o666,folders,flush}: Writing = {}) {
+/** Puts a file there in one step, whatever was there. Nobody ever reads half of it. `time`: when it was written, in milliseconds, for a copy of another. */
+export function replaceBelow(root: string, path: string, bytes: string | Uint8Array, {mode = 0o666,folders,flush,time}: Writing & {time?: number} = {}) {
     const {folder,name} = parted(path);
     makeFolders(root,folder,folders);
     within(root,folder,({at,verify}) => {
@@ -331,7 +332,7 @@ export function replaceBelow(root: string, path: string, bytes: string | Uint8Ar
         verify();
         const fd = openSync(fresh,"wx",mode);
         try {
-            try { fill(fd,bytes,flush); } finally { closeSync(fd); }
+            try { fill(fd,bytes,flush,time); } finally { closeSync(fd); }
             verify();
             renameSync(fresh,join(at,name));
         } catch (error) {

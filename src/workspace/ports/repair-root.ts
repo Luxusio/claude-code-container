@@ -28,7 +28,7 @@ export interface RootWorkspaceRepairPorts<A extends WorkspaceRepairAuthority> {
     metadataMatches(path: string, snapshot: A["MetadataSnapshot"]): boolean;
     worktreeGitDirectory(path: string, snapshot: A["MetadataSnapshot"]): string | null;
     worktreeCommonDirectory(managementDirectory: string, snapshot: A["MetadataSnapshot"]): string;
-    worktreeBackpointer(path: string, snapshot: A["MetadataSnapshot"]): string | null;
+    worktreeBackpointer(path: string, snapshot: A["MetadataSnapshot"], tree: string): string | null;
     metadataBranchRef(snapshot: A["MetadataSnapshot"]): string | null;
     captureIndexContent(path: string): A["IndexContent"];
     metadataIndexMatches(path: string, expected: A["IndexContent"]): boolean;

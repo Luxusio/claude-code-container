@@ -23,7 +23,7 @@ export class Remotes {
     draw() {
         const {folder} = this.git, {status,refs,fetches} = folder, fetching = fetches.size > 0;
         const stopped = folder.blocked || (folder.busy ? "다른 변경을 처리하는 중입니다." : "");
-        const none = refs && !refs.remoteNames.length ? "연결된 원격 저장소가 없습니다." : refs ? "" : "브랜치를 아직 읽지 못했습니다.";
+        const none = refs && !refs.remoteNames.length ? "연결된 원격 저장소가 없습니다. 터미널에서 git remote add origin <주소>를 실행해 연결하세요." : refs ? "" : "브랜치를 아직 읽지 못했습니다.";
         const waits = fetching ? "가져오는 중입니다." : "";
         const pull = status?.operation ? "진행 중인 작업을 먼저 끝내세요." : status?.upstream ? this.target.follows ? "" : `이 브랜치는 원격이 아니라 이 컴퓨터의 ${status.upstream} 브랜치를 따라갑니다. 브랜치 목록에서 병합하세요.` : "현재 브랜치가 따라가는 원격 브랜치가 없습니다.";
         const push = !status?.head ? "커밋이 아직 없습니다." : status.detached ? "브랜치에 있을 때만 보낼 수 있습니다." : "";

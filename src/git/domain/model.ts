@@ -116,6 +116,8 @@ export interface Worktree {
     missing: boolean;
     /** Its drive does not answer, so nobody knows whether the folder is there. */
     away?: true;
+    /** `away` because it lies on another computer, which CCC does not contact unasked. */
+    elsewhere?: true;
     /** Registered inside a container. Only that container knows whether the folder exists. */
     container: boolean;
     /** Branches that an unfinished rebase or bisect in this copy will still move. */

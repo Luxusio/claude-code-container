@@ -14,7 +14,7 @@ const native = vi.hoisted(() => ({
 vi.mock("../../container/adapters/ssh-agent-link.js", () => ({ sshAgentLink: () => "/fixture/ssh-agent", pointSshAgentLink: () => {}, presentSshAgent: () => null, standInForAgent: () => undefined, startedWithAgent: () => true }));
 vi.mock("../../container/adapters/attached-folders.js", async original => ({ ...await original<typeof import("../../container/adapters/attached-folders.js")>(), canAttachFolders: () => false, attachedBefore: () => false }));
 vi.mock("../../folder-access.js", async original => ({ ...await original<typeof import("../../folder-access.js")>(), allowedFolders: () => [] }));
-vi.mock("../../container/adapters/isolated-network.js", () => ({ ensureIsolatedNetwork: () => "ccc-isolated" }));
+vi.mock("../../container/adapters/isolated-network.js", () => ({ ISOLATED_NETWORK: "ccc-isolated", ensureIsolatedNetwork: () => "ccc-isolated" }));
 vi.mock("child_process", async original => ({
     ...await original<typeof import("node:child_process")>(), spawnSync: native.spawn,
 }));

@@ -172,8 +172,8 @@ export function createEnvironments(ports: EnvironmentPorts) {
                 const {state,kept} = now.container, operation = latest(at.container);
                 const staysRunning = state === "running" && (kept || !now.sessions.length);
                 if (staysRunning || mayRun(seen?.container)) found.push({name:at.container,path:at.root,profile:at.profile,...now,operation:shown(operation)});
-                // Stopped, or it ends with its last session. Not asked about again, unless the project can come back.
-                else if (!active(operation) && !ports.roots(true).includes(at.root) && ["none","stopped","running"].includes(state)) ports.operations.update(all => {
+                // Stopped, or it ends with its last session. Not asked about again.
+                else if (!active(operation) && ["none","stopped","running"].includes(state)) ports.operations.update(all => {
                     const i = all.findIndex(o => o.id === operation?.id);
                     if (i >= 0) all.splice(i,1);
                 });

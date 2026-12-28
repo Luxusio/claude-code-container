@@ -7,8 +7,11 @@ const path = "../../scripts/claude-link/hooks/register.ts";
 async function claude() {
     const {register} = await import(path) as {register(on: (name: string, run: Handler) => void): void};
     const handlers = new Map<string,Handler>(), sent: {path: string; data: Record<string,unknown>}[] = [], orders: object[] = [], abort = vi.fn(() => Promise.resolve());
+    const notes: string[] = [], rows: {toolUses: object[]}[] = [], tools = [{name:"ToolSearch",description:"",mcp:false},{name:"Skill",description:"",mcp:false}], commands: {name: string; description: string; source: string}[] = [{name:"help",description:"Help",source:"builtin"}];
     let tick = () => Promise.resolve(), away = false, status = 200, entered: (value: object) => void = () => undefined, broken: (error: Error) => void = () => undefined;
-    const $ = {env:{get:(name: string) => Promise.resolve(name)},turn:{abort},clock:{every:(_ms: number, run: () => Promise<void>) => { tick = run; }},
+    const $ = {tool:{list:() => Promise.resolve(tools)},command:{list:() => Promise.resolve(commands)},session:{messages:() => Promise.resolve(rows),
+        append:({message}: {message: {content: {text: string}[]}}) => { notes.push(message.content[0].text); return Promise.resolve({}); }},
+        env:{get:(name: string) => Promise.resolve(name)},turn:{abort},clock:{every:(_ms: number, run: () => Promise<void>) => { tick = run; }},
         prompt:{submit:() => new Promise((done,fail) => { entered = done; broken = fail; })},
         http:{fetch:(url: string, {body}: {body: string}) => {
             const path = url.split("/link/")[1];
@@ -19,7 +22,7 @@ async function claude() {
     register((name,run) => { handlers.set(name,run); });
     const event = (name: string, e = {}) => handlers.get(name)!($,e,() => undefined);
     await event("session.start");
-    return {sent,abort,event,tick:() => tick(),order:(o: object) => { orders.push(o); },enter:() => { entered({}); },drop:() => { entered({drop:"busy"}); },fail:() => { broken(new Error("x")); },away(is: boolean) { away = is; },answers(with_: number) { status = with_; }};
+    return {notes,rows,tools,commands,sent,abort,event,tick:() => tick(),order:(o: object) => { orders.push(o); },enter:() => { entered({}); },drop:() => { entered({drop:"busy"}); },fail:() => { broken(new Error("x")); },away(is: boolean) { away = is; },answers(with_: number) { status = with_; }};
 }
 const prompt = {op:"prompt",ids:["m1"],text:"일",asUser:true};
 
@@ -66,4 +69,21 @@ it("does not say that Claude refused a prompt when nobody knows what became of i
     const c = await claude();
     c.order(prompt); await c.tick(); await c.tick(); c.fail(); await new Promise(done => setTimeout(done,0));
     expect(c.sent.at(-1)).toEqual({path:"refused",data:{ids:["m1"],unsure:true}});
+});
+
+it("tells which tools and skills there are, because Claude Code does not for a prompt of a plugin", async () => {
+    const c = await claude(), ask = async () => { c.order(prompt); await c.tick(); c.enter(); };
+    await ask();
+    expect(c.notes).toEqual([]);
+    c.tools.push({name:"mcp__notes__add",description:"Saves a note\nLong text",mcp:true}); c.commands.push({name:"notes:notes",description:"Short notes",source:"plugin"});
+    await ask();
+    expect(c.notes).toEqual(["Further tools of this session. Load one with ToolSearch before you call it:\n- mcp__notes__add: Saves a note\nSkills of this session, to be used with the Skill tool:\n- notes:notes: Short notes"]);
+    // Each one once, as long as the conversation is the same.
+    c.rows.push({toolUses:[]}); await ask();
+    expect(c.notes).toHaveLength(1);
+    c.rows.length = 0; await ask();
+    expect(c.notes).toHaveLength(2);
+    // Once a tool was used, Claude Code has listed them itself.
+    c.rows.push({toolUses:[{}]}); c.tools.push({name:"mcp__later__one",description:"",mcp:true}); await ask();
+    expect(c.notes).toHaveLength(2);
 });

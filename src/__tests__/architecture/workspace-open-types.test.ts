@@ -57,7 +57,7 @@ describe("workspace opening typed consumer", () => {
         const original = new Error("invalid branch");
         let locked = false;
         const ports: WorkspaceOpenPorts = {
-            path: () => "/source--invalid", projectId: () => "source-family",
+            path: () => "/source--invalid", mark: unexpected, projectId: () => "source-family",
             family: async (_projectId, attempt) => { locked = true; try { return await attempt(); } finally { locked = false; } },
             validateBranch: () => { expect(locked).toBe(true); throw original; },
             settle: unexpected, exists: unexpected, hasGitMetadata: unexpected, repairRoot: unexpected, assertOwner: unexpected,
