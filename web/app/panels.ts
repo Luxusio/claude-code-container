@@ -12,6 +12,7 @@ const all: PanelEntry[] = [
     {id:"automation",title:"자동화",place:"center",entry:"page",within:"home",load:() => import("../automation/panel")},
     {id:"accounts",title:"계정",place:"settings",entry:"settings",load:() => import("../accounts/panel")},
     {id:"tools",title:"AI 도구",place:"settings",entry:"settings",load:() => import("../tools/panel")},
+    {id:"borrow",title:"빌려줄 브라우저",place:"settings",entry:"settings",load:() => import("../borrow/panel")},
     {id:"plugins",title:"플러그인",place:"settings",entry:"settings",load:() => import("../plugins/panel")},
     {id:"integrations",title:"연동",place:"settings",entry:"settings",load:() => import("../integrations/panel")},
     {id:"archive",title:"보관한 대화",place:"settings",entry:"settings",load:() => import("../sessions/archive")},

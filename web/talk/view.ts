@@ -20,6 +20,7 @@ import { textarea, tooLong } from "../ui/atoms/input";
 import { h } from "../ui/element";
 import { loading } from "../ui/molecules/empty";
 import { details } from "../ui/molecules/layout";
+import { borrowedPicture } from "../borrow/picture";
 import { askCard } from "./ask";
 import { openFile, openPictures, pinMark, type Receiver } from "./viewer";
 import { parts, beganOtherwise, pending, summary, verbOf, type Answer, type Own, type Part } from "./model";
@@ -106,6 +107,17 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     /** Where the shown session works, for what helps after a failure. */
     const place = () => session ? scopeOf(session) : opening && {project:opening.project};
 
+    /** What CCC itself asks. No terminal shows that, so it stands above the terminal while the user looks at that. */
+    const own = h("div",{class:"talk-above",hidden:true}), ownCards = new Map<string,HTMLElement>();
+    const cardOf = (ask: NonNullable<Answer["asks"]>[number]) => askCard(ask,{terminal:acts.terminal,picture:(card,index) => borrowedPicture(app,session!.id,card,index),decide:(allow,answers) => act("물음에 답하기","talkAnswer",{id:ask.id,allow,...(answers ? {answers} : {})})});
+    function drawOwn() {
+        const open = session && root.hidden ? room().answer?.asks?.filter(a => a.own) ?? [] : [];
+        for (const id of ownCards.keys()) if (!open.some(a => a.id === id)) ownCards.delete(id);
+        for (const ask of open) if (!ownCards.has(ask.id)) ownCards.set(ask.id,cardOf(ask));
+        own.hidden = !open.length;
+        if (own.children.length !== open.length || open.some((a,i) => own.children[i] !== ownCards.get(a.id))) own.replaceChildren(...open.map(a => ownCards.get(a.id)!));
+    }
+
     /** One question after the other, each answered when something is new. */
     async function follow(of: Session) {
         const own = asking = new AbortController(), {signal} = own, mine = room();
@@ -124,6 +136,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                 for (const own of mine.own.values()) if (own.sent && !left.has(own.id)) mine.own.delete(own.id);
                 pause = 1000;
                 draw();
+                drawOwn();
                 acts.changed();
             } catch (error) {
                 if (signal.aborted) return;
@@ -344,7 +357,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                 : own.state === "waiting" && now.busy ? ["지금 하는 일이 끝나면 전달합니다",drop] : own.state === "sending" ? ["보내는 중"] : [];
             return h("div",{class:"talk-own"},...words(own.text),note.length > 0 && h("div",{class:"talk-note"},h("span",{class:"ui-quiet"},note[0]),...note.slice(1)));
         });
-        for (const ask of now.asks ?? []) put("ask:" + ask.id,"",() => askCard(ask,{terminal:acts.terminal,decide:(allow,answers) => act("물음에 답하기","talkAnswer",{id:ask.id,allow,...(answers ? {answers} : {})})}));
+        for (const ask of now.asks ?? []) put("ask:" + ask.id,"",() => cardOf(ask));
         if (!wanted.length) put("empty","",() => h("div",{class:"talk-mark" + (opening ? " talk-first" : "")},opening?.empty ?? "아직 나눈 대화가 없습니다"));
         stuck ||= toEnd || !log.childElementCount;
         for (const id of cards.keys()) if (!used.has(id)) cards.delete(id);
@@ -411,7 +424,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         if (session && wanted) void follow(session);
     }
     return {
-        root,
+        root,own,
         /** Its CLI has listened to the page, so nothing keeps the user in the terminal. While a server starts again the view stays as it is. */
         listens:(id: string) => rooms.known(id)?.listened === true,
         known:(id: string) => !!rooms.known(id)?.answer?.entries?.length,
@@ -432,6 +445,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                 drawFiles();
             }
             sync();
+            drawOwn();
             if (other) back = room().at;
             if (next || as) draw(back === undefined && (appears || other));
             if (focus && shown && !compose.hidden) field.focus();

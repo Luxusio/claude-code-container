@@ -1,0 +1,70 @@
+import type { Ask } from "../../../src/agent/application/asks.js";
+import type { Planned } from "../../../src/borrow/domain/index.js";
+import { bare } from "../../ui/atoms/bare";
+import { button } from "../../ui/atoms/button";
+import { marked } from "../../ui/atoms/marked";
+import { h, type Child } from "../../ui/element";
+import "./card.css";
+
+interface Acts { decide(allow: boolean, answers?: Record<string,string>): Promise<boolean>; picture(card: string, index: number): Promise<string | undefined> }
+const keys: Record<string,string> = {Enter:"Enter 키",Escape:"Esc 키",Tab:"Tab 키"};
+const quoted = (name = "") => name ? "‘" + (name.length > 60 ? name.slice(0,60) + "…" : name) + "’" : "표시한 곳";
+/** What a step does, in the order in which it is read. */
+function wordsOf({do:action,name,text = ""}: Planned): {line: string; typed?: string} {
+    switch (action) {
+        case "tap": return {line:quoted(name) + " 누르기"};
+        case "type": return text ? {line:quoted(name) + "에 쓰기",typed:text} : {line:quoted(name) + " 비우기"};
+        case "choose": return {line:quoted(name) + "에서 " + quoted(text) + " 고르기"};
+        case "key": return {line:(keys[text] ?? text + " 키") + " 누르기"};
+        case "scroll": return {line:text === "up" ? "위로 넘기기" : "아래로 넘기기"};
+        case "back": return {line:"이전 페이지로 가기"};
+        case "answer": return {line:"사이트가 묻는 " + quoted(name) + "에 " + (text === "yes" ? "‘확인’" : "‘취소’") + " 누르기"};
+    }
+}
+const hostOf = (address = "") => URL.canParse(address) ? new URL(address).host : address;
+/** Nothing holds such an agent back, so the user has to know that before they agree. */
+const local = (about: Ask["about"]) => !!about.local && h("p",{class:"borrow-local"},"다만 이 AI는 컨테이너 밖에서 실행 중이라, 묻지 않고 이 브라우저를 쓰는 것까지 막지는 못합니다. 컨테이너에서 실행하면 막을 수 있습니다.");
+const card = (ask: Ask, ...parts: Child[]) => h("div",{class:"ui-group talk-ask borrow-card",data:{ask:ask.id}},...parts);
+
+/** An agent asks for a signed-in browser, or for a further site in it. */
+export function lendCard(ask: Ask, {decide}: Acts) {
+    const {browser,address,reason,more} = ask.about, host = hostOf(address);
+    return card(ask,h("div",{class:"talk-why"},h("strong",{},more ? host + "도 열게 할까요?" : "로그인해 둔 브라우저를 AI에게 빌려줄까요?"),h("p",{},reason)),
+        h("div",{class:"talk-why ui-quiet"},h("code",{},address),h("p",{},(browser === host ? "" : "‘" + browser + "’ 브라우저에서 ") + "AI가 내 계정으로 이 사이트를 봅니다. 버튼을 누르거나 글을 쓰기 전에는 매번 묻습니다."),local(ask.about)),
+        h("div",{class:"ui-row"},button("이번만 빌려주기",() => decide(true),{kind:"main"}),button("이 프로젝트에는 항상 빌려주기",() => decide(true,{keep:"project"})),button("거절",() => decide(false))));
+}
+/** How wide the seen part of a picture is for its height. */
+const wide = 2.2;
+/** The part of the page with every place in it, or the whole page if they lie too far apart. In parts of the page's height. */
+function seenPart(shape: number, places: {y: number; height: number}[]) {
+    const part = Math.min(1,shape / wide), from = Math.min(...places.map(p => p.y)) / 100, to = Math.max(...places.map(p => p.y + p.height)) / 100;
+    if (!places.length) return {part,from:0};
+    return to - from > part * .8 ? {part:1,from:0} : {part,from:Math.min(1 - part,Math.max(0,(from + to - part) / 2))};
+}
+/** A picture of the page with a number at every place, as large as the page was, so that nothing moves when it arrives. */
+function shot(ask: Ask, index: number, steps: Planned[], numbered: boolean, {picture}: Acts) {
+    const image = h("img",{alt:"지금 화면"}), page = h("div",{class:"borrow-page"},image), root = h("div",{class:"borrow-shot",attrs:{"aria-busy":"true"}},page);
+    const places = steps.flatMap(({at},i) => at?.picture === index ? [{...at,i}] : []), [width,height] = ask.about.size.split("/").map(Number), {part,from} = seenPart(width / height,places);
+    for (const [name,value] of Object.entries({"--shape":width / height,"--part":part,"--from":from})) root.style.setProperty(name,String(value));
+    for (const at of places) {
+        const mark = h("span",{class:"borrow-mark"},numbered && h("b",{},String(at.i + 1)));
+        Object.assign(mark.style,{left:at.x + "%",top:at.y + "%",width:at.width + "%",height:at.height + "%"});
+        page.append(mark);
+    }
+    void picture(ask.id,index).then(found => {
+        root.ariaBusy = null;
+        if (found) { image.onload = image.onerror = () => { URL.revokeObjectURL(found); }; image.src = found; }
+        else root.replaceChildren(h("p",{class:"ui-quiet"},"화면 사진을 불러오지 못했습니다."));
+    });
+    return bare({class:"borrow-open",ariaLabel:"화면 전체 보기",onclick:() => { root.toggleAttribute("data-large"); }},root);
+}
+/** What an agent wants to do in the signed-in browser. The user agrees to exactly this. */
+export function actCard(ask: Ask, acts: Acts) {
+    const {address,reason,steps:given,pictures} = ask.about, steps = JSON.parse(given) as Planned[], isOne = steps.length === 1, all = steps.map(wordsOf);
+    const line = ({line,typed}: ReturnType<typeof wordsOf>) => [h("span",{},line),typed !== undefined && h("pre",{},...marked(typed))];
+    return card(ask,h("div",{class:"talk-why"},h("strong",{},"AI가 내 계정으로 이렇게 해도 될까요?"),h("p",{},reason)),
+        ...Array.from({length:Number(pictures)},(_,i) => shot(ask,i,steps,!isOne,acts)),
+        isOne ? h("div",{class:"borrow-steps"},...line(all[0])) : h("ol",{class:"borrow-steps"},...all.map(one => h("li",{},...line(one)))),
+        h("p",{class:"ui-quiet"},hostOf(address) + "의 내 계정에 실제로 반영됩니다."),
+        h("div",{class:"ui-row"},button("허락",() => acts.decide(true),{kind:"main"}),button("거절",() => acts.decide(false))));
+}

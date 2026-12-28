@@ -122,7 +122,7 @@ export function createSessions(ports: SessionPorts) {
     const agentsOf = (project: string) => ports.hosted(project)?.coordinator.registry;
     const pending = new Map<string,Promise<OwnerReplies["start"]>>(), deciding = new Map<string,number>();
     const folders = folderHolds(projects,ports.foldersBeingRemoved), talks = conversations(ports);
-    const {list,terminals,terminalsForStart} = sessionList({projects,owner,agentsOf,conversations:talks,elsewhere:ports.elsewhere,names,closed:ports.closed,restored:ports.restored,lost:ports.lost,report:ports.report});
+    const {list,terminals,terminalsForStart} = sessionList({projects,owner,agentsOf,asksOf:project => ports.hosted(project)?.coordinator.asks,conversations:talks,elsewhere:ports.elsewhere,names,closed:ports.closed,restored:ports.restored,lost:ports.lost,report:ports.report});
 
     async function checkListed(project: string, session: string) {
         if (!(await list(project)).sessions.some(s => s.id === session)) throw new ServerError("not-found","Refresh the session list.");

@@ -1,0 +1,154 @@
+// The rules of lending, with a stand-in for the browser. The real one is in borrow-browser.test.ts.
+import { expect, it, vi } from "vitest";
+import { createLoans } from "../borrow/application/loans.js";
+import { complete, isLooking, nameFor, siteOf, wrongIn, type Browser, type Note, type Step } from "../borrow/domain/index.js";
+import type { LoanPorts, Running } from "../borrow/ports/index.js";
+
+const one: Browser = {id:"b1",name:"shop.example",address:"https://shop.example/",at:1,agreed:[]};
+const holder = (session: string, project = "p1") => ({project,session,local:false});
+const wish = {address:"https://shop.example/orders",reason:"보려고"};
+const never = new AbortController().signal;
+
+function setUp({browsers = [structuredClone(one)],inUse = false,startFails = false}: {browsers?: Browser[]; inUse?: boolean; startFails?: boolean} = {}) {
+    const cards: {id: string; session: string; tool: string; about: Record<string,string>; decided(allow: boolean, keep: boolean): void}[] = [], told: {session: string; text: string}[] = [], notes: Note[] = [], opened: string[] = [], done: Step[][] = [];
+    let gone: (() => void) | undefined, over: (() => void) | undefined, ids = 0, closed = 0;
+    const running: Running = {
+        open:async address => { opened.push(address); },
+        see:async tab => ({address:opened.at(-1) ?? "",title:"",text:"tab " + (tab ?? 0),picture:Buffer.from("p")}),
+        plan:async steps => ({steps:steps.map(({do:action,text}) => ({do:action,text})),pictures:[Buffer.from("card")],size:{width:2,height:1},address:opened.at(-1)!,run:async () => { done.push(steps); return {done:steps.length}; }}),
+        log:() => ["error: x"],close:async () => { closed++; },
+    };
+    const ports: LoanPorts = {
+        browsers:() => browsers,
+        agree:(browser,project,site) => { browsers.find(b => b.id === browser)!.agreed.push({project,site}); },
+        inUse:async () => inUse,
+        start:async (_browser,ended) => { gone = ended; if (startFails) throw new Error("no window"); return running; },
+        ask(of,id,tool,about,decided) { cards.push({id,session:of.session,tool,about,decided}); return true; },
+        withdraw(_of,id) { const at = cards.findIndex(c => c.id === id); if (at >= 0) cards.splice(at,1); },
+        tell({session},text) { told.push({session,text}); },
+        note:note => { notes.push(note); },forget:session => { notes.splice(0,notes.length,...notes.filter(n => n.session !== session)); },
+        changed:vi.fn(),id:() => "id" + ++ids,
+        patience:signal => new Promise(end => { over = end; signal.addEventListener("abort",() => { end(); }); }),
+        report:error => { throw error; },
+    };
+    const loans = createLoans(ports);
+    const card = async () => { await vi.waitFor(() => { expect(cards.length).toBeGreaterThan(0); }); return cards.shift()!; };
+    return {loans,cards,told,notes,opened,done,card,browsers,wait:() => { over!(); },leave:() => { gone!(); },closed:() => closed,
+        async lent(session = "s1") { const got = loans.borrow(holder(session),wish,never); (await card()).decided(true,false); return got; }};
+}
+const tap: Step[] = [{do:"tap",ref:"e1"}];
+
+it("opens nothing before the user agrees, and then only the site they agreed to", async () => {
+    const {loans,card,opened} = setUp(), first = loans.borrow(holder("s1"),wish,never), asked = await card();
+    expect(asked).toMatchObject({tool:"device_borrow",about:{address:wish.address,site:"https://shop.example",reason:"보려고"}});
+    expect(opened).toEqual([]);
+    asked.decided(true,false);
+    expect(await first).toMatchObject({state:"open",address:wish.address});
+    expect(await loans.borrow(holder("s1"),{...wish,address:"https://shop.example/two"},never)).toMatchObject({state:"open"});
+    const other = loans.borrow(holder("s1"),{...wish,address:"https://bank.example/"},never), second = await card();
+    expect(second.about).toMatchObject({site:"https://bank.example",more:"yes"});
+    second.decided(false,false);
+    expect(await other).toMatchObject({state:"refused"});
+    expect(opened).toEqual([wish.address,"https://shop.example/two"]);
+    // The no was about the other site.
+    expect(await loans.see("s1")).toMatchObject({state:"open"});
+});
+it("remembers a yes for the project and the site, not for others", async () => {
+    const {loans,card,cards} = setUp(), first = loans.borrow(holder("s1"),wish,never);
+    (await card()).decided(true,true);
+    await first;
+    await loans.giveBack("s1");
+    expect(await loans.borrow(holder("s2"),wish,never)).toMatchObject({state:"open"});
+    await loans.giveBack("s2");
+    void loans.borrow(holder("s3","p2"),wish,never);
+    expect((await card()).session).toBe("s3");
+    expect(cards).toEqual([]);
+});
+it("carries out a tap only after a yes, and scrolls without one", async () => {
+    const {loans,card,cards,done,lent} = setUp();
+    await lent();
+    expect(await loans.act("s1",[{do:"scroll",text:"down"}],"보려고",never)).toMatchObject({state:"done"});
+    expect(cards).toEqual([]);
+    const no = loans.act("s1",tap,"주문",never), first = await card();
+    expect(loans.picture("s1",first.id,0)?.toString()).toBe("card");
+    expect(loans.picture("s2",first.id,0)).toBeUndefined();
+    first.decided(false,false);
+    expect(await no).toMatchObject({state:"refused"});
+    expect(done).toHaveLength(1);
+    const yes = loans.act("s1",[...tap,{do:"scroll",text:"up"}],"주문",never);
+    (await card()).decided(true,false);
+    expect(await yes).toMatchObject({state:"done",done:2});
+    expect(done).toHaveLength(2);
+});
+it("tells a late decision as a message, without words of the page", async () => {
+    const {loans,card,told,wait,done,lent} = setUp();
+    await lent();
+    const act = loans.act("s1",tap,"주문",never), asked = await card();
+    wait();
+    expect(await act).toMatchObject({state:"asked"});
+    expect(await loans.act("s1",tap,"주문",never)).toMatchObject({state:"asked"});
+    expect(done).toEqual([]);
+    asked.decided(true,false);
+    await vi.waitFor(() => { expect(told).toHaveLength(1); });
+    expect(told[0].text).toContain("borrowed_see");
+    expect(told[0].text).not.toContain("tab 0");
+    expect(done).toHaveLength(1);
+});
+it("gives a browser to one session at a time, also while the first still waits for the user", async () => {
+    const {loans,card,notes,closed} = setUp(), first = loans.borrow(holder("s1"),wish,never);
+    expect(await loans.borrow(holder("s2"),wish,never)).toMatchObject({state:"in use"});
+    const asked = await card();
+    asked.decided(false,false);
+    await first;
+    expect(notes).toEqual([]);
+    const second = loans.borrow(holder("s2"),wish,never);
+    (await card()).decided(true,false);
+    await second;
+    expect(loans.holder("b1")).toEqual({project:"p1",session:"s2"});
+    expect(notes).toEqual([{session:"s2",project:"p1",browser:"b1"}]);
+    await loans.sessionEnded("s2");
+    expect(closed()).toBe(1);
+    expect(notes).toEqual([]);
+    expect(loans.holder("b1")).toBeUndefined();
+});
+it("takes everything away at once when the user takes the browser back or closes it", async () => {
+    const {loans,card,cards,told,leave,lent} = setUp();
+    await lent();
+    void loans.act("s1",tap,"주문",never);
+    await vi.waitFor(() => { expect(cards).toHaveLength(1); });
+    await loans.takeBack("b1");
+    expect(cards).toEqual([]);
+    expect(told.at(-1)!.text).toContain("took the browser back");
+    expect(await loans.act("s1",tap,"주문",never)).toMatchObject({state:"refused"});
+    const again = loans.borrow(holder("s1"),wish,never);
+    (await card()).decided(true,false);
+    await again;
+    leave();
+    await vi.waitFor(() => { expect(loans.holder("b1")).toBeUndefined(); });
+    expect(told.at(-1)!.text).toContain("was closed");
+});
+it("says what is missing: no browser, several, a window for signing in, one that does not start", async () => {
+    expect(await setUp({browsers:[]}).loans.borrow(holder("s1"),wish,never)).toMatchObject({state:"refused",next:expect.stringContaining("빌려줄 브라우저")});
+    const two = setUp({browsers:[structuredClone(one),{...structuredClone(one),id:"b2",name:"둘째"}]});
+    expect(await two.loans.borrow(holder("s1"),wish,never)).toMatchObject({state:"choose"});
+    void two.loans.borrow(holder("s1"),{...wish,browser:"둘째"},never);
+    expect((await two.card()).about.browser).toBe("둘째");
+    expect(await setUp({inUse:true}).loans.borrow(holder("s1"),wish,never)).toMatchObject({state:"in use",why:expect.stringContaining("sign-in window")});
+    const broken = setUp({startFails:true}), got = broken.loans.borrow(holder("s1"),wish,never);
+    (await broken.card()).decided(true,false);
+    expect(await got).toMatchObject({state:"refused",why:expect.stringContaining("no window")});
+    expect(broken.loans.holder("b1")).toBeUndefined();
+});
+it("opens only pages of the web", async () => {
+    const {loans,cards} = setUp();
+    for (const address of ["file:///etc/passwd","javascript:alert(1)","chrome://settings","https://shop.example@bad.example/","data:text/html,x"]) expect(await loans.borrow(holder("s1"),{...wish,address},never)).toMatchObject({state:"refused"});
+    expect(cards).toEqual([]);
+    expect([siteOf(complete("shop.example/a")),siteOf(complete("localhost:3000"))]).toEqual(["https://shop.example","http://localhost:3000"]);
+    expect(nameFor("https://a.example/x",["a.example"])).toBe("a.example 2");
+});
+it("knows which steps change nothing and which make no sense", () => {
+    expect(isLooking([{do:"scroll",text:"up"}])).toBe(true);
+    for (const step of [{do:"tap",ref:"e1"},{do:"back"},{do:"key",text:"Enter"},{do:"answer",text:"no"}] as Step[]) expect(isLooking([{do:"scroll",text:"up"},step])).toBe(false);
+    for (const step of [{do:"tap"},{do:"type",ref:"e1"},{do:"scroll",text:"left"},{do:"answer",text:"maybe"}] as Step[]) expect(wrongIn([step])).toContain("Step 1");
+    expect(wrongIn([{do:"back"},{do:"type",ref:"e1",text:""}])).toBeUndefined();
+});

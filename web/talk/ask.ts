@@ -5,10 +5,11 @@ import { input } from "../ui/atoms/input";
 import { marked } from "../ui/atoms/marked";
 import { h } from "../ui/element";
 import { verbOf } from "./model";
+import { actCard, lendCard } from "../borrow/parts/card";
 import { bare } from "../ui/atoms/bare";
 
 /** `decide` tells whether the answer arrived. */
-interface Acts { decide(allow: boolean, answers?: Record<string,string>): Promise<boolean>; terminal(): void }
+interface Acts { decide(allow: boolean, answers?: Record<string,string>): Promise<boolean>; terminal(): void; /** A picture that belongs to the card. Nothing if it is gone. */ picture(card: string, index: number): Promise<string | undefined> }
 /** By question. The card of a question is built anew whenever the user comes back to it. */
 interface Written { picked: string[]; own: string }
 const drafts = createDrafts<Map<string,Written>>({fresh:() => new Map(),written:all => [...all.values()].some(w => w.picked.length > 0 || !!w.own.trim()),join:(a,b) => new Map([...a,...b])});
@@ -27,6 +28,8 @@ function folderCard(ask: Ask, {decide}: Acts) {
 /** What the CLI wants to know. Its terminal shows the same, and the first answer counts. */
 export function askCard(ask: Ask, acts: Acts) {
     if (ask.tool === "folder_request") return folderCard(ask,acts);
+    if (ask.tool === "device_borrow") return lendCard(ask,acts);
+    if (ask.tool === "borrowed_act") return actCard(ask,acts);
     const more = button("터미널에서 답하기",acts.terminal,{kind:"quiet"}), deciding: HTMLButtonElement[] = [];
     /** Only the first answer counts. The card stays locked until the session has gone on and the card goes away. */
     async function decide(allow: boolean, answers?: Record<string,string>) {

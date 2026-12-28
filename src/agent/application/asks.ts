@@ -11,12 +11,18 @@ interface Open { ask: Ask; at: number; heard: number; holding: number; decision?
 const silence = 4000;
 
 /** Questions that a CLI shows in its terminal and at the same time asks CCC. Whoever answers first decides, and the CLI takes back the other one. */
-export function createAsks(now: () => number) {
+/** `changed`: CCC itself asks something for a session, or does not any more. */
+export function createAsks(now: () => number, changed: (session: string) => void = () => undefined) {
     const sessions = new Map<string,Map<string,Open>>();
     function openOf(session: string) {
         const all = sessions.get(session);
         for (const [id,one] of all ?? []) if (!one.decided && !one.holding && now() - one.heard > silence) all!.delete(id);
         return all;
+    }
+    /** How long CCC itself has been asking something for this session. */
+    function since(session: string): number | undefined {
+        const open = [...sessions.get(session)?.values() ?? []].filter(o => o.decided && !o.decision);
+        return open.length ? Math.min(...open.map(o => o.at)) : undefined;
     }
     return {
         /** The hook of the CLI holds this until the user has decided. Undefined: not yet, it asks again. */
@@ -47,9 +53,13 @@ export function createAsks(now: () => number) {
             const all = sessions.get(session) ?? new Map<string,Open>();
             sessions.set(session,all);
             all.set(ask.id,{ask,at:now(),heard:now(),holding:0,decided});
+            changed(session);
         },
+        /** CCC does not need the answer any more. */
+        withdraw(session: string, id: string) { if (sessions.get(session)?.delete(id)) changed(session); },
         /** Whether CCC itself asks something for this session. */
-        pending:(session: string) => [...sessions.get(session)?.values() ?? []].some(o => o.decided && !o.decision),
+        pending:(session: string) => since(session) !== undefined,
+        since,
         answer(session: string, id: string, decision: Decision): Promise<void> | void {
             const one = openOf(session)?.get(id);
             if (!one || one.decision || one.over) throw new AgentError("answered","This was answered already.");
@@ -61,9 +71,10 @@ export function createAsks(now: () => number) {
                 try { await one.decided!(decision); }
                 catch (error) { delete one.decision; throw error; }
                 sessions.get(session)?.delete(id);
+                changed(session);
             })();
         },
-        read:(session: string) => [...openOf(session)?.values() ?? []].filter(o => !o.decision && !o.over).map(o => ({...o.ask,at:o.at})),
+        read:(session: string) => [...openOf(session)?.values() ?? []].filter(o => !o.decision && !o.over).map(o => ({...o.ask,at:o.at,...(o.decided ? {own:true as const} : {})})),
         forget:(session: string) => { sessions.delete(session); },
     };
 }

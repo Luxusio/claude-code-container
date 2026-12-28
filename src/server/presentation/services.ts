@@ -27,6 +27,7 @@ export interface Services {
     applets?: AppletService;
     threads?: ThreadService;
     talk?: TalkService;
+    borrow?: BorrowService;
 }
 
 /** src/applet. The small apps on 홈. */
@@ -35,6 +36,11 @@ export interface AppletService {
     tools(server: McpServer, caller: {session: string; project: string}): void;
 }
 
+/** src/borrow. Browsers of the user that agents borrow. */
+export interface BorrowService {
+    /** The caller has checked who asks. */
+    tools(server: McpServer, project: string, session: string): void;
+}
 /** src/task. The tasks that sessions report and the user follows. */
 export interface TaskService {
     /** Offers a session its tools for tasks. The caller has checked who asks. */

@@ -5764,6 +5764,77 @@
    "type": "array"
   }
  },
+ "borrow/browsers.json": {
+  "1": {
+   "items": {
+    "properties": {
+     "address": {
+      "type": "string"
+     },
+     "agreed": {
+      "items": {
+       "properties": {
+        "project": {
+         "type": "string"
+        },
+        "site": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "project",
+        "site"
+       ],
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "at": {
+      "type": "number"
+     },
+     "id": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "name",
+     "address",
+     "at",
+     "agreed"
+    ],
+    "type": "object"
+   },
+   "type": "array"
+  }
+ },
+ "borrow/notes.json": {
+  "1": {
+   "items": {
+    "properties": {
+     "browser": {
+      "type": "string"
+     },
+     "project": {
+      "type": "string"
+     },
+     "session": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "session",
+     "project",
+     "browser"
+    ],
+    "type": "object"
+   },
+   "type": "array"
+  }
+ },
  "containers/folders.json": {
   "1": {
    "properties": {

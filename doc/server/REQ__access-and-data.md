@@ -64,6 +64,9 @@ Every change of a schema counts, also a new optional field, one more allowed val
 | `assistant/conversation.jsonl` | The conversation of the user with their main agent | Text. [It outlives the CLI that answers, and a restart](../assistant/GUIDE__main-agent.md) |
 | `assistant/folder/` | Working folder of the main agent, which writes no files | No |
 | `assistant/state.json` | Session of the main agent, sessions that got work from it, turns that are left, last entry that the user saw | Result or reason of the last report of each session, as in `tasks/<project>.json` |
+| `borrow/browsers.json` | Browsers that the user lends to agents: name, address, projects that need not ask for a site | No |
+| `borrow/browsers/<id>/` | Folder of such a browser | Login. [It is what the user lends](../borrow/REQ__signed-in-browser.md), and goes when they delete the browser |
+| `borrow/notes.json` | Sessions that have a browser or wait for one | No |
 | `claude-link/` | Copy of the extension that hands messages of CCC to Claude, and what Claude writes next to it. In `hooks/` the copies of `scripts/agent-hooks` that running sessions use | No |
 | `automation/rules.json` | Automation rules: triggers, steps with their prompts and code, earlier versions | Text that the user entered. [A rule starts by itself, also after a restart](../automation/GUIDE__automation-engine.md#rules) |
 | `automation/before.json` | IDs of events that were there before CCC began to watch for an automation, and whether they may start it | No |
