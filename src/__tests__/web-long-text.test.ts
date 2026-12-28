@@ -136,7 +136,8 @@ it("shows what was written and not sent wherever the same conversation is open",
 
 /** A page that can be loaded anew, with the disk it keeps. */
 function pages(disk = new Map<string,Words>()) {
-    const rows: Rows = {all:() => Promise.resolve([...disk.values()]),claim:() => Promise.resolve([]),close() {},
+    const rows: Rows = {all:() => Promise.resolve([...disk.values()]),close() {},
+        claim:(client,all) => { for (const w of all) disk.set(w.key,{...w,client}); return Promise.resolve([...all]); },
         put:(client,all) => { for (const {key,at,text} of all) if (text === undefined) disk.delete(key); else disk.set(key,{key,client,at,text}); return Promise.resolve(); }};
     const s = {id:"s",project:"p",state:"running",refs:{runtime:"claude"}} as never, thread = opened({key:"thread s"});
     const own = {...app().app,request:() => new Promise(() => undefined)} as unknown as App;
@@ -179,9 +180,17 @@ it.each([false,true])("shows it on the page of a session that goes on under anot
     page.beside("again"); expect(page.field().value).toBe("쓰던 말");
 });
 
+it("keeps words for the session of now away from an earlier one whose window was closed", async () => {
+    const left = [["talk-of a",{key:"thread s",since:1}],["talk thread s",{draft:"먼저 쓴 말",since:1}]].map(([name,value],i): [string,Words] => ["gone " + i,{key:"gone " + i,client:"gone",at:i + 1,text:JSON.stringify([name,JSON.stringify(value)])}]);
+    const page = await pages(new Map(left))();
+    page.beside("b"); await vi.waitFor(() => { expect(page.field().value).toBe("먼저 쓴 말"); });
+    type(page.field(),"지금 세션에"); await page.kept(); page.alone("a"); await settle(20);
+    expect(page.field().value).toBe(""); page.beside("b"); expect(page.field().value).toBe("지금 세션에");
+});
+
 it.each([["talk s","talk-of s"],["talk-of s","talk s"]])("shows what closed windows left, also if %s comes first", async (...order) => {
     // One window showed the session by itself, the other one the conversation of the project.
-    const left: Words[] = [["talk s",{draft:"다음 질문"}],["talk-of s","thread s"]].map(([name,value],i) => ({key:"gone " + i,client:"gone",at:i + 1,text:JSON.stringify([name,JSON.stringify(value)])}));
+    const left: Words[] = [["talk s",{draft:"다음 질문"}],["talk-of s",{key:"thread s",since:1}]].map(([name,value],i) => ({key:"gone " + i,client:"gone",at:i + 1,text:JSON.stringify([name,JSON.stringify(value)])}));
     const waiting = new Map<string,() => void>(), rows: Rows = {all:() => Promise.resolve(left),put:() => Promise.resolve(),close() {},
         claim:(_,all) => new Promise(done => { waiting.set((JSON.parse(all[0].text!) as string[])[0],() => { done([...all]); }); })};
     vi.resetModules();
