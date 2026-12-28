@@ -49,9 +49,9 @@ export function createHyperVImagePreparation(ports: HyperVImagePreparationPorts)
         const stagedSource = await ports.stageFile(ports.resolvePath(ports.cwd), sourceImage, ownerProfileRoot, "hyper-v-base-image-source", deadlineAt);
         let removeStagedSource = true;
         let recorded = false;
-        let publishedIdentity: { dev: number; ino: number } | null = null;
+        let publishedIdentity: { dev: bigint; ino: bigint } | null = null;
         let manifestTemporaryPath: string | null = null;
-        let publishedManifestIdentity: { dev: number; ino: number } | null = null;
+        let publishedManifestIdentity: { dev: bigint; ino: bigint } | null = null;
         const storage = async (readPartitionStyle: boolean, cleanup = false) => {
             const stage = await effects.storage(
                 ownerProfileRoot, stagedSource, readPartitionStyle,

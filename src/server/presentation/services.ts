@@ -59,6 +59,8 @@ export interface TalkService {
     shown(project: string, of: {session?: string; conversation?: string}): ShownNow[];
     /** Paths of the copies that CCC keeps of what a session showed since then. */
     since(project: string, session: string, at: number): string[];
+    /** Whether Claude Code of this computer still has this conversation. */
+    isKept(conversation: string): Promise<boolean>;
 }
 /** src/thread. The main session of a project and its threads, as the coordinator meets them. */
 export interface ThreadService {
@@ -183,6 +185,9 @@ export interface EnvironmentService {
      *  Throws like the start for a choice that never works: `invalid`, `unsupported` (Local with a CCC profile), `archived`, or a folder that is gone. */
     ready(request: {project: string; checkout?: string} & Partial<EnvironmentChoice>): Promise<EnvironmentChoice & ({ready: true}
         | {ready: false; reason: "none" | "stopped" | "busy" | "unavailable" | "unverified" | "profile-missing" | "replace-needed"; /** For `unavailable`: what a start would be refused with. */ code?: string})>;
+    /** Deletes containers of a folder that was removed, unless one runs again. Work of connected accounts moves to the profile first.
+     *  Answers the names of those that stay. */
+    discard(path: string, names: string[]): Promise<string[]>;
     /** Offers a session its tool to ask for a folder of the computer. The caller has checked who asks. */
     tools(server: McpServer, project: string, session: string): void;
 }

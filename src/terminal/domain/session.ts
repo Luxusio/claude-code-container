@@ -5,6 +5,9 @@ import type { Origin } from "./origin.js";
 /** Terminals of one project, and apart from them its sessions without a terminal. */
 export const maxRunning = 8;
 
+/** In place of a window: nobody types into this session yet, so the first window that shows it may. Owners of earlier versions take it for a window. */
+export const nobody = "00000000-0000-0000-0000-000000000000";
+
 // "lost": the owner died and the process is gone. "unknown": it may still run,
 // but nobody holds its terminal. Neither state is ever restarted implicitly.
 export type TerminalState = "running" | "exited" | "lost" | "unknown";

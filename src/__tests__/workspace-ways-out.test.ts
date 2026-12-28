@@ -451,7 +451,7 @@ describe("commits in other repositories of a workspace", () => {
             git(at(),"clone","-q",origin,own); git(own,"fetch","-q","--tags"); git(own,"checkout","-q","v1");
             expect(lostAlsoWithForce(folder,path).refusals).toEqual([]);
             git(own,"checkout","-q","main");
-            expect(await kept(folder,own,commit(own))).toContain("push them");
+            expect(await kept(folder,own,commit(own,name))).toContain("push them");
             git(own,"push","-q","origin","HEAD:refs/heads/" + name.replace("/","-"));
             expect(lostAlsoWithForce(folder,path).refusals).toEqual([]);
             git(own,"checkout","-q","--detach");
@@ -588,7 +588,7 @@ it("names the program that has a file open, and not a change that nobody made", 
 });
 it("says on Windows that another program keeps a folder, and repeats any other error", () => {
     const fails = (code: string, platform: NodeJS.Platform) => () => moveAside("C:/shop--side","C:/aside",() => { throw Object.assign(new Error(code + ": rename"),{code}); },platform);
-    for (const code of ["EPERM","EBUSY","EACCES"]) expect(fails(code,"win32")).toThrow(/^Another program uses "C:\/shop--side" .* Close that program/);
+    for (const code of ["EPERM","EBUSY","EACCES"]) expect(fails(code,"win32")).toThrow(/^Another program uses C:\/shop--side .* Close that program/);
     expect(fails("ENOSPC","win32")).toThrow("ENOSPC: rename");
     expect(fails("EPERM","linux")).toThrow("EPERM: rename");
 });

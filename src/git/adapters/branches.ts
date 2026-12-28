@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { ServerError } from "../../server/adapters/errors.js";
 import { lastValue } from "./settings.js";
 import type { Outcome, Preview, Worktree } from "../domain/model.js";
@@ -11,7 +11,7 @@ import { aliases } from "./reading.js";
 import { commitOf, digest, fileState, followedBy, identify, isAncestor, operation, published, repeated, series, snapshot, staged as stagedFiles, upcoming, type Repository, type Snapshot } from "./repository.js";
 import { maybe, read, text, write } from "./run.js";
 import { restIn, strangeText, unasked } from "./stopped.js";
-import { absent, applied, displaced, hidden, protect, written as files } from "./unsaved.js";
+import { absent, applied, displaced, hidden, protect, written as files, type Target } from "./unsaved.js";
 
 const short = (ref: string) => ref.replace(/^refs\/(heads|remotes)\//,"");
 export const usedBy = <W extends Pick<Worktree,"branch" | "holds">>(list: W[], ref: string) => list.find(w => w.branch === ref || w.holds?.includes(ref));
@@ -21,6 +21,13 @@ const carried = (now: Snapshot) => now.all.length ? [`커밋하지 않은 변경
 
 /** Git gives a folder without a commit the files of the first one, but forgets what is staged there. */
 const newborn = (now: Snapshot) => !now.head && now.all.some(row => row.layer === "staged") ? blocked("staged","아직 커밋이 없는 폴더라서 스테이징한 내용이 사라질 수 있습니다. 먼저 커밋하거나 스테이징을 해제하세요.") : undefined;
+/** What stops Git from going to a commit that has these files. Of a folder that makes room for a file, Git also deletes what is only staged in there. */
+async function inTheWay(repo: Repository, now: Snapshot, writes: Target[]) {
+    const files = new Set(writes.flatMap(target => target.rule === "gone" ? [] : [target.path]));
+    const isBelow = (path: string) => { for (let at = dirname(path); at !== "."; at = dirname(at)) if (files.has(at)) return true; return false; };
+    const lost = now.all.filter(row => row.layer === "staged" && ["A","C","R"].includes(row.code) && isBelow(row.path)).map(row => row.path);
+    return lost.length ? blocked("staged","새로 스테이징한 파일이 있는 폴더 자리에 같은 이름의 파일이 들어와 지워지게 됩니다. 먼저 커밋하거나 stash에 넣으세요: " + names(lost)) : await protect(repo,writes);
+}
 /** The folder that is on this branch, although the branch has no commit yet. Git would show every file there as deleted once it has one. */
 export const awaited = <W extends Pick<Worktree,"branch" | "path">>(list: W[], ref: string) => {
     // Their disks take "Main" and "main" for one file.
@@ -67,7 +74,7 @@ export async function switchBranch({repo,now,around}: Context, {branch}: Of<"swi
     const reason = unfinished(now) ?? newborn(now) ?? (!branch.startsWith("refs/heads/") ? blocked("invalid","로컬 브랜치를 선택하세요.") : !target ? blocked("missing","브랜치가 더 이상 없습니다.")
         : short(branch).startsWith("-") ? blocked("invalid-name","-로 시작하는 브랜치는 Git이 옵션으로 읽습니다. 먼저 이름을 바꾸세요.")
         : other ? blocked("branch-in-use","다른 작업 사본에서 사용 중인 브랜치입니다: " + other.path) : now.branch === short(branch) ? blocked("same","이미 이 브랜치에서 작업 중입니다.")
-        : await protect(repo,await files(repo,now.head,target)));
+        : await inTheWay(repo,now,await files(repo,now.head,target)));
     const left = reason ? undefined : await loose(repo,now,target!);
     return plan({head:now.head,branch:now.branch,target:target ?? "gone",sessions:sessionIds(sessions)},{...left?.facts,branch:now.branch,target:short(branch),targetSha:target,
         files:target && now.head ? (await compare(repo,now.head,target)).files : []},() => switchTo(repo,branch),
@@ -88,7 +95,7 @@ export async function createBranch({repo,now,around}: Context, request: Of<"bran
     const remote = remotes.find(r => there?.startsWith(r + "/")), {restore} = request;
     if (tracked && !remote) throw new ServerError("invalid","원격 브랜치를 선택하세요.");
     const reason = !from ? blocked("missing","시작할 커밋이 더 이상 없습니다.") : taken ? blocked("name-taken","같은 이름의 브랜치가 있습니다.")
-        : awaited(list.filter(w => !w.here),ref) ?? (enters ? unfinished(now) ?? newborn(now) ?? await protect(repo,await files(repo,now.head,from)) : undefined);
+        : awaited(list.filter(w => !w.here),ref) ?? (enters ? unfinished(now) ?? newborn(now) ?? await inTheWay(repo,now,await files(repo,now.head,from)) : undefined);
     const left = enters && !reason ? await loose(repo,now,from!) : undefined;
     return plan({from:from ?? "gone",name:taken ?? "free",...(enters ? {head:now.head,branch:now.branch,sessions:sessionIds(sessions)} : {})},
         {...left?.facts,target:name,targetSha:from},async () => {
@@ -169,7 +176,7 @@ export async function merge({repo,now,around}: Context, {source,mode}: Of<"merge
     for (const {path} of writes) touched.add(path);
     // If Git refuses a merge, it still puts back files whose edits are hidden from it.
     const quiet = known || forward ? [] : (await hidden(repo)).filter(path => touched.has(path));
-    const reason = known ?? (quiet.length ? blocked("hidden","Git에 숨긴 수정(assume-unchanged, skip-worktree)과 겹칩니다. 숨김을 풀고 커밋하거나 파일을 다른 곳으로 옮기세요: " + names(quiet)) : await protect(repo,writes));
+    const reason = known ?? (quiet.length ? blocked("hidden","Git에 숨긴 수정(assume-unchanged, skip-worktree)과 겹칩니다. 숨김을 풀고 커밋하거나 파일을 다른 곳으로 옮기세요: " + names(quiet)) : await inTheWay(repo,now,writes));
     return plan(ids,{branch:now.branch,head:now.head,target:short(source),targetSha:sha,base,fastForward,commits:incoming.commits,commitCount:incoming.total,files:incomingFiles,conflicts:outlook?.conflicts},run,{...reason,warnings:sessionWarning(sessions)});
 }
 export async function rebase({repo,now,around}: Context, {onto}: Of<"rebase">): Promise<Plan> {
@@ -289,6 +296,8 @@ export async function proceed({repo,now}: Context, {kind}: Of<"continue" | "skip
     if (left.length && kind !== "abort") { const {commits:next,total} = await commits(repo,["--no-walk=unsorted",...left]); Object.assign(facts,{commits:next,commitCount:total}); }
     // Also what somebody committed in between, since a stop later in the series lets Git go back over it.
     if (queue && began && kind === "abort") { const {commits:lost,total} = await commits(repo,[now.head,"--not",began]); Object.assign(facts,{lost,commitCount:total}); }
+    // Of a rebase only what the branch did not have before: a copy of one of its commits is no loss.
+    if (active?.kind === "rebase" && began && kind === "abort") { const {commits:lost,total} = await commits(repo,["--cherry-pick","--right-only",began + "..." + now.head,...(active.other ? ["--not",active.other] : [])]); Object.assign(facts,{lost,commitCount:total}); }
     const remains = left.length ? ["-m","--first-parent","--no-walk=unsorted",...(active?.kind === "revert" ? ["-R"] : []),...left]
         : active?.kind === "rebase" && active.original && active.other ? [active.original,"--not",active.other] : undefined;
     const own = new Set(now.all.flatMap(row => row.layer === "unstaged" ? [] : [row.path]));

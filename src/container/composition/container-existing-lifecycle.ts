@@ -33,7 +33,7 @@ export function createNativeContainerExistingLifecycle(
         ...ports,
         start: (id) => {
             context.beforeStart?.();
-            // The engine prints the id of what it started, which tells the user nothing.
+            // The engine prints the ID of the container, which tells nobody anything.
             const start = () => runner.spawnSync(["start", id], { stdio: ["ignore", "ignore", 2], timeout: 30_000, killSignal: "SIGKILL" });
             let started = start();
             if (!started.error && started.status !== 0 && invocation.runtime === "docker" && restoreIsolatedNetwork(runner.spawnSync, id)) started = start();

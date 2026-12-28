@@ -58,6 +58,10 @@ export interface Git {
     origin(common: string): Promise<{url?: string; defaultBranch?: string}>;
     /** Fetches from this address, whatever the settings of the repository say now. */
     refresh(common: string, url: string): Promise<{defaultBranch?: string}>;
+    /** Whether the default branch at this address has the same history as what is here. Changes no branch and no setting. */
+    serves(common: string, url: string): Promise<boolean>;
+    /** Where Git itself fetches and pushes from now on. */
+    setOrigin(common: string, url: string): Promise<void>;
     /** Every ref or commit that a name can stand for. */
     candidates(common: string, name: string): Promise<Base[]>;
     /** Local branches with this name, or that follow origin/<name>. `path` is the folder that uses the branch. */
@@ -136,6 +140,12 @@ export interface Ports {
     sessionsIn(path: string, known: readonly string[], connections: {project: string; id: string}[]): Promise<{here: SessionView[]; unlocated: SessionView[]}>;
     /** Sessions of the ccc command and running containers that use this folder. `unknown`: no session, but the containers cannot be asked. */
     outsideUsers(path: string): Promise<number | "unknown">;
+    /** Containers that stand still. Without this port nobody looks for them. */
+    containers?: {
+        stopped(path: string): Promise<string[]>;
+        /** Deletes them after their folder. Answers those that stay. */
+        discard(path: string, names: string[]): Promise<string[]>;
+    };
     /** Throws while something else of CCC still needs this folder or one below it, whether a project has it or not. */
     beforeRemove?(folder: LeavingFolder): Promise<void>;
     /** Keeps sessions from starting in this folder or below it until the returned function is called. Throws while one is starting. */

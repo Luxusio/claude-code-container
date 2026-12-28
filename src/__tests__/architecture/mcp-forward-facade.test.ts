@@ -232,6 +232,22 @@ describe("private native facade, real lock and direct filesystem publication", (
         for (const name of ["wrapped", "whole"]) expect(mcpServers[name]).toMatchObject({ command: "npx", args: ["-y", "tool"] });
         expect(readFileSync(codex, "utf8")).not.toContain("windows");
     });
+    it("starts without a server that is not written as one, and leaves it in the list of a separate profile", async () => {
+        const { claude, codex } = prepare("apart"), warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        const wrong = { nothing: null, text: "npx tool", list: [], address: { url: 5 }, program: { command: ["npx"] }, values: { command: "cmd", args: ["/c", 7] } };
+        atHome({ ...wrong, plain: { command: "node" } });
+        try {
+            expect(api.buildMcpConfig("apart")).toEqual(["plain"]);
+            for (const name of Object.keys(wrong)) expect(warn.mock.calls.flat().join("\n")).toContain("MCP server " + name + " ");
+            expect(servers(claude)).toEqual(["chrome-devtools", "device-lab", "plain"]);
+            const { connectionStore } = await import("../../account/adapters/store.js");
+            connectionStore.update(state => { state.profiles.push({ name: "apart", accounts: [], separate: true }); });
+            writeFileSync(claude, JSON.stringify({ mcpServers: { ...wrong, own: { command: "node" } } }));
+            expect(api.buildMcpConfig("apart")).toEqual(["own"]);
+        } finally { warn.mockRestore(); }
+        expect(JSON.parse(readFileSync(claude, "utf8")).mcpServers).toMatchObject({ ...wrong, own: { command: "node" } });
+        expect(readFileSync(codex, "utf8")).not.toMatch(/nothing|address|values/);
+    });
     it("tells Codex the headers of a server under the name it reads", () => {
         const { claude, codex } = prepare();
         atHome({ api: { type: "http", url: "https://a.test/mcp", headers: { Authorization: "Bearer x" } } });

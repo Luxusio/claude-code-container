@@ -3,7 +3,7 @@ import type {
     HyperVImageManifest, HyperVImageProfile, HyperVImageVhd,
 } from "../domain/hyper-v-image-preparation.js";
 
-export type HyperVImageFileIdentity = { dev: number; ino: number };
+export type HyperVImageFileIdentity = { dev: bigint; ino: bigint };
 export type HyperVAutomaticArtifactIdentity = { dev: bigint; ino: bigint; directory: boolean };
 export type HyperVPriorImage = { manifestBytes: Buffer; imageSha256: string; imageSize: number };
 export type HyperVPriorImageIdentities = { manifest: HyperVAutomaticArtifactIdentity; image: HyperVAutomaticArtifactIdentity };

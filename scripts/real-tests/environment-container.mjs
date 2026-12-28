@@ -410,11 +410,14 @@ try {
     assert.equal(await code(server.post("repositoryClean",{project,copy:listed,requestId:randomUUID()})),"environment-running");
     const {containers:[lost]} = await server.post("environmentLeft");
     assert.equal(lost.path,copy.path);
-    await look("left","연결이 끊긴 폴더의 컨테이너");
+    await look("left","목록에 없는 폴더의 컨테이너");
     await server.post("environmentStopLeft",{name:lost.name,container:lost.container.id,accepted:[],requestId:randomUUID()});
     await until(() => docker("inspect",lost.container.id,"--format","{{.State.Running}}") === "false","end of the lost container",60000);
     await until(async () => !(await server.post("environmentLeft")).containers.length,"empty list");
-    await server.post("repositoryClean",{project,copy:listed,requestId:randomUUID()});
+    const seen = await server.post("repositoryInspect",{project,copy:listed});
+    assert.deepEqual(seen.containers,[lost.name]);
+    await server.post("repositoryClean",{project,copy:listed,requestId:randomUUID(),contents:seen.contents});
+    assert.equal(docker("ps","-aq","--filter","name=^" + lost.name + "$"),"","its container went with it");
     assert(!(await server.post("projectList")).projects[0].checkouts.some(c => c.id === copy.checkout));
     target = shared;
     container = (await server.post("environmentState",target)).container.id;
