@@ -174,6 +174,22 @@ it("creates a merge request only in the repository that the user saw", async () 
     // The refusal belongs to its request ID.
     expect(await w.call("integrationMergeCreate",{...input,requestId:randomUUID()})).toMatchObject({source:"feature/AB-1",target:"develop"});
 });
+it.each(["read","none"] as const)("uses the account that may write when another one at the same service comes first: %s", async right => {
+    const w = await world([repository("app",["develop"])],[{key:"AB-1"}]), hub = await github(token);
+    cleanup.push(hub.close);
+    hub.others = {"tok-2":right};
+    git("app","remote","add","origin",hub.url + "/team/app.git");
+    const other = await w.connect("github",hub.url,"회사"), own = await w.connect("github",hub.url,"개인");
+    await w.call("integrationTokenSet",{id:other,token:"tok-2",baseUrl:hub.url});
+    await w.map([{repository:w.id("app"),mode:"fork",bases:cycles}]);
+    const {id} = await w.start("AB-1");
+    const [{checkout,connection,source,target,repository:seen}] = (await w.call("integrationMergeRequests",{id})).repositories;
+    expect(connection).toBe(own);
+    const input = {id,checkout,repository:seen,source,target,title:"t",body:"",requestId:randomUUID()};
+    // What the user chose is used, also when it is refused.
+    await expect(w.call("integrationMergeCreate",{...input,connection:other})).rejects.toMatchObject({code:right === "read" ? "refused" : "not-found"});
+    expect(await w.call("integrationMergeCreate",{...input,connection,requestId:randomUUID()})).toMatchObject({source:"feature/AB-1"});
+});
 it("lets an automation go from an issue to its merge requests without naming repository or branch", async () => {
     const w = await world([repository("app",["develop"]),repository("lib",["release/1"])],[{key:"AB-1"}]), hub = await github(token);
     cleanup.push(hub.close);
