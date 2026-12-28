@@ -41,7 +41,7 @@ Module._resolveFilename = function(name,...rest) { return _resolveFilename.call(
         rmSync(library,{recursive:true});
         expect((await owner.call("list",{project:"p"})).sessions.map(s => s.state)).toEqual(["running","running"]);
         expect(ownerPid(home)).toBe(holder);
-        expect(readdirSync(state).filter(name => name.endsWith(".node"))).toHaveLength(1);
+        expect(readdirSync(state).filter(name => name.startsWith("console-") || name.endsWith(".node"))).toHaveLength(1);
         for (const {id} of [first,second]) await owner.call("stop",{project:"p",id,client});
     } finally { owner.close(); }
 },90000);
