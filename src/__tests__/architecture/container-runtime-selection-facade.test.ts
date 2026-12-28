@@ -167,9 +167,18 @@ describe("container runtime selection compatibility facade", () => {
     });
 
     it("no available runtime fails after exactly the two ordered availability effects", () => {
-        probe.mockReturnValue(response(1));
+        probe.mockReturnValue({ ...response(null), error: Object.assign(new Error("spawnSync ENOENT"), { code: "ENOENT" }) });
         expect(() => runtime.getRuntimeInfo()).toThrow(new ContainerEngineUnavailableError(noRuntimeError));
         expect(calls()).toEqual([["podman", versionArgs], ["docker", versionArgs]]);
+    });
+
+    it("does not call a program missing that is installed and fails, or is slow", () => {
+        const missing = { ...response(null), error: Object.assign(new Error("spawnSync ENOENT"), { code: "ENOENT" }) };
+        for (const [answer, said] of [[{ ...response(139), stderr: "Segmentation fault\nmore" }, "Segmentation fault"],
+            [{ ...response(null), error: Object.assign(new Error("x"), { code: "ETIMEDOUT" }) }, "it did not answer within 5 seconds"]] as const) {
+            probe.mockReturnValueOnce(missing).mockReturnValueOnce(answer);
+            expect(() => runtime.getRuntimeInfo()).toThrow(`No container runtime found that runs. docker is installed but failed (${said}).`);
+        }
     });
 
     it("an availability exception propagates by identity without fallback or cached failure", () => {
@@ -190,7 +199,7 @@ type NativeCase = {
 const nativeCases: NativeCase[] = [
     { name: "podman preference", podmanStatus: 0, dockerStatus: 0, selected: "podman" },
     { name: "docker fallback", podmanStatus: 7, dockerStatus: 0, selected: "docker" },
-    { name: "neither available", podmanStatus: 7, dockerStatus: 9, error: noRuntimeError },
+    { name: "neither available", podmanStatus: 7, dockerStatus: 9, error: "No container runtime found that runs. docker is installed but failed (it ended with code 9). Check it with: docker --version. If that fails as well, install it again." },
     { name: "environment override", podmanStatus: 0, dockerStatus: 0, environment: "docker", selected: "docker" },
     { name: "environment override keeps unavailable runtime for host detection", podmanStatus: 0, dockerStatus: 7, environment: "docker", selected: "docker" },
     { name: "explicit override beats invalid environment under VITEST", podmanStatus: 0, dockerStatus: 0, environment: "invalid", explicit: "podman", selected: "podman", runner: {VITEST: "1"} },

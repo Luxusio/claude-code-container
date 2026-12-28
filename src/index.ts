@@ -44,6 +44,7 @@ import { allowHostSocket, hostSocketAllowed, hostSocketAlways } from "./docker-a
 import { isMissingOrEmpty } from "./workspace/adapters/files.js";
 import { clearEmptiedWorkspace } from "./workspace/composition/creation.js";
 import { concerns, interrupted } from "./workspace/adapters/moves.js";
+import { requireGit } from "./git/adapters/host-git.js";
 import { parseWorktreeArg, validateBranchName, listWorkspaces, workspaceCurrentBranch, createWorkspace, removeWorkspace, repairWorkspace, detectBrokenWorktrees, fixBrokenWorktree, getWorkspacePath, assertWorkspaceBranch, assertWorkspaceRootOwnership, strandedBranchRegistrations, terminalSafeLiteral, pasteableArgument, type StrandedBranchRegistration, repairWorkspaceRootOwnership, hasGitMetadata, isWorktreeWorkspace, assertWorkspaceReady, workspaceExists, needsSubmoduleSetup, initWithSubmodules, DamagedWorkspaceMetadataError, MissingWorkspaceRootRegistrationError, canRecreateMissingWorkspaceRootRegistration, WorktreeContentConflictError, setAsideConflictingContent, repairWorkspaceWorktree } from "./worktree.js";
 import { getContainerName, ensureDockerRunning, isContainerRunning, isContainerExists, getContainerIdentity, getManagedProjectContainerIdentity, type ContainerIdentity, isImageExists, getImageLabel, stopProjectContainer, removeProjectContainer } from "./docker.js";
 import { getActiveSessionsForProjectFamily, withProjectFamilyLifecycleLock, withProjectFamilyLifecycleLockAsync, cleanupSession } from "./session.js";
@@ -1013,6 +1014,7 @@ export async function main(): Promise<void> {
                 handleWorktreeList(cwd, profile);
                 return;
             }
+            requireGit();
 
             // ccc @branch rm [-f] — worktree-specific command
             if (command === "rm") {

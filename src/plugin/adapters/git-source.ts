@@ -25,7 +25,7 @@ async function git(cwd: string, args: Args, input: string | undefined, limit: nu
     const {code,out,err,stopped} = await ask(args,{cwd,config,input,limit,signal,timeout:maximum,env})
         // The system reports a missing working folder in the same way. That one belongs to CCC.
         .catch(error => {
-            if (missing(error) && existsSync(cwd)) throw new PluginError("git-missing","이 컴퓨터에 Git이 설치되어 있지 않습니다.");
+            if (missing(error) && existsSync(cwd)) throw new PluginError("git-missing","Git is not installed on this computer. Install it, then try again.");
             throw error;
         });
     if (stopped === "size") throw new PluginError("package-too-large","저장소의 파일이 너무 큽니다.");

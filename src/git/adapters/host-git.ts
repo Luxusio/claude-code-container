@@ -2,9 +2,10 @@ import { spawnSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { devNull } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
+import { CccError } from "../../failure/domain/index.js";
 import { isOwnDirectory } from "./files.js";
 import { strayIn } from "./links.js";
-import { neverStarted, withoutCommandAddresses, withoutSubmodules } from "./process.js";
+import { missing, neverStarted, withoutCommandAddresses, withoutSubmodules } from "./process.js";
 import { commandsIn, notAllowed, refusedFilters, settingsFrom, viewOf, type Setting } from "./settings.js";
 
 /** How `ccc` in a terminal runs Git: synchronously, and with the same rules as the Git panel. */
@@ -150,3 +151,13 @@ export const hostGit = ((command: string, args: string[], options: GitOptions = 
     const view = { ...guarded, ...viewOf({ directory, common }, cwd, settings, refused) };
     return start(args[0] === "checkout" ? withSettings(view, [withoutSubmodules.split("=") as [string, string]]) : view);
 }) as typeof startProgram;
+
+/** Before a command that is nothing without Git. Otherwise its first question would fail with the words of the system. */
+export function requireGit(): void {
+    const { error, status, stderr } = startProgram("git", ["--version"], { encoding: "utf-8", stdio: ["ignore", "ignore", "pipe"], timeout: 15_000, killSignal: "SIGKILL" });
+    if (error && missing(error)) throw new CccError("git-missing", "Workspaces need Git, which was not found on PATH. Nothing was changed. Install it from https://git-scm.com/downloads, then run the same command again.");
+    if (!error && status === 0) return;
+    const said = (stderr ?? "").trim().split(/\r?\n/)[0].slice(0, 300) || error?.message;
+    throw new CccError("git-failed", `Workspaces need Git, which is installed but does not run${said ? ` (${said})` : ""}. Nothing was changed. `
+        + "Check it with: git --version. If that fails as well, install Git again, then run the same command again.");
+}
