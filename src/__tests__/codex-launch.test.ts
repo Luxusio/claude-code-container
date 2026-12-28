@@ -254,11 +254,13 @@ describe("non-destructive Codex launch", () => {
             mkdirSync(join(selectedHome, "packages", "app-server-daemon", "current", "bin"), { recursive: true });
             writeFileSync(executable, "#!/bin/sh\nexit 0\n");
             chmodSync(executable, 0o755);
+            // On Windows the tests write such a script a little differently.
+            const written = readFileSync(executable, "utf8");
             mock.mockClear();
             expect(prepare(command, mock)).toEqual(ready(command));
             expect(mock).toHaveBeenCalledTimes(1);
             expect(readFileSync(session, "utf8")).toBe("existing-session-history\n");
-            expect(readFileSync(executable, "utf8")).toBe("#!/bin/sh\nexit 0\n");
+            expect(readFileSync(executable, "utf8")).toBe(written);
         } finally {
             rmSync(home, { recursive: true, force: true });
         }
