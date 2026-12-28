@@ -196,9 +196,9 @@ describe("a branch that changes while the user presses",() => {
     /** Presses Push on main. `next`: what the panel reads then. */
     async function press(next: Status) {
         const asked: SheetOptions[] = [], said: string[] = [];
-        const folder = {status:main,refs:{remoteNames:["origin"],remotes:[{name:"origin/main"}]},repositories:[],checkout:"c",
+        const folder = {status:main,refs:{remoteNames:["origin"],remotes:[{name:"origin/main"}]},repositories:[],checkout:"c",waits:() => new Map(),
             hold:(work: () => unknown) => work(),async poll() { folder.status = next; }};
-        const git = {folder,choices:{now:() => () => true},message:{say:(text: string) => said.push(text)},ask:async (o: SheetOptions) => { asked.push(o); }};
+        const git = {folder,choices:{now:() => () => true},message:{say:(text: string) => said.push(text),progress:() => () => undefined},ask:async (o: SheetOptions) => { asked.push(o); }};
         inPage(new Remotes(git as unknown as Git).buttons[3]).press();
         await vi.waitFor(() => expect(asked.length + said.length).toBe(1));
         return {asked:asked[0],said:said[0]};
