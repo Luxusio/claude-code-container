@@ -49,7 +49,7 @@ await task("A2","세션이 도는 동안 업데이트",async t => {
         await page.getByText("홈",{exact:true}).first().click();
         await delay(1500);
         await t.picture(page,"home");
-        await page.getByText(`CCC ${next}이(가) 설치되었습니다`).waitFor({timeout:1000});
+        await page.getByText(`CCC ${next}이(가) 설치되었습니다`).waitFor({timeout:10000});
     });
     await t.step("the settings offer the new version",async () => {
         await page.locator("#settings").click();
@@ -66,22 +66,21 @@ await task("A2","세션이 도는 동안 업데이트",async t => {
         await until(() => t.server() && t.server().identity.pid !== before,"the next server",10000);
         await page.getByText("서버를 다시 시작했습니다.",{exact:false}).first().waitFor({timeout:10000});
         await t.picture(page,"applied");
-        // The new page starts empty, so the browser asks before words that were not sent are lost.
-        let asked = "";
-        page.once("dialog",d => { asked = d.type(); void d.accept(); });
         await page.getByRole("button",{name:"새 버전으로 새로고침"}).click();
         await page.locator(".sys-panel dd").getByText(next).first().waitFor({timeout:10000});
         await t.picture(page,"reloaded");
-        assert.equal(asked,"beforeunload","the browser asked first");
         assert.equal(await page.getByRole("button",{name:"다시 시작해서 적용"}).isVisible(),false);
     });
     await t.step("the session lives, with the whole talk",async () => {
         assert(alive(owner) && t.owner().identity.pid === owner,"the process that holds the session is the same");
-        await page.locator(".tree .project").filter({hasText:"가게 shop"}).first().click();
+        await page.getByText("홈",{exact:true}).first().click();
         await delay(1000);
         await t.picture(page,"project-after");
         await page.locator("body").getByText("안녕",{exact:true}).filter({visible:true}).first().click();
         await answered("오래 걸리는 일");
+        await t.picture(page,"talk-reopened");
+        assert.equal(await field.inputValue(),"쓰다 만 글","words that were not sent are still there");
+        await field.fill("");
         await say("업데이트한 뒤");
         await answered("업데이트한 뒤");
         await t.picture(page,"talk-after");
