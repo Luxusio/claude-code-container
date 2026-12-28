@@ -1,4 +1,4 @@
-import { CONTAINER_DEVICES_CONTAINER_DIR } from "../domain/container-launch-arguments.js";
+import { SSH_AGENT_LABEL, CONTAINER_DEVICES_CONTAINER_DIR } from "../domain/container-launch-arguments.js";
 import type { ContainerLaunchOptions, ContainerLaunchOperation, ContainerLaunchPlan } from "../domain/container-launch-arguments.js";
 import type { ContainerLaunchArgumentPorts } from "../ports/container-launch-arguments.js";
 
@@ -48,6 +48,7 @@ export function createContainerLaunchArguments<Identity>(ports: ContainerLaunchA
         if (opts.sshAgentSocket) {
             bind(opts.sshAgentSocket, "/tmp/ssh-agent.sock");
             env("SSH_AUTH_SOCK", "/tmp/ssh-agent.sock");
+            if (opts.sshAgentLabel) operations.push({ kind: "label", key: SSH_AGENT_LABEL, value: opts.sshAgentSocket });
         }
         if (opts.proxyEnabled) env("CCC_PROXY_ENABLED", "1");
         if (opts.containerHostRemote) env("CCC_CONTAINER_HOST_REMOTE", "1");
