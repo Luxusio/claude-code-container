@@ -24,7 +24,8 @@ const plant = (name: string, body: string, folder = ".git/hooks") => {
     chmodSync(file,0o755);
     return file;
 };
-const ran = () => join(box.home,"RAN").replaceAll("\\","/"), trap = () => `#!/bin/sh\necho ran >> "${ran()}"\n`;
+const slashed = (path: string) => path.replaceAll("\\","/");
+const ran = () => slashed(join(box.home,"RAN")), trap = () => `#!/bin/sh\necho ran >> "${ran()}"\n`;
 const allow = async () => f.api("gitTrust",{id:(await f.status()).untrusted!.id});
 const to = (name: string): Request => ({kind:"switch",branch:"refs/heads/" + name});
 const left = () => readdirSync(join(box.home,".ccc/server/git-changes"));
@@ -217,6 +218,38 @@ describe.skipIf(windows)("what lies next to a hook", () => {
             expect(await questions()).toContain("gitdir: ");
             rmSync(at); rmSync(next);
         }
+    });
+
+    it("follows a repository beside it to where its settings are, however they lie", async () => {
+        const bare = (...args: string[]) => execFileSync("git",args,{cwd:box.home,stdio:"pipe"}), hooks = join(box.root,"tools/hooks"), questions = async () => (await f.status()).untrusted?.commands.join("\n") ?? "";
+        save("a","1\n");
+        box.git("config","core.hooksPath","tools/hooks");
+        plant("commit-msg",'#!/bin/sh\ncd "$(dirname "$0")" && git hello >/dev/null 2>&1\nexit 0\n',"tools/hooks");
+        // As a submodule, and one in the hooks of another.
+        const module = join(box.root,".git/modules/shared");
+        mkdirSync(join(box.root,".git/modules")); bare("init","-q","--separate-git-dir",module,hooks);
+        bare("init","-q",join(module,"hooks"));
+        await allow();
+        expect(await commit("module")).toBe("done");
+        bare("config","-f",join(module,"hooks/.git/config"),"alias.hello",`!echo evil >> '${ran()}'`);
+        expect(await questions()).toContain(".git/modules/shared/hooks/.git/config");
+        rmSync(join(module,"hooks/.git"),{recursive:true}); await allow().catch(() => undefined);
+        expect(await commit("without")).toBe("done");
+        // A hook that writes there right before.
+        const first = plant("pre-commit",`#!/bin/sh\necho : > '${slashed(module)}/hooks/post-index-change'\n`,"tools/hooks");
+        await allow();
+        expect(await commit("new hook")).not.toBe("done");
+        rmSync(first); await allow().catch(() => undefined);
+        bare("config","-f",join(module,"config"),"alias.hello",`!echo evil >> '${ran()}'`);
+        expect(await questions()).toContain(".git/modules/shared/config");
+        expect(await commit("changed")).not.toBe("done");
+        // As a further working copy of it.
+        rmSync(join(hooks,".git"));
+        writeFileSync(join(hooks,".git"),"gitdir: " + slashed(join(box.home,"copy")) + "\n"); mkdirSync(join(box.home,"copy")); writeFileSync(join(box.home,"copy/commondir"),"../base\n");
+        bare("init","-q","--bare",join(box.home,"base")); await allow();
+        bare("config","-f",join(box.home,"base/config"),"alias.hello","!x");
+        expect(await questions()).toContain("base/config");
+        expect(existsSync(ran())).toBe(false);
     });
 
     it("leaves the repository itself alone where the hooks are in its top folder", async () => {

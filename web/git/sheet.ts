@@ -3,7 +3,7 @@ import { RequestError } from "../app/contract";
 import { explain } from "../app/errors";
 import { button, checkbox, details, dialog, draftOf, field, h, input, loading, marked, notice, setButton } from "../ui";
 import { factsOf, fileText, newsOf, tinted, type Seen } from "./facts";
-import { maybeDone } from "./folder";
+import { isCancelled, maybeDone } from "./folder";
 import { outputOf } from "./message";
 
 export interface Said { text: string; next?: {label: string; run(): unknown} }
@@ -201,7 +201,8 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
         if (!open) return host.failed(error);
         failure = shown?.kind === "input" ? "입력한 내용을 먼저 고치세요." : "이 창을 닫고 현재 상태를 확인한 뒤 다시 여세요.";
         // The page tells it already if the panel cannot.
-        message.replaceChildren();
+        message.replaceChildren(...(isCancelled(error) ? [h("p",{class:"ui-quiet",attrs:{role:"status"}},error.original)] : []));
+        if (isCancelled(error)) return allow();
         const where = " 다시 보내지 않고 저장소의 실제 상태를 새로 읽었습니다. 이 창을 닫고 변경 목록과 기록에서 상태를 확인한 뒤 결정하세요.";
         if (shown) message.replaceChildren(notice(maybeDone(error) ? {...shown,text:shown.text + where} : shown),...(output ? [output] : []));
         allow();
