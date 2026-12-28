@@ -59,8 +59,10 @@ function Read-Window($element,[int]$depth,$lines) {
     $at = $own.Cached; $box = $at.BoundingRectangle
     if (-not $box.IsEmpty -and -not $at.IsOffscreen) {
         $value = if ($at.IsPassword) { $null } else { $own.GetCachedPropertyValue([Windows.Automation.ValuePattern]::ValueProperty,$true) }
-        $lines.Add([ordered]@{depth=$depth;kind=$at.ControlType.ProgrammaticName -replace '^ControlType\.','';name=[string]$at.Name;id=[string]$at.AutomationId;value=if ($value -is [string]) { $value } else { $null }
-            left=[int]$box.Left;top=[int]$box.Top;right=[int]$box.Right;bottom=[int]$box.Bottom;isFocused=[bool]$at.HasKeyboardFocus;isOff=-not $at.IsEnabled;isPassword=[bool]$at.IsPassword})
+        if ($value -isnot [string]) { $value = $null }
+        $line = [ordered]@{depth=$depth;kind=($at.ControlType.ProgrammaticName -replace '^ControlType\.','');name=[string]$at.Name;id=[string]$at.AutomationId;value=$value
+            left=[int]$box.Left;top=[int]$box.Top;right=[int]$box.Right;bottom=[int]$box.Bottom;isFocused=[bool]$at.HasKeyboardFocus;isOff=(-not $at.IsEnabled);isPassword=[bool]$at.IsPassword}
+        $lines.Add($line)
     }
     foreach ($child in $own.CachedChildren) { Read-Window $child ($depth + 1) $lines }
 }
@@ -78,7 +80,7 @@ function Invoke-One($ask) {
             if ($front -ne [IntPtr]::Zero) { try { Read-Window ($ui::FromHandle($front)) 0 $lines } catch { } }
             $others = @(Get-Process | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero -and $_.MainWindowHandle -ne $front -and $_.MainWindowTitle } | ForEach-Object { $_.MainWindowTitle })
             $name = if ($process) { (Get-Process -Id $process -ErrorAction SilentlyContinue).ProcessName } else { '' }
-            return [ordered]@{app=[string]$name;title=[Guest]::Title($front);lines=$lines.ToArray();others=$others;picture=Get-Picture}
+            return [ordered]@{app=[string]$name;title=[Guest]::Title($front);lines=$lines.ToArray();others=$others;picture=(Get-Picture)}
         }
         'tap' { [Guest]::Tap($ask.x,$ask.y) }
         'write' { [Guest]::Write($ask.text) }
@@ -133,7 +135,7 @@ while ($true) {
     foreach ($file in [IO.Directory]::GetFiles($Requests,'*.json')) {
         $name = [IO.Path]::GetFileName($file)
         if (-not $done.Add($name)) { continue }
-        try { $answer = @{ok=$true;got=Invoke-One (ConvertFrom-Json ([IO.File]::ReadAllText($file,$utf8)))} }
+        try { $answer = @{ok=$true;got=(Invoke-One (ConvertFrom-Json ([IO.File]::ReadAllText($file,$utf8))))} }
         catch { $answer = @{ok=$false;why=$_.Exception.Message} }
         try { Send-Answer $name $answer } catch { Start-Sleep -Milliseconds 200 }
     }
