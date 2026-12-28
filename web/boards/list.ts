@@ -26,14 +26,14 @@ export function redraw(content: HTMLElement, body: HTMLElement, rows: Node[]) {
 }
 
 /** Issues of one search as a widget. Each starts the automation of the widget and shows how its work goes. */
-export function mountIssues(body: HTMLElement, app: App, entry: WidgetEntry, catalog: Catalog): Content {
+export function mountIssues(body: HTMLElement, app: App, entry: WidgetEntry, catalog: Catalog, home: string | undefined): Content {
     const problem = h("div"), content = h("div",{class:"dash-content"});
     const {reading,label,blocked,start,open,edit} = createIssues(app,entry,catalog,problem,now => {
         if (!now) return content.replaceChildren();
         if ("setup" in now) return content.replaceChildren(empty(now.setup.text,now.setup.action ? {action:now.setup.action} : {}));
         redraw(content,body,[...(now.issues.length ? now.issues.map(i => issueRow(i,{label,blocked,start:again => start(i,again),open:() => { if (i.progress) open(i.progress); }}))
             : [empty("조건에 맞는 이슈가 없습니다.")]),...(now.more ? [h("p",{class:"ui-quiet dash-foot"},"처음 " + now.issues.length + "개만 표시합니다.")] : [])]);
-    });
+    },home);
     body.replaceChildren(problem,content,h("div",{class:"dash-further"},button("목록 설정",edit,{kind:"quiet",icon:"edit"})));
     const panel = reading.panel({dispose() { body.replaceChildren(); }});
     return {setVisible:panel.setVisible,dispose:panel.dispose,setScope() { /* the issues are the same in every project */ }};

@@ -58,6 +58,22 @@ it("imports nothing at all if one of the reviewed dashboards was changed, added 
     await refused(seen);
     expect(await titles()).toEqual({one:"mine"});
 
-    expect(await call("settingsApply",await review())).toEqual({written:3});
+    expect(await call("settingsApply",await review())).toEqual({written:3,chosen:[]});
     expect(await titles()).toEqual({one:"imported",two:"imported",three:"imported"});
+});
+
+it("uses the imported arrangement at once where the user had none, the one first that was in use before, and leaves an own one alone", async () => {
+    const layout = (id: string) => ({schemaVersion:1,id,title:id,root:{tabs:["session"]}});
+    for (const id of ["a","b"]) await call("dashboardSave",{kind:"layout",id,base:0,doc:layout(id)});
+    await call("dashboardSelect",{kind:"layout",id:"b"});
+    const {file} = await call("settingsExport",{}), apply = async () => {
+        const {documents} = await call("settingsReview",{file});
+        return call("settingsApply",{documents:documents.map(({kind,doc:reviewed,revision}: any) => ({kind,doc:reviewed,revision}))});
+    };
+    for (const {id,revision} of (await call("dashboardList",{kind:"layout"})).items.filter((i: any) => !i.builtin)) await call("dashboardRemove",{kind:"layout",id,base:revision});
+    expect(await apply()).toEqual({written:2,chosen:["layout"]});
+    expect((await call("dashboardList",{kind:"layout"})).selected).toBe("b");
+    await call("dashboardSelect",{kind:"layout",id:"a"});
+    expect(await apply()).toEqual({written:0,chosen:[]});
+    expect((await call("dashboardList",{kind:"layout"})).selected).toBe("a");
 });

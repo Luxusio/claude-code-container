@@ -18,10 +18,10 @@ async function offers(app: App): Promise<Offers> {
     const [{connections},{automations,projects}] = await Promise.all([trackers(app),app.request<Catalog>("dashboardCatalog")]);
     return {connections,automations,projects};
 }
-/** Asks for a new list of issues, or changes the one of `entry`. */
-export async function editBoard(app: App, entry?: WidgetEntry): Promise<void> {
+/** Asks for a new list of issues, or changes the one of `entry`. `home`: where that stands or shall stand, whatever the page shows when it is saved. */
+export async function editBoard(app: App, entry?: WidgetEntry, home = homes().current()?.id): Promise<void> {
     let found: Offers;
-    try { found = await offers(app); } catch (error) { return app.failed(error,{again:() => editBoard(app,entry)}); }
+    try { found = await offers(app); } catch (error) { return app.failed(error,{again:() => editBoard(app,entry,home)}); }
     const {connections,automations,projects} = found;
     if (!connections.length) {
         const go = await app.confirm({title:"이슈 서비스 연결",text:"Jira, GitHub, GitLab 중 하나를 먼저 연결해야 이슈를 볼 수 있습니다.",action:"연동 설정 열기"});
@@ -85,7 +85,7 @@ export async function editBoard(app: App, entry?: WidgetEntry): Promise<void> {
                     const id = next.widgets.at(-1)!.id, made = updateWidget(next,id,{...change,title:"이슈"});
                     // The user works through the first one, so it comes first. Another one comes last.
                     return doc.widgets.some(w => w.type === "ccc.issues") ? made : {...made,home:{...doc.home as object | undefined,main:"widget:" + id}};
-                }));
+                },home));
             }});
         },
         failed:error => error === silent ? undefined : failure(app,error)});

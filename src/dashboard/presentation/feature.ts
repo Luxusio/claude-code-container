@@ -83,13 +83,12 @@ export const createDashboardFeature: FeatureFactory = context => {
             }),({general,documents:entries}) => {
                 const change = general && generalOf(parsed({...(general.change as object),version:2}));
                 const expected = general && generalOf(parsed({...(general.expected as object),version:2}));
-                const written = documents.accept(entries,() => {
+                return documents.accept(entries,() => {
                     if (change && expected?.defaultTool && expected.inbox && expected.usage && Object.keys(change).length) {
                         const {defaultTool,inbox,usage} = expected;
                         saveChecked(change,{...expected,defaultTool,inbox,usage});
                     }
                 });
-                return {written};
             }),
         },
     };

@@ -40,7 +40,8 @@ export function aboutOf(params: object): Scope | undefined {
     const {project,checkout,profile} = params as Record<string,unknown>;
     return typeof project !== "string" ? undefined : {project,...(typeof checkout === "string" ? {checkout} : {}),...(typeof profile === "string" ? {profile} : {})};
 }
-/** A request that was refused or got no answer. `web/app/errors.ts` turns it into words. */
+/** A request that was refused or got no answer. `web/app/errors.ts` turns it into words.
+ *  `message` is shown where the page has no text of its own for the code, unless the server wrote another `original`. */
 export class RequestError extends Error {
     readonly kind: Kind;
     readonly incident?: string;
@@ -49,7 +50,7 @@ export class RequestError extends Error {
     readonly about?: Scope;
     readonly original: string;
     constructor(readonly code: string, message: string, readonly details?: unknown,
-        {kind = "state",incident,uncertain = false,action,about,original = ""}: Answered = {}) {
+        {kind = "state",incident,uncertain = false,action,about,original = message}: Answered = {}) {
         super(message);
         this.kind = kind;
         this.incident = incident;

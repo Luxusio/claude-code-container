@@ -81,9 +81,12 @@ export async function importFile(app: App, taken: (kind: Kind) => string[], cata
         const same = d.exists && !d.changes.length, blocked = d.problems.some(p => p.level === "error"), name = d.doc.title ?? d.id;
         const replace = [{value:"use",label:"저장된 설정을 바꿈"},{value:"copy",label:"사본으로 추가"}];
         const ways = blocked ? [] : d.exists ? replace : [{value:"use",label:"추가"}];
-        const use = select([...ways,{value:"skip",label:"가져오지 않음"}],{value:blocked || same ? "skip" : d.exists ? "copy" : "use",label:name + " 가져오기 방법"});
+        // The standard one has no revision, and nothing of the user is lost with it.
+        const use = select([...ways,{value:"skip",label:"가져오지 않음"}],{value:blocked || same ? "skip" : d.exists && d.revision ? "copy" : "use",label:name + " 가져오기 방법"});
         return {...d,use,same,blocked,name};
     });
+    /** A new arrangement that is not in use yet. The user would look for it on the screen. */
+    let waiting = false;
     async function apply() {
         const used: Record<Kind,string[]> = {dashboard:taken("dashboard"),layout:taken("layout")};
         // A copy gets an ID that nothing else has, also nothing that comes later in the file.
@@ -95,7 +98,8 @@ export async function importFile(app: App, taken: (kind: Kind) => string[], cata
         });
         const params = {documents,...(useGeneral ? {general:{change:incoming,expected:current}} : {})};
         // The end is told below wherever the user is.
-        await app.change({about:"설정 파일 가져오기",done:() => undefined,run:send => send("settingsApply",params)});
+        const {value} = await app.change({about:"설정 파일 가져오기",done:() => undefined,run:send => send<{chosen: Kind[]}>("settingsApply",params)});
+        waiting = documents.some(d => d.kind === "layout" && !d.revision) && !value.chosen.includes("layout");
     }
     const shown = (i: typeof items[number]) => section((i.kind === "dashboard" ? "대시보드 " : "화면 배치 ") + i.name,[
         i.same && h("p",{class:"ui-quiet"},"저장된 것과 같습니다."),i.changes.length > 0 && changeList(i.changes),problemList(i.problems),
@@ -109,7 +113,7 @@ export async function importFile(app: App, taken: (kind: Kind) => string[], cata
                 h("ul",{class:"dash-list"},...general.map(({label,from,to}) => h("li",{},label + ": " + from + " → " + to)))],
             {actions:[toggle("가져오기",{checked:true,onchange(on) { useGeneral = on; }})]}),
             ...items.map(shown),!general.length && !items.length && h("p",{},"저장된 설정과 다른 내용이 없습니다.")]});
-    if (applied) app.say("설정을 적용했습니다.");
+    if (applied) app.say("설정을 적용했습니다." + (waiting ? " 추가한 화면 배치는 대시보드의 ‘화면 배치’에서 고르세요." : ""));
     // The open page works with these settings too.
     if (applied && useGeneral) void page().store.loadOptions().catch(() => undefined);
     return applied;
