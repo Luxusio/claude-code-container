@@ -25,7 +25,7 @@ const hostOf = (address = "") => URL.canParse(address) ? new URL(address).host :
 /** Whose words these are, because an agent can write anything. */
 const said = (reason: string) => h("p",{},h("span",{class:"ui-quiet"},"AI의 설명: "),reason);
 /** Nothing holds such an agent back, so the user has to know that before they agree. */
-const local = (about: Ask["about"]) => !!about.local && h("p",{class:"borrow-local"},"이 AI는 컨테이너 밖에서 실행 중이라, CCC를 거치지 않고 이 " + (about.device === "phone" ? "휴대폰을" : "브라우저를") + " 쓰는 길까지는 막지 못합니다. 완전히 막으려면 컨테이너에서 실행하세요.");
+const local = (about: Ask["about"]) => !!about.local && h("p",{class:"borrow-local"},"이 AI는 컨테이너 없이 이 컴퓨터에서 바로 실행 중입니다. 그래서 묻지 않고 이 " + (about.device === "phone" ? "휴대폰을" : "브라우저를") + " 쓰려고 하면 CCC가 막지 못합니다. 걱정되면 거절하고, 컨테이너에서 실행하는 세션에 맡기세요.");
 const card = (ask: Ask, ...parts: Child[]) => h("div",{class:"ui-group talk-ask borrow-card",data:{ask:ask.id}},...parts);
 
 const answers = (decide: Acts["decide"], once: string, always: string) => h("div",{class:"ui-row"},button(once,() => decide(true),{kind:"main"}),button(always,() => decide(true,{keep:"project"})),button("거절",() => decide(false)));
@@ -33,7 +33,7 @@ const answers = (decide: Acts["decide"], once: string, always: string) => h("div
 function phoneCard(ask: Ask, decide: Acts["decide"]) {
     const {browser,address,reason} = ask.about, isTest = address === testPlace;
     return card(ask,h("div",{class:"talk-why"},h("strong",{},isTest ? "내 휴대폰에 AI가 만든 앱을 설치해도 될까요?" : "내 휴대폰의 이 앱을 AI에게 보여 줄까요?"),said(reason)),
-        h("div",{class:"talk-why ui-quiet"},!isTest && h("code",{},address),h("p",{},"‘" + browser + "’에서 " + (isTest ? "AI는 자기가 설치한 앱만 보고, 그 앱 안에서는 묻지 않고 누릅니다." : "AI가 내 계정으로 이 앱을 봅니다. 버튼을 누르거나 글을 쓰기 전에는 매번 묻습니다.") + " 알림과 다른 앱은 보이지 않습니다."),local(ask.about)),
+        h("div",{class:"talk-why ui-quiet"},!isTest && h("code",{},address),h("p",{},"‘" + browser + "’에서 " + (isTest ? "AI는 직접 설치한 앱만 봅니다. 그 앱 안에서는 매번 묻지 않고 버튼을 누르거나 글을 씁니다." : "AI가 내 계정으로 이 앱을 봅니다. 버튼을 누르거나 글을 쓰기 전에는 매번 묻습니다.") + " 알림과 다른 앱은 AI에게 보여 주지 않습니다."),local(ask.about)),
         answers(decide,isTest ? "이번만 허락" : "이번만 보여주기",isTest ? "이 프로젝트에는 항상 허락" : "이 프로젝트에는 항상 보여주기"));
 }
 /** An agent asks for something of the user: their phone, a signed-in browser, or a further site in it. */
@@ -76,6 +76,6 @@ export function actCard(ask: Ask, acts: Acts) {
     return card(ask,h("div",{class:"talk-why"},h("strong",{},"AI가 " + hostOf(address) + "에서 내 계정으로 아래 일을 해도 될까요?"),said(reason)),
         ...Array.from({length:Number(pictures)},(_,i) => shot(ask,i,steps,!isOne,acts)),
         isOne ? h("div",{class:"borrow-steps"},...line(all[0])) : h("ol",{class:"borrow-steps"},...all.map(one => h("li",{},...line(one)))),
-        h("p",{class:"ui-quiet"},"내 계정에 실제로 반영됩니다."),
+        h("p",{class:"ui-quiet"},"허락하면 내 계정에서 실제로 실행됩니다. 보내거나 지운 것은 되돌리지 못할 수 있습니다."),
         h("div",{class:"ui-row"},button("허락",() => acts.decide(true),{kind:"main"}),button("거절",() => acts.decide(false))));
 }

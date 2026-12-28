@@ -18,11 +18,11 @@ export const mount: PanelModule["mount"] = (root,app) => {
     const problem = h("div",{class:"ui-stack"}), list = h("div",{class:"ui-stack"});
     const add = button("추가",() => ask(),{icon:"plus",data:{key:"borrow-add"}});
     const androids = h("div",{class:"ui-stack"}), windows = h("div",{class:"ui-stack"}), mine = h("div",{class:"ui-stack"}), addPhone = button("추가",() => askPhone(),{icon:"plus",data:{key:"borrow-add-phone"}});
-    const windowsPart = section("가상 윈도우",[windows],{hint:"AI가 프로그램을 테스트할 때 새로 켜고, 끝나면 버립니다. 이 컴퓨터의 파일과 계정은 들어 있지 않습니다."});
+    const windowsPart = section("가상 윈도우",[windows],{hint:"AI가 프로그램을 테스트할 때 새로 켜고, 끝나면 모두 지웁니다. 이 컴퓨터의 파일과 계정은 들어 있지 않습니다."});
     windowsPart.hidden = true;
     root.append(problem,section("내 브라우저",[list],{hint:"로그인이 필요한 사이트를 AI가 테스트할 때 빌려줍니다. 평소 쓰는 브라우저와는 별개입니다."}),
         section("내 휴대폰",[mine],{hint:"AI가 만든 앱을 진짜 휴대폰에서 테스트할 때 빌려줍니다. 안드로이드만 됩니다."}),
-        section("가상 안드로이드",[androids],{hint:"AI가 앱을 테스트할 때 새로 켜고, 끝나면 버립니다. 내 계정은 들어 있지 않습니다."}),windowsPart);
+        section("가상 안드로이드",[androids],{hint:"AI가 앱을 테스트할 때 새로 켜고, 끝나면 모두 지웁니다. 내 계정은 들어 있지 않습니다."}),windowsPart);
     const reading = createReading(app), browsers = reading.reader({of:() => "all",place:problem,waiting:"불러오는 중",events:["borrow.changed"],
         read:(_all,signal) => app.request<{browsers: Shown[]; phones: Handy[]; android: Fresh; windows?: Fresh}>("borrowList",{},signal),draw(value) {
             mine.replaceChildren(...(!value ? [] : value.phones.length ? [...value.phones.map(handy),h("div",{},addPhone)]
@@ -44,14 +44,14 @@ export const mount: PanelModule["mount"] = (root,app) => {
     }
     async function askPhone() {
         await form({title:"휴대폰 추가",about:"borrow",action:"추가",failed:error => failure(app,error),
-            body:[h("ol",{class:"borrow-steps"},h("li",{},"휴대폰의 개발자 옵션에서 ‘USB 디버깅’을 켭니다."),h("li",{},"휴대폰을 이 컴퓨터에 케이블로 연결합니다."),h("li",{},"‘추가’를 누르고, 휴대폰에 뜨는 물음에 ‘허용’을 누릅니다."))],
+            body:[h("ol",{class:"borrow-steps"},h("li",{},"휴대폰 설정의 ‘휴대전화 정보’에서 ‘빌드번호’를 일곱 번 누르면 ‘개발자 옵션’이 생깁니다. 거기서 ‘USB 디버깅’을 켭니다."),h("li",{},"휴대폰을 이 컴퓨터에 케이블로 연결합니다."),h("li",{},"‘추가’를 누르고, 휴대폰에 뜨는 창에서 ‘허용’을 누릅니다."))],
             submit:() => change("휴대폰 추가","borrowAddPhone",{})});
     }
     /** `of`: what a kept yes is about, in the words of the user. */
     function agreed(agreed: Browser["agreed"], of: (address: string) => string, forget: (project: string) => Promise<unknown>) {
         const projects = [...new Set(agreed.map(a => a.project))];
-        return !!projects.length && details("묻지 않고 빌려주는 프로젝트 " + projects.length + "개",projects.map(project => row({title:projectName(project),detail:[...new Set(agreed.filter(a => a.project === project).map(a => of(a.address)))].join(", "),
-            actions:[button("다시 묻기",() => forget(project).then(() => undefined,app.failed),{kind:"quiet"})]})));
+        return !!projects.length && details("항상 허락한 프로젝트 " + projects.length + "개",projects.map(project => row({title:projectName(project),detail:[...new Set(agreed.filter(a => a.project === project).map(a => of(a.address)))].join(", "),
+            actions:[button("허락 취소",() => forget(project).then(() => undefined,app.failed),{kind:"quiet"})]})));
     }
     const names = new Map<string,string>(), projectName = (id: string) => names.get(id) ?? "프로젝트";
     void app.request("projectList").then(({projects}) => { for (const {id,name} of projects) names.set(id,name); }).catch(() => undefined);
@@ -59,7 +59,7 @@ export const mount: PanelModule["mount"] = (root,app) => {
     const visit = ({project,session}: {project: string; session: string}) => button("세션 보기",() => { app.select({project,session}); },{kind:"quiet"});
     function fresh({missing,running}: Fresh, name: string) {
         if (missing) return [empty(texts[missing],missing === "android-missing" ? {title:"안드로이드 스튜디오가 필요합니다",action:{label:"안드로이드 스튜디오 받기",run:() => { window.open("https://developer.android.com/studio","_blank","noopener"); }}} : {title:missing === "windows-missing" ? "윈도우 샌드박스가 필요합니다" : "가상 기기가 필요합니다"})];
-        if (!running.length) return [h("p",{class:"ui-quiet"},"지금 켜져 있는 것이 없습니다.")];
+        if (!running.length) return [h("p",{class:"ui-quiet"},"지금 켜져 있는 " + name + "가 없습니다.")];
         return running.map(own => row({title:sessionOf(own),tone:own.waits ? "wait" : "good",state:own.waits ? "켜는 중" : "켜짐",detail:own.waits ? "켜는 중" : "쓰는 중",data:{fresh:own.session},stacked:true,
             actions:[visit(own),button("끄기",() => change(name + " 끄기","borrowTurnOff",{session:own.session}).then(() => undefined,app.failed),{data:{key:"borrow-off-" + own.session}})]}));
     }
@@ -71,7 +71,7 @@ export const mount: PanelModule["mount"] = (root,app) => {
             holder && button("돌려받기",() => run("돌려받기","borrowTakeBackPhone"),{data:{key:"borrow-back-" + id}}),
             !holder && button("삭제",async () => {
                 if (await app.confirm({title:name + " 휴대폰을 목록에서 뺄까요?",text:"AI가 설치한 앱은 휴대폰에 남습니다. 필요 없으면 휴대폰에서 지우세요.",action:"삭제",danger:true})) await run("삭제","borrowRemovePhone");
-            },{kind:"quiet",data:{key:"borrow-remove-" + id}})]}),agreed(kept,app => app === testPlace ? "AI가 만든 앱" : app,project => run("다시 묻기","borrowForgetPhone",{project})));
+            },{kind:"quiet",data:{key:"borrow-remove-" + id}})]}),agreed(kept,app => app === testPlace ? "AI가 만든 앱" : app,project => run("허락 취소","borrowForgetPhone",{project})));
     }
     function entry(shown: Shown) {
         const {id,name,holder,signingIn} = shown, run = (about: string, action: string, params = {}) => change(about,action,{browser:id,...params}).then(() => undefined,app.failed);
@@ -83,7 +83,7 @@ export const mount: PanelModule["mount"] = (root,app) => {
             !holder && !signingIn && button("다시 로그인",() => run("다시 로그인","borrowSignIn"),{data:{key:"borrow-in-" + id}}),
             !holder && button("삭제",async () => {
                 if (await app.confirm({title:name + " 브라우저를 삭제할까요?",text:"이 브라우저에 저장된 로그인이 이 컴퓨터에서 지워집니다. 사이트의 계정은 그대로입니다.",action:"삭제",danger:true})) await run("삭제","borrowRemove");
-            },{kind:"quiet",data:{key:"borrow-remove-" + id}})]}),agreed(shown.agreed,address => new URL(address).host,project => run("다시 묻기","borrowForget",{project})));
+            },{kind:"quiet",data:{key:"borrow-remove-" + id}})]}),agreed(shown.agreed,address => new URL(address).host,project => run("허락 취소","borrowForget",{project})));
     }
     return reading.panel({});
 };

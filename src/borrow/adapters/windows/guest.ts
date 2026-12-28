@@ -15,7 +15,7 @@ const answerMs = 30_000, runMs = 60_000, installMs = 180_000, largest = 60_000_0
 const line = z.object({depth:z.number(),kind:z.string(),name:z.string(),id:z.string(),value:z.string().nullable(),left:z.number(),top:z.number(),right:z.number(),bottom:z.number(),isFocused:z.boolean(),isOff:z.boolean(),isPassword:z.boolean()});
 const seen = z.object({app:z.string(),title:z.string(),lines:z.array(line),others:z.array(z.string()),picture:z.object({width:z.number(),height:z.number(),data:z.string()})});
 type Line = z.infer<typeof line>;
-const answered = z.union([z.object({ok:z.literal(true),got:z.unknown()}),z.object({ok:z.literal(false),why:z.string()})]);
+const answered = z.union([z.object({ok:z.literal(true),got:z.unknown().optional()}),z.object({ok:z.literal(false),why:z.string()})]);
 const wait = (ms: number) => new Promise<void>(done => { setTimeout(done,ms); });
 const cut = (text: string) => text.length > mostSaid ? "(the beginning is cut)\n" + text.slice(-mostSaid) : text;
 
@@ -54,7 +54,7 @@ export function leadWindows({give,take}: Folders, stop: () => Promise<void>, the
             const said = await read(name);
             if (said === undefined) continue;
             const {data} = answered.safeParse(said);
-            if (!data) break;
+            if (!data) throw new Unfit("CCC does not understand the answer of Windows.");
             if (!data.ok) throw new Unfit(data.why.slice(0,2000));
             return data.got;
         }
