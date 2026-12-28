@@ -45,7 +45,7 @@ else await task("A9","ccc 명령을 새 버전으로 바꾸고 지우기 (Window
         await page.getByRole("button",{name:"다시 시작해서 적용"}).click();
         await page.locator("dialog[open]").getByRole("button",{name:"다시 시작",exact:true}).click();
         await until(() => t.server() && t.server().identity.pid !== before,"the next server",20000);
-        await page.getByRole("button",{name:"새 버전으로 새로고침"}).click();
+        await page.getByText("서버를 다시 시작했습니다.",{exact:false}).first().waitFor();
         await page.locator(".sys-panel dd").getByText(next).first().waitFor({timeout:20000});
         await t.picture(page,"applied");
     });
