@@ -214,6 +214,9 @@ await task("C2","받기와 올리기",async t => {
         const terminal = t.terminal(alone);
         assert.equal((await terminal.run(`git remote add origin "${own}"`)).code,0);
         terminal.close();
+        // Back from the terminal, with the mouse into the panel.
+        await page.mouse.move(5,5);
+        await panel.hover();
         await until(async () => await tool("Push").getAttribute("aria-disabled") !== "true","Push can be pressed",10000);
         await press("Push");
         await says("보낼 커밋",sheet);
