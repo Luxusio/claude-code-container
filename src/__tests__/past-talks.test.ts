@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { zstdCompressSync } from "node:zlib";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -90,6 +90,16 @@ it("finds what Claude and Codex kept for a folder, on this computer and in every
         {id:b,at:2000,title:"테스트 추가",runtime:"codex",environment:"local",profile:"default",...at},
         {id:a,at:1000,title:"결제 오류 고쳐 줘",runtime:"claude",environment:"local",profile:"default",...at},
     ]);
+});
+
+it("leaves out what a container linked from elsewhere, and says that something is missing", async () => {
+    const folder = join(home,".ccc/profiles/work/claude"), elsewhere = join(home,"elsewhere"), cwd = inContainer();
+    const a = claude(1,"안에 있는 일",{folder,cwd});
+    claude(2,"밖에 있는 일",{folder:elsewhere,cwd});
+    expect(await sessions.past(project)).toMatchObject({incomplete:false,talks:[{id:a}]});
+    symlinkSync(join(elsewhere,"projects",cwd.replace(/[^A-Za-z0-9]/g,"-")),join(folder,"projects/linked"),"junction");
+    const {talks,incomplete} = await sessions.past(project);
+    expect([talks.map(t => t.id),incomplete]).toEqual([[a],true]);
 });
 
 it("prefers the name that the CLI gives, and shows none that could hold a secret", async () => {

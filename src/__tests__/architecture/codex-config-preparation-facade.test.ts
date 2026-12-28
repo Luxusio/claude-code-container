@@ -60,7 +60,7 @@ beforeEach(() => {
     native.spawn.mockImplementation(() => { throw new Error("Unplanned fixture native command"); });
     native.lstat.mockImplementation((path: string) => ({ uid: 1001, nlink: 1,
         isDirectory: () => path.endsWith("codex"),
-        isFile: () => path.endsWith("config.toml"),
+        isFile: () => path.endsWith("config.toml"), isSymbolicLink: () => false,
     }));
     Object.defineProperty(process, "getuid", { configurable: true, value: () => 1001 });
 });
@@ -99,9 +99,10 @@ describe("Codex preparation actual profile-aware public facade", () => {
         queueRepair();
         expect(docker.prepareCodexConfigForContainer(target, profile)).toBeUndefined();
         expect(nativeCalls()).toEqual(repaired);
-        const validations = native.lstat.mock.calls.slice(-4);
-        expect(validations).toEqual([[dirname(config)], [config], [dirname(config)], [config]]);
-        expect(native.lstat.mock.calls.filter(([path]) => path.endsWith("config.toml"))).toEqual([[config], [config]]);
+        const validations = native.lstat.mock.calls.slice(-5);
+        // Before the file is repaired, one look whether it is a link.
+        expect(validations).toEqual([[dirname(config)], [config], [config], [dirname(config)], [config]]);
+        expect(native.lstat.mock.calls.filter(([path]) => path.endsWith("config.toml"))).toEqual([[config], [config], [config]]);
         expect(docker.CODEX_CONFIG_PREPARE_TIMEOUT_MS).toBe(15_000);
         expect(repaired[2]![1]).not.toContain("chown");
     });
@@ -179,9 +180,16 @@ describe("Codex preparation actual profile-aware public facade", () => {
         native.spawn.mockReturnValueOnce({ status: 1 });
         native.lstat.mockImplementation((_path: string) => ({ uid: invalid === "owner" ? 2 : 1001,
             nlink: invalid === "links" ? 2 : 1,
-            isDirectory: () => invalid !== "directory", isFile: () => invalid !== "file" }));
+            isDirectory: () => invalid !== "directory", isFile: () => invalid !== "file", isSymbolicLink: () => false }));
         expect(() => docker.prepareCodexConfigForContainer(target)).toThrow("Unable to prepare Codex credentials");
         expect(nativeCalls()).toEqual([call(directoryProbe)]);
+    });
+    it("leaves a linked config alone and still opens the folder", () => {
+        native.lstat.mockImplementation((path: string) => ({ uid: 1001, nlink: 1,
+            isDirectory: () => path.endsWith("codex"), isFile: () => false, isSymbolicLink: () => path.endsWith("config.toml") }));
+        for (const status of [1, 0, 0, 0, 1]) native.spawn.mockReturnValueOnce({ status, stdout: "2001\n", stderr: "" });
+        docker.prepareCodexConfigForContainer(target);
+        expect(nativeCalls()).toEqual(repaired.slice(0, 5));
     });
     it("refuses absent host user identity before inspecting or mutating host credentials", () => {
         Object.defineProperty(process, "getuid", { configurable: true, value: undefined });
@@ -207,6 +215,7 @@ describe("Codex preparation actual profile-aware public facade", () => {
                 get uid() { if (field === "uid") throw failure; return 1001; },
                 get nlink() { if (field === "nlink") throw failure; return 1; },
                 isDirectory() { if (field === "isDirectory") throw failure; return path.endsWith("codex"); },
+                isSymbolicLink: () => false,
                 isFile() { if (field === "isFile") throw failure; return path.endsWith("config.toml"); },
             };
         });
@@ -236,7 +245,7 @@ describe("Codex preparation actual profile-aware public facade", () => {
         native.spawn.mockReturnValueOnce({ status: 0 }).mockReturnValueOnce({ status: 1 });
         expect(thrown(() => docker.prepareCodexConfigForContainer(target, "named"))).toBe(failure);
         expect(readCode).not.toHaveBeenCalled();
-        expect(native.lstat.mock.calls).toEqual([[dirname(config)], [config]]);
+        expect(native.lstat.mock.calls).toEqual([[config], [dirname(config)], [config]]);
         expect(nativeCalls()).toEqual([call(directoryProbe), call(configProbe)]);
     });
     it.each(["", "-1", "2001x", "4294967295"])("refuses invalid mapped identity %s without root mutation", uid => {

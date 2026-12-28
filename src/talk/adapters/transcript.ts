@@ -1,12 +1,13 @@
-import { open, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import { StringDecoder } from "node:string_decoder";
+import { openFile } from "@ccc/safe-files";
 import { talk, unknown, type Told } from "../domain/entry.js";
 
 /** Of a long conversation only the end is read. */
-const longest = 8 * 1024 * 1024, chunk = 256 * 1024;
+const longest = 8 * 1024 * 1024, chunk = 256 * 1024, longestLine = 64 * 1024 * 1024;
 
-/** Follows one conversation file. The CLI only adds to it, so each look reads what is new. */
-export function transcript(path: string, meaning: (line: unknown, number: number) => Told[]) {
+/** Follows one conversation file. The CLI only adds to it, so each look reads what is new. `root`: the folder in which it has to lie. */
+export function transcript(path: string, meaning: (line: unknown, number: number) => Told[], root?: string) {
     let known = talk(), at = 0, number = 0, rest = "", decoder = new StringDecoder("utf8"), skipped = false, version = 0, going: Promise<void> | undefined;
     function begin(from: number) {
         known = talk();
@@ -20,9 +21,9 @@ export function transcript(path: string, meaning: (line: unknown, number: number
     }
     async function look() {
         const {size} = await stat(path);
-        if (size < at || at === 0 && size > longest) begin(Math.max(0,size - longest));
+        if (size < at || size - at > longest) begin(Math.max(0,size - longest));
         if (size === at) return;
-        const file = await open(path,"r"), buffer = Buffer.alloc(chunk);
+        const file = await openFile(path,root), buffer = Buffer.alloc(chunk);
         let isCut = skipped && !number && !rest;
         try {
             while (at < size) {
@@ -31,6 +32,8 @@ export function transcript(path: string, meaning: (line: unknown, number: number
                 at += bytesRead;
                 const lines = (rest + decoder.write(buffer.subarray(0,bytesRead))).split("\n");
                 rest = lines.pop()!;
+                // No line of a conversation is this long.
+                if (rest.length > longestLine) { rest = ""; isCut = skipped = true; known.take(unknown); version++; }
                 for (const line of lines) {
                     number++;
                     if (isCut) { isCut = false; continue; }

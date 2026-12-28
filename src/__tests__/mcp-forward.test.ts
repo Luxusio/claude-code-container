@@ -16,6 +16,20 @@ vi.mock("fs", async () => {
     };
 });
 
+// The same stand-ins for what is read and written in a folder that a container shares. The real access is tested in mcp-forward-facade.test.ts.
+vi.mock("@ccc/safe-files", async original => {
+    const fs = await import("fs"), read = (file: string) => Buffer.from((fs.readFileSync(file, "utf-8") as string | undefined) ?? "");
+    return {
+        ...await original<object>(),
+        readFileNow: read,
+        readBelow: (root: string, name: string) => {
+            if (!fs.existsSync(join(root, name))) throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+            return read(join(root, name));
+        },
+        overwriteBelow: (root: string, name: string, text: string, options: object) => fs.writeFileSync(join(root, name), text, options),
+    };
+});
+
 vi.mock("os", async () => {
     const actual = await vi.importActual<typeof import("os")>("os");
     return {

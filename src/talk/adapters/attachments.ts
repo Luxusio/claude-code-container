@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { copyFileSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { bindNativeRuntimeInvocation } from "../../container-runtime.js";
 import type { PreparedDocker } from "../../execution/adapters/docker.js";
@@ -22,13 +22,19 @@ export function attachmentFolder(project: string) {
 export function keepFile(project: string, name: string, bytes: Buffer) {
     const own = randomUUID(), folder = join(attachmentFolder(project),own), path = join(folder,plainName(name));
     mkdirSync(folder,{mode:0o700});
-    writeFileSync(path,bytes,{flag:"wx",mode:0o600});
+    try { writeFileSync(path,bytes,{flag:"wx",mode:0o600}); }
+    catch (error) { dropFile(project,own); throw error; }
     return {path,own};
+}
+/** Only for a file that nothing names yet. */
+export function dropFile(project: string, own: string) {
+    if (id.test(own)) rmSync(join(attachmentFolder(project),own),{recursive:true,force:true});
 }
 /** Containers have no mount for this. The bytes travel over the input of one docker exec, and the path there names the copy here. */
 export async function copyIntoContainer({invocation,containerId}: PreparedDocker, own: string, name: string, bytes: Buffer) {
-    const receive = `mkdir -p "${attachedInContainer}/$1" && cat > "${attachedInContainer}/$1/$2" && chmod 644 "${attachedInContainer}/$1/$2"`;
-    const child = bindNativeRuntimeInvocation(invocation).spawn(["exec","-i",containerId,"/bin/sh","-c",receive,"ccc",own,plainName(name)],{stdio:["pipe","ignore","ignore"]});
+    // The input also ends when the copy is given up halfway.
+    const receive = `d="${attachedInContainer}/$1"; mkdir -p "$d" && cat > "$d/.$$" && [ "$(wc -c < "$d/.$$")" -eq "$3" ] && chmod 644 "$d/.$$" && mv -f "$d/.$$" "$d/$2" || { rm -f "$d/.$$"; exit 1; }`;
+    const child = bindNativeRuntimeInvocation(invocation).spawn(["exec","-i",containerId,"/bin/sh","-c",receive,"ccc",own,plainName(name),String(bytes.length)],{stdio:["pipe","ignore","ignore"]});
     const timer = setTimeout(() => child.kill("SIGKILL"),60_000);
     const code = await new Promise<number | null>(done => {
         child.once("error",() => done(null));

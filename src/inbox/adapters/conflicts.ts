@@ -1,9 +1,12 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
+import { readFileNow } from "@ccc/safe-files";
 import type { FeatureContext } from "../../server/presentation/feature.js";
 import type { Inbox } from "../application/index.js";
 
 const feature = "git", together = 4;
+/** Of a file that only names a folder. */
+const longestLink = 64 * 1024;
 const names = {merge:"병합",rebase:"리베이스","cherry-pick":"체리픽",revert:"되돌리기"};
 
 /** What Git keeps while a merge, rebase or series is not finished. */
@@ -19,7 +22,7 @@ export function maybeUnfinished(folder: string): boolean | undefined {
         }
         const link = join(at,".git");
         // A worktree or submodule has a file that names its Git folder.
-        const named = statSync(link).isDirectory() ? link : /^gitdir: (.+)$/m.exec(readFileSync(link,"utf8"))?.[1];
+        const named = statSync(link).isDirectory() ? link : /^gitdir: (.+)$/m.exec(readFileNow(link,longestLink).toString("utf8"))?.[1];
         const directory = named && resolve(at,named);
         return !directory || !existsSync(directory) || unfinished.some(name => existsSync(join(directory,name)));
     } catch { return true; }

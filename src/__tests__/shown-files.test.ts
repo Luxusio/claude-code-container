@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "nod
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { keepFile, keptFile } from "../talk/adapters/attachments.js";
+import { dropFile, keepFile, keptFile } from "../talk/adapters/attachments.js";
 import { NotShown, readShown, shownStore } from "../talk/adapters/shown.js";
 import { createShown } from "../talk/application/shown.js";
 import { withFiles } from "../talk/domain/files.js";
@@ -109,7 +109,7 @@ it("brings the files of a message to where its agent works", async () => {
 const talks = new Map<string,string>();
 const start = () => { let n = 0; return createShown({store:shownStore,now:() => ++n,id:() => "id" + n,family:id => [id],conversation:id => talks.get(id),changed() { /* nobody looks */ },
     kept:(project,path) => { const f = keptFile(project,path); return f && {id:f.own,name:f.name,size:f.size}; },
-    take:async (project,_,path) => { const {bytes,name} = await readShown({folders:[{root:folder}]},path,temporary), {own} = keepFile(project,name,bytes); return {id:own,name,size:bytes.length}; }}); };
+    take:async (project,_,path) => { const {bytes,name} = await readShown({folders:[{root:folder}]},path,temporary), {own} = keepFile(project,name,bytes); return {id:own,name,size:bytes.length}; },drop:(project,file) => { dropFile(project,file.id); }}); };
 
 it("keeps what a session showed, also when its folder and the session are gone", async () => {
     const shown = start(), source = file(join(folder,"a.png"),"A"); talks.clear(); talks.set("s1","talk");

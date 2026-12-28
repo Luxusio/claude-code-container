@@ -1,24 +1,25 @@
-import { createReadStream } from "node:fs";
-import { readdir, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 // eslint-disable-next-line n/no-unsupported-features/node-builtins -- every supported version has it, and Codex writes no other form
 import { createZstdDecompress } from "node:zlib";
+import { openFile, UnsafeFile } from "@ccc/safe-files";
 import { separateFolder } from "../../account/adapters/profile-settings.js";
 import { antigravityLine } from "../domain/antigravity.js";
 import { claudeLine } from "../domain/claude.js";
 import { codexLine } from "../domain/codex.js";
 import { talk, type KeptPlace, type KeptTalk, type Told } from "../domain/entry.js";
-import { claudeFile, folderOf } from "./files.js";
+import { codexFiles } from "./codex-files.js";
+import { boundOf, claudeFile, folderOf, isGone } from "./files.js";
 
 /** Of a long conversation only the end is read. A compressed file has no end to begin at, so it is unpacked up to `unpacked`. */
-const longest = 8 * 1024 * 1024, unpacked = 512 * 1024 * 1024, walkMs = 60_000;
+const longest = 8 * 1024 * 1024, unpacked = 512 * 1024 * 1024;
 
-const names = async (folder: string) => { try { return await readdir(folder); } catch { return []; } };
 /** `part`: these files count their lines, so an ID is unique only within one. */
-async function follow(path: string, part: number, meaning: (line: unknown, number: number) => Told[], known: ReturnType<typeof talk>) {
-    const {size} = await stat(path), packed = path.endsWith(".zst"), from = packed ? 0 : Math.max(0,size - longest);
-    const file = createReadStream(path,{start:from}), plain = packed ? createZstdDecompress() : undefined;
+async function follow(path: string, part: number, meaning: (line: unknown, number: number) => Told[], known: ReturnType<typeof talk>, root: string | undefined) {
+    const handle = await openFile(path,root), {size} = await handle.stat(), packed = path.endsWith(".zst"), from = packed ? 0 : Math.max(0,size - longest);
+    // Not more than it has now, however fast it grows.
+    const file = handle.createReadStream({start:from,end:Math.max(from,size - 1)}), plain = packed ? createZstdDecompress() : undefined;
     if (plain) file.on("error",error => plain.destroy(error));
     const text = new TextDecoder();
     let rest = "", number = 0, read = 0, isCut = from > 0;
@@ -42,49 +43,39 @@ async function follow(path: string, part: number, meaning: (line: unknown, numbe
     } finally { file.destroy(); plain?.destroy(); }
     return from > 0;
 }
-const rollout = /^rollout-.*?-([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(_[0-9a-f-]{36})?\.jsonl(\.zst)?$/;
-
 /** Conversations from before, as far as CCC can read them: what the user and the agent said. Nothing of them is stored or changed. */
 export function keptTalks(now = Date.now) {
-    const walks = new Map<string,{at: number; files: Promise<Map<string,string[]>>}>();
-    /** Codex keeps one folder a day, what was archived beside them, and further files of a long conversation under the same ID. */
-    async function walk(folder: string) {
-        const found = new Map<string,string[]>();
-        async function look(at: string, depth: number): Promise<void> {
-            const inside = await names(at);
-            if (depth) return void await Promise.all(inside.filter(n => /^\d+$/.test(n)).map(n => look(join(at,n),depth - 1)));
-            for (const name of inside) { const id = rollout.exec(name)?.[1]; if (id) found.set(id,[...found.get(id) ?? [],join(at,name)]); }
-        }
-        await Promise.all([look(join(folder,"sessions"),3),look(join(folder,"archived_sessions"),0)]);
-        return found;
-    }
-    async function codexFiles(folder: string, id: string) {
-        let walked = walks.get(folder);
-        if (!walked || now() - walked.at > walkMs) walks.set(folder,walked = {at:now(),files:walk(folder)});
-        const paths = (await walked.files).get(id) ?? [];
-        // While Codex compresses a file, both are there. Their names begin with the time.
-        return paths.filter(p => !p.endsWith(".zst") || !paths.includes(p.slice(0,-4))).sort();
-    }
-    async function filesOf(place: KeptPlace, id: string): Promise<{paths: string[]; meaning: (line: unknown, number: number) => Told[]} | undefined> {
+    const codex = codexFiles(now);
+    async function filesOf(place: KeptPlace, id: string): Promise<{paths: string[]; meaning: (line: unknown, number: number) => Told[]; root?: string} | undefined> {
         const {runtime} = place;
-        if (runtime === "claude") { const path = await claudeFile(folderOf({...place,runtime}),id); return path ? {paths:[path],meaning:claudeLine} : undefined; }
-        if (runtime === "codex") return {paths:await codexFiles(folderOf({...place,runtime}),id),meaning:codexLine};
+        if (runtime === "claude") { const path = await claudeFile(folderOf({...place,runtime}),id); return path ? {paths:[path],meaning:claudeLine,root:boundOf({...place,runtime})} : undefined; }
+        if (runtime === "codex") return {paths:await codex.of(folderOf({...place,runtime}),id),meaning:codexLine,root:boundOf({...place,runtime})};
         if (runtime !== "antigravity") return undefined;
         const home = place.environment === "docker" ? separateFolder(".gemini",place.profile) ?? join(homedir(),".gemini") : join(homedir(),".gemini");
+        // Containers share this folder with the computer.
         const paths = ["antigravity-cli","antigravity"].map(app => join(home,app,"brain",id,".system_generated/logs/transcript.jsonl"));
-        for (const path of paths) if (await stat(path).then(s => s.isFile(),() => false)) return {paths:[path],meaning:antigravityLine};
+        for (const path of paths) if (await stat(path).then(s => s.isFile(),() => false)) return {paths:[path],meaning:antigravityLine,root:home};
         return undefined;
     }
     return {
         /** Undefined: CCC cannot read the conversations of this tool, or the file is gone. */
         async read(place: KeptPlace, id: string): Promise<KeptTalk | undefined> {
-            const found = await filesOf(place,id);
-            if (!found?.paths.length) return undefined;
-            const known = talk();
-            let more = false;
-            for (const [i,path] of found.paths.entries()) more = await follow(path,i,found.meaning,known) || more;
-            const told = known.read();
-            return {entries:told.entries,more:more || told.more};
+            for (let again = false;; again = true) {
+                const found = await filesOf(place,id);
+                if (!found?.paths.length) return undefined;
+                const known = talk();
+                let more = false;
+                try { for (const [i,path] of found.paths.entries()) more = await follow(path,i,found.meaning,known,found.root) || more; }
+                catch (error) {
+                    if (error instanceof UnsafeFile) return undefined;
+                    if (again || !isGone(error)) throw error;
+                    // Its CLI compressed it or moved it into the archive since the list was made.
+                    if (place.runtime === "codex") codex.forget(folderOf({...place,runtime:"codex"}));
+                    continue;
+                }
+                const told = known.read();
+                return {entries:told.entries,more:more || told.more};
+            }
         },
     };
 }

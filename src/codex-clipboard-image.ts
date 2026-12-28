@@ -1,6 +1,6 @@
-import { mkdirSync, writeFileSync } from "fs";
 import { request as httpRequest, type ClientRequest, type IncomingMessage } from "http";
-import { join, posix } from "path";
+import { basename, dirname, join, posix } from "path";
+import { makeFolders, replaceBelow, UnsafeFile } from "@ccc/safe-files";
 import { createCodexClipboardImageAttachment } from "./tooling/application/tool-session/codex-clipboard-image.js";
 import type { ClipboardImageAttachmentResult } from "./tooling/domain/tool-session/codex-clipboard-image.js";
 
@@ -61,8 +61,12 @@ const attachment = createCodexClipboardImageAttachment<Buffer>({
     relativePath: (first, second, filename) => posix.join(first, second, filename()),
     imagePath: (projectPath, relativeImagePath) => join(projectPath, relativeImagePath),
     defaultReader: () => readClipboardImagePng,
-    ensureDirectory: (projectPath, first, second) => mkdirSync(join(projectPath, first, second), { recursive: true }),
-    writeImage: (hostImagePath, image) => writeFileSync(hostImagePath, image),
+    // The project can hold links that lead out of it. Nothing is written through one.
+    ensureDirectory: (projectPath, first, second) => makeFolders(projectPath, posix.join(first, second)),
+    writeImage: (hostImagePath, image) => {
+        const second = dirname(hostImagePath), first = dirname(second);
+        replaceBelow(dirname(first), posix.join(basename(first), basename(second), basename(hostImagePath)), image);
+    },
 });
 
 export const buildCodexClipboardImageRelativePath: (timestamp: number) => string = attachment.buildCodexClipboardImageRelativePath;
@@ -76,4 +80,12 @@ export const maybeAttachCodexClipboardImage: (
         timestamp?: number;
         readImage?: (clipboardUrl: string, clipboardToken: string) => Promise<Buffer | null>;
     },
-) => Promise<ClipboardImageAttachmentResult> = attachment.maybeAttachCodexClipboardImage;
+) => Promise<ClipboardImageAttachmentResult> = async (projectPath, args, options) => {
+    try { return await attachment.maybeAttachCodexClipboardImage(projectPath, args, options); }
+    catch (error) {
+        if (!(error instanceof UnsafeFile)) throw error;
+        // Codex starts all the same, as it does without an image.
+        console.error(`The clipboard image was not attached. ${error.message}. Remove it, then try again.`);
+        return { args: [...args] };
+    }
+};
