@@ -1,4 +1,6 @@
 
+import { Resolver } from "dns";
+import { isIPv4 } from "net";
 import { isAbsolute, relative, resolve, sep } from "path";
 import { hiddenWindowsPowerShellArgs } from "../../windows-system-powershell.js";
 
@@ -521,7 +523,8 @@ export function sshBaseArgs(options: HyperVLinuxSshOptions): string[] {
         "-o", "IdentitiesOnly=yes",
         "-o", `StrictHostKeyChecking=${strictHostKeyChecking}`,
         "-o", "HostKeyAlgorithms=ssh-ed25519",
-        "-o", `UserKnownHostsFile=${knownHostsPath}`,
+        // ssh splits this value at spaces, even when it arrives as one argument.
+        "-o", `UserKnownHostsFile="${knownHostsPath}"`,
         ...(hostKeyAlias ? [
             "-o", `HostKeyAlias=${hostKeyAlias}`,
             "-o", "CheckHostIP=no",
@@ -532,12 +535,27 @@ export function sshBaseArgs(options: HyperVLinuxSshOptions): string[] {
     ];
 }
 
+function hyperVNameSuffix(deviceId: string): string {
+    return deviceId.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32) || "vm";
+}
+
 export function hyperVVmName(ownerId: string, deviceId: string, incarnationId: string): string {
     if (!OWNER_ID_PATTERN.test(ownerId)) throw new Error("hyper-v-owner-id-invalid");
     if (!DEVICE_ID_PATTERN.test(deviceId)) throw new Error("hyper-v-device-id-invalid");
     if (!INCARNATION_ID_PATTERN.test(incarnationId)) throw new Error("hyper-v-incarnation-id-invalid");
-    const suffix = deviceId.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32) || "vm";
-    return `ccc-${ownerId}-${suffix}-${incarnationId}`;
+    return `ccc-${ownerId}-${hyperVNameSuffix(deviceId)}-${incarnationId}`;
+}
+
+// Linux allows 64 characters, and the VM name is longer than that.
+export function hyperVGuestHostname(deviceId: string, incarnationId: string): string {
+    return `ccc-${hyperVNameSuffix(deviceId)}-${incarnationId.slice(0, 12)}`;
+}
+
+// The host's own servers also answer in networks that block public DNS. The public ones
+// stay as the last resort, for a computer that moves to another network.
+export function hyperVGuestDnsServers(hostServers: readonly string[] = new Resolver().getServers()): string[] {
+    const usable = hostServers.filter((server) => isIPv4(server) && !/^(?:0|127|169\.254|22[4-9]|2[3-5]\d)\./.test(server));
+    return [...new Set([...usable.slice(0, 2), "1.1.1.1", "8.8.8.8"])];
 }
 
 export function hyperVSnapshotName(ownerId: string, snapshotName: string): string {

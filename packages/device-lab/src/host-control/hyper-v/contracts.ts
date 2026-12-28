@@ -63,10 +63,22 @@ export type HyperVSetupObservation = {
 export const HYPER_V_NETWORK_SWITCH = "CCC Device Lab";
 export const HYPER_V_NETWORK_NAT = "CCCDeviceLab";
 export const HYPER_V_NETWORK_MARKER = "ccc-device-lab:hyper-v-network:v1";
-// A dedicated nested development host must not reuse its outer host's subnet.
-// Keep this a fixed opt-in profile, not an unchecked arbitrary network setting.
-export const HYPER_V_NETWORK_PREFIX = process.env.CCC_HYPER_V_NESTED_HOST === "1" ? "172.30.0.0/24" : "172.29.0.0/24";
-export const HYPER_V_NETWORK_GATEWAY = process.env.CCC_HYPER_V_NESTED_HOST === "1" ? "172.30.0.1" : "172.29.0.1";
+export type HyperVNetworkSubnet = { readonly prefix: string; readonly gateway: string };
+// CCC takes the first of these that no other network of the computer uses, and records it in
+// the network state. A dedicated nested development host starts with another one than its host.
+const HYPER_V_NETWORK_SUBNET_CHOICES: readonly HyperVNetworkSubnet[] = [
+    { prefix: "172.29.0.0/24", gateway: "172.29.0.1" },
+    { prefix: "172.30.0.0/24", gateway: "172.30.0.1" },
+    { prefix: "10.213.47.0/24", gateway: "10.213.47.1" },
+    { prefix: "192.168.213.0/24", gateway: "192.168.213.1" },
+];
+const HYPER_V_NETWORK_DEFAULT_SUBNET = HYPER_V_NETWORK_SUBNET_CHOICES[process.env.CCC_HYPER_V_NESTED_HOST === "1" ? 1 : 0];
+export const HYPER_V_NETWORK_SUBNETS: readonly HyperVNetworkSubnet[] = [
+    HYPER_V_NETWORK_DEFAULT_SUBNET,
+    ...HYPER_V_NETWORK_SUBNET_CHOICES.filter((subnet) => subnet !== HYPER_V_NETWORK_DEFAULT_SUBNET),
+];
+export const HYPER_V_NETWORK_PREFIX = HYPER_V_NETWORK_DEFAULT_SUBNET.prefix;
+export const HYPER_V_NETWORK_GATEWAY = HYPER_V_NETWORK_DEFAULT_SUBNET.gateway;
 export const HYPER_V_NETWORK_PREFIX_LENGTH = 24;
 
 export function isHyperVCccNetworkIdentity(marker: unknown, natName: unknown): marker is string {

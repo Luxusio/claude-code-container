@@ -16,9 +16,10 @@ import {
     type HyperVNetworkAllocationRequest,
     type HyperVNetworkEnsureFailure,
     type HyperVNetworkFabricResult,
+    type HyperVNetworkSubnet,
 } from "../domain/hyper-v-network-trust.js";
 import type { HyperVNetworkPorts } from "../ports/hyper-v-network-trust.js";
-import { planHyperVHostNetworkCleanup, reconcileHyperVHostNetwork } from "@ccc/hyper-v/lifecycle/index.js";
+import { hyperVHostSubnetIsFree, planHyperVHostNetworkCleanup, reconcileHyperVHostNetwork } from "@ccc/hyper-v/lifecycle/index.js";
 import type {
     HyperVHostNetworkObservation,
     HyperVHostNetworkCleanupObservation,
@@ -431,8 +432,6 @@ function createStateApplication(ports: Omit<HyperVNetworkStatePorts, "kind">) {
 }
 function createNetworkApplication(ports: HyperVNetworkPorts) {
     const state = createStateApplication(ports);
-    const HYPER_V_NETWORK_GATEWAY = ports.gateway;
-    const HYPER_V_NETWORK_PREFIX = ports.prefix;
     const HYPER_V_NETWORK_PREFIX_LENGTH = ports.prefixLength;
     const HYPER_V_NETWORK_MARKER = ports.marker;
     const HYPER_V_NETWORK_NAT = ports.natName;
@@ -844,8 +843,32 @@ function createNetworkApplication(ports: HyperVNetworkPorts) {
         const elevated = await native.cleanup(request, elevatedAttempt(deadlineAt));
         return elevated.kind === "preparation-failed" ? ports.elevationFailure(standard.receipt, elevated.cause, "cleanup") : elevated;
     }
-    function typedHostNetworkSpec(switchName: string, natName: string): HyperVHostNetworkSpec {
-        return ports.hostSpec(switchName, natName, HYPER_V_NETWORK_PREFIX, HYPER_V_NETWORK_GATEWAY);
+    function typedHostNetworkSpec(switchName: string, natName: string, subnet: HyperVNetworkSubnet): HyperVHostNetworkSpec {
+        return ports.hostSpec(switchName, natName, subnet.prefix, subnet.gateway);
+    }
+    // Only a network that does not exist yet chooses. What an interrupted setup or a lost state
+    // file left on the host keeps its subnet, and a computer without a free one keeps the reason
+    // that the reconciliation reports.
+    function subnetForNewNetwork(inspection: HyperVHostNetworkObservation, intent: HyperVNetworkIntent): HyperVNetworkSubnet {
+        const ownInterfaces = new Set(inspection.hostAdapters.map((adapter) => adapter.interfaceIndex));
+        const existing = ports.subnets.find((subnet) =>
+            inspection.ipv4Addresses.some((address) => ownInterfaces.has(address.interfaceIndex) && String(address.address) === subnet.gateway)
+            || inspection.nats.some((nat) => /^CCCDeviceLab(?:-[a-f0-9]{24})?$/.test(nat.name) && nat.internalAddressPrefix === subnet.prefix));
+        if (existing) return existing;
+        const preferred = [intent, ...ports.subnets];
+        return preferred.find((subnet) => hyperVHostSubnetIsFree(inspection, typedHostNetworkSpec(intent.switchName, intent.natName, subnet))) ?? intent;
+    }
+    function persistIntentSubnet(runtime: HyperVNetworkPorts, intent: HyperVNetworkIntent, subnet: HyperVNetworkSubnet): HyperVNetworkIntent {
+        if (intent.prefix === subnet.prefix)
+            return intent;
+        const persisted = runtime.readIntent();
+        if (!persisted || !sameOwnershipReceipt(persisted, intent)) {
+            throw new Error("hyper-v-network-intent-revision-conflict");
+        }
+        const checkpoint = ports.decodeIntent({ ...persisted, prefix: subnet.prefix, gateway: subnet.gateway });
+        runtime.ensureStateRoot();
+        runtime.writeIntent(checkpoint);
+        return checkpoint;
     }
     // The shared typed projection, so a network failure reads the same here as at reconciliation and
     // in a create rollback: only a native code becomes hyper-v-ps-*; a transport or protocol code keeps
@@ -917,7 +940,7 @@ function createNetworkApplication(ports: HyperVNetworkPorts) {
         readonly freshIntentOwnershipEligible: boolean;
     }> {
         if (current) {
-            const currentNetwork = typedHostNetworkSpec(current.switchName, current.natName);
+            const currentNetwork = typedHostNetworkSpec(current.switchName, current.natName, current);
             const currentProvenance = persistedNetworkProvenance(current);
             if (current.natInstanceId) {
                 assertHyperVOperationDeadline(deadlineAt);
@@ -937,14 +960,14 @@ function createNetworkApplication(ports: HyperVNetworkPorts) {
                         assertHyperVOperationDeadline(deadlineAt);
                         const transitionedCurrent = persistTypedCurrentStateIdentityTransition(runtime, current, exactSwitch.notes, String(exactNat.name), String(exactNat.instanceId));
                         return {
-                            network: typedHostNetworkSpec(current.switchName, String(exactNat.name)),
+                            network: typedHostNetworkSpec(current.switchName, String(exactNat.name), current),
                             provenance: {
                                 kind: "recognized-adoption",
                                 expectedSwitchNotes: exactSwitch.notes,
                                 switchIdentity: { id: exactSwitch.id, name: exactSwitch.name },
                                 nat: {
                                     kind: "exact",
-                                    identity: { instanceId: exactNat.instanceId, name: exactNat.name },
+                                    identity: { instanceId: exactNat.instanceId, name: ports.natNameValue(exactNat.name) },
                                 },
                             },
                             current: transitionedCurrent,
@@ -964,7 +987,7 @@ function createNetworkApplication(ports: HyperVNetworkPorts) {
         }
         if (!intent)
             throw new Error("hyper-v-network-intent-missing");
-        const intendedNetwork = typedHostNetworkSpec(intent.switchName, intent.natName);
+        let intendedNetwork = typedHostNetworkSpec(intent.switchName, intent.natName, intent);
         const evidenceSwitch = intent.ownershipEvidence?.switch ?? intent.ownershipEvidence?.gateway;
         const evidenceNat = intent.ownershipEvidence?.nat;
         if (evidenceSwitch) {
@@ -1002,6 +1025,10 @@ function createNetworkApplication(ports: HyperVNetworkPorts) {
             provenance: fresh,
             privilege: "standard",
         });
+        if (!evidenceNat) {
+            intent = persistIntentSubnet(runtime, intent, subnetForNewNetwork(inspection, intent));
+            intendedNetwork = typedHostNetworkSpec(intent.switchName, intent.natName, intent);
+        }
         if (inspection.virtualSwitches.length !== 1) {
             return { network: intendedNetwork, provenance: fresh, current: null, intent, freshIntentOwnershipEligible: true };
         }
@@ -1020,7 +1047,7 @@ function createNetworkApplication(ports: HyperVNetworkPorts) {
         assertHyperVOperationDeadline(deadlineAt);
         const transitionedIntent = persistTypedIntentIdentityTransition(runtime, intent, virtualSwitch.notes, adoptedNatName);
         return {
-            network: typedHostNetworkSpec(transitionedIntent.switchName, transitionedIntent.natName),
+            network: typedHostNetworkSpec(transitionedIntent.switchName, transitionedIntent.natName, transitionedIntent),
             provenance: {
                 kind: "recognized-adoption",
                 expectedSwitchNotes: virtualSwitch.notes,
@@ -1034,7 +1061,7 @@ function createNetworkApplication(ports: HyperVNetworkPorts) {
                         },
                     }
                     : adoptedNat
-                        ? { kind: "exact", identity: { instanceId: adoptedNat.instanceId, name: adoptedNat.name } }
+                        ? { kind: "exact", identity: { instanceId: adoptedNat.instanceId, name: ports.natNameValue(adoptedNat.name) } }
                         : { kind: "absent" },
             },
             current: null,
@@ -1104,7 +1131,7 @@ function createNetworkApplication(ports: HyperVNetworkPorts) {
             freshIntentOwnershipEligible: request.freshIntentOwnershipEligible,
         };
     }
-    function typedCleanupProvenance(release: HyperVNetworkRelease): HyperVHostNetworkCleanupProvenance {
+    function typedCleanupProvenance(release: HyperVNetworkRelease, network: HyperVHostNetworkSpec): HyperVHostNetworkCleanupProvenance {
         if (!release.switchName || !release.switchId || !release.natName) {
             throw new Error("hyper-v-network-identity-unproven");
         }
@@ -1121,8 +1148,8 @@ function createNetworkApplication(ports: HyperVNetworkPorts) {
                     kind: "managed",
                     identity: {
                         switchIdentity,
-                        address: typedHostNetworkSpec(release.switchName, release.natName).gateway,
-                        prefixLength: typedHostNetworkSpec(release.switchName, release.natName).prefixLength,
+                        address: network.gateway,
+                        prefixLength: network.prefixLength,
                     },
                 }
                 : { kind: "unmanaged" },
@@ -1142,17 +1169,17 @@ function createNetworkApplication(ports: HyperVNetworkPorts) {
         if (!typed || !release.switchName || !release.natName) {
             throw new Error("hyper-v-network-typed-runtime-missing");
         }
-        const network = typedHostNetworkSpec(release.switchName, release.natName);
         const persistedState = runtime.readState();
         if (!persistedState
             || !release.stateRevision
             || ports.revision(persistedState) !== release.stateRevision) {
             throw new Error("hyper-v-network-state-revision-conflict");
         }
+        const network = typedHostNetworkSpec(release.switchName, release.natName, persistedState);
         let checkpointedState: HyperVNetworkState | null = persistedState;
         const transaction = await createHostApplication(typed.host).cleanupHost({
             network,
-            provenance: typedCleanupProvenance(release),
+            provenance: typedCleanupProvenance(release, network),
             deadlineAt,
             confirmed: (action) => {
                 if (!checkpointedState)
@@ -1333,8 +1360,8 @@ function createNetworkApplication(ports: HyperVNetworkPorts) {
             switchName: expectedNetworkIdentity.switchName,
             natName: expectedNetworkIdentity.natName,
             marker: expectedNetworkIdentity.marker,
-            prefix: HYPER_V_NETWORK_PREFIX,
-            gateway: HYPER_V_NETWORK_GATEWAY,
+            prefix: expectedNetworkIdentity.prefix,
+            gateway: expectedNetworkIdentity.gateway,
             prefixLength: HYPER_V_NETWORK_PREFIX_LENGTH,
             allowExistingNat: Boolean(current?.natInstanceId) && !canReconcileNetworkIdentity,
             allowCccOwnedNetworkAdoption: canReconcileNetworkIdentity,
@@ -1411,8 +1438,8 @@ function createNetworkApplication(ports: HyperVNetworkPorts) {
                     && !(observedPersistedIdentityMatches && observedIdentityIsCccOwned))
                     || (canReconcileNetworkIdentity && !observedIdentityIsCccOwned)
                 : !observedIdentityIsCccOwned)
-            || observation.prefix !== HYPER_V_NETWORK_PREFIX
-            || observation.gateway !== HYPER_V_NETWORK_GATEWAY) {
+            || observation.prefix !== (current ?? intent)?.prefix
+            || observation.gateway !== (current ?? intent)?.gateway) {
             return { kind: "refused", reason: "invalid-observation", error: "hyper-v-network-setup-invalid-result", preserveEvidence: true };
         }
         try {
@@ -1461,7 +1488,7 @@ function createNetworkApplication(ports: HyperVNetworkPorts) {
             let macAddress: string | undefined;
             if (allocationRequest) {
                 const used = new Set(allocations.map((allocation) => allocation.address));
-                address = networkAddressCandidates(ports.gateway, ports.addressDigest(allocationRequest.ownerId, allocationRequest.deviceId))
+                address = networkAddressCandidates(observation.gateway, ports.addressDigest(allocationRequest.ownerId, allocationRequest.deviceId))
                     .find((candidate) => !used.has(candidate));
                 if (!address)
                     throw new Error("hyper-v-network-address-space-exhausted");
@@ -1551,8 +1578,8 @@ function createNetworkApplication(ports: HyperVNetworkPorts) {
                         switchName: observation.switchName,
                         natName: observation.natName,
                         marker: observedMarker,
-                        prefix: HYPER_V_NETWORK_PREFIX,
-                        gateway: HYPER_V_NETWORK_GATEWAY,
+                        prefix: observation.prefix,
+                        gateway: observation.gateway,
                         prefixLength: HYPER_V_NETWORK_PREFIX_LENGTH,
                         removeNat: observation.createdNat,
                         removeSwitch: observation.createdSwitch,
@@ -1679,8 +1706,8 @@ function createNetworkApplication(ports: HyperVNetworkPorts) {
             switchName: release.switchName,
             natName: release.natName,
             marker: release.marker,
-            prefix: HYPER_V_NETWORK_PREFIX,
-            gateway: HYPER_V_NETWORK_GATEWAY,
+            prefix: ports.subnets[0].prefix,
+            gateway: ports.subnets[0].gateway,
             prefixLength: HYPER_V_NETWORK_PREFIX_LENGTH,
             removeNat: release.managedNat === true,
             removeSwitch: release.managedSwitch === true,

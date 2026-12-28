@@ -128,6 +128,7 @@ export type {
     HyperVNatSelector,
     HyperVNetIPAddress,
     HyperVNetIPAddressSelector,
+    HyperVHostNat,
     HyperVNetNat,
     HyperVNetNeighbor,
     HyperVNetworkAdapterName,

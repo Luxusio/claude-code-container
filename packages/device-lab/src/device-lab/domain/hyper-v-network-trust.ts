@@ -293,6 +293,7 @@ export type HyperVNetworkAllocationsObservation = {
     ok: true;
     allocations: HyperVNetworkAllocationObservation[];
 };
+export type HyperVNetworkSubnet = { readonly prefix: string; readonly gateway: string };
 /** Semantic native network requests; process preparation stays in the adapter. */
 export type HyperVNetworkEnsureRequest = {
     switchName: string; natName: string; prefix: string; gateway: string; prefixLength: number; marker: string;

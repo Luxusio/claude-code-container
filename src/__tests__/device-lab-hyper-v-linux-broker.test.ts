@@ -2247,7 +2247,7 @@ describe("device-lab Hyper-V broker", () => {
                 const ready = command.args?.at(-1)?.includes("ccc-hyper-v-linux-ready");
                 const target = command.args?.at(-2) || "";
                 expect(command.args).not.toContain("StrictHostKeyChecking=accept-new");
-                const encodedCommand = /printf %s ([A-Za-z0-9+/=]+) \| base64 -d \| bash/.exec(command.args?.at(-1) || "")?.[1];
+                const encodedCommand = /bash -c "\$\(printf %s ([A-Za-z0-9+/=]+) \| base64 -d\)" <\/dev\/null/.exec(command.args?.at(-1) || "")?.[1];
                 const guestCommand = encodedCommand ? Buffer.from(encodedCommand, "base64").toString("utf8") : "";
                 const download = guestCommand.includes("head -c") && guestCommand.includes("base64 -w0");
                 if (guestCommand.includes("CCC_HYPER_V_GUI_READY")) {
@@ -3018,9 +3018,9 @@ describe("device-lab Hyper-V broker", () => {
             expect(await guiType.json()).toMatchObject({ result: { tool: "device_type", provider: "hyper-v-ssh-x11", applied: true } });
             const guiTypeCalls = commandRunner.mock.calls.slice(beforeGuiType).map(([command]) => command);
             const guiTypeSsh = guiTypeCalls.find((command) => command.provider === "hyper-v-ssh" &&
-                command.args?.at(-1)?.includes("base64 -d | bash"));
+                command.args?.at(-1)?.includes("base64 -d)\" </dev/null"));
             expect(guiTypeSsh).toBeTruthy();
-            const guiTypeEnvelope = /printf %s ([A-Za-z0-9+/=]+) \| base64 -d \| bash/.exec(guiTypeSsh?.args?.at(-1) || "");
+            const guiTypeEnvelope = /bash -c "\$\(printf %s ([A-Za-z0-9+/=]+) \| base64 -d\)" <\/dev\/null/.exec(guiTypeSsh?.args?.at(-1) || "");
             const guiTypeScript = Buffer.from(guiTypeEnvelope?.[1] || "", "base64").toString("utf8");
             expect(guiTypeScript).toContain("xdotool type --clearmodifiers --delay 10 --file -");
             expect(guiTypeScript).not.toContain("touch /tmp/ccc-gui-input");
@@ -3041,8 +3041,8 @@ describe("device-lab Hyper-V broker", () => {
             expect(consoleInputs.at(-1)).toMatchObject({ action: "cursor", x: 320, y: 240 });
             expect(consoleInputs.some((input) => (input as { action?: string }).action === "scroll")).toBe(false);
             const guiScrollSsh = commandRunner.mock.calls.slice(beforeGuiScroll).map(([command]) => command)
-                .find((command) => command.provider === "hyper-v-ssh" && command.args?.at(-1)?.includes("base64 -d | bash"));
-            const guiScrollEnvelope = /printf %s ([A-Za-z0-9+/=]+) \| base64 -d \| bash/.exec(guiScrollSsh?.args?.at(-1) || "");
+                .find((command) => command.provider === "hyper-v-ssh" && command.args?.at(-1)?.includes("base64 -d)\" </dev/null"));
+            const guiScrollEnvelope = /bash -c "\$\(printf %s ([A-Za-z0-9+/=]+) \| base64 -d\)" <\/dev\/null/.exec(guiScrollSsh?.args?.at(-1) || "");
             expect(Buffer.from(guiScrollEnvelope?.[1] || "", "base64").toString("utf8")).toContain("xdotool click --repeat 3 --delay 40 4");
             sshFailure = true;
             const failedType = await tool("device_type", { text: "guest input" });

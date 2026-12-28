@@ -17,7 +17,7 @@ import {
     parseIPv4Cidr,
     parseIPv4PrefixLength,
     type HyperVNetIPAddress,
-    type HyperVNetNat,
+    type HyperVHostNat,
     type HyperVVirtualSwitch,
     type HyperVWindowsNetworkClient,
 } from "@ccc/hyper-v/index.js";
@@ -148,7 +148,7 @@ function typedHostFabricRuntime(
 ) {
     const switches: HyperVVirtualSwitch[] = [];
     const addresses: HyperVNetIPAddress[] = [];
-    const nats: HyperVNetNat[] = [];
+    const nats: HyperVHostNat[] = [];
     const mutations: string[] = [];
     const inventoryRequests: string[][] = [];
     const vmNetworkAdapters: Awaited<ReturnType<HyperVWindowsNetworkClient["getAllVMNetworkAdapters"]>>[number][] = [];
@@ -326,6 +326,8 @@ function typedHostFabricRuntime(
     return {
         network,
         mutations,
+        addresses,
+        nats,
         inventoryRequests,
         legacyRun,
         replaceSwitch(succeedingSwitchId: string): void {
@@ -681,6 +683,59 @@ describe("Hyper-V network module", () => {
         expect(state.managedSwitch).toBe(true);
         expect(state.managedNat).toBe(true);
         expect(existsSync(join(root, "network", "hyper-v-intent.json"))).toBe(false);
+    });
+
+    describe("choosing a subnet", () => {
+        const foreignAddress = (address: string, prefixLength: number): HyperVNetIPAddress => ({
+            interfaceIndex: parseHyperVInterfaceIndex(7), address: parseIPv4Address(address),
+            prefixLength: parseIPv4PrefixLength(prefixLength), prefixOrigin: "Dhcp", suffixOrigin: "Dhcp",
+            addressState: "Preferred", interfaceAlias: "VPN",
+        });
+
+        it("takes the next free subnet when another network of the computer uses the first, and keeps it", async () => {
+            const root = privateRoot();
+            const { network, addresses, nats, mutations } = typedHostFabricRuntime(root);
+            addresses.push(foreignAddress("172.29.44.5", 16));
+            nats.push({ instanceId: parseHyperVNatInstanceId("foreign"), name: "내 NAT 1", internalAddressPrefix: "172.30.0.0/16" });
+            nats.push({ instanceId: parseHyperVNatInstanceId("empty"), name: "No prefix", internalAddressPrefix: null });
+
+            const allocated = await ensureHyperVNetworkAllocation(network, OWNER_ID, DEVICE_ID, INCARNATION_ID);
+            expect(allocated).toMatchObject({ ok: true, prefix: "10.213.47.0/24", gateway: "10.213.47.1" });
+            expect(allocated.ok && allocated.address).toMatch(/^10\.213\.47\.\d+$/);
+
+            addresses.splice(0, 1);
+            expect(await ensureHyperVNetworkAllocation(network, OWNER_ID, "second", INCARNATION_ID))
+                .toMatchObject({ ok: true, prefix: "10.213.47.0/24" });
+            expect(mutations).toEqual(["create-switch", "create-gateway", "create-nat"]);
+            expect((await releaseHyperVNetworkAllocationAndCleanup(network, OWNER_ID, "second", INCARNATION_ID)).ok).toBe(true);
+            expect(await releaseHyperVNetworkAllocationAndCleanup(network, OWNER_ID, DEVICE_ID, INCARNATION_ID))
+                .toMatchObject({ ok: true, networkCleanup: { removedNat: true, removedGateway: true, removedSwitch: true } });
+            expect(nats.map((nat) => nat.name)).toEqual(["내 NAT 1", "No prefix"]);
+        });
+
+        it("moves an attempt that was refused before it built anything", async () => {
+            const root = privateRoot();
+            writeTokenIntent(root, "a".repeat(24));
+            const { network, addresses } = typedHostFabricRuntime(root);
+            addresses.push(foreignAddress("172.29.0.77", 24));
+            expect(await ensureHyperVHostNetworkFabric(network)).toMatchObject({ ok: true, prefix: "172.30.0.0/24" });
+        });
+
+        it("keeps the subnet of a CCC network whose state file was lost", async () => {
+            const root = privateRoot();
+            const { network, addresses } = typedHostFabricRuntime(root, {
+                initialIdentity: { marker: "ccc-device-lab:hyper-v-network:v1", natName: "CCCDeviceLab" },
+            });
+            expect(addresses).toHaveLength(1);
+            expect(await ensureHyperVHostNetworkFabric(network)).toMatchObject({ ok: true, prefix: "172.29.0.0/24" });
+        });
+
+        it("reports the overlap when no subnet is free", async () => {
+            const { network, addresses, mutations } = typedHostFabricRuntime(privateRoot());
+            for (const address of ["172.29.0.9", "172.30.0.9", "10.213.47.9", "192.168.213.9"]) addresses.push(foreignAddress(address, 24));
+            expect(await ensureHyperVHostNetworkFabric(network)).toMatchObject({ ok: false, detail: "hyper-v-network-conflict-foreign-interface-subnet-overlap" });
+            expect(mutations).toEqual([]);
+        });
     });
 
     it("hands a setup-prepared fabric to a later device create without rebuilding it", async () => {

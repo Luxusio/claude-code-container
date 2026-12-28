@@ -1,6 +1,7 @@
 export { inspectHyperVVirtualMachine } from "./inspect.js";
 export {
     executeHyperVHostNetworkAction,
+    hyperVHostSubnetIsFree,
     planHyperVHostNetworkCleanup,
     reconcileHyperVHostNetwork,
 } from "./network-reconcile.js";

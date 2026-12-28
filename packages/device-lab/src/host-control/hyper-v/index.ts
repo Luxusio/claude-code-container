@@ -4,6 +4,7 @@ export {
     HYPER_V_NETWORK_NAT,
     HYPER_V_NETWORK_PREFIX,
     HYPER_V_NETWORK_PREFIX_LENGTH,
+    HYPER_V_NETWORK_SUBNETS,
     HYPER_V_NETWORK_SWITCH,
     isHyperVCccNetworkIdentity,
     type HyperVAcquireBaseImageOptions,

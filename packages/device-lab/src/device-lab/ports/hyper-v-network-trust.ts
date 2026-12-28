@@ -12,7 +12,7 @@ import type {
     HyperVNatInstanceId,
     HyperVVirtualMachineName,
 } from "@ccc/hyper-v/index.js";
-import type { HyperVNetworkState, HyperVNetworkIntent, HyperVGuestTrustIdentity } from "../domain/hyper-v-network-trust.js";
+import type { HyperVNetworkState, HyperVNetworkIntent, HyperVNetworkSubnet, HyperVGuestTrustIdentity } from "../domain/hyper-v-network-trust.js";
 export type HyperVTrustFileLabel = "hyper-v-linux-ssh-host-public-key" | "hyper-v-linux-ssh-known-hosts" | "hyper-v-linux-ssh-observed-known-hosts";
 export type HyperVNetworkStatePorts = {
     readonly kind: "state";
@@ -89,8 +89,7 @@ export type HyperVFabricEffects = {
 };
 export type HyperVNetworkPorts = Omit<HyperVNetworkStatePorts, "kind"> & {
     readonly kind: "network";
-    readonly gateway: string;
-    readonly prefix: string;
+    readonly subnets: readonly HyperVNetworkSubnet[];
     readonly prefixLength: number;
     readonly marker: string;
     readonly natName: string;

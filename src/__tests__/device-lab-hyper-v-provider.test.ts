@@ -1759,13 +1759,13 @@ describe("Hyper-V provider adapter", () => {
             networkPrefixLength: 24,
         });
         expect(finalize.args).toContain("HostKeyAlias=172.29.0.10");
-        const finalizePayload = finalize.args.at(-1)?.match(/^printf %s ([A-Za-z0-9+/=]+) \| base64 -d \| bash$/)?.[1];
+        const finalizePayload = finalize.args.at(-1)?.match(/^bash -c "\$\(printf %s ([A-Za-z0-9+/=]+) \| base64 -d\)" <\/dev\/null$/)?.[1];
         expect(finalizePayload).toBeTruthy();
         const finalizeCommand = Buffer.from(finalizePayload || "", "base64").toString("utf8");
         expect(finalizeCommand).toContain("sudo netplan generate");
         expect(finalizeCommand).toContain("sudo sync");
         expect(finalizeCommand.indexOf("sudo sync")).toBeLessThan(finalizeCommand.indexOf("netplan apply"));
-        expect(hyperVLinuxSshExecCommand({ ...ssh, guestCommand: "uname -a" }).args.at(-1)).toContain("base64 -d | bash");
+        expect(hyperVLinuxSshExecCommand({ ...ssh, guestCommand: "uname -a" }).args.at(-1)).toContain("base64 -d)\" </dev/null");
         expect(hyperVLinuxScpUploadCommand({ ...ssh, executable: "scp.exe", localPath: `${deviceRoot}/uploads/in.txt`, remotePath: "/tmp/in.txt" }).args.at(-1)).toBe("ccc01234567@172.29.0.10:/tmp/in.txt");
         expect(hyperVLinuxScpDownloadCommand({ ...ssh, executable: "scp.exe", remotePath: "/tmp/out.txt", localPath: `${deviceRoot}/downloads/out.txt` }).args.at(-2)).toBe("ccc01234567@172.29.0.10:/tmp/out.txt");
         expect(() => hyperVLinuxScpUploadCommand({ ...ssh, executable: "scp.exe", localPath: "relative.txt", remotePath: "/tmp/in.txt" })).toThrow("hyper-v-linux-upload-source-invalid");
@@ -2898,6 +2898,7 @@ describe("Hyper-V provider adapter", () => {
         // No credential material reaches the external script or the launcher.
         expect(firstLogonProgram).not.toContain(guestPassword);
         expect(firstLogonProgram).not.toContain("ccc01234567");
+        expect(firstLogonProgram).toContain("Set-LocalUser -Name $env:USERNAME -PasswordNeverExpires $true");
         expect(HYPER_V_FIRST_LOGON_LAUNCHER).not.toContain(guestPassword);
         expect(HYPER_V_FIRST_LOGON_LAUNCHER).not.toContain("ccc01234567");
         // The password still travels only as the $PasswordXml variable inside the answer file.

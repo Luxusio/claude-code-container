@@ -20,6 +20,7 @@ import {
     guestSessionPrelude,
     assertGuestPath,
     ownershipMarker,
+    hyperVGuestDnsServers,
 } from "./core.js";
 
 // Fixed name of the first-logon program carried as its own file on the CCC_UNATTEND ISO.
@@ -112,7 +113,7 @@ function buildHyperVGuestProvisionCommand(options: HyperVGuestProvisionOptions, 
             "if ($NetworkAdapter) {",
             "  Get-NetIPAddress -InterfaceIndex $NetworkAdapter.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | Remove-NetIPAddress -Confirm:$false -ErrorAction SilentlyContinue",
             "  New-NetIPAddress -InterfaceIndex $NetworkAdapter.ifIndex -IPAddress $NetworkAddress -PrefixLength $NetworkPrefixLength -DefaultGateway $NetworkGateway -ErrorAction SilentlyContinue | Out-Null",
-            "  Set-DnsClientServerAddress -InterfaceIndex $NetworkAdapter.ifIndex -ServerAddresses @('1.1.1.1','8.8.8.8') -ErrorAction SilentlyContinue",
+            `  Set-DnsClientServerAddress -InterfaceIndex $NetworkAdapter.ifIndex -ServerAddresses @(${hyperVGuestDnsServers().map((server) => psQuote(server)).join(",")}) -ErrorAction SilentlyContinue`,
             "}",
         ] : []),
         "Remove-Item -LiteralPath 'C:\\Windows\\Panther\\unattend.xml' -Force -ErrorAction SilentlyContinue",
@@ -149,6 +150,8 @@ function buildHyperVGuestProvisionCommand(options: HyperVGuestProvisionOptions, 
         // Direct host), so no WOW6432Node redirection splits the writer from the reader. If that
         // ever changed the two would read different views and the gate would never open — wrong,
         // but fail-closed.
+        // CCC keeps using the first password, and Windows would let it expire after 42 days.
+        "Set-LocalUser -Name $env:USERNAME -PasswordNeverExpires $true -ErrorAction SilentlyContinue",
         "New-Item -Path 'HKLM:\\SOFTWARE\\ccc' -ErrorAction SilentlyContinue | Out-Null",
         `New-ItemProperty -LiteralPath 'HKLM:\\SOFTWARE\\ccc' -Name 'FirstLogonCompleted' -Value ${psQuote(ownershipMarker(options.ownerId, options.deviceId, options.incarnationId))} -PropertyType String -Force -ErrorAction SilentlyContinue | Out-Null`,
         // Deliberately no `Remove-Item $PSCommandPath`: this program lives on read-only ISO media,

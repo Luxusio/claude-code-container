@@ -16,6 +16,11 @@ path, stage host files under the owner-private root, and preserve the existing
 MCP response shape and provider label. Dry-run and Linux SSH routes are outside
 this requirement.
 
+Guest command output is read as UTF-8. A command that has finished always
+returns its exit code: output over 16,384 characters keeps its beginning and end
+with a note of how much was left out. A download copies a file that another
+program still writes up to its length at that moment.
+
 ## Credential and primitive boundary
 
 The low-level library MUST validate exact request and response schemas, a

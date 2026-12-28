@@ -23,6 +23,8 @@ import {
     assertLinuxUsername,
     assertIpv4,
     sshBaseArgs,
+    hyperVGuestDnsServers,
+    hyperVGuestHostname,
 } from "./core.js";
 import { hyperVPowerShellFileCommand } from "./powershell-assets.js";
 import { hyperVOwnedVmContractV1 } from "./powershell-contracts.js";
@@ -53,9 +55,8 @@ export function hyperVLinuxSeedCommand(options: HyperVLinuxSeedOptions): HyperVP
     const macAddress = String(options.macAddress || "").toLowerCase();
     if (!/^02(?::[0-9a-f]{2}){5}$/.test(macAddress)) throw new Error("hyper-v-mac-address-invalid");
     const bootstrapMacAddress = `06${macAddress.slice(2)}`;
-    (options.dnsServers?.length ? options.dnsServers : ["1.1.1.1", "8.8.8.8"])
-        .forEach((server) => assertIpv4(server, "linux-dns-server"));
-    const metadata = `instance-id: ${options.ownerId}-${options.deviceId}\nlocal-hostname: ${options.vmName}\n`;
+    const hostname = hyperVGuestHostname(options.deviceId, options.incarnationId);
+    const metadata = `instance-id: ${options.ownerId}-${options.deviceId}\nlocal-hostname: ${hostname}\n`;
     return command(options.executable, jsonScript([
         "function Set-CccProvisionStage([string]$Stage) {",
         "  $script:CccProvisionStage = $Stage",
@@ -128,7 +129,7 @@ export function hyperVLinuxSeedCommand(options: HyperVLinuxSeedOptions): HyperVP
         "$NetworkConfig = @('version: 2', 'ethernets:', '  bootstrap0:', '    match:', (\"      macaddress: '\" + $BootstrapMac + \"'\"), '    set-name: bootstrap0', '    dhcp4: true', '    dhcp6: false', '') -join [Environment]::NewLine",
         "$NetworkBase64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($NetworkConfig))",
         "$UserConfig = [ordered]@{",
-        "  hostname = $ExpectedName",
+        `  hostname = ${psQuote(hostname)}`,
         "  manage_etc_hosts = $true",
         "  ssh_pwauth = $false",
         "  disable_root = $true",
@@ -236,7 +237,7 @@ export function hyperVLinuxNetworkFinalizeCommand(options: HyperVLinuxNetworkFin
     const address = assertIpv4(options.managedNetworkAddress, "linux-managed-network-address");
     const gateway = assertIpv4(options.networkGateway, "linux-network-gateway");
     const prefixLength = boundedInteger(options.networkPrefixLength, 8, 30, "linux-network-prefix");
-    const dnsServers = (options.dnsServers || ["1.1.1.1", "8.8.8.8"]).map((candidate) => assertIpv4(candidate, "linux-dns-address"));
+    const dnsServers = (options.dnsServers || hyperVGuestDnsServers()).map((candidate) => assertIpv4(candidate, "linux-dns-address"));
     const network = [
         "network:",
         "  version: 2",
@@ -286,11 +287,12 @@ export function hyperVBootstrapNetworkCleanupCommand(options: HyperVBootstrapNet
 export function hyperVLinuxSshExecCommand(options: HyperVLinuxSshOptions & { guestCommand: string }): HyperVProviderCommand {
     if (!options.guestCommand || options.guestCommand.length > 16384 || options.guestCommand.includes("\0")) throw new Error("hyper-v-linux-guest-command-invalid");
     const encoded = Buffer.from(options.guestCommand, "utf8").toString("base64");
+    // As an argument, not as the input of bash: a command that reads its input would eat the rest.
     return {
         mode: "exec",
         provider: "hyper-v-ssh",
         executable: options.executable,
-        args: [...sshBaseArgs(options), `printf %s ${encoded} | base64 -d | bash`],
+        args: [...sshBaseArgs(options), `bash -c "$(printf %s ${encoded} | base64 -d)" </dev/null`],
     };
 }
 
