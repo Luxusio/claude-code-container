@@ -1,3 +1,5 @@
+import { killedAfter, type Operation } from "./killed.js";
+
 /** Picks one of the numbers below `n`. */
 export type Draw = (n: number) => number;
 /** Something that can happen now, with its name for the report. */
@@ -6,7 +8,7 @@ export interface World {
     /** Each one is as likely as the others. It says nothing if it cannot happen now. */
     steps: ((draw: Draw) => Step | undefined)[];
     /** Throws if a promise is broken. Runs after each step. */
-    check(): void;
+    check(): void | Promise<void>;
     /** An error that is a proper answer to a step. */
     refused(error: unknown): boolean;
 }
@@ -17,6 +19,16 @@ const choices = 8;
  *  Set SEED and WALKS to look for something new. */
 export const planned = (walks: number): Walks => ({walks:Number(process.env.WALKS ?? walks),seed:Number(process.env.SEED ?? 6)});
 export const one = <T>(draw: Draw, list: readonly T[]): T | undefined => list.length ? list[draw(list.length)] : undefined;
+
+/** A step that does the operation in a process of its own. Half of the time that process is ended hard after one of its first `most` steps.
+ *  The next step of the walk finds what it left behind. Each one starts a process, so give such a walk few plays of a short length. */
+export function killable(name: string, operation: Operation, draw: Draw, most = 20): Step {
+    const after = draw(2) ? 1 + draw(most) : 0;
+    return [name + (after ? ", killed after step " + after : ""),async () => {
+        const {error} = await killedAfter(after,operation);
+        if (error) throw error;
+    }];
+}
 
 /** The same numbers for the same seed. */
 function numbers(seed: number) {
@@ -44,7 +56,7 @@ async function failure(create: () => World, play: number[][]) {
             catch (error) { if (!world.refused(error)) throw error; }
             // What the step started without waiting for it.
             await new Promise(done => setImmediate(done));
-            world.check();
+            await world.check();
         } catch (error) { return {error:error as Error,names}; }
     }
     return undefined;
