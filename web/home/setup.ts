@@ -10,7 +10,7 @@ type Chosen = Pick<Settings,"main" | "projects"> & {title: string};
 
 async function ask(app: App, now: Chosen, {title,about = "",action,submit}: {title: string; about?: string; action: string; submit(chosen: Chosen): Promise<unknown>}) {
     const {projects} = await app.request<{projects: Catalog["projects"]}>("dashboardCatalog"), picked = new Set(now.projects);
-    const name = input({value:now.title,max:100});
+    const name = input({value:now.title,max:100,oninput:() => named.error()}), named = field("이름",name);
     const places = [{value:"assistant",label:"메인 에이전트와 대화"},{value:"work",label:"진행 중인 일"}];
     const main = select(places,{value:places.some(p => p.value === now.main) ? now.main : "assistant"});
     name.required = true;
@@ -21,8 +21,12 @@ async function ask(app: App, now: Chosen, {title,about = "",action,submit}: {tit
     function draw() { list.hidden = which.value === "all"; }
     draw();
     await form({title,about,action,failed:error => error === silent ? undefined : failure(app,error),
-        body:[field("이름",name).root,...(hasAutomation() ? [] : [field("가운데 화면",main).root]),...(projects.length ? [field("프로젝트",which).root,list] : [])],
-        prepare() { if (which.value === "some" && !picked.size) { problem.textContent = "프로젝트를 하나 이상 고르세요."; throw silent; } },
+        body:[named.root,...(hasAutomation() ? [] : [field("가운데 화면",main).root]),...(projects.length ? [field("프로젝트",which).root,list] : [])],
+        prepare() {
+            // The browser takes spaces for a name, the server does not.
+            if (!name.value.trim()) { named.error("이름을 입력하세요."); name.focus(); throw silent; }
+            if (which.value === "some" && !picked.size) { problem.textContent = "프로젝트를 하나 이상 고르세요."; throw silent; }
+        },
         submit:() => submit({title:name.value.trim(),main:hasAutomation() ? now.main : main.value,...(which.value === "some" ? {projects:[...picked]} : {})})});
 }
 /** The field itself says what is wrong. */

@@ -244,6 +244,23 @@ export const parts = {
         await t.page.getByRole("button",{name:"완료",exact:true}).waitFor({state:"detached"});
         assert.deepEqual((await t.calls("dashboardSave")).map(c => c.params.base),[1,7]);
     },
+    async "a name of spaces is refused by the field itself, for a home and for something to do"(t) {
+        await begin(t);
+        const dialog = t.page.locator("dialog"), asked = [["새 홈",() => t.newHome(),"만들기","이름을 입력하세요."],["할 일",() => t.page.getByRole("button",{name:"할 일 추가"}).click(),"추가","할 일을 입력하세요."]];
+        for (const [title,open,action,said] of asked) {
+            await open();
+            const field = dialog.locator("input").first();
+            await field.fill("   ");
+            await dialog.getByRole("button",{name:action,exact:true}).click();
+            await dialog.getByText(said).waitFor();
+            assert.equal(await field.evaluate(e => e === document.activeElement),true,title);
+            await field.press("a");
+            assert.equal(await dialog.getByText(said).count(),0);
+            await t.page.keyboard.press("Escape");
+            await dialog.waitFor({state:"detached"});
+        }
+        assert.deepEqual([...await t.calls("dashboardSave"),...await t.calls("taskAdd")],[]);
+    },
     async "the wish to arrange the page waits until the page is there"(t) {
         await begin(t,{held:true});
         await t.edit();
