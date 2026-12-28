@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, statSync, symlinkSync, type Stats } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync, type Stats } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join, posix } from "node:path";
 import { makeFolders, readBelow, removeBelow, replaceBelow, within } from "@ccc/safe-files";
@@ -38,13 +38,28 @@ function copiedBefore(file: string): Copied {
     } catch { /* There is none, or it is damaged. */ }
     return {settings:{},talks:{}};
 }
-/** Of a database that is in use, only SQLite itself can make a whole copy. A container could write in it before, so another process with
- *  a limit opens it. */
-function databaseCopy(path: string): Buffer {
-    const folder = mkdtempSync(join(tmpdir(),"ccc-copy-")), copy = join(folder,"copy.db");
-    const script = "const {DatabaseSync} = require('node:sqlite'); new DatabaseSync(process.argv[1],{readOnly:true,timeout:2000}).prepare('VACUUM INTO ?').run(process.argv[2])";
+/** A database and the file beside it that has its newest changes, as both were at one moment: read twice, with nothing different. */
+function databaseFiles(root: string, path: string) {
+    const part = (end: string) => { try { return readBelow(root,path + end,mostBytes); } catch (error) { if (code(error) === "ENOENT") return Buffer.alloc(0); throw error; } };
+    const read = () => ({main:readBelow(root,path,mostBytes),wal:part("-wal"),journal:part("-journal")});
+    for (let n = 0, last = read(); n < 5; n++) {
+        const next = read();
+        // SQLite empties the journal, or its beginning, after each change. SQLite must not get one from here: it can name other files to delete.
+        if (!next.journal[0] && next.main.equals(last.main) && next.wal.equals(last.wal)) return next;
+        last = next;
+    }
+    throw new Error("another program is writing in it");
+}
+/** Only SQLite can join a database with the file beside it. It gets copies, never a path that a container can change. A container could
+ *  write in it before, so another process with a limit opens it. */
+function databaseCopy(root: string, path: string): Buffer {
+    const {main,wal} = databaseFiles(root,path);
+    const folder = mkdtempSync(join(tmpdir(),"ccc-copy-")), source = join(folder,"source.db"), copy = join(folder,"copy.db");
+    const script = "const {DatabaseSync} = require('node:sqlite'); new DatabaseSync(process.argv[1]).prepare('VACUUM INTO ?').run(process.argv[2])";
     try {
-        const {status,error,stderr} = spawnSync(process.execPath,["--no-warnings","-e",script,path,copy],{encoding:"utf8",timeout:15_000,killSignal:"SIGKILL",windowsHide:true});
+        writeFileSync(source,main,{mode:0o600});
+        if (wal.length) writeFileSync(source + "-wal",wal,{mode:0o600});
+        const {status,error,stderr} = spawnSync(process.execPath,["--no-warnings","-e",script,source,copy],{encoding:"utf8",timeout:15_000,killSignal:"SIGKILL",windowsHide:true});
         if (status !== 0) throw error ?? new Error(stderr.trim().split("\n").find(line => /Error/.test(line)) ?? "SQLite did not end in time");
         if (statSync(copy).size > mostBytes) throw new Error("it is too large");
         return readFileSync(copy);
@@ -56,15 +71,16 @@ function bring(from: string, to: string, folder: ToolFolder, {settings:before,ta
     const now: Stamps = {}, told = talks && {...talks};
     /** Of what a tool writes itself, the copy is only replaced as long as nothing in a container has touched it. */
     function bringState(inner: string, at: string, found: Stats) {
-        const time = Math.round(found.mtimeMs), known = talks?.[inner], copy = stateOf(join(to,inner));
-        const isNews = talks !== undefined && (known?.at !== time || known.size !== found.size);
         // What is new in a database can still be only in the file beside it.
+        const isDatabase = inner.endsWith(".db"), beside = isDatabase ? stateOf(at + "-wal") : undefined;
+        const time = Math.round(Math.max(found.mtimeMs,beside?.mtimeMs ?? 0)), size = found.size + (beside?.size ?? 0), known = talks?.[inner], copy = stateOf(join(to,inner));
+        const isNews = talks !== undefined && (known?.at !== time || known.size !== size);
         const isUntouched = copy === undefined || !stateOf(join(to,inner + "-wal")) && known !== undefined && copy.isFile() && copy.size === known.copy && Math.round(copy.mtimeMs) === known.at;
         if (!(isNews && isUntouched) && !(folder.own.includes(inner) && copy === undefined)) return;
-        const bytes = inner.endsWith(".db") ? databaseCopy(at) : readBelow(from,inner,mostBytes);
+        const bytes = isDatabase ? databaseCopy(from,inner) : readBelow(from,inner,mostBytes);
         // The lists of conversations go by the time of the file.
         replaceBelow(to,inner,bytes,{mode:0o600,folders:0o700,time});
-        if (told) told[inner] = {at:time,size:found.size,copy:bytes.length};
+        if (told) told[inner] = {at:time,size,copy:bytes.length};
     }
     const each = (path: string) => {
         const source = path ? join(from,path) : from;

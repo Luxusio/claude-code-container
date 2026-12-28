@@ -24,7 +24,7 @@ export const replacementQuestion = ({ containerId, running, reason }: ContainerR
     `CCC has to make the container of this project anew (${containerId.slice(0, 12)}: ${told(reason)}).\n`
     + (running ? "  It is running. What still runs in it ends.\n" : "")
     + "  Lost: programs installed with apt and their data, /tmp, and most files in /home/ccc.\n"
-    + "  Kept: the project, sign-ins and conversations of Claude and Codex, ~/.ssh, and tools installed with mise.\n"
+    + "  Kept: the project, sign-ins and conversations of Claude and Codex, ~/.ssh, and the tools of mise.toml.\n"
     + "  If Gemini, Antigravity or OpenCode used the sign-in of this computer until now, sign in once more in the new container.\n"
     + "Make it anew? [y/N] ";
 

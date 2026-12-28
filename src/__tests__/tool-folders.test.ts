@@ -1,5 +1,6 @@
 // What a container gets of the folders of Gemini, Antigravity, OpenCode and Codex in the home of the user. Real files, no container.
-import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -7,6 +8,8 @@ import { forgetToolFolders, toolBind } from "../credentials/adapters/tool-folder
 import { ownToolFolder } from "../home-layout.js";
 import { getAllCredentialMounts } from "../tool-registry.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
+
+vi.mock("node:child_process",async original => { const real = await original<typeof import("node:child_process")>(); return {...real,spawnSync:vi.fn(real.spawnSync)}; });
 
 let home: string;
 beforeEach(() => { home = temporaryHome(); vi.stubEnv("HOME",home); vi.stubEnv("USERPROFILE",home); });
@@ -134,6 +137,41 @@ it("replaces no list of conversations that a session in a container has open", (
     expect(count()).toEqual({n:0});
     database.close(); go();
     expect(count()).toEqual({n:1});
+});
+
+it("notices a conversation that is only in the file beside the list", () => {
+    const list = ".gemini/antigravity-cli/conversation_summaries.db", go = () => start(".gemini",undefined,() => true);
+    mkdirSync(dirname(at(list)),{recursive:true});
+    const database = new DatabaseSync(at(list)), count = () => { const db = new DatabaseSync(join(ownToolFolder(""),list),{readOnly:true}); try { return db.prepare("select count(*) as n from one").get(); } finally { db.close(); } };
+    database.exec("pragma journal_mode=wal; create table one(a)"); go();
+    const {mtimeMs,size} = statSync(at(list));
+    database.exec("insert into one values (1)");
+    expect(statSync(at(list))).toMatchObject({mtimeMs,size});
+    go();
+    expect(count()).toEqual({n:1});
+    // Closed, there is no file beside it any more.
+    database.exec("insert into one values (2)"); database.close(); go();
+    expect(count()).toEqual({n:2});
+});
+
+it("lets SQLite open only private copies of a list, and none whose other file is a link", () => {
+    vi.spyOn(console,"error").mockImplementation(() => undefined);
+    const list = ".gemini/antigravity-cli/conversation_summaries.db", copy = join(ownToolFolder(""),list);
+    mkdirSync(dirname(at(list)),{recursive:true});
+    const other = new DatabaseSync(at("other.db"));
+    other.exec("pragma journal_mode=wal; create table one(a)");
+    copyFileSync(at("other.db"),at(list)); symlinkSync(at("other.db-wal"),at(list + "-wal"));
+    start(".gemini");
+    expect(existsSync(copy)).toBe(false);
+    unlinkSync(at(list + "-wal")); copyFileSync(at("other.db-wal"),at(list + "-wal")); other.close();
+    // In the middle of a change.
+    writeFileSync(at(list + "-journal"),"x"); start(".gemini");
+    expect(existsSync(copy)).toBe(false);
+    writeFileSync(at(list + "-journal"),"");
+    vi.mocked(spawnSync).mockClear();
+    start(".gemini");
+    expect(existsSync(copy)).toBe(true);
+    expect(vi.mocked(spawnSync).mock.calls.flatMap(([,args]) => args ?? []).filter(arg => arg.includes(home))).toEqual([]);
 });
 
 it("goes on copying conversations while a container of an earlier version is left, but over none that changed in the copy", () => {
