@@ -883,32 +883,13 @@ for the complete compatibility and verification requirements.
 Known ceiling: creation with an unknown outcome or no exact returned ID cannot
 authorize cleanup — upgrade when a separate reconciliation policy is approved.
 
-## Existing container run contract
+## Whether an existing container is fit for use
 
-`src/container/application/container-run-contract.ts` owns strict admission and safe
-deferral through the required semantic ports in
-`src/container/ports/container-run-contract.ts`. Strict admission compares the desired
-image and user labels, then checks management, project identity, mount proof,
-auth/init/lab configuration and the exact device/group set. Deferral requires a
-running exact target, effective execution user and current mount proof, while
-allowing missing additive settings and only a subset of expected devices/groups.
-An unavailable proof is indeterminate for strict admission and refusal for
-deferral; it never grants execution or cleanup authority.
-
-`src/container/adapters/container-run-contract-observations.ts` keeps inspection records,
-runtime-selected schema differences, path comparison and native coercions
-outside the application. Fixed readers preserve staged decisions rather than
-decoding later fields before an earlier refusal. Every admission gets fresh
-inspection. Docker composition binds the existing mount-verification factory,
-bind guard, exact container ID, effective-user proof and diagnostics; it does
-not duplicate mount policy or acquire another runtime invocation. The shared
-fingerprint syntax check remains pure and also serves retained facade callers.
-
-The [derived admission contract](../runtime/REQ__container-run-contract.md)
-records strict/preflight/deferred behavior and error ordering. Focused semantic,
-native-decoding and consumed type contracts complement the existing public
-Docker, lifecycle, mount and runtime-failure tests. Their bounded results do
-not establish whole-architecture or native-platform acceptance.
+`src/container/adapters/container-facts.ts` looks at the container once and turns
+the answer of the engine into facts; a missing answer stays unknown.
+`src/container/domain/container-fitness.ts` alone decides from them, and
+`src/container/application/container-existing-lifecycle.ts` carries it out. The rules
+are in [REQ__existing-containers.md](REQ__existing-containers.md).
 
 Known ceiling: legacy unexpected-error formatting remains, including `.message`
 access on primitive/null/undefined primaries when absence is unproved. This

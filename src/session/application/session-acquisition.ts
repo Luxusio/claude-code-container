@@ -1,4 +1,6 @@
+import { CccError } from "../../failure/domain/index.js";
 import { sessionClaimPrefix } from "../domain/session-claims.js";
+import { wayOn } from "../domain/unusable-container.js";
 import type { SessionAcquisitionCheckpoint, SessionAcquisitionPorts, SessionAcquisitionRequest, SessionAcquisitionResult } from "../ports/session-acquisition.js";
 
 export function createSessionAcquisition(ports: SessionAcquisitionPorts) {
@@ -24,6 +26,8 @@ export function createSessionAcquisition(ports: SessionAcquisitionPorts) {
                 const inspection = await ports.inspectExisting(request);
                 checkCancelled();
                 if (!inspection.known) {
+                    const advice = wayOn(inspection, `ccc-${prefix}`);
+                    if (advice) throw new CccError("container", advice);
                     throw new Error(`Existing session container ownership could not be inspected (${inspection.reason ?? "unavailable"}; runtime: ${inspection.runtime}). The existing container was preserved.`);
                 }
                 await ports.arm();

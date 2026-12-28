@@ -120,7 +120,7 @@ status: current
   A `ccc` process inside the container is not a new threat. It already has passwordless
   sudo, NET_ADMIN and read access to the mounted owner secret.
 - A VM-backed container created before `CCC_CONTAINER_HOST_REMOTE` existed has no marker,
-  and the run contract does not recreate containers for an env change. If such a container
+  and an existing container is not made anew for an env change. If such a container
   was created with `CCC_DISABLE_PROXY=1`, it counts as a shared VM netns only in sessions
   that still set that variable. Recreate it once (`ccc rm`) or keep setting the opt-out.
   Containers with the proxy on are covered by `CCC_PROXY_ENABLED=1`.

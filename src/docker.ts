@@ -48,6 +48,7 @@ import { createNativeContainerImagePreparation } from "./container/composition/c
 import type { ImageTagOutcome } from "./container/ports/container-image-preparation.js";
 import type { ContainerDestructiveLifecycleOptions } from "./container/ports/container-destructive-lifecycle.js";
 import type { ContainerStartOptions } from "./container/ports/container-exec.js";
+import { keepOwnFolders } from "./container/adapters/own-folders.js";
 import { ensureIsolatedNetwork, ISOLATED_NETWORK } from "./container/adapters/isolated-network.js";
 import { dockerInfoCommand, engineRefused, rememberDockerInfo } from "./runtime/adapters/docker-info.js";
 import { engineAnswered } from "./runtime/adapters/engine-wait.js";
@@ -994,7 +995,7 @@ function inspectManagedProjectContainerIdentity(
     try {
         const inspected = inspectedResult as {
             Id?: unknown;
-            State?: { Running?: unknown };
+            State?: { Running?: unknown; Paused?: unknown };
             Config?: { Labels?: Record<string, string> };
             Mounts?: InspectedContainerMount[];
         };
@@ -1069,7 +1070,7 @@ function inspectManagedProjectContainerIdentity(
             const verification = verifyRequiredContainerMounts(
                 inspected.Id, inspected.Mounts ?? [], [projectMount], bindGuard,
             );
-            if (verification.kind !== "verified") return { reason: "project-bind-unverified" };
+            if (verification.kind !== "verified") return { reason: inspected.State.Paused === true ? "container-paused" : "project-bind-unverified" };
         }
         return { identity: { containerId: inspected.Id, running: inspected.State.Running } };
     } catch (error) {
@@ -1884,7 +1885,11 @@ function startProjectContainerLocked(
     }, {
         beforeStop: () => { assertNewContainerCanBeChecked(); beforeMutation(); },
         beforeStart: () => {
-            try { prepareRetainedState(); pointAgent(); } catch (error) { nothingStarted(); throw error; }
+            try {
+                prepareRetainedState();
+                pointAgent();
+                if (ownPaths) keepOwnFolders([hostSshPath, join(homedir(), ".config", "git")].filter(path => previousMounts.some(mount => mount?.Source === path)));
+            } catch (error) { nothingStarted(); throw error; }
         },
         afterStart: (id) => {
             const started = getContainerIdentity(id);
@@ -1917,7 +1922,7 @@ function startProjectContainerLocked(
             madeBy: typeof madeBy === "string" ? madeBy : undefined, version: CLI_VERSION,
             sharedTools: sharedTools.length > 0, cutOff: needsHostNetwork && (previousContainer?.HostConfig as { NetworkMode?: unknown } | undefined)?.NetworkMode === ISOLATED_NETWORK,
             withoutDocker: managerSocket && !previousDestinations.has(CONTAINER_MANAGER_SOCKET),
-            without: missing.filter(mount => !later.includes(mount)).map(mount => mount.hostPath),
+            without: missing.filter(mount => !later.includes(mount)).map(mount => mount.hostPath).filter(path => !path.startsWith(join(cccHome(), "/"))),
         }));
         return containerName;
     }

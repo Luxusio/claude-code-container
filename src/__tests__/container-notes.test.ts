@@ -17,7 +17,7 @@ it("tells what an older container does without, and what a new one costs, only i
     expect(olderContainerNote({ ...same, madeBy: "1.0.0" })).toMatch(/goes on as it is\. It has the system and browser of CCC 1\.0\.0\. For a new one: ccc rm, then ccc\. .*is lost then\.$/);
     expect(olderContainerNote({ ...same, sharedTools: true })).toMatch(/shares the sign-ins[^]*Gemini, Antigravity and OpenCode[^]*sign in to them once[^]*ccc rm, then ccc/);
     expect(olderContainerNote({ ...same, madeBy: undefined, withoutDocker: true, without: ["/home/me/.ssh"] }))
-        .toContain("an earlier CCC and was made without Docker access and was made without /home/me/.ssh.");
+        .toContain("an earlier CCC; it was made without Docker access; it was made without /home/me/.ssh.");
 });
 
 it("tells it once for each container, and again only when something else is to be told", () => {

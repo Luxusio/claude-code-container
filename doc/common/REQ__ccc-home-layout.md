@@ -29,6 +29,8 @@ folder, keeps disposable runtime files in one place, and keeps settings in one f
 │                          # clipboard.<12hex>.port, clipboard.<12hex>.starting,
 │                          # clipboard-files/, bin/,
 │                          # setup/ (for each container, the start whose setup was finished),
+│                          # container-notes.json (what was told once about a container),
+│                          # image-accounts.json (the user ID in each of the last images),
 │                          # failures.log (all about failures that CCC told in a sentence)
 ├── server/                # CCC Web, see doc/terminal/REQ__session-server.md
 ├── repositories/          # repositories that CCC Web cloned

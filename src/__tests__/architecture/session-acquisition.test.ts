@@ -212,6 +212,17 @@ describe("atomic session acquisition", () => {
         expect(f.trace).toEqual(["lock:project--p--work", "recover", "reserve", "capture", "inspect-unknown", "rollback", "unlock:project--p--work"]);
     });
 
+    it.each([
+        ["container-paused", /paused.*podman unpause ccc-project--p--work$/],
+        ["container-not-managed", /did not make for this project.*podman rename ccc-project--p--work/],
+        ["project-bind-unverified", /Exit the CCC sessions of this project.*ccc rm/],
+    ] as const)("says how to go on where another try does not help: %s", async (reason, words) => {
+        const f = fixture();
+        f.ports.inspectExisting = () => ({known: false, containerId: null, runtime: "podman", reason});
+        await expect(createSessionAcquisition(f.ports).run(request)).rejects.toMatchObject({name: "CccError", code: "container", message: expect.stringMatching(words) as string});
+        expect([...f.claims]).toEqual([predecessor]);
+    });
+
     it("unknown inspection cannot stand for proven absence or prune the predecessor", async () => {
         const f = fixture();
         f.ports.inspectExisting = () => { f.inGuard("inspect-unknown"); return { known: false, containerId: null, runtime: "docker" }; };

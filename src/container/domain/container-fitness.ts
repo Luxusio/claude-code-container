@@ -75,6 +75,6 @@ export function olderContainerNote(older: { madeBy?: string; version: string; sh
         ...older.withoutDocker ? ["was made without Docker access"] : [],
         ...older.without.length ? [`was made without ${older.without.join(", ")}`] : [],
     ];
-    return lacks.length ? `The container of this project goes on as it is. It ${lacks.join(" and ")}. `
+    return lacks.length ? `The container of this project goes on as it is. It ${lacks.join("; it ")}. `
         + "For a new one: ccc rm, then ccc. What was installed or saved in this one outside of the project is lost then." : undefined;
 }
