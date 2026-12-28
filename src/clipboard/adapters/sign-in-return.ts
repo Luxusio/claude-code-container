@@ -44,13 +44,15 @@ export function createSignInReturns(life = limits.life, wait = limits.wait, pati
         own.alone = setTimeout(() => own.end(),time);
         own.alone.unref();
     }
+    /** The container came, or there is nothing left to come for. The answer that it still owes keeps its own time. */
+    function here(own: Return) { if (!own.asked) clearTimeout(own.alone); }
     function visited(own: Return, target: string, host: string | undefined, res: ServerResponse) {
         const path = target.split("?")[0];
         if (host !== `localhost:${own.port}` && host !== `127.0.0.1:${own.port}` && host !== `[::1]:${own.port}` || !own.paths.has(path)) return page(res,404,"Not found");
         if (target.length > limits.target || own.visits.length >= limits.visits) return page(res,429,"Too many requests");
         const visit = {target,res};
         own.visits.push(visit);
-        res.once("close",() => { own.visits = own.visits.filter(v => v !== visit); });
+        res.once("close",() => { own.visits = own.visits.filter(v => v !== visit); if (!own.visits.length) here(own); });
         if (own.wake) own.wake(); else if (!own.asked) limit(own,patience.alone);
     }
     async function listen(own: Return, address: string) {
@@ -105,6 +107,7 @@ export function createSignInReturns(life = limits.life, wait = limits.wait, pati
         async next(id: string, left?: AbortSignal): Promise<{port: number; target: string} | null | undefined> {
             const own = open.get(id);
             if (!own) return undefined;
+            here(own);
             if (!own.visits.length) await new Promise<void>(done => {
                 const wake = () => { clearTimeout(timer); left?.removeEventListener("abort",wake); if (own.wake === wake) delete own.wake; done(); };
                 const timer = setTimeout(wake,wait);
@@ -112,7 +115,10 @@ export function createSignInReturns(life = limits.life, wait = limits.wait, pati
                 left?.addEventListener("abort",wake);
             });
             if (!open.has(id)) return undefined;
-            if (left?.aborted) return null;
+            if (left?.aborted) {
+                if (own.visits.length && !own.asked) limit(own,patience.alone);
+                return null;
+            }
             const visit = own.visits.shift();
             if (!visit) return null;
             own.asked = visit;
