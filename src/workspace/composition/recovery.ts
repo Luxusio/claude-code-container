@@ -4,11 +4,14 @@ import { uptime } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { readLink, real } from "../../git/adapters/files.js";
 import { nativeGit } from "../../repository/adapters/git.js";
-import {
-    checkOutBranch, committedContent, completeWorkspace, createPreservedContentMerge, deleteRest, discardUnfinishedInitialization, mergeWorktreeBackup,
-    removeUnfinishedCopies, setAsideConflictingContent, terminalSafeLiteral, UndeletableRestError, warnDisplacedWorktreeRegistration,
-    workspaceRepositoryNames, WorktreeContentConflictError,
-} from "../../worktree.js";
+import { createPreservedContentMerge, mergeWorktreeBackup, removeUnfinishedCopies, setAsideConflictingContent, WorktreeContentConflictError } from "../adapters/content.js";
+import { checkOutBranch, committedContent } from "../adapters/git-queries.js";
+import { deleteRest, UndeletableRestError } from "../adapters/quarantine.js";
+import { warnDisplacedWorktreeRegistration } from "../adapters/repository-notices.js";
+import { workspaceRepositoryNames } from "../adapters/repository-scan.js";
+import { terminalSafeLiteral } from "../adapters/terminal-text.js";
+import { completeWorkspace } from "./creation.js";
+import { discardUnfinishedInitialization } from "./submodule-setup.js";
 import { changeMove, forget, interrupted, isMoved, isWithin, whileRecovering, type Creation, type Move, type Recorded } from "../adapters/moves.js";
 import { withSourceLocks } from "./shared-rules.js";
 

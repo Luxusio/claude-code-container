@@ -523,9 +523,9 @@ it("knows every file that starts Git or uses the part that does",() => {
     // The page reaches only a part of `worktree.ts`, which is compared above. The rest is for `ccc` in a terminal, in a folder that the user opened there.
     expect(having(/\b(spawn|spawnSync|exec|execSync|execFile|execFileSync|startProgram|runner)\(\s*(?:hostProgram\()?["'`]git\b/))
         // The one in `credentials` reads only the settings of the computer, in the home folder.
-        .toEqual(["credentials/adapters/system-line-ends.ts","git/adapters/process.ts","worktree.ts"]);
-    // `files.js` only reads files, and `lock.js` only keeps others waiting.
-    expect(having(/from "[^"]*git\/adapters\/(?!(files|lock)\.js)/))
+        .toEqual(["credentials/adapters/system-line-ends.ts","git/adapters/host-git.ts","git/adapters/process.ts"]);
+    // `files.js` only reads files, and `lock.js` only keeps others waiting. The workspaces of `ccc` in a terminal use no other part than `host-git.js`.
+    expect(having(/from "[^"]*git\/adapters\/(?!(files|lock)\.js)/).filter(path => !path.startsWith("workspace/")))
         .toEqual(["integration/adapters/checkout.ts","plugin/adapters/git-source.ts",
             // Reads the links between working trees and starts nothing.
             "project/composition/native.ts",
@@ -533,9 +533,8 @@ it("knows every file that starts Git or uses the part that does",() => {
             // Reads the same links.
             "server/composition/past-talks.ts",
             // Makes a repository in the empty folder of a new project.
-            "server/presentation/api.ts","talk/adapters/find.ts",
-            // Uses only the rule about commands.
-            "worktree.ts"]);
+            "server/presentation/api.ts","talk/adapters/find.ts"]);
+    expect(having(/from "[^"]*git\/adapters\/(?!(files|host-git|lock)\.js)/).filter(path => path.startsWith("workspace/"))).toEqual([]);
     // `safe-git.ts` passes on what starts Git. Everything that `git.ts` makes of it is compared above.
     expect(having(/["'][^"']*\/safe-git\.js["']/)).toEqual(["repository/adapters/git.ts"]);
 });

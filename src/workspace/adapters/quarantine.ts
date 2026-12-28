@@ -1,0 +1,201 @@
+import { randomBytes } from "node:crypto";
+import { chmodSync, lstatSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
+import {
+    assertDirectoryIdentity, assertPathIdentity, captureDirectoryIdentity, type DirectoryIdentity, pathExistsStrict,
+} from "./file-identity.js";
+import { type Move, type Note, noteMove, quarantinePrefix } from "./moves.js";
+import { terminalSafe } from "./terminal-text.js";
+
+export function assertQuarantinedIdentity(
+    path: string,
+    expected: DirectoryIdentity,
+    kind: "directory" | "entry",
+): void {
+    const observed = lstatSync(path, { bigint: true });
+    if (observed.isSymbolicLink()
+        || (kind === "directory" && !observed.isDirectory())
+        || observed.dev.toString() !== expected.dev
+        || observed.ino.toString() !== expected.ino) {
+        throw new Error(`Workspace ${kind} identity changed after quarantine: ${path}`);
+    }
+}
+
+export type QuarantineLocation = {
+    directory: string;
+    directoryIdentity: DirectoryIdentity;
+    path: string;
+    /** Lets the next command finish or undo this move if this one is killed. */
+    note: Note;
+};
+
+export function createPrivateQuarantine(
+    originalPath: string,
+    quarantineBase: string,
+    details: Pick<Move, "checkout" | "foreign" | "links"> = {},
+): QuarantineLocation {
+    // The base is the workspace sibling directory, outside the project mount.
+    const baseIdentity = captureDirectoryIdentity(quarantineBase);
+    const directory = join(quarantineBase, quarantinePrefix + randomBytes(9).toString("hex"));
+    const path = join(directory, basename(originalPath));
+    const moved = lstatSync(originalPath, { bigint: true });
+    const note = noteMove({
+        original: resolve(originalPath), directory: resolve(directory), path: resolve(path),
+        dev: moved.dev.toString(), ino: moved.ino.toString(), ...details,
+    });
+    let made = false;
+    try {
+        mkdirSync(directory, { mode: 0o700 });
+        made = true;
+        chmodSync(directory, 0o700);
+        assertDirectoryIdentity(quarantineBase, baseIdentity);
+        return { directory, directoryIdentity: captureDirectoryIdentity(directory), path, note };
+    } catch (error) {
+        if (made) rmdirSync(directory);
+        note.forget();
+        throw error;
+    }
+}
+
+export function removePrivateQuarantine(location: QuarantineLocation): void {
+    assertDirectoryIdentity(location.directory, location.directoryIdentity);
+    const remaining = readdirSync(location.directory);
+    if (remaining.length > 0) {
+        throw new Error(`Private worktree quarantine is not empty: ${location.directory}`);
+    }
+    rmdirSync(location.directory);
+    if (pathExistsStrict(location.directory)) {
+        throw new Error(`Private worktree quarantine was not removed: ${location.directory}`);
+    }
+    location.note.forget();
+}
+
+export function rollbackQuarantinedPath(
+    originalPath: string,
+    location: QuarantineLocation,
+    expectedIdentity: DirectoryIdentity,
+    parentIdentity: DirectoryIdentity,
+    kind: "directory" | "entry",
+): boolean {
+    const quarantinedExists = pathExistsStrict(location.path);
+    const originalExists = pathExistsStrict(originalPath);
+    if (!quarantinedExists) {
+        removePrivateQuarantine(location);
+        return false;
+    }
+    if (originalExists) return false;
+    assertDirectoryIdentity(dirname(originalPath), parentIdentity);
+    assertDirectoryIdentity(location.directory, location.directoryIdentity);
+    assertQuarantinedIdentity(location.path, expectedIdentity, kind);
+    renameSync(location.path, originalPath);
+    if (kind === "directory") {
+        assertDirectoryIdentity(originalPath, expectedIdentity);
+    } else {
+        assertPathIdentity(originalPath, expectedIdentity);
+    }
+    removePrivateQuarantine(location);
+    return true;
+}
+
+/** The worktree is gone, but some of its files could not be deleted. The next command for this workspace tries again. */
+export class UndeletableRestError extends Error {
+    constructor(readonly path: string, original: string, cause: unknown) {
+        super(`${terminalSafe(original)} is removed, but some of its files could not be deleted: ${(cause as Error).message}\n`
+            + `They are in ${terminalSafe(path)}\n`
+            + "Close programs that use them, or delete that folder with administrator rights. ccc also tries again the next time you use this workspace.");
+        this.name = "UndeletableRestError";
+    }
+}
+
+export function deleteRest(path: string, original: string): void {
+    try { rmSync(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
+    catch (error) { throw new UndeletableRestError(path, original, error); }
+}
+
+export function removeDirectoryByQuarantine(
+    path: string,
+    expectedIdentity: DirectoryIdentity,
+    quarantineBase = dirname(path),
+    emptyOnly = false,
+): void {
+    const parentIdentity = captureDirectoryIdentity(dirname(path));
+    assertDirectoryIdentity(path, expectedIdentity);
+    assertDirectoryIdentity(dirname(path), parentIdentity);
+    const quarantine = createPrivateQuarantine(path, quarantineBase);
+    try {
+        assertDirectoryIdentity(path, expectedIdentity);
+        assertDirectoryIdentity(dirname(path), parentIdentity);
+        renameSync(path, quarantine.path);
+        assertDirectoryIdentity(quarantine.directory, quarantine.directoryIdentity);
+        assertQuarantinedIdentity(quarantine.path, expectedIdentity, "directory");
+        if (emptyOnly) {
+            rmdirSync(quarantine.path);
+        } else {
+            quarantine.note.change({ state: "deleting" });
+            rmSync(quarantine.path, { recursive: true, force: true });
+        }
+        if (pathExistsStrict(quarantine.path)) {
+            throw new Error(`Quarantined workspace directory was not removed: ${quarantine.path}`);
+        }
+        if (pathExistsStrict(path)) {
+            throw new Error(`Workspace path was recreated during deletion: ${path}`);
+        }
+        removePrivateQuarantine(quarantine);
+    } catch (error) {
+        try {
+            rollbackQuarantinedPath(
+                path,
+                quarantine,
+                expectedIdentity,
+                parentIdentity,
+                "directory",
+            );
+        } catch (rollbackError) {
+            throw new Error(
+                `${(error as Error).message}; quarantine rollback failed: ${(rollbackError as Error).message}`,
+                { cause: error },
+            );
+        }
+        throw error;
+    }
+}
+
+export function removePathByQuarantine(
+    path: string,
+    expectedIdentity: DirectoryIdentity,
+    quarantineBase = dirname(path),
+): void {
+    const parentIdentity = captureDirectoryIdentity(dirname(path));
+    assertPathIdentity(path, expectedIdentity);
+    assertDirectoryIdentity(dirname(path), parentIdentity);
+    const quarantine = createPrivateQuarantine(path, quarantineBase);
+    try {
+        assertPathIdentity(path, expectedIdentity);
+        assertDirectoryIdentity(dirname(path), parentIdentity);
+        renameSync(path, quarantine.path);
+        assertDirectoryIdentity(quarantine.directory, quarantine.directoryIdentity);
+        assertQuarantinedIdentity(quarantine.path, expectedIdentity, "entry");
+        quarantine.note.change({ state: "deleting" });
+        rmSync(quarantine.path, { recursive: true, force: true });
+        if (pathExistsStrict(quarantine.path)) {
+            throw new Error(`Quarantined workspace entry was not removed: ${quarantine.path}`);
+        }
+        removePrivateQuarantine(quarantine);
+    } catch (error) {
+        try {
+            rollbackQuarantinedPath(
+                path,
+                quarantine,
+                expectedIdentity,
+                parentIdentity,
+                "entry",
+            );
+        } catch (rollbackError) {
+            throw new Error(
+                `${(error as Error).message}; quarantine rollback failed: ${(rollbackError as Error).message}`,
+                { cause: error },
+            );
+        }
+        throw error;
+    }
+}
