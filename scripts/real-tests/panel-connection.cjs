@@ -125,6 +125,15 @@ sandbox(async t => {
     for (const [id,action] of Object.entries(tools)) await both(id,action,place,
         page => page.locator(center + " .stage[data-owner]").waitFor(),page => t.tool(page,id),page => page.locator(`[data-panel="${id}"]`));
 
+    await check("line: a narrow window says it in words",async () => {
+        const page = await opened("#v/inbox");
+        await page.setViewportSize({width:390,height:780});
+        await page.cut();
+        const line = page.locator("footer .line");
+        assert.equal(await line.evaluate(e => [e,...e.children].some(c => c.scrollWidth > c.clientWidth + 1 || c.getBoundingClientRect().right > innerWidth)),false);
+        if (process.env.SHOTS) await page.screenshot({path:join(process.env.SHOTS,"line.png")});
+        await page.close();
+    });
     await check("session: the terminal goes on",async () => {
         const page = await opened("#v/inbox");
         // A session of its own: this page has the input from the start, and does not wait until another window counts as closed.

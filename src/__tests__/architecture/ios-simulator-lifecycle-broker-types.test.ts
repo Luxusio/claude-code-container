@@ -126,7 +126,7 @@ function shutdownFixture(options: {
             return { found: true, matched, device: current };
         },
         stateErrorCode: () => null,
-        commandTimeoutMs: options.timeoutMs ?? 1000, outputLimit: 32768,
+        commandTimeoutMs: 20, machineTimeoutMs: options.timeoutMs ?? 1000, outputLimit: 32768,
         verifyOwnedTarget: () => ({ ok: true, target: original.udid }),
         observeState: () => null,
         async confirmBoot(_effect, allowance) { trace.push("boot"); clock += options.bootDuration || 0; return { ready: (options.bootDuration || 0) <= allowance.timeoutMs }; },
@@ -162,6 +162,15 @@ describe("broker iOS start", () => {
         expect("simulatorBoot" in result ? result.simulatorBoot?.ready : undefined).toBe(ready);
         expect(f.trace).toEqual(trace);
         expect(changes).toEqual([{ kind: "start", ...(ready === undefined ? {} : { ready }) }]);
+    });
+    it("takes the time of a slow boot command from the wait for the boot", async () => {
+        const f = shutdownFixture({ nativeDuration: 7000 }), waits: number[] = [];
+        const ports = { ...f.ports, machineTimeoutMs: 60000, async confirmBoot(_effect: StopEffect, options: { timeoutMs: number }) { waits.push(options.timeoutMs); return { ready: true }; } };
+        const start = (request: object) => createBrokerIosSimulatorLifecycle(ports).start({ ...f.input, parsed: { ...f.input.parsed, command: "device_start", ...request } });
+        await start({ waitForBoot: true, bootTimeoutMs: 10000 });
+        await start({});
+        expect(f.executions.map(options => options.timeoutMs)).toEqual([10000, 60000]);
+        expect(waits).toEqual([3000]);
     });
 });
 

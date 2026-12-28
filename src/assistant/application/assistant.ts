@@ -1,5 +1,4 @@
 import { forUserOnly, meaningOf as meaning, quiet, standingOf as progressNow, startup, type Seen } from "../../board/domain/index.js";
-import { onlyWords } from "../../agent/domain/command.js";
 import { CccError } from "../../failure/domain/index.js";
 import { handover, isDue, isOfUser, limits, mayOffer, missed, nextPrompt, nextTurns, pageOf, repeat, repeatLimits, requestOf, search, type Asked, type Entry, type Place, type Reach, type Repeat, type TurnEvent, type Turns } from "../domain/index.js";
 
@@ -29,6 +28,8 @@ interface Ports {
     report(error: unknown): void;
     /** The failure code of a CLI that did not start. The page has the words for it. */
     codeOf(error: unknown): string;
+    /** The text such that no CLI takes it for a command of its own. */
+    onlyWords(text: string): string;
 }
 /** What the CLI is asked to do next. */
 export type Order = {op: "prompt"; ids: string[]; text: string; asUser: boolean} | {op: "stop"} | {op: "none"};
@@ -140,7 +141,7 @@ export function createAssistant(ports: Ports) {
         if (link) Object.assign(link,{busy:true,since:now(),request:prompt.asUser ? requestOf(log.find(prompt.ids[0])) : undefined});
         changed();
         // The user has no terminal for this one, so all they write are words.
-        return {op:"prompt",...prompt,text:onlyWords(prompt.text)};
+        return {op:"prompt",...prompt,text:ports.onlyWords(prompt.text)};
     }
     /** Waits for the next order until `signal`. */
     async function next(signal: AbortSignal): Promise<Order> {

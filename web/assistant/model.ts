@@ -2,7 +2,7 @@ import type { Doing, Status as Running } from "../../src/assistant/application/a
 import type { Entry } from "../../src/assistant/domain/index.js";
 import type { Progress } from "../../src/board/domain/index.js";
 import { register } from "../app/errors";
-import { lacking } from "../app/installs";
+import { installNext, lacking } from "../app/installs";
 import type { Tone } from "../ui/atoms/badge";
 
 export type { Entry };
@@ -15,7 +15,7 @@ export interface Conversation extends Page {
 }
 
 export const words = register("assistant",{
-    "runtime-missing":lacking("claude"),
+    "runtime-missing":{text:lacking("claude"),next:installNext("claude")},
     limit:"기다리는 메시지가 너무 많습니다. 메인 에이전트가 답한 뒤 다시 보내세요.",
     changed:"이 질문에는 이미 다른 답을 보냈습니다. 더 할 일은 없습니다.",
     "not-found":"이 질문은 이미 끝나 답할 수 없습니다. 알릴 것이 있으면 새 메시지로 보내세요.",

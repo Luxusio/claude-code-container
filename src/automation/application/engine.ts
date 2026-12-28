@@ -2,7 +2,7 @@ import { blockedReasons } from "../../account/domain/index.js";
 import { callable, control, isControl } from "../domain/control.js";
 import { AutomationError, canonical, isObject, type Json, type JsonObject } from "../domain/json.js";
 import { allSteps, scope, type StepDefinition } from "../domain/rule.js";
-import { admissible, asks, causes, failureOf, isAfter, next, stepOf, type Activity, type NewFact, type Run, type RunEvent, type Wait } from "../domain/run.js";
+import { admissible, asks, causes, failureOf, isAfter, isUntouched, next, stepOf, type Activity, type NewFact, type Run, type RunEvent, type Wait } from "../domain/run.js";
 import { holds, resolve } from "../domain/template.js";
 import type { Operation, EnginePorts, StepCall, StepOutcome } from "../ports/engine.js";
 import { accepted, completed } from "./input.js";
@@ -534,8 +534,11 @@ export function createEngine(ports: EnginePorts) {
             return run;
         },
         cancel:(id: string) => cancel(id),
-        /** Ends a run that did not get its turn. One that did meanwhile goes on. */
-        overtake(id: string, message: string) { change(id,r => r.ended || r.admitted || r.paused ? undefined : [{type:"ended",outcome:"cancelled",message}]); },
+        /** Ends a run that never got its turn. One that did meanwhile goes on. */
+        overtake(id: string, message: string) {
+            const run = change(id,r => isUntouched(r) ? [{type:"ended",outcome:"cancelled",message}] : undefined);
+            if (run.ended) void takeBack(id);
+        },
         /** After a server start: look at everything that was open. Finished steps stay finished. */
         recover() {
             for (const run of runs.list()) if (run.paused || run.ended?.outcome === "cancelled") void takeBack(run.id);

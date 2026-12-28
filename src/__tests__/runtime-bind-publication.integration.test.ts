@@ -1,5 +1,5 @@
 import {spawn, spawnSync, type ChildProcess} from "node:child_process";
-import {chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
+import {chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from "node:fs";
 import {userInfo} from "node:os";
 import {createRequire} from "node:module";
 import {join} from "node:path";
@@ -254,6 +254,9 @@ if (mode === 'hold') {
         const trace = readFileSync(join(root, "trace.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line) as {args: string[]});
         expect(trace.some(row => row.args[0] === "inspect" && row.args.includes("{{.Id}}|{{.State.Running}}") && row.args.includes(exactId))).toBe(true);
         expect(trace.filter(row => row.args[0] === "rm").map(row => row.args)).toEqual([["rm", "-f", exactId]]);
+        // Written down for good: the container had the project, whatever became of it.
+        const {content} = JSON.parse(readFileSync(join(home, ".ccc", "server", "containers", "folders.json"), "utf8")) as {content: {folders: string[]}};
+        expect(content.folders).toContain(realpathSync.native(join(root, "project")));
     });
 
     it("caller SIGKILL and a late native effect leave durable uncertainty that a later successful helper cannot clear", async () => {

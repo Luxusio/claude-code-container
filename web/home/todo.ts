@@ -43,7 +43,7 @@ export function mount(root: HTMLElement, app: App, tell?: Tell): Panel {
         const projects = (found.value()?.projects ?? []).filter(p => !p.loose), adding = createIntent(), making = createStep<{id: string}>();
         const title = input({max:200}), place = select([...projects.filter(p => homes.shows(p.id)).map(p => ({value:p.id,label:p.name})),{value:nowhere,label:"프로젝트 없음"}]);
         title.required = true;
-        await form({title:"할 일 추가",action:"추가",failed:error => failure(app,error),body:[field("할 일",title).root,field("프로젝트",place).root],
+        await form({title:"할 일 추가",about:"",action:"추가",failed:error => failure(app,error),body:[field("할 일",title).root,field("프로젝트",place).root],
             async submit() {
                 await app.change({about:"할 일 ‘" + title.value + "’",done:() => "추가했습니다.",run:send => found.during(async () => {
                     const project = place.value === nowhere ? (await making("",() => looseFolder(send))).id : place.value;

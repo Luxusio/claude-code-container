@@ -16,7 +16,7 @@ function saveFile(name: string, content: string) {
     setTimeout(() => URL.revokeObjectURL(url),10000);
 }
 /** Makes a plugin out of one automation. What stays with the user becomes a blank, and they see every file before it leaves CCC. */
-export async function share(app: App, {name,definition,catalog,choices}: {name: string; definition: Definition; catalog: Catalog; choices: Choices}) {
+export async function share(app: App, {rule,name,definition,catalog,choices}: {rule: string; name: string; definition: Definition; catalog: Catalog; choices: Choices}) {
     const document = definition as unknown as Record<string,unknown>, found = candidates(document,catalog as unknown as Parameters<typeof candidates>[1]);
     const connections = found.some(c => c.type === "connection") ? await connectionsOf(app).catch(() => []) : [];
     async function shown({type,value,at:[place]}: Candidate) {
@@ -33,7 +33,7 @@ export async function share(app: App, {name,definition,catalog,choices}: {name: 
     const title = input({value:name.slice(0,100),max:100}), id = input({value:slug,code:true,max:64,placeholder:"alert-cause"}), about = textarea({rows:2,max:500});
     const named = field("영문 이름",id,{hint:"설치할 때 구분하는 이름입니다. 소문자, 숫자, 줄표만 씁니다."});
     let made: {input: Shared; result: Made} | undefined;
-    const next = await form({title:"자동화 공유하기",action:"다음",wide:true,body:[
+    const next = await form({title:"자동화 공유하기",about:rule,action:"다음",wide:true,body:[
         h("p",{},"다른 사람이 설치할 수 있는 플러그인으로 만듭니다. 토큰과 비밀번호는 플러그인 설정에 따로 있어서 들어가지 않습니다."),
         field("제목",title).root,named.root,field("설명",about,{hint:"무엇을 하는 자동화인지 받는 사람에게 알려 줍니다."}).root,
         always.length > 0 && effects(always.map(c => ({text:c.title + ": " + words.get(c)})),"빼고 받는 사람이 고르게 하는 값"),
@@ -58,7 +58,7 @@ async function leave(app: App, shared: Shared, {warnings,files,name,content}: Ma
     where.root.addEventListener("change",turn);
     turn();
     let saved: string | undefined;
-    await form({title:"내보낼 내용 확인",action:"저장",wide:true,body:[
+    await form({title:"내보낼 내용 확인",about:shared.name,action:"저장",wide:true,body:[
         h("p",{},"받는 사람은 아래 내용을 모두 볼 수 있습니다."),
         warnings.length > 0 && notice({kind:"state",title:"보내도 되는 내용인지 보세요",text:warnings.join("\n")}),
         ...files.map(f => details(f.path,[h("pre",{class:"auto-shared",tabIndex:0},f.text)],f.path.startsWith("automations/"))),

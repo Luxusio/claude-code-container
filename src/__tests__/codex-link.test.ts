@@ -34,10 +34,10 @@ else require("node:http").createServer().on("upgrade",(req,socket) => {
 }).listen(0,"127.0.0.1",function() { console.log("ws://127.0.0.1:" + this.address().port); });
 `;
 
-it("says when it does not give everything that Codex asks to allow", async () => {
+/** What the program tells CCC when Codex asks these things. */
+async function askedFor(asks: object[]) {
     const root = temporaryHome(), program = join(root,"codex.cjs"), asked = new Map<string,{tool: string; about: Record<string,string>; cut?: boolean}>();
-    const command = (text: string) => ({method:"item/commandExecution/requestApproval",params:{command:text}});
-    writeFileSync(program,codex([command("echo a"),command("echo a; ".repeat(1000)),{method:"item/fileChange/requestApproval",params:{reason:"고칩니다"}}]));
+    writeFileSync(program,codex(asks));
     const server = createServer((req,res) => {
         let body = "";
         req.on("data",(part: Buffer) => { body += part.toString(); }).on("end",() => {
@@ -49,8 +49,23 @@ it("says when it does not give everything that Codex asks to allow", async () =>
     const url = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
     const child = spawn(process.execPath,[resolve("scripts/codex-link/run.mjs"),program],{cwd:root,stdio:"ignore",env:{...process.env,CCC_AGENT_URL:url,CCC_AGENT_KEY:"k"}});
     try {
-        await vi.waitFor(() => { expect(asked.size).toBe(3); },{timeout:20000});
-        // What Codex wants to change in the files, it does not say here.
-        expect([...asked.values()].map(a => [a.tool,a.cut ?? false])).toEqual([["exec_command",false],["exec_command",true],["apply_patch",true]]);
+        await vi.waitFor(() => { expect(asked.size).toBe(asks.length); },{timeout:20000});
+        return [...asked.values()];
     } finally { child.kill(); await once(child,"exit"); server.closeAllConnections(); server.close(); rmSync(root,{recursive:true,force:true}); }
+}
+const command = (text: string, more = {}) => ({method:"item/commandExecution/requestApproval",params:{threadId:"t",turnId:"u",itemId:"i",startedAtMs:1,command:text,...more}});
+
+it("says when it does not give everything that Codex asks to allow", async () => {
+    const asked = await askedFor([command("echo a"),command("echo a; ".repeat(1000)),{method:"item/fileChange/requestApproval",params:{reason:"고칩니다"}}]);
+    // What Codex wants to change in the files, it does not say here.
+    expect(asked.map(a => [a.tool,a.cut ?? false])).toEqual([["exec_command",false],["exec_command",true],["apply_patch",true]]);
+},30000);
+
+it("gives every permission that a command of Codex wants, and says so when there is one that it does not know", async () => {
+    const network = {host:"example.com",protocol:"https"}, permissions = {network:{enabled:true},fileSystem:{write:["/data"]}};
+    const asked = await askedFor([
+        command("curl",{kind:"command",environmentId:"local",approvalId:null,commandActions:[{type:"unknown"}],proposedExecpolicyAmendment:["curl"],availableDecisions:["accept"],reason:null,networkApprovalContext:null,additionalPermissions:null}),
+        command("curl",{networkApprovalContext:network,additionalPermissions:permissions}),command("y",{kind:"writeStdin",environmentId:"far"}),command("curl",{somethingNew:{wide:true}})]);
+    expect(asked.map(a => [a.about,a.cut ?? false])).toEqual([[{command:"curl"},false],[{command:"curl",network:JSON.stringify(network),permissions:JSON.stringify(permissions)},false],
+        [{command:"y",kind:"writeStdin",environment:"far"},false],[{command:"curl"},true]]);
 },30000);

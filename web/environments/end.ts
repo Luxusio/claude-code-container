@@ -44,7 +44,7 @@ export function confirmEnd(app: App, {signal,purpose,name,shown,send,look,check}
     const show = () => { box.replaceChildren(...reviewed(purpose,shown)); main({label:label()}); };
     show();
     // What the user is reading stays. The server compares again before it acts.
-    return form({signal,title:purpose === "stop" ? "컨테이너를 중지할까요?" : "컨테이너를 교체할까요?",action:label(),danger:true,
+    return form({signal,title:purpose === "stop" ? "컨테이너를 중지할까요?" : "컨테이너를 교체할까요?",about:"",action:label(),danger:true,
         body:[h("p",{},h("strong",{},name)),box],
         opened(set) { main = set; },
         failed(error) { const about = explain(error); return about && notice(about); },

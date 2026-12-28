@@ -19,3 +19,18 @@ export function deviceNameSlug(value, { fallback, kept = "", limit = 48 }) {
     const whole = slug && slug.length <= limit && !/[^\u0000-\u007f]/.test(name);
     return whole ? slug : `${slug.slice(0, limit).replace(/-+$/, "") || fallback}-${fingerprint(name)}`;
 }
+
+/** A device has a folder of its id beside the records of its backend, and Windows cannot make a folder of every name.
+ * @param {string} id @returns {string | null} what to say about an id that a new device cannot have */
+export function newDeviceIdFault(id) {
+    if (!/^[A-Za-z0-9._-]{1,128}$/.test(id)) return "A device id has 1 to 128 letters, digits, dots, dashes and underscores. Choose another one, or leave it out.";
+    const taken = /^(?:operations$|devices\.|\.+$)/i.test(id);
+    const unknownToWindows = id.endsWith(".") || /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(id);
+    return taken || unknownToWindows ? `The id ${id} is needed by CCC or by the system. Choose another one, or leave it out.` : null;
+}
+
+/** Windows and macOS keep both devices in one folder when only the case of the letters differs.
+ * @param {unknown} one @param {unknown} other */
+export function sameDeviceFolder(one, other) {
+    return typeof one === "string" && typeof other === "string" && one.toLowerCase() === other.toLowerCase();
+}
