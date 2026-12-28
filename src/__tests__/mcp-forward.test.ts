@@ -396,7 +396,9 @@ describe("buildMcpConfig", () => {
         expect(codexConfig).toContain('model = "gpt-5.2-codex"');
         expect(codexConfig).toContain('[projects."/project/example"]');
         expect(codexConfig).toContain("[mcp_servers.chrome-devtools]");
-        expect(codexConfig).not.toContain("[mcp_servers.old-server]");
+        // Nobody knows who wrote a server that CCC does not have. It stays, outside of the new block.
+        expect(codexConfig.split("[mcp_servers.old-server]")).toHaveLength(2);
+        expect(codexConfig.indexOf("[mcp_servers.old-server]")).toBeLessThan(codexConfig.indexOf("# ccc-managed-mcp begin"));
     });
 
     it("removes legacy unmarked ccc-managed Codex MCP tables before writing", () => {

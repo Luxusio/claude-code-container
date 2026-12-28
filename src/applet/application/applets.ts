@@ -1,4 +1,4 @@
-import { asked, problemOf, ruleOf, summary, unfit, wrongValue, type Applet, type AppletDraft } from "../domain/index.js";
+import { asked, given, problemOf, ruleOf, summary, unfit, wrongValue, type Applet, type AppletDraft } from "../domain/index.js";
 
 interface Store<T> { read(): T; update<R>(change: (value: T) => R): R }
 export type AppletStore = Store<Applet[]>;
@@ -72,7 +72,7 @@ export function createApplets({store,proposals,now,refuse,place,rule,hasRule,dro
             const whole = unfit(applet,values);
             if (whole) throw refuse("invalid",whole);
             // The user may have chosen another environment for the project since the last run.
-            const {run} = await start(await follow(applet,applet),requestId,{app:{ask:asked(applet,values),about:summary(applet,values),values}});
+            const {run} = await start(await follow(applet,applet),requestId,{app:{ask:asked(applet,values),input:given(applet,values),about:summary(applet,values),values}});
             store.update(list => { const found = list.find(a => a.id === id); if (found) found.values = values; });
             return {run};
         },

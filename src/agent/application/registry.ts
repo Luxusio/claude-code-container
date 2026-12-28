@@ -247,7 +247,8 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
     function check(request: ChildRequest) {
         const {provider,task,mode,work} = request, longest = work ? maximumPrompt : maximumText;
         if (!isProvider(provider)) throw new AgentError("invalid","Unknown runtime.");
-        if (!task.trim() || task.length > longest) throw new AgentError("invalid","Describe the task in 1 to " + longest + " characters.");
+        // The skill itself says what to do.
+        if (!task.trim() && !work?.skill || task.length > longest) throw new AgentError("invalid","Describe the task in 1 to " + longest + " characters.");
         if (work && (task.startsWith("-") || task.includes("\0"))) throw new AgentError("invalid","The text must not look like an option.");
         if (mode === "terminal" && provider === "antigravity") throw new AgentError("unsupported","Antigravity takes a task only as a job. Use mode job.");
         return provider;

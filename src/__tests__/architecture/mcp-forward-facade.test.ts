@@ -196,6 +196,24 @@ describe("private native facade, real lock and direct filesystem publication", (
         expect(text).not.toContain("host.docker.internal");
         expect(text.match(/# ccc-managed-mcp (begin|end)/g)).toHaveLength(2);
     });
+    it.each(["mcp_servers = { mine = { url = \"https://mine\" } }\n", "model = \"x\"\n\"mcp_servers\" = {}\n[tui]\nx = 1\n"])("adds nothing to a list of servers that TOML does not let grow, and says so: %s", own => {
+        const { codex } = prepare(); mkdirSync(dirname(codex), { recursive: true }); writeFileSync(codex, own);
+        const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        api.buildMcpConfig(); api.buildMcpConfig();
+        const text = readFileSync(codex, "utf8");
+        expect(text.startsWith(own.trimEnd())).toBe(true); expect(text).not.toMatch(/^\[mcp_servers/m);
+        expect(warned.mock.calls.flat().join()).toContain("Codex starts without them");
+        warned.mockRestore();
+    });
+    it("keeps the servers that Codex added inside the block of an earlier CCC", () => {
+        const { codex } = prepare(), end = "# ccc-managed-mcp end";
+        api.buildMcpConfig();
+        writeFileSync(codex, readFileSync(codex, "utf8").replace(/# ccc-managed-mcp servers.*\n/, "").replace(end, '[mcp_servers.added]\ncommand = "mine"\n' + end));
+        api.buildMcpConfig(); api.buildMcpConfig();
+        const text = readFileSync(codex, "utf8");
+        expect(text.match(/\[mcp_servers\.added\]\ncommand = "mine"/g)).toHaveLength(1);
+        for (const name of ["host", "device-lab", "chrome-devtools"]) expect(text.split(`[mcp_servers.${name}]`)).toHaveLength(2);
+    });
     it("keeps what Codex wrote at the end of the file, which is before the last line of the block", () => {
         const { codex } = prepare(), end = "# ccc-managed-mcp end";
         api.buildMcpConfig();

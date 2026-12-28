@@ -1,6 +1,6 @@
 // Real state files, locks and requests. The login files are stand-ins that nobody may open.
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { forgetProfile } from "../account/adapters/forget.js";
@@ -160,6 +160,20 @@ it("shows what a CLI told about its limits until the reset, and holds only autom
     vi.useFakeTimers({toFake:["Date"],now:reset + 1});
     expect((await list()).accounts).toMatchObject([{usage:{state:"waiting",windows:[]}}]);
     expect(await service.capacity("work","codex")).toEqual({available:true});
+});
+
+it("forgets the limits of a Codex login once another one took its place", async () => {
+    await office();
+    const windows = [{label:"5시간",remaining:0,reset:Date.now() + hour}], usage = async () => (await list()).accounts[0].usage;
+    service.reported!({profile:"work",runtime:"codex"},windows,"me@example.com");
+    expect(await usage()).toMatchObject({state:"ready"});
+    // Codex writes the file with every sign-in.
+    const later = new Date(Date.now() + 5000);
+    utimesSync(join(home,".ccc/profiles/work/codex/auth.json"),later,later);
+    expect([await usage(),(await list()).real[0].email]).toEqual([{state:"waiting",windows:[]},undefined]);
+    vi.useFakeTimers({toFake:["Date"],now:later.getTime() + 1000});
+    service.reported!({profile:"work",runtime:"codex"},windows);
+    expect(await usage()).toMatchObject({state:"ready"});
 });
 
 it("says that Antigravity tells no usage, and shares its login among profiles that share the home folder", async () => {

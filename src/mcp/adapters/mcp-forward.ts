@@ -6,7 +6,7 @@ import { withCodexConfigLock } from "../../codex-config-lock.js";
 import { getClaudeJsonFile, getCodexConfigFile } from "../../utils.js";
 import { LIVE_WEB_VARIABLE } from "../domain/live-web.js";
 import { longestDocument as longest, readClaudeDocument, withClaudeDocument, writeClaudeDocument } from "./claude-document.js";
-import { isWholeCodexConfig } from "../domain/mcp-managed-toml.js";
+import { hasClosedServers, isWholeCodexConfig } from "../domain/mcp-managed-toml.js";
 import { readWithCopy, writeWithCopy } from "./kept-copy.js";
 import type { McpConfigRegenerationPorts } from "../ports/mcp-forward.js";
 
@@ -93,6 +93,8 @@ export function createNativeMcpConfigPorts(): McpConfigRegenerationPorts<string,
                 if (error instanceof UnsafeFile && error.trouble === "link" && isLink(codexConfigFile)) { leaveOut(codexConfigFile); return undefined; }
                 if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw codexConfigAccessError("read", codexConfigFile, error);
             }
+            if (hasClosedServers(existingText)) console.warn(`[ccc] ${codexConfigFile} lists all MCP servers on one line (mcp_servers = { ... }), so CCC cannot add its own. `
+                + "Codex starts without them. Write each server as its own table, [mcp_servers.name], to get them.");
             return {binding: {file: codexConfigFile, existingText}, existingText};
         },
         publishCodexProfile: ({file, existingText}, text) => {
