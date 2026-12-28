@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { ServerError } from "../../../server/adapters/errors.js";
 
 /** What is needed of the Android tools on this computer. */
-export interface Sdk { root: string; adb: string; emulator: string; /** Changes with every update of the emulator, which cannot go on from the state that another one saved. */ version: string; /** Below the root, such as system-images/android-36/google_apis/x86_64. */ image: string }
+export interface Sdk { root: string; emulator: string; /** Changes with every update of the emulator, which cannot go on from the state that another one saved. */ version: string; /** Below the root, such as system-images/android-36/google_apis/x86_64. */ image: string }
 
 const program = (name: string) => process.platform === "win32" ? name + ".exe" : name;
 /** Where Android Studio puts it, unless the user said otherwise. */
@@ -25,7 +25,7 @@ export function newestImage(images: {api: string; tag: string; abi: string}[], a
 }
 /** Looked for each time, so that it is found as soon as the user has it. */
 export function findSdk(): Sdk {
-    const complete = roots().map(root => ({root,adb:join(root,"platform-tools",program("adb")),emulator:join(root,"emulator",program("emulator"))})).filter(s => existsSync(s.adb) && existsSync(s.emulator));
+    const complete = roots().map(root => ({root,emulator:join(root,"emulator",program("emulator"))})).filter(s => existsSync(s.emulator));
     if (!complete.length) throw new ServerError("android-missing","The Android emulator is not installed on this computer.");
     for (const sdk of complete) {
         const at = join(sdk.root,"system-images");

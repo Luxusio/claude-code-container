@@ -1,6 +1,7 @@
 import type { Step } from "../../domain/index.js";
 import { Unfit, type Device, type Screen } from "../../ports/index.js";
-import { quoted, type Adb } from "./adb.js";
+import { randomUUID } from "node:crypto";
+import { quoted, type Link } from "./link.js";
 import { readScreen, type Place } from "./screen.js";
 import { type } from "./typing.js";
 
@@ -8,21 +9,22 @@ const lookMs = 15_000, installMs = 180_000, shellMs = 60_000, mostSaid = 30_000;
 const keys: Record<string,number> = {enter:66,escape:111,back:4,home:3,tab:61,delete:112,backspace:67,search:84,recents:187,up:19,down:20,left:21,right:22,space:62,volumeup:24,volumedown:25};
 const cut = (text: string) => text.length > mostSaid ? "(the beginning is cut)\n" + text.slice(-mostSaid) : text;
 
-/** Leads one Android with adb. */
-export function leadAndroid(adb: Adb, close: () => Promise<void>): Device {
+/** Leads one Android. */
+export function leadAndroid(link: Link, close: () => Promise<void>): Device {
     let places = new Map<string,Place>(), app: string | undefined, since = "";
-    const now = async () => (await adb(["shell","date","+%m-%d\\ %H:%M:%S.000"])).trim();
-    const shell = (command: string, limit?: number) => adb(["shell",command],limit);
+    const now = async () => (await shell("date '+%m-%d %H:%M:%S.000'")).trim();
+    /** What Android says counts, because many of its commands end the same way whether they worked or not. */
+    const shell = (command: string, limit?: number) => link.shell(command,limit,true);
     /** While something moves Android cannot say what is on the screen. The picture shows it all the same. */
     async function read() {
         for (let tries = 0; tries < 2; tries++) {
-            const said = await adb(["exec-out","uiautomator","dump","/dev/tty"],lookMs).catch(() => ""), xml = /<hierarchy[^]*<\/hierarchy>/.exec(said)?.[0];
+            const said = await shell("uiautomator dump /dev/tty",lookMs).catch(() => ""), xml = /<hierarchy[^]*<\/hierarchy>/.exec(said)?.[0];
             if (xml) return readScreen(xml);
         }
         return undefined;
     }
     async function see(): Promise<Screen> {
-        const picture = await adb.raw(["exec-out","screencap","-p"],lookMs), found = await read();
+        const picture = await link.bytes("screencap -p",lookMs), found = await read();
         places = found?.places ?? new Map<string,Place>();
         return {app:found?.app ?? "",text:found?.text ?? "Android cannot name what is on the screen while it moves. Tap by the place in the picture, such as ref \"360,800\".",picture};
     }
@@ -39,7 +41,7 @@ export function leadAndroid(adb: Adb, close: () => Promise<void>): Device {
             case "type": {
                 const [x,y] = middle(ref!);
                 await shell("input tap " + x + " " + y);
-                await type(adb,text);
+                await type(link,text);
                 return;
             }
             case "key": {
@@ -70,7 +72,9 @@ export function leadAndroid(adb: Adb, close: () => Promise<void>): Device {
         },
         async install(path) {
             since ||= await now();
-            const before = await installed(), answer = await adb(["install","-r","-g",path],installMs);
+            const before = await installed(), there = "/data/local/tmp/ccc-" + randomUUID() + ".apk";
+            await link.put(path,there,installMs);
+            const answer = await shell("pm install -r -g -t " + there + " 2>&1; rm -f " + there,installMs);
             if (!/^Success/m.test(answer)) throw new Unfit("Android did not install it: " + cut(answer.trim()));
             // Every install gets a new folder, also that of an app that was there.
             app = [...await installed()].find(([name,path]) => before.get(name) !== path)?.[0];
@@ -82,12 +86,12 @@ export function leadAndroid(adb: Adb, close: () => Promise<void>): Device {
             return {app,started:true};
         },
         async log() {
-            const from = since ? ["-T",since] : ["-t","500"], uid = app && /userId=(\d+)/.exec(await shell("dumpsys package " + quoted(app)))?.[1];
-            const [crashes,all] = await Promise.all([adb(["logcat","-d","-b","crash",...from],lookMs),adb(["logcat","-d","-v","time",...(uid ? ["--uid=" + uid] : ["*:W"]),...from],lookMs)]);
+            const from = since ? "-T " + quoted(since) : "-t 500", uid = app && /userId=(\d+)/.exec(await shell("dumpsys package " + quoted(app)))?.[1];
+            const [crashes,all] = await Promise.all([shell("logcat -d -b crash " + from,lookMs),shell("logcat -d -v time " + (uid ? "--uid=" + uid : "'*:W'") + " " + from,lookMs)]);
             return cut((crashes.includes("FATAL") ? "Crashes:\n" + crashes + "\n" : "") + all).split("\n").filter(Boolean);
         },
         async run(command) {
-            return cut(await adb(["shell",command + " 2>&1; echo \"[ended with $?]\""],shellMs));
+            return cut(await shell("{ " + command + "\n} 2>&1; echo \"[ended with $?]\"",shellMs));
         },
         close,
     };

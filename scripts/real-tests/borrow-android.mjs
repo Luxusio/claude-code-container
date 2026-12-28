@@ -64,9 +64,7 @@ await sandbox(async ({serve,home,root,env}) => {
     assert.equal(second.state,"open",JSON.stringify(second));
     assert.doesNotMatch((await two.tool("borrowed_run",{command:"pm list packages t.app"})).output,/package:t\.app/);
     assert.equal(running(),2);
-    const adb = (...args) => execFileSync(join(sdk,"platform-tools/adb"),args,{encoding:"utf8"});
-    assert.doesNotMatch(adb("devices"),/emulator-/,"the adb of the user does not see them");
-    assert.equal(adb("-H","127.0.0.1","-P","15037","devices").match(/^emulator-56\d\d\tdevice$/gm)?.length,2);
+    assert.doesNotMatch(execFileSync(join(sdk,"platform-tools/adb"),["devices"],{encoding:"utf8"}),/emulator-/,"the adb of the user does not see them");
     pass("a second one is new, beside the first, after " + took + " s");
     await one.tool("borrowed_return",{});
     await until(() => running() === 1,"the first one ends");

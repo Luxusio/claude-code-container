@@ -8,7 +8,7 @@ import { findSdk } from "./sdk.js";
 export const android = {
     async start(gone: () => void): Promise<Device> {
         const sdk = findSdk(), own = await emulator.start(sdk,gone);
-        return leadAndroid(own.adb,own.close);
+        return leadAndroid(own.link,own.close);
     },
     /** `missing`: what the user has to do first. */
     state(): {missing?: string} {
@@ -16,8 +16,6 @@ export const android = {
         catch (error) { if (error instanceof ServerError) return {missing:error.code}; throw error; }
     },
     /** Turns off what a server left that ended suddenly. */
-    async sweep() { if (!android.state().missing && emulator.wasUsed()) await emulator.sweep(findSdk()); },
-    /** After every one was closed. */
-    async stop() { if (!android.state().missing && emulator.wasUsed()) await emulator.stop(findSdk()); },
+    async sweep() { if (emulator.wasUsed()) await emulator.sweep(); },
 };
 export type Android = typeof android;

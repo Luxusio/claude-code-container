@@ -1,5 +1,5 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process";
-import { existsSync, openSync, closeSync, readlinkSync, rmSync } from "node:fs";
+import { existsSync, openSync, closeSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 import { probeDeviceRuntimeProcessLiveness } from "@ccc/device-lab/device-lab-process-identity.js";
@@ -39,18 +39,47 @@ function isHeld(id: string) {
     return probeDeviceRuntimeProcessLiveness(Number(owner.slice(owner.lastIndexOf("-") + 1))) !== "exited";
 }
 
+/** Runs a Chrome that only this process can lead: through a pipe, not through an address that others could reach. */
+async function launch(id: string, headless: boolean) {
+    const {chromium} = await import("playwright-core");
+    return chromium.launchPersistentContext(folder(id),{executablePath:program(),headless,acceptDownloads:false,viewport:headless ? {width:1280,height:800} : null,
+        // Chrome refuses its sandbox to root.
+        chromiumSandbox:process.getuid?.() !== 0,
+        // The same way to keep secrets as in the window for signing in. Otherwise the sign-in cannot be read.
+        ignoreDefaultArgs:["--password-store=basic","--use-mock-keychain"],args:kept,
+        handleSIGHUP:false,handleSIGINT:false,handleSIGTERM:false,timeout:30_000});
+}
+/** Many sites want to be forgotten with the window. Chrome does that when its last window is closed, unless it is set to go on where it was left.
+ *  Only Chrome itself can write this setting, so its own page for settings does it, once per folder. */
+async function prepare(id: string) {
+    const done = join(folder(id),"ccc-prepared");
+    if (existsSync(done)) return;
+    const context = await launch(id,true);
+    try {
+        const page = await context.newPage();
+        await page.goto("chrome://settings/onStartup",{timeout:15_000});
+        await page.evaluate(async () => {
+            const settings = (globalThis as unknown as {chrome: {settingsPrivate: {setPref(key: string, value: unknown): Promise<unknown>}}}).chrome.settingsPrivate;
+            await settings.setPref("session.restore_on_startup",1);
+        });
+        writeFileSync(done,"");
+    } catch {
+        // The sign-in works without it too, only not for sites that want to be forgotten. The next sign-in tries again.
+    } finally { await context.close(); }
+}
 const signingIn = new Map<string,ChildProcess>();
 /** The browsers that the user has signed in to, each with a folder of its own. */
 export const chrome = {
     /** Chrome takes the folder a moment after its start. */
     inUse:async (id: string) => signingIn.has(id) || isHeld(id),
     /** An ordinary window that CCC cannot look into, because sites refuse a sign-in in a window that a program leads. */
-    signIn(id: string, address: string, closed: () => void) {
+    async signIn(id: string, address: string, closed: () => void) {
         if (!hasScreen()) throw new ServerError("no-display","This computer has no screen on which a window could open.");
+        await prepare(id);
         const child = spawn(program(),["--user-data-dir=" + folder(id),...kept,address],{stdio:"ignore"});
         const own = !signingIn.has(id);
         if (own) signingIn.set(id,child);
-        return new Promise<void>((done,failed) => {
+        await new Promise<void>((done,failed) => {
             child.once("error",() => { signingIn.delete(id); failed(new ServerError("browser-missing","The browser could not be started.")); });
             child.once("spawn",() => { done(); });
             child.once("exit",() => { if (signingIn.get(id) === child) signingIn.delete(id); closed(); });
@@ -70,15 +99,8 @@ export const chrome = {
         await Promise.race([gone,new Promise(done => { setTimeout(done,10_000).unref(); })]);
         if (isHeld(id)) throw new ServerError("window-open","The window is still open.");
     },
-    /** A window that only this process can lead: through a pipe, not through an address that others could reach. */
     async start(id: string, may: May, gone: () => void): Promise<Running> {
-        const {chromium} = await import("playwright-core"), headless = !hasScreen();
-        const context = await chromium.launchPersistentContext(folder(id),{executablePath:program(),headless,acceptDownloads:false,viewport:headless ? {width:1280,height:800} : null,
-            // Chrome refuses its sandbox to root.
-            chromiumSandbox:process.getuid?.() !== 0,
-            // The same way to keep secrets as in the window for signing in. Otherwise the sign-in cannot be read.
-            ignoreDefaultArgs:["--password-store=basic","--use-mock-keychain"],args:kept,
-            handleSIGHUP:false,handleSIGINT:false,handleSIGTERM:false,timeout:30_000});
+        const context = await launch(id,!hasScreen());
         context.on("close",gone);
         // What was open before is loaded again otherwise, and could be taken for something that the agent did.
         const own = await context.newPage();

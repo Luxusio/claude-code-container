@@ -6,7 +6,8 @@ import { join, resolve } from "node:path";
 import { featureDirectory } from "../../../feature-directory.js";
 import { ServerError } from "../../../server/adapters/errors.js";
 import { Unfit } from "../../ports/index.js";
-import { adbOf, ownPort, ownServer, type Adb } from "./adb.js";
+import { ask } from "./console.js";
+import { linkTo, type Link } from "./link.js";
 import type { Sdk } from "./sdk.js";
 
 const name = "ccc-clean", firstBootMs = 8 * 60_000, bootMs = 3 * 60_000;
@@ -33,9 +34,9 @@ const isFree = (port: number) => new Promise<boolean>(done => {
     server.listen(port,"127.0.0.1",() => { server.close(() => { done(true); }); });
 });
 const taken = new Set<number>();
-/** Every adb server looks for emulators up to 5585. Above that only ours knows them. The emulator takes up to 5682. */
+/** Every adb server looks for emulators up to 5585. Above that the user's own does not find ours. The emulator takes up to 5682. */
 const ports = Array.from({length:40},(_,i) => 5600 + i * 2);
-/** The emulator takes this port and the next one, and is called after it. */
+/** The emulator answers on this port, and its Android on the next one. */
 async function freePort() {
     for (const port of ports) if (!taken.has(port)) {
         taken.add(port);
@@ -44,28 +45,37 @@ async function freePort() {
     }
     throw new Unfit("Too many emulators run on this computer.");
 }
-export interface Emulator { adb: Adb; serial: string; close(): Promise<void> }
+export interface Emulator { port: number; link: Link; close(): Promise<void> }
+/** The emulator tells an adb server about itself. Nobody listens here. */
+const nobody = "15037";
 
 async function run(sdk: Sdk, args: string[], limit: number, gone: () => void): Promise<Emulator> {
     if (freemem() < needed) throw new Unfit("The computer has too little free memory for an Android now. Ask the user to close something, or try again later.");
-    await ownServer.start(sdk.adb);
-    const port = await freePort(), serial = "emulator-" + port, adb = adbOf(sdk.adb,serial);
-    let said = "", over = false;
+    const port = await freePort();
+    let said = "", over = false, link: Link | undefined;
     const child: ChildProcess = spawn(sdk.emulator,["-avd",name,"-port",String(port),"-no-window","-no-audio","-no-boot-anim","-no-metrics","-gpu","swiftshader","-memory","2048",...slowly,...args],
-        {env:{...process.env,ANDROID_ADB_SERVER_PORT:String(ownPort),ANDROID_AVD_HOME:home(),ANDROID_SDK_ROOT:sdk.root,ANDROID_HOME:sdk.root},stdio:["ignore","pipe","pipe"],windowsHide:true});
+        {env:{...process.env,ANDROID_ADB_SERVER_PORT:nobody,ANDROID_AVD_HOME:home(),ANDROID_SDK_ROOT:sdk.root,ANDROID_HOME:sdk.root},stdio:["ignore","pipe","pipe"],windowsHide:true});
     for (const stream of [child.stdout!,child.stderr!]) stream.on("data",(data: Buffer) => { said = (said + data.toString()).slice(-4000); });
     const ended = new Promise<void>(done => { child.once("error",error => { said += error.message; done(); }); child.once("exit",() => { done(); }); }).then(() => { over = true; taken.delete(port); });
     const close = async () => {
         if (over) return;
-        await adb(["emu","kill"],5000).catch(() => undefined);
+        await link?.close();
+        await ask(port,"kill").catch(() => undefined);
         await Promise.race([ended,wait(10_000)]);
         if (!over) child.kill("SIGKILL");
         await Promise.race([ended,wait(5000)]);
     };
     const until = Date.now() + limit;
+    const isBooted = async () => {
+        if (over) return false;
+        try {
+            link ??= await linkTo(port + 1,30_000);
+            return (await link.shell("getprop sys.boot_completed",30_000)).trim() === "1";
+        } catch { return false; }
+    };
     try {
         // It counts as started only when its own first screen can be asked.
-        while ((await adb(["shell","getprop","sys.boot_completed"],30_000).catch(() => "")).trim() !== "1") {
+        while (!await isBooted()) {
             if (over && /requires hardware acceleration|acceleration status|hypervisor/i.test(said)) throw new ServerError("android-acceleration","The processor does not help the emulator on this computer.");
             if (over) throw new Unfit("The emulator ended: " + (said.split("\n").filter(l => /error|fatal|panic|require|fail/i.test(l)).at(-1) ?? "it did not say why.").trim().slice(0,500));
             if (Date.now() > until) throw new Unfit("Android did not start in " + limit / 60_000 + " minutes.");
@@ -73,7 +83,7 @@ async function run(sdk: Sdk, args: string[], limit: number, gone: () => void): P
         }
     } catch (error) { await close(); throw error; }
     void ended.then(gone);
-    return {adb,serial,close};
+    return {port,link:link!,close};
 }
 let preparing: Promise<void> | undefined;
 /** Starts it once and keeps that state. Every later one begins there in seconds, and nothing of what it does stays. */
@@ -86,7 +96,7 @@ function prepare(sdk: Sdk) {
         const own = await run(sdk,["-no-snapshot-load","-no-snapshot-save"],firstBootMs,() => undefined);
         // Android has just started and can be too busy for an answer. Doing one of these twice does no harm.
         const settle = async (...args: string[]) => {
-            for (let left = 5;; left--) try { await own.adb(["shell",...args]); return; } catch (error) { if (!left) throw error; await wait(2000); }
+            for (let left = 5;; left--) try { await own.link.shell(args.join(" ")); return; } catch (error) { if (!left) throw error; await wait(2000); }
         };
         try {
             for (const scale of ["window_animation_scale","transition_animation_scale","animator_duration_scale"]) await settle("settings","put","global",scale,"0");
@@ -95,14 +105,14 @@ function prepare(sdk: Sdk) {
             await settle("input","keyevent","KEYCODE_WAKEUP");
             await settle("wm","dismiss-keyguard");
             await wait(15_000);
-            const answer = await own.adb(["emu","avd","snapshot","save",saved(sdk)],120_000);
-            if (!/^OK/m.test(answer)) throw new Unfit("The state of Android could not be saved: " + answer.trim().slice(0,300));
+            await own.link.close();
+            await ask(own.port,"avd snapshot save " + saved(sdk),120_000);
         } finally { await own.close(); }
     })().finally(() => { preparing = undefined; });
 }
 export const emulator = {
     isPrepared,
-    /** Whether there ever was one. adb is not started for nothing. */
+    /** Whether there ever was one. */
     wasUsed:() => existsSync(folder()),
     /** A new Android as after its first start. Several can run at once. */
     async start(sdk: Sdk, gone: () => void) {
@@ -110,13 +120,11 @@ export const emulator = {
         return run(sdk,["-read-only","-snapshot",saved(sdk),"-no-snapshot-save"],bootMs,gone);
     },
     /** Those that a server left behind which ended suddenly. They are known by their folder. */
-    async sweep(sdk: Sdk) {
+    async sweep() {
         await Promise.all(ports.map(async port => {
             if (taken.has(port) || await isFree(port)) return;
-            const adb = adbOf(sdk.adb,"emulator-" + port), path = await adb(["emu","avd","path"],5000).catch(() => "");
-            if (!taken.has(port) && resolve(path.split("\n")[0].trim()) === resolve(folder())) await adb(["emu","kill"],5000).catch(() => undefined);
+            const path = await ask(port,"avd path").catch(() => "");
+            if (!taken.has(port) && path && resolve(path.split("\n")[0].trim()) === resolve(folder())) await ask(port,"kill").catch(() => undefined);
         }));
     },
-    /** What is left after the last one. */
-    stop:(sdk: Sdk) => ownServer.stop(sdk.adb),
 };
