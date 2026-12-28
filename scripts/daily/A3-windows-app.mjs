@@ -140,5 +140,9 @@ await task("A3","Windows 앱 설치",async t => {
         });
     };
     // A setup that waits for an answer keeps every later one from starting.
-    try { await day(); } finally { for (const pid of started) if (alive(pid)) kill(pid); }
+    try { await day(); } finally {
+        for (const pid of started) if (alive(pid)) kill(pid);
+        // The files go with the home folder, the entry of installed programs is in the usual place.
+        spawnSync("reg",["delete","HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\com.github.luxusio.ccc.test","/f"],{stdio:"ignore",windowsHide:true});
+    }
 });
