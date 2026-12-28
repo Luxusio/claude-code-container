@@ -283,3 +283,78 @@ it("names a wrong field as the form does", () => {
         "저장소 2 > y: 이 단계가 받지 않는 값입니다.",
     ]);
 });
+
+const fake = () => enable(servers.at(-1)!,draft("fake/issues",{query:"x"}));
+it("takes everything that was there before as one batch, and only stops for what comes after", async () => {
+    const s = create();
+    let emit!: Parameters<AutomationTrigger["watch"]>[1], tell!: Parameters<AutomationTrigger["watch"]>[3];
+    watch.mockImplementation((...args) => { [,emit,,tell] = args; });
+    await s.open();
+    const rule = fake();
+    for (let n = 0; n < 40; n++) emit({id:"old" + n,data:{}});
+    tell!();
+    await vi.waitFor(() => expect(runsOf(s,rule)).toHaveLength(40));
+    expect(s.rules.read(rule).enabled).toBe(true);
+    for (let n = 0; n < 40; n++) emit({id:"new" + n,data:{}});
+    await vi.waitFor(() => expect(s.rules.read(rule).stopped).toBeDefined());
+    expect(runsOf(s,rule)).toHaveLength(70);
+    expect(texts()).toEqual([expect.stringContaining("30번 시작해 멈췄습니다")]);
+    // Turned on again by the user, it asks for nothing any more.
+    s.rules.enable(rule,true); s.publishRules();
+    expect(texts()).toEqual([]);
+    await s.engine.idle();
+});
+
+it("goes on with the other events when one cannot be stored, and tries that one again", async () => {
+    const s = create();
+    let emit!: Parameters<AutomationTrigger["watch"]>[1];
+    watch.mockImplementation((...args) => { [,emit] = args; });
+    await s.open();
+    const rule = fake(), real = s.engine.create, make = vi.spyOn(s.engine,"create");
+    make.mockImplementation((id,run) => { if (run.event.id.endsWith(":a")) throw new Error("disk full"); return real(id,run); });
+    emit({id:"a",data:{}}); emit({id:"b",data:{}});
+    await vi.waitFor(() => expect(runsOf(s,rule).map(r => r.event.id)).toEqual(["fake/issues:b"]));
+    s.round(); s.round();
+    await vi.waitFor(() => expect(report).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({message:"disk full"})));
+    report.mockReset();
+    make.mockRestore();
+    await vi.waitFor(() => { s.round(); expect(runsOf(s,rule).map(r => r.event.id).sort()).toEqual(["fake/issues:a","fake/issues:b"]); });
+    await s.engine.idle();
+});
+
+it("notices the ended sessions of a project although those of another cannot be read", async () => {
+    mkdirSync(join(home,"other"));
+    const other = context.projects.open(join(home,"other")).project.id, ids = [randomUUID(),randomUUID()], first = create();
+    context.sessions = {list:async () => ({sessions:[]})} as never;
+    await first.open();
+    const rule = enable(first,draft("event",{event:"session.ended"}));
+    for (const [i,p] of [project,other].entries()) context.events.publish({type:"session.started",project:p,session:ids[i],data:{runtime:"shell",checkouts:[]}});
+    first.stop();
+    let broken = true;
+    context.sessions = {list:async (p: string) => { if (p === project && broken) throw new Error("no list"); return {sessions:[]}; }} as never;
+    const s = create();
+    await s.open();
+    await vi.waitFor(() => expect(runsOf(s,rule).map(r => r.event.id)).toEqual(["session.ended:" + ids[1]]));
+    expect(report).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({message:"no list"}));
+    report.mockReset();
+    broken = false;
+    clock += 60 * 60000;
+    await vi.waitFor(() => { s.round(); expect(runsOf(s,rule)).toHaveLength(2); });
+    await s.engine.idle();
+});
+
+it("tells about each new loss, and takes the notices of a removed rule away", async () => {
+    const s = create();
+    await s.open();
+    const rule = enable(s,draft("webhook")), {secret} = s.webhook.renew(rule);
+    const lose = async () => {
+        await s.webhook.receive({path:rule,headers:{authorization:"Bearer " + secret,"x-ccc-delivery":randomUUID()},body:Buffer.from(JSON.stringify("x".repeat(262144)))});
+        return texts()[0];
+    };
+    const first = await lose();
+    clock += 60 * 60000;
+    // The Inbox shows a notice again only if it says something new.
+    expect(await lose()).not.toBe(first);
+    s.remove(rule);
+    expect(texts()).toEqual([]);
+});

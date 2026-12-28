@@ -175,3 +175,10 @@ it("knows the hours and days of a place, also past midnight", async () => {
     expect(await at("2026-12-22T06:00:00")).toEqual([false,false,"화"]);
     expect(await at("2026-12-28T05:00:00")).toEqual([false,false,"월"]);
 });
+
+it("takes the same time twice for that minute only", async () => {
+    const s = await serve();
+    enable(s,define([step("noon","time.check",{zone:"Asia/Seoul",from:"12:00",to:"12:00"})],{limit:20}));
+    const at = async (time: string) => { clock = Date.parse(time + "+09:00"); return (outputs(s,await send(s,"T-" + clock)) as Record<string,{within: boolean}>).noon.within; };
+    expect([await at("2026-12-21T11:59:00"),await at("2026-12-21T12:00:30"),await at("2026-12-21T12:01:00"),await at("2026-12-22T00:00:00")]).toEqual([false,true,false,false]);
+});
