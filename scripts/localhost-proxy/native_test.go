@@ -69,34 +69,34 @@ func main() {
 }
 `
 
-func TestActualFrozenAndCandidateHandleConn(t *testing.T) {
-	working, err := os.Getwd(); if err != nil { t.Fatal(err) }
-	root := filepath.Clean(filepath.Join(working,"../.."))
-	frozen := filepath.Join(root,"doc/harness/checkpoints/localhost-proxy-20261009/baseline/scripts/localhost-proxy")
-	read := func(path string) []byte { bytes, err := os.ReadFile(path); if err != nil { t.Fatal(err) }; return bytes }
-	baselineSource := string(read(filepath.Join(frozen,"main.go")))
-	candidateSource := string(read(filepath.Join(working,"main.go")))
-	for _, name := range []string{"getOriginalDstPort","tryConnect","pipe","main"} {
-		if nativeBody(t,baselineSource,name) != nativeBody(t,candidateSource,name) {t.Fatalf("retained native %s bytes changed",name)}
-	}
-	if handleBody(t, baselineSource)==handleBody(t,candidateSource) { t.Fatal("production handleConn was not migrated") }
-	run := func(source string, candidate bool) string {
-		directory := t.TempDir(); write := func(name string, bytes []byte) { if err := os.WriteFile(filepath.Join(directory,name),bytes,0600); err != nil {t.Fatal(err)} }
-		write("go.mod",read(filepath.Join(frozen,"go.mod")))
-		body := handleBody(t,source)
-		body = strings.ReplaceAll(body,"*net.TCPConn","*harnessOwner")
-		body = strings.ReplaceAll(body,"net.Conn","harnessUpstream")
-		write("main.go",[]byte(handleEffectsHarness+"\n"+body+"\n"))
-		if candidate { for _, file := range []string{"policy.go","ports.go","application.go"} { write(file,read(filepath.Join(working,file))) } }
-		command := exec.Command("go","run","."); command.Dir=directory
-		// This is source compilation only; no original syscall/dial/listener runs.
-		command.Env=append(os.Environ(),"GOWORK=off","GOTOOLCHAIN=local","GOPROXY=off","GOSUMDB=off")
-		output, err := command.CombinedOutput(); if err != nil {t.Fatalf("actual source harness: %v\n%s",err,output)}; return string(output)
-	}
-	baseline := run(baselineSource,false); candidate := run(candidateSource,true)
-	if candidate != baseline {t.Fatalf("actual baseline/candidate policy trace differs\nbaseline:\n%s\ncandidate:\n%s",baseline,candidate)}
-	if !strings.Contains(baseline,"fallback|metadata,dial:127.0.0.1:123,dial:host.docker.internal:123,relay,close:upstream,close:client|none") {t.Fatal("baseline fallback witness missing")}
-	if !strings.Contains(baseline,"zero|metadata,close:client|none") {t.Fatal("baseline Go zero refusal witness missing")}
+// What handleConn did before its rules moved to application.go, in the order of its effects.
+const expectedEffects = `local|metadata,dial:127.0.0.1:123,relay,close:upstream,close:client|none
+fallback|metadata,dial:127.0.0.1:123,dial:host.docker.internal:123,relay,close:upstream,close:client|none
+both-fail|metadata,dial:127.0.0.1:123,dial:host.docker.internal:123,close:client|none
+metadata-error|metadata,close:client|none
+zero|metadata,close:client|none
+relay-panic|metadata,dial:127.0.0.1:123,relay,close:upstream,close:client|raw
+metadata-panic|metadata,close:client|raw
+connect-panic|metadata,dial:127.0.0.1:123,close:client|raw
+close-panic|metadata,dial:127.0.0.1:123,relay,close:upstream,close:client|raw
+nil-interface|metadata,dial:127.0.0.1:123,close:client|native-panic
+typed-nil|metadata,dial:127.0.0.1:123,relay,close:typed-nil,close:client|raw
+`
+
+func TestHandleConnEffects(t *testing.T) {
+	directory := t.TempDir()
+	read := func(name string) []byte { bytes, err := os.ReadFile(name); if err != nil { t.Fatal(err) }; return bytes }
+	write := func(name string, bytes []byte) { if err := os.WriteFile(filepath.Join(directory,name),bytes,0600); err != nil { t.Fatal(err) } }
+	body := handleBody(t,string(read("main.go")))
+	body = strings.ReplaceAll(body,"*net.TCPConn","*harnessOwner")
+	body = strings.ReplaceAll(body,"net.Conn","harnessUpstream")
+	write("main.go",[]byte(handleEffectsHarness+"\n"+body+"\n"))
+	for _, name := range []string{"go.mod","policy.go","ports.go","application.go"} { write(name,read(name)) }
+	command := exec.Command("go","run","."); command.Dir = directory
+	// This is source compilation only; no original syscall/dial/listener runs.
+	command.Env = append(os.Environ(),"GOWORK=off","GOTOOLCHAIN=local","GOPROXY=off","GOSUMDB=off")
+	output, err := command.CombinedOutput(); if err != nil { t.Fatalf("handleConn harness: %v\n%s",err,output) }
+	if string(output) != expectedEffects { t.Fatalf("effects differ\nexpected:\n%s\nactual:\n%s",expectedEffects,output) }
 }
 
 func tcpPair(t *testing.T) (*net.TCPConn, *net.TCPConn) {

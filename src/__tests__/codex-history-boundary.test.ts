@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { runtimePackages } from "../../scripts/workspace-build.mjs";
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
@@ -19,7 +20,7 @@ it("package assembly removes stale executable history repair artifacts and prese
     put("dist/index.js", 'export const nativeExit = 1;\n');
     put("dist/codex-launch.js", 'export const retained = true;\n');
     put("dist/unrelated-runtime.cjs", 'module.exports = "preserve";\n');
-    for (const name of ["device-lab", "hyper-v", "plugin-sdk", "environment-local", "runtime-shell"]) {
+    for (const name of runtimePackages) {
         put(`packages/${name}/package.json`, JSON.stringify({ name: `@ccc/${name}`, version: "1.0.0", type: "module", exports: "./dist/index.js" }));
         put(`packages/${name}/dist/index.js`, "export {};\n");
         mkdirSync(join(root, "packages", name, "powershell"));
