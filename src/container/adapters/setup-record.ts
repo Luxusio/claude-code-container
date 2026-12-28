@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { locksDir } from "../../home-layout.js";
 import { runtimeSpawnSync } from "../../container-runtime.js";
@@ -32,5 +32,9 @@ export function observeContainerSetup(containerId: string): ContainerSetupRecord
         state: before === null ? "unknown" : known === before.run ? "complete" : known === begun ? "begun" : "unknown",
         begin() { if (file) write(begun); },
         finish(id) { if (file && currentRun(id)?.run === before.run) write(before.run); },
+        postpone(id) {
+            if (!file || currentRun(id)?.run !== before.run) return;
+            try { rmSync(file, { force: true }); } catch { /* The next session sets the container up again. */ }
+        },
     };
 }

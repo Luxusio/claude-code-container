@@ -1,6 +1,6 @@
 #!/bin/sh
 # Prints a picture of the clipboard as PNG. The host gives a copied file as it is, and readers of image/png understand nothing else.
-# What cannot be converted is printed as it is: some programs know more formats.
+# What cannot be converted is printed as it is: some programs know more formats. Whoever sets a time learns from 75 that it was too short.
 
 [ "$#" -eq 1 ] || { echo "ccc-clipboard-png: expected one file" >&2; exit 2; }
 
@@ -13,7 +13,8 @@ esac
 png=$(mktemp) || exec cat -- "$1"
 trap 'rm -f -- "$png"' EXIT
 # Imlib2 is in the image as a part of scrot.
-if timeout -k 1 "${CCC_CLIPBOARD_PNG_SECONDS:-25}" /usr/bin/python3 - "$1" "$png" >/dev/null 2>&1 <<'PY' && [ -s "$png" ]
+status=0
+timeout -k 1 "${CCC_CLIPBOARD_PNG_SECONDS:-25}" /usr/bin/python3 - "$1" "$png" >/dev/null 2>&1 <<'PY' || status=$?
 import ctypes
 import os
 import sys
@@ -34,4 +35,6 @@ lib.imlib_image_set_format(b"png")
 lib.imlib_image_attach_data_value(b"compression", None, 1, None)
 lib.imlib_save_image(os.fsencode(sys.argv[2]))
 PY
-then cat -- "$png"; else cat -- "$1"; fi
+if [ "$status" = 0 ] && [ -s "$png" ]; then exec 3< "$png"; else exec 3< "$1"; fi
+cat <&3 || exit 1
+if [ -n "${CCC_CLIPBOARD_PNG_SECONDS:-}" ] && { [ "$status" = 124 ] || [ "$status" = 137 ]; }; then exit 75; fi

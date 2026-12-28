@@ -19,9 +19,9 @@ interface Known { session: {id: string; receives: boolean}; others: {id: string;
 const longest = 8192, codeShown = 200;
 const same = (a: Place, b: Place) => a.version === b.version && a.path === b.path && a.line === b.line && a.removed === b.removed && a.code === b.code;
 const where = ({path,line,removed}: Place) => `${path} ${line}행${removed ? " (지운 줄)" : ""}`;
-/** What the session reads. It has to find the place without this page. */
-export function requestText(notes: readonly Note[]) {
-    return "코드 리뷰에서 나온 수정 요청입니다. 고친 뒤 무엇을 바꿨는지 알려 주세요.\n\n" + notes.map((note,i) =>
+/** What the session reads. It has to find the place without this page, on this computer or in a container. */
+export function requestText(notes: readonly Note[], place?: {name: string; path: string}) {
+    return "코드 리뷰에서 나온 수정 요청입니다. 고친 뒤 무엇을 바꿨는지 알려 주세요.\n\n" + (place ? `작업 폴더: ${place.name} (이 컴퓨터의 ${place.path}, 컨테이너 안에서는 /project 아래에 있음)\n\n` : "") + notes.map((note,i) =>
         `${i + 1}. ${note.version} — ${where(note)}\n> ${note.code.trim().slice(0,codeShown)}\n${note.words}`).join("\n\n");
 }
 
@@ -60,6 +60,8 @@ export class Review {
         });
     }
     private get folder() { return this.git.folder.checkout ?? ""; }
+    /** The request about the shown folder. The session may work in several ones. */
+    private get text() { return requestText(this.notes,this.git.folder.repositories.find(r => r.checkout === this.folder)); }
     private notesOf(folder: string) { return this.all.get(folder) ?? []; }
     private get notes() { return this.notesOf(this.folder); }
     get dirty() { return !!this.words.value.trim() || [...this.all.values()].some(notes => notes.length > 0); }
@@ -94,7 +96,7 @@ export class Review {
     }
     private enable() {
         setButton(this.add,{blocked:this.words.value.trim() ? "" : "의견을 적으세요."});
-        const length = requestText(this.notes).length;
+        const length = this.text.length;
         setButton(this.send,{busy:this.sending,blocked:length > longest ? "한 번에 보내기에는 너무 깁니다. 의견을 줄이거나 나누어 보내세요." : ""});
     }
     draw() {
@@ -138,7 +140,7 @@ export class Review {
         void this.refresh();
     }
     private async request() {
-        const {app,folder:{scope:{project}}} = this.git, {folder,notes} = this, session = this.target.value, text = requestText(notes);
+        const {app,folder:{scope:{project}}} = this.git, {folder,notes} = this, session = this.target.value, {text} = this;
         if (this.sending || !project || !session) return;
         const name = app.sessionName?.(project,session) ?? "세션", said = `‘${name}’에 수정 요청을 보냈습니다. 쉬고 있는 세션은 다음 입력 때 읽습니다.`;
         this.sending = true;
@@ -159,7 +161,7 @@ export class Review {
         }
     }
     private async copy() {
-        const text = requestText(this.notes);
+        const {text} = this;
         try {
             await navigator.clipboard.writeText(text);
             this.git.message.say("수정 요청을 복사했습니다.");

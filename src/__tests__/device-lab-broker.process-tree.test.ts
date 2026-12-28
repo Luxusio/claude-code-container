@@ -495,6 +495,21 @@ describe("device broker timed-out process tree cleanup", () => {
         expect(vi.getTimerCount()).toBe(0);
     });
 
+    it("joins the output of a backend once, however many pieces it comes in", async () => {
+        const fixture = backendFixture();
+        const execution = runBrokerBackendChild("test-owned-script", "", { cwd: temporaryRoot(), timeoutMs: 100, outputLimit: 4096 });
+        await new Promise<void>(resolve => setImmediate(resolve));
+        const text = "한글 output ".repeat(20), joins = vi.spyOn(Buffer, "concat");
+        for (const byte of Buffer.from(text)) fixture.child.stdout.emit("data", Buffer.from([byte]));
+        fixture.child.stderr.emit("data", Buffer.from("warning"));
+        expect(joins).not.toHaveBeenCalled();
+        joins.mockRestore();
+        fixture.child.exitCode = 0;
+        fixture.child.emit("exit", 0, null);
+        fixture.child.emit("close", 0, null);
+        expect(await execution).toMatchObject({ status: 0, stdout: text, stderr: "warning" });
+    });
+
     it("preserves an early backend native exit while stdio delays close beyond command expiry", async () => {
         const fixture = backendFixture();
         const execution = runBrokerBackendChild("test-owned-script", "", {

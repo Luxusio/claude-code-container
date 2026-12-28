@@ -2,7 +2,7 @@ import { RequestError } from "../app/contract";
 import type { Drafts } from "../app/drafts";
 import { explain, type Next } from "../app/errors";
 import { button, setButton } from "../ui/atoms/button";
-import { textarea } from "../ui/atoms/input";
+import { textarea, unsendable } from "../ui/atoms/input";
 import { time } from "../ui/atoms/time";
 import { h, type Child } from "../ui/element";
 import { details, row } from "../ui/molecules/layout";
@@ -63,8 +63,8 @@ function question(entry: Entry & {kind: "question"}, {busy}: Around, acts: Acts)
     if (entry.answer !== undefined) return h("div",{class:"ui-group talk-ask"},h("strong",{},entry.text),quiet("내 결정: " + entry.answer),
         lost(entry,busy,() => acts.answer(entry.id,entry.answer!)));
     const [first,...rest] = entry.choices, choose = (choice: string) => () => acts.answer(entry.id,choice);
-    const typed = acts.written.known(entry.id) ?? "", blocked = (value: string) => value.trim() ? "" : "답을 먼저 입력하세요.";
-    const field = textarea({rows:1,max:8192,label:"다른 답",placeholder:"답",value:typed,oninput(value) { acts.written.set(entry.id,value); setButton(send,{blocked:blocked(value)}); }});
+    const typed = acts.written.known(entry.id) ?? "", blocked = (value: string) => unsendable(value,8192,"답을 먼저 입력하세요.");
+    const field = textarea({rows:1,label:"다른 답",placeholder:"답",value:typed,oninput(value) { acts.written.set(entry.id,value); setButton(send,{blocked:blocked(value)}); }});
     const send = button("답 보내기",() => acts.answer(entry.id,field.value.trim()),{busy,blocked:blocked(typed),data:sends});
     const free = h("div",{class:"talk-other",hidden:!!first && !typed},field,send);
     const other = button("다르게",() => { free.hidden = false; other.hidden = true; field.focus(); });
