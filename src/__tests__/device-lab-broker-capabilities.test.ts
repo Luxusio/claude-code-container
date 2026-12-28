@@ -352,7 +352,9 @@ describe("automatic broker recovery from native observations", () => {
         const spawnImpl = vi.fn(() => { throw new Error("fixture must never launch a real broker"); });
         const options: HostDeviceBrokerOptions = { cwd: home, ownerId, bindHost: "127.0.0.1", probeHost: "127.0.0.1",
             cliPath, timeoutMs: 100, spawnImpl: spawnImpl as any,
-            portProcessResolver: port => listener(launchedPid, "test:stable-listener-birth", port),
+            // CCC goes on to its other ports if this one cannot be used. Another program has those.
+            portProcessResolver: port => port === expectedPort ? listener(launchedPid, "test:stable-listener-birth", port)
+                : { ...listener(launchedPid + 1, "test:other-program", port), commandLine: "node /other/server.js" },
             ...(entry.platform === "foreign" ? { platform: foreignPlatform as NodeJS.Platform } : {}),
             ...("explicit" in entry ? { port: expectedPort } : {}),
         };

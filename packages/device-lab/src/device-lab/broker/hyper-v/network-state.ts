@@ -130,24 +130,6 @@ export type HyperVNetworkResourceProvenance<Identity> =
     | { kind: "unmanaged" }
     | { kind: "managed"; identity: Identity };
 
-export type HyperVNetworkManagementProvenance = {
-    switch: HyperVNetworkResourceProvenance<{
-        switchName: string;
-        switchId: string;
-    }>;
-    gateway: HyperVNetworkResourceProvenance<{
-        switchName: string;
-        switchId: string;
-        prefix: string;
-        gateway: string;
-    }>;
-    nat: HyperVNetworkResourceProvenance<{
-        natName: string;
-        natInstanceId: string;
-        prefix: string;
-    }>;
-};
-
 export type HyperVNetworkIntentProvenance =
     | {
         kind: "legacy-stable";
@@ -393,37 +375,6 @@ export function encodeHyperVNetworkState(state: HyperVNetworkState): HyperVNetwo
             allocatedAt: allocation.allocatedAt,
         })),
     });
-}
-
-export function hyperVNetworkManagementProvenance(
-    state: HyperVNetworkState,
-): HyperVNetworkManagementProvenance {
-    return {
-        switch: state.managedSwitch
-            ? { kind: "managed", identity: { switchName: state.switchName, switchId: state.switchId } }
-            : { kind: "unmanaged" },
-        gateway: state.managedGateway
-            ? {
-                kind: "managed",
-                identity: {
-                    switchName: state.switchName,
-                    switchId: state.switchId,
-                    prefix: state.prefix,
-                    gateway: state.gateway,
-                },
-            }
-            : { kind: "unmanaged" },
-        nat: state.managedNat
-            ? {
-                kind: "managed",
-                identity: {
-                    natName: state.natName,
-                    natInstanceId: state.natInstanceId,
-                    prefix: state.prefix,
-                },
-            }
-            : { kind: "unmanaged" },
-    };
 }
 
 export function decodeHyperVNetworkIntent(value: unknown): HyperVNetworkIntent {

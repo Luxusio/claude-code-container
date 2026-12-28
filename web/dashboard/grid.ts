@@ -95,7 +95,7 @@ export function createGrid(app: App, options: GridOptions) {
             for (const tool of tools) tool.addEventListener("pointerdown",event => event.stopPropagation());
             header.append(...tools);
             header.addEventListener("pointerdown",event => follow(event,entry.id,false));
-            const handle = h("div",{class:"dash-handle",title:"끌어서 크기 변경",attrs:{"aria-hidden":"true"}});
+            const handle = h("div",{class:"dash-handle",tip:"끌어서 크기 변경",attrs:{"aria-hidden":"true"}});
             handle.addEventListener("pointerdown",event => follow(event,entry.id,true));
             element.append(handle);
         }

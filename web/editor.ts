@@ -6,7 +6,8 @@ import { javascript } from "@codemirror/lang-javascript";
 import { markdown } from "@codemirror/lang-markdown";
 import { json } from "@codemirror/lang-json";
 import { onTheme, theme } from "./app/theme";
-import "./app/work-tokens.css";
+import { setTip } from "./ui/atoms/tip";
+import "./ui/tokens/work-tokens.css";
 
 const code = syntaxHighlighting(HighlightStyle.define([
     {tag:t.keyword,color:"var(--code-keyword)"},
@@ -66,6 +67,13 @@ const words = EditorState.phrases.of({
     "Completions":"자동 완성","Selection deleted":"선택한 내용을 지움","Control character":"제어 문자",
     "Diagnostics":"문제","No diagnostics":"문제 없음",
 });
+/** The libraries explain their marks with a tip of the browser. Ours take over the words. */
+function ownTips(view: EditorView) {
+    for (const mark of view.dom.querySelectorAll<HTMLElement>("[title]")) {
+        setTip(mark,mark.title);
+        mark.removeAttribute("title");
+    }
+}
 /** For what the libraries choose by the brightness alone. */
 const brightness = () => EditorView.darkTheme.of(theme() === "dark");
 
@@ -78,7 +86,8 @@ export function edit(parent: HTMLElement, filename: string, doc: string, update:
         // Any other \r belongs to the file. Text from the clipboard brings none.
         EditorState.lineSeparator.of("\n"),EditorView.clipboardInputFilter.of(text => text.replace(/\r\n?/g,"\n")),
         EditorView.contentAttributes.of({"aria-label":"파일 내용"}),
-        EditorView.updateListener.of(change => { if (change.docChanged) update(); })]});
+        EditorView.updateListener.of(change => { if (change.docChanged) update(); ownTips(change.view); })]});
+    ownTips(view);
     const recolor = onTheme(() => view.dispatch({effects:look.reconfigure(brightness())}));
     return {
         text: () => view.state.doc.toString(),

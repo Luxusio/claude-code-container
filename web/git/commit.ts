@@ -1,4 +1,5 @@
 import type { CommitDetail } from "../../src/git/domain/model";
+import { createDrafts, joinTexts } from "../app/drafts";
 import { button, checkbox, h, iconButton, setButton, textarea } from "../ui";
 import type { Git } from "./git";
 import { short } from "./words";
@@ -11,7 +12,7 @@ const saved = "저장을 취소했습니다. 바뀐 파일과 적은 내용은 �
 /** The message, and the commit of what is staged. */
 export class CommitBox {
     /** Messages that are not committed yet, by place. */
-    private readonly drafts = new Map<string,string>();
+    private readonly drafts = createDrafts<string>({fresh:() => "",written:text => !!text.trim(),join:(early,kept) => joinTexts(kept,early)});
     /** The folder that the message is for, or the project as long as nobody knows which of its folders is shown. */
     private place = "";
     /** A commit whose answer was lost. */
@@ -35,18 +36,15 @@ export class CommitBox {
         });
     }
 
-    get written() { return [...this.drafts.values()].some(text => text.trim()); }
+    get written() { return this.drafts.written(); }
     /** The message belongs to the folder that is shown. */
     private follow() {
         const {checkout,scope} = this.git.folder, project = "project " + scope.project, place = checkout ?? scope.checkout ?? project;
         if (place === this.place) return;
         // Typed before the folder of this project was known. A folder that was chosen since then is not the one it was meant for.
-        const found = this.place === project && !scope.checkout, early = found ? this.drafts.get(project) ?? "" : "";
-        const kept = this.drafts.get(place) ?? "";
-        const text = early.trim() ? [kept,early].filter(Boolean).join("\n\n") : kept;
+        if (this.place === project && !scope.checkout) this.drafts.move(project,place);
+        const text = this.drafts.known(place) ?? "";
         this.place = place;
-        if (found) this.drafts.delete(project);
-        if (text) this.drafts.set(place,text);
         // Written again, it would disturb somebody who is typing.
         if (this.message.value !== text) this.message.value = text;
         this.amend.checked = false;
@@ -126,7 +124,7 @@ export class CommitBox {
     /** Undoes the last commit. Its message comes back into the box, unless the user has begun with another one. */
     async takeBack(commit: string) {
         let words = "";
-        const {folder,full} = this.git, staged = (status = folder.status) => status?.changes.filter(r => r.layer === "staged") ?? [];
+        const {place} = this, {folder,full} = this.git, staged = (status = folder.status) => status?.changes.filter(r => r.layer === "staged") ?? [];
         const own = staged().length > 0, here = this.git.choices.now("folder");
         const known = await this.git.attempt("last message",async current => {
             const last = await this.detail(commit);
@@ -135,8 +133,10 @@ export class CommitBox {
         if (!known) return;
         await this.git.ask({title:full ? "마지막 커밋 취소" : "마지막 저장 취소",action:full ? "커밋 취소" : "저장 취소",quick:true,request:() => ({kind:"uncommit",commit}),
             says:() => ({text:full ? "커밋을 취소했습니다. 내용은 스테이징에, 메시지는 입력란에 그대로 있습니다." : saved}),done:() => {
-                if (this.message.value.trim()) return;
-                this.drafts.set(this.place,words);
+                const isHere = this.place === place;
+                if ((isHere ? this.message.value : this.drafts.known(place) ?? "").trim()) return;
+                this.drafts.set(place,words);
+                if (!isHere) return;
                 this.message.value = words;
                 this.git.choices.change("draft");
                 this.draw();
@@ -147,10 +147,10 @@ export class CommitBox {
             await this.git.run({kind:"unstage",files:files.map(r => r.id)},Object.fromEntries(files.map(r => [r.id,r.seen])),saved);
     }
     private forget(place: string, message: string) {
-        if ((this.drafts.get(place) ?? message) === message) {
-            this.drafts.delete(place);
-            if (this.place === place) this.message.value = "";
-        }
+        const isSent = (this.drafts.known(place) ?? message) === message;
+        if (isSent) this.drafts.forget(place);
+        if (this.place !== place) return;
+        if (isSent) this.message.value = "";
         this.amend.checked = false;
         this.git.choices.change("draft");
         this.draw();

@@ -1,6 +1,7 @@
 // Dashboard, Graph and Inbox in real Chromium against a real CCC server in a temporary HOME.
 // The page shell and the agent CLI are stand-ins. Nothing contacts an outside service.
 //   PW=<playwright-core> BIN=<chromium> node scripts/real-tests/dashboard-panels.mjs   (after a build)
+import { offeredBy, pickFrom } from "./pick.cjs";
 import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -139,7 +140,7 @@ try {
     await page.setViewportSize({width:1280,height:900});
     // --- layout: drag a panel to an edge
     await by("화면 배치").click(); await page.waitForSelector(".dash-scheme"); await by("편집").click();
-    await page.getByLabel("패널 추가").selectOption("git");
+    await pickFrom(page.getByLabel("패널 추가"),"git");
     const chip = await page.locator('.dash-chip[data-panel="git"]').boundingBox(), first = await page.locator('.dash-group[data-path="0"]').boundingBox();
     await page.mouse.move(chip.x + 8,chip.y + 8); await page.mouse.down(); await page.mouse.move(first.x + first.width / 2,first.y + first.height - 8,{steps:6}); await shot("layout-drag"); await page.mouse.up();
     await by("변경 검토").click(); await by("저장").click();
@@ -190,7 +191,7 @@ try {
     const inbox = readFileSync(join(home,".ccc/server/inbox/notices.json"),"utf8");
     assert.ok(!inbox.includes("배포"));
     assert.ok(!JSON.stringify(await api("eventList",{after:0})).includes("배포"));
-    await open("inbox",{project}); await page.getByLabel("표시할 알림").selectOption("all"); await page.getByText("답변을 전달했습니다.").waitFor();
+    await open("inbox",{project}); await pickFrom(page.getByLabel("표시할 알림"),"all"); await page.getByText("답변을 전달했습니다.").waitFor();
     pass("an answer survives a killed server and reaches the agent once");
 
     // --- graph: real sessions, then 200
@@ -210,7 +211,7 @@ try {
     await open("graph",{project,session:child.id});
     await page.waitForSelector('.node.own[data-id="' + child.id + '"]');
     assert.deepEqual(await drawnNow(),pair);
-    await page.getByLabel("보여 줄 범위").selectOption({label:"모든 프로젝트"});
+    await pickFrom(page.getByLabel("보여 줄 범위"),{label:"모든 프로젝트"});
     await page.waitForSelector('.node[data-id="' + alone.id + '"]');
     assert.equal(await page.locator(".node.own").count(),0);
     await open("graph",{project,session:alone.id});
@@ -264,7 +265,7 @@ try {
     await turnOn(api,widget);
     await until(async () => (await api("dashboardCatalog")).widgets.some(w => w.id === "board/view"),"plugin widgets");
     await open("dashboard",{project}); await page.waitForSelector(".dash-grid"); await by("편집").click();
-    const offered = await page.getByLabel("위젯 추가").locator("option").allTextContents();
+    const offered = await offeredBy(page.getByLabel("위젯 추가"));
     assert.ok(offered.includes("화면 위젯") && !offered.includes("이슈"),"no tracker, no issue widget: " + offered);
     await by("편집 끝내기").click();
     tracker = await jira("tok-SECRET",[{key:"AB-1",title:"<i>첫 이슈</i>",versions:["TMF 1"],cycle:"정기"}]);

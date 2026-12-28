@@ -61,6 +61,8 @@ if (args[0] === "delete") {
 }
 if (args[0] === "run" && args[1] === "--help") { console.log("Usage: tart run [--with-softnet] [--no-graphics] VM"); process.exit(0); }
 if (args[0] === "run" && env.FAKE_TART_RUN_EXIT_IMMEDIATELY !== "1") setTimeout(() => {}, 1000);
+if (args[0] === "list" && env.FAKE_TART_LIST) console.log(env.FAKE_TART_LIST);
+if (args[0] === "stop" && env.FAKE_TART_FAIL_STOP === "1") { console.error("VM is not running"); process.exit(2); }
 if (args[0] === "ip") {
     if (args.includes(env.FAKE_TART_ARP_INSTANCE)) {
         if (args.includes("--resolver=arp")) console.log("192.0.2.45");

@@ -1,0 +1,154 @@
+{
+  "account": {
+    "agent": 1,
+    "credentials": 1,
+    "server": 1
+  },
+  "agent": {
+    "dashboard": 1,
+    "project": 1,
+    "server": 1,
+    "terminal": 1
+  },
+  "applet": {
+    "server": 1
+  },
+  "assistant": {
+    "board": 1,
+    "server": 1
+  },
+  "automation": {
+    "account": 1,
+    "agent": 1,
+    "credentials": 1,
+    "server": 1
+  },
+  "board": {
+    "server": 1
+  },
+  "container": {
+    "credentials": 1
+  },
+  "credentials": {
+    "container": 1,
+    "home": 1
+  },
+  "dashboard": {
+    "home": 1,
+    "server": 1
+  },
+  "environment": {
+    "agent": 1,
+    "container": 1,
+    "home": 1,
+    "project": 1,
+    "server": 1,
+    "system": 1,
+    "terminal": 1,
+    "workspace": 1
+  },
+  "files": {
+    "server": 1
+  },
+  "git": {
+    "project": 1,
+    "repository": 1,
+    "server": 1
+  },
+  "home": {
+    "dashboard": 1,
+    "server": 1
+  },
+  "inbox": {
+    "agent": 1,
+    "server": 1
+  },
+  "integration": {
+    "account": 1,
+    "automation": 1,
+    "git": 1,
+    "server": 1
+  },
+  "live": {
+    "server": 1
+  },
+  "plugin": {
+    "git": 1,
+    "server": 1,
+    "system": 1,
+    "terminal": 1
+  },
+  "project": {
+    "git": 1
+  },
+  "repository": {
+    "git": 1,
+    "project": 1,
+    "server": 1
+  },
+  "server": {
+    "account": 1,
+    "agent": 1,
+    "applet": 1,
+    "assistant": 1,
+    "automation": 1,
+    "board": 1,
+    "credentials": 1,
+    "dashboard": 1,
+    "environment": 1,
+    "files": 1,
+    "git": 1,
+    "home": 1,
+    "inbox": 1,
+    "integration": 1,
+    "live": 1,
+    "plugin": 1,
+    "project": 1,
+    "repository": 1,
+    "system": 1,
+    "talk": 1,
+    "task": 1,
+    "terminal": 1,
+    "thread": 1,
+    "web": 1
+  },
+  "system": {
+    "project": 1,
+    "server": 1,
+    "terminal": 1,
+    "web": 1
+  },
+  "talk": {
+    "account": 1,
+    "agent": 1,
+    "git": 1,
+    "project": 1,
+    "server": 1
+  },
+  "task": {
+    "server": 1
+  },
+  "terminal": {
+    "project": 1
+  },
+  "thread": {
+    "agent": 1,
+    "board": 1,
+    "project": 1,
+    "server": 1,
+    "talk": 1
+  },
+  "web": {
+    "agent": 1,
+    "home": 1,
+    "plugin": 1,
+    "project": 1,
+    "server": 1,
+    "talk": 1
+  },
+  "workspace": {
+    "credentials": 1,
+    "git": 1,
+    "repository": 1
+  }
+}

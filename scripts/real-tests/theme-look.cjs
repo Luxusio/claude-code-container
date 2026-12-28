@@ -57,6 +57,8 @@ function measure() {
             if (e.shadowRoot) visit(e.shadowRoot);
             if (["STYLE","SCRIPT","OPTION","IFRAME"].includes(e.tagName) || e.closest(".xterm,.theme-dark") || off(e)) continue;
             if (!e.checkVisibility({opacityProperty:true,visibilityProperty:true})) continue;
+            // The box that the browser shows for it is in the colors of the system. A frame needs its name for screen readers.
+            if (e.title && e.tagName !== "IFRAME") found.push(`title of the browser ${name(above(e))} > ${name(e)} "${e.title.slice(0,30)}"`);
             const style = styleOf(e), {width,height} = e.getBoundingClientRect();
             if (width < 2 || height < 2) if (!(e instanceof SVGElement)) continue;
             const svg = e instanceof SVGElement, front = c => contrast(seen(e,c),ground(e));
@@ -84,7 +86,8 @@ function measure() {
             const ring = style.borderTopStyle !== "none" && parseFloat(style.borderTopWidth) > 0 && parse(style.borderTopColor)[3] > 0;
             if (e.matches("button,select,textarea,input:not([type=checkbox],[type=radio],[type=range])") && ring)
                 low("edge",e,Math.max(fill,contrast(over(parse(style.borderTopColor),around),around)),3);
-            if (e.matches("input[type=checkbox]") && style.appearance === "none") low("switch",e,fill,3);
+            // A box to tick has an edge while it is empty, a switch is always filled.
+            if (e.matches("input[type=checkbox]") && style.appearance === "none") low("switch",e,ring ? Math.max(fill,contrast(over(parse(style.borderTopColor),around),around)) : fill,3);
             if (width <= 12 && height <= 12 && style.borderRadius === "50%" && parse(style.backgroundColor)[3] > 0) low("dot",e,fill,3);
         }
     };

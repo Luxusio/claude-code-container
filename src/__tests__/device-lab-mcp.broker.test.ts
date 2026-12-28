@@ -450,7 +450,7 @@ describe("device-lab MCP", () => {
     describe("Darwin broker native observations", () => {
         const runtime = { managedBy: "device-lab-mcp", pid: 4321, port: 17373,
             command: "/owned/node", args: [`/Users/owned/${"long-checkout-directory/".repeat(8)}dist/packages/device-lab/dist/broker-entry.js`],
-            processStartToken: "ps:Wed Oct 21 15:32:43 2026", startedAt: "2026-10-21T15:32:43.000Z" };
+            processStartToken: "utc:Wed Oct 21 15:32:43 2026", startedAt: "2026-10-21T15:32:43.000Z" };
         const status = { name: "ccc-device-broker", mode: "host-broker-daemon", port: runtime.port,
             startedAt: runtime.startedAt, process: { pid: runtime.pid, startToken: runtime.processStartToken } };
         const commandLine = `${runtime.command} ${runtime.args[0]} devices broker serve --port ${runtime.port}\n`;
@@ -484,7 +484,7 @@ describe("device-lab MCP", () => {
                 expect(observed.every(probe => Number(probe.timeout) > 0
                     && Number(probe.timeout) <= (probe.executable === "/usr/sbin/lsof" ? 5000 : 1000))).toBe(true);
                 expect(verifiedBrokerProcessForTest(runtime, runtime.port, { ...status, process: { ...status.process, pid: 9876 } })).toBeNull();
-                expect(verifiedBrokerProcessForTest(runtime, runtime.port, { ...status, process: { ...status.process, startToken: "ps:successor" } })).toBeNull();
+                expect(verifiedBrokerProcessForTest(runtime, runtime.port, { ...status, process: { ...status.process, startToken: "utc:successor" } })).toBeNull();
                 nativeStartLine = "Wed Oct 21 15:32:44 2026\n";
                 expect(verifiedBrokerProcessForTest(runtime, runtime.port, status)).toBeNull();
                 nativeStartLine = startLine;
@@ -557,7 +557,7 @@ describe("device-lab MCP", () => {
                     source: "port-pid-plus-runtime-and-status",
                 });
                 expect(verifiedBrokerProcessForTest(runtime, runtime.port, { ...status, startedAt: "2026-10-21T15:32:44.000Z" })).toBeNull();
-                expect(verifiedBrokerProcessForTest({ ...runtime, processStartToken: "ps:successor" }, runtime.port, status)).toBeNull();
+                expect(verifiedBrokerProcessForTest({ ...runtime, processStartToken: "utc:successor" }, runtime.port, status)).toBeNull();
                 expect(verifiedBrokerProcessForTest(runtime, runtime.port, { ...status, process: { ...status.process, pid: 9876 } })).toBeNull();
                 commandStatus = 1;
                 expect(verifiedBrokerProcessForTest(runtime, runtime.port, status)).toBeNull();

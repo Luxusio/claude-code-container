@@ -3,6 +3,7 @@ import { closeSync, constants as fsConstants, openSync, promises as fs, readSync
 import { performance } from "perf_hooks";
 import type { DeviceRuntimeProcessIdentity } from "../../../device-lab-process-identity.js";
 import { canonicalWindowsPowerShellPath, canonicalWindowsPowerShellPathAsync, hiddenWindowsPowerShellArgs, windowsStartTokenExpression } from "../../../windows-system-powershell.js";
+import { fixedPsEnvironment, parseLinuxProcessStat, relateStartTokens } from "../../../../providers/domain/process-identity.mjs";
 
 export type RuntimeExitObservation = "ended" | "still-running" | "unavailable";
 
@@ -17,6 +18,8 @@ export interface RuntimeExitOptions {
         maxBuffer: number;
         killSignal: "SIGKILL";
         windowsHide: true;
+        /** Only for the fixed wording on macOS. */
+        env?: NodeJS.ProcessEnv;
     }) => { status: number | null; stdout: string; stderr?: string; error?: unknown; signal?: string | null };
     powershellPath?: string | null;
 }
@@ -32,6 +35,7 @@ export interface AsyncRuntimeExitOptions extends Omit<RuntimeExitOptions, "sleep
 
 const MAX_PROBE_BYTES = 4096;
 const sleepControl = new Int32Array(new SharedArrayBuffer(4));
+// Seven digits as a process tells them. Six and zeros as Windows lists them.
 const windowsBirth = /^windows:[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{7}Z$/;
 
 function validPsBirth(value: string): boolean {
@@ -41,7 +45,7 @@ function validPsBirth(value: string): boolean {
 
 function validBirth(token: string, platform: NodeJS.Platform): boolean {
     if (platform === "linux") return /^linux:[0-9]+$/.test(token);
-    if (platform === "darwin") return token.startsWith("ps:") && validPsBirth(token.slice(3));
+    if (platform === "darwin") { const [, family, start] = /^(ps|utc):([^]*)$/.exec(token) || []; return !!family && validPsBirth(start); }
     return platform === "win32" && windowsBirth.test(token);
 }
 
@@ -60,7 +64,7 @@ function linuxObservation(expected: DeviceRuntimeProcessIdentity, text: string):
     if (close < 0 || !text.startsWith(`${expected.pid} (`)) return "unavailable";
     const fields = text.slice(close + 1).trim().split(/\s+/);
     if (!/^[RSDZTtXxKWPI]$/.test(fields[0] || "") || !/^[0-9]+$/.test(fields[19] || "")) return "unavailable";
-    if (`linux:${fields[19]}` !== expected.startToken || fields[0] === "Z" || fields[0] === "X") return "ended";
+    if (`linux:${fields[19]}` !== expected.startToken || parseLinuxProcessStat(text)?.ended) return "ended";
     return "still-running";
 }
 
@@ -80,8 +84,12 @@ function exitProbeArgs(identity: DeviceRuntimeProcessIdentity, platform: NodeJS.
             `try { $P = Get-Process -Id ${identity.pid} -ErrorAction Stop; [Console]::Out.Write('windows:' + ${windowsStartTokenExpression("$P")}) } catch { if ($_.FullyQualifiedErrorId -like 'NoProcessFoundForGivenId*') { [Console]::Out.Write('ended') } else { exit 2 } }`]);
 }
 
-function exitProbeSettings(timeout: number): Parameters<RuntimeExitRunner>[2] {
-    return { encoding: "utf8", timeout, maxBuffer: MAX_PROBE_BYTES, killSignal: "SIGKILL", windowsHide: true };
+/** A start that an older version recorded can only be compared in the wording of the caller. */
+const fixedWording = (identity: DeviceRuntimeProcessIdentity) => identity.startToken.startsWith("utc:");
+
+function exitProbeSettings(identity: DeviceRuntimeProcessIdentity, timeout: number): Parameters<RuntimeExitRunner>[2] {
+    return { encoding: "utf8", timeout, maxBuffer: MAX_PROBE_BYTES, killSignal: "SIGKILL", windowsHide: true,
+        ...(fixedWording(identity) ? { env: fixedPsEnvironment } : {}) };
 }
 
 function classifyExitProbe(identity: DeviceRuntimeProcessIdentity, platform: NodeJS.Platform, result: RuntimeExitProbeResult): RuntimeExitObservation {
@@ -94,13 +102,13 @@ function classifyExitProbe(identity: DeviceRuntimeProcessIdentity, platform: Nod
         const match = /^(.+?)\s+([IRSTUZ])(?:<|N)?X?E?V?L?s?\+?$/.exec(output);
         if (!match || !validPsBirth(match[1])) return "unavailable";
         if (match[2] === "Z") return "ended";
-        // lstart inherits locale and TZ, so a changed live birth string cannot prove PID reuse.
-        return `ps:${match[1]}` === identity.startToken ? "still-running" : "unavailable";
+        const start = relateStartTokens(identity.startToken, `${fixedWording(identity) ? "utc" : "ps"}:${match[1]}`);
+        return start === "same" ? "still-running" : start === "different" ? "ended" : "unavailable";
     }
     if (result.status !== 0 || result.stderr?.trim()) return "unavailable";
     if (output === "ended") return "ended";
     if (!windowsBirth.test(output)) return "unavailable";
-    return output === identity.startToken ? "still-running" : "ended";
+    return relateStartTokens(identity.startToken, output) === "same" ? "still-running" : "ended";
 }
 
 function linuxReadFailure(error: unknown): RuntimeExitObservation {
@@ -151,7 +159,7 @@ export function waitForExpectedRuntimeExitSync(
             const args = exitProbeArgs(identity, platform);
             const timeout = Math.floor(deadline - now());
             if (timeout <= 0) return "unavailable";
-            return classifyExitProbe(identity, platform, run(executable, args, exitProbeSettings(timeout)));
+            return classifyExitProbe(identity, platform, run(executable, args, exitProbeSettings(identity, timeout)));
         } catch { return "unavailable"; }
     }
     let last: RuntimeExitObservation = "unavailable";
@@ -220,7 +228,7 @@ export async function waitForExpectedRuntimeExitAsync(
             if (!executable) return "unavailable";
             const timeout = Math.floor(deadline - now());
             if (timeout <= 0) return "unavailable";
-            const result = await run(executable, exitProbeArgs(identity, platform), exitProbeSettings(timeout));
+            const result = await run(executable, exitProbeArgs(identity, platform), exitProbeSettings(identity, timeout));
             return classifyExitProbe(identity, platform, result);
         } catch { return "unavailable"; }
     }

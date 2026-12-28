@@ -1282,7 +1282,7 @@ describe("device-lab Hyper-V broker", () => {
         }
     });
 
-    it("preserves unknown automatic image artifacts when acquisition exceeds the operation deadline", async () => {
+    it("removes what an automatic acquisition made when it exceeds the operation deadline", async () => {
         const cwd = join(process.env.HOME!, "project-acquire-deadline");
         mkdirSync(cwd, { recursive: true });
         const ownerId = deviceLabOwnerId(cwd);
@@ -1315,7 +1315,7 @@ describe("device-lab Hyper-V broker", () => {
             expect(await response.json()).toEqual(expect.objectContaining({ error: "hyper-v-operation-deadline-exceeded" }));
             expect(existsSync(join(profileRoot, "base.partial.vhdx"))).toBe(false);
             expect(existsSync(join(profileRoot, ".acquire-work"))).toBe(false);
-            expect(readdirSync(profileRoot).filter((name) => name.includes("-uncertain-"))).toHaveLength(2);
+            expect(readdirSync(profileRoot).filter((name) => name.includes("-uncertain-") || name === ".acquisition.json")).toEqual([]);
             expect(existsSync(join(profileRoot, "base.vhdx"))).toBe(false);
         } finally {
             await close(server);
@@ -1392,14 +1392,14 @@ describe("device-lab Hyper-V broker", () => {
             expect(JSON.stringify(body)).not.toContain("EncodedCommand");
             expect(existsSync(join(profileRoot, "base.partial.vhdx"))).toBe(false);
             expect(existsSync(join(profileRoot, ".acquire-work"))).toBe(false);
-            expect(readdirSync(profileRoot).filter((name) => name.includes("-uncertain-"))).toHaveLength(2);
+            expect(readdirSync(profileRoot).filter((name) => name.includes("-uncertain-") || name === ".acquisition.json")).toEqual([]);
         } finally {
             await close(server);
             cleanupOwner(ownerId);
         }
     });
 
-    it("withholds the manifest and retains an uncertain image when the deadline expires during Node-side hashing", async () => {
+    it("withholds the manifest and removes the image when the deadline expires during Node-side hashing", async () => {
         const cwd = join(process.env.HOME!, "project-hash-deadline");
         mkdirSync(cwd, { recursive: true });
         const ownerId = deviceLabOwnerId(cwd);
@@ -1451,7 +1451,7 @@ describe("device-lab Hyper-V broker", () => {
             expect(response.status, JSON.stringify(await response.clone().json())).toBe(504);
             expect(await response.json()).toEqual(expect.objectContaining({ error: "hyper-v-operation-deadline-exceeded" }));
             expect(finalImageReads).toBeGreaterThan(0);
-            expect(existsSync(imagePath)).toBe(true);
+            expect(existsSync(imagePath)).toBe(false);
             expect(existsSync(join(profileRoot, "manifest.json"))).toBe(false);
         } finally {
             openSpy.mockRestore();
@@ -1525,12 +1525,10 @@ describe("device-lab Hyper-V broker", () => {
             const body = await response.json();
             expect(response.status, JSON.stringify(body)).toBe(422);
             expect(body).toEqual(expect.objectContaining({ error: "hyper-v-base-image-prepare-failed", detail }));
-            expect(existsSync(imagePath)).toBe(detail !== "hyper-v-base-image-acquire-invalid-result");
+            expect(existsSync(imagePath)).toBe(false);
             expect(existsSync(join(profileRoot, "manifest.json"))).toBe(false);
             expect(existsSync(join(profileRoot, ".acquire-work"))).toBe(false);
-            if (detail === "hyper-v-base-image-acquire-invalid-result") {
-                expect(readdirSync(profileRoot).some((name) => name.startsWith(".work-uncertain-"))).toBe(true);
-            }
+            expect(readdirSync(profileRoot).filter((name) => name.includes("-uncertain-") || name === ".acquisition.json")).toEqual([]);
         } finally {
             await close(server);
             cleanupOwner(ownerId);
@@ -1589,7 +1587,7 @@ describe("device-lab Hyper-V broker", () => {
                 detail: "hyper-v-base-image-hash-mismatch",
             }));
             expect(existsSync(join(imageProfileRoot, "manifest.json"))).toBe(false);
-            expect(existsSync(imagePath)).toBe(true);
+            expect(existsSync(imagePath)).toBe(false);
         } finally {
             await close(server);
             cleanupOwner(ownerId);

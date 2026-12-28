@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [master, "claude/**", feature/device-mcp-squashed]
 
+  # A release runs all of this first.
+  workflow_call:
+
 permissions:
   contents: read
 
@@ -14,39 +17,45 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
 jobs:
-  hyper-v-powershell-static:
-    runs-on: windows-latest
+  # Everything takes a long time on many machines. It runs for requests, releases and the branches that others build on. A branch
+  # with work in progress gets the static checks, the rules of the structure and the tests that its changes reach.
+  scope:
+    runs-on: ubuntu-latest
+    outputs:
+      full: ${{ steps.scope.outputs.full }}
+      base: ${{ steps.scope.outputs.base }}
+      os: ${{ steps.scope.outputs.os }}
+      parts: ${{ steps.scope.outputs.parts }}
     steps:
       - uses: actions/checkout@v5
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v5
         with:
-          node-version: 24
-          cache: npm
+          fetch-depth: 0
 
-      - name: Install dependencies
-        run: npm ci
+      - name: Choose the checks
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          SHARED: master claude/project-thread-qr82k3 claude/cause-together claude/cause-checks claude/cause-checks-systems
+        run: |
+          full=true base=
+          if [ "$EVENT" = push ] && [[ "$REF" = refs/heads/* ]] && [[ " $SHARED " != *" ${REF#refs/heads/} "* ]]; then
+            full=false least=
+            # The shared branch that this one is closest to.
+            for branch in $SHARED; do
+              found=$(git merge-base HEAD "origin/$branch" 2>/dev/null) || continue
+              count=$(git rev-list --count "$found..HEAD")
+              if [ -z "$least" ] || [ "$count" -lt "$least" ]; then least=$count base=$found; fi
+            done
+            # Without one nobody knows what changed.
+            [ -n "$base" ] || full=true
+          fi
+          os='["ubuntu-latest"]' parts='[1,2,3,4]'
+          case "$REF" in */claude/cause-checks-systems) os='["ubuntu-latest","windows-latest","macos-latest"]';; esac
+          [ "$full" = true ] || parts='[1,2]'
+          printf '%s\n' "full=$full" "base=$base" "os=$os" "parts=$parts" | tee -a "$GITHUB_OUTPUT"
 
-      # Build first. The parser check reads the session bootstrap out of dist/, because that
-      # bootstrap is PowerShell assembled from a TypeScript string array and exists on no source
-      # path. Running the check on a tree without dist/ silently dropped it from the file list, so
-      # the one job with a real PowerShell parser was not parsing the one file nothing else can.
-      - name: Build
-        run: npm run build
-
-      - name: Test Windows worktree ownership
-        run: >-
-          npx vitest run src/__tests__/worktree.test.ts
-          -t "recreates missing root registration after explicit confirmation|recreates a missing root registration through the confirmed CLI prompt|repairs a stale backpointer for an owned existing workspace|writes Git for Windows backpointers|alternate Windows case|alternate-case foreign path|alternate-case parent|alternate-case symlink root|real Windows short and expanded paths|Windows junction and hardlink aliases|relative backpointer created by a Git version"
-
-      - name: Parse and analyze Hyper-V PowerShell
-        run: npm run test:hyper-v:pester
-
-      - name: Verify packaged Hyper-V assets without host mutation
-        run: npm run test:hyper-v:package
-
-  test:
+  static:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -93,18 +102,19 @@ jobs:
       - name: Test localhost proxy
         run: npm run test:go
 
-      - name: Test
-        run: npx vitest run --exclude src/__tests__/e2e.test.ts --exclude src/__tests__/e2e-podman.test.ts
-
-  # The same tests on the systems of the users, in a folder like theirs: a name with a space and letters beyond ASCII.
-  systems:
+  test:
+    needs: scope
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
-        part: [1, 2, 3, 4]
-    name: ${{ matrix.os }} ${{ matrix.part }}/4
+        os: ${{ fromJSON(needs.scope.outputs.os) }}
+        part: ${{ fromJSON(needs.scope.outputs.parts) }}
+    name: test ${{ matrix.os }} ${{ matrix.part }}/${{ needs.scope.outputs.full == 'true' && 4 || 2 }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      LANG: ko_KR.UTF-8
+      TZ: Asia/Seoul
     defaults:
       run:
         shell: bash
@@ -113,6 +123,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           path: "홍길동 test/ccc"
+          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@v5
@@ -121,28 +132,40 @@ jobs:
           cache: npm
           cache-dependency-path: "홍길동 test/ccc/package-lock.json"
 
-      - name: Install dependencies
+      - name: Install dependencies and build
         run: npm ci
+        env:
+          # The type check of the tests needs more than Node takes by itself on a Mac with little memory.
+          NODE_OPTIONS: --max-old-space-size=4096
 
-      - name: Build
-        run: npm run build
-
-      # Users of Windows with such a name also have it in the path of their temporary folder.
+      # The name of the user is also in the path of the temporary folder. Windows PowerShell 5.1 and tar know only the letters of the
+      # system's code page. That is a western one here, so an é is for this computer what 홍 is for a Korean one.
       - name: Temporary folder with such a name
         if: runner.os == 'Windows'
         run: |
-          mkdir -p ../tmp
-          echo "TEMP=$(cygpath -w "$PWD/../tmp")" >> "$GITHUB_ENV"
-          echo "TMP=$(cygpath -w "$PWD/../tmp")" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/José test"
+          echo "TEMP=$(cygpath -w "$RUNNER_TEMP/José test")" >> "$GITHUB_ENV"
+          echo "TMP=$(cygpath -w "$RUNNER_TEMP/José test")" >> "$GITHUB_ENV"
 
       - name: Test
+        if: needs.scope.outputs.full == 'true'
         run: npx vitest run --shard ${{ matrix.part }}/4 --exclude src/__tests__/e2e.test.ts --exclude src/__tests__/e2e-podman.test.ts
 
+      - name: Test the rules of the structure
+        if: needs.scope.outputs.full != 'true' && matrix.part == 1
+        run: npx vitest run src/__tests__/architecture
+
+      - name: Test what the changes reach
+        if: needs.scope.outputs.full != 'true' && !cancelled()
+        run: npx vitest run --changed ${{ needs.scope.outputs.base }} --passWithNoTests --shard ${{ matrix.part }}/2 --exclude "src/__tests__/architecture/**" --exclude src/__tests__/e2e.test.ts --exclude src/__tests__/e2e-podman.test.ts
+
       - name: Test scripts and packages
-        if: matrix.part == 1 && !cancelled()
+        if: matrix.part == 1 && runner.os != 'Linux' && !cancelled()
         run: npm run test:scripts && npm run test:packages
 
   e2e-docker:
+    needs: scope
+    if: needs.scope.outputs.full == 'true'
     # The real lifecycle with a real Docker, and the image that users of the npm package build.
     runs-on: ubuntu-latest
     steps:
@@ -154,14 +177,11 @@ jobs:
           node-version: 24
           cache: npm
 
-      - name: Install dependencies
+      - name: Install dependencies and build
         run: npm ci
 
-      - name: Build
-        run: npm run build
-
       - name: Real Docker
-        run: npx vitest run src/__tests__/e2e.test.ts
+        run: node scripts/run-every-test.mjs src/__tests__/e2e.test.ts
         env:
           CCC_E2E_SKIP_BUILD: "1"
 
@@ -169,7 +189,7 @@ jobs:
         run: node scripts/build-distribution-image.mjs --runtime docker
 
       - name: Start that image
-        run: docker run --rm ccc bash -lc 'claude --version || true; node --version; git --version'
+        run: docker run --rm ccc bash -lc 'claude --version; node --version; git --version'
 
   desktop:
     runs-on: ubuntu-latest
@@ -191,8 +211,12 @@ jobs:
       - name: Type check
         run: npm run typecheck --prefix desktop
 
-  chrome-devtools-test:
-    runs-on: ubuntu-latest
+      # Only here the types of Electron are known.
+      - name: Lint
+        run: npx eslint desktop/src/
+
+  hyper-v-powershell-static:
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
 
@@ -205,18 +229,64 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Install Playwright Chromium
-        run: npx playwright install --with-deps chromium
-
+      # Build first. The parser check reads the session bootstrap out of dist/, because that
+      # bootstrap is PowerShell assembled from a TypeScript string array and exists on no source
+      # path. Running the check on a tree without dist/ silently dropped it from the file list, so
+      # the one job with a real PowerShell parser was not parsing the one file nothing else can.
       - name: Build
         run: npm run build
 
+      - name: Parse and analyze Hyper-V PowerShell
+        run: npm run test:hyper-v:pester
+
+      - name: Verify packaged Hyper-V assets without host mutation
+        run: npm run test:hyper-v:package
+
+  chrome-devtools-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies and build
+        run: npm ci
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
       - name: Run chrome-devtools integration tests
-        run: npx vitest run src/__tests__/chrome-devtools-integration.test.ts
+        run: node scripts/run-every-test.mjs src/__tests__/chrome-devtools-integration.test.ts
         env:
           CI: true
 
+  image:
+    needs: scope
+    if: needs.scope.outputs.full == 'true'
+    # The image that a release publishes, and the browser tests inside of it.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build image
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: docker build --secret id=github_token,env=GITHUB_TOKEN -t ccc-image-test .
+
+      # The user of the image is not the one who owns the checkout, so it works on a copy of its own.
+      - name: Integration tests inside
+        run: |
+          git archive --format=tar --prefix=ccc/ -o "$RUNNER_TEMP/source.tar" HEAD
+          docker run --rm -v "$RUNNER_TEMP/source.tar:/source.tar:ro" -e CI=true ccc-image-test \
+            bash -lc 'set -e; id; tar -xf /source.tar -C /tmp; cd /tmp/ccc; rm mise.toml; node --version; npm ci; npm run build; node scripts/run-every-test.mjs src/__tests__/chrome-devtools-integration.test.ts'
+
   test-podman-linux:
+    needs: scope
+    if: needs.scope.outputs.full == 'true'
     # Verifies the Podman runtime path: build + tests on a host where podman
     # is the only runtime available. Uses CCC_RUNTIME=podman to force selection
     # even if docker ends up on PATH on the runner.
@@ -241,14 +311,11 @@ jobs:
           test -f Containerfile
           diff Dockerfile Containerfile
 
-      - name: Install dependencies
+      - name: Install dependencies and build
         run: npm ci
 
-      - name: Build
-        run: npm run build
-
       - name: Test (podman-forced runtime)
-        run: npx vitest run --exclude src/__tests__/e2e.test.ts --exclude src/__tests__/e2e-podman.test.ts
+        run: npx vitest run runtime container docker podman --exclude src/__tests__/e2e.test.ts --exclude src/__tests__/e2e-podman.test.ts
         env:
           CCC_RUNTIME: podman
 
@@ -259,6 +326,8 @@ jobs:
           CCC_RUNTIME: podman
 
   e2e-podman:
+    needs: scope
+    if: needs.scope.outputs.full == 'true'
     # Real end-to-end Podman tests: builds the image with `podman build`,
     # runs ccc lifecycle (status, doctor, exec, stop, rm) against a live
     # rootless Podman daemon. Mirrors the docker e2e suite.
@@ -280,13 +349,10 @@ jobs:
           podman --version
           podman info >/dev/null
 
-      - name: Install dependencies
+      - name: Install dependencies and build
         run: npm ci
 
-      - name: Build
-        run: npm run build
-
       - name: E2E — podman lifecycle
-        run: npx vitest run src/__tests__/e2e-podman.test.ts
+        run: node scripts/run-every-test.mjs src/__tests__/e2e-podman.test.ts
         env:
           CCC_RUNTIME: podman

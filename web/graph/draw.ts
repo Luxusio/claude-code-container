@@ -1,4 +1,4 @@
-import "../app/work-tokens.css";
+import "../ui/tokens/work-tokens.css";
 import "./draw.css";
 import { helpersText, sessionWords } from "../../src/agent/domain/index.js";
 import { runtimes } from "../sessions/parts/state";

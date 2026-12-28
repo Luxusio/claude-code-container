@@ -542,7 +542,7 @@ describe("Hyper-V image store module", () => {
             expect(commands).toHaveLength(1);
             expect(commands[0].executable).toBe("provider-powershell.exe");
             expect(existsSync(join(profileRoot, ".acquire-work"))).toBe(false);
-            expect(readdirSync(profileRoot).some((name) => name.startsWith(".work-uncertain-"))).toBe(true);
+            expect(readdirSync(profileRoot).filter((name) => name.includes("-uncertain-"))).toEqual([]);
             expect(readFileSync(sourceArchivePath, "utf8")).toBe("verified-source");
         } finally {
             rmSync(privateRoot, { recursive: true, force: true });
@@ -714,7 +714,7 @@ describe("Hyper-V image store module", () => {
                 error: "hyper-v-base-image-prepare-failed",
                 detail: "hyper-v-base-image-acquire-invalid-result",
             }));
-            expect(readFileSync(imagePath)).toEqual(image);
+            expect(existsSync(imagePath)).toBe(false);
             expect(existsSync(join(profileRoot, "manifest.json"))).toBe(false);
         } finally {
             rmSync(privateRoot, { recursive: true, force: true });
@@ -911,6 +911,16 @@ describe("Hyper-V ubuntu-lts image cache inspection", () => {
         expect(await createDecision(privateRoot)).toBe("valid");
     }));
 
+    it("reports a damaged owner image instead of the shared one that create would not use", withPrivateRoot("owner-damaged", async (privateRoot) => {
+        const ownerRoot = hyperVOwnerImageProfileRoot(privateRoot, ownerId, "ubuntu-lts");
+        const globalRoot = hyperVImageProfileRoot(privateRoot, "ubuntu-lts");
+        writeCache(globalRoot, automaticManifest(globalRoot));
+        writeCache(ownerRoot, userProvidedManifest(ownerRoot), Buffer.from("different-size"));
+
+        expect(inspectWithoutSideEffects(privateRoot)).toEqual({ state: "conflict", code: "hyper-v-base-image-profile-conflict" });
+        expect(await createDecision(privateRoot)).toBe("hyper-v-base-image-size-mismatch");
+    }));
+
     it("does not let an owner image hide a prior-catalog pair create cannot restore first", withPrivateRoot("owner-recovery", async (privateRoot) => {
         const ownerRoot = hyperVOwnerImageProfileRoot(privateRoot, ownerId, "ubuntu-lts");
         const profileRoot = hyperVImageProfileRoot(privateRoot, "ubuntu-lts");
@@ -991,18 +1001,52 @@ describe("Hyper-V ubuntu-lts image cache inspection", () => {
             },
         },
         {
+            name: "a partial image",
+            setup: (privateRoot) => {
+                const profileRoot = hyperVImageProfileRoot(privateRoot, "ubuntu-lts");
+                writeCache(profileRoot, null, null);
+                writeFileSync(join(profileRoot, "base.partial.vhdx"), "partial-image");
+            },
+        },
+        {
+            name: "acquire work",
+            setup: (privateRoot) => {
+                const profileRoot = hyperVImageProfileRoot(privateRoot, "ubuntu-lts");
+                mkdirSync(join(profileRoot, ".acquire-work"), { recursive: true });
+                writeFileSync(join(profileRoot, ".acquire-work", "converted.normalized.fixed.vhd"), "temporary");
+            },
+        },
+        {
+            name: "a prior-catalog manifest beside a partial image",
+            setup: (privateRoot) => {
+                const profileRoot = hyperVImageProfileRoot(privateRoot, "ubuntu-lts");
+                writeCache(profileRoot, automaticManifest(profileRoot, { catalogId: priorCatalogId }));
+                writeFileSync(join(profileRoot, "base.partial.vhdx"), "partial-image");
+            },
+        },
+        {
+            name: "a restorable prior-catalog retirement beside a partial image",
+            setup: (privateRoot) => {
+                const profileRoot = hyperVImageProfileRoot(privateRoot, "ubuntu-lts");
+                writeCache(profileRoot, null);
+                writeFileSync(join(profileRoot, ".manifest-prior-recovery.json"), JSON.stringify(automaticManifest(profileRoot, { catalogId: priorCatalogId })));
+                writeFileSync(join(profileRoot, "base.partial.vhdx"), "partial-image");
+            },
+        },
+        {
+            name: "a base that an interrupted acquisition recorded",
+            setup: (privateRoot) => {
+                const profileRoot = hyperVImageProfileRoot(privateRoot, "ubuntu-lts");
+                writeCache(profileRoot, null);
+                writeFileSync(join(profileRoot, ".acquisition.json"), "{}");
+            },
+        },
+        {
             name: "only a retained source download",
             setup: (privateRoot) => {
                 const profileRoot = hyperVImageProfileRoot(privateRoot, "ubuntu-lts");
                 writeCache(profileRoot, null, null);
                 writeFileSync(join(profileRoot, "source.qcow2"), "verified-source");
-            },
-        },
-        {
-            name: "an invalid owner manifest and no shared cache",
-            setup: (privateRoot) => {
-                const ownerRoot = hyperVOwnerImageProfileRoot(privateRoot, ownerId, "ubuntu-lts");
-                writeCache(ownerRoot, userProvidedManifest(ownerRoot), Buffer.from("different-size"));
             },
         },
     ];
@@ -1045,39 +1089,6 @@ describe("Hyper-V ubuntu-lts image cache inspection", () => {
             name: "base.vhdx without a manifest",
             code: "hyper-v-base-image-unmanaged-existing",
             setup: (profileRoot) => writeCache(profileRoot, null),
-        },
-        {
-            name: "a partial image",
-            code: "hyper-v-base-image-artifact-owner-unknown",
-            setup: (profileRoot) => {
-                writeCache(profileRoot, null, null);
-                writeFileSync(join(profileRoot, "base.partial.vhdx"), "partial-image");
-            },
-        },
-        {
-            name: "acquire work",
-            code: "hyper-v-base-image-artifact-owner-unknown",
-            setup: (profileRoot) => {
-                mkdirSync(join(profileRoot, ".acquire-work"), { recursive: true });
-                writeFileSync(join(profileRoot, ".acquire-work", "converted.normalized.fixed.vhd"), "temporary");
-            },
-        },
-        {
-            name: "a prior-catalog manifest beside a partial image",
-            code: "hyper-v-base-image-artifact-owner-unknown",
-            setup: (profileRoot) => {
-                writeCache(profileRoot, automaticManifest(profileRoot, { catalogId: priorCatalogId }));
-                writeFileSync(join(profileRoot, "base.partial.vhdx"), "partial-image");
-            },
-        },
-        {
-            name: "a restorable prior-catalog retirement beside a partial image",
-            code: "hyper-v-base-image-artifact-owner-unknown",
-            setup: (profileRoot) => {
-                writeCache(profileRoot, null);
-                writeFileSync(join(profileRoot, ".manifest-prior-recovery.json"), JSON.stringify(automaticManifest(profileRoot, { catalogId: priorCatalogId })));
-                writeFileSync(join(profileRoot, "base.partial.vhdx"), "partial-image");
-            },
         },
         {
             name: "a prior-catalog manifest without its image",

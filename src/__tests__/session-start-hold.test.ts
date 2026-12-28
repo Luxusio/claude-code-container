@@ -3,6 +3,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { coordinator } from "../agent/adapters/server.js";
+import { _setRuntimeInfoForTest } from "../container-runtime.js";
 import { nativeProjects } from "../project/composition/native.js";
 import type { AccountService } from "../server/presentation/services.js";
 import { createSessions, type StartSession } from "../server/composition/sessions.js";
@@ -23,6 +24,8 @@ beforeEach(() => {
     mkdirSync(join(home,"bin"));
     writeFileSync(join(home,"bin/claude"),"#!/bin/sh\nexit 1\n",{mode:0o755});
     vi.stubEnv("PATH",join(home,"bin"));
+    // No container program is in that folder, and this computer may have none.
+    _setRuntimeInfoForTest({runtime:"docker"});
 });
 afterEach(() => { vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); });
 
