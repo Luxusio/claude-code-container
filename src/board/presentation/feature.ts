@@ -30,11 +30,11 @@ export const createBoardFeature: FeatureFactory = context => {
     const starts = createStarts({store:startStore(),now:Date.now,request:requestId,work,
         start:(rule,request,input) => automations().start(rule,request,input),made:(rule,request) => automations().made(rule,request),run:id => automations().look(id)});
     services.board = {
-        async automatic(rule,{connection,key,url},start,there) {
+        async automatic(rule,{connection,key,url},event,start) {
             let item: string;
             // The lists cannot show an issue of a connection that is gone, but the automation goes on.
             try { item = await issues().item(connection,key); } catch { return void start(); }
-            if (await starts.automatic(item,rule,start,url ? {key,url} : undefined,there)) events.publish({type:"board.changed"});
+            if (await starts.automatic(item,rule,start,event,url ? {key,url} : undefined)) events.publish({type:"board.changed"});
         },
     };
     let stop: (() => void) | undefined;

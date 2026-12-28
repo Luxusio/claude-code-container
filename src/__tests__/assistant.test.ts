@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { appendFileSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { nativeArguments } from "../agent/adapters/native.js";
@@ -19,7 +19,7 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); });
 
-const start = () => createAssistant({log:conversationLog(report),state:assistantState(automaticTurns),now:() => ++now,dayOf:at => String(Math.floor(at / 86400000)),id:randomUUID,changed() {},report,codeOf:e => (e as {code: string}).code,
+const start = (state = assistantState(automaticTurns)) => createAssistant({log:conversationLog(report),state,now:() => ++now,dayOf:at => String(Math.floor(at / 86400000)),id:randomUUID,changed() {},report,codeOf:e => (e as {code: string}).code,
     ask:asked,answered:closed,made:() => made,work:async places => places.map(p => ({begun:begun,...(work.get(p.session) ?? {...p,runs:true,asks:false,tasks:[]})})),later() {},
     engine:{
         async open(earlier) {
@@ -263,6 +263,86 @@ it("says after a restart of the computer what got no answer", async () => {
     await vi.waitFor(() => expect(talk(next)).toMatchObject([{id:ids[0],reach:"unsure"},{kind:"system",what:"failed"}]));
     next.resume(); await vi.waitFor(() => expect(opened).toHaveLength(2));
     expect(await turn(next,"네")).toMatchObject({ids});
+});
+
+it("keeps an answer whose turn died, whatever the user says next", async () => {
+    const a = await begin(); await turn(a,"물어볼게요");
+    const first = a.ask("어느 쪽?",["왼쪽"]), second = a.ask("언제?",["지금"]);
+    a.answer(first,"왼쪽"); expect(await handed(a)).toMatchObject({ids:[first]});
+    alive.clear(); a.follow();
+    await vi.waitFor(() => expect(talk(a).at(-1)).toMatchObject({kind:"system",what:"failed"}));
+    const {notice} = await a.status(); expect(notice).toBe(talk(a).at(-1)!.id);
+    a.answer(second,"지금"); await vi.waitFor(() => expect(opened).toHaveLength(2));
+    expect(await turn(a,"지금 합니다")).toMatchObject({ids:[second]});
+    // It is not given a second time in secret, and the button stays.
+    expect(await ask(a)).toEqual({op:"none"}); expect((await a.status()).notice).toBe(notice);
+    a.resume(); expect(await turn(a,"왼쪽으로 합니다")).toMatchObject({ids:[first]});
+    expect((await a.status()).notice).toBeUndefined();
+    a.resume(); expect(await ask(a)).toEqual({op:"none"});
+});
+
+it("does not ask again for what was answered after CCC died while the user went on", async () => {
+    const a = await begin(), {ids} = await handed(a); a.cli.entered(ids); a.cli.ended("","error");
+    const stored = assistantState(automaticTurns), dying = start({...stored,update() { throw new Error("the server died"); }});
+    expect(() => dying.resume()).toThrow("the server died");
+    const next = start(); expect(await turn(next,"고쳤습니다")).toMatchObject({ids});
+    next.resume(); expect(await ask(next)).toEqual({op:"none"});
+});
+
+it("takes the same answer again while nobody can tell what became of it", async () => {
+    const a = await begin(); await turn(a,"물어볼게요");
+    const id = a.ask("어느 쪽?",["왼쪽"]);
+    a.answer(id,"왼쪽"); a.cli.refused((await handed(a)).ids);
+    expect(a.answer(id,"오른쪽")).toBe(false); expect(a.answer(id,"왼쪽")).toBe(true);
+    expect(await turn(a,"네")).toMatchObject({ids:[id]});
+    expect(a.answer(id,"왼쪽")).toBe(true); expect(await ask(a)).toEqual({op:"none"});
+});
+
+it("does not try a CLI again at every report that did not open", async () => {
+    const a = await begin(); await turn(a,"맡김"); a.noted(place,"started","일","work:1");
+    alive.clear(); refuses.mockReset(); refuses.mockImplementation(() => { throw Object.assign(new Error("no claude"),{code:"runtime-missing"}); });
+    for (let i = 0; i < 6; i++) { work.set("s1",done(place,"t" + i,"됨 " + i)); a.follow(); await vi.waitFor(() => expect(talk(a).filter(e => e.kind === "report")).toHaveLength(i + 1)); await ask(a,true,"none"); }
+    expect(refuses).toHaveBeenCalledOnce(); expect(talk(a).filter(e => e.kind === "system")).toHaveLength(1);
+    refuses.mockReset(); a.resume(); await vi.waitFor(() => expect(opened).toHaveLength(2));
+    expect((await handed(a)).text).toContain("됨 5");
+});
+
+it("opens a CLI for a report that comes after an idle one ended, or says that no turn is left", async () => {
+    const a = await begin(); await turn(a,"맡김"); a.noted(place,"started","일","work:1");
+    alive.clear(); work.set("s1",done(place)); a.follow();
+    await vi.waitFor(() => expect(opened).toHaveLength(2)); await turn(a,"됐습니다");
+    alive.clear(); assistantState(0).update(s => { s.turns = 0; });
+    work.set("s1",done(place,"t2")); a.follow(); await vi.waitFor(() => expect(talk(a).at(-1)).toMatchObject({kind:"system",what:"turns"}));
+    expect((await a.status()).notice).toBe(talk(a).at(-1)!.id); expect(opened).toHaveLength(2);
+    a.resume(); await vi.waitFor(() => expect(opened).toHaveLength(3)); expect(await handed(a)).toMatchObject({asUser:false});
+});
+
+it("notices that an order did not reach the CLI", async () => {
+    const a = await begin(), {ids} = await handed(a);
+    expect(await ask(a)).toEqual({op:"none"});
+    expect(talk(a)).toMatchObject([{reach:"unsure"},{kind:"system",what:"failed"}]);
+    a.resume(); expect(await turn(a,"네")).toMatchObject({ids});
+});
+
+/** What version 1 left: its state had no list of what got no answer. */
+function earlier(content: object, entries: Entry[]) {
+    const log = conversationLog(report);
+    for (const e of entries) log.put(e);
+    writeFileSync(join(home,".ccc/server/assistant/state.json"),JSON.stringify({version:1,content:{agreed:1,engine:{project:"home",session:"old"},turns:5,works:[],...content}}),{mode:0o600});
+}
+it("tries again after an update what had got no answer before", async () => {
+    earlier({stopped:true},[{id:"0",at:1,kind:"user",text:"어제 일",reach:"read"},{id:"1",at:1,kind:"answer",text:"네"},{id:"2",at:1,kind:"user",text:"고쳐 줘",reach:"read"},{id:"3",at:1,kind:"system",what:"failed"},
+        {id:"4",at:1,kind:"report",...place,state:"attention",why:"waiting",reach:"read"}]);
+    const a = start(); expect((await a.status()).notice).toBe("3");
+    a.resume(); await vi.waitFor(() => expect(opened).toHaveLength(1));
+    expect(await turn(a,"고쳤습니다")).toMatchObject({ids:["2"]}); expect(await ask(a)).toEqual({op:"none"});
+});
+
+it("says after an update that the turn before it got no answer", async () => {
+    earlier({},[{id:"1",at:1,kind:"system",what:"turns"},{id:"2",at:1,kind:"user",text:"고쳐 줘",reach:"read"}]);
+    const a = start(); a.start();
+    await vi.waitFor(() => expect(talk(a).at(-1)).toMatchObject({kind:"system",what:"failed"}));
+    a.resume(); await vi.waitFor(() => expect(opened).toHaveLength(1)); expect(await handed(a)).toMatchObject({ids:["2"]});
 });
 
 it("keeps the next entry after one that was stored only in part", () => {

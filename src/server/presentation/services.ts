@@ -89,9 +89,9 @@ export interface WaitingReview { item: string; repository: string; mark: string;
 /** src/board. What was started for the items of the lists. */
 export interface BoardService {
     /** An automation wants to start work on this issue by itself. `start` is not called while work goes on that the user has started, nor for
-     *  an issue that they have started if it was `there` already when CCC began to watch.
+     *  an issue that they have started if the event was `there` already when CCC began to watch, nor again for an event that came before.
      *  The run that it returns is then what the lists show for the issue, unless there is one already. */
-    automatic(rule: string, issue: {connection: string; key: string; url?: string}, start: () => string | undefined, there?: boolean): Promise<void>;
+    automatic(rule: string, issue: {connection: string; key: string; url?: string}, event: {id: string; there?: boolean}, start: () => string | undefined): Promise<void>;
 }
 
 /** Connects agents to the servers of the plugins that are on in their project. */

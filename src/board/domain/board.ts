@@ -21,7 +21,7 @@ export interface Start {
     sessions: Opened[];
     /** Nobody pressed a button: an automation began by itself. */
     auto?: true;
-    /** Other automations that this item has reached already. When their trigger offers it again, it is not news. */
+    /** Events that automations have had for this item, each as `<rule>|<ID>`. When a trigger offers one again, it is not news. */
     reached?: string[];
     /** The page of the item at its service. */
     link?: Link;
@@ -85,8 +85,7 @@ export const isBegun = ({run,sessions}: Start) => run !== undefined || sessions.
 /** What the next record of the same item has to know. */
 export function following(before: Start | undefined, renew: boolean, now: number): Pick<Start,"attempt" | "seed" | "reached"> {
     if (!before) return {attempt:1,seed:String(now)};
-    const reached = [...new Set([...before.reached ?? [],...(isBegun(before) && before.rule ? [before.rule] : [])])].slice(-100);
-    return {attempt:before.attempt + (renew ? 1 : 0),...(before.seed === undefined ? {} : {seed:before.seed}),...(reached.length ? {reached} : {})};
+    return {attempt:before.attempt + (renew ? 1 : 0),...(before.seed === undefined ? {} : {seed:before.seed}),...(before.reached ? {reached:before.reached} : {})};
 }
 
 export const mostStarts = 2000;

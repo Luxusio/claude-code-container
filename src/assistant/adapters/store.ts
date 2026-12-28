@@ -2,7 +2,7 @@ import { appendFileSync, chmodSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { featureDirectory, jsonStore } from "../../server/adapters/json-store.js";
-import type { Entry } from "../domain/index.js";
+import { turnsBefore, type Entry } from "../domain/index.js";
 
 const folder = "assistant";
 const place = z.object({project:z.string(),session:z.string()});
@@ -24,6 +24,8 @@ const state = z.object({
     stopped:z.boolean().optional(),
     /** Entries of the present turn, and those that got no answer. */
     turn:z.array(z.string()).optional(),
+    /** The entry of the answer to the present turn. */
+    answering:z.string().optional(),
     lost:z.array(z.string()).optional(),
     /** The note that the user can still act on. */
     notice:z.string().optional(),
@@ -31,7 +33,8 @@ const state = z.object({
     fresh:z.boolean().optional(),
 });
 export type AssistantState = z.infer<typeof state>;
-export const assistantState = (turns: number) => jsonStore<AssistantState>({file:"assistant/state.json",version:2,schema:state,initial:() => ({turns,works:[]}),migrate:content => content});
+export const assistantState = (turns: number) => jsonStore<AssistantState>({file:"assistant/state.json",version:2,schema:state,initial:() => ({turns,works:[]}),
+    migrate:content => typeof content === "object" && content ? {...content,...turnsBefore(conversationLog(() => undefined).entries(),"stopped" in content && content.stopped === true)} : content});
 
 /** The conversation, one line for each entry. A later line with the same ID replaces the earlier one, so an answer costs one line and
  *  a crash can cut off no more than the last one. */

@@ -154,7 +154,7 @@ function alone() {
             if (!made.has(rule + request)) made.set(rule + request,"run" + (made.size + 1));
             return {run:made.get(rule + request)!};
         }});
-    const own = vi.fn((rule: string) => "auto-" + rule), comes = (rule: string, there = false) => starts.automatic("i",rule,() => own(rule),undefined,there);
+    const own = vi.fn((rule: string) => "auto-" + rule), comes = (rule: string, there = false, id = "e") => starts.automatic("i",rule,() => own(rule),{id,there});
     return {starts,asked,ended,own,comes,refuse:(on: boolean) => { refuses = on; },row:async () => (await starts.look(["i"])).get("i")};
 }
 
@@ -185,6 +185,20 @@ it("lets another automation begin after the work of the user is over, but not wi
     expect(await starts.begin("i","a",{},"auto-new")).toMatchObject({run:"run2"});
     ended.add("run2");
     expect(await comes("new")).toBe(false);
+});
+
+it("begins for each event of an automation, and never twice for the same one", async () => {
+    const {starts,own,comes,ended} = alone();
+    expect(await comes("a",false,"1")).toBe(true);
+    // Another automation begins beside it, for each of its events.
+    for (const id of ["1","2","3","2","1"]) expect(await comes("b",false,id)).toBe(false);
+    expect(own.mock.calls.map(([rule]) => rule)).toEqual(["a","b","b","b"]);
+    // The user goes on with it. After that only what is new begins.
+    ended.add("auto-a");
+    await starts.begin("i","a",{},"auto-a"); ended.add("run1");
+    for (const [rule,id] of [["a","1"],["b","3"]]) expect(await comes(rule,false,id)).toBe(false);
+    expect(await comes("a",false,"2")).toBe(true);
+    expect(own).toHaveBeenCalledTimes(5);
 });
 
 it("starts an item anew that was forgotten", async () => {

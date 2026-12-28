@@ -687,6 +687,9 @@
     "agreed": {
      "type": "number"
     },
+    "answering": {
+     "type": "string"
+    },
     "engine": {
      "properties": {
       "project": {

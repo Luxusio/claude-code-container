@@ -292,10 +292,12 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         const wouldStart = (e: Incoming) => !runs.read(rules.runOf(rule.id,e.id)) && rules.matches(e,() => [],() => 0,rule.id).matched.length > 0;
         const found = events.filter(wouldStart).map(e => e.id), open = new Set(found);
         let start: string[] = [];
+        const agreed = new Set(beforeOf(rule.id).agreed);
         const now = changeBefore(rule.id,known => { const result = looked(known,found); start = result.start; return result.next; }), wanted = new Set(start);
         askBefore(rule,now);
         // The others start nothing, but they still count as events that the rule has seen.
-        return events.filter(e => wanted.has(e.id) || !open.has(e.id));
+        // What the user agreed to starts like a new one, also after earlier work of theirs.
+        return events.filter(e => wanted.has(e.id) || !open.has(e.id)).map(event => ({event,there:!agreed.has(event.id)}));
     }
     /** False: nobody waits for this answer any more. */
     function answerBefore(id: string, all: boolean) {
@@ -373,7 +375,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
                 const events = first;
                 first = undefined;
                 if (events.length || Object.hasOwn(before.read(),id)) later(() => {
-                    if (current()) for (const event of lookedFirst(rule,events)) later(failed => { if (current()) offer(rule,event,{there:true,backlog:true},failed); });
+                    if (current()) for (const {event,there} of lookedFirst(rule,events)) later(failed => { if (current()) offer(rule,event,{there,backlog:true},failed); });
                 });
             });
             // A trigger of an installed plugin says nothing about its state. Its plugin does.
@@ -397,7 +399,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
             }
         };
         const issue = activeVersion(rule)?.definition.steps.some(s => opensWork.has(s.type)) ? trackedIssue(event.data) : undefined;
-        if (issue && services.board) services.board.automatic(rule.id,issue,start,there).catch(failed);
+        if (issue && services.board) services.board.automatic(rule.id,issue,{id:event.id,there},start).catch(failed);
         else start();
     }
 

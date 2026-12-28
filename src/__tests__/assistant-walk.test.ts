@@ -21,14 +21,30 @@ function world(): World {
     let mishaps = 0;
     let work: SessionWork = {...place,runs:true,asks:false,tasks:[]};
     let a!: Assistant;
+    /** The server dies at the write after so many. */
+    let fuse: number | undefined;
+    const write = () => { if (fuse !== undefined && fuse-- <= 0) { fuse = 0; throw new Error("the server died"); } };
+    /** The CLI cannot open, or opens without the conversation. */
+    let broken = false, continued = true;
+    /** Whether an open failed since the user or a new server had tried, and whether it was tried again. */
+    let hasFailed = false, isRepeated = false;
+    /** What the CLI answered, by the entries that it had, and how often. */
+    const answered = new Set<string>();
+    let answers = 0;
+    /** The user acts, so a CLI that did not open may be tried again. */
+    const act = () => { hasFailed = false; };
     const all = () => [...entries.values()].map(e => JSON.parse(e) as Entry), state = () => JSON.parse(file) as State, find = (id: string) => entries.has(id) ? JSON.parse(entries.get(id)!) as Entry : undefined;
     const idle = async () => { for (let i = 0; i < 12; i++) await new Promise(setImmediate); };
     const boot = () => { a = createAssistant({
-        log:{entries:all,find,put:entry => { entries.set(entry.id,JSON.stringify(entry)); }},
-        state:{read:() => state() as never,update(change) { const next = state(), result = change(next as never); file = JSON.stringify(next); return result; }},
-        engine:{open:async () => { cli = {session:"c" + ++sessions,busy:false,ids:[],linked:false}; return {place:{project:"home",session:cli.session},continued:true}; },runs:async ({session}) => cli?.session === session},
+        log:{entries:all,find,put:entry => { write(); entries.set(entry.id,JSON.stringify(entry)); }},
+        state:{read:() => state() as never,update(change) { const next = state(), result = change(next as never); write(); file = JSON.stringify(next); return result; }},
+        engine:{open:async () => {
+            if (hasFailed) isRepeated = true;
+            if (broken) { hasFailed = true; mishaps++; throw new Error("no claude"); }
+            cli = {session:"c" + ++sessions,busy:false,ids:[],linked:false}; return {place:{project:"home",session:cli.session},continued}; },runs:async ({session}) => cli?.session === session},
         work:async places => places.map(() => ({...work,begun:true})),later:() => undefined,ask:() => undefined,answered:() => undefined,made:() => [],
         now:() => ++clock,dayOf:String,id:() => "e" + ++number,changed:() => undefined,report:() => undefined,codeOf:() => "internal"}); };
+    const restart = () => { fuse = undefined; act(); boot(); a.start(); };
     boot();
     a.agree();
     a.noted(place,"started","일","w1");
@@ -43,28 +59,67 @@ function world(): World {
         }
         if (!order.asUser) expect([!!before.stopped,before.turns > 0]).toEqual([false,true]);
         Object.assign(cli!,{busy:true,ids:order.ids});
+        for (const id of order.ids) answered.delete(id);
     }
-    const say = (id: string, text: string) => { a.say(id,text); allowed.set(id,1); };
+    const waits = (e: Entry) => "reach" in e && e.reach === "waiting";
+    const isThinking = async () => (await a.status()).state === "thinking";
+    /** An idle CLI that got nothing: nothing is there for it, or the user hears why. */
+    function nothingLeft() {
+        const {stopped,turns,notice} = state(), left = all().filter(waits);
+        expect(left.filter(isOfUser),"words of the user wait beside an idle CLI").toEqual([]);
+        if (left.length && !stopped) { expect(turns,"a report waits beside an idle CLI").toBe(0); expect(find(notice!)).toMatchObject({what:"turns"}); }
+    }
+    /** After the server had time to look: what waits has a CLI, or the user hears why it has none. */
+    function cared() {
+        const {stopped,turns,notice} = state(), left = all().filter(waits);
+        if (cli || !left.length) return;
+        if (left.some(isOfUser) || !stopped) expect(notice,"something waits, and nobody says why").toBeDefined();
+        if (!stopped && turns <= 0 && !left.some(isOfUser)) expect(find(notice!)).toMatchObject({what:"turns"});
+    }
+    const say = (id: string, text: string) => { act(); allowed.set(id,1); a.say(id,text); };
     const ended = (answer: string, reason: string) => {
         const own = cli!;
-        own.busy = false;
-        a.cli.entered(own.ids);
+        const {ids} = own;
+        Object.assign(own,{busy:false,ids:[]});
+        a.cli.entered(ids);
         a.cli.ended(answer,reason);
-        own.ids = [];
+        if (reason === "answer") for (const id of ids) answered.add(id);
+        if (answer) expect(all().filter(e => e.kind === "answer"),"an answer was not kept").toHaveLength(++answers);
     };
     /** The user can have them answered after all. */
     const kept = (ids: string[]) => { for (const id of ids) if (isOfUser(find(id)!)) expect(state().lost).toContain(id); };
-    const crash = () => { if (cli?.busy) mishaps++; cli = undefined; };
+    const crash = () => { if (cli?.busy || cli && !cli.linked) mishaps++; cli = undefined; };
+    const goOn = () => { act(); for (const id of state().lost ?? []) allowed.set(id,1); a.resume(); };
+    /** What the server does when it dies in the middle of it. */
+    const dying: ((draw: (n: number) => number) => Step | undefined)[] = [
+        draw => { const id = "u" + draw(100000); return find(id) ? undefined : ["the user writes " + id,() => say(id,"일 " + id)]; },
+        draw => { const e = one(draw,all().filter(e => e.kind === "question" && e.answer === undefined)); return e ? ["the user answers " + e.id,() => { act(); allowed.set(e.id,1); a.answer(e.id,"왼쪽"); }] : undefined; },
+        draw => { const e = one(draw,all().filter(e => e.kind === "user" && e.reach === "unsure")); return e?.kind === "user" ? ["the user sends " + e.id + " again",() => say(e.id,e.text)] : undefined; },
+        () => state().lost ? ["the user goes on",goOn] : undefined,
+        () => cli && !cli.busy ? ["the CLI asks",() => a.cli.next(cli!.session,false,AbortSignal.timeout(1))] : undefined,
+        () => cli?.busy ? ["the CLI refuses",() => { const {ids} = cli!; mishaps += 2; Object.assign(cli!,{busy:false,ids:[]}); a.cli.refused(ids); }] : undefined,
+        draw => cli?.busy ? ["the CLI ends",() => {
+            const {ids} = cli!, before = all().filter(e => e.kind === "answer").length;
+            Object.assign(cli!,{busy:false,ids:[]});
+            try { a.cli.entered(ids); a.cli.ended("네",draw(3) ? "answer" : "error"); }
+            finally {
+                // Whatever was stored counts.
+                answers = all().filter(e => e.kind === "answer").length;
+                if (answers > before && state().answering !== undefined) for (const id of ids) answered.add(id); else mishaps++;
+            }
+        }] : undefined,
+    ];
     return {
         steps:[
             draw => { const id = "u" + draw(100000); return find(id) ? undefined : ["the user writes " + id,() => say(id,"일 " + id)]; },
             draw => { const e = one(draw,all().filter(e => e.kind === "user" && e.reach === "unsure")); return e?.kind === "user" ? ["the user sends " + e.id + " again",() => say(e.id,e.text)] : undefined; },
-            draw => { const e = one(draw,all().filter(e => e.kind === "question" && e.answer === undefined)); return e ? ["the user answers " + e.id,() => { a.answer(e.id,"왼쪽"); allowed.set(e.id,1); }] : undefined; },
+            draw => { const e = one(draw,all().filter(e => e.kind === "question" && e.answer === undefined)); return e ? ["the user answers " + e.id,() => { act(); allowed.set(e.id,1); a.answer(e.id,"왼쪽"); }] : undefined; },
+            draw => { const e = one(draw,all().filter(e => e.kind === "question" && e.reach === "unsure")); return e ? ["the user answers " + e.id + " again",() => { act(); allowed.set(e.id,1); a.answer(e.id,"왼쪽"); expect(find(e.id)).toMatchObject({reach:"waiting"}); }] : undefined; },
+            draw => { const e = one(draw,all().filter(e => e.kind === "user" && (e.reach === "read" || e.reach === "handed"))); return e?.kind === "user" ? ["the request with " + e.id + " comes late",() => { const before = file; a.say(e.id,e.text); expect(file).toBe(before); }] : undefined; },
             () => ["the user stops",() => a.stop()],
             () => ["the user goes on",() => {
                 const {lost = [],stopped,turns} = state();
-                for (const id of lost) allowed.set(id,1);
-                a.resume();
+                goOn();
                 expect(state()).toMatchObject({turns:automaticTurns});
                 expect(state().stopped).toBeUndefined();
                 // Whatever had stopped, the button did something: what was lost waits again.
@@ -77,12 +132,39 @@ function world(): World {
                 wait.abort();
                 // One that does nothing has no turn, except the one that it gets now.
                 if (!own.busy && (await order).op !== "prompt") expect(state().turn).toBeUndefined();
+                if (!own.busy && (await order).op === "none") nothingLeft();
                 given(await order,before);
             }] : undefined),
             draw => cli?.busy ? ["the CLI ends: " + ["an answer","nothing"][draw(2)],() => ended(draw(2) ? "" : "네","answer")] : undefined,
             draw => cli?.busy ? ["the CLI fails",() => { const {ids} = cli!; mishaps++; ended(draw(2) ? "" : "반만",draw(3) ? "error" : "refusal"); kept(ids); }] : undefined,
             () => cli?.busy ? ["the CLI is interrupted",() => ended("","aborted")] : undefined,
-            () => cli?.busy ? ["the CLI refuses",() => { mishaps++; cli!.busy = false; a.cli.refused(cli!.ids); kept(cli!.ids); }] : undefined,
+            () => cli?.busy ? ["the CLI refuses",async () => { mishaps++; cli!.busy = false; a.cli.refused(cli!.ids); kept(cli!.ids); expect(await isThinking()).toBe(false); }] : undefined,
+            () => cli && !cli.busy ? ["the order does not reach the CLI",async () => {
+                const own = cli!, wait = new AbortController(), order = a.cli.next(own.session,false,wait.signal);
+                own.linked = true;
+                await idle();
+                wait.abort();
+                const found = await order;
+                if (found.op !== "prompt") return;
+                mishaps++;
+                // It asks again, and what it did not get has not vanished.
+                await a.cli.next(own.session,false,AbortSignal.abort());
+                kept(found.ids);
+                for (const id of found.ids) if (!isOfUser(find(id)!)) expect(find(id)).toMatchObject({reach:"waiting"});
+            }] : undefined,
+            draw => {
+                const step = one(draw,dying)!(draw), writes = draw(4);
+                return step && ["the server dies after " + writes + " writes while " + step[0],async () => {
+                    fuse = writes;
+                    try { await step[1](); } catch (error) { if ((error as Error).message !== "the server died") throw error; }
+                    await idle();
+                    mishaps++;
+                    restart();
+                    await idle();
+                }];
+            },
+            () => [broken ? "a CLI can open again" : "no CLI can open",() => { broken = !broken; }],
+            () => [continued ? "a new CLI has no conversation" : "a new CLI has the conversation",() => { continued = !continued; }],
             () => cli?.busy ? ["the agent asks the user",() => { if (all().filter(e => e.kind === "question" && e.answer === undefined).length < 8) a.ask("어느 쪽? " + number,[]); }] : undefined,
             () => cli ? ["the CLI dies",async () => {
                 const {linked:had,busy,ids} = cli!;
@@ -91,26 +173,31 @@ function world(): World {
                 await idle();
                 if (busy) kept(ids);
                 // A message that waited does not wait for the next one.
-                if (had && !busy && all().some(e => isOfUser(e) && "reach" in e && e.reach === "waiting")) expect(cli).toBeDefined();
+                if (had && !busy && !broken && all().some(e => isOfUser(e) && waits(e))) expect(cli).toBeDefined();
+                cared();
             }] : undefined,
-            () => ["the server starts again",async () => { if (cli?.busy) mishaps++; boot(); a.start(); await idle(); }],
-            () => cli?.busy ? ["the CLI ends while the server is away",async () => { const {ids} = cli!; mishaps++; Object.assign(cli!,{busy:false,ids:[]}); boot(); a.start(); await a.cli.next(cli!.session,false,AbortSignal.abort()); kept(ids); }] : undefined,
+            () => ["the server starts again",async () => { if (cli?.busy) mishaps++; restart(); await idle(); cared(); }],
+            () => cli?.busy ? ["the CLI ends while the server is away",async () => { const {ids} = cli!; mishaps++; Object.assign(cli!,{busy:false,ids:[]}); restart(); await a.cli.next(cli!.session,false,AbortSignal.abort()); kept(ids); }] : undefined,
             () => ["the computer starts again",async () => {
                 crash();
-                boot(); a.start();
+                restart();
                 await idle();
+                cared();
                 expect(all().filter(e => "reach" in e && e.reach === "handed")).toEqual([]);
                 expect(state().turn).toBeUndefined();
             }],
-            () => ["a session reports",async () => { work = {...work,tasks:[{id:"t" + ++reports,title:"일",steps:[],result:"됨 " + reports,shown:{state:"done"}}]}; a.follow(); await idle(); }],
+            () => ["a session reports",async () => { work = {...work,tasks:[{id:"t" + ++reports,title:"일",steps:[],result:"됨 " + reports,shown:{state:"done"}}]}; a.follow(); await idle(); cared(); }],
             () => ["time passes",() => { clock += 60000; }],
             draw => { const left = draw(3); return ["automatic turns are used up to " + left,() => { file = JSON.stringify({...state(),turns:Math.min(state().turns,left)}); }]; },
         ],
         check() {
             const {turn = [],lost = [],notice,stopped} = state(), log = all();
-            for (const id of turn) expect(["handed","read"]).toContain((find(id) as {reach: string}).reach);
             // Nothing is handed over without a turn that somebody watches.
             for (const e of log) if ("reach" in e && e.reach === "handed") expect(turn).toContain(e.id);
+            for (const id of lost) expect(answered.has(id),"it was answered and still counts as lost").toBe(false);
+            // A message has a button of its own. For an answer there is only "다시 시도".
+            for (const e of log) if (e.kind === "question" && e.reach === "unsure") expect([...lost,...turn]).toContain(e.id);
+            expect(isRepeated,"a CLI that did not open was tried again by itself").toBe(false);
             // The user can act on it, whatever was said afterwards.
             if (lost.length || stopped) expect(notice).toBeDefined();
             if (notice !== undefined) expect(find(notice)).toMatchObject({kind:"system"});
@@ -120,4 +207,4 @@ function world(): World {
     };
 }
 
-it("never loses, repeats or hides anything in the conversation with the main agent", async () => { await walk(world,planned(250)); },60000);
+it("never loses, repeats or hides anything in the conversation with the main agent", async () => { await walk(world,planned(400)); },60000);

@@ -82,26 +82,30 @@ export function createStarts({store,start,made,run,work,request,now}: Ports) {
         },
         /** Starts the work once. `again`: the run that the user saw as over. Only then is there another one. */
         begin:(item: string, rule: string, input: unknown, again?: string, link?: Link): Promise<Progress> => inTurn(item,() => begun(item,rule,input,again,link)),
-        /** An automation begins by itself, also after work of the user on the item is over, but never beside it. `there`: the item is not new, so what the user has started counts even if it is over.
+        /** An automation begins by itself, also after work of the user on the item is over, but never beside it. `there`: the event is not new, so what the user has started counts even if it is over.
+         *  An event that came to nothing here, or that has begun its work, does not come back as news. Another event of the same automation is one.
          *  Several automations for one issue are left alone, and the first counts. Resolves to whether the lists show something new. */
-        automatic:(item: string, rule: string, start: () => string | undefined, link?: Link, there = false): Promise<boolean> => inTurn(item,async () => {
+        automatic:(item: string, rule: string, start: () => string | undefined, {id,there = false}: {id: string; there?: boolean}, link?: Link): Promise<boolean> => inTurn(item,async () => {
             const last = store.read().find(s => s.item === item);
             // CCC may have ended before it noted the run.
             const run = last && !isBegun(last) ? made(last.rule,request(requestOf(last))) : undefined, before = run === undefined ? last : {...last!,run};
+            const came = rule + "|" + request(id), seen = (own: Start | undefined) => [...new Set([...own?.reached ?? [],came])].slice(-100);
             const reached = () => store.update(all => {
                 const own = all.find(s => s.item === item);
                 if (own && run !== undefined) own.run = run;
-                if (own && own.rule !== rule) own.reached = [...new Set([...own.reached ?? [],rule])].slice(-100);
+                if (own) own.reached = seen(own);
                 return false;
             });
             if (before && isBegun(before)) {
-                if (before.reached?.includes(rule) || !before.auto && before.rule === rule) return false;
-                if (!before.auto && (there || !(await progress(before)).over)) return reached();
+                if (before.reached?.includes(came)) return false;
+                // The user pressed the button of this automation, perhaps before it noticed the same event.
+                const isPressed = before.rule === rule && !before.reached?.some(e => e.startsWith(rule + "|"));
+                if (!before.auto && (there || isPressed || !(await progress(before)).over)) return reached();
             }
             const own = start();
             if (own === undefined) return false;
             if (before?.auto) return reached();
-            put({item,...following(before,!!before && isBegun(before),now()),rule,run:own,sessions:[],auto:true,...(link ? {link} : {}),at:now()});
+            put({item,...following(before,!!before && isBegun(before),now()),reached:seen(before),rule,run:own,sessions:[],auto:true,...(link ? {link} : {}),at:now()});
             return true;
         }),
         /** Work without an automation: one session does it. `again`: the session that the user saw as over. */
