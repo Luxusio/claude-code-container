@@ -71,7 +71,7 @@ function nativeLeaves(platform: "unix" | "windows" = "unix") {
         publishUnixLauncherAlias: () => undefined,
         writeWindowsLauncher: value => { mutations.push(`windows-launcher:${value}`); files.set(value, "native Windows launcher bytes"); },
         publishDirectory: (source, destination) => { ports.renamePath(source, destination); },
-        windowsReleaseName: () => "release-1.0.0-00000000000001", windowsUsers: () => [],
+        windowsReleaseName: () => "release-1.0.0-1-00000000000001", currentWindowsRelease: () => null, windowsUsers: () => [],
         readUserPath: () => userPath, writeUserPath: value => { mutations.push("write-user-path"); userPath = value; },
         present: event => { events.push(event); },
         terminate: code => { throw new Error(`terminated ${code}`); },

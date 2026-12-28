@@ -14,7 +14,7 @@ const ports: InstallerPorts = {
     removeFile: () => undefined, removeDirectory: () => undefined, ensureDirectory: () => undefined, makeReadable: () => undefined,
     copy: () => undefined, writeUnixPackage: () => undefined, unixWrapperContent: () => "native Unix launcher",
     writeUnixLauncher: () => undefined, writeWindowsLauncher: () => undefined,
-    publishDirectory: () => undefined, windowsReleaseName: () => "release", windowsUsers: () => null,
+    publishDirectory: () => undefined, windowsReleaseName: () => "release", currentWindowsRelease: () => null, windowsUsers: () => null,
     observeUnixLauncherAliases: () => [], restoreUnixLauncherAliases: () => [], publishUnixLauncherAlias: () => undefined,
     readUserPath: () => "", writeUserPath: () => undefined, present: () => undefined,
     terminate: code => { throw new Error(`terminated ${code}`); },

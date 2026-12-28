@@ -1,6 +1,6 @@
 import {
     runtimePreference, imageLabels, fingerprintFiles, fingerprintDirectories, unixPayloadCopies,
-    PATH_LIMIT, earlierWindowsFiles, unusedWindowsReleases, selectedRuntimeOverride, normalizePathEntry, splitUserPath, isPackagedInstall,
+    PATH_LIMIT, earlierWindowsFiles, neverCurrentReleases, unusedWindowsReleases, selectedRuntimeOverride, normalizePathEntry, splitUserPath, isPackagedInstall,
     errorCode,
 } from "./domain.mjs";
 /** @typedef {{status:"ready"}|{status:"failed"}|{status:"skipped",reason:string}} ImageOutcome */
@@ -320,11 +320,12 @@ export function createInstallerApplication(ports) {
         assertSeparatePayloadSource(source, releases);
         ports.ensureDirectory(releases);
         withWindowsLock(installDir, () => {
+            for (const name of neverCurrentReleases(ports.listDirectory(releases), ports.currentWindowsRelease(installDir))) removeRelease(releases, name);
             const stage = ports.createTemporaryDirectory(ports.joinPath(releases, "stage-"));
             let name;
             try {
                 fillPayload(source, stage);
-                name = ports.windowsReleaseName(source);
+                name = ports.windowsReleaseName(source, ports.listDirectory(releases));
                 ports.publishDirectory(stage, ports.joinPath(releases, name));
             } catch (cause) {
                 ports.removeDirectory(stage, true);
@@ -340,6 +341,16 @@ export function createInstallerApplication(ports) {
         ports.withDestinationLock(ports.joinPath(installDir, "install-lock.json"), () => { operation(); return undefined; });
     }
 
+    /** @param {string} releases @param {string} name */
+    function removeRelease(releases, name) {
+        const path = ports.joinPath(releases, name), stage = ports.joinPath(releases, `stage-of-${name}`);
+        try {
+            // A folder with an open file does not move, and then all of it stays.
+            if (!name.startsWith("stage-")) ports.renamePath(path, stage);
+            ports.removeDirectory(name.startsWith("stage-") ? path : stage, true);
+        } catch { /* The next installation tries again. */ }
+    }
+
     /** Removes what nobody uses any more. What is in use stays until a later installation. Returns whether anything stays besides `current`.
      *  @param {string} installDir @param {string | null} current */
     function tidyWindowsReleases(installDir, current) {
@@ -347,13 +358,10 @@ export function createInstallerApplication(ports) {
         if (!ports.exists(releases)) return false;
         const users = ports.windowsUsers(), all = ports.listDirectory(releases), names = all.filter(name => name.startsWith("release-"));
         const unused = users ? unusedWindowsReleases(names, current, users) : [];
-        for (const name of [...unused, ...all.filter(name => name.startsWith("stage-"))]) {
-            const path = ports.joinPath(releases, name), stage = ports.joinPath(releases, `stage-of-${name}`);
-            try {
-                // A folder with a program that runs does not move, and then all of it stays.
-                if (!name.startsWith("stage-")) ports.renamePath(path, stage);
-                ports.removeDirectory(name.startsWith("stage-") ? path : stage, true);
-            } catch { /* The next installation tries again. */ }
+        for (const name of [...unused, ...all.filter(name => name.startsWith("stage-"))]) removeRelease(releases, name);
+        // Of an installer that was ended while it wrote.
+        for (const name of ports.listDirectory(installDir).filter(name => /^ccc\..*\.part$/.test(name))) {
+            try { ports.removeFile(ports.joinPath(installDir, name)); } catch { /* The next installation tries again. */ }
         }
         if (users && !users.some(user => user.command.includes(earlierWindowsFiles[0]))) {
             for (const name of earlierWindowsFiles) {
