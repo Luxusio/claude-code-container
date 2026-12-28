@@ -13,7 +13,7 @@ const all: Files = new Map(readdirSync(web,
 const areaOf = (file: string) => file.split("/")[0];
 
 /** Names that belong to web/ui, also under the names the panels gave them. */
-const partNames = new Set(("button iconButton icon input select picker toggle switchButton badge dot field notice toast dialog modal confirm form menu tabs "
+const partNames = new Set(("button iconButton icon input select toggle switchButton badge dot field notice toast dialog modal confirm form menu tabs "
     + "row effects empty loading spinner section details table h el element").split(" "));
 const color = /#[0-9a-f]{3,8}\b|\b(?:rgb|hsl|oklch|lab)a?\(/i;
 
@@ -49,6 +49,11 @@ function own(file: string, text: string): string[] {
             if (called === "alert" || called === "prompt") found.push("plain " + called);
         }
         if (ts.isPropertyAccessExpression(node) && node.expression.getText() === "window" && /^(alert|confirm|prompt)$/.test(node.name.text)) found.push("plain " + node.name.text);
+        // Properties for an element that are written down before it is made, or put on it afterwards.
+        if (ts.isObjectLiteralExpression(node)) {
+            const names = node.properties.map(p => p.name?.getText()), {parent} = node;
+            if (names.includes("title") && (names.includes("onclick") || ts.isCallExpression(parent) && parent.expression.getText() === "Object.assign" && names.length === 1)) found.push("title of the browser");
+        }
         // The names of a page, of a frame and of what the user wrote are no boxes beside the pointer.
         if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isPropertyAccessExpression(node.left) && node.left.name.text === "title"
             && !/^(document|page|frame|next)$/.test(node.left.expression.getText())) found.push("title of the browser");
@@ -118,9 +123,7 @@ it("panels bring no parts, colors or texts for failures of their own", () => {
         const list = own(file,text).filter(f => !allowed.includes(f));
         areas.set(areaOf(file),[...areas.get(areaOf(file)) ?? [],...new Set(list.map(f => file + ": " + f))]);
     }
-    // Their screens are being changed. Take both off as soon as they use the parts, and never add one.
-    const later = ["talk","threads"];
-    expect([...areas].filter(([area]) => !later.includes(area)).flatMap(([,list]) => list)).toEqual([]);
+    expect([...areas.values()].flat()).toEqual([]);
 });
 
 it("nothing in the page is a list or a bar of the browser, not even inside of web/ui", () => {
@@ -201,6 +204,7 @@ it("notices each thing that a panel must not bring", () => {
     expect(code("document.createElement('iframe'); document.createElementNS(space,'svg')")).toEqual([]);
     expect(code("h('button',{}); h('div',{title:'x'}); h('div',{},'title'); row({title:'x'}); node.title = 'x'; document.title = 'x'; window.confirm('x'); alert('x')"))
         .toEqual(["plain button","title of the browser","title of the browser","plain confirm","plain alert"]);
+    expect(code("const p = {title:'x',onclick() {}}; Object.assign(node,{title}); Object.assign(entry,{title,at})")).toEqual(["title of the browser","title of the browser"]);
     expect(own("x/a.css",".x select{top:0}.y{border-radius:8px}")).toEqual(["size of a token","style for a plain control"]);
     expect(own("x/a.css",".selected{top:0}.x{user-select:none}.ui-select{border-radius:9px}")).toEqual([]);
     expect(code("function button() {} const dialog = () => 1; const row = 5; const rows = () => 1")).toEqual(["part button","part dialog"]);

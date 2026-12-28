@@ -282,7 +282,8 @@ sandbox(async t => {
     // 2026-12-24: 34739, because of the words and the state of the conversation view.
     // The same day: 35506, because the colors of the widgets on 홈 stand with all others.
     // 2026-12-28: 41227, because of the conversations of other agents in the list on the left, the threads, the drawn icons and what to do after a failure.
-    assert(first < 42000,"the first screen grew to " + first);
+    // The same day: 44446, because the notices choose with the list of CCC, which the browser had drawn before, and every tip is one of CCC.
+    assert(first < 45500,"the first screen grew to " + first);
     assert(later > 0 && later < 4000,"what follows the first screen by itself grew to " + later);
     // The conversation with the main agent stands there first, and beside it every list, so they come with the page.
     assert(homeSize < 87000,"the home page grew to " + homeSize);

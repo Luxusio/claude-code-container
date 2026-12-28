@@ -48,7 +48,7 @@ Atomic design. The user asked on 2026-12-28 for own components everywhere, in at
 | --- | --- | --- | --- |
 | 0 Design values | `web/ui/tokens` | colors for both themes, sizes of text, radii, height of what is pressed | nothing |
 | 1 Atoms | `web/ui/atoms` | button (main, plain, danger, busy, blocked with reason), icon button, bare button (a line or card pressed as a whole), input, switch, checkbox, choice (one of a few, all in sight), meter, file chooser, tip, badge, state dot, icon, time | design values |
-| 2 Molecules | `web/ui/molecules` | select, picker (a select without a ground of its own), menu, suggestions, time of the day, file field, field with label, hint and error, notice (one per kind), tabs, list row, preview of effects, empty state, loading, section, details, table | atoms |
+| 2 Molecules | `web/ui/molecules` | select (also without a ground of its own, inside of the box for messages), menu, suggestions, time of the day, file field, field with label, hint and error, notice (one per kind), tabs, list row, preview of effects, empty state, loading, section, details, table | atoms |
 | 3 Organisms | `web/ui/organisms` | dialog, confirm, form with its draft, an own box, messages in the corner | molecules |
 | 4 Organisms of a domain | `web/<domain>/parts` | how one thing of the domain looks everywhere: its words for states, its colors by token | everything above, parts folders of other domains without cycles |
 | 5 Screens | `web/<domain>` | arrangement, data, actions | everything above |

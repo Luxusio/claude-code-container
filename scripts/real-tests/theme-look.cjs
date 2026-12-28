@@ -57,6 +57,8 @@ function measure() {
             if (e.shadowRoot) visit(e.shadowRoot);
             if (["STYLE","SCRIPT","OPTION","IFRAME"].includes(e.tagName) || e.closest(".xterm,.theme-dark") || off(e)) continue;
             if (!e.checkVisibility({opacityProperty:true,visibilityProperty:true})) continue;
+            // The box that the browser shows for it is in the colors of the system. A frame needs its name for screen readers.
+            if (e.title && e.tagName !== "IFRAME") found.push(`title of the browser ${name(above(e))} > ${name(e)} "${e.title.slice(0,30)}"`);
             const style = styleOf(e), {width,height} = e.getBoundingClientRect();
             if (width < 2 || height < 2) if (!(e instanceof SVGElement)) continue;
             const svg = e instanceof SVGElement, front = c => contrast(seen(e,c),ground(e));

@@ -1,12 +1,12 @@
 import { h, newId } from "../element";
-import { beside } from "./float";
+import { beside, whenMoved } from "./float";
 import "./menu.css";
 
 export interface Suggestion { value: string; label?: string }
 /** Offers texts below a field in which the user can write anything. `all`: typing marks the nearest one and hides none. */
 export function suggest(field: HTMLInputElement, offered: () => Suggestion[], {all = false}: {all?: boolean} = {}) {
     const list = h("ul",{id:newId(),class:"ui-menu ui-suggest",popover:"manual",attrs:{role:"listbox"}});
-    let shown: Suggestion[] = [], at = -1;
+    let shown: Suggestion[] = [], at = -1, still: (() => void) | undefined;
     for (const [name,value] of Object.entries({role:"combobox","aria-autocomplete":"list","aria-expanded":"false","aria-controls":list.id})) field.setAttribute(name,value);
     const isOpen = () => list.matches(":popover-open");
     function turn(next: number, seen = true) {
@@ -18,6 +18,7 @@ export function suggest(field: HTMLInputElement, offered: () => Suggestion[], {a
         if (row) field.setAttribute("aria-activedescendant",row.id); else field.removeAttribute("aria-activedescendant");
     }
     function close() {
+        still?.();
         if (isOpen()) list.hidePopover();
         field.setAttribute("aria-expanded","false");
         turn(-1,false);
@@ -36,7 +37,7 @@ export function suggest(field: HTMLInputElement, offered: () => Suggestion[], {a
             h("span",{},s.label ?? s.value))));
         if (!list.isConnected) field.after(list);
         at = -1;
-        if (!isOpen()) list.showPopover();
+        if (!isOpen()) { list.showPopover(); still = whenMoved(field,close); }
         field.setAttribute("aria-expanded","true");
         beside(list,field,{wide:true});
         if (all) { const near = shown.findIndex(s => s.value >= field.value); turn(near < 0 ? shown.length - 1 : near); }

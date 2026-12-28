@@ -4,9 +4,10 @@ import type { App } from "../app/contract";
 import { button, iconButton, setButton } from "../ui/atoms/button";
 import { textarea } from "../ui/atoms/input";
 import { h } from "../ui/element";
-import { openBox } from "../ui/organisms/dialog";
+import { box as sheet, openBox } from "../ui/organisms/dialog";
 import { loading } from "../ui/molecules/empty";
 import "./viewer.css";
+import { bare } from "../ui/atoms/bare";
 
 export interface Picture { name: string; url: string; /** What was said about it before. */ pins: readonly Pin[]; /** What the user is writing. It stays when they close it. */ draft: Pin[] }
 /** Whom comments go to. Missing: nobody can take them now. */
@@ -49,7 +50,7 @@ async function drawn(url: string, pins: readonly Pin[]) {
 export function openPictures(app: App, all: Picture[], at: number, to: Receiver | undefined) {
     let picture = all[at], sending = false;
     const image = h("img",{alt:""}), marks = h("span",{class:"talk-pins"});
-    const area = h("button",{type:"button",class:"talk-area",ariaLabel:"사진. 누른 곳에 코멘트를 남깁니다",onclick(event) {
+    const area = bare({class:"talk-area",ariaLabel:"사진. 누른 곳에 코멘트를 남깁니다",onclick(event) {
         if (!to || sending) return;
         const {left,top,width,height} = image.getBoundingClientRect(), part = (value: number) => Math.round(Math.min(100,Math.max(0,value)) * 10) / 10;
         if (picture.draft.length >= shownLimits.pins) return app.say("한 번에 " + shownLimits.pins + "곳까지 남길 수 있습니다.");
@@ -63,7 +64,7 @@ export function openPictures(app: App, all: Picture[], at: number, to: Receiver 
     const size = button("원래 크기",() => { const isActual = box.toggleAttribute("data-actual"); size.querySelector(".ui-label")!.textContent = isActual ? "창에 맞추기" : "원래 크기"; },{kind:"quiet"});
     const go = (step: number) => { at = (at + step + all.length) % all.length; picture = all[at]; draw(); };
     const save = h("a",{class:"talk-save"},"저장");
-    const box = h("dialog",{class:"ui-dialog talk-viewer"},h("header",{},all.length > 1 && iconButton("back","앞의 사진",() => go(-1)),name,count,all.length > 1 && iconButton("next","다음 사진",() => go(1)),size,save,iconButton("close","닫기",() => { box.close(); })),
+    const box = sheet("talk-viewer",undefined,h("header",{},all.length > 1 && iconButton("back","앞의 사진",() => go(-1)),name,count,all.length > 1 && iconButton("next","다음 사진",() => go(1)),size,save,iconButton("close","닫기",() => { box.close(); })),
         h("div",{class:"talk-stage"},area),h("aside",{},list,hint,h("footer",{},to && h("small",{class:"ui-quiet"},to.label),to && send)));
     const written = () => picture.draft.filter(p => p.text.trim());
     const ready = () => { setButton(send,{busy:sending,blocked:written().length ? "" : "사진에서 고칠 곳을 누르고 코멘트를 쓰세요."}); };
@@ -120,7 +121,7 @@ const longest = 400_000;
 /** Any other file: what the browser can play or show as text, and a way to save it. Nothing of it runs here. */
 export function openFile(app: App, name: string, read: () => Promise<Uint8Array<ArrayBuffer> | undefined>) {
     const place = h("div",{class:"talk-stage"},loading("파일을 여는 중","talk")), save = h("a",{class:"talk-save",hidden:true},"저장"), type = played[name.split(".").at(-1)?.toLowerCase() ?? ""];
-    const box = h("dialog",{class:"ui-dialog talk-viewer talk-reader",ariaLabel:name},h("header",{},h("strong",{class:"clip"},name),save,iconButton("close","닫기",() => { box.close(); })),place);
+    const box = sheet("talk-viewer talk-reader",name,h("header",{},h("strong",{class:"clip"},name),save,iconButton("close","닫기",() => { box.close(); })),place);
     const back = document.activeElement;
     let url: string | undefined;
     openBox(box,() => { box.remove(); if (url) URL.revokeObjectURL(url); if (back instanceof HTMLElement && back.isConnected) back.focus(); });

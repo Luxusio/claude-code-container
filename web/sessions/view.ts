@@ -88,7 +88,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     /** While a session runs there is nothing to say about it here: the list on the left has its state and the heading its place. */
     function sessionBar(s: Session) {
         const own = s.source === "ccc", ended = s.state !== "running";
-        const quiet = (label: string, action: string, run: () => unknown, title = "") => Object.assign(button(label,run,{kind:"quiet",data:{action}}),{title});
+        const quiet = (label: string, action: string, run: () => unknown, tip = "") => button(label,run,{kind:"quiet",data:{action},tip});
         bar.hidden = !ended && !reopens(s);
         about.replaceChildren(stateDot(s),h("b",{data:{state:s.state}},reopens(s) ? "닫는 중 · 곧 종료됩니다" : sessionState(s).label));
         next.replaceChildren(...([reopens(s) && quiet("되살리기","reopen",() => reopenSession(app,s)),own && s.resumable && quiet(resumeLabel(s),"resume",() => resumeSession(app,s),resumeTitle(s)),

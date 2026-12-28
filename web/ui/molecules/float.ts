@@ -1,3 +1,10 @@
+/** Closes an open list when its place moves away below it: the window gets another size, or something around `opener` is scrolled. Returns the end of that. */
+export function whenMoved(opener: Element, close: () => void) {
+    const end = new AbortController(), {signal} = end;
+    addEventListener("resize",close,{signal});
+    document.addEventListener("scroll",event => { if (event.target !== opener && (event.target as Node).contains(opener)) close(); },{capture:true,passive:true,signal});
+    return () => end.abort();
+}
 /** Puts an open list below `opener`, or above it where there is more room, and keeps it inside of the window. */
 export function beside(list: HTMLElement, opener: Element, {wide = false}: {wide?: boolean} = {}) {
     const place = opener.getBoundingClientRect();

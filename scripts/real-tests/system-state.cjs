@@ -10,14 +10,14 @@ const { sandbox, section } = require("./web-support.cjs");
 
 const shots = process.env.CCC_WEB_TEST_ARTIFACTS;
 /** Whether the settings take the focus or a click, by default those that the server keeps. Fails if they are only partly blocked. */
-const usable = async (general, which = ".controls :is(input,select:not([name=theme]))") => {
+const usable = async (general, which = ".controls :is(input,.ui-select:not([name=theme]))") => {
     // The rare ones are folded away.
     await general.evaluate(root => { for (const more of root.querySelectorAll("details")) more.open = true; });
     const found = await general.evaluate((root, selector) => [...root.querySelectorAll(selector)].map(control => {
         control.scrollIntoView({block:"center"});
         const {x,y,width,height} = control.getBoundingClientRect(), hit = document.elementFromPoint(x + width / 2,y + height / 2);
         control.focus();
-        return [document.activeElement === control,!!hit && (hit === control || !!hit.closest("label")?.contains(control))];
+        return [document.activeElement === control,!!hit && (control.contains(hit) || !!hit.closest("label")?.contains(control))];
     }).flat(),which);
     assert(found.length >= (which.includes("input") ? 10 : 2) && new Set(found).size === 1,"all settings alike: " + found);
     return found[0];

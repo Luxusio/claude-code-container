@@ -4,3 +4,4 @@
 .ui-select>.ui-label{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}.ui-select>.ui-label:empty:before{content:"\a0"}
 .ui-select>.ui-label:after{content:attr(data-widest);display:block;height:0;overflow:hidden;visibility:hidden}
 .ui-select:after{content:"";flex:none;width:5px;height:5px;margin:-3px 2px 0 1px;border:solid var(--muted);border-width:0 1.5px 1.5px 0;rotate:45deg}
+.ui-select-quiet{background:none;color:var(--text-soft)}.ui-select-quiet:is(:hover,[aria-expanded=true]):not(:disabled){background:var(--hover);color:var(--text-strong)}

@@ -1,5 +1,6 @@
 import { button } from "../ui/atoms/button";
 import { h } from "../ui/element";
+import { setTip } from "../ui/atoms/tip";
 
 /** What the user wants to see of a session. Nothing is chosen until they press a button, and then it stays for that session on this page. */
 type Shown = "talk" | "terminal";
@@ -22,7 +23,7 @@ export function offer(next: typeof offered) {
 export function createTalkToggle() {
     const talk = button("대화로 보기",() => { if (offered) choose(offered.session,"talk"); },{icon:"messages",kind:"quiet",data:{action:"talk"}});
     const terminal = button("터미널로 보기",() => { if (offered) choose(offered.session,"terminal"); },{icon:"prompt",kind:"quiet",data:{action:"terminal"}});
-    for (const one of [talk,terminal]) { one.classList.add("tool"); one.title = one.textContent; }
+    for (const one of [talk,terminal]) { one.classList.add("tool"); setTip(one,one.textContent); }
     const draw = () => { talk.hidden = offered?.other !== "talk"; terminal.hidden = offered?.other !== "terminal"; };
     drawn.add(draw);
     draw();

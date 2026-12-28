@@ -157,7 +157,7 @@ sandbox(async t => {
         assert.equal(await chosen(page,"runtime"),"shell");
         await l("dialog").getByText(/Claude가 없어/).waitFor();
         assert.equal(await accept.isEnabled(),true);
-        assert.match(await claude.getAttribute("title"),/설치되지 않음/);
+        assert.match(await claude.getAttribute("data-tip"),/설치되지 않음/);
         await choose(page,{runtime:"claude"});
         assert.equal(await accept.isDisabled(),true);
         await l("dialog .start-state").getByRole("button",{name:/Claude.* 설치/}).waitFor();
@@ -167,7 +167,7 @@ sandbox(async t => {
         await page.setViewportSize({width:1440,height:900});
         // A container brings its own tools.
         await choose(page,{environment:"docker"});
-        assert.equal(await claude.getAttribute("title"),"");
+        assert.equal(await claude.getAttribute("data-tip"),null);
         await escaped();
         t.program("codex","setInterval(() => {},1000);");
         await t.newSession(page,"shop-api");

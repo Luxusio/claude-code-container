@@ -303,7 +303,7 @@ if(a[0]==="--version"){console.log("Docker version 27.0.0")}else if(a.join(" ").
     };
     const mark = l(`.tree [data-key="s:${s3.id}"] .count`);
     await mark.waitFor({timeout:15000});
-    assert.deepEqual([await mark.textContent(),/기다리는 메시지 2개/.test(await mark.getAttribute("title"))],["2",true]);
+    assert.deepEqual([await mark.textContent(),/기다리는 메시지 2개/.test(await mark.getAttribute("data-tip"))],["2",true]);
     queued = 0;
     await mark.waitFor({state:"detached",timeout:15000});
     await page.unroute("**/api");

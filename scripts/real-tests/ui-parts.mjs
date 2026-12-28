@@ -137,9 +137,9 @@ try {
     await more.click(); await page.getByRole("menu").waitFor(); await more.click(); await page.getByRole("menu").waitFor({state:"hidden"});
     pass("a menu works with arrows, explains a blocked entry and closes with its button");
 
-    const pick = part("picker").getByRole("button",{name:/^AI: /}), entry = () => page.waitForFunction(() => document.activeElement?.closest("[role=menu],[role=listbox]"));
+    const pick = part("select (quiet)").getByRole("combobox",{name:"AI"}), entry = () => page.waitForFunction(() => document.activeElement?.closest("[role=menu],[role=listbox]"));
     await pick.focus(); await page.keyboard.press("ArrowDown"); await entry();
-    assert.equal(await page.getByRole("menuitemradio",{checked:true}).textContent(),"Claude");
+    assert.equal(await page.locator(".ui-menu:popover-open").getByRole("option",{selected:true}).textContent(),"Claude");
     assert.equal(await focused(),"Claude","it begins at the present choice");
     await shot(page,"picker-open");
     await page.keyboard.press("c"); assert.equal(await focused(),"Codex","a letter leads to the next name with it");
@@ -147,10 +147,10 @@ try {
     await page.waitForTimeout(800); await page.keyboard.press("a"); await page.keyboard.press("Enter");
     assert.match(await focused(),/Antigravity.*설치되어 있지 않습니다/,"a blocked one says why and is not taken");
     await page.keyboard.press("Home"); await page.keyboard.press("ArrowDown"); await page.keyboard.press("Enter");
-    await page.getByRole("menu").waitFor({state:"hidden"});
-    assert.equal(await page.evaluate(() => document.activeElement.ariaLabel),"AI: Codex");
-    await pick.click(); await page.getByRole("menuitemradio",{name:"Claude"}).click();
-    assert.equal(await pick.getAttribute("aria-label"),"AI: Claude");
+    await page.locator(".ui-menu:popover-open").waitFor({state:"hidden"});
+    assert.equal(await page.evaluate(() => document.activeElement.value),"codex");
+    await pick.click(); await page.getByRole("option",{name:"Claude"}).click();
+    assert.equal(await pick.evaluate(e => e.value),"claude");
     assert.equal(await pick.evaluate(e => getComputedStyle(e).outlineStyle),"none","the mouse leaves no outline");
     pass("a picker begins at its choice, finds names by their letters and has an outline only for the keyboard");
 
@@ -158,7 +158,7 @@ try {
     const wideBefore = (await where.boundingBox()).width;
     await where.focus(); await page.keyboard.press("ArrowDown"); await entry();
     assert.equal(await where.getAttribute("aria-expanded"),"true");
-    assert.equal(await page.getByRole("option",{selected:true}).textContent(),"이 컴퓨터");
+    assert.equal(await page.locator(".ui-menu:popover-open").getByRole("option",{selected:true}).textContent(),"이 컴퓨터");
     assert.deepEqual(await faint(page),[],"an open list in both themes");
     await shot(page,"select-open");
     await page.keyboard.press("Home"); await page.keyboard.press("Enter"); await shut();

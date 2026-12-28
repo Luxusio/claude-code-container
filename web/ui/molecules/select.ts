@@ -32,30 +32,41 @@ export function alterOption(select: Select, value: string, change: Partial<Optio
     own.draw();
 }
 /** One of several, of which only the chosen one is in sight. For a few that matter take `choice`. */
-export function select(options: Option[], {value = "",label,missing,
-    onchange}: {value?: string; label?: string; missing?: string; onchange?(value: string): void} = {}): Select {
+export function select(options: Option[], {value = "",label,missing,quiet = false,
+    onchange}: {value?: string; label?: string; missing?: string; /** Without a ground, inside of something that has one, such as the box for messages. */ quiet?: boolean; onchange?(value: string): void} = {}): Select {
     const face = h("span",{class:"ui-label"});
-    const made = h("button",{type:"button",class:"ui-input ui-select",role:"combobox",...(label ? {ariaLabel:label} : {}),onchange:() => onchange?.(own.value)},face) as Select;
+    const made = h("button",{type:"button",class:"ui-input ui-select" + (quiet ? " ui-select-quiet" : ""),role:"combobox",...(label ? {ariaLabel:label} : {}),onchange:() => onchange?.(own.value)},face) as Select;
+    let logo: string | undefined;
     const own = {offered:options,value,draw() {
         const chosen = own.offered.find(o => o.value === own.value);
-        face.textContent = chosen ? named(chosen) : "";
+        const text = chosen ? named(chosen) : "", widest = own.offered.map(named).reduce((a,b) => room(b) > room(a) ? b : a,"");
+        // Only what differs: an element that is taken out while it is pressed gets no click.
+        if (face.textContent !== text) face.textContent = text;
         // As wide as its longest entry, so that a choice moves nothing beside it.
-        face.dataset.widest = own.offered.map(named).reduce((a,b) => room(b) > room(a) ? b : a,"");
-        made.replaceChildren(...(chosen?.logo ? [toolIcon(chosen.logo)] : []),face);
+        if (face.dataset.widest !== widest) face.dataset.widest = widest;
+        if (logo !== chosen?.logo) { logo = chosen?.logo; made.replaceChildren(...(logo ? [toolIcon(logo)] : []),face); }
     }};
     parts.set(made,own);
     Object.defineProperties(made,{
         value:{configurable:true,get:() => own.value,set(next: string) { own.value = own.offered.some(o => o.value === next) ? next : ""; own.draw(); }},
         offered:{get:() => own.offered},
     });
+    function take(value: string) {
+        // It may have been taken away while the list was open.
+        if (value === own.value || !own.offered.some(o => o.value === value && !o.blocked)) return;
+        own.value = value;
+        own.draw();
+        made.dispatchEvent(new Event("change",{bubbles:true}));
+    }
+    // The first letter of a name chooses it without the list, and again the next one.
+    made.addEventListener("keydown",event => {
+        if (event.key.length !== 1 || event.key === " " || event.ctrlKey || event.metaKey || event.altKey) return;
+        const usable = own.offered.filter(o => !o.blocked), at = usable.findIndex(o => o.value === own.value);
+        const next = [...usable.slice(at + 1),...usable.slice(0,at + 1)].find(o => o.label.toLowerCase().startsWith(event.key.toLowerCase()));
+        if (next) take(next.value);
+    });
     const list = menu(made,() => own.offered.map((o,i) => ({label:o.label || "선택 안 함",checked:o.value === own.value,...(o.logo ? {logo:o.logo} : {}),...(o.blocked ? {blocked:o.blocked} : {}),
-        ...(o.group && o.group !== own.offered[i - 1]?.group ? {heading:o.group} : {}),data:{value:o.value},run() {
-            // It may have been taken away while the list was open.
-            if (o.value === own.value || !own.offered.some(now => now.value === o.value && !now.blocked)) return;
-            own.value = o.value;
-            own.draw();
-            made.dispatchEvent(new Event("change",{bubbles:true}));
-        }})),{choice:true});
+        ...(o.group && o.group !== own.offered[i - 1]?.group ? {heading:o.group} : {}),data:{value:o.value},run:() => take(o.value)})),{choice:true});
     mark(made,"aria-expanded","false");
     list.addEventListener("toggle",event => mark(made,"aria-expanded",String((event as ToggleEvent).newState === "open")));
     setOptions(made,options,value,missing);

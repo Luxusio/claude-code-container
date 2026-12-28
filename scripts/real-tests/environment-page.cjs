@@ -54,7 +54,8 @@ sandbox(async t => {
     const create = async () => { await t.newSession(page,"app"); await dialog.waitFor(); };
     const settings = async () => { await page.locator("#settings").click(); await section(page,"environments"); await saved("own-environment").waitFor(); };
     const [{id:project}] = (await server.api("projectList")).projects;
-    const save = async (key, value) => { const done = page.waitForResponse(r => r.request().postDataJSON()?.action === "environmentChoose"); await pickFrom(saved(key),value); await done; await t.delay(100); };
+    // What is chosen already is no choice.
+    const save = async (key, value) => { if (await valueOf(saved(key)) === value) return; const done = page.waitForResponse(r => r.request().postDataJSON()?.action === "environmentChoose"); await pickFrom(saved(key),value); await done; await t.delay(100); };
     mkdirSync(join(t.home,".ccc/profiles/work"),{recursive:true});
     await create();
     // Without a saved choice and without Docker the dialog chooses what works.

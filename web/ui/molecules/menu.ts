@@ -1,6 +1,6 @@
 import { icon, toolIcon } from "../atoms/icon";
 import { h, mark } from "../element";
-import { beside } from "./float";
+import { beside, whenMoved } from "./float";
 import "./menu.css";
 
 export interface MenuItem {
@@ -29,7 +29,7 @@ export function menu(opener: HTMLButtonElement, items: () => MenuItem[], {choice
     const roleOf = ({checked}: MenuItem): Record<string,string> => choice ? {role:"option","aria-selected":String(!!checked)}
         : checked === undefined ? {role:"menuitem"} : {role:"menuitemradio","aria-checked":String(checked)};
     const entries = () => [...list.querySelectorAll<HTMLButtonElement>("button")];
-    let typed = "", typedAt = 0;
+    let typed = "", typedAt = 0, still: (() => void) | undefined;
     opener.popoverTargetElement = list;
     mark(opener,"aria-haspopup",choice ? "listbox" : "menu");
     opener.after(list);
@@ -51,7 +51,9 @@ export function menu(opener: HTMLButtonElement, items: () => MenuItem[], {choice
             item.logo && item.checked !== undefined && icon(item.checked ? "check" : "none"))]));
     });
     list.addEventListener("toggle",event => {
+        still?.();
         if ((event as ToggleEvent).newState !== "open") return;
+        still = whenMoved(opener,() => list.hidePopover());
         beside(list,opener,{wide:choice});
         (entries().find(e => (e.getAttribute("aria-checked") ?? e.getAttribute("aria-selected")) === "true") ?? entries()[0])?.focus();
     });

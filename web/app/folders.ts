@@ -69,7 +69,7 @@ export function createFolders(app: App, changed: () => void) {
     function draw({path:at,entries,cut}: Listing) {
         // The home folder is full of what programs put there. What the user works in stands above that.
         const known = at === home ? used : [];
-        const open = (name: string) => ({title:below(at,name),onclick:(event: MouseEvent) => void go(below(at,name),true,event.currentTarget as HTMLElement)});
+        const open = (name: string) => ({tip:below(at,name),onclick:(event: MouseEvent) => void go(below(at,name),true,event.currentTarget as HTMLElement)});
         list.replaceChildren(...(known.length ? [h("li",{class:"part"},"전에 쓴 폴더"),...known.map(({path,project}) => h("li",{},bare({tip:path,onclick:(event: MouseEvent) => void go(path,true,event.currentTarget as HTMLElement)},
             icon("folder"),h("span",{class:"clip"},folderName(path)),h("small",{class:"ui-quiet clip"},project ? "연결됨" : path)))),h("li",{class:"part"},"홈 폴더")] : []),...entries.map(entry => h("li",{},bare(open(entry.name),
             icon("folder"),h("span",{class:"clip"},entry.name),

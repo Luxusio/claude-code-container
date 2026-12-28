@@ -16,6 +16,8 @@ export interface ButtonOptions extends ButtonState {
     /** One `main` button in a view. `quiet` has no border. */
     kind?: "main" | "plain" | "danger" | "quiet";
     icon?: string;
+    /** What the label does not say, see `setTip`. */
+    tip?: string;
     /** Sends the form around it. */
     submit?: boolean;
     data?: Record<string,string>;
@@ -50,11 +52,12 @@ function build(name: string, content: Child[], onpress: Press | undefined, {subm
 }
 export function button(label: string, onpress?: Press, options: ButtonOptions = {}) {
     const made = build("ui-button " + (options.kind ?? "plain"),[options.icon && icon(options.icon),h("span",{class:"ui-label"},label)],onpress,options);
+    if (options.tip) setTip(made,options.tip);
     setButton(made,options);
     return made;
 }
 /** The label is for screen readers and shown beside the button. */
-export function iconButton(name: string, label: string, onpress?: Press, options: Omit<ButtonOptions,"label" | "kind" | "icon"> = {}) {
+export function iconButton(name: string, label: string, onpress?: Press, options: Omit<ButtonOptions,"label" | "kind" | "icon" | "tip"> = {}) {
     const made = build("ui-button icon",[icon(name)],onpress,options);
     made.setAttribute("aria-label",label);
     setTip(made,label);

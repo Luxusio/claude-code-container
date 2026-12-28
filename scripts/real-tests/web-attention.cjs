@@ -88,13 +88,13 @@ sandbox(async t => {
     await page.unroute(/\/api$/,late);
     await t.sees(page,"claude ready");
     assert.equal(await look(first),"running");
-    assert.match(await row(first).getAttribute("title"),/^Claude 1 · 실행 중$/);
+    assert.match(await row(first).getAttribute("data-tip"),/^Claude 1 · 실행 중$/);
     assert.equal(await l("[data-action=notices]").isVisible(),false,"no control for something that cannot happen yet");
     await t.line(page,"로그인 오류를 고쳐줘");
     await looks(first,"working");
     await row(first).getByText("로그인 오류를 고쳐줘").waitFor();
-    assert.equal(await row(first).locator(".dot").getAttribute("title"),"작업 중");
-    assert.match(await row(first).getAttribute("title"),/Claude 1/,"which tool it is stays in the tip");
+    assert.equal(await row(first).locator(".dot").getAttribute("data-tip"),"작업 중");
+    assert.match(await row(first).getAttribute("data-tip"),/Claude 1/,"which tool it is stays in the tip");
     await l("main>header strong").getByText("로그인 오류를 고쳐줘").waitFor();
     await l("[data-action=notices]").waitFor();
     await t.line(page,"!Stop");

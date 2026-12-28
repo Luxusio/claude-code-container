@@ -19,7 +19,7 @@ import "../dashboard/icons";
 import "../git/icons";
 import "../graph/icons";
 import "../home/icons";
-import { badge, bare, button, checkbox, choice, clock, confirm, details, dialog, dot, effects, empty, field, fileField, form, h, icon, iconButton, input, loading, working, menu, meter, notice, picker, row, section,
+import { badge, bare, button, checkbox, choice, clock, confirm, details, dialog, dot, effects, empty, field, fileField, form, h, icon, iconButton, input, loading, working, menu, meter, notice, row, section,
     select, setButton, setTip, suggest, table, tabs, textarea, time, toast, toggle,
     type Child, type NoticeContent, type Tone } from "../ui";
 
@@ -103,8 +103,8 @@ const molecules = [
         button("넓은 대화상자",() => { void dialog("변경 내용",close => [table(["항목","현재","변경"],[["도구","claude","codex"]],"변경"),
             h("div",{class:"ui-actions end"},button("닫기",() => close()))],{wide:true}); }))),
     part("menu",line(opener)),
-    part("picker",line(picker([{value:"claude",label:"Claude",logo:"claude"},{value:"codex",label:"Codex",logo:"codex"},{value:"antigravity",label:"Antigravity",logo:"antigravity",blocked:"설치되어 있지 않습니다."}],{label:"AI"}).root,
-        picker([{value:"local",label:"이 컴퓨터"},{value:"docker",label:"Docker 컨테이너"}],{label:"실행 위치",value:"docker"}).root)),
+    part("select (quiet)",line(select([{value:"claude",label:"Claude",logo:"claude"},{value:"codex",label:"Codex",logo:"codex"},{value:"antigravity",label:"Antigravity",logo:"antigravity",blocked:"설치되어 있지 않습니다."}],{label:"AI",quiet:true}),
+        select([{value:"local",label:"이 컴퓨터"},{value:"docker",label:"Docker 컨테이너"}],{label:"실행 위치",value:"docker",quiet:true}))),
     part("tabs",views.root,tabPanel),
     part("row",row({title:"결제 오류 수정",detail:"실행 중",tone:"good",state:"실행 중",open() { /* example */ },selected:true}),
         row({title:long,detail:"12월 22일",tone:"wait",state:"확인 필요",open() { /* example */ },actions:[iconButton("close","닫기")]}),
