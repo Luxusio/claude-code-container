@@ -23,7 +23,7 @@ await task("A3","Windows 앱 설치",async t => {
     /** The X of the window. */
     const close = () => { const r = hands("close","CCC"); assert.equal(r.status,0,r.stdout + r.stderr); };
     /** The console of the test machine lies in front of what a program opens. */
-    const front = () => { const r = hands("front","CCC"); assert.equal(r.status,0,r.stdout + r.stderr); };
+    const front = (window = "CCC") => { const r = hands("front",window); assert.equal(r.status,0,r.stdout + r.stderr); };
     /** As a double click: the program belongs to nobody and shows its window. */
     const start = (file, ...args) => { const child = spawn(file,args,{env:t.env,cwd:t.home,detached:true,stdio:"ignore"}); child.unref(); started.push(child.pid); return child; };
     const opened = () => until(() => t.server() && alive(t.server().identity.pid),"the server",60000);
@@ -114,6 +114,8 @@ await task("A3","Windows 앱 설치",async t => {
         await t.step("a new version over the open app, the session goes on",async () => {
             writeFileSync(join(root,"app","earlier.txt"),"a file of the version before");
             start(setup);
+            await delay(4000);
+            front("^CCC (?:Setup|설치)");
             install();
             await delay(4000);
             look("update-question");
@@ -134,6 +136,7 @@ await task("A3","Windows 앱 설치",async t => {
         await t.step("the removal asks about the session, removes the app and leaves the data of the user",async () => {
             start(join(root,"app","uninstall.exe"));
             await delay(4000);
+            front("^CCC (?:Uninstall|제거)");
             look("removal");
             press("CCC","제거|Uninstall",30);
             await delay(4000);

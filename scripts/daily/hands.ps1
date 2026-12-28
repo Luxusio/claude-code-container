@@ -2,7 +2,7 @@
 #   hands.ps1 look <picture>                     takes a picture of the screen, prints every window with what it says
 #   hands.ps1 press <window> <button> [seconds]  waits for a window whose title or text matches and clicks its button
 #   hands.ps1 close <program>                    closes the window of a program, as its X does
-#   hands.ps1 front <program>                    brings the window of a program to the front, as the taskbar does
+#   hands.ps1 front <program or title>           brings a window to the front, as the taskbar or a double click does
 param([string]$Do, [string]$A, [string]$B, [int]$Seconds = 60)
 $ErrorActionPreference = "Stop"
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
@@ -45,7 +45,7 @@ if ($Do -eq "look") {
     exit 0
 }
 if ($Do -eq "front") {
-    foreach ($w in Windows) { if ((Program $w) -eq $A) { Front $w; exit 0 } }
+    foreach ($w in Windows) { if ((Program $w) -eq $A -or $w.Current.Name -match $A -and $A -match "\^") { Front $w; exit 0 } }
     "No window of $A"; exit 1
 }
 if ($Do -eq "close") {
