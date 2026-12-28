@@ -487,7 +487,7 @@ export function getWorktreeGitMounts(
         const registrationIdentity = captureFileIdentity(registrationFile);
         const registrationContent = readFileSync(registrationFile, "utf-8");
         assertFileIdentity(registrationFile, registrationIdentity);
-        const rawBackpointer = managementGitdirBackpointer(registrationFile);
+        const rawBackpointer = managementGitdirBackpointer(registrationFile, dirname(gitFile));
         if (!rawBackpointer || !sameObservedPath(rawBackpointer, gitFile)) {
             throw new Error(
                 `Worktree registration ownership could not be verified: ${registrationFile}`,

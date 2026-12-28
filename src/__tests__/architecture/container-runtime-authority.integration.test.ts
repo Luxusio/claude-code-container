@@ -254,7 +254,7 @@ late('restart');
 assert.deepEqual(lifecycle.run({containerName: 'same-name'}), {kind: 'joined', containerId: id});
 state = readA(); state.running = false; writeA(state);
 late('remove-stopped');
-assert.equal(lifecycle.replace({containerName: 'same-name', expectedContainerId: id, reason: 'fixture replacement', replacementGuard: replace => {replace(); return true;}}), true);
+assert.equal(lifecycle.replace({containerName: 'same-name', expectedContainerId: id, reason: 'fixture replacement', assertReplacementApproved() {}, replacementGuard: replace => {replace(); return true;}}), true);
 state = readA(); state.exists = true; state.running = true; writeA(state);
 const destructive = createNativeContainerDestructiveLifecycle({
   resolvePath: value => value, projectId: () => 'fixture-project', containerName: () => 'same-name',

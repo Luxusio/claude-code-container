@@ -21,6 +21,6 @@ it("passes a first input as one argument of an interactive session", () => {
     // It must not name an option.
     expect(agentCommand({...base,environment:"docker",prompt:{text:"--help",mode:"terminal"}}).args.at(-1)).toBe("\n--help");
     // A single word can be the name of a command of the CLI.
-    expect(["doctor","doctor now","고쳐"].map(text => agentCommand({...base,environment:"docker",prompt:{text,mode:"terminal"}}).args.at(-1))).toEqual(["\ndoctor","doctor now","고쳐"]);
+    expect(["doctor","setup-token","doctor now","고쳐"].map(text => agentCommand({...base,environment:"docker",prompt:{text,mode:"terminal"}}).args.at(-1))).toEqual(["\ndoctor","\nsetup-token","doctor now","고쳐"]);
     expect(() => agentCommand({...base,provider:"antigravity",environment:"docker",prompt})).toThrow(expect.objectContaining({code:"unsupported"}));
 });

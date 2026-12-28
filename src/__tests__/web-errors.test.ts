@@ -45,6 +45,14 @@ it.each([["engine-forbidden",/권한이 없습니다.*usermod.*docker-users/],["
     expect(refusal(code)).toMatchObject({means:"user",about:"container",text:expect.stringMatching(text)});
 });
 
+it("says how many sessions fill a project and which of them rest", () => {
+    const text = (details?: object) => explain(failure("limit",{kind:"state"},details))?.text;
+    expect(text({running:8,resting:["로그인 고치기","Claude 2"]})).toMatch(/8개.*종료하세요.*‘로그인 고치기’, ‘Claude 2’/);
+    expect(text({running:8,resting:[]})).not.toContain("쉬고 있는");
+    // All projects together are full, or the program that holds the terminals is of an earlier version.
+    expect(text()).toContain("열린 터미널이 너무 많습니다");
+});
+
 it("names the next step, and the time when a limit ends", () => {
     const shown = explain(failure("account-limit",{kind:"outside"},{retryAt:Date.UTC(2026,0,2,3)}));
     expect(shown).toMatchObject({text:expect.stringMatching(/초기화: .*1월/),next:{panel:"accounts"}});

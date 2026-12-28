@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { workspaceMark } from "../../workspace/adapters/workspace-command.js";
 import type { MultiRemovalRequest } from "../../workspace/ports/multi-removal.js";
 const interception = vi.hoisted(() => ({ calls: [] as MultiRemovalRequest[], refuseFinalScan: false, beforeRegistration: undefined as (() => void) | undefined, refuseDeletionOf: undefined as string | undefined }));
 vi.mock("../../workspace/application/multi-removal.js", async () => {
@@ -93,7 +94,7 @@ describe("multi removal facade retains native ownership", () => {
     ])("finishes a removal after %s, and says what is missing when it is opened", (_title, start) => {
         const branch = "halfway"; createWorkspace(source, branch); const destination = getWorkspacePath(source, branch); start(destination);
         writeFileSync(join(destination, "notes.md"), "mine\n");
-        expect(() => assertWorkspaceReady(destination, spawnSync, source)).toThrow(/^Workspace repository 'alpha' is missing: [^]*worktree add [^]*ccc rm @<branch>/);
+        expect(() => assertWorkspaceReady(destination, spawnSync, source)).toThrow(/^Workspace repository 'alpha' is missing: [^]*worktree add [^]*ccc rm "?@<branch>/);
         expect(() => assertRemovableWorkspace(destination, branch, source, (path, name, from, options) => { assertWorkspaceBranch(path, name, spawnSync, from, options); return undefined; })).not.toThrow();
         expect(removeWorkspace(source, branch).errors).toEqual([expect.stringMatching(/^notes\.md: /)]);
         expect(removeWorkspace(source, branch, { force: true }).errors).toEqual([]); expect(existsSync(destination)).toBe(false);
@@ -103,9 +104,9 @@ describe("multi removal facade retains native ownership", () => {
         rmSync(alpha, { recursive: true }); mkdirSync(alpha);
         expect(() => removeWorkspace(source, "emptied")).toThrow(/delete the folder/);
         const said = () => { try { assertWorkspaceReady(folder, spawnSync, source); return ""; } catch (error) { return (error as Error).message; } };
-        expect(said()).toContain(`To delete the rest of the workspace, first delete what is empty (${JSON.stringify(alpha)}), then run: ccc rm @<branch>`);
+        expect(said()).toContain(`To delete the rest of the workspace, first delete what is empty (${JSON.stringify(alpha)}), then run: ccc rm ${workspaceMark("<branch>")}`);
         rmSync(alpha, { recursive: true });
-        expect(said()).toContain("To delete the rest of the workspace: ccc rm @<branch>");
+        expect(said()).toContain(`To delete the rest of the workspace: ccc rm ${workspaceMark("<branch>")}`);
         expect(removeWorkspace(source, "emptied").errors).toEqual([]); expect(existsSync(folder)).toBe(false);
     });
     it.each([

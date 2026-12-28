@@ -210,9 +210,9 @@ const spellings = (path: string) => path.includes("\n") ? "" : [...new Set([path
 export function attachFolders(id: string, folders: readonly AttachedFolder[], withdrawn?: string): void {
     const now = look(id);
     if (!now) throw new FolderAttachError("the container is not running");
-    change(id,now,folders,recorded(id,now.started),false,withdrawn);
+    change(id,now,folders,recorded(id,now.started),() => false,withdrawn);
 }
-function change(id: string, now: NonNullable<ReturnType<typeof look>>, folders: readonly AttachedFolder[], before: Saved, keep: boolean, withdrawn?: string) {
+function change(id: string, now: NonNullable<ReturnType<typeof look>>, folders: readonly AttachedFolder[], before: Saved, stays: (folder: AttachedFolder) => boolean, withdrawn?: string) {
     type Seen = Recorded & {proof: ReturnType<typeof captureBindMountSourceIdentity>};
     const seen = ({host,target,readonly}: AttachedFolder): Seen => {
         // Docker Desktop makes an empty folder where none is, so it has to be there before.
@@ -221,7 +221,7 @@ function change(id: string, now: NonNullable<ReturnType<typeof look>>, folders: 
             return {host,target,...(readonly ? {readonly} : {}),identity:bindMountSourceIdentityDigest(proof),proof};
         } catch { throw new FolderAttachError("it does not exist or cannot be read",host); }
     };
-    const kept = (f: AttachedFolder) => keep ? before.folders.find(b => b.target === f.target && b.host === f.host && !b.readonly === !f.readonly) : undefined;
+    const kept = (f: AttachedFolder) => stays(f) ? before.folders.find(b => b.target === f.target && b.host === f.host && !b.readonly === !f.readonly) : undefined;
     let wanted = folders.map((folder): Recorded | Seen => kept(folder) ?? seen(folder));
     let mounted = mountsOf(id);
     if (!mounted) {
@@ -315,7 +315,9 @@ export function changeAttached(id: string, next: (before: AttachedFolder[]) => A
     const before = recorded(id,now.started);
     // The others that stood there would be taken away with nobody to bring them back.
     if (before.damaged) throw new FolderAttachError("CCC cannot read what it attached to this container. Stop the container and start it again",undefined,withdrawn !== undefined);
-    change(id,now,next(before.folders.map(({identity:_identity,mount:_mount,...folder}) => folder)),before,true,withdrawn);
+    const had = before.folders.map(({identity:_identity,mount:_mount,...folder}): AttachedFolder => folder);
+    // One that is named anew is looked at again: another folder can be at its path since.
+    change(id,now,next(had),before,f => had.includes(f),withdrawn);
 }
 
 /** Whether CCC attached anything to this container at any time. */

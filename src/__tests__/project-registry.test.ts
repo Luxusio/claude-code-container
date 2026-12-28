@@ -298,13 +298,180 @@ it("goes by the drive where a folder is now, not by the number that was recorded
         // The network folder was recorded when it had the number that the disk of CCC has today, and another one the number of the stick.
         const gone = {path:"/network/app",identity:{device:"1",inode:"3",born:"1"}}, other = {path:"/share/app",identity:{device:"7",inode:"4",born:"1"}};
         const watch = driveWatch(path => /^\/(network|share)/.test(path) ? new Promise(() => { /* never answers */ }) : Promise.resolve({dev:path.startsWith("/stick") ? 7n : 1n}));
-        const looked = watch.look([own,stick,gone,other]), aways = () => [own,stick,gone,other].map(f => watch.isAway(f.path,f.identity));
+        const looked = watch.look([own,stick,gone,other]), aways = () => [own,stick,gone,other].map(f => watch.isAway(f.path));
         await vi.advanceTimersByTimeAsync(2100);
         await looked;
         expect(aways()).toEqual([false,false,true,true]);
         await watch.look([own,stick,gone,other]);
         expect(aways()).toEqual([false,false,true,true]);
     } finally { vi.useRealTimers(); }
+});
+const placed = (path: string, device: string) => ({path,identity:{device,inode:path,born:"1"}});
+const never = () => new Promise<never>(() => { /* never answers */ });
+it("asks again by itself until a drive is back, and brings back also those whose recorded number was the same", async () => {
+    vi.useFakeTimers();
+    try {
+        let refuses = true;
+        const gone = placed("/network/app","7"), stick = placed("/stick/app","7"), changed = vi.fn();
+        const watch = driveWatch(path => path.startsWith("/network") && refuses ? Promise.reject(Object.assign(new Error("down"),{code:"EHOSTDOWN"})) : Promise.resolve({dev:path.startsWith("/stick") ? 8n : 1n}));
+        watch.onChange(changed);
+        await watch.look([gone,stick]);
+        await vi.advanceTimersByTimeAsync(0);
+        expect([watch.isAway(gone.path),watch.isAway(stick.path)]).toEqual([true,false]);
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect([watch.isAway(gone.path),changed.mock.calls.length],"nothing new is told").toEqual([true,1]);
+        refuses = false;
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect([watch.isAway(gone.path),changed.mock.calls.length]).toEqual([false,2]);
+        expect(vi.getTimerCount(),"nobody is asked any more").toBe(0);
+    } finally { vi.useRealTimers(); }
+});
+it("leaves threads for others however many drives hang, also the one of CCC", async () => {
+    vi.useFakeTimers();
+    try {
+        let open = 0;
+        const answers: (() => void)[] = [], shares = ["/a/1","/b/1","/c/1","/c/2"].map((path,i) => placed(path,String(20 + i))), own = placed("/home/app","1");
+        const watch = driveWatch(path => {
+            if (!/^\/[abc]\//.test(path)) return Promise.resolve({dev:1n});
+            open++;
+            return new Promise(done => { answers.push(() => { open--; done({dev:BigInt(path.charCodeAt(1))}); }); });
+        });
+        // The folder on the disk of CCC comes last in the list and is still known. Two others were not asked, so nobody touches them.
+        const looked = watch.look([...shares,own]);
+        await vi.advanceTimersByTimeAsync(2100);
+        await looked;
+        expect([open,watch.isAway(own.path),...shares.map(f => watch.isAway(f.path))]).toEqual([2,false,true,true,true,true]);
+        await watch.look([...shares,own]);
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(open).toBe(2);
+        // Each that answers makes room for the next one.
+        while (answers.length) { answers.shift()!(); await vi.advanceTimersByTimeAsync(0); expect(open).toBeLessThanOrEqual(2); }
+        expect(shares.map(f => watch.isPending(f.path))).toEqual([false,false,false,false]);
+        expect(shares.map(f => watch.isAway(f.path))).toEqual([false,false,false,false]);
+        const other = driveWatch(() => never()), stuck = other.look([own]);
+        await vi.advanceTimersByTimeAsync(6100);
+        await stuck;
+        expect(other.isAway(own.path)).toBe(true);
+    } finally { vi.useRealTimers(); }
+});
+/** Two folders on the disk of CCC, one on a stick and others that answer as `rest` says, looked at every 3 s. All but the first two have been recorded
+ *  with the number of the stick, as after a new start. */
+async function table(rest: Record<string,(n: number) => {after: number; code?: string}>, seconds: number) {
+    const paths = ["/own/1","/own/2",...Object.keys(rest),"/stick/1"], asked = new Map<string,number>();
+    let open = 0, most = 0, longest = 0;
+    const falsely = new Set<string>(), away = new Set<string>(), unasked = new Set<string>(), touchable = new Set<string>();
+    /** The first question about them ended or is late. The others count as away. */
+    const settled = new Set<string>(), aways = () => paths.filter(path => settled.has(path) && watch.isAway(path));
+    const watch = driveWatch(path => {
+        const n = (asked.get(path) ?? 0) + 1, answer = rest[path]?.(n);
+        asked.set(path,n);
+        if (answer) setTimeout(() => settled.add(path),Math.min(answer.after,2000)); else settled.add(path);
+        if (!answer) return Promise.resolve({dev:path.startsWith("/stick") ? 7n : 1n});
+        most = Math.max(most,++open);
+        return new Promise((done,failed) => { if (answer.after < Infinity) setTimeout(() => { open--; if (answer.code) failed(Object.assign(new Error("down"),{code:answer.code})); else done({dev:9n}); },answer.after); });
+    });
+    const folders = paths.map(path => placed(path,path.startsWith("/own") ? "1" : "7")), looks: Promise<void>[] = [];
+    let first: string[] = [];
+    for (let at = 0; at < seconds * 1000; at += 500) {
+        if (at % 3000 === 0) { const from = Date.now(); looks.push(watch.look(folders).then(() => { longest = Math.max(longest,Date.now() - from); if (!at) first = aways(); })); }
+        await vi.advanceTimersByTimeAsync(500);
+        for (const path of paths) {
+            if (!settled.has(path)) { if (!watch.isAway(path)) touchable.add(path); }
+            else if (watch.isAway(path)) (rest[path] ? away : falsely).add(path);
+            if (path.startsWith("/own") && watch.isPending(path)) unasked.add(path);
+        }
+    }
+    await vi.advanceTimersByTimeAsync(2500);
+    await Promise.all(looks);
+    return {watch,asked,first,facts:{falsely:[...falsely],unasked:[...unasked],touchable:[...touchable],away:[...away].sort(),isQuick:longest <= 2500,most}};
+}
+it.each<[string,Record<string,(n: number) => {after: number; code?: string}>,string[]]>([
+    ["a NAS that never answers",{"/nas/1":() => ({after:Infinity}),"/nas/2":() => ({after:Infinity})},["/nas/1","/nas/2"]],
+    ["a NAS that fails after 8 s",{"/nas/1":() => ({after:8000,code:"EHOSTDOWN"}),"/nas/2":() => ({after:8000,code:"ENOENT"})},["/nas/1","/nas/2"]],
+    ["two dead drives with several folders",{"/a/1":() => ({after:Infinity}),"/b/1":() => ({after:Infinity}),"/a/2":() => ({after:Infinity}),"/b/2":() => ({after:Infinity})},["/a/1","/b/1"]],
+    ["40 slow folders",Object.fromEntries(Array.from({length:40},(_,i) => ["/slow/" + i,() => ({after:1500})])),[]],
+])("takes no healthy folder along and ends every look: %s",async (_name,rest,away) => {
+    vi.useFakeTimers();
+    try {
+        const {watch,asked,first,facts} = await table(rest,60);
+        expect(facts).toEqual({falsely:[],unasked:[],touchable:[],away,isQuick:true,most:2});
+        expect(first).toEqual(away);
+        // With both questions taken the stick was never asked, so nobody may touch it.
+        expect(watch.isAway("/stick/1")).toBe(!asked.has("/stick/1"));
+        if (!away.length) expect(Object.keys(rest).filter(path => !asked.has(path))).toEqual([]);
+    } finally { vi.useRealTimers(); }
+});
+it("touches no folder that was not asked yet, also when another look comes before a question is late", async () => {
+    vi.useFakeTimers();
+    try {
+        const {projects,all,touched,states} = onDrives(["a","b","c","disk"],path => /^\/[abc]$/.test(path) ? never() : Promise.resolve({dev:1n}));
+        const looks = [projects.look()];
+        await vi.advanceTimersByTimeAsync(1000);
+        looks.push(projects.look());
+        await vi.advanceTimersByTimeAsync(0);
+        expect(states()).toEqual(["away","away","away","away"]);
+        await vi.advanceTimersByTimeAsync(1500);
+        await Promise.all(looks);
+        expect([states(),projects.located(["/disk"]).map(p => p.checkouts[0].state)]).toEqual([["away","away","away","away"],["away","away","away","away"]]);
+        for (const {id,checkouts:[folder]} of all) {
+            expect(() => projects.resolve(id)).toThrow(expect.objectContaining({code:"folder-away"}));
+            expect(projects.whereIs(folder,["/disk"])).toBeUndefined();
+        }
+        expect(touched).toEqual([]);
+    } finally { vi.useRealTimers(); }
+});
+it("asks first for what is on no drive in doubt, and says when a folder can be used that nobody could ask about in time", async () => {
+    vi.useFakeTimers();
+    try {
+        const asked: string[] = [], changed = vi.fn(), folders = [...["/nas/1","/nas/2","/nas/3"].map(path => placed(path,"7")),placed("/stick/1","8")];
+        const watch = driveWatch(path => {
+            asked.push(path);
+            return path.startsWith("/nas") ? new Promise((_done,failed) => { setTimeout(() => failed(Object.assign(new Error("down"),{code:"EHOSTDOWN"})),20_000); }) : Promise.resolve({dev:path === "/stick/1" ? 8n : 1n});
+        });
+        watch.onChange(changed);
+        const looked = watch.look(folders);
+        await vi.advanceTimersByTimeAsync(0);
+        expect([asked.slice(1),watch.isAway("/stick/1")]).toEqual([["/nas/1","/stick/1","/nas/2"],false]);
+        await vi.advanceTimersByTimeAsync(2500);
+        await looked;
+        // Both questions hang. A copy that comes now waits until one of them gives up, and the first look after that takes it before all others.
+        const copy = placed("/usb/1","9");
+        await watch.look([...folders,copy]);
+        expect(watch.isAway(copy.path)).toBe(true);
+        changed.mockClear();
+        await vi.advanceTimersByTimeAsync(17_600);
+        expect([watch.isAway(copy.path),asked.at(-1)]).toEqual([false,"/nas/3"]);
+        await vi.advanceTimersByTimeAsync(2100);
+        expect(changed).toHaveBeenCalled();
+        // One that the user opens needs no question.
+        const other = placed("/usb/2","9");
+        watch.answered(other);
+        void watch.look([...folders,copy,other]);
+        expect(watch.isAway(other.path)).toBe(false);
+    } finally { vi.useRealTimers(); }
+});
+it("still says where a healthy folder is while its drive is asked again", async () => {
+    vi.useFakeTimers();
+    try {
+        let hangs = false;
+        const {projects,all:[{checkouts:[folder]}],touched,watch} = onDrives(["stick"],path => hangs && path === "/stick" ? never() : Promise.resolve({dev:1n}));
+        await projects.look();
+        watch.answered({path:"/stick",identity:{...folder.identity,device:"8"}});
+        expect(projects.whereIs(folder,[])).toBe("/stick");
+        hangs = true; touched.length = 0;
+        const looked = projects.look();
+        await vi.advanceTimersByTimeAsync(1000);
+        expect([watch.isPending("/stick"),projects.whereIs(folder,[]),projects.located([])[0].checkouts[0].state,touched]).toEqual([true,"/stick","ready",[]]);
+        await vi.advanceTimersByTimeAsync(1600);
+        await looked;
+        expect(projects.whereIs(folder,[])).toBeUndefined();
+    } finally { vi.useRealTimers(); }
+});
+it("asks also for the folders that others name", async () => {
+    const watch = driveWatch(path => path === "/copy" ? Promise.reject(Object.assign(new Error("down"),{code:"EHOSTDOWN"})) : Promise.resolve({dev:1n}));
+    watch.include(() => [{path:"/copy"}]);
+    await watch.look([]);
+    expect(watch.isAway("/copy/src")).toBe(true);
 });
 it("opens a project after only the letter case of its folder was changed", () => {
     const projects = nativeProjects(), path = folder("App"), {id} = projects.open(path).project;
@@ -313,6 +480,16 @@ it("opens a project after only the letter case of its folder was changed", () =>
     expect(projects.resolve(id).cwd).toBe(path);
     expect(projects.resolve(id,undefined,"src").cwd).toBe(join(path,"src"));
     expect(() => projects.resolve(id,undefined,"..")).toThrow(expect.objectContaining({code:"folder-outside"}));
+});
+it("counts a session as waiting while CCC itself asks something for it", async () => {
+    const projects = nativeProjects(), {id,checkouts} = projects.open(folder("app")).project;
+    const terminal = {id:"s",title:"Claude · 1",state:"running",mode:"pty",createdAt:1,refs:{projectId:id,cwdRef:checkouts[0].id,runtime:"claude",environment:"local"}};
+    let since: number | undefined = 5;
+    const {list} = sessionList({projects,owner:{call:async () => ({sessions:[terminal]})} as never,agentsOf:() => ({list:() => []}) as never,asksOf:() => ({since:() => since}),conversations:{of:() => new Map()}});
+    const activity = async () => (await list(id)).sessions[0].activity;
+    expect(await activity()).toEqual({state:"waiting",since:5});
+    since = undefined;
+    expect(await activity()).toBeUndefined();
 });
 it("forgets nothing about sessions while the folder of a command cannot be asked for", async () => {
     const projects = nativeProjects(), path = folder("app"), {id} = projects.open(path).project, read = vi.fn(() => new Map<string,string>());

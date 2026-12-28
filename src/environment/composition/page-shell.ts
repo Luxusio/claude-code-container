@@ -5,7 +5,8 @@ import { inspectSessionContainerOwnership } from "../../docker.js";
 import { normalizeProfile } from "../../home-layout.js";
 import { acquireHostSessionOwnership, cleanupSession, confirmSessionOwnership, observeActiveSessionsForContainer, setSessionCleanupEnabled } from "../../session.js";
 import { getProjectId } from "../../utils.js";
-import { containerPrefix, keeper, pageShell, readClaim } from "../adapters/container.js";
+import { containerPrefix, readClaim } from "../adapters/container.js";
+import { keeper, pageShell } from "../../session/domain/session-claims.js";
 
 /** A shell of the page is only a docker client. Every other session is a `ccc` process, and the last one stops the
  *  container. This process is that part of the shell: other `ccc` commands hand the duty over to it when they end
