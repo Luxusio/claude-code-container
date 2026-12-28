@@ -19,12 +19,13 @@ await task("A5","처음 켜기",async t => {
         await page.getByRole("button",{name:"내 가게"}).click();
         await page.getByRole("button",{name:"내 가게에서 시작"}).click();
         await page.locator(".tree .project").filter({hasText:"내 가게"}).waitFor();
-        await page.locator("dialog[open] button[type=submit]:enabled").waitFor();
-        await t.picture(page,"session");
+        // Nothing stands between the folder and its main conversation.
+        await page.getByPlaceholder("내 가게에 말하기").or(page.getByLabel("내 가게에 말하기")).first().waitFor();
+        assert.equal(await page.locator("dialog[open]").count(),0);
+        await t.picture(page,"project");
     });
     await t.step("a Claude that was never used shows its own first questions",async () => {
-        await page.locator("dialog[open] button[type=submit]").click();
-        await page.locator("dialog[open]").waitFor({state:"detached"});
+        await t.session(page,"내 가게","claude");
         await t.sees(page,"Let's get started",undefined,10000);
         await t.picture(page,"claude");
     });

@@ -22,10 +22,7 @@ await task("B1","프로젝트 열기",async t => {
         await page.getByRole("button",{name}).click();
         await page.getByRole("button",{name:name + "에서 시작"}).click();
         await listed(name).waitFor();
-        await dialog.locator("button[type=submit]:enabled").waitFor();
         await t.picture(page,"first");
-        await page.keyboard.press("Escape");
-        await dialog.waitFor({state:"detached"});
     });
     await t.step("a shell works in it",async () => {
         await shell(name,project);
@@ -47,10 +44,8 @@ await task("B1","프로젝트 열기",async t => {
         await dialog.getByLabel("프로젝트 이름").fill("새 가게 2호점");
         await dialog.getByRole("button",{name:"프로젝트 만들기"}).click();
         await listed("새 가게 2호점").waitFor();
-        await dialog.getByText("새 가게 2호점에 새 세션").waitFor();
-        await t.picture(page,"new");
-        await page.keyboard.press("Escape");
         await dialog.waitFor({state:"detached"});
+        await t.picture(page,"new");
     });
     const typed = async path => {
         await page.getByRole("complementary").getByRole("button",{name:"프로젝트 만들기"}).click();
@@ -60,11 +55,11 @@ await task("B1","프로젝트 열기",async t => {
     };
     await t.step("a folder that is not there says so, and nothing is made",async () => {
         await typed(join(t.home,"없는 폴더"));
-        await dialog.getByText("이 경로에는 폴더가 없습니다.").waitFor();
+        await dialog.getByText("이 경로에 폴더가 없습니다.").waitFor();
         await t.picture(page,"missing");
         await dialog.getByRole("button",{name:"이 폴더 사용"}).click();
         await dialog.getByRole("button",{name:"프로젝트 만들기"}).click();
-        await dialog.getByText("이 경로에는 폴더가 없습니다.").waitFor();
+        await dialog.getByText("이 경로에 폴더가 없습니다.").waitFor();
         assert.equal(await listed("없는 폴더").count(),0);
         assert.equal(existsSync(join(t.home,"없는 폴더")),false);
     });
