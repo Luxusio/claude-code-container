@@ -1,5 +1,6 @@
 // G2: the CCC that is installed now is used, then replaced by this one while sessions run, and at the end put back once.
 //   DAILY_EARLIER=<claude-code-container-….tgz of the earlier version>, installed with npm
+//   DAILY_EARLIER_CHECKOUT=<checkout of the earlier version, built>: on a Windows machine of GitHub also the `ccc` command, which lies there in an older form
 //   DAILY_EARLIER_SETUP=<CCC-Test-Setup-….exe of the earlier version> DAILY_SETUP=<that of this one>: the app on Windows, with its installer
 // The data is filled in with the requests of the page, because the pages of two versions differ. What a person sees afterwards is looked at in the page.
 import { strict as assert } from "node:assert";
@@ -10,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import * as claudeModel from "../real-tests/fixtures/claude-model.mjs";
 import { alive, delay, task, until, windows } from "./kit.mjs";
 import { windowsApp } from "./windows-app.mjs";
+import { windowsCommandBefore } from "./windows-command-before.mjs";
 
 const uuid = () => crypto.randomUUID(), earlier = process.env.DAILY_EARLIER_SETUP ?? process.env.DAILY_EARLIER, setups = !!process.env.DAILY_EARLIER_SETUP, example = join(dirname(fileURLToPath(import.meta.url)),"../../packages/plugin-sdk/example");
 const step = (id, type, input = {}, more = {}) => ({id,type,input,...more}), draft = (trigger, ...steps) => ({trigger,limit:1,steps});
@@ -20,7 +22,7 @@ await task("G2","설치된 버전에서 새 버전으로",async t => {
     // A proxy that the tools in a container need to be installed.
     if (process.env.DAILY_PROXY) Object.assign(t.env,{HTTPS_PROXY:process.env.DAILY_PROXY,https_proxy:process.env.DAILY_PROXY,NO_PROXY:"localhost,127.0.0.1",no_proxy:"localhost,127.0.0.1"});
     // On Windows the files of a running program can't be replaced: the installer puts each version into a folder of its own, and so does this.
-    const place = pack => join(t.home,windows && pack === earlier ? "npm-earlier" : "npm"), bin = pack => windows ? place(pack) : join(place(pack),"bin"), path = Object.keys(t.env).find(n => n.toUpperCase() === "PATH"), shared = process.env.DAILY_CCC, app = setups && windowsApp(t,"G2");
+    const place = pack => join(t.home,windows && pack === earlier ? "npm-earlier" : "npm"), bin = pack => windows ? place(pack) : join(place(pack),"bin"), path = Object.keys(t.env).find(n => n.toUpperCase() === "PATH"), shared = process.env.DAILY_CCC, app = setups && windowsApp(t,"G2"), command = windows && process.env.GITHUB_ACTIONS && process.env.DAILY_EARLIER_CHECKOUT && windowsCommandBefore(t,process.env.DAILY_EARLIER_CHECKOUT);
     const present = setups ? process.env.DAILY_SETUP : join(shared,readdirSync(shared).find(f => f.endsWith(".tgz")));
     const usual = t.env[path];
     // The process of the server is started by its file, as the desktop app does it.
@@ -67,6 +69,7 @@ await task("G2","설치된 버전에서 새 버전으로",async t => {
     const keep = (name, value) => writeFileSync(join(process.env.DAILY_OUT,`G2-${process.platform}-${name}.json`),JSON.stringify(value,null,1));
     const steady = async (what, body) => { try { return await body(); } catch (error) { throw new Error(what + ": " + error.message,{cause:error}); } };
 
+    if (command) await t.step("the `ccc` command of long ago is there, with an open session",() => command.begin());
     await t.step("the earlier version is installed and starts",async () => {
         if (setups) { await app.first(earlier); page = await app.open(); server = {url:t.server().url}; }
         else { install(earlier); server = await t.serve(shop); page = await open(server.url); }
@@ -157,6 +160,10 @@ await task("G2","설치된 버전에서 새 버전으로",async t => {
         await delay(6000); await t.picture(page,"2-same-page"); t.note("same address: " + (server.url === kept.url));
         assert.equal(await field().inputValue(),"쓰다 만 글");
     });
+    if (command) await t.also("the command of long ago is as before, and a new one is installed while its session is open",async () => {
+        await command.untouched(); await command.present("the new command");
+        t.note("the new command beside the app: " + (r => (r.stdout + r.stderr).trim().slice(0,600))(command.ccc("agent","list")));
+    });
     await t.also("every project, talk, automation, plugin and account is there",async () => {
         kept.after = await all(); keep("after",kept.after); const diff = compare(kept.before,kept.after); writeFileSync(join(process.env.DAILY_OUT,"G2-diff.txt"),diff); console.log(diff.slice(0,5000));
         const known = new Map(kept.after.sessions.map(s => [s.id,s])); for (const s of kept.before.sessions) { assert(known.has(s.id),"session " + s.title); assert.equal(known.get(s.id).state,s.state,s.title); assert.equal(known.get(s.id).title,s.title); }
@@ -230,10 +237,16 @@ await task("G2","설치된 버전에서 새 버전으로",async t => {
         await page.locator(".tree .project",{hasText:"가게 shop"}).click(); await delay(1500); await t.picture(page,"8-back-project");
         const files = execFileSync(process.execPath,["-e",`const fs=require("fs"),p=require("path");const w=d=>fs.readdirSync(d,{withFileTypes:true}).flatMap(e=>e.isDirectory()?w(p.join(d,e.name)):/\\.json\\.v\\d+$/.test(e.name)?[p.join(d,e.name)]:[]);console.log(w(process.argv[1]).join("\\n"))`,join(t.home,".ccc/server")],{encoding:"utf8"}); t.note("backups: " + files.replaceAll(t.home,"~").trim().split("\n").join(", "));
     });
+    if (command) await t.also("the earlier command can be installed again",() => command.back());
     await t.step("and to the new one again, with nothing lost",async () => {
         if (setups) await over(present,"forward"); else { await change(present,"the new version again"); await replace(); }
         const again = await all(); keep("again",again); const diff = compare(kept.forward,again); console.log(diff.slice(0,4000));
         for (const s of kept.forward.sessions) assert(again.sessions.some(x => x.id === s.id),"session " + s.title);
         assert.deepEqual(again.automations.map(a => [a.name,a.enabled]),kept.forward.automations.map(a => [a.name,a.enabled]));
+    });
+    if (command) await t.also("the new command comes again, and the oldest one goes once its session has ended",async () => { await command.present("the new command again"); await command.after(); });
+    await t.also("the running sessions are still the same ones at the end",async () => {
+        assert.equal(t.owner().identity.pid,kept.owner); const n = count(); await until(() => count() > n,"the shell counts on",5000);
+        await say(ids.shop,ids.claude,"마지막 말");
     });
 });

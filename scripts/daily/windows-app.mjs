@@ -32,7 +32,8 @@ export function windowsApp(t, id) {
     // A setup that waits for an answer keeps every later one from starting. The entry of installed programs is not in the home folder.
     process.once("exit",() => {
         for (const pid of started) if (alive(pid)) kill(pid);
-        spawnSync("reg",["delete","HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\com.github.luxusio.ccc.test","/f"],{stdio:"ignore",windowsHide:true});
+        // The real installer is tried only on machines that are thrown away.
+        for (const name of ["com.github.luxusio.ccc.test",...process.env.GITHUB_ACTIONS ? ["com.github.luxusio.ccc"] : []]) spawnSync("reg",["delete","HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\" + name,"/f"],{stdio:"ignore",windowsHide:true});
     });
     return {
         /** Installs on a computer without CCC, opens CCC from the last page of the installer and closes it again. */
