@@ -63,7 +63,7 @@ const table = {
     "unknown-repository":input("선택한 저장소가 이 프로젝트에 연결되어 있지 않습니다."),
     "unknown-project":input("선택한 프로젝트가 없습니다."),
     archived:input("선택한 프로젝트를 보관했습니다."),
-    unsupported:input("이 방법으로는 시작할 수 없습니다. CLI, 실행 위치, 프로필을 확인하세요."),
+    unsupported:input("이 방법으로는 시작할 수 없습니다. AI 도구, 실행 위치, 프로필을 확인하세요."),
     "default-missing":input("원격 저장소의 기본 브랜치를 알 수 없습니다. 기준 브랜치를 정하세요."),
     "no-shared":input("저장소의 원래 폴더가 연결되어 있지 않습니다."),
     "base-missing":input("기준 브랜치를 저장소에서 찾을 수 없습니다."),

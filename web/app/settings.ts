@@ -11,7 +11,7 @@ import { changeTheme, themeField, themes } from "./theme-setting";
 import "./settings.css";
 
 /** The ccc command knows them, the page cannot start them. Offered only if one is chosen already, so nothing changes unasked. */
-const terminalOnly = commandOnly.map(({value,label}) => ({value,label:label + " (터미널 전용, 웹에서는 Shell)"}));
+const terminalOnly = commandOnly.map(({value,label}) => ({value,label:label + " (ccc 명령에서만 시작, 여기서는 빈 터미널)"}));
 
 const every = {...fields,theme:themeField};
 type Any = Name | "theme";
