@@ -277,7 +277,7 @@ it('says that Git is missing in a linked working tree, and shows no program erro
 it('says how to go on without Docker', () => {
     const home = mkdtempSync(join(tmpdir(), 'ccc-no-docker-home-'))
     try {
-        const result = runCcc(['status'], { env: { HOME: home, PATH: home, CCC_RUNTIME: '' } })
+        const result = runCcc(['status'], { cwd: home, env: { HOME: home, PATH: home, CCC_RUNTIME: '' } })
         expect(result.stdout + result.stderr).toContain('Install podman or docker')
         expect(result.status).toBe(1)
     } finally {
