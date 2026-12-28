@@ -1,6 +1,6 @@
 /** @typedef {Record<string, unknown>} RecordingRecord
  * @typedef {'android-emulator'|'android-device'|'ios-simulator'|'macos-vm'|'windows-sandbox'} RecordingVariant
- * @typedef {{deviceId:string,localPath?:string,remotePath?:string,timeLimitSec?:number,helperTimeoutMs?:number}} RecordingArguments
+ * @typedef {{deviceId:string,localPath?:string,remotePath?:string,timeLimitSec?:number,helperTimeoutMs?:number,force?:boolean}} RecordingArguments
  * @typedef {{executable:string,args:string[],env?:Record<string,string|undefined>,timeoutMs?:number}} RecordingCommand
  * @typedef {{ok:boolean,detail:string,output:Record<string,unknown>}} RecordingCopyOutcome
  * @typedef {{kind:'adb',executable:string,prefix:string[]}} AdbRecordingTarget

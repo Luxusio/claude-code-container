@@ -7,6 +7,7 @@ import { recordingOf, recordingString, recordingLabel, recordingProvider, record
  * @typedef {import('../ports/direct-recording.mjs').AndroidRecordingPorts|import('../ports/direct-recording.mjs').SimulatorRecordingPorts|import('../ports/direct-recording.mjs').MacosRecordingPorts} ProcessPorts */
 /** @param {string} message @returns {import('../domain/direct-recording.mjs').RecordingRefusal} */
 function failure(message) { return { kind: 'failure', message }; }
+const RETRY = 'Stop it again to fetch the video. With force:true, a video that still cannot be fetched stays on the device and a new recording can be started.';
 /** @param {import('../ports/direct-recording.mjs').DirectRecordingPorts} ports */
 export function createDirectRecordingApplication(ports) {
     const generation = createRuntimeGenerationTransitions({ updateDevice: (id, update) => ports.updateDevice(id, update), newRuntimeId: () => ports.runtimeId() });
@@ -210,7 +211,9 @@ export function createDirectRecordingApplication(ports) {
             if (!created.ok) return failure(created.message);
             stage = created.stage;
         }
-        const remote = args.remotePath || (ports.kind === 'macos-vm' ? `/tmp/ccc-${device.id}-recording.mov` : `/sdcard/ccc-${device.id}-recording.mp4`);
+        // Each recording has a file of its own, so one that could not be fetched is not written over.
+        const started = ports.timestamp().replace(/\D/g, '');
+        const remote = args.remotePath || (ports.kind === 'macos-vm' ? `/tmp/ccc-${device.id}-recording-${started}.mov` : `/sdcard/ccc-${device.id}-recording-${started}.mp4`);
         const timeLimitSec = ports.kind === 'android-emulator' || ports.kind === 'android-device' ? args.timeLimitSec ?? 180 : args.timeLimitSec || null;
         /** @type {Record|null} */ let recording = null;
         let didExit = false;
@@ -362,6 +365,16 @@ export function createDirectRecordingApplication(ports) {
         const stage = created.stage;
         /** @type {{outputPublished?:true,recordingStateCleared?:true}} */
         const facts = {};
+        /** With force, a video that cannot be fetched no longer keeps the device from recording.
+         * @param {string} remote @returns {import('../domain/direct-recording.mjs').RecordingResult} */
+        const left = remote => {
+            const cleared = generation.transitionRecordingGeneration(args.deviceId, pending, null, ports.timestamp());
+            if (!cleared.committed) return failure(`${label} recording state changed while stopping for ${args.deviceId}; successor state and remote artifact were preserved.`);
+            facts.recordingStateCleared = true;
+            return { kind: 'success', value: { deviceId: args.deviceId, stopped: true, provider, recording: { ...pending, active: false, localPath: null, stoppedAt: ports.timestamp() },
+                ...(ports.kind === 'android-device' ? {} : { device: cleared.device }), warning: 'recording-file-left-on-device',
+                detail: `The video could not be fetched and stays on the device as ${remote}. A new recording can be started.` } };
+        };
         /** @returns {import('../domain/direct-recording.mjs').RecordingResult} */
         const complete = () => {
             refused = guard ? guard(pending) : null;
@@ -373,12 +386,12 @@ export function createDirectRecordingApplication(ports) {
             refused = guard ? guard(pending) : null;
             if (refused) return refused;
             if (!copied.ok && ports.recordedFile(target, remote, 10000).state === 'missing') return lost(args.deviceId, pending, remote, facts);
-            if (!copied.ok) return failure(`Error: ${copied.detail}. ${label} recording remains pending finalization for ${args.deviceId}.`);
+            if (!copied.ok) return args.force === true ? left(remote) : failure(`Error: ${copied.detail}. ${label} recording remains pending finalization for ${args.deviceId}. ${RETRY}`);
             const committed = ports.commitStage(stage);
             if (committed.ok) facts.outputPublished = true;
             refused = guard ? guard(pending) : null;
             if (refused) return refused;
-            if (!committed.ok) return failure(`${committed.message}. ${label} recording remains pending finalization for ${args.deviceId}.`);
+            if (!committed.ok) return args.force === true ? left(remote) : failure(`${committed.message}. ${label} recording remains pending finalization for ${args.deviceId}. ${RETRY}`);
             const cleared = generation.transitionRecordingGeneration(args.deviceId, pending, null, ports.timestamp());
             if (cleared.committed) facts.recordingStateCleared = true;
             if (!cleared.committed) return failure(`${label} recording state changed while stopping for ${args.deviceId}; successor state and remote artifact were preserved.`);
