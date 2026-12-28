@@ -390,14 +390,14 @@ describe("a stopped rebase", () => {
         await stop();
         const head = box.git("rev-parse","main");
         writeFileSync(join(box.root,".git/rebase-merge/strategy"),"x/y\n");
-        for (const kind of ["continue","skip"] as const) expect((await f.preview({kind})).blocked?.code).toBe("strategy");
+        for (const kind of ["continue","skip"] as const) expect((await f.preview({kind})).blocked?.code).toBe("options");
         expect((await f.go({kind:"abort"})).state).toBe("done");
         expect([box.git("rev-parse","HEAD"),box.git("symbolic-ref","HEAD")]).toEqual([head,"refs/heads/main"]);
         // The same for a series, and for patches.
         expect(() => box.git("cherry-pick","side","side~1")).toThrow();
         writeFileSync(join(box.root,".git/sequencer/opts"),"[options]\n\tstrategy = x/y\n");
         box.put("a","both\n"); box.git("add","a");
-        expect((await f.preview({kind:"continue"})).blocked?.code).toBe("strategy");
+        expect((await f.preview({kind:"continue"})).blocked?.code).toBe("options");
         box.git("cherry-pick","--abort");
     });
     it.each(["[options]\n\tStrategy = ort\n","[options] strategy = x\n","[options]\n\tstrategy = \"x\"\n","[options]\n\tstrategy = ort\\\nx\n"])("takes only the format of Git for the options of a series: %j", content => {
