@@ -156,7 +156,7 @@ export async function task(id, title, run, options = {}) {
                 const page = await context.newPage();
                 pages.add(page);
                 page.on("pageerror",error => t.problems.push(hide(error.stack)));
-                page.on("console",m => { if (m.type() === "error" && !/ERR_CONNECTION|ERR_EMPTY|ERR_SOCKET|ERR_INCOMPLETE|Failed to fetch|status of (?:400|409|502|504)/.test(m.text())) t.problems.push(hide(m.text())); });
+                page.on("console",m => { if (m.type() === "error" && !/ERR_CONNECTION|ERR_INTERNET|ERR_EMPTY|ERR_SOCKET|ERR_INCOMPLETE|Failed to fetch|status of (?:400|409|502|504)/.test(m.text())) t.problems.push(hide(m.text())); });
                 await page.goto(url);
                 return page;
             }};
