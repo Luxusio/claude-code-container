@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createBelow, makeFolders, openFile, overwriteBelow, readBelow, readFile, readFileNow, readTree, removeBelow, renameBelow, replaceBelow, UnsafeFile } from "@ccc/safe-files";
+import { fileSymlinkOrSkip } from "./helpers/file-symlink-fixture.js";
 
 /** Everything that a program in a container can put in the place of a file, against every function that reads or writes one. */
 const windows = process.platform === "win32";
@@ -115,6 +116,14 @@ describe("writing", () => {
         overwriteBelow(root,"second","IT");
         expect(readFileSync(join(root,"second"),"utf8")).toBe("IT");
         expect(readdirSync(join(root,"sub"))).toEqual(["file"]);
+    });
+    it("creates nothing where a link leads that leads to nothing yet", async context => {
+        for (const [name,write] of Object.entries(writers)) {
+            const target = join(outside,"none-" + name);
+            fileSymlinkOrSkip(context,target,join(root,name));
+            await trouble(() => write(name));
+            expect(readdirSync(outside),name).toEqual(["file"]);
+        }
     });
     it("leaves nothing half made", () => {
         mkdirSync(join(root,"sub/taken/full"),{recursive:true});

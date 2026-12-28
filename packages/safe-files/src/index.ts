@@ -253,14 +253,25 @@ function fill(fd: number, bytes: string | Uint8Array, flush = false) {
     writeFileSync(fd,bytes);
     if (flush) fsyncSync(fd);
 }
+/** Opens a new file of a held folder, never one that a link of this name leads to. */
+function openNew(held: Held, name: string, mode: number) {
+    const target = join(held.at,name);
+    held.verify();
+    // Windows follows a link that leads to no file yet, and creates that one. The other systems refuse by themselves.
+    if (process.platform !== "win32") return openSync(target,"wx",mode);
+    if (lstatSync(target,{throwIfNoEntry:false}))
+        throw Object.assign(new Error("EEXIST: file already exists, open '" + target + "'"),{code:"EEXIST",syscall:"open",path:target});
+    const fd = openSync(target,"wx",mode);
+    try { if (!isOf(held,name,fd)) throw new UnsafeFile("changing",join(held.path,name)); }
+    catch (error) { closeSync(fd); throw error; }
+    return fd;
+}
 /** Creates a file that must not exist. */
 export function createBelow(root: string, path: string, bytes: string | Uint8Array, {mode = 0o666,folders,flush}: Writing = {}) {
     const {folder,name} = parted(path);
     makeFolders(root,folder,folders);
-    within(root,folder,({at,verify}) => {
-        const target = join(at,name);
-        verify();
-        const fd = openSync(target,"wx",mode);
+    within(root,folder,held => {
+        const target = join(held.at,name), fd = openNew(held,name,mode);
         try { try { fill(fd,bytes,flush); } finally { closeSync(fd); } }
         catch (error) {
             try { unlinkSync(target); } catch { /* already deleted */ }
@@ -294,8 +305,7 @@ export function overwriteBelow(root: string, path: string, bytes: string | Uint8
         try { fd = openIn(held,name,constants.O_WRONLY | quiet | noLink); }
         catch (error) {
             if (codeOf(error) !== "ENOENT") throw error;
-            held.verify();
-            fd = openSync(join(held.at,name),"wx",mode);
+            fd = openNew(held,name,mode);
         }
         try {
             ftruncateSync(fd);
