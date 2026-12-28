@@ -402,6 +402,17 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             if (event === "StopFailure" && unreported(s)) question(s,"failed");
             tell(s);
         },
+        /** The user has decided what its CLI asked about the use of a tool. `key`: which one. A CLI that does not say it is only believed if it asked one thing.
+         *  Without this it would seem to wait until that tool has ended. */
+        answered(caller: string, key?: string) {
+            const s = find(caller), open = asked.get(caller);
+            if (!s || s.activity?.state !== "waiting") return;
+            const left = open?.tools.filter(t => key === undefined ? open.tools.length > 1 : t.key !== key) ?? [];
+            if (left.length) return void asked.set(caller,{since:open!.since,tools:left});
+            asked.delete(caller);
+            s.activity = {state:"working",since:host.now()};
+            tell(s);
+        },
         /** Whether it has its first prompt and still said nothing about it. */
         isStarting(id: string) { const s = find(id); return !!s?.starting && !s.activity && working(s); },
         /** A CLI that asks something before it begins, such as whether the folder is trusted, runs no hook until it has the answer. */

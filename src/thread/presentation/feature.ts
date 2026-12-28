@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { SessionWork } from "../../board/domain/index.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { StartSession } from "../../server/composition/sessions.js";
-import { asWords, commandWords, isCommand } from "../../slash-words.js";
+import { commandWords, isCommand, onlyWords } from "../../slash-words.js";
 import { AgentError } from "../../agent/domain/session.js";
 import { action, reading, typed, type FeatureFactory } from "../../server/presentation/feature.js";
 import { startWork } from "../../server/presentation/start-work.js";
@@ -14,7 +14,7 @@ import { keptTalks } from "../../talk/adapters/kept.js";
 import { createHandover } from "../../talk/presentation/attach.js";
 import { threadStore, type ThreadStore } from "../adapters/store.js";
 import { createThreads, type ListedSession, type PastTalk } from "../application/index.js";
-import { fitsCommand, mainTitle, together } from "../domain/index.js";
+import { fitsCommand, localTime, mainTitle, together } from "../domain/index.js";
 import { registerThreadTools } from "./tools.js";
 
 /** What can change how the work of a thread goes. */
@@ -37,13 +37,13 @@ export const createThreadFeature: FeatureFactory = context => {
     const home = (project: string) => homeId(project,known());
     const store = (project: string) => { const found = stores.get(project) ?? threadStore(project); stores.set(project,found); return found; };
     const registry = (project: string) => services.delegation?.registry(project);
-    const threads = createThreads({store,registry,report,now:Date.now,time:at => new Date(at).toISOString().slice(0,16),id:randomUUID,kept:keptTalks(),later:(ms,run) => { setTimeout(run,ms).unref(); },
+    const threads = createThreads({store,registry,report,now:Date.now,time:localTime,id:randomUUID,kept:keptTalks(),later:(ms,run) => { setTimeout(run,ms).unref(); },
         changed:project => { events.publish({type:"thread.changed",project}); },
         list:async project => (await Promise.all(family(project,known()).map(async id => ((await sessions.list(id)).sessions as ListedSession[]).map(s => id === project ? s : {...s,project:id})))).flat(),
         async past(project) {
             const {folders,incomplete} = await sessions.pastFolders(), all = known();
             const own = folders.filter(f => { const at = f.loose ? undefined : homeOfFolder(f,all); return f.loose ? f.project === project : at && "project" in at && at.project.id === project; });
-            return {incomplete,talks:own.flatMap(({talks,loose:_loose,checkout,...folder}) => talks.map((talk): PastTalk => ({...talk,...(checkout === undefined ? {} : {checkout}),
+            return {incomplete,older:own.some(f => f.older),talks:own.flatMap(({talks,loose:_loose,older:_older,checkout,...folder}) => talks.map((talk): PastTalk => ({...talk,...(checkout === undefined ? {} : {checkout}),
                 ...(folder.project === undefined || folder.project === project ? {} : {project:folder.project}),...(folder.origin === undefined ? {} : {folder})})))};
         },
         conversations:ids => services.accounts?.conversationsOf?.(ids) ?? new Map<string,string>(),
@@ -57,7 +57,7 @@ export const createThreadFeature: FeatureFactory = context => {
             return all.map(s => ({...(found.get(s.id) ?? {session:s.id,project:of(s),asks:false,tasks:[]}),...(open(s) ? {asks:true} : {}),begun:s.mode === "pipe" || registry(of(s))?.prompted(s.id) !== undefined}));
         },
         place:project => usual(project).environment,
-        begin:async request => (await opening(request.project,request.project,() => startWork(context,{...request,text:asWords(request.text),client}))).session,
+        begin:async request => (await opening(request.project,request.project,() => startWork(context,{...request,text:onlyWords(request.text),client}))).session,
         resume:(project,from,requestId) => again(project,from,requestId),
         shown:(project,session,since) => services.talk?.since(project,session,since) ?? [],
         hand:(project,from,text) => handover(project,from ? placeOf(project,from) : {project,...usual(project)},text),

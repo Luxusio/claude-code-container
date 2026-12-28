@@ -195,7 +195,10 @@ export function createAssistant(ports: Ports) {
         ended(answer: string, reason: string, entryOf: (part: string) => string = () => id()) {
             const once = (content: Parameters<typeof add>[0], own: string) => { if (!log.find(own)) add(content,own); };
             reached(handed().map(e => e.id),"read");
-            if (link?.since !== undefined) for (const {rule,name} of ports.made(link.session,link.since)) once({kind:"automation",rule,text:name},entryOf("automation " + rule));
+            // After a restart in the middle of the turn only the conversation knows since when: the words that it answers.
+            const {turn,engine:own} = state.read(), since = link?.since ?? (turn?.[0] === undefined ? undefined : log.find(turn[0])?.at);
+            if (since !== undefined && own) for (const {rule,name} of ports.made(own.session,since))
+                if (link?.since !== undefined || !log.entries().some(e => e.kind === "automation" && e.rule === rule && e.at >= since)) once({kind:"automation",rule,text:name},entryOf("automation " + rule));
             const hasFailed = reason === "error" || reason === "refusal";
             if (answer.trim()) {
                 const own = entryOf("answer");

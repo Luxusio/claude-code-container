@@ -44,6 +44,8 @@ function needed(from, name) {
 }
 /** Ends once the CLI has it. */
 const say = answer => new Promise((done,fail) => { process.stdout.write(JSON.stringify(answer) + "\n",error => { if (error) fail(error); else done(); }); });
+/** Tells a use of a tool from others. Claude adds the answers to what it asks itself. */
+const useOf = e => createHash("sha256").update(JSON.stringify([e.tool_name,e.agent_id ?? "",["AskUserQuestion","ExitPlanMode"].includes(e.tool_name) ? "" : e.tool_input ?? ""])).digest("hex");
 const caller = process.ppid;
 let looked = Date.now();
 /** Nobody waits for the answer any more. */
@@ -84,9 +86,8 @@ const all = {
     async activity() {
         const e = await event(), seen = {event:needed(e,"hook_event_name"),type:start(String(e.notification_type || ""),200)};
         if (seen.event === "UserPromptSubmit" && typeof e.prompt === "string") seen.prompt = createHash("sha256").update(e.prompt).digest("hex");
-        // The end of the tool that asked the user shows the answer, that of another one beside it does not. Its input is only hashed. Claude adds the answers to what it asks itself.
-        if (typeof e.tool_name === "string") seen.tool = {key:createHash("sha256").update(JSON.stringify([e.tool_name,e.agent_id ?? "",
-            ["AskUserQuestion","ExitPlanMode"].includes(e.tool_name) ? "" : e.tool_input ?? ""])).digest("hex"),...(e.agent_id ? {agent:start(String(e.agent_id),128)} : {}),...(e.duration_ms >= 0 ? {took:e.duration_ms} : {})};
+        // The end of the tool that asked the user shows the answer, that of another one beside it does not. Its input is only hashed.
+        if (typeof e.tool_name === "string") seen.tool = {key:useOf(e),...(e.agent_id ? {agent:start(String(e.agent_id),128)} : {}),...(e.duration_ms >= 0 ? {took:e.duration_ms} : {})};
         if (!(await ask("/activity",seen)).name) return;
         const line = e.prompt.split(/[\n\v\f\r\x1c-\x1e\x85\u2028\u2029]/).map(l => l.trim()).find(Boolean);
         if (line) await ask("/name",{line:start(line,200)});
@@ -165,7 +166,7 @@ const all = {
     /** Tells CCC what Claude asks the user before it uses a tool, while the terminal shows the same question. As documented, whoever decides first
      *  counts. Without an answer it prints nothing, and the question stays in the terminal. Of long arguments CCC gets the beginning. */
     async asking() {
-        const e = await event(), tool = needed(e,"tool_name"), given = e.tool_input ?? {}, data = {id:randomUUID(),tool,about:{},...(e.agent_id ? {agent:start(String(e.agent_id),128)} : {})};
+        const e = await event(), tool = needed(e,"tool_name"), given = e.tool_input ?? {}, data = {id:randomUUID(),tool,key:useOf(e),about:{},...(e.agent_id ? {agent:start(String(e.agent_id),128)} : {})};
         if (tool === "AskUserQuestion") {
             data.choices = given.questions.map(q => ({question:q.question,header:q.header || "",many:Boolean(q.multiSelect),
                 options:q.options.map(o => ({label:o.label,description:o.description || ""}))}));
