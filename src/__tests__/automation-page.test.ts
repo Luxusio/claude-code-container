@@ -74,3 +74,18 @@ it("lets the user try a rule that is off, and does not turn it on by that", asyn
     expect(await start({off:true})).toMatchObject({status:200,body:{run:expect.any(String)}});
     expect((await call("automationRead",{rule:made.id})).body).toMatchObject({enabled:false,active:1});
 });
+
+it("names every value that a condition or a text can use in the language of the user", async () => {
+    interface Shape { title?: string; properties?: Record<string,Shape>; items?: Shape }
+    interface Offer { id?: string; type?: string; output: Shape }
+    const {body} = await call("automationCatalog") as {body: Record<"operations" | "triggers" | "events",Offer[]>}, unnamed: string[] = [];
+    const look = (shape: Shape, path: string) => {
+        for (const [key,child] of Object.entries(shape.properties ?? {})) {
+            if (!/[가-힣]/.test(child.title ?? "")) unnamed.push(path + "." + key);
+            look(child,path + "." + key);
+        }
+        if (shape.items) look(shape.items,path);
+    };
+    for (const {id,type,output} of [...body.operations,...body.triggers,...body.events]) look(output,id ?? type!);
+    expect(unnamed).toEqual([]);
+});
