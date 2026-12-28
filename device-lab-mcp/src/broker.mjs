@@ -1,3 +1,4 @@
+import { sameOpenedFile, statOfOpened, statOfPath } from "@ccc/device-lab/providers/adapters/state/file-identity.mjs";
 import { readBrokerOwnerSecret } from "@ccc/device-lab/providers/state/broker-owner-secret.mjs";
 import { createBrokerSupervision } from "./application/broker-supervision.mjs";
 import { brokerUsers } from "./adapters/broker-users.mjs";
@@ -10,7 +11,7 @@ import { createWaitBudget } from "@ccc/device-lab/providers/wait-budget.mjs";
 import { AsyncLocalStorage } from "async_hooks";
 import { createHash, createHmac, randomBytes } from "crypto";
 import { spawn, spawnSync } from "child_process";
-import { accessSync, closeSync, constants as fsConstants, existsSync, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, readlinkSync, unlinkSync } from "fs";
+import { accessSync, closeSync, constants as fsConstants, existsSync, fchmodSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, readlinkSync, unlinkSync } from "fs";
 import { Agent as HttpAgent, request as httpRequest } from "http";
 import { homedir } from "os";
 import { delimiter, dirname, join, resolve } from "path";
@@ -226,11 +227,9 @@ function createBrokerLogFile(owner) {
         let descriptor = null;
         try {
             descriptor = openSync(path, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | noFollow, 0o600);
-            const opened = fstatSync(descriptor);
-            const current = lstatSync(path);
-            if (!opened.isFile() || !current.isFile() || current.isSymbolicLink() || opened.nlink !== 1 || current.nlink !== 1
-                || (opened.dev !== 0 && current.dev !== 0 && opened.dev !== current.dev)
-                || (opened.ino !== 0 && current.ino !== 0 && opened.ino !== current.ino)) {
+            const opened = statOfOpened(descriptor);
+            const current = statOfPath(path);
+            if (!sameOpenedFile(opened, current)) {
                 throw new Error("broker-log-file-invalid");
             }
             try { fchmodSync(descriptor, 0o600); } catch { /* best effort on non-POSIX filesystems */ }
@@ -598,16 +597,15 @@ export function brokerLogTail(logPath, limit = 1000) {
         if (!brokerLogDirectoryValid()) return "";
         const noFollow = typeof fsConstants.O_NOFOLLOW === "number" ? fsConstants.O_NOFOLLOW : 0;
         descriptor = openSync(logPath, fsConstants.O_RDONLY | noFollow);
-        const opened = fstatSync(descriptor);
-        const current = lstatSync(logPath);
-        if (!opened.isFile() || !current.isFile() || current.isSymbolicLink() || opened.nlink !== 1 || current.nlink !== 1
-            || (opened.dev !== 0 && current.dev !== 0 && opened.dev !== current.dev)
-            || (opened.ino !== 0 && current.ino !== 0 && opened.ino !== current.ino)) return "";
-        const length = Math.min(BROKER_LOG_TAIL_READ_LIMIT_BYTES, opened.size);
+        const opened = statOfOpened(descriptor);
+        const current = statOfPath(logPath);
+        if (!sameOpenedFile(opened, current)) return "";
+        const size = Number(opened.size);
+        const length = Math.min(BROKER_LOG_TAIL_READ_LIMIT_BYTES, size);
         const buffer = Buffer.allocUnsafe(length);
         let total = 0;
         while (total < length) {
-            const count = readSync(descriptor, buffer, total, length - total, opened.size - length + total);
+            const count = readSync(descriptor, buffer, total, length - total, size - length + total);
             if (count === 0) break;
             total += count;
         }
