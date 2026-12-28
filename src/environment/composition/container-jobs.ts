@@ -12,11 +12,12 @@ import { cleanupOwnerDevices } from "../../device-lab-cleanup.js";
 import { ensureDockerRunning, getContainerName, inspectSessionContainerOwnership, prepareProjectContainerStartup } from "../../docker.js";
 import { hostSocketAllowed } from "../../docker-access.js";
 import { normalizeProfile } from "../../home-layout.js";
-import { getSessionLockClaimsForContainer, observeActiveSessionsForContainer, withContainerLifecycleLock } from "../../session.js";
+import { getSessionLockClaimsForContainer, observeActiveSessionsForContainer, withContainerLifecycleLock, withProjectFamilyLifecycleLock } from "../../session.js";
 import { getProjectId } from "../../utils.js";
 import { runWorktreeLifecycleOperation } from "../../workspace/composition/worktree-lifecycle.js";
+import { createNativeWorkspaceCliContainerRuntime } from "../../workspace/adapters/workspace-cli-container-runtime.js";
 import { isWorktreeWorkspace } from "../../worktree.js";
-import { claimKey, containerPrefix, containerRunning, internal, keeper, leftContainer, observeContainer, readClaim } from "../adapters/container.js";
+import { claimKey, containerPrefix, containerRunning, internal, keeper, leftContainer, leftWithName, observeContainer, readClaim } from "../adapters/container.js";
 import { untilEnded } from "../application/keeper.js";
 import type { Job, Phase } from "../domain/environment.js";
 
@@ -164,4 +165,21 @@ export async function replace(job: Job, progress: Progress, ready: () => void) {
     await released(job);
     try { await prepare(job,progress,ready); }
     catch (error) { throw new JobError("not-recreated","The old container was removed, but the new one could not be prepared. " + (error as Error).message); }
+}
+
+/** Deletes these containers of a folder that is gone, as `ccc @branch rm` does. Answers those that stay. */
+export function discard(root: string, names: string[]): string[] {
+    const runtime = createNativeWorkspaceCliContainerRuntime(), own = getContainerName(root);
+    return withProjectFamilyLifecycleLock(getProjectId(root),() => names.filter(name => {
+        try {
+            const found = name === own || name.startsWith(own + "--p--") ? leftWithName(root,name) : undefined;
+            // The user agreed to delete containers that stood still.
+            if (found === undefined || found?.running) throw new Error(found ? "It runs again." : "It could not be verified as one of this folder.");
+            if (found) runtime.remove(found.containerId);
+            return false;
+        } catch (error) {
+            console.error(`[ccc] The container ${name} was not deleted: ${(error as Error).message}`);
+            return true;
+        }
+    }));
 }

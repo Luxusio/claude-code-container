@@ -67,7 +67,8 @@ export const environmentFeature = (launcher?: WorkerLauncher): FeatureFactory =>
         later(milliseconds,run) { const timer = setTimeout(run,milliseconds); return () => clearTimeout(timer); },
     });
     const folders = folderRequests(context,change => processes.folder(change),requestStore()), rootOf = (at: {project: string; checkout?: string}) => projects.resolve(at.project,at.checkout).checkout.path;
-    context.services.environments = {standard:environments.standard,ready:environments.ready,tools:folders.tools};
+    context.services.environments = {standard:environments.standard,ready:environments.ready,tools:folders.tools,
+        discard:(path,names) => processes.discard(path,names).catch(error => { report(error); return names; })};
     return {
         actions:{
             environmentList:reading(z.strictObject({project:z.uuid().optional()}),({project}) => environments.list(project)),

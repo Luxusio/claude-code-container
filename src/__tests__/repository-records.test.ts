@@ -3,7 +3,8 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { nativePlaces } from "../repository/adapters/places.js";
 import { objections } from "../repository/domain/removal.js";
-import { outsideUsers, runningContainers } from "../repository/adapters/users.js";
+import { getContainerName } from "../docker.js";
+import { outsideUsers, runningContainers, stoppedContainers } from "../repository/adapters/users.js";
 import { createRepositoryFeature } from "../repository/presentation/feature.js";
 import { systemFolders } from "./helpers/programs.js";
 import { client } from "./helpers/repository-client.js";
@@ -119,6 +120,13 @@ it.skipIf(process.platform === "win32").each([
     writeFileSync(at("bin","docker"),"#!/bin/sh\n" + script + "\n",{mode:0o755});
     vi.stubEnv("PATH",at("bin") + ":/bin:/usr/bin");
     expect(await runningContainers(async () => { throw new Error("The look timed out."); })).toEqual(names);
+});
+
+it.skipIf(process.platform === "win32")("finds the stopped containers of a folder for every profile, and of no other one", async () => {
+    const own = getContainerName(at("work"));
+    writeFileSync(at("bin","docker"),`#!/bin/sh\ncase "$*" in *status=exited*) printf '%s\\n' ${own}--p--b ${own} ${own}x other;; esac\n`,{mode:0o755});
+    vi.stubEnv("PATH",at("bin") + ":/bin:/usr/bin");
+    expect(await stoppedContainers(at("work"),async () => { throw new Error("The look timed out."); })).toEqual([own,own + "--p--b"]);
 });
 
 it("does not name sessions that nobody saw when the container engine does not answer", async () => {

@@ -140,6 +140,12 @@ export interface Ports {
     sessionsIn(path: string, known: readonly string[], connections: {project: string; id: string}[]): Promise<{here: SessionView[]; unlocated: SessionView[]}>;
     /** Sessions of the ccc command and running containers that use this folder. `unknown`: no session, but the containers cannot be asked. */
     outsideUsers(path: string): Promise<number | "unknown">;
+    /** Containers that stand still. Without this port nobody looks for them. */
+    containers?: {
+        stopped(path: string): Promise<string[]>;
+        /** Deletes them after their folder. Answers those that stay. */
+        discard(path: string, names: string[]): Promise<string[]>;
+    };
     /** Throws while something else of CCC still needs this folder or one below it, whether a project has it or not. */
     beforeRemove?(folder: LeavingFolder): Promise<void>;
     /** Keeps sessions from starting in this folder or below it until the returned function is called. Throws while one is starting. */

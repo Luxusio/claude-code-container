@@ -21,7 +21,8 @@ async function answer<T>(work: () => Promise<T> | T): Promise<T> {
     }
 }
 type NeededContext = "projects" | "sessions" | "events" | "operations" | "beforeRemove" | "holdFolder";
-export function nativeRepositories({projects,sessions,events,operations,beforeRemove,holdFolder}: Pick<FeatureContext,NeededContext>,
+type MoreContext = Partial<Pick<FeatureContext,"services">>;
+export function nativeRepositories({projects,sessions,events,operations,beforeRemove,holdFolder,services}: Pick<FeatureContext,NeededContext> & MoreContext,
     users = outsideUsers) {
     return createRepositories({git:nativeGit,places:nativePlaces,store:nativeStore(),projects,exclusive,guard,outsideUsers:users,
         clock:{id:randomUUID,now:Date.now},
@@ -29,7 +30,7 @@ export function nativeRepositories({projects,sessions,events,operations,beforeRe
         operations:{run:(id,meaning,write,reconcile) => operations.run(id,meaning,() => answer(write),reconcile)},
         busy:busySessions({projects,sessions}),
         changed(project) { events.publish({type:"repository.changed",project}); events.publish({type:"project.changed",project}); }},
-        nativeWorkingCopies({projects,sessions,holdFolder,beforeRemove},users));
+        nativeWorkingCopies({projects,sessions,holdFolder,beforeRemove,services},users));
 }
 
 const project = {project:z.uuid()}, checkout = {...project,checkout:z.uuid()}, requestId = {requestId:z.uuid()}, copy = {...project,copy:z.uuid()};

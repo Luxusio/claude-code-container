@@ -37,9 +37,6 @@
     "rmSync": 7,
     "rmdirSync": 4
   },
-  "src/workspace/adapters/registration.ts": {
-    "renameSync": 1
-  },
   "src/workspace/adapters/stale-registration.ts": {
     "renameSync": 3,
     "rmdirSync": 1,

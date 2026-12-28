@@ -36,6 +36,8 @@ export function worker(launcher = defaultLauncher()) {
     return {
         observe: (root: string, profile: string, left = false) => read(observation,["observe",root,profile,...(left ? ["left"] : [])]),
         files: async (container: string) => await read(files,["files",container]) ?? undefined,
+        /** Answers the containers that stay. */
+        discard: (root: string, names: string[]) => read(z.array(z.string()),["discard",root,JSON.stringify(names)]),
         /** How many containers it was changed in. Throws with the reason if one did not take it. */
         async folder(change: FolderChange) {
             const {changed,problem,inUse} = await read(z.object({changed:count.optional(),problem:z.string().optional(),inUse:z.literal(true).optional()}),["folder",JSON.stringify(change)]);

@@ -12,7 +12,7 @@ useRepositoryHome();
 
 /** Nothing else removes a folder at the same time here. */
 const removals: Removals = {during:(_path,work) => work(),isRunning:() => false};
-const service = () => createWorkingCopies({git:nativeGit,places:nativePlaces,store:nativeStore(),projects:{located:() => []} as never,
+const service = (containers?: Parameters<typeof createWorkingCopies>[0]["containers"]) => createWorkingCopies({containers,git:nativeGit,places:nativePlaces,store:nativeStore(),projects:{located:() => []} as never,
     sessionsIn:async () => ({here:[],unlocated:[]}),outsideUsers:async () => 0,removals});
 const branches = (folder: string) => git(folder,"for-each-ref","--format=%(refname:short)","refs/heads").split("\n");
 /** A repository with one more folder on the new branch `x`. */
@@ -44,7 +44,7 @@ it("gives permission to remove only for what the user saw", async () => {
     expect(folders.clear(common,seen,agreed).removal?.deletion).toBeUndefined();
     expect(code(common,seen,{...agreed,deletesBranch:false},{deletion})).toBe("changed");
     const {removal} = folders.clear(common,await folders.look(copy,options),agreed,{deletion});
-    expect(await folders.remove(removal!)).toBe("deleted");
+    expect(await folders.remove(removal!)).toEqual({end:"deleted",containers:[]});
     expect([nativePlaces.exists(copy),branches(folder)]).toEqual([false,["main"]]);
 });
 
@@ -67,4 +67,22 @@ it("takes back only what the same call has made, and only once", async () => {
     git(folder,"worktree","add","--quiet","-b","y",at("mine"));
     await own.takeBack(true);
     expect([nativePlaces.exists(at("mine")),branches(folder)]).toEqual([true,["main","x","y"]]);
+});
+
+it("takes the stopped containers that the user saw with the folder, and names those that stay", async () => {
+    const {copy,link,common,head} = second(), gone: [string,string[],boolean][] = [];
+    let stopped = ["ccc-copy-1","ccc-copy-1--p--work"];
+    const folders = service({stopped:async path => path === copy ? stopped : [],async discard(path,names) {
+        gone.push([path,names,nativePlaces.exists(copy)]);
+        return names.slice(1);
+    }});
+    const seen = await folders.look(copy,{links:link}), agreed = {head,contents:seen.contents};
+    expect(seen.containers).toEqual(stopped);
+    expect(folders.clear(common,seen,{head}).refused?.code).toBe("changed");
+    stopped = [...stopped,"ccc-copy-1--p--new"];
+    expect(folders.clear(common,await folders.look(copy,{links:link}),agreed).refused?.code).toBe("changed");
+    stopped.pop();
+    const {removal} = folders.clear(common,await folders.look(copy,{links:link}),agreed);
+    expect(await folders.remove(removal!)).toEqual({containers:["ccc-copy-1--p--work"]});
+    expect(gone).toEqual([[copy,["ccc-copy-1","ccc-copy-1--p--work"],false]]);
 });
