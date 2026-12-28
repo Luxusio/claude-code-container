@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { _setRuntimeInfoForTest } from "../container-runtime.js";
 import { claimContainer } from "../server/adapters/environments.js";
 import { sessionLockLiveness } from "../session-lock-liveness.js";
 import { coordinator, parseCoordinator, type Coordinator, type SavedCoordinator } from "../agent/adapters/server.js";
@@ -243,6 +244,8 @@ it("builds commands from existing adapters and refuses unclear accounts and cont
     const codex = join(home,"bin",process.platform === "win32" ? "codex.exe" : "codex");
     writeFileSync(codex,"",{mode:0o755});
     vi.stubEnv("PATH",join(home,"bin"));
+    // No container program is in that folder, and this computer may have none.
+    _setRuntimeInfoForTest({runtime:"docker"});
     const base = {provider:"codex" as const,cwd:home,profile:"default",port:4321,key:"k",entry:"/ccc/index.js"};
     const here = agentCommand({...base,environment:"local"});
     // Codex starts through the program that also lets CCC add messages.

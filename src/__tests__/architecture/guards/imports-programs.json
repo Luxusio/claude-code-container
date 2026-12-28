@@ -1,0 +1,98 @@
+{
+  "desktop/src/environment.ts": {
+    "child_process": 1
+  },
+  "desktop/src/main.ts": {
+    "child_process": 1
+  },
+  "desktop/src/program.ts": {
+    "child_process": 1
+  },
+  "desktop/src/server.ts": {
+    "child_process": 1
+  },
+  "device-lab-mcp/src/broker.mjs": {
+    "child_process": 1
+  },
+  "packages/device-lab/providers/commands.mjs": {
+    "child_process": 1
+  },
+  "packages/device-lab/providers/display/x11-live.mjs": {
+    "child_process": 1
+  },
+  "packages/device-lab/providers/state/process-identity.mjs": {
+    "child_process": 1
+  },
+  "packages/device-lab/providers/state/windows-system-powershell.mjs": {
+    "child_process": 1
+  },
+  "packages/device-lab/src/device-lab-broker.ts": {
+    "child_process": 1
+  },
+  "packages/device-lab/src/device-lab-process-identity.ts": {
+    "child_process": 1
+  },
+  "packages/device-lab/src/device-lab/broker/hyper-v/elevated-network-session.ts": {
+    "child_process": 1
+  },
+  "packages/device-lab/src/device-lab/broker/hyper-v/session-pool.ts": {
+    "child_process": 1
+  },
+  "packages/device-lab/src/program-search.ts": {
+    "child_process": 1
+  },
+  "packages/device-lab/src/windows-system-powershell.ts": {
+    "child_process": 1
+  },
+  "src/agent/presentation/cli.ts": {
+    "child_process": 1
+  },
+  "src/clipboard-server.ts": {
+    "child_process": 1
+  },
+  "src/codex-launch.ts": {
+    "child_process": 1
+  },
+  "src/container-command.ts": {
+    "child_process": 1
+  },
+  "src/container-runtime.ts": {
+    "child_process": 1
+  },
+  "src/container/composition/container-exec.ts": {
+    "child_process": 1
+  },
+  "src/device-lab-admin.ts": {
+    "child_process": 1
+  },
+  "src/device-lab-cleanup.ts": {
+    "child_process": 1
+  },
+  "src/doctor.ts": {
+    "child_process": 1
+  },
+  "src/index.ts": {
+    "child_process": 1
+  },
+  "src/network-reach.ts": {
+    "child_process": 1
+  },
+  "src/opencode-data-access.ts": {
+    "child_process": 1
+  },
+  "src/plugin/composition/error-place.ts": {
+    "child_process": 1
+  },
+  "src/process-tree.ts": {
+    "child_process": 1
+  },
+  "src/session-lock-liveness.ts": {
+    "child_process": 1
+  },
+  "src/workspace/composition/worktree-lifecycle.ts": {
+    "child_process": 1
+  },
+  "src/worktree.ts": {
+    "child_process": 1
+  }
+}

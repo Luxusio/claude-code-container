@@ -1,13 +1,14 @@
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanName, firstLine, nameFrom } from "../agent/domain/name.js";
 import { applySettings, generalSettings, namesFromPrompt, portableSettings, readSettingsFile } from "../home/presentation/settings.js";
 import { sessionNames } from "../server/adapters/names.js";
+import { shortFolder } from "./helpers/short-folder.js";
 
 let home: string;
-beforeEach(() => { home = realpathSync(mkdtempSync("/tmp/ccc-n-")); vi.stubEnv("HOME",home); });
+beforeEach(() => { home = shortFolder("ccc-n-"); vi.stubEnv("HOME",home); });
 afterEach(() => { vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); });
 
 it("makes one short clean line of a prompt", () => {
