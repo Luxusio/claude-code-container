@@ -53,6 +53,9 @@
   "packages/device-lab/providers/state/shared-mutation-lock.mjs": {
     "fs": 1
   },
+  "packages/device-lab/providers/state/this-machine.mjs": {
+    "fs": 1
+  },
   "packages/device-lab/providers/state/windows-system-powershell.mjs": {
     "fs": 1
   },

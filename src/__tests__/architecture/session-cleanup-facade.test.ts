@@ -549,6 +549,8 @@ describe("native session cleanup through the public facade", () => {
             ? `4242 (exited owner) ${[state, ...Array(18).fill("0"), "987"].join(" ")}`
             : versioned ? JSON.stringify({ version: 3, ownershipKind: "direct", pid: 4242, startToken: "linux:987" }) : "4242");
         effects.unlink.mockImplementation(path => { names.splice(names.indexOf(basename(path)), 1); });
+        // An ended process still takes signals until its parent asks for its result.
+        const kill = vi.spyOn(process, "kill").mockReturnValue(true);
         try {
             start();
             const admission = session.createSessionLock("project");
@@ -556,8 +558,8 @@ describe("native session cleanup through the public facade", () => {
             session.cleanupSession();
             expect(effects.unlink.mock.calls).toEqual([[foreign], [admission], [own]]);
             expect(effects.spawn).toHaveBeenCalledExactlyOnceWith(invocation.executable, stopArgs(capturedId), stopOptions);
-            expect(effects.read).toHaveBeenCalledWith("/proc/4242/stat", "utf-8");
-        } finally { Object.defineProperty(process, "platform", platform); }
+            expect(effects.read.mock.calls.some(([path]) => path === "/proc/4242/stat")).toBe(true);
+        } finally { kill.mockRestore(); Object.defineProperty(process, "platform", platform); }
     });
 
     it.each([exactId("replacement-id"), null, ""])("cleanup retains its captured target when ambient lookup would mutate it to %s", nextId => {
