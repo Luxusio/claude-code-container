@@ -44,6 +44,10 @@ function renderDoctorReport(report: DoctorReport): void {
                         ? `Registry (v${check.image.version} -- CLI expects v${check.expectedVersion}, run 'ccc' to update)`
                         : `Registry (v${check.image.version})`;
                 break;
+            case "runtime-unknown":
+                name = "Runtime";
+                message = check.reason;
+                break;
             case "container":
                 name = "Container";
                 message = check.state === "running" ? `Running (${check.name})`
