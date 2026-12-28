@@ -421,7 +421,8 @@ class GitPanel implements Panel, Git {
         setButton(this.popButton,{blocked:stopped || (folder.refs?.stashes.length ? "" : "꺼낼 stash가 없습니다.")});
     }
     private branchMenu() {
-        const {status,refs} = this.folder, others = refs?.branches.filter(b => !b.current).slice(0,12) ?? [];
+        // The list of the branches is read after the state, so right after a change it still calls the former one the current one.
+        const {status,refs} = this.folder, others = refs?.branches.filter(b => b.name !== status?.branch).slice(0,12) ?? [];
         this.menu(this.branch,[
             ...(status?.head ? [{label:"새 브랜치",run:() => this.branchActions.create(status.head)}] : []),
             ...others.map(b => ({label:"전환: " + b.name,run:() => this.branchActions.switchTo(b)})),

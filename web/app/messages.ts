@@ -137,7 +137,7 @@ Object.assign(common,{
 });
 titlesByCode.push(["engine-","Docker를 사용할 수 없습니다"],["account-","계정을 사용할 수 없습니다"],["git-","Git이 작업을 끝내지 못했습니다"],
     ["remote-","원격 저장소에 연결하지 못했습니다"],
-    ["login-","원격 저장소에 로그인하지 못했습니다"],["host-","서버를 확인하지 못했습니다"],["push-","원격 저장소가 받지 않았습니다"],["fetch-","원격 저장소에서 가져오지 못했습니다"],["disk","디스크에 저장하지 못했습니다"],["runtime-missing","필요한 도구가 없습니다"],["state-unreadable","저장한 상태를 읽지 못했습니다"],["not-responding","CCC 서버가 응답하지 않습니다"],
+    ["login-","원격 저장소에 로그인하지 못했습니다"],["host-","서버를 확인하지 못했습니다"],["push-","Push하지 못했습니다"],["fetch-","원격 저장소에서 가져오지 못했습니다"],["disk","디스크에 저장하지 못했습니다"],["runtime-missing","필요한 도구가 없습니다"],["state-unreadable","저장한 상태를 읽지 못했습니다"],["not-responding","CCC 서버가 응답하지 않습니다"],
     ["terminals-exhausted","터미널을 더 열 수 없습니다"],["archive-refused","보관하지 못했습니다"],["folder-not-shown","폴더를 열지 못했습니다"],["attachment-","파일을 전달하지 못했습니다"],["image-undelivered","이미지를 전달하지 못했습니다"],
     ["environment-","실행 환경을 확인하지 못했습니다"],["prepare-","컨테이너를 준비하지 못했습니다"],["not-recreated","컨테이너를 다시 만들지 못했습니다"],["undelivered","터미널에 연결하지 못했습니다"],["time","시간 안에 끝나지 않았습니다"],
     ["stage-","변경을 고르지 못했습니다"],["unstage-","변경을 빼지 못했습니다"],["commit-","커밋하지 못했습니다"],["branch-","Git이 작업을 끝내지 못했습니다"],["job-","맡긴 일을 끝내지 못했습니다"],["login","로그인이 필요합니다"],["limited","요청이 잠시 제한되었습니다"],["unreachable","서비스에 연결하지 못했습니다"],["refused","서비스가 거부했습니다"],["not-saved","저장하지 못했습니다"],["not-readable","읽지 못했습니다"],["switch-","브랜치를 바꾸지 못했습니다"],["stash-partial","변경을 모두 되돌리지 못했습니다"],["stash-","Git이 작업을 끝내지 못했습니다"],

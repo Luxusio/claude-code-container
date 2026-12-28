@@ -9,6 +9,9 @@
 .ui-notice{padding:11px 14px;border:1px solid var(--edge);border-radius:var(--radius-group);background:var(--bg-group);color:var(--text);overflow-wrap:anywhere}
 .ui-notice strong{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;font-weight:600}.ui-notice code{color:inherit;font:var(--size-small) var(--mono);user-select:all}
 .ui-notice p{margin:2px 0 0;white-space:pre-wrap}
+/* A box that is filled from below shows its end until somebody scrolls. */
+.ui-notice .ui-output{display:flex;flex-direction:column-reverse;max-height:min(160px,25dvh);overflow:auto;margin:6px 0 0;padding:7px;border-radius:var(--radius);background:var(--bg-code);color:var(--text)}
+.ui-output code{white-space:pre-wrap;overflow-wrap:anywhere;font:var(--size-small)/1.5 var(--mono);user-select:text}
 .ui-notice:is(.state,.outside,.unsure){background:var(--yellow-soft)}.ui-notice:is(.state,.outside,.unsure) strong{color:var(--yellow)}
 .ui-notice.defect{background:var(--alert);color:var(--on-alert)}.ui-notice.defect .ui-quiet{color:inherit}
 .ui-notice.strip{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;min-height:37px;padding:4px 12px;border-width:1px 0 0;border-radius:0;font-size:var(--size-small)}

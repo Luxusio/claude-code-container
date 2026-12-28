@@ -27,7 +27,9 @@ const ways: Record<Kind,string> = {
 };
 /** Whether a text says what to do, or that nothing is left to do. A test holds every text of the page to that. */
 export const saysWay = (text: string) => /세요(?=[.,\s)]|$)|할 일은 없습니다/.test(text);
-const withWay = (text: string, kind: Kind, next?: Next) => next || saysWay(text) ? text : text + (/[.!?)]$/.test(text) ? " " : /\n/.test(text) ? "\n" : ". ") + ways[kind];
+const withWay = (text: string, {kind,next,output}: Pick<Explained,"kind" | "next" | "output">) => next || saysWay(text) ? text
+    // The program has said what it wants, and waiting does not give it that.
+    : text + (/[.!?)]$/.test(text) ? " " : /\n/.test(text) ? "\n" : ". ") + (output && kind === "outside" ? "아래에 나온 이유를 확인해 고친 뒤 다시 시도하세요." : ways[kind]);
 /** For a code that nobody wrote a text for. */
 const general: Record<Kind,string> = {
     input:"입력하거나 고른 내용을 확인한 뒤 다시 시도하세요.",
@@ -109,7 +111,7 @@ const cancelled = (error: unknown) => error instanceof RequestError ? error.code
  *  `about` comes before the text of every kind. `why` replaces that text, for a place that knows more about the object. */
 export function explain(error: unknown, about = "", why?: string): Explained | undefined {
     const shown = describe(error);
-    return shown && {...shown,text:(about && about + " ") + (why === undefined ? shown.text : withWay(why,shown.kind,shown.next))};
+    return shown && {...shown,text:(about && about + " ") + (why === undefined ? shown.text : withWay(why,shown))};
 }
 function describe(error: unknown): Explained | undefined {
     if (cancelled(error) || wasTold(error)) return undefined;
@@ -126,7 +128,8 @@ function describe(error: unknown): Explained | undefined {
     const own = registered(action,code), step = Object.hasOwn(steps,code) ? steps[code] : undefined, way = own?.next ?? (typeof step === "function" ? step(details) : step);
     const next = way && error.about ? {...way,scope:{...placeOf(error.about),...way.scope}} : way;
     const title = kind === "outside" ? titlesByCode.find(([start]) => code.startsWith(start))?.[1] ?? titles.outside : titles[kind];
-    return {kind,title,text:withWay(textOf(own?.text,code,kind,original,details),kind,next),...(next ? {next} : {}),...(useless.has(code) ? {useless:true} : {})};
+    const output = typeof details.output === "string" && details.output ? {output:details.output} : {};
+    return {kind,title,text:withWay(textOf(own?.text,code,kind,original,details),{kind,next,...output}),...output,...(next ? {next} : {}),...(useless.has(code) ? {useless:true} : {})};
 }
 /** One sentence about a refusal. `own`: what its feature says about the code. */
 export function textOf(own: Words | undefined, code: string, kind: Kind, original: string, details: Record<string,unknown> = {}) {
