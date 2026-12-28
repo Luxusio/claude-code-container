@@ -447,3 +447,5 @@ export function createSessions(ports: SessionPorts) {
     };
 }
 export type Sessions = ReturnType<typeof createSessions>;
+/** For everything in this server that is no window. The first window that shows such a session may type at once. */
+export const withoutWindow = (sessions: Sessions, client: string): Sessions => ({...sessions,start:request => sessions.start({...request,client})});

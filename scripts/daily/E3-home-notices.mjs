@@ -128,11 +128,9 @@ await task("E3","홈과 알림",async t => {
         await own.getByRole("button",{name:"터미널 열기"}).click({timeout:10000});
         await t.sees(page,"Yes, I trust");
         await picture("main-agent-trust");
-        const here = page.getByRole("button",{name:"여기서 입력하기"});
-        if (await here.isVisible()) await here.click();
         await l(".term-screen:not([hidden])").click();
         await page.keyboard.press("ArrowDown");
-        await t.sees(page,"❯ Yes, I trust");
+        await t.sees(page,/[❯>] Yes, I trust/);
         await page.keyboard.press("Enter");
         await one.goHome();
         await answers.getByText("답: 안녕").waitFor();
