@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync, renameSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { slashes } from "../../git/adapters/files.js";
 import { hostGit } from "../../git/adapters/host-git.js";
 import { namedPlace } from "../../real-path.js";
 import {
@@ -183,7 +184,7 @@ export function removeRegisteredWorktree(
             throw new Error(`Worktree registration ownership changed before deletion: ${worktreePath}`);
         }
         assertTargetGeneration();
-        const args = ["worktree", "remove", quarantine.path];
+        const args = ["worktree", "remove", slashes(quarantine.path)];
         if (force) args.push("--force");
         quarantine.note.change({ state: "deleting" });
         const removed = hostGit(

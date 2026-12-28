@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { devNull } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
-import { leadsAway } from "../../process/adapters/git-places.js";
+import { insteadOfGit } from "../../process/adapters/git-places.js";
 import { awayText, isOwnDirectory } from "./files.js";
 import { strayIn } from "./links.js";
 import { neverStarted, withoutCommandAddresses, withoutSubmodules } from "./process.js";
@@ -37,9 +37,10 @@ const failure = (message: string) => ({ pid: 0, output: [null, "", message], std
 const startProgram = ((command: string, args: string[], options: GitOptions) => {
     if (command === "git") {
         // Every call begins with these options.
-        const [first, second] = args.slice(NEVER_STARTED.length), directory = first === "--git-dir" ? second : /^--git-dir=(.*)$/s.exec(first)?.[1];
-        const away = leadsAway(options.cwd ?? ".", { ...(options.env ?? process.env), ...(directory === undefined ? {} : { GIT_DIR: directory }) });
-        if (away) return failure(`${awayText(away)}\n`);
+        const own = args.slice(NEVER_STARTED.length), [first, second] = own, directory = first === "--git-dir" ? second : /^--git-dir=(.*)$/s.exec(first)?.[1];
+        const instead = insteadOfGit(options.cwd ?? ".", { ...(options.env ?? process.env), ...(directory === undefined ? {} : { GIT_DIR: directory }) },
+            directory === undefined ? own : own.slice(first === "--git-dir" ? 2 : 1));
+        if (instead) return instead.list === undefined ? failure(`${awayText(instead.away)}\n`) : { ...failure(""), stdout: instead.list, status: 0 };
     }
     return spawnSync(command, args, { windowsHide: true, ...options });
 }) as typeof spawnSync;

@@ -5,16 +5,16 @@ import { parseWorktrees, type WorktreeRecord } from "../../git/domain/porcelain.
 import { sameObservedPath } from "./file-identity.js";
 import { gitFailureReason, pasteableArgument, terminalSafe } from "./terminal-text.js";
 
-/** Every working tree that Git lists for a repository, the main one first. Undefined if Git cannot say. */
+/** Every working tree that Git lists for a repository, the main one first, without those on another computer. Undefined if Git cannot say. */
 export function listWorktrees(options: GitOptions, ...directory: string[]): WorktreeRecord[] | undefined {
     const list = (...separator: string[]) => hostGit("git", [...directory, "worktree", "list", "--porcelain", ...separator], {
         ...options, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"],
     });
-    const listed = list("-z");
-    if (!listed.error && listed.status === 0) return parseWorktrees(listed.stdout);
+    const here = (text: string) => parseWorktrees(text).filter(({ away }) => !away), listed = list("-z");
+    if (!listed.error && listed.status === 0) return here(listed.stdout);
     // Git before 2.36 has only lines.
     const lines = listed.status === 129 ? list() : listed;
-    return lines.error || lines.status !== 0 ? undefined : parseWorktrees(lines.stdout.replace(/\r?\n/g, "\0"));
+    return lines.error || lines.status !== 0 ? undefined : here(lines.stdout.replace(/\r?\n/g, "\0"));
 }
 
 export const currentRefArguments = ["symbolic-ref", "--quiet", "HEAD"];

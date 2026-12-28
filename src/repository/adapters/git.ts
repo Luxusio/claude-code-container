@@ -10,7 +10,7 @@ import { parseTodo } from "../../git/domain/porcelain.js";
 import { RepositoryError, type Base } from "../domain/index.js";
 import type { Git, Status } from "../ports/index.js";
 import { movedBack, tryMove } from "./moving.js";
-import { clone, correctMarker, explain, line, linked, output, readLink, real, run, temporaryPlace, text, view, type Result, type View } from "./safe-git.js";
+import { clone, correctMarker, explain, line, linked, named, output, readLink, real, run, slashes, temporaryPlace, text, view, type Result, type View } from "./safe-git.js";
 
 /** The real settings, only for questions that never run a hook, a filter, a transport or another program named in the repository. */
 const query = (common: string, args: Args<"safe" | "note">) => run(args,common,{GIT_DIR:common});
@@ -86,12 +86,12 @@ async function lonely({read}: View, tips: string[], places: string[], limit: num
     return {unpushed,commits};
 }
 const worktrees = async (read: Read) => (await worktreeList(read))
-    .map(({path,branch}) => ({path:real(path) ?? path,branch:branch?.replace(/^refs\/heads\//,"")}));
+    .map(({path,branch,away}) => ({path:away ? path : real(path) ?? path,branch:branch?.replace(/^refs\/heads\//,""),...(away ? {away} : {})}));
 /** The remote had these at the last fetch, also one in the background by `git maintenance`. */
 const remote = ["--remotes","--glob=refs/prefetch"];
 /** Folders that work with a repository and would be left without it. Asked with the private settings, because the real
  *  ones of a submodule name its folder, and Git stops if that is gone. */
-const users = async ({read}: View) => (await worktrees(read)).slice(1).filter(w => existsSync(w.path)).map(w => w.path);
+const users = async ({read}: View) => (await worktrees(read)).slice(1).filter(w => w.away || existsSync(w.path)).map(w => w.path);
 /** Git takes objects that it cannot read for missing ones. With those of its own refs it fails here instead. */
 const readableRefs = ({read}: View) => read(["rev-list","--max-count=1","--all","--"]);
 /**
@@ -447,7 +447,7 @@ export const nativeGit: Git = {
     async followers(common, name) {
         return (await inside(common,["for-each-ref","--format=%(refname)%09%(objectname)%09%(upstream)%09%(worktreepath)","refs/heads"])).split("\n").filter(Boolean).flatMap(row => {
             const [ref,sha,upstream,...path] = row.split("\t"), folder = path.join("\t");
-            return ref === "refs/heads/" + name || upstream === "refs/remotes/origin/" + name ? [{ref,sha,...(folder ? {path:real(folder) ?? folder} : {})}] : [];
+            return ref === "refs/heads/" + name || upstream === "refs/remotes/origin/" + name ? [{ref,sha,...(folder ? {path:named(common,folder) ?? folder} : {})}] : [];
         });
     },
     async branch(common, name) {
@@ -510,7 +510,7 @@ export const nativeGit: Git = {
             await tryMove(path);
             absoluteLink(path);
         }
-        const answer = await lasting(["worktree","remove",...(force ? ["--force"] : []),path],10 * 60000,path);
+        const answer = await lasting(["worktree","remove",...(force ? ["--force"] : []),slashes(path)],10 * 60000,path);
         // Git for Windows leaves long paths and links to folders behind, some without an error, and forgets the copy all the same.
         if (windows && existsSync(path) && !existsSync(join(path,".git")) && !(await worktrees(args => inside(common,args as Args<"safe">))).some(w => w.path === path)) {
             try { rmSync(path,{recursive:true,force:true,maxRetries:5,retryDelay:200}); }
