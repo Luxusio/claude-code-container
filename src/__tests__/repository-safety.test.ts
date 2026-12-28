@@ -554,7 +554,7 @@ describe("settings and files that a session in a container can write", () => {
         // Git before 2.48 did this.
         writeFileSync(at("bin/git"),readFileSync(at("bin/git"),"utf8").replace(/exec .*\n$/,`case " $* " in *" worktree add "*) "${"$"}{REAL}" "$@" && echo "gitdir: $GIT_COMMON_DIR/worktrees/work--job" > "${work}--job/.git"; exit;; esac\nexec "${"$"}{REAL}" "$@"\n`).replace("#!/bin/sh","#!/bin/sh\nREAL=" + realGit));
         const {checkouts:[copy]} = await prepare(repositories,p,{repository:repositories.list(p)[0].id,mode:"fork",branch:"job"});
-        expect(readFileSync(join(copy.path,".git"),"utf8")).toBe("gitdir: " + join(work,".git/worktrees/work--job") + "\n");
+        expect(readFileSync(join(copy.path,".git"),"utf8")).toBe("gitdir: " + join(work,".git/worktrees/work--job").replaceAll("\\","/") + "\n");
         expect((await repositories.overview(p)).folders[1]).toMatchObject({branch:"job",changes:0});
     });
     it("still tell Git that a repository has no files of its own", async () => {

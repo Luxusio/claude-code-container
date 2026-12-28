@@ -921,7 +921,7 @@ describe('workspaceRemovalFailureNote', () => {
     // Measured: following "delete the directory yourself" leaves a registration in the source
     // still holding the branch. `ccc @<branch>` takes it over, or names the commands — run end to end.
     const note = workspaceRemovalFailureNote(ownership, true)!
-    expect(note).toContain('run `ccc @<branch>` in the source folder')
+    expect(note).toMatch(/run `ccc ("?)@<branch>\1` in the source folder/)
     expect(note, 'and what it does').toContain('names the commands that free it')
     expect(note, 'and nothing that forgets other working trees').not.toContain('prune')
   })
