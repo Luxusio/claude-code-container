@@ -84,7 +84,7 @@ it("reads what Codex adds, and keeps what the user wrote about a tag", () => {
 it("counts only their own words as said by the user", () => {
     const [entry] = claude(relay,{origin:{kind:"task-notification"}}) as TalkEntry[], [task] = claude("<task-notification><summary>x</summary></task-notification>",{origin:{kind:"task-notification"}}) as TalkEntry[];
     expect([saidIn(entry),saidIn(task)]).toEqual(["ㅇㅇ 해 줘",undefined]);
-    expect(wordsOf([entry,task])).toEqual({said:"ㅇㅇ 해 줘"});
+    expect(wordsOf([entry,task])).toEqual({said:"ㅇㅇ 해 줘",unanswered:true});
     expect(finder([entry])("ㅇㅇ 해 줘",Date.parse(at))).toBe(true);
 });
 it("reads a long message in one go, whatever it repeats", () => {

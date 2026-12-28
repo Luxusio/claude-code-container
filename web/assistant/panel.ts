@@ -1,7 +1,8 @@
 import "./panel.css";
 import type { App, Panel, Send } from "../app/contract";
 import { arrange, setText } from "../app/dom";
-import { createTexts } from "../app/drafts";
+import { createTexts, joinTexts } from "../app/drafts";
+import { isSafe, keep, leave, onLeft, take } from "../app/written";
 import { explain, type Next } from "../app/errors";
 import { nextButton } from "../app/failure";
 import { createReading } from "../app/reading";
@@ -78,6 +79,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
             rules = {...Object.fromEntries(Object.entries(rules).filter(([id]) => !now.entries.some(e => e.kind === "automation" && e.rule === id))),...now.rules};
             names = new Map(now.projects);
             for (const e of known) sending.delete(e.id);
+            save();
             draw();
         }});
 
@@ -107,7 +109,21 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         catch (error) { app.failed(error,{check:reader.refresh}); }
         finally { busy = false; draw(); }
     }
+    /** What is typed or on its way outlives the page. */
+    function save() {
+        const own = [...sending].map(([id,{text,at,failed}]) => ({id,text,at,failed}));
+        keep("assistant",field.value.trim() || own.length ? {draft:field.value,own} : undefined);
+    }
+    function takeLeft() {
+        for (const value of take("assistant")) {
+            const {draft = "",own = []} = (value ?? {}) as {draft?: string; own?: {id: string; text: string; at: number; failed?: string}[]};
+            field.value = joinTexts(draft,field.value);
+            for (const {id,...rest} of own) sending.set(id,{...rest,failed:rest.failed ?? "CCC가 닫혀 보내지 못했습니다."});
+        }
+        changed();
+    }
     function changed() {
+        save();
         const why = tooLong(field.value,8192);
         setButton(submit,{blocked:why || (field.value.trim() ? "" : "부탁할 일을 입력하세요.")});
         setText(over,why);
@@ -130,6 +146,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
     /** The same ID is the same message, so sending it again never makes two of it. */
     async function say(id: string, text: string) {
         sending.set(id,{text,at:Date.now()});
+        save();
         draw(true);
         try {
             await app.change({about:"메인 에이전트에게 보낸 메시지",done:() => undefined,run:send => reader.during(async () => {
@@ -140,6 +157,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
             // It is said at the message itself.
             const {text:why = "",next} = explain(error) ?? {};
             if (sending.has(id)) sending.set(id,{text,at:Date.now(),failed:"보내지 못했습니다. " + why,...(next ? {next} : {})});
+            save();
             draw();
         }
     }
@@ -267,9 +285,11 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         back.hidden = on || !returns;
         draw(!on);
     }
+    const off = onLeft(() => { takeLeft(); draw(); });
+    takeLeft();
     return {...reading.panel({
         setVisible(next) { visible = next; if (!next) came = undefined; },
-        dirty:() => !!field.value.trim() || written.written(id => ![...known,...found?.entries ?? []].some(e => e.id === id && !isAsked(e))) || [...sending.values()].some(s => s.failed !== undefined),
-        dispose() { clearTimeout(typed); written.end(); document.removeEventListener("visibilitychange",saw); root.replaceChildren(); },
+        dirty:() => !isSafe() && !!field.value.trim() || written.written(id => ![...known,...found?.entries ?? []].some(e => e.id === id && !isAsked(e))) || !isSafe() && [...sending.values()].some(s => s.failed !== undefined),
+        dispose() { clearTimeout(typed); written.end(); off(); leave("assistant"); document.removeEventListener("visibilitychange",saw); root.replaceChildren(); },
     }),setAside};
 }

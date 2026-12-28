@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 // eslint-disable-next-line n/no-unsupported-features/node-builtins -- as in the reader
 import { zstdCompressSync } from "node:zlib";
+import { talkFiles } from "../talk/adapters/files.js";
 import { keptTalks } from "../talk/adapters/kept.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
@@ -29,6 +30,15 @@ it("reads a conversation that Codex compressed", async () => {
         {timestamp:at,type:"response_item",payload:{type:"message",role:"user",content:[{type:"input_text",text:"고쳐 줘"}]}},
         {timestamp:at,type:"response_item",payload:{type:"message",role:"assistant",content:[{type:"output_text",text:"고쳤습니다"}]}}))));
     expect((await read("codex"))?.map(e => e[1])).toEqual(["고쳐 줘","고쳤습니다"]);
+});
+
+it("shows a copy of a Codex conversation with what was said before the copying, and not with what the first one got since", async () => {
+    const first = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", at = "2026-12-01T00:00:00.000Z", name = (of: string) => ".codex/sessions/2026/12/01/rollout-2026-12-01T00-00-00-" + of + ".jsonl";
+    const says = (ordinal: number, text: string) => ({timestamp:at,ordinal,type:"response_item",payload:{type:"message",role:"user",content:[{type:"input_text",text}]}});
+    put(name(first),lines({timestamp:at,type:"session_meta",payload:{id:first}},says(1,"처음"),says(2,"둘째"),says(3,"복사한 뒤")));
+    put(name(id),lines({timestamp:at,type:"session_meta",payload:{id,history_base:{thread_id:first,end_ordinal_exclusive:3}}},says(4,"사본에서")));
+    expect((await read("codex"))?.map(e => e[1])).toEqual(["처음","둘째","사본에서"]);
+    expect((await talkFiles().read({runtime:"codex",environment:"local",profile:"default"},id))?.entries.map(e => "text" in e && e.text)).toEqual(["처음","둘째","사본에서"]);
 });
 
 it("reads a conversation of Antigravity", async () => {

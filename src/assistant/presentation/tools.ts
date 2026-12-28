@@ -6,11 +6,10 @@ import type { FeatureContext } from "../../server/presentation/feature.js";
 import { startWork } from "../../server/presentation/start-work.js";
 import type { Assistant } from "../application/index.js";
 import { AssistantError } from "../application/index.js";
+import { howToReport } from "../../talk/domain/orders.js";
 import { limits, repeatLimits, times, type Repeat } from "../domain/index.js";
 
 const client = randomUUID(), listed = 40;
-/** Without a report nobody could tell the user that the work is done. */
-const howToReport = "\n\n(From the user's main agent in CCC. Before you begin, add a task for this work with task_add. When it is done, report it with task_update: result and evidence. If only the user can help, set it to blocked with the reason.)";
 const line = (max: number) => z.string().trim().min(1).max(max);
 
 const sameAs = z.array(z.uuid()).max(20).optional().describe("Sessions from list_sessions in which the user had asked for the same work at another time: the same job again, for example for another day, issue or version. "
@@ -70,20 +69,20 @@ export function registerMainTools(server: McpServer, assistant: Assistant, conte
         projectOf(project);
         assistant.doing("starting");
         await assistant.room();
-        const {session:id,wakes} = await startWork(context,{project,title,text:onlyWords(task) + howToReport,tool,requestId:request_id,client});
+        const {session:id,wakes} = await startWork(context,{project,title,text:onlyWords(task) + howToReport.assistant,tool,requestId:request_id,client});
         assistant.noted({project,session:id,at:Date.now(),...(wakes ? {linked:true} : {})},"started",title,"work:" + request_id);
         return answer({session:id,state:"started",...await repeated(project,"work:" + request_id,same_as)});
     });
     server.registerTool("message_session",{
         description:"Write to a session that runs, for example to add to its task. `begins` in the answer: it starts to work on it by itself. `unknown`: it may start at once or only when the user writes there, so promise neither.",
-        inputSchema:{project:z.uuid(),session:z.uuid(),text:line(limits.text - howToReport.length),same_as:sameAs,message_id:z.uuid().describe("A new UUID for each message. Repeat it only if the answer was lost.")},
+        inputSchema:{project:z.uuid(),session:z.uuid(),text:line(limits.text - howToReport.assistant.length),same_as:sameAs,message_id:z.uuid().describe("A new UUID for each message. Repeat it only if the answer was lost.")},
     },async ({project,session,text,message_id,same_as = []}) => {
         projectOf(project);
         assistant.doing("writing");
         const registry = services.delegation?.registry(project);
         if (!registry) throw new AssistantError("not-found","Sessions of this project cannot be reached now.");
         const work = await assistant.standing({project,session});
-        registry.instruct(session,text + howToReport,message_id);
+        registry.instruct(session,text + howToReport.assistant,message_id);
         assistant.noted(work,"asked",text,"work:" + message_id);
         return answer({state:"sent",begins:assistant.wakes(session) ? true : "unknown",...await repeated(project,"work:" + message_id,same_as)});
     });

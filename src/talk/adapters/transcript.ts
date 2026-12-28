@@ -9,7 +9,7 @@ const longest = 8 * 1024 * 1024, chunk = 256 * 1024, longestLine = 64 * 1024 * 1
 
 const unpackedName = (path: string) => path.replace(/\.zst$/,"");
 /** Follows the files of one conversation, the oldest first. The CLI only adds to the last one, so each look reads what is new. `root`: the folder in which they have to lie. */
-export function transcript(given: string[], meaning: (line: unknown, number: number) => Told[], root?: string) {
+export function transcript(given: string[], meaning: (line: unknown, number: number, path: string) => Told[], root?: string) {
     let paths = given, on = -1, known = talk(), at = 0, number = 0, rest = "", decoder = new StringDecoder("utf8"), skipped = false, isCut = false, version = 0, packedAt = "", going: Promise<void> | undefined;
     function begin(from: number) {
         known = talk();
@@ -44,7 +44,7 @@ export function transcript(given: string[], meaning: (line: unknown, number: num
             if (!line.trim()) continue;
             let value: unknown;
             try { value = JSON.parse(line); } catch { known.take(unknown); version++; continue; }
-            for (const told of meaning(value,number)) { known.take(told); version++; }
+            for (const told of meaning(value,number,paths[on])) { known.take(told); version++; }
         }
     }
     /** Nobody adds to a compressed file. It is read again only if another one took its place. */

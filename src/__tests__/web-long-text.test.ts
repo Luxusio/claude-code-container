@@ -78,7 +78,7 @@ it("says that a text is too long for the main agent instead of cutting it", asyn
 });
 
 it("says that a text is too long for a session instead of cutting it", async () => {
-    const say = vi.fn(async () => undefined), talk = createTalk(app().app,{terminal() {},changed() {}}), root = inPage(talk.root);
+    const say = vi.fn(async () => "s"), talk = createTalk(app().app,{terminal() {},changed() {}}), root = inPage(talk.root);
     talk.setVisible(true);
     talk.show(undefined,true,false,{key:"k",project:"p",placeholder:"",empty:"",say});
     const field = labelled(root,"세션에 할 말"), long = "가".repeat(32_005);
@@ -94,9 +94,18 @@ it("says that a text is too long for a session instead of cutting it", async () 
     talk.dispose();
 });
 
-const opened = (more: object) => ({key:"k",project:"p",placeholder:"",empty:"",entries:[],say:async () => undefined,...more});
+const opened = (more: object) => ({key:"k",project:"p",placeholder:"",empty:"",entries:[],say:async () => "s",...more});
+it("says that the program ended before it answered, and where the reason is", async () => {
+    const terminal = vi.fn(), talk = createTalk(app().app,{terminal,changed() {}}), root = inPage(talk.root), at = (state: string) => talk.show({id:"s",project:"p",state,refs:{runtime:"claude"}} as never,true,false,opened({}));
+    talk.setVisible(true); talk.show(undefined,true,false,opened({}));
+    type(labelled(root,"세션에 할 말"),"안녕"); labelled(root,"보내기").press(); await settle();
+    at("running"); expect(root.textContent).toContain("보내는 중");
+    at("exited"); expect(root.textContent).toContain("답하기 전에 프로그램이 끝났습니다");
+    [...root.querySelectorAll("button")].find(b => b.textContent.includes("까닭 보기"))!.press(); expect(terminal).toHaveBeenCalled(); talk.dispose();
+});
+
 it("keeps what is being written in sight when nothing can be said any more", () => {
-    const talk = createTalk(app().app,{terminal() {},changed() {}}), root = inPage(talk.root), box = () => root.querySelector(".talk-compose")!.hidden, say = vi.fn(async () => undefined);
+    const talk = createTalk(app().app,{terminal() {},changed() {}}), root = inPage(talk.root), box = () => root.querySelector(".talk-compose")!.hidden, say = vi.fn(async () => "s");
     talk.setVisible(true);
     talk.show(undefined,true,false,opened({say}));
     type(labelled(root,"세션에 할 말"),"반쯤 쓴 글");

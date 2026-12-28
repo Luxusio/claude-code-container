@@ -57,11 +57,10 @@ export const createThreadFeature: FeatureFactory = context => {
             const open = (s: ListedSession) => services.delegation?.asks(of(s))?.pending(s.id) === true;
             return all.map(s => ({...(found.get(s.id) ?? {session:s.id,project:of(s),asks:false,tasks:[]}),...(open(s) ? {asks:true} : {}),begun:s.mode === "pipe" || registry(of(s))?.prompted(s.id) !== undefined}));
         },
-        place:project => usual(project).environment,
         begin:async request => (await opening(request.project,request.project,() => startWork(context,{...request,text:onlyWords(request.text),client}))).session,
         resume:(project,from,requestId) => again(project,from,requestId),
         shown:(project,session,since) => services.talk?.since(project,session,since) ?? [],
-        hand:(project,from,text) => handover(project,from ? placeOf(project,from) : {project,...usual(project)},text),
+        hand:(project,from,text) => handover(project,"environment" in from ? {project,...from} : placeOf(project,from),text),
         rest:async (project,session) => await services.delegation?.rest(project,session) ?? false,
         ask:(project,from,text,requestId) => asked(project,from,text,requestId),
         asks:(project,session) => services.delegation?.asks(project)?.read(session) ?? [],
@@ -123,7 +122,6 @@ export const createThreadFeature: FeatureFactory = context => {
             if (environment !== "docker" && environment !== "local") throw new ServerError("unsupported","이 프로젝트의 실행 환경에서는 메인 대화를 할 수 없습니다. 실행 환경을 이 컴퓨터나 Docker로 바꾸세요.");
             ({id} = await opening(project,project,() => sessions.start({project,runtime:tool,origin:"user",client,...size,requestId,linked:true,...more,environment,...(environment === "docker" ? {profile} : {})})));
         }
-        opened.set(id,Date.now());
         threads.setMain(project,id,tool,conversation);
         if (!fitsCommand(text)) await enter(project,id,text,requestId);
         return id;
@@ -144,27 +142,30 @@ export const createThreadFeature: FeatureFactory = context => {
         const at = placeOf(project,found.from), text = await handover(project,at,words);
         if (found.runs) { await enter(at.project,found.session!,text,requestId); return {session:found.session!,project:at.project}; }
         const session = await again(project,found.from,requestId,given(text));
-        opened.set(session,Date.now());
         if (!fitsCommand(text)) await enter(at.project,session,text,requestId);
         return {session,project:at.project};
     }
     /** Says it in the session that runs, also if its CLI is still opening. */
     async function enter(project: string, id: string, text: string, requestId: string) {
-        for (const until = Date.now() + opensWithin;;) {
+        // Whoever opened it: a copy, one that was restored, or one that the user started takes its time as well.
+        const own = async () => ((await sessions.list(project)).sessions as ListedSession[]).find(s => s.id === id);
+        const until = ((await own())?.createdAt ?? 0) + opensWithin;
+        for (let tries = 1; ; tries++) {
             const said = services.delegation?.said(project);
             if (!said) throw new ServerError("older-server","이 프로젝트의 세션을 맡은 서버가 없습니다. 이전 버전의 CCC 서버를 종료하세요.");
-            const isNew = (opened.get(id) ?? 0) + opensWithin > Date.now();
-            if (said.read(id).listens || !isNew || Date.now() > until) try { said.say(id,requestId,text); return; }
+            if (said.read(id).listens || Date.now() > until) try { said.say(id,requestId,text); return; }
             catch (error) {
                 if (!(error instanceof AgentError)) throw error;
                 throw new ServerError(error.code,error.code === "no-channel" ? "이 대화가 지금 말을 받지 못합니다. 터미널 화면에서 무엇을 기다리는지 확인하세요."
                     : error.code === "is-command" ? commandWords : error.code === "inbox-full" ? "기다리는 메시지가 너무 많습니다. 답이 온 뒤 다시 보내세요." : error.message);
             }
             await pause(300);
+            // Now and then, because it can end before it takes anything.
+            if (tries % 5 === 0 && ["exited","lost"].includes((await own())?.state ?? "")) throw new ServerError("ended","답하기 전에 프로그램이 끝났습니다. 이 대화를 터미널로 보면 까닭이 있습니다.");
         }
     }
-    /** When a main session was opened here, and what each request led to. A repeated request says nothing twice. */
-    const opened = new Map<string,number>(), done = new Map<string,Promise<{session: string; project: string}>>(), turns = new Map<string,Promise<unknown>>();
+    /** What each request led to. A repeated request says nothing twice. */
+    const done = new Map<string,Promise<{session: string; project: string}>>(), turns = new Map<string,Promise<unknown>>();
     /** The session that a request has opened already, perhaps for a server that ended before it could answer. Its first words went with it. */
     async function openedBy(project: string, requestId: string) {
         for (const id of family(project,known())) for (const s of (await sessions.list(id)).sessions)
@@ -183,7 +184,7 @@ export const createThreadFeature: FeatureFactory = context => {
                 if (thread === undefined && !threads.isMain(project,session.id)) threads.setMain(project,session.id,tool);
                 // Longer words did not fit into its command line. Under the same number the session takes them once.
                 const words = await handover(project,placeOf(made.project,{session}),text);
-                if (session.state === "running" && !fitsCommand(words)) { opened.set(session.id,Date.now()); await enter(made.project,session.id,words,requestId); }
+                if (session.state === "running" && !fitsCommand(words)) await enter(made.project,session.id,words,requestId);
                 return {session:session.id,project:made.project};
             }
             if (thread !== undefined) return inThread(project,thread,text,requestId);
@@ -199,7 +200,6 @@ export const createThreadFeature: FeatureFactory = context => {
         own.catch(() => done.delete(requestId));
         for (const old of [...done.keys()].slice(0,-200)) done.delete(old);
         for (const old of [...turns.keys()].slice(0,-200)) turns.delete(old);
-        for (const old of [...opened.keys()].slice(0,-200)) opened.delete(old);
         return own;
     }
     let stop: (() => void) | undefined;
