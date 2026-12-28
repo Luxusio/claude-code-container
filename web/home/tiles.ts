@@ -181,6 +181,14 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
     }
     /** What was given last changes with every run, and the tile knows it already. */
     const plain = (applet: Applet | undefined) => applet && {...applet,values:undefined};
+    /** A tile that was made anew gets the focus back that the former one had, once it is there and nothing else has it. */
+    function back({element,host}: Shown, key: string | undefined) {
+        void host.ready.then(() => {
+            if (!element.isConnected || document.activeElement !== document.body) return;
+            const all = [...element.querySelectorAll<HTMLElement>("button,input,textarea")].filter(e => e.checkVisibility() && !e.closest("[inert]"));
+            (all.find(e => key !== undefined && e.dataset.key === key) ?? all[0])?.focus({preventScroll:true});
+        });
+    }
     /** What the user types or scrolls in a tile survives, because the tile only moves. */
     function draw() {
         const doc = current(), list = wanted(), ids = new Set(list.map(t => t.id));
@@ -190,8 +198,15 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
             const key = entry ? JSON.stringify([homes.current()?.id,{...entry,rect:0},catalog!.widgets.find(w => w.id === entry.type),
                 typeof entry.automationId === "string" && catalog!.automations.find(a => a.id === entry.automationId),entry.type !== widgetType && catalog!.projects,entry.type === widgetType && plain(applets.find(a => a.id === appletOf(entry)))]) : "";
             let tile = tiles.get(id);
-            if (tile && tile.key !== key) { remove(tile); tile = undefined; }
+            let focused = false, at: string | undefined;
+            if (tile && tile.key !== key) {
+                const {activeElement} = document;
+                if (focused = tile.element.contains(activeElement)) at = (activeElement as HTMLElement).dataset.key;
+                remove(tile);
+                tile = undefined;
+            }
             if (!tile) tiles.set(id,tile = make(id,key,kind,entry ? widget(entry,catalog!,homes.current()?.id) : parts[id],entry));
+            if (focused) back(tile,at);
             tile.size = fitting(size,kind);
             tile.element.dataset.size = opened === id ? "large" : tile.size;
             tile.element.toggleAttribute("data-open",opened === id);

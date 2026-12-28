@@ -330,6 +330,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     }
     function drawBar() {
         const now = item(), d = draft;
+        // The button that began or ended the edit goes with its bar.
+        const active = document.activeElement;
+        if (viewBar.hidden !== Boolean(d) && (active === document.body || viewBar.contains(active) || editBar.contains(active))) frame.focus({preventScroll:true});
         viewBar.hidden = Boolean(d);
         editBar.hidden = !d;
         // The standard widgets are only a start: 홈 shows what the user saved.

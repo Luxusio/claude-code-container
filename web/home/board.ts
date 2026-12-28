@@ -9,8 +9,8 @@ import { homes as shared } from "./homes";
 /** What draws them comes only if there are some. */
 const drawing = () => import("../dashboard/live");
 
-/** Widgets that show or start automations. A saved one stays in the document. */
-const unfinished: ReadonlySet<string> = new Set(["ccc.issues","ccc.action","ccc.automationRuns"]);
+/** Widgets that show or start automations, and apps, which run as such. A saved one stays in the document. */
+const unfinished: ReadonlySet<string> = new Set(["ccc.issues","ccc.action","ccc.automationRuns","ccc.app"]);
 /** The widgets that the user saved. The standard ones repeat what stands above, so they are only a start for the editor. */
 export function mount(root: HTMLElement, app: App, scope: Scope, arrange: () => void): Panel & {refresh(): Promise<unknown>} {
     const homes = shared(), problem = h("div"), place = h("div"), reading = createReading(app);

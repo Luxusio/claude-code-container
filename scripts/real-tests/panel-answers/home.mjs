@@ -261,6 +261,84 @@ export const parts = {
         }
         assert.deepEqual([...await t.calls("dashboardSave"),...await t.calls("taskAdd")],[]);
     },
+    async "the focus stays with the tiles while they are arranged, and goes back to where that began"(t) {
+        const widget = {id:"s",type:"ccc.recentSessions",rect:[0,0,6,4],settings:{}};
+        await begin(t,{homes:[home("one",{doc:doc("one",{widgets:[widget]})})],widgets:[{id:"ccc.recentSessions",title:"최근 세션",minimum:[3,2],settings:[],source:{query:"recentSessions"},available:true}]});
+        await t.page.getByRole("button",{name:"할 일 추가"}).focus();
+        await t.edit();
+        await t.page.getByRole("button",{name:"최근 세션 설정"}).click();
+        await t.page.locator("dialog input").first().fill("내 세션");
+        await t.page.getByRole("button",{name:"적용"}).click();
+        await t.page.getByRole("button",{name:"내 세션 설정"}).waitFor();
+        const label = () => t.page.evaluate(() => document.activeElement.ariaLabel);
+        await t.settle();
+        assert.equal(await label(),"내 세션 설정");
+        await t.page.getByRole("button",{name:"취소"}).click();
+        await t.settle();
+        assert.equal(await label(),"할 일 추가");
+    },
+    async "the focus stays in an app that is made anew, and with the editor of the dashboards"(t) {
+        await begin(t);
+        const label = () => t.page.evaluate(() => document.activeElement.ariaLabel || document.activeElement.className);
+        await t.page.getByRole("button",{name:"요약 메뉴"}).focus();
+        await t.on("appletList",{answer:{applets:[{...applet,name:"정리",revision:2}]}});
+        await t.tell("applet.changed",{});
+        await t.page.getByRole("button",{name:"정리 메뉴"}).waitFor();
+        await t.settle();
+        assert.equal(await label(),"정리 메뉴");
+        await t.on("dashboardList",{answer:{items:[home("one")],selected:"one",standard:doc("standard")}});
+        await t.close();
+        await t.panel("dashboard",{});
+        for (const name of ["편집","편집 끝내기"]) {
+            await t.page.getByRole("button",{name,exact:true}).click();
+            await t.settle();
+            assert.equal(await label(),"dash-root",name);
+        }
+    },
+    async "without automations the focus stays with the parts while they are arranged"(t) {
+        await t.page.evaluate(() => { document.documentElement.dataset.automation = "off"; });
+        const widgets = [{id:"s",type:"ccc.recentSessions",rect:[0,0,6,4],settings:{}},{id:"a",type:"ccc.app",rect:[6,0,6,3],settings:{applet:"app"}}];
+        const long = "띄어쓰기없이계속이어지는이름".repeat(6), session = {id:"s1",project:"p",projectName:"가게",title:long,runtime:"claude",state:"exited",completed:true,createdAt:1};
+        await begin(t,{homes:[home("one",{doc:doc("one",{widgets})})],widgets:[{id:"ccc.recentSessions",title:"최근 세션",minimum:[3,2],settings:[],source:{query:"recentSessions"},available:true}]});
+        await t.on("dashboardQuery",{answer:{rows:[session]}});
+        await t.tell("session.changed",{});
+        // An app works only with automations, and a long name ends inside of the page.
+        await t.page.locator(".home-side .dash-widget .ui-row").waitFor();
+        assert.equal(await t.page.locator(".home-side .dash-widget").count(),1);
+        assert.ok(await t.page.locator(".home-side .dash-widget").evaluate(e => e.getBoundingClientRect().width <= e.closest(".home-side").getBoundingClientRect().width));
+        await t.page.getByRole("button",{name:"할 일 추가"}).focus();
+        await t.edit();
+        await t.page.locator(".home-editing").waitFor();
+        await t.page.locator('[data-hide="work"]').click();
+        const active = () => t.page.evaluate(() => document.activeElement.dataset.hide ?? document.activeElement.dataset.key ?? document.activeElement.ariaLabel);
+        await t.settle();
+        assert.equal(await active(),"todo");
+        await t.page.locator('.dash-edit [data-id="s"]').press("Enter");
+        await t.page.locator("dialog input").first().fill("내 세션");
+        await t.page.getByRole("button",{name:"적용"}).click();
+        await t.page.locator('.dash-edit [data-id="s"]').getByText("내 세션").waitFor();
+        await t.settle();
+        assert.equal(await active(),"widget:s");
+        await t.page.getByRole("button",{name:"취소"}).click();
+        await t.settle();
+        assert.equal(await active(),"할 일 추가");
+    },
+    async "who arranges a home is asked about the change of somebody else in words and not in code"(t) {
+        await begin(t);
+        await t.edit();
+        await t.page.getByRole("button",{name:"요약 빼기"}).click();
+        const finish = () => t.page.getByRole("button",{name:"완료",exact:true}).click(), dialog = t.page.locator("dialog");
+        await t.on("dashboardSave",{failure:{code:"changed",details:{revision:7,doc:doc("one"),changes:[{path:"home.order",kind:"changed",before:["work"],after:["plan"]}]}}});
+        await finish();
+        await dialog.getByText("다른 화면에서 바꾼 배치는 없어집니다.").waitFor();
+        assert.equal(await dialog.getByText("home.order").count(),0);
+        await dialog.getByRole("button",{name:"계속 편집"}).click();
+        await dialog.waitFor({state:"detached"});
+        await t.on("dashboardSave",{failure:{code:"changed",details:{revision:0,changes:[]}}});
+        await finish();
+        await dialog.getByRole("heading",{name:"다른 화면에서 삭제했습니다"}).waitFor();
+        await dialog.getByRole("button",{name:"내 변경 버리기"}).waitFor();
+    },
     async "the wish to arrange the page waits until the page is there"(t) {
         await begin(t,{held:true});
         await t.edit();
