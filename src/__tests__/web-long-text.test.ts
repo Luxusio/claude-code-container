@@ -135,15 +135,19 @@ it("shows it there after a reload too, whichever of the two is opened first", as
         await written.lookForLeft("tab",() => Promise.resolve(rows));
         const talk = create(own,{terminal() {},changed() {}});
         talk.setVisible(true);
-        return {field:() => labelled(inPage(talk.root),"세션에 할 말"),alone:() => { talk.show(s,true); },beside:() => { talk.show(s,true,false,thread); },
+        return {field:() => labelled(inPage(talk.root),"세션에 할 말"),alone:() => { talk.show(s,true); },beside:(id = "s") => { talk.show({...s as object,id} as never,true,false,thread); },
             kept:() => vi.waitFor(() => { expect(written.isSafe()).toBe(true); })};
     };
     let page = await load();
-    page.alone(); type(page.field(),"세션에서"); await page.kept();
-    page = await load(); page.beside(); expect(page.field().value).toBe("세션에서");
-    type(page.field(),"스레드에서"); await page.kept();
-    page = await load(); page.alone(); expect(page.field().value).toBe("스레드에서"); await page.kept();
-    page = await load(); page.alone(); expect(page.field().value).toBe("스레드에서");
+    page.alone(); type(page.field(),"세션에서");
+    await page.kept(); page = await load(); page.beside(); expect(page.field().value).toBe("세션에서");
+    type(page.field(),"스레드에서");
+    await page.kept(); page = await load(); page.alone(); expect(page.field().value).toBe("스레드에서");
+    await page.kept(); page = await load(); page.alone(); expect(page.field().value).toBe("스레드에서");
+    // Another session goes on with the conversation. The first one has nothing of it any more, also after the next reload.
+    await page.kept(); page = await load(); page.beside("next"); expect(page.field().value).toBe("스레드에서"); type(page.field(),"다음 세션에서"); await page.kept(); page.alone(); expect(page.field().value).toBe("");
+    await page.kept(); page = await load(); page.alone(); expect(page.field().value).toBe("");
+    await page.kept(); page = await load(); page.beside("next"); page.alone(); expect(page.field().value).toBe(""); page.beside("next"); expect(page.field().value).toBe("다음 세션에서");
     // Nothing is left of it once there are no words.
     type(page.field(),""); await page.kept(); expect(disk.size).toBe(0);
 });

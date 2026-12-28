@@ -36,7 +36,8 @@ interface Given { id: string; name: string; path?: string; failed?: string; next
 /** Something waits in the message box. */
 const isWritten = ({draft,files}: Room) => !!draft.trim() || files.length > 0;
 /** What one session has here. It stays while the user looks at another one. */
-interface Room { answer?: Answer; listened?: boolean; draft: string; files: Given[]; own: Map<string,Own>; /** Where the user was reading. Missing: at the end. */ at?: number; /** Of its session. */ project?: string }
+interface Room { answer?: Answer; listened?: boolean; draft: string; files: Given[]; own: Map<string,Own>; /** Where the user was reading. Missing: at the end. */ at?: number; /** Of its session. */ project?: string;
+    /** The session that shows this conversation, if the page has another key for it. An earlier one has nothing to do with it any more. */ by?: string }
 export interface Source { title: string; say(id: string, text: string): Promise<unknown> }
 /** Where something goes that the user says: the conversation in which they said it, whatever they look at when it is sent. */
 interface Target { mine: Room; of: {project: string; session?: string}; open?: Opening }
@@ -49,13 +50,13 @@ const keyOf = (path: string) => path.split(/[/\\]/).slice(-2).join("/");
 /** The server finds its copy by the end of a path. */
 const pathOf = (f: ShownFile) => "/shown/" + f.id + "/" + f.name;
 /** What of a room outlives the page. For what the server has taken, the server answers, unless a session was only just opened for it. */
-function roomOut({draft,files,own}: Room) {
+function roomOut({draft,files,own,by}: Room) {
     const given = files.flatMap(({name,path}) => path ? [{name,path}] : []), said = [...own.values()].filter(o => !(o.sent || o.arrived) || o.opens).map(({next:_,arrived,left:_left,...o}) => ({...o,sent:o.sent || arrived === true}));
-    return draft.trim() || given.length || said.length ? {draft,files:given,own:said} : undefined;
+    return draft.trim() || given.length || said.length ? {draft,files:given,own:said,by} : undefined;
 }
 function roomIn(value: unknown): Room | undefined {
-    const {draft = "",files = [],own = []} = (value ?? {}) as Partial<{draft: string; files: {name: string; path: string}[]; own: Own[]}>;
-    return {draft,files:files.map(f => ({...f,id:f.path,stop:new AbortController()})),
+    const {draft = "",files = [],own = [],by} = (value ?? {}) as Partial<{by: string; draft: string; files: {name: string; path: string}[]; own: Own[]}>;
+    return {by,draft,files:files.map(f => ({...f,id:f.path,stop:new AbortController()})),
         own:new Map(own.map(o => [o.id,{...o,left:true,...(o.sent || o.failed !== undefined ? {} : {failed:"CCC가 닫혀 보내지 못했습니다."})}]))};
 }
 type Moved = (from: string, to: string) => void;
@@ -68,7 +69,7 @@ function createRooms() {
         join(a,b) {
             for (const [id,own] of a.own) b.own.set(id,own);
             b.files.unshift(...a.files);
-            Object.assign(b,{answer:b.answer ?? a.answer,listened:a.listened || b.listened,draft:joinTexts(a.draft,b.draft)});
+            Object.assign(b,{answer:b.answer ?? a.answer,listened:a.listened || b.listened,by:b.by ?? a.by,draft:joinTexts(a.draft,b.draft)});
             return Object.assign(a,b);
         },
         kept:{name:"talk",out:roomOut,in:roomIn,unkept:r => r.files.some(f => !f.path)},
@@ -86,14 +87,20 @@ function createRooms() {
             const name = names.known(session);
             if (from !== session || !name) return;
             name.key = laterKeys.get(name.key) ?? name.key;
+            if (keyOfSession(session) !== name.key) return;
             store.move(session,name.key);
             for (const moved of views) moved(session,name.key);
         }});
-    const keyOfSession = (session: string) => names.known(session)?.key ?? session;
+    function keyOfSession(session: string) {
+        const key = names.known(session)?.key, by = key === undefined ? undefined : store.known(key)?.by;
+        return key === undefined || by !== undefined && by !== session ? session : key;
+    }
     return {rooms,pins,views,keyOfSession,
         /** This session shows the conversation with that key now, and the one before it does no longer. */
         shows(session: string, key: string) {
-            if (keyOfSession(session) === key) return;
+            const isKnown = keyOfSession(session) === key;
+            store.of(key).by = session;
+            if (isKnown) return;
             names.keep((_,name) => name.key !== key);
             names.set(session,{key});
             rooms.move(session,key);
