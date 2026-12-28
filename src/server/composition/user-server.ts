@@ -26,6 +26,7 @@ import { sessionEnd } from "../adapters/jobs.js";
 import { createEvents } from "../application/events.js";
 import { sessionApi } from "../presentation/api.js";
 import { askBeforeDisconnect, type Feature, type FeatureContext } from "../presentation/feature.js";
+import { earlierContainers } from "../../folders-of-containers.js";
 import { foldersBeingRemoved } from "../../git/adapters/lock.js";
 import { createFileFeature } from "../../files/presentation/feature.js";
 import { savedAddress, saveAddress } from "../../web/adapters/address.js";
@@ -96,7 +97,7 @@ async function become(entry: string, folder?: string) {
         usualProfile:project => services.environments?.standard(project).profile});
     const hosts = agentHosts({projects,owner,client,sessions:() => sessions,inbox:() => services.inbox,coordinate:work.coordinate,report});
     const {refresh,hosted,hosting} = hosts;
-    const past = pastTalks({projects,profiles:() => accounts()?.profiles().map(p => p.id) ?? ["default"],report,container:preparedContainer});
+    const past = pastTalks({projects,profiles:() => accounts()?.profiles().map(p => p.id) ?? ["default"],report,container:preparedContainer,earlier:earlierContainers});
     const sessions = createSessions({projects,owner,client,entry,report,past,elsewhere:runningCommands(),names,closed,makeRoom:ends.makeRoom,later,restored,lost:losses.lost,hosted,host:hosting,foldersBeingRemoved,accounts,plugins,started,
         archived:(project,session) => events.publish({type:"session.archived",project,session}),
         extended:(request,hold) => extendedCommand(services.contributions,request,hold)});

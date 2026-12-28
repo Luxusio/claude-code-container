@@ -2169,7 +2169,7 @@ function startProjectContainerLocked(
         if (agentNote) console.error(`[ccc] ${agentNote}`);
         if (sharedTools.length && noteSharedTools(projectId, profile)) {
             console.error("[ccc] This container goes on using this computer's sign-ins and conversations of Gemini, Antigravity and OpenCode. A new container has its own, "
-                + "so you sign in there once. To make it anew: `ccc rm`, then `ccc`. What was installed or saved in it outside of the project is lost then.");
+                + "so you sign in there once, and the conversations of OpenCode from this one can then only be read (opencode export <id>), not continued. To make it anew: `ccc rm`, then `ccc`. What was installed or saved in it outside of the project is lost then.");
         }
         return containerName;
     }

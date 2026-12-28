@@ -26,6 +26,7 @@ export const replacementQuestion = ({ containerId, running, reason }: ContainerR
     + "  Lost: programs installed with apt and their data, /tmp, and most files in /home/ccc.\n"
     + "  Kept: the project, sign-ins and conversations of Claude and Codex, ~/.ssh, and the tools of mise.toml.\n"
     + "  If Gemini, Antigravity or OpenCode used the sign-in of this computer until now, sign in once more in the new container.\n"
+    + "  What OpenCode kept on this computer that way can then only be read (opencode export <id>), not continued.\n"
     + "Make it anew? [y/N] ";
 
 /** `command` starts CCC for exactly this container, with the shell it is for. */
