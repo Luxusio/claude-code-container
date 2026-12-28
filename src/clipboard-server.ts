@@ -10,7 +10,6 @@ import { spawn, spawnSync, type ChildProcess } from "child_process";
 import { randomBytes, createHash, timingSafeEqual } from "crypto";
 import { StringDecoder } from "string_decoder";
 import {
-    appendFileSync,
     constants,
     fstatSync,
     lstatSync,
@@ -28,7 +27,6 @@ import {
     closeSync,
     mkdirSync,
     linkSync,
-    renameSync,
     unlinkSync,
 } from "fs";
 import { join, dirname, basename, relative, isAbsolute, sep, resolve } from "path";
@@ -827,53 +825,6 @@ export function parseClipboardFileUriList(input: string): string[] {
         .filter(Boolean);
 }
 
-export function parseClipboardImagePathText(input: string): string[] {
-    const text = input.trim();
-    if (!text || /[\r\n]/.test(text)) return [];
-    const unquoted = text.replace(/^['"](.+)['"]$/, "$1").trim();
-    if (!isImageFilePath(unquoted)) return [];
-    if (/^[a-zA-Z]:[\\/]/.test(unquoted) || unquoted.startsWith("/") || unquoted.startsWith("~/")) {
-        return [unquoted];
-    }
-    if (unquoted.startsWith("file://")) return parseClipboardFileUriList(unquoted);
-    return [];
-}
-
-/** A mark for each of the last texts from containers. Whoever wrote them there must not get a file of this computer that they name.
- *  On the disk, because the clipboard outlives this server. No container sees this folder. */
-const containerTexts = () => join(cccHome(), "run", "clipboard.texts");
-const mostContainerTexts = 1000;
-/** Systems differ in what they cut off or change around a text, so none of that counts. */
-const markOfText = (text: string) => createHash("sha256").update(text.replace(/[\s\p{C}\p{Z}'"]+/gu, "")).digest("hex");
-function marksOfContainers(): string[] {
-    try { return readFileSync(containerTexts(), "utf-8").split("\n").filter(Boolean); }
-    catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-        throw error;
-    }
-}
-/** Those that could not be written to the disk. They count as long as this server lives. */
-const unwrittenMarks = new Set<string>();
-function rememberTextOfContainer(text: string): void {
-    const mark = markOfText(text);
-    try { writeMark(mark); unwrittenMarks.delete(mark); }
-    catch { unwrittenMarks.add(mark); } // a full disk is no reason not to copy
-}
-function writeMark(mark: string): void {
-    const marks = marksOfContainers(), path = containerTexts();
-    if (marks.at(-1) === mark) return;
-    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-    if (marks.length < 2 * mostContainerTexts) { appendFileSync(path, mark + "\n", { mode: 0o600 }); return; }
-    const fresh = `${path}.${process.pid}`;
-    writeFileSync(fresh, [...marks.slice(1 - mostContainerTexts), mark, ""].join("\n"), { mode: 0o600 });
-    renameSync(fresh, path);
-}
-/** In doubt it is one. Then it stays a text. */
-function isFromContainer(text: string): boolean {
-    const mark = markOfText(text);
-    try { return unwrittenMarks.has(mark) || marksOfContainers().includes(mark); } catch { return true; }
-}
-
 export function buildImageFileClipboardFallbackFromPaths(
     paths: string[],
     options: {
@@ -889,17 +840,11 @@ export function buildImageFileClipboardFallbackFromPaths(
 
 
 
-/** `mayRead`: whether a file that a text in the clipboard names may be taken for that text. */
-export function parseWindowsClipboardSnapshot(output: string, mayRead: (text: string) => boolean = () => true): Omit<ClipboardSnapshot, "timestamp"> | null {
+export function parseWindowsClipboardSnapshot(output: string): Omit<ClipboardSnapshot, "timestamp"> | null {
     if (!output) return null;
     try {
         const json = JSON.parse(output);
         if (!validNativeSnapshotShape(json)) return null;
-        if (typeof json.imageFrom === "string" && !mayRead(json.imageFrom)) {
-            json.targets = ["text/plain"];
-            json.text = json.imageFrom;
-            json.imagePng = null;
-        }
         const rawTargets = json.targets;
         const targets = Array.isArray(rawTargets) ? rawTargets
             : typeof rawTargets === "string" ? [rawTargets]
@@ -921,7 +866,7 @@ export function parseWindowsClipboardSnapshot(output: string, mayRead: (text: st
     }
 }
 
-function validNativeSnapshotShape(value: unknown): value is { targets: string | string[]; text?: string | null; imagePng?: string | null; marker?: unknown; changeCount?: unknown; imageFrom?: unknown } {
+function validNativeSnapshotShape(value: unknown): value is { targets: string | string[]; text?: string | null; imagePng?: string | null; marker?: unknown; changeCount?: unknown } {
     if (!value || typeof value !== "object") return false;
     const json = value as Record<string, unknown>;
     return (typeof json.targets === "string" || (Array.isArray(json.targets) && json.targets.every(t => typeof t === "string")))
@@ -1042,34 +987,6 @@ export function buildWindowsClipboardReadCommand(): string {
         "  try { $img.Dispose() } catch { }",
         "}",
         "$text = [System.Windows.Forms.Clipboard]::GetText()",
-        "$fromText = !$r.imagePng",
-        "if ($text -and !$r.imagePng -and !$r.text) {",
-        "  $file = $text.Trim().Trim([char]34).Trim([char]39)",
-        // .NET Framework throws for text that cannot be a path, such as several lines or quotes. That text is still the clipboard.
-        "  $ext = $(try { [System.IO.Path]::GetExtension($file).ToLowerInvariant() } catch { '' })",
-        `  if ($imageExts -contains $ext -and $file -match '^[a-zA-Z]:[\\\\/]' -and [System.IO.File]::Exists($file) -and ([System.IO.FileInfo]::new($file)).Length -le ${MAX_FILE_IMAGE_BYTES}) {`,
-        "    try {",
-        "      $img = [System.Drawing.Image]::FromFile($file)",
-        "      $r.targets += 'application/x-ccc-image-file'",
-        "    } catch {",
-        ...captureFileBytes,
-        "    }",
-        "  }",
-        "}",
-        "if ($img -and !$r.imagePng) {",
-        "  try {",
-        "    $ms = New-Object System.IO.MemoryStream",
-        "    $img.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)",
-        "    $bytes = $ms.ToArray()",
-        "    if ($bytes.Length -gt 0) {",
-        "      $r.targets += 'image/png'",
-        "      $r.imagePng = [Convert]::ToBase64String($bytes)",
-        "    }",
-        "    $ms.Dispose()",
-        "  } catch { }",
-        "  try { $img.Dispose() } catch { }",
-        "}",
-        "if ($text -and $r.imagePng -and $fromText) { $r.imageFrom = $text }",
         // Some programs, such as Excel, copy a picture beside the text. Of a copied file only the picture counts.
         "if ($text -and !($r.imagePng -and $r.targets -contains 'application/x-ccc-image-file')) { $r.targets += 'text/plain'; $r.text = $text }",
         "$r | ConvertTo-Json -Compress",
@@ -1094,7 +1011,7 @@ async function readAllClipboardWindows(): Promise<Omit<ClipboardSnapshot, "times
     const command = buildWindowsClipboardReadCommand();
 
     const output = await runPSCommand(command);
-    const snapshot = parseWindowsClipboardSnapshot(output, text => !isFromContainer(text));
+    const snapshot = parseWindowsClipboardSnapshot(output);
     if (!snapshot) throw new ClipboardReadError();
     return snapshot;
 }
@@ -1159,14 +1076,8 @@ async function observeClipboardChangeMarker(plat: ClipboardPlatform): Promise<Cl
     }
 }
 
-interface NamedPaths { fileReferences: string[]; textImagePaths: string[] }
-/** The files that the clipboard names. Only a list of files that is offered as one counts, whatever a text says: some programs answer
- *  with their text when they are asked for a list, and containers can copy texts. */
-async function readNamedPaths(plat: ClipboardPlatform, { targets, text }: Omit<ClipboardSnapshot, "timestamp">): Promise<NamedPaths> {
-    const words = text?.toString("utf8");
-    const textImagePaths = words && !isFromContainer(words) ? parseClipboardImagePathText(words) : [];
-    return { fileReferences: await readFileReferences(plat, targets), textImagePaths };
-}
+/** The files that the clipboard names. Only a list of files that is offered as one counts. A text stays a text, whatever it says: nobody
+ *  knows who wrote it. Some programs also answer with their text when they are asked for a list. */
 async function readFileReferences(plat: ClipboardPlatform, targets: string[]): Promise<string[]> {
     if (plat === "darwin") {
         const result = await readDarwinClipboardFileReferenceData();
@@ -1218,7 +1129,7 @@ async function captureDarwinClipboard(): Promise<Omit<ClipboardSnapshot, "timest
 async function captureNativeClipboard(plat: ClipboardPlatform): Promise<ClipboardCaptureObservation<Buffer>> {
     try {
         if (plat === "windows" || plat === "wsl") {
-            return { kind: "captured", snapshot: await readAllClipboardWindows(), fileReferences: [], textImagePaths: [] };
+            return { kind: "captured", snapshot: await readAllClipboardWindows(), fileReferences: [] };
         }
         let snapshot: Omit<ClipboardSnapshot, "timestamp">;
         if (plat === "darwin") {
@@ -1241,7 +1152,7 @@ async function captureNativeClipboard(plat: ClipboardPlatform): Promise<Clipboar
         const needsFallback = !snapshot.imagePng && !snapshot.imageBmp;
         return {
             kind: "captured", snapshot,
-            ...(needsFallback ? await readNamedPaths(plat, snapshot) : { fileReferences: [], textImagePaths: [] }),
+            fileReferences: needsFallback ? await readFileReferences(plat, snapshot.targets) : [],
         };
     } catch (error) {
         if (error instanceof ClipboardReadError) return { kind: "unavailable" };
@@ -1394,9 +1305,7 @@ export function createClipboardServer(token: string, plat: ClipboardPlatform, op
                 }
                 try {
                     const text = await readClipboardUpload(req);
-                    rememberTextOfContainer(text);
-                    // Once more afterwards: of several at the same time, the last one stays in the clipboard.
-                    try { await writeClipboardText(text, plat); } finally { rememberTextOfContainer(text); }
+                    await writeClipboardText(text, plat);
                     res.writeHead(204);
                     res.end();
                 } catch (error) {

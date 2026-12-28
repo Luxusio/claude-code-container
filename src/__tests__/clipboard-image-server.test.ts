@@ -550,14 +550,14 @@ describe("macOS native image fallback reaches the Codex reader", () => {
         expect((await get("text")).body.toString()).toBe("image caption");
     });
 
-    it.each(["file-url", "text-path"])("recovers a local PNG from %s without pngpaste", async source => {
+    it("recovers a local PNG from a copied file without pngpaste, beside its name", async () => {
         const root = mkdtempSync(join(tmpdir(), "ccc-darwin-image-"));
         try {
             const path = join(root, "한글 image.png");
             writeFileSync(path, png);
-            state = { sequence: 1, image: null, text: source === "text-path" ? path : null };
-            native.ask.mockImplementation(command => ({ status: command === "pbpaste" || command === "osascript" && source === "file-url" ? 0 : 1,
-                stdout: command === "osascript" && source === "file-url" ? Buffer.from(path) : Buffer.alloc(0) }));
+            state = { sequence: 1, image: null, text: "한글 image.png" };
+            native.ask.mockImplementation(command => ({ status: command === "osascript" ? 0 : 1,
+                stdout: command === "osascript" ? Buffer.from(path) : Buffer.alloc(0) }));
             await start("darwin");
             const { readClipboardImagePng } = await import("../codex-clipboard-image.js");
             expect(await readClipboardImagePng(`http://127.0.0.1:${port}`, token)).toEqual(png);
@@ -571,7 +571,7 @@ describe("macOS native image fallback reaches the Codex reader", () => {
             const bytes = Buffer.from("RIFF....WEBP");
             writeFileSync(path, bytes);
             state = { sequence: 1, image: null, text: path };
-            native.ask.mockReturnValue({ status: 1, stdout: Buffer.alloc(0) });
+            native.ask.mockImplementation(command => command === "osascript" ? { status: 0, stdout: Buffer.from(path) } : { status: 1, stdout: Buffer.alloc(0) });
             await start("darwin");
             expect((await get("image/png", "bad")).status).toBe(401);
             expect((await get("image/png?path=" + encodeURIComponent(path))).status).toBe(404);
@@ -593,7 +593,7 @@ describe("macOS native image fallback reaches the Codex reader", () => {
             writeFileSync(path, "RIFF....WEBP");
             fileSymlinkOrSkip(context, path, link);
             state = { sequence: 1, image: null, text: link };
-            native.ask.mockReturnValue({ status: 1, stdout: Buffer.alloc(0) });
+            native.ask.mockImplementation(command => command === "osascript" ? { status: 0, stdout: Buffer.from(link) } : { status: 1, stdout: Buffer.alloc(0) });
             await start("darwin");
             expect((await get("image/png")).status).toBe(204);
         } finally { rmSync(root, { recursive: true, force: true }); }

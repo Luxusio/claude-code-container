@@ -5,8 +5,8 @@ import type { ClipboardSnapshotPorts } from "../../clipboard/ports/snapshot.js";
 
 function deferred<T>() { let resolve!: (value: T) => void; let reject!: (reason: unknown) => void;
     const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; }
-function captured(snapshot: CapturedClipboardSnapshot<Buffer>, fileReferences: string[] = [], textImagePaths: string[] = []): import("../../clipboard/ports/snapshot.js").ClipboardCaptureObservation<Buffer> {
-    return { kind: "captured", snapshot, fileReferences, textImagePaths };
+function captured(snapshot: CapturedClipboardSnapshot<Buffer>, fileReferences: string[] = []): import("../../clipboard/ports/snapshot.js").ClipboardCaptureObservation<Buffer> {
+    return { kind: "captured", snapshot, fileReferences };
 }
 function fixture() {
     const calls: string[] = []; const sentinel = new Error("native read sentinel");
@@ -15,7 +15,7 @@ function fixture() {
     const ports: ClipboardSnapshotPorts<Buffer> = {
         now: () => now,
         readChangeMarker: async p => { calls.push(`marker:${p}`); return { kind: "observed", marker }; },
-        capture: async p => { calls.push(`capture:${p}`); return { kind: "captured", snapshot: capture, fileReferences: [], textImagePaths: [] }; },
+        capture: async p => { calls.push(`capture:${p}`); return { kind: "captured", snapshot: capture, fileReferences: [] }; },
         readImageFile: p => { calls.push(`read:${p}`); return null; },
         retryImageFile: p => { calls.push(`copy:${p}`); return null; },
         createReadError: () => sentinel,
@@ -34,7 +34,7 @@ describe("Clipboard snapshot application policy", () => {
         const first = f.read("windows"); const second = f.read("linux-wayland", true);
         await started.promise;
         expect(f.calls).toEqual(["marker:windows", "capture:windows"]);
-        gate.resolve({ kind: "captured", snapshot: { targets: [], text: null, imagePng: null, imageBmp: null, marker: "m" }, fileReferences: [], textImagePaths: [] });
+        gate.resolve({ kind: "captured", snapshot: { targets: [], text: null, imagePng: null, imageBmp: null, marker: "m" }, fileReferences: [] });
         await first; await second;
         expect(f.calls.indexOf("capture:linux-wayland")).toBeGreaterThan(f.calls.indexOf("capture:windows"));
     });
@@ -121,23 +121,23 @@ describe("Clipboard snapshot application policy", () => {
     });
     it.each(["imagePng", "imageBmp"] as const)("keeps direct %s bytes ahead of all file groups", async format => {
         const f = fixture(); const bytes = Buffer.from("native");
-        f.ports.capture = async () => captured({ marker: "m", targets: ["image/png"], text: null, imagePng: null, imageBmp: null, [format]: bytes }, ["reference"], ["text"]);
+        f.ports.capture = async () => captured({ marker: "m", targets: ["image/png"], text: null, imagePng: null, imageBmp: null, [format]: bytes }, ["reference"]);
         expect((await f.read("darwin"))[format]).toBe(bytes);
         expect(f.calls).toEqual(["marker:darwin", "marker:darwin"]);
     });
-    it("resolves each group before observing the final marker, with reference retries before text reads", async () => {
+    it("resolves the copied files before observing the final marker, all of them before any retry", async () => {
         const f = fixture(); const copied = Buffer.from("image bytes");
-        f.ports.capture = async () => captured({ marker: "m", targets: [], text: null, imagePng: null, imageBmp: null }, ["a", "b"], ["text"]);
+        f.ports.capture = async () => captured({ marker: "m", targets: [], text: null, imagePng: null, imageBmp: null }, ["a", "b"]);
         f.ports.retryImageFile = p => { f.calls.push(`copy:${p}`); return p === "b" ? copied : null; };
         const result = await f.read("darwin"); expect(result.imagePng).toBe(copied); expect(result.text).toBeNull(); expect(result.marker).toBe("m");
         expect(f.calls).toEqual(["marker:darwin", "read:a", "read:b", "copy:a", "copy:b", "marker:darwin"]);
     });
-    it("tries the text group after all reference failures and preserves ordinary text when both fail", async () => {
+    it("preserves ordinary text when no copied file can be read", async () => {
         const f = fixture(); const text = Buffer.from("ordinary"); const image = Buffer.from("file");
-        f.ports.capture = async () => captured({ marker: "m", targets: ["text/plain"], text, imagePng: null, imageBmp: null }, ["reference"], ["one", "two"]);
+        f.ports.capture = async () => captured({ marker: "m", targets: ["text/plain"], text, imagePng: null, imageBmp: null }, ["one", "two"]);
         f.ports.readImageFile = p => { f.calls.push(`read:${p}`); return p === "two" ? image : null; };
         const result = await f.read("darwin"); expect(result.imagePng).toBe(image); expect(result.text).toBeNull();
-        expect(f.calls).toEqual(["marker:darwin", "read:reference", "copy:reference", "read:one", "read:two", "marker:darwin"]);
+        expect(f.calls).toEqual(["marker:darwin", "read:one", "read:two", "marker:darwin"]);
         f.ports.readImageFile = () => null; expect((await f.read("darwin", true)).text).toBe(text);
     });
     it("discards file fallback bytes when the marker changes and resolves the next attempt", async () => {

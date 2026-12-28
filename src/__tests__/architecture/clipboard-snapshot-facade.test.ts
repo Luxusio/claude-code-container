@@ -80,7 +80,7 @@ describe("Clipboard snapshot actual public facade composition", () => {
         mod.createClipboardServer("secret", "linux-x11");
         expect((await request(0, "/clipboard/image/png")).status).toBe(204);
     });
-    it("selects the first nonempty URI group before falling back to a text image path", async () => {
+    it("selects the first nonempty URI group and never a file that a text names", async () => {
         const file = Buffer.from("text-path-image");
         native.stat.mockImplementation((path: string) => {
             if (path === "/missing.png") throw new Error("missing");
@@ -89,7 +89,6 @@ describe("Clipboard snapshot actual public facade composition", () => {
         native.read.mockImplementation((path: string) => {
             if (path.endsWith(".js")) return "fixture-policy";
             if (path === "/text.png" || path === "/later-uri.png") return file;
-            if (path === join("/private", "run", "clipboard.texts")) throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
             throw new Error("unreadable file");
         });
         native.ask.mockImplementation((_command, args) => {
@@ -102,8 +101,9 @@ describe("Clipboard snapshot actual public facade composition", () => {
         });
         mod.createClipboardServer("secret", "linux-x11");
         const result = await request(0, "/clipboard/image/png");
-        expect(result.status).toBe(200); expect(result.body).toEqual(file);
-        expect(native.stat).toHaveBeenCalledWith("/missing.png"); expect(native.read).toHaveBeenCalledWith("/text.png");
+        expect(result.status).toBe(204);
+        expect(native.stat).toHaveBeenCalledWith("/missing.png"); expect(native.read).not.toHaveBeenCalledWith("/text.png");
+        const text = await request(0, "/clipboard/text"); expect(text.body).toEqual(Buffer.from("/text.png"));
         expect(native.stat).not.toHaveBeenCalledWith("/later-uri.png");
         expect(native.ask.mock.calls.some(([, args]) => args.includes("x-special/gnome-copied-files"))).toBe(false);
     });

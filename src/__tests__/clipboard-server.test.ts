@@ -584,14 +584,12 @@ describe("clipboard-server", () => {
                 expect(command).toContain("[System.Drawing.Image]::FromFile($file)");
                 expect(command).toContain("$reader.ReadBytes([int]$len)");
                 expect(command).not.toContain("Copy-Item -LiteralPath $file -Destination $dest -Force");
-                expect(command).toContain("$file = $text.Trim().Trim([char]34).Trim([char]39)");
                 expect(command).toContain("if ($bytes.Length -gt 0) {");
                 expect(command.indexOf("[System.Drawing.Image]::FromFile($file)")).toBeLessThan(
                     command.indexOf("$reader.ReadBytes([int]$len)"),
                 );
-                expect(command.indexOf("$file = $text.Trim().Trim([char]34).Trim([char]39)")).toBeGreaterThan(
-                    command.indexOf("$text = [System.Windows.Forms.Clipboard]::GetText()"),
-                );
+                // A text names no file.
+                expect(command.split("GetText()")[1]).not.toContain("[System.IO.File]");
                 expect(command).toContain("if ($text -and !($r.imagePng -and $r.targets -contains 'application/x-ccc-image-file')) { $r.targets += 'text/plain'; $r.text = $text }");
                 expect(command).not.toContain("$sharedContainer.TrimEnd('/') + '/' + $destName");
                 expect(command).not.toContain("application/x-ccc-copied-image-file");
@@ -720,7 +718,6 @@ describe("clipboard-server", () => {
             let parseDarwinHelperOutput: (output: string) => { marker?: string | null; targets: string[]; text: Buffer | null; imagePng: Buffer | null; imageBmp: null } | null;
             let buildImageMimeReadOrder: (targets: string[], preferred?: "png" | "bmp") => string[];
             let parseClipboardFileUriList: (input: string) => string[];
-            let parseClipboardImagePathText: (input: string) => string[];
             let isImageFilePath: (filePath: string) => boolean;
             let buildImageFileClipboardFallbackFromPaths: (
                 paths: string[],
@@ -735,7 +732,6 @@ describe("clipboard-server", () => {
                 parseDarwinHelperOutput = mod.parseDarwinHelperOutput;
                 buildImageMimeReadOrder = mod.buildImageMimeReadOrder;
                 parseClipboardFileUriList = mod.parseClipboardFileUriList;
-                parseClipboardImagePathText = mod.parseClipboardImagePathText;
                 isImageFilePath = mod.isImageFilePath;
                 buildImageFileClipboardFallbackFromPaths = mod.buildImageFileClipboardFallbackFromPaths;
             });
@@ -864,20 +860,6 @@ describe("clipboard-server", () => {
 
             it("does not treat copy or cut markers as file paths", () => {
                 expect(parseClipboardFileUriList("copy\ncut\n# ignored\n")).toEqual([]);
-            });
-
-            it("parses single image path text from Windows, macOS, Linux, and file URI clipboards", () => {
-                expect(parseClipboardImagePathText('"C:\\Users\\TestUser\\Desktop\\page-concepts\\consumer-pages-ops-set.png"')).toEqual([
-                    "C:\\Users\\TestUser\\Desktop\\page-concepts\\consumer-pages-ops-set.png",
-                ]);
-                expect(parseClipboardImagePathText("/Users/me/Pictures/clip.webp")).toEqual(["/Users/me/Pictures/clip.webp"]);
-                expect(parseClipboardImagePathText("file:///home/me/Pictures/clip.avif")).toEqual(["/home/me/Pictures/clip.avif"]);
-            });
-
-            it("does not treat normal text or non-image paths as image path text", () => {
-                expect(parseClipboardImagePathText("hello world")).toEqual([]);
-                expect(parseClipboardImagePathText("C:\\Users\\TestUser\\Desktop\\notes.txt")).toEqual([]);
-                expect(parseClipboardImagePathText("C:\\one.png\nC:\\two.png")).toEqual([]);
             });
 
             it("recognizes best-effort image file extensions", () => {
