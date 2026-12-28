@@ -52,6 +52,8 @@ export interface Status {
     running?: boolean;
     /** Commands in the configuration of the repository that the user has not allowed. Nothing is written until then. */
     untrusted?: {id: string; commands: string[]};
+    /** Git had gone on with an operation when CCC was killed, and the repository was changed before CCC could put the result there. */
+    kept?: {id: string; /** Where it had come to, unless a branch leads there. */ commit?: string};
     /** Changes with any branch, tag or stash. */
     refs: string;
     /** Changes with anything above. Pass it back to ask for news cheaply. */

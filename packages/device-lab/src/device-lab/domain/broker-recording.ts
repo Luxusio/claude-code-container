@@ -35,6 +35,8 @@ export type BrokerRecordingRequest = {
     timeLimitSec: number | null;
     /** Stop: go on without a video that cannot be fetched. */
     force?: boolean;
+    /** Stop: how long fetching the video may take. */
+    helperTimeoutMs?: number | null;
 };
 export type BrokerRecordingTarget = { stateKey: string; backend: string | null; device: Record<string, unknown> };
 const DEVICE_BROKER_RECORDING_PROVIDERS = new Map([

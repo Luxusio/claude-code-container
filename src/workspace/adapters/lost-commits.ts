@@ -20,7 +20,18 @@ function lastCommit(worktreePath: string): string | null {
     const recorded = /^gitdir: (.+)$/.exec(readFileSync(join(worktreePath, ".git"), "utf-8").trim())?.[1];
     const log = recorded && join(resolve(worktreePath, recorded), "logs", "HEAD");
     if (!log || !existsSync(log)) return null;
-    return /^[0-9a-f]+ ([0-9a-f]{40,64}) /.exec(readFileSync(log, "utf-8").trimEnd().split("\n").at(-1) ?? "")?.[1] ?? null;
+    const [, before, after] = /^([0-9a-f]{40,64}) ([0-9a-f]{40,64}) /.exec(readFileSync(log, "utf-8").trimEnd().split("\n").at(-1) ?? "") ?? [];
+    // A branch that was deleted in this working tree ends its log with zeros.
+    return [after, before].find(commit => commit && !/^0+$/.test(commit)) ?? null;
+}
+
+/** Whether a ref has the commit that stays when the working tree goes. Those of a bisect, and `refs/worktree`, go with it. */
+function isHeld(worktreePath: string, commit: string): boolean {
+    const common = ask(worktreePath, "rev-parse", "--path-format=absolute", "--git-common-dir");
+    if (common.error || common.status !== 0) return false;
+    const directory = common.stdout.replace(/\r?\n$/, "");
+    const holders = ask(directory, `--git-dir=${directory}`, "for-each-ref", "--count=1", "--contains", commit);
+    return !holders.error && holders.status === 0 && holders.stdout.trim() !== "";
 }
 
 type Commit = { kind: "kept" } | { kind: "unknown"; ref: string } | { kind: "lost"; commit: string; command: string };
@@ -30,9 +41,9 @@ export function commitWithoutRef(worktreePath: string): Commit {
     if (ref !== "HEAD" && !isBranchMissing(worktreePath, ref)) return { kind: "kept" };
     const commit = lastCommit(worktreePath);
     if (!commit) return { kind: "unknown", ref };
-    const holders = ask(worktreePath, "for-each-ref", "--count=1", "--contains", commit);
-    // Git answers with an error if it does not have the commit any more, so there is nothing to keep.
-    if (holders.error || holders.status !== 0 || holders.stdout.trim()) return { kind: "kept" };
+    // Git does not have it any more, so there is nothing to keep. Any other failure proves nothing.
+    if (ask(worktreePath, "cat-file", "-e", commit).status === 1) return { kind: "kept" };
+    if (isHeld(worktreePath, commit)) return { kind: "kept" };
     const name = ref === "HEAD" ? `kept-${commit.slice(0, 8)}` : ref.slice("refs/heads/".length);
     return { kind: "lost", commit, command: `branch ${pasteableArgument(name)} ${commit}` };
 }

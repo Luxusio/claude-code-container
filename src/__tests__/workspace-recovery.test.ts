@@ -28,7 +28,7 @@ function isWhole(folder: string, file = "mine.txt") {
     const workspace = folder + "--feature";
     expect(git(workspace,"symbolic-ref","--short","HEAD")).toBe("feature");
     expect(git(workspace,"status","--porcelain")).toBe(file && "?? " + file);
-    expect(git(folder,"worktree","list","--porcelain")).toContain("worktree " + workspace + "\n");
+    expect(git(folder,"worktree","list","--porcelain")).toContain("worktree " + workspace.replaceAll("\\","/") + "\n");
     expect(strays(folder)).toEqual([]);
     expect(notes()).toEqual([]);
 }
@@ -63,7 +63,7 @@ describe("a repository that a killed command had begun", () => {
 });
 
 /** The files are in their place again. */
-const back = /^renameSync .*quarantine-\S+ -> \S+--feature$/;
+const back = /^renameSync .*quarantine-.+ -> .+--feature$/;
 describe("a workspace that was on its way back", () => {
     it("is linked again after a second kill", async () => {
         const [folder] = await away();
@@ -78,7 +78,7 @@ describe("a workspace that was on its way back", () => {
             git(folder,"worktree","lock",folder + "--feature");
             return args;
         };
-        const kills: [RegExp,number][] = [[/ worktree remove /,1],[back,1],[/^rmdirSync .*quarantine-/,1],[/^renameSync .*\/\.gitdir\.ccc-/,2],[/^renameSync .*\/\.\.git\.ccc-/,2]];
+        const kills: [RegExp,number][] = [[/ worktree remove /,1],[back,1],[/^rmdirSync .*quarantine-/,1],[/^renameSync .*[\\/]\.gitdir\.ccc-/,2],[/^renameSync .*[\\/]\.\.git\.ccc-/,2]];
         for (const folder of await Promise.all(kills.map(async ([kill,nth]) => (await killedAt("remove",kill,locked,nth))[0]))) {
             const {messages} = await open(folder,"feature");
             expect(messages.join()).not.toMatch(/could not/);
@@ -142,7 +142,7 @@ it("cleans up beside the workspace of another repository", async () => {
 });
 
 it("leaves a folder alone that the user made where a killed command had wanted a workspace", async () => {
-    const [folder] = await killedAt("open",/^renameSync .*\/workspaces\/[0-9a-f]+\.json$/,name => [several(name),"feature"]), workspace = folder + "--feature";
+    const [folder] = await killedAt("open",/^renameSync .*[\\/]workspaces[\\/][0-9a-f]+\.json$/,name => [several(name),"feature"]), workspace = folder + "--feature";
     rmSync(workspace,{recursive:true,force:true});
     mkdirSync(workspace);
     writeFileSync(join(workspace,"mine.txt"),"mine\n");
@@ -160,7 +160,7 @@ it("says what to do when it cannot write its notes", async () => {
 });
 
 it("forgets a repair that was stopped before its last folder was gone", async () => {
-    const [folder] = await killedAt("open",/^renameSync .*\/\.ccc-worktree-quarantine-[^/]+\/[^/]+ -> .*\.ccc-delete-[0-9a-f]+$/,async name => {
+    const [folder] = await killedAt("open",/^renameSync .*[\\/]\.ccc-worktree-quarantine-[^\\/]+[\\/][^\\/]+ -> .*\.ccc-delete-[0-9a-f]+$/,async name => {
         const folder = repository(name);
         repository(name + "/inner");
         await open(folder,"feature");

@@ -19,8 +19,8 @@ function given(about: Record<string,string>) {
 /** CCC asks this itself, so no terminal shows it. */
 function folderCard(ask: Ask, {decide}: Acts) {
     const {folder,description,access} = ask.about, reads = access === "read";
-    return h("div",{class:"ui-group talk-ask",data:{ask:ask.id}},h("strong",{},"이 폴더를 열어 줄까요?"),!!description && h("p",{},description),h("pre",{class:"talk-folder"},folder),
-        h("p",{class:"ui-quiet"},reads ? "AI가 이 폴더의 파일을 읽을 수 있게 됩니다. 고칠 수는 없습니다." : "AI가 이 폴더의 원본 파일을 읽고 고칠 수 있게 됩니다. 설정의 실행 환경에서 언제든 거둘 수 있습니다."),
+    return h("div",{class:"ui-group talk-ask",data:{ask:ask.id}},h("div",{class:"talk-why"},h("strong",{},(folder.split(/[\\/]/).filter(Boolean).at(-1) ?? folder) + " 폴더를 열어 줄까요?"),!!description && h("p",{},description)),
+        h("div",{class:"talk-why ui-quiet"},h("code",{},folder),h("p",{},reads ? "AI가 이 폴더의 파일을 읽을 수 있게 됩니다. 고칠 수는 없습니다." : "AI가 이 폴더의 원본 파일을 읽고 고칠 수 있게 됩니다. 설정의 실행 환경에서 언제든 거둘 수 있습니다.")),
         h("div",{class:"ui-row"},button(reads ? "읽기 허락" : "허락",() => decide(true),{kind:"main"}),!reads && button("읽기만 허락",() => decide(true,{access:"read"})),button("거절",() => decide(false))));
 }
 /** What the CLI wants to know. Its terminal shows the same, and the first answer counts. */
@@ -34,7 +34,8 @@ export function askCard(ask: Ask, acts: Acts) {
         for (const one of deciding) setButton(one,{busy:false});
     }
     if (!ask.choices) deciding.push(button("허락",() => { void decide(true); },{kind:"main"}),button("거절",() => { void decide(false); }));
-    if (!ask.choices) return h("div",{class:"ui-group talk-ask",data:{ask:ask.id}},h("strong",{},"허락할까요?"),h("p",{class:"ui-quiet"},[verbOf(ask.tool),ask.about.description].filter(Boolean).join(" · ")),...given(ask.about),
+    const runs = ask.tool === "Bash", about = [!runs && verbOf(ask.tool),ask.about.description].filter(Boolean).join(" · ");
+    if (!ask.choices) return h("div",{class:"ui-group talk-ask",data:{ask:ask.id}},h("div",{class:"talk-why"},h("strong",{},runs ? "이 명령을 실행할까요?" : "허락할까요?"),!!about && h("p",{class:"ui-quiet"},about)),...given(ask.about),
         h("div",{class:"ui-row"},...deciding,more));
     const kept = drafts.of(ask.id), picked = new Map<string,Set<string>>(), own = new Map<string,HTMLInputElement>();
     const answers = () => Object.fromEntries(ask.choices!.map(c => [c.question,[...picked.get(c.question) ?? [],own.get(c.question)!.value.trim()].filter(Boolean).join(", ")]));

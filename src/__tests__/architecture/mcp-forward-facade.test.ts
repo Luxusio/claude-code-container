@@ -3,6 +3,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readWithCopy } from "../../mcp/adapters/kept-copy.js";
 import { fileSymlinkOrSkip } from "../helpers/file-symlink-fixture.js";
 
 const f = vi.hoisted(() => ({ home: "", faults: new Map<string, unknown>(), cuts: new Map<string, number>(), writes: [] as string[] }));
@@ -214,6 +215,16 @@ describe("private native facade, real lock and direct filesystem publication", (
         expect(text.match(/\[mcp_servers\.added\]\ncommand = "mine"/g)).toHaveLength(1);
         for (const name of ["host", "device-lab", "chrome-devtools"]) expect(text.split(`[mcp_servers.${name}]`)).toHaveLength(2);
     });
+    it("drops a server that the computer lost before CCC named the ones in its block", () => {
+        const { codex } = prepare(), end = "# ccc-managed-mcp end";
+        atHome({ gone: { command: "npx", args: ["gone"] }, header: { type: "http", url: "https://example.org", headers: { A: "b" } }, changed: { command: "npx" } });
+        api.buildMcpConfig();
+        const text = readFileSync(codex, "utf8").replace(/# ccc-managed-mcp servers.*\n/, "").replace("http_headers", "headers");
+        writeFileSync(codex, text.replace(/(headers = .*\n)/, '$1type = "http"\n').replace(end, '[mcp_servers.changed.env]\nA = "1"\n\n[mcp_servers.added]\ncommand = "mine"\n' + end));
+        atHome({});
+        api.buildMcpConfig(); api.buildMcpConfig();
+        expect(readFileSync(codex, "utf8").match(/(?<=^\[mcp_servers\.)[^\]]+/gm)).toEqual(["changed", "changed.env", "added", "chrome-devtools", "device-lab"]);
+    });
     it("keeps what Codex wrote at the end of the file, which is before the last line of the block", () => {
         const { codex } = prepare(), end = "# ccc-managed-mcp end";
         api.buildMcpConfig();
@@ -253,6 +264,25 @@ describe("private native facade, real lock and direct filesystem publication", (
             const text = readFileSync(file, "utf8");
             expect(text).toContain(which === "claude" ? '"much"' : 'trust_level = "trusted"'); expect(text).toContain("device-lab");
             expect(copies(file)).toEqual([]); expect(warned).toHaveBeenCalledOnce();
+            warned.mockRestore();
+        });
+        it("is undone wherever it stopped, also if the mixture can be read, and what others wrote since stays", () => {
+            const file = prepare()[which]; mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, own);
+            f.cuts.set(file, 2);
+            expect(() => api.buildMcpConfig()).toThrow("disk full");
+            const copy = readFileSync(file + ".ccc-copy"), head = copy.indexOf("\n") + 1, before = Buffer.from(own), next = copy.subarray(head + before.length);
+            const read = () => readWithCopy(file, 1e6, readFileSync(file, "utf8"), () => true, text => { writeFileSync(file, text); });
+            const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+            for (let cut = 0; cut < next.length; cut += 7) {
+                const mixed = Buffer.concat([next.subarray(0, cut), which === "claude" ? before.subarray(cut) : Buffer.alloc(0)]);
+                writeFileSync(file, mixed); writeFileSync(file + ".ccc-copy", copy);
+                expect(read().trimEnd()).toBe(own.trimEnd());
+            }
+            const others = own.replace("/project/x", "/project/other");
+            for (const text of [next.toString(), others, others + "\n"]) {
+                writeFileSync(file, text); writeFileSync(file + ".ccc-copy", copy);
+                expect(read()).toBe(text); expect(readFileSync(file, "utf8")).toBe(text); expect(copies(file)).toEqual([]);
+            }
             warned.mockRestore();
         });
         it("does not bring back what is out of date", () => {

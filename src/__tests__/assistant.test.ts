@@ -466,3 +466,21 @@ it("counts sessions that the user started themselves, and the answer to a questi
     a.noted({project:"p1",session:"r1"},"started","일","work:r1");
     expect(a.repeated("work:r1",["u1","u2"],own)?.work.map(w => w.text)).toEqual(["릴리스 노트 2","릴리스 노트 1","릴리스 노트 써 줘"]);
 });
+
+it("keeps one answer of a turn whose end is reported again, also to the next server and wherever the last one stopped", async () => {
+    const stored = assistantState(automaticTurns), entryOf = (part: string) => "t1 " + part;
+    // `left`: how often it can still store something before it dies.
+    for (const left of [0,1,2]) {
+        made = [{rule:"r",name:"아침 보고"}];
+        const first = left ? start() : await begin(), said = randomUUID(); if (left) { await ask(first); first.say(said,"또 해 줘"); }
+        const {ids} = await handed(first); let room = Infinity;
+        const a = start({...stored,update(change) { if (room-- <= 0) throw new Error("the server died"); return stored.update(change); }});
+        a.cli.entered(ids); room = left;
+        const own = (part: string) => left + entryOf(part), end = (on: Running) => { on.cli.ended("고쳤습니다","answer",own); };
+        if (left < 2) expect(() => { end(a); }).toThrow("the server died"); else end(a);
+        const next = start(); end(next); end(next);
+        expect(talk(next).filter(e => e.kind === "answer")).toHaveLength(left + 1);
+        expect(talk(next).filter(e => e.kind === "system")).toEqual([]);
+        expect(await ask(next)).toEqual({op:"none"}); expect(stored.read().turn).toBeUndefined();
+    }
+});

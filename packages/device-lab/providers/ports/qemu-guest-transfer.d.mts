@@ -67,7 +67,6 @@ export interface QemuFileOperation {
     guestPath?: string;
     sourcePath?: string;
     destinationPath?: string;
-    stagedPath?: string;
     files?: number;
     bytes?: number;
     completedAt: unknown;
@@ -87,10 +86,8 @@ export interface QemuGuestTransferPorts {
         allowedRoots: string[];
         withinRoots: boolean;
     };
-    workspacePathFacts(lab: QemuLab): {
-        workspaceDir: string;
-        insideLab: boolean;
-    };
+    /** A new empty folder of the lab, only for this push. */
+    pushStage(lab: QemuLab): string;
     defaultPullDestination(lab: QemuLab, name: string): string;
     destinationTimestamp(): string;
     resolvePullDestination(lab: QemuLab, path: unknown): {

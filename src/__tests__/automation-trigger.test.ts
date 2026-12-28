@@ -100,6 +100,50 @@ it("never gives a saved secret to an address that a rule names", async () => {
     expect(texts()).toContainEqual(expect.stringContaining("다른 주소로 보내지 않습니다"));
 });
 
+it("starts nothing by itself for an archived project, and counts from when it is back", async () => {
+    let s = create();
+    await s.open();
+    const own = (d: Definition) => { const id = enable(s,d); s.rules.save(id,s.rules.read(id).revision,{name:"규칙",project,draft:d}); s.rules.activate(id,s.rules.read(id).revision); s.publishRules(); return id; };
+    const watched = own(draft("fake/issues",{query:"a"})), heard = own(draft("event",{event:"build.done"})), timed = own(draft("schedule",{every:60,zone:"UTC"}));
+    const count = () => [watched,heard,timed].map(id => runsOf(s,id).length), hour = 3600000;
+    const tellAll = async (n: number) => { watch.mock.lastCall![1]({id:"w" + n,data:{},at:clock}); await s.receive({id:"h" + n,type:"build.done",data:{}}); clock += hour; s.round(); await new Promise(done => setTimeout(done,20)); await s.engine.idle(); };
+    const archive = (on: boolean) => { context.projects.archive(project,on); context.events.publish({type:"project.changed",project}); };
+    watch.mock.lastCall![3]!();
+    await tellAll(1);
+    expect(count()).toEqual([1,1,1]);
+    archive(true);
+    expect(watch.mock.lastCall![2].aborted).toBe(true);
+    await tellAll(2);
+    // Another server over the same state goes on with it.
+    s.stop();
+    s = create();
+    await s.open();
+    await s.receive({id:"h3",type:"build.done",data:{}});
+    expect(count()).toEqual([1,1,1]);
+    expect([watched,heard,timed].map(id => s.trouble(id))).toEqual(Array(3).fill(expect.stringContaining("보관한 프로젝트")));
+    expect(s.nextDue(s.rules.read(timed))).toBeUndefined();
+    clock += 40 * 86400000;
+    s.round();
+    expect(notices.size).toBe(0);
+    // Whoever presses the button means it.
+    s.start(heard,randomUUID(),{});
+    await s.engine.idle();
+    expect(count()).toEqual([1,2,1]);
+    const {revision} = s.rules.read(watched);
+    archive(false);
+    expect([watched,heard,timed].map(id => s.trouble(id))).toEqual([undefined,undefined,undefined]);
+    expect(s.rules.read(watched).revision).toBe(revision);
+    const [,event,,told] = watch.mock.lastCall!;
+    told!();
+    // It came while the project was archived.
+    event({id:"w4",data:{},at:clock - hour});
+    s.round();
+    await new Promise(done => setTimeout(done,20));
+    expect(count()).toEqual([1,2,1]);
+    await tellAll(5);
+    expect(count()).toEqual([2,3,2]);
+});
+
 it("recognises an address however a rule writes it, and leaves other values alone", () => {
     const fields: Declared[] = [{key:"url",title:"주소",type:"text"},{key:"query",title:"조건",type:"text"},{key:"size",title:"개수",type:"number"},
         {key:"kind",title:"종류",type:"choice",choices:["a","b"]}];

@@ -171,9 +171,11 @@ export function starter(program: string, {place,common,directory,cwd,state}: Sur
         `if [ -f .git ]; then read -r word there < .git; case $there in ${at}/*) { printf 'gitdir: %s\\n' ${to}/"\${there#${at}/}" > .git; } 2>/dev/null;; esac; unset word there; fi`,
         ...(private_ ? [
             // The program sees the repository as it is by now, and Git goes on from where the program leaves it.
-            `for name in ${pointers.join(" ")}; do from=${private_}/$name; to=${its}/$name; next=$to.${basename(place)}`,
+            // What it is shown is noted before, so that a later server can tell it from what somebody else has done.
+            `for name in ${pointers.join(" ")}; do from=${private_}/$name; to=${its}/$name; next=$to.${basename(place)}; shown=${at}/shown-$name`,
+            '    if [ -e "$from" ]; then cat "$from" >> "$shown"; else echo gone >> "$shown"; fi',
             '    if [ ! -e "$from" ]; then rm -f "$to"; elif [ ! -L "$from" ]; then cp "$from" "$next" && mv -f "$next" "$to"; fi',
-            "done",line,"code=$?",`cp ${its}/HEAD ${private_}/HEAD.ccc && mv -f ${private_}/HEAD.ccc ${private_}/HEAD`,"exit $code"] : ["exec " + line]),""].join("\n");
+            "done",line,"code=$?",`cat ${its}/HEAD >> ${at}/shown-HEAD`,`cp ${its}/HEAD ${private_}/HEAD.ccc && mv -f ${private_}/HEAD.ccc ${private_}/HEAD`,"exit $code"] : ["exec " + line]),""].join("\n");
 }
 /** For Git and for one that it starts inside of a submodule, whose own hooks nobody has looked at. */
 export const alsoInside = (folder: string) => ({GIT_CONFIG_COUNT:"1",GIT_CONFIG_KEY_0:"core.hooksPath",GIT_CONFIG_VALUE_0:folder});

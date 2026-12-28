@@ -14,7 +14,11 @@ Claude, Codex, Antigravity, Gemini, OpenCode를 찾는 곳은 `src/tool` 하나�
 - `--version`으로 실제로 실행되어야 한다. Windows의 npm 명령 파일은 그 안의 프로그램을 직접 실행한다. 실행되지 않으면 이유를 적고 다음 곳으로 간다.
 - 결과는 경로, 버전, 찾은 곳이고, 세션은 바로 그 파일로 시작한다.
 - 쓸 때마다 다시 찾는다. 파일(크기, 시각, 번호)이 그대로면 다시 실행하지는 않는다. 실패는 기억하지 않는다.
-- 못 찾으면 `runtime-missing`에 찾아본 곳(`looked`)이 들어 있다. 화면은 설치와 파일 고르기를 함께 권한다.
+- 못 찾으면 `runtime-missing`에 찾아본 곳(`looked`)이 들어 있다. 화면은 설치와 파일 고르기를 함께 권한다. 찾아본 곳을 늘어놓지는 않고, 실행되지 않는 것이 있으면 그 이유만 한 줄로 말한다 ("찾아본 곳 <- 이거 굳이 보여주지 말고", 2026-12-28).
+
+## 설치
+
+만든 곳이 안내하는 명령을 `web/app/installs.ts`에 적고, 사용자가 누르면 명령을 보여 준 뒤 셸 세션에서 실행한다. Gemini CLI와 Windows의 OpenCode는 npm 패키지다. 그때는 `toolNpm`이 npm을 PATH와 mise에서 찾는다. mise에만 있으면 `mise exec --`로 실행하고, 없으면 Node.js를 받는 곳을 열어 주고 다시 확인한다. 명령은 2026-12-28에 각 문서를 읽고 적었다: geminicli.com, opencode.ai/docs.
 
 고른 파일은 `~/.ccc/server/tools/chosen.json`에 있다. 이 컴퓨터에만 맞는 값이라 내보내는 설정에는 넣지 않는다.
 
