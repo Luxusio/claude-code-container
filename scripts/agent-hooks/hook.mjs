@@ -164,16 +164,18 @@ const all = {
     /** Tells CCC what Claude asks the user before it uses a tool, while the terminal shows the same question. As documented, whoever decides first
      *  counts. Without an answer it prints nothing, and the question stays in the terminal. Of long arguments CCC gets the beginning. */
     async asking() {
-        const e = await event(), tool = needed(e,"tool_name"), given = e.tool_input ?? {}, data = {id:randomUUID(),tool,about:{}};
+        const e = await event(), tool = needed(e,"tool_name"), given = e.tool_input ?? {}, data = {id:randomUUID(),tool,about:{},...(e.agent_id ? {agent:start(String(e.agent_id),128)} : {})};
         if (tool === "AskUserQuestion") {
             data.choices = given.questions.map(q => ({question:q.question,header:q.header || "",many:Boolean(q.multiSelect),
                 options:q.options.map(o => ({label:o.label,description:o.description || ""}))}));
         } else {
             let left = 12_000;
             for (const [name,value] of Object.entries(given)) {
+                const whole = typeof value === "string" ? value : JSON.stringify(value), text = start(whole,Math.min(6000,left)), key = start(name,100);
+                // The user decides about what the card shows, so it has to say that this is not all.
+                if (text !== whole || key !== name) data.cut = true;
                 if (left <= 0) break;
-                const text = start(typeof value === "string" ? value : JSON.stringify(value),Math.min(6000,left));
-                data.about[start(name,100)] = text;
+                data.about[key] = text;
                 left -= text.length;
             }
         }

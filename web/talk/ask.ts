@@ -35,6 +35,7 @@ export function askCard(ask: Ask, acts: Acts) {
     }
     if (!ask.choices) deciding.push(button("허락",() => { void decide(true); },{kind:"main"}),button("거절",() => { void decide(false); }));
     if (!ask.choices) return h("div",{class:"ui-group talk-ask",data:{ask:ask.id}},h("strong",{},"허락할까요?"),h("p",{class:"ui-quiet"},[verbOf(ask.tool),ask.about.description].filter(Boolean).join(" · ")),...given(ask.about),
+        ask.cut && h("p",{class:"ui-quiet"},"여기 보이는 것이 전부가 아닙니다. 전체 내용은 터미널에서 확인하세요."),
         h("div",{class:"ui-row"},...deciding,more));
     const kept = drafts.of(ask.id), picked = new Map<string,Set<string>>(), own = new Map<string,HTMLInputElement>();
     const answers = () => Object.fromEntries(ask.choices!.map(c => [c.question,[...picked.get(c.question) ?? [],own.get(c.question)!.value.trim()].filter(Boolean).join(", ")]));

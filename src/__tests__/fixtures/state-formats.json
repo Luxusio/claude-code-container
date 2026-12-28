@@ -819,6 +819,147 @@
     "works"
    ],
    "type": "object"
+  },
+  "3": {
+   "properties": {
+    "agreed": {
+     "type": "number"
+    },
+    "answering": {
+     "type": "string"
+    },
+    "engine": {
+     "properties": {
+      "project": {
+       "type": "string"
+      },
+      "session": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "project",
+      "session"
+     ],
+     "type": "object"
+    },
+    "fresh": {
+     "type": "boolean"
+    },
+    "lost": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "notice": {
+     "type": "string"
+    },
+    "repeats": {
+     "items": {
+      "properties": {
+       "id": {
+        "type": "string"
+       },
+       "offered": {
+        "type": "string"
+       },
+       "project": {
+        "type": "string"
+       },
+       "work": {
+        "items": {
+         "properties": {
+          "at": {
+           "type": "number"
+          },
+          "id": {
+           "type": "string"
+          },
+          "request": {
+           "type": "string"
+          },
+          "session": {
+           "type": "string"
+          },
+          "text": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "id",
+          "session",
+          "request",
+          "text",
+          "at"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       }
+      },
+      "required": [
+       "id",
+       "project",
+       "work"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "seen": {
+     "type": "string"
+    },
+    "stopped": {
+     "type": "boolean"
+    },
+    "turn": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "turns": {
+     "maximum": 9007199254740991,
+     "minimum": -9007199254740991,
+     "type": "integer"
+    },
+    "works": {
+     "items": {
+      "properties": {
+       "at": {
+        "type": "number"
+       },
+       "linked": {
+        "type": "boolean"
+       },
+       "moved": {
+        "type": "number"
+       },
+       "project": {
+        "type": "string"
+       },
+       "session": {
+        "type": "string"
+       },
+       "told": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "project",
+       "session"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    }
+   },
+   "required": [
+    "turns",
+    "works"
+   ],
+   "type": "object"
   }
  },
  "automation-ended/<id>.json": {

@@ -20,7 +20,9 @@ function requestOf(text: string) {
     const h = createHash("sha256").update("ccc-task|" + text).digest("hex");
     return `${h.slice(0,8)}-${h.slice(8,12)}-8${h.slice(13,16)}-a${h.slice(17,20)}-${h.slice(20,32)}`;
 }
-const workText = ({id,title,steps}: Task) => `${title}${steps.length ? "\n\n" + steps.map(s => "- " + s.title + (s.done ? " (done)" : "")).join("\n") : ""}
+/** A CLI takes a text that begins like this for an order to itself. */
+const isOrder = /^\s*[/!#]/;
+export const workText = ({id,title,steps}: Pick<Task,"id" | "title" | "steps">) => `${isOrder.test(title) ? "Task: " : ""}${title}${steps.length ? "\n\n" + steps.map(s => "- " + s.title + (s.done ? " (done)" : "")).join("\n") : ""}
 
 (The user gave you this task from their list in CCC. It is task ${id}, so add no new one: report on it with task_update, and set its steps if it has none. When it is done, give a result and evidence. If only the user can help, set it to blocked with the reason.)`;
 

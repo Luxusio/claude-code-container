@@ -44,7 +44,7 @@ function windowName(minutes: number | undefined) {
     if (minutes === 7 * 24 * 60) return "주간";
     return minutes % (24 * 60) === 0 ? minutes / (24 * 60) + "일" : minutes % 60 === 0 ? minutes / 60 + "시간" : minutes + "분";
 }
-const asking = z.object({id:z.uuid(),use:z.string().max(200).optional(),tool:z.string().min(1).max(200),about:z.record(z.string().max(100),z.string().max(20000)),
+const asking = z.object({id:z.uuid(),use:z.string().max(200).optional(),tool:z.string().min(1).max(200),about:z.record(z.string().max(100),z.string().max(20000)),cut:z.boolean().optional(),agent:z.string().max(200).optional(),
     choices:z.array(z.object({question:z.string().min(1).max(4000),header:z.string().max(200).optional(),many:z.boolean().optional(),
         options:z.array(z.object({label:z.string().min(1).max(1000),description:z.string().max(4000).optional()})).max(12)})).min(1).max(8).optional()});
 const firstLine = z.object({line:z.string().min(1).max(200)});
@@ -284,11 +284,21 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
         if (first && !isWhole) told.forget(id);
         return text;
     }
+    /** A helper goes on, and waits for its answers, while the agent that started it is between two turns. */
+    const helps = (id: string, helper: string) => registry.list().find(s => s.id === id)?.subagents?.some(a => a.id === helper && a.state === "running") === true;
+    /** Each turn costs the user something. If the hook of the prompt does not bring the messages, another turn does not either. */
+    const wakings = new Map<string, {waits: string; times: number}>();
     function mayWake(id: string) {
         const waits = registry.waiting(id);
-        if (!waits.length) return false;
-        try { if (threads?.wakes(id, waits)) return true; } catch (error) { continuity?.report?.(error); }
-        return registry.list().some(s => s.id === id && s.origin === "automation");
+        if (!waits.length) { wakings.delete(id); return false; }
+        // Another first message: a turn took some. Another last one: there is a new one.
+        const now = waits[0].id + " " + waits[waits.length - 1].id, before = wakings.get(id), times = before?.waits === now ? before.times : 0;
+        if (times >= 2) return false;
+        let may = false;
+        try { may = threads?.wakes(id, waits) === true; } catch (error) { continuity?.report?.(error); }
+        may ||= registry.list().some(s => s.id === id && s.origin === "automation");
+        if (may) wakings.set(id, {waits: now, times: times + 1});
+        return may;
     }
     /** Wakes an idle CLI for its messages. The hook of the prompt brings their texts, so they are confirmed as always. */
     async function nextOf(id: string, busy: boolean, signal: AbortSignal) {
@@ -296,7 +306,7 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
             // The words of the user go before what other sessions sent.
             const own = signal.aborted ? undefined : said.asked(id, busy);
             // Between two turns nothing is asked. Only just now the CLI said that it is: later it may have begun a turn by itself, whose question stays.
-            if (!busy && isFirst && !signal.aborted) asks.settle(id, () => true);
+            if (!busy && isFirst && !signal.aborted) asks.settle(id, ask => ask.agent === undefined || !helps(id, ask.agent));
             if (own) return own;
             // A session that the user opened answers other sessions only when the user goes on with it. In a project with a main session that one and its threads work together.
             if (!busy && !signal.aborted && mayWake(id)) return {op: "prompt", ids: [], text: wakingWords, asUser: false};
@@ -392,6 +402,7 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
             if (caller && req.url === "/subagent") {
                 const {event, id, type} = subagentEvent.parse(data);
                 registry.subagent(caller, id, type, event === "SubagentStart" ? "running" : "ended");
+                if (event !== "SubagentStart") asks.settle(caller, ask => ask.agent === id);
                 return reply({});
             }
             if (caller && req.url === "/activity") {

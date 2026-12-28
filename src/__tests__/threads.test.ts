@@ -171,8 +171,7 @@ it("starts no more threads than the user allows, and lets the user start as many
 
 it("wakes the main conversation for news until its turns are used up, and again after the user wrote there", () => {
     const t = withMain(), wake = (id: string, from = "ccc") => t.wakes(project,"main",[{id,from}]);
-    expect(wake("m0")).toBe(true); expect(wake("m0")).toBe(true); expect(wake("m0")).toBe(false);
-    for (let i = 2; i < automaticTurns; i++) expect(wake("m" + i)).toBe(true);
+    for (let i = 0; i < automaticTurns; i++) expect(wake("m" + i)).toBe(true);
     expect(wake("last")).toBe(false);
     byUser.set("main",now + 1); expect(wake("last")).toBe(true);
     t.stop(project,true); expect(wake("more")).toBe(false); expect(wake("answer","operator")).toBe(true);

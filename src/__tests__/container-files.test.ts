@@ -193,6 +193,32 @@ describe("a conversation in a profile", () => {
         put(path,lines(said("user","하나"),said("assistant","둘"),said("user","셋"))); rmSync(packed);
         expect(await read()).toEqual(["하나","둘","셋"]);
     });
+    it("of Codex goes on in further files, also in one that begins while somebody looks", async () => {
+        vi.useFakeTimers({toFake:["Date"]});
+        const id = randomUUID(), folder = join(home,".codex"), files = talkFiles(), name = (time: string) => "sessions/2026/12/02/rollout-2026-12-02T" + time + "-" + id + "_" + randomUUID() + ".jsonl";
+        const first = put(join(folder,rollout(id)),lines(said("user","하나")).trimEnd()), read = async () => files.read(place("codex","local"),id);
+        try {
+            // Its last line has no end yet, so it may be half of one. That another file follows ends it.
+            expect(texts(await read())).toEqual([]);
+            vi.setSystemTime(Date.now() + 6000);
+            const second = put(join(folder,name("01-00-00")),lines(said("assistant","둘"),said("user","셋")));
+            expect(texts(await read())).toEqual(["하나","둘","셋"]);
+            // Codex compresses the one that it does not go on with.
+            put(first + ".zst",zstdCompressSync(readFileSync(first))); rmSync(first);
+            writeFileSync(second,readFileSync(second,"utf8") + lines(said("assistant","넷")));
+            vi.setSystemTime(Date.now() + 6000);
+            const now = await read(); expect(texts(now)).toEqual(["하나","둘","셋","넷"]); expect(new Set(now!.entries.map(e => e.id)).size).toBe(4);
+            expect(texts(await talkFiles().read(place("codex","local"),id))).toEqual(["하나","둘","셋","넷"]);
+            // Of a long one the end is read, across the files.
+            const long = lines(...Array.from({length:300},() => said("assistant","가".repeat(12000)))), third = put(join(folder,name("02-00-00")),long);
+            vi.setSystemTime(Date.now() + 6000);
+            const end = await read(), again = await talkFiles().read(place("codex","local"),id);
+            expect([end!.more,again!.more,again!.entries.length < 300]).toEqual([true,true,true]); expect(end!.entries.at(-1)!.kind).toBe("answer");
+            put(join(folder,name("03-00-00")),lines(said("user","끝"))); vi.setSystemTime(Date.now() + 6000);
+            expect(texts(await read())?.at(-1)).toBe("끝"); expect(texts(await talkFiles().read(place("codex","local"),id))!.length).toBeGreaterThan(100);
+            rmSync(third);
+        } finally { vi.useRealTimers(); }
+    });
     it("of Codex that is damaged shows what can be read, and is not unpacked again each time", async () => {
         const id = randomUUID(), whole = zstdCompressSync(Buffer.from(lines(said("user","하나"),...Array.from({length:3000},() => said("assistant",randomUUID().repeat(5)))))), files = talkFiles();
         put(join(home,".codex",rollout(id) + ".zst"),whole.subarray(0,whole.length / 2));

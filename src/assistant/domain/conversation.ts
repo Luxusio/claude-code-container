@@ -37,7 +37,7 @@ function told(e: Entry): string {
     if (e.kind === "offer") return "You offered to make an automation of work that I ask for again and again. Yes, do it now and turn it on. Project " + e.project + ". What I want: " + JSON.stringify(e.text)
         + "\n(Look with automation_show whether it is there already.)";
     if (e.kind !== "report") return "";
-    const what = {done:"reported its task as done",attention:"needs the user" + (e.why ? " (" + e.why + ")" : ""),ended:"ended without a report"}[e.state];
+    const what = {done:"reported its task as done",attention:e.why === "quiet" ? "ended its turn without a report on its task. Ask it how far it is, or tell the user" : "needs the user" + (e.why ? " (" + e.why + ")" : ""),ended:"ended without a report"}[e.state];
     return "- The " + place(e) + " " + what + (e.text ? ": " + JSON.stringify(e.text) : ".") + (e.evidence?.length ? " Evidence: " + JSON.stringify(e.evidence) : "");
 }
 export interface Prompt { ids: string[]; text: string; asUser: boolean }
