@@ -200,7 +200,7 @@ const unnamed = ({unlisted,unlistedNew}: Snapshot) => unlisted > unlistedNew ? [
 const stateOf = ({operation:o}: Snapshot) => o ? [o.kind,o.other ?? "",o.step ?? "",o.current?.sha ?? "",o.waiting ?? "",o.unsure ?? ""].join(" ") : "none";
 export async function proceed({repo,now}: Context, {kind}: Of<"continue" | "skip" | "abort">): Promise<Plan> {
     const active = now.operation, rest = active && active.kind !== "merge" && kind !== "abort" ? restIn(repo.gitDir) : undefined;
-    if (rest?.strange) return refusal({},{branch:active?.branch},blocked("strategy",strangeText(rest.strange)));
+    if (rest?.strange) return refusal({},{branch:active?.branch},blocked("options",strangeText(rest.strange)));
     const asks = rest ? unasked(repo.commonDir,rest) : [];
     if (asks.length) return asking(repo.commonDir,asks,asks.map(([,shown]) => "rebase가 실행할 명령: " + shown),"이 rebase의 남은 작업에 이 컴퓨터에서 실행할 명령이 있습니다. 내용을 확인하고 허용한 뒤 계속하세요.");
     // Rebase puts back every tracked file. The others only touch what belongs to them, and Git keeps further edits.
