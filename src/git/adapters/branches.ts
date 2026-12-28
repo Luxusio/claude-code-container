@@ -16,6 +16,14 @@ import { absent, applied, displaced, hidden, protect, written as files, type Tar
 const short = (ref: string) => ref.replace(/^refs\/(heads|remotes)\//,"");
 export const usedBy = <W extends Pick<Worktree,"branch" | "holds">>(list: W[], ref: string) => list.find(w => w.branch === ref || w.holds?.includes(ref));
 const apart = {config:[withoutSubmodules]};
+/** Git began this step elsewhere and wrote its message in the encoding of the settings. It has to read it in the same one. */
+function writtenElsewhere(repo: Repository) {
+    const own = lastValue(repo.settings,"i18n.commitencoding");
+    const isOther = own !== undefined && ["MERGE_MSG","rebase-merge/message","rebase-apply/final-commit"].some(name => {
+        try { return fileText(join(repo.gitDir,name),1024 * 1024).includes("\uFFFD"); } catch { return false; }
+    });
+    return isOther ? ["i18n.commitEncoding=" + own] : [];
+}
 const symbolic = async (repo: Repository) => await maybe(repo,["symbolic-ref","--quiet","HEAD"]) ?? "";
 const carried = (now: Snapshot) => now.all.length ? [`커밋하지 않은 변경 ${now.all.length}개는 그대로 따라갑니다. 겹치는 파일이 있으면 Git이 거절합니다.`] : [];
 
@@ -297,8 +305,8 @@ export async function proceed({repo,now}: Context, {kind}: Of<"continue" | "skip
     const confirm = quiet.length ? {confirm:{field:"hidden",message:`Git에 숨긴 수정(assume-unchanged) ${quiet.length}개도 함께 사라지고 되돌릴 수 없습니다: ${names(quiet)}.`}} : {};
     return plan(ids,facts,async () => {
         // After another commit Git refuses to skip. Its --continue leaves the first commit of the list out as well.
-        const goOn = (...args: string[]) => write(repo,[active!.kind,...args],apart);
-        const settled = kind === "continue" && !waiting ? await ownStep(repo,active!.kind) : undefined;
+        const encoding = writtenElsewhere(repo), goOn = (...args: string[]) => write(repo,[active!.kind,...args],{config:[...apart.config,...encoding]});
+        const settled = kind === "continue" && !waiting && !encoding.length ? await ownStep(repo,active!.kind) : undefined;
         // One commit alone, or a merge, is finished with that.
         if (settled && (settled.code !== 0 || !await operation(repo,""))) return settle(repo,settled,single ? now.head : undefined);
         let written = await (retry ? goOn(...options!,coming!.first!) : goOn("--" + (kind === "skip" && committed ? "continue" : kind)));

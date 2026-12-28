@@ -33,13 +33,15 @@ export async function stage({repo,now}: Context, {files}: Of<"stage" | "unstage"
 }
 export async function unstage({repo,now}: Context, {files}: Of<"stage" | "unstage">): Promise<Plan> {
     const rows = rowsOf(now,files,["staged"]);
+    // The index has no room for a file and a folder of one name, so Git drops what is staged in the place of a file that comes back.
+    const back = rows.flatMap(row => row && ["D","R"].includes(row.code) ? [row.from ?? row.path] : []), chosen = new Set(files);
+    const dropped = now.all.filter(row => row.layer === "staged" && row.code !== "D" && !chosen.has(row.id) && back.some(path => path.startsWith(row.path + "/") || row.path.startsWith(path + "/")));
+    // Nothing is lost of a file that is the same on the disk.
+    const unlike = new Set(dropped.length ? await hidden(repo) : []), clash = dropped.filter(row => row.entry.code[1] !== "." || unlike.has(row.path)).map(row => row.path);
     // Such a file was added in spite of a pattern. Without the stage no list has it any more.
-    const fresh = rows.flatMap(row => row && ["A","C","R"].includes(row.code) ? [row.path] : []);
+    const fresh = [...rows,...dropped].flatMap(row => row && ["A","C","R"].includes(row.code) ? [row.path] : []);
     const quiet = new Set(fresh.length ? (await text(repo,["ls-files","-z","--cached","--ignored","--exclude-standard"],{limit:16 * 1024 * 1024})).split("\0") : []);
     const ignored = fresh.filter(path => quiet.has(path));
-    // The index has no room for a file and a folder of one name, so Git would drop what is staged in the place of a file that comes back.
-    const back = rows.flatMap(row => row && ["D","R"].includes(row.code) ? [row.from ?? row.path] : []), chosen = new Set(files);
-    const clash = now.all.filter(row => row.layer === "staged" && row.code !== "D" && !chosen.has(row.id) && back.some(path => path.startsWith(row.path + "/") || row.path.startsWith(path + "/"))).map(row => row.path);
     return plan(tokens(files,rows),ignored.length ? {ignored} : {},async () => {
         const input = rows.map(row => {
             const {entry,path,from,code} = row!, [mode] = entry.modes, [hash] = entry.hashes;

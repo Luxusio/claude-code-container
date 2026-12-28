@@ -8,7 +8,7 @@ import type { FileChange, Followed, Layer, Operation, OperationKind, Row, Status
 import { rowLimit } from "../domain/limits.js";
 import { conflicted, parseRaw, parseStatus2, parseTodo, type Entry } from "../domain/porcelain.js";
 import { surviving } from "./lock.js";
-import { clear, digest, fileState, isOwnDirectory } from "./files.js";
+import { clear, digest, fileState, isOwnDirectory, text as fileText } from "./files.js";
 import { maybe, read, text, type Source, type Trusted } from "./run.js";
 import { commandsOf, hooksOf } from "./hooks.js";
 import { unaskedPlace } from "./links.js";
@@ -201,10 +201,21 @@ export async function operation(repo: Repository, branch: string): Promise<Opera
     return {kind:left.kind,branch,waiting:true,...(unsure ? {unsure} : {}),...(next ? {other:next,current:await commit(next)} : {})};
 }
 
-/** Without the recorded commit in there nobody can have gone back from it on purpose. */
+/** Whether somebody went back from this commit on purpose: the folder had it, and the repository recorded it already when the folder left it. */
+async function isTakenBack(repo: Repository, place: {cwd: string}, path: string, recorded: string) {
+    if (await maybe(place,["merge-base","--fork-point","HEAD",recorded]) !== recorded) return false;
+    const moves = fileText(await text(place,["rev-parse","--path-format=absolute","--git-path","logs/HEAD"]).then(name => name.trimEnd()),16 * 1024 * 1024);
+    const time = /> (\d+) [+-]\d{4}(\t.*)?$/.exec(moves.trimEnd())?.[1];
+    return time !== undefined && await maybe(repo,["rev-parse","--verify","--quiet",`HEAD@{${time}}:${path}`]) === recorded;
+}
+/** A folder with a commit of its own, or one that was taken back on purpose, is work of the user. */
 async function isBehind(repo: Repository, {path,entry}: Unseen) {
-    const place = {cwd:join(repo.cwd,path)}, here = await maybe(place,["rev-parse","--verify","--quiet","HEAD"]);
-    return !!here && (await read(place,["merge-base","--is-ancestor",here,entry.hashes[1]],{codes:[0,1,128]})).code !== 1;
+    const place = {cwd:join(repo.cwd,path)}, recorded = entry.hashes[1], here = await maybe(place,["rev-parse","--verify","--quiet","HEAD"]);
+    if (!here) return false;
+    const {code} = await read(place,["merge-base","--is-ancestor",here,recorded],{codes:[0,1,128]});
+    // The folder does not have the recorded commit yet, so only the history of the repository tells whose commit it is at.
+    if (code === 128) return await text(repo,["log","--max-count=1","--format=%H","--ignore-submodules=dirty","--find-object=" + here,"HEAD","--",path],{timeout:5000}) !== "";
+    return code === 0 && !await isTakenBack(repo,place,path,recorded);
 }
 const submodulesLooked = 50;
 /** The submodules among these that wait for `git submodule update`, as after every Pull of an update. */
