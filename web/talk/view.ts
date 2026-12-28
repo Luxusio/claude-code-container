@@ -194,6 +194,14 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         if (own.children.length !== open.length || open.some((a,i) => own.children[i] !== ownCards.get(a.id))) own.replaceChildren(...open.map(a => ownCards.get(a.id)!));
     }
 
+    /** The waits grow while the server is away. Once it is back, nothing is waited for. */
+    function untilNext(ms: number, signal: AbortSignal) {
+        return new Promise<void>(done => {
+            const end = () => { clearTimeout(timer); stop(); signal.removeEventListener("abort",end); done(); };
+            const timer = setTimeout(end,ms), stop = page().connection.onChange(({online}) => { if (online) end(); });
+            signal.addEventListener("abort",end);
+        });
+    }
     /** One question after the other, each answered when something is new. */
     async function follow(of: Session) {
         const own = asking = new AbortController(), {signal} = own, held = rooms.hold(hereId());
@@ -224,7 +232,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                 // The list is older than the server. A new one leads to the session that goes on with this one, or says that it is gone.
                 if (error instanceof RequestError && error.code === "not-found") await store.loadSessions(of.project).catch(() => undefined);
                 if (first && !held().answer && store.session(of.project,of.id)) app.failed(error,{about:"대화를 읽지 못했습니다."});
-                await new Promise(done => setTimeout(done,pause = Math.min(pause * 2,30_000)));
+                await untilNext(pause = Math.min(pause * 2,30_000),signal);
             }
         }
     }

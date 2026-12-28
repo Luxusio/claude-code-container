@@ -163,6 +163,19 @@ await sandbox(async ({serve,home,root}) => {
         await spoken.locator(".talk-bubble").getByText("닫기 전에 쓴 말").waitFor();
         await until(async () => await answers() > before);
         console.log("PASS a conversation goes on after the words of a closed window came back");
+        // Each failed try makes the next wait longer. After these 15 seconds it would be another 15.
+        let away = true;
+        await again.route(url => !url.pathname.startsWith("/assets/"),route => away && route.request().method() === "POST" ? route.abort("connectionrefused") : route.fallback());
+        await again.waitForFunction(() => document.documentElement.hasAttribute("data-offline"),undefined,{timeout:30000});
+        const tell = text => server.api("talkSay",{project,session:id,requestId:crypto.randomUUID(),text});
+        // This ends the question that was already on its way. All later ones fail.
+        await tell("끊길 때 온 말");
+        await again.waitForTimeout(15000);
+        await tell("그동안 온 말");
+        assert.equal(await spoken.getByText("그동안 온 말").count(),0);
+        away = false;
+        await spoken.locator(".talk-bubble").getByText("그동안 온 말").waitFor({timeout:8000});
+        console.log("PASS a conversation is up to date as soon as the server is back");
         assert.deepEqual(errors,[]);
     } catch (error) { await browser.contexts()[0]?.pages()[0]?.screenshot({path:join(process.argv[2] ?? home,"failed.png")}); throw error; }
     finally { await browser.close(); }
