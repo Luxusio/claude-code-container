@@ -490,8 +490,9 @@ function resetWindowsHelperSessionMarkers(helper) {
     }
 }
 
+/** Without a stated encoding PowerShell writes window titles and errors in the code page of the console. */
 function powershellEncodedCommand(script) {
-    return Buffer.from(script, "utf16le").toString("base64");
+    return Buffer.from(`[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)\n${script}`, "utf16le").toString("base64");
 }
 
 function quoteWindowsProcessArgument(value) {
