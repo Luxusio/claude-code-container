@@ -283,7 +283,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         return found;
     }
     function further({mise}: State, several: boolean): HTMLElement[] {
-        const tools = mise ? [h("p",{class:"ui-quiet"},"도구 버전 파일 " + mise + "이 있습니다. 준비할 때 이 파일을 신뢰하거나 실행하지 않습니다."),
+        const tools = mise ? [h("p",{class:"ui-quiet"},"도구 버전 파일이 있습니다: " + mise + ". 준비할 때 이 파일을 신뢰하거나 실행하지 않습니다."),
             details("이 파일의 도구를 쓰려면",[h("div",{class:"env-more"},
                 h("p",{},"내용을 확인한 뒤 터미널 세션에서 mise trust와 mise install을 실행하세요. 웹의 Claude, Codex, Antigravity 세션은 신뢰하기 전에는 이 파일을 무시합니다."),
                 h("p",{},"터미널에서 직접 실행한 ccc는 이 파일을 신뢰하고 도구를 설치합니다."))])]
