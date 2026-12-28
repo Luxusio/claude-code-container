@@ -149,6 +149,9 @@ it("lets no other file write the words of a session",() => {
 
 it("tells where a preparation stopped and why, if its code alone does not", () => {
     expect(whyFailed({code:"prepare-failed",phase:"image",message:"no space left on device"})).toBe("멈춘 단계: 이미지 준비 중. 이유: no space left on device");
+    // Only the reason tells why a container cannot be used, and what CCC tried.
+    for (const code of ["container","replace-needed"]) expect(whyFailed({code,phase:"starting",message:"it may do everything"})).toContain("이유: it may do everything");
+    expect(problems["container-restart"]).toMatch(/중지한 뒤 다시 시작하세요.*남습니다/);
     expect(whyFailed({code:"folder-deep",phase:"checking",message:"A container cannot read it."})).toBeUndefined();
     expect(problems["folder-deep"]).toMatch(/더 짧은 경로로 옮기거나.*이 컴퓨터에서 작업/);
 });
