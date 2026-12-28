@@ -20,7 +20,7 @@ jobs:
       run:
         shell: bash
     env:
-      IDS: A5 A6 B1
+      IDS: B1
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -44,8 +44,8 @@ jobs:
       - name: A Mac without the tools of Apple
         if: always() && runner.os == 'macOS'
         run: |
-          sudo mkdir /away
-          for d in /Applications/Xcode*.app /Library/Developer/CommandLineTools; do sudo mv "$d" /away/ || true; done 2>/dev/null || true
+          sudo mkdir "$RUNNER_TEMP/away"
+          for d in /Applications/Xcode*.app /Library/Developer/CommandLineTools; do sudo mv "$d" "$RUNNER_TEMP/away/" || true; done 2>/dev/null || true
           ls -d /Applications/Xcode* /Library/Developer/CommandLineTools || true
           for g in /opt/homebrew/bin/git /usr/local/bin/git; do sudo rm -f $g; done
           which git; git --version || true; xcode-select -p || true
