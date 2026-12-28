@@ -1,7 +1,7 @@
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { getWorkspacePath, isWorktreeWorkspace } from "../worktree.js";
+import { getWorkspacePath, isWorktreeWorkspace, listWorkspaces } from "../worktree.js";
 import { at, git, repository, useRepositoryHome } from "./helpers/repository-home.js";
 import { open, remove } from "./helpers/workspace-commands.js";
 
@@ -11,7 +11,7 @@ const several = (name: string) => { for (const part of ["front","back"]) reposit
 const refusal = (work: Promise<unknown>) => work.then(() => { throw new Error("It was not refused."); },(error: Error) => error.message);
 const registered = (folder: string) => git(folder,"worktree","list","--porcelain").match(/^worktree /gm)?.length;
 /** Runs a command that a message names, as the user would paste it. */
-const paste = (command: string) => { git(at(),...command.replace(/^git /,"").split(" ").map(word => word.replace(/^"|"$/g,""))); };
+const paste = (command: string) => { git(at(),...command.replace(/^git /,"").match(/"[^"]*"|'[^']*'|\S+/g)!.map(word => word.replace(/^(["'])(.*)\1$/,"$2"))); };
 
 it.each([false,true])("makes and deletes a workspace with links beside the repositories, force %j", async force => {
     const folder = several("work"), workspace = getWorkspacePath(folder,"feature");
@@ -146,6 +146,39 @@ describe("commits that only the workspace knows", () => {
         expect((await remove(folder,"feature")).errors).toEqual([]);
         expect(existsSync(workspace)).toBe(false);
     });
+    it.each(["","inner"])("are named when their branch was deleted in the workspace itself (%s)", async inner => {
+        const folder = repository("work"), workspace = getWorkspacePath(folder,"feature");
+        if (inner) repository("work/" + inner);
+        await open(folder,"feature");
+        const place = join(workspace,inner);
+        git(place,"commit","-q","--allow-empty","-m","mine");
+        const mine = git(place,"rev-parse","HEAD");
+        git(place,"update-ref","-d","refs/heads/feature");
+        expect(await refusal(remove(folder,"feature"))).toContain(mine);
+        paste((await deleted(folder))!);
+        expect(git(join(folder,inner),"rev-parse","feature")).toBe(mine);
+    });
+    it("are named in a submodule", async () => {
+        const library = repository("library"), folder = repository("work");
+        git(library,"commit","-q","--allow-empty","-m","of the library");
+        git(folder,"-c","protocol.file.allow=always","submodule","--quiet","add",library,"lib"); git(folder,"commit","-qm","lib");
+        await open(folder,"feature");
+        const place = join(getWorkspacePath(folder,"feature"),"lib");
+        git(place,"commit","-q","--allow-empty","-m","mine");
+        const mine = git(place,"rev-parse","HEAD");
+        git(place,"update-ref","-d","refs/heads/feature");
+        expect(await refusal(remove(folder,"feature"))).toContain(mine);
+        paste((await deleted(folder))!);
+        expect(git(join(folder,"lib"),"rev-parse","feature")).toBe(mine);
+    });
+    it.each(["refs/worktree/mine","refs/bisect/bad"])("are named when only %s has them, which goes with the workspace", async ref => {
+        const {folder,workspace,commit} = await committed();
+        git(workspace,"checkout","-q","--detach");
+        const mine = commit();
+        git(workspace,"update-ref",ref,mine);
+        paste((await deleted(folder))!);
+        expect(git(folder,"for-each-ref","--contains",mine)).toContain("refs/heads/");
+    });
     it("are named when no branch was checked out", async () => {
         const {folder,workspace,commit} = await committed();
         git(workspace,"checkout","-q","--detach");
@@ -173,4 +206,101 @@ describe("commits that only the workspace knows", () => {
         git(workspace,"commit","-q","--allow-empty","-m","Keep");
         expect(await deleted(folder)).toBeUndefined();
     });
+});
+
+describe("other working trees of the same repositories", () => {
+    it("beside them in a folder are left out, also a workspace of one of them", async () => {
+        const folder = several("work"), app = join(folder,"front");
+        git(app,"worktree","add","-q",join(folder,"hotfix"),"-b","hotfix");
+        await open(app,"own");
+        const {path} = await open(folder,"feature");
+        expect(readdirSync(path).sort()).toEqual(["back","front"]);
+        await open(folder,"feature");
+        expect((await remove(folder,"feature")).errors).toEqual([]);
+        expect(existsSync(path)).toBe(false);
+        expect(git(join(folder,"hotfix"),"symbolic-ref","--short","HEAD")).toBe("hotfix");
+    });
+    it.each([false,true])("in a repository are left out, source is a worktree itself: %j", async linked => {
+        const main = repository("work");
+        if (!linked) repository("work/app");
+        if (linked) git(main,"worktree","add","-q",at("linked"),"-b","linked");
+        const source = linked ? at("linked") : main;
+        if (!linked) await open(join(main,"app"),"own");
+        git(source,"worktree","add","-q",join(source,"hotfix"),"-b","hotfix");
+        const {path} = await open(source,"feature");
+        expect(readdirSync(path).filter(name => name !== ".git").sort()).toEqual(linked ? ["a.txt"] : ["a.txt","app"]);
+        await open(source,"feature");
+        expect((await remove(source,"feature",true)).errors).toEqual([]);
+        expect(existsSync(path)).toBe(false);
+        expect(git(join(source,"hotfix"),"symbolic-ref","--short","HEAD")).toBe("hotfix");
+    });
+    it("in a workspace do not keep it from being opened, and are never deleted without -f", async () => {
+        const source = repository("work"), {path} = await open(source,"feature");
+        git(path,"worktree","add","-q",join(path,"hotfix"),"-b","hotfix");
+        await open(source,"feature");
+        const {errors} = await remove(source,"feature");
+        expect(errors.join()).not.toBe("");
+        expect(git(join(path,"hotfix"),"symbolic-ref","--short","HEAD")).toBe("hotfix");
+        expect((await remove(source,"feature",true)).errors).toEqual([]);
+        expect(existsSync(path)).toBe(false);
+    });
+    it("in a copied folder become plain files", async () => {
+        const folder = several("work"), other = repository("other"), place = join(folder,"docs/tree");
+        mkdirSync(join(folder,"docs"));
+        git(other,"worktree","add","-q",place,"-b","side");
+        const {path} = await open(folder,"feature");
+        expect(readdirSync(join(path,"docs/tree"))).toEqual(["a.txt"]);
+        expect((await remove(folder,"feature")).errors).toEqual([]);
+        expect(git(place,"symbolic-ref","--short","HEAD")).toBe("side");
+    });
+});
+
+it.skipIf(process.platform === "win32")("keeps who may enter a copied folder", async () => {
+    const folder = several("work");
+    mkdirSync(join(folder,"keys")); chmodSync(join(folder,"keys"),0o700);
+    mkdirSync(join(folder,"open")); chmodSync(join(folder,"open"),0o755);
+    mkdirSync(join(folder,"fixed")); chmodSync(join(folder,"fixed"),0o555);
+    const {path} = await open(folder,"feature");
+    expect(["keys","open","fixed"].map(name => (statSync(join(path,name)).mode & 0o777).toString(8))).toEqual(["700","755","755"]);
+    expect((await remove(folder,"feature")).errors).toEqual([]);
+});
+
+it("deletes the workspace of another branch only by the name of that branch", async () => {
+    const folder = repository("work"), {path} = await open(folder,"feature-a");
+    expect(getWorkspacePath(folder,"feature/a")).toBe(path);
+    expect(await refusal(remove(folder,"feature/a",true))).toContain("ccc @feature-a rm -f");
+    expect(existsSync(path)).toBe(true);
+    expect((await remove(folder,"feature-a",true)).errors).toEqual([]);
+});
+
+it("keeps the submodules of a working tree that it makes anew", async () => {
+    const library = repository("library"), folder = repository("work");
+    repository("work/inner");
+    const {path} = await open(folder,"feature"), checkout = join(path,"inner");
+    git(checkout,"-c","protocol.file.allow=always","submodule","--quiet","add",library,"lib"); git(checkout,"commit","-qm","lib");
+    const lib = join(checkout,"lib");
+    git(lib,"commit","-q","--allow-empty","-m","mine");
+    const mine = git(lib,"rev-parse","HEAD");
+    rmSync(join(checkout,".git"));
+    const said: string[] = [], write = vi.spyOn(process.stderr,"write").mockImplementation(text => { said.push(String(text)); return true; });
+    try { await open(folder,"feature"); await open(folder,"feature"); } finally { write.mockRestore(); }
+    const kept = /ccc keeps it in "?(.*?)"?\. Each folder/.exec(said.join(""))?.[1];
+    expect(git(join(kept!,"modules/lib"),"--git-dir=.","cat-file","-t",mine)).toBe("commit");
+});
+
+it("lists no folder that a repair set aside", async () => {
+    const folder = repository("work"), {path} = await open(folder,"feature");
+    mkdirSync(path + ".ccc-conflict-2026-12-28T09-10-11-123Z");
+    expect(listWorkspaces(folder).map(({branch}) => branch)).toEqual(["feature"]);
+});
+
+it("still has a registration that it said to have preserved after the next command", async () => {
+    const folder = repository("work"); repository("work/inner");
+    const {path} = await open(folder,"feature");
+    rmSync(join(path,"inner"),{recursive:true});
+    const said: string[] = [], write = vi.spyOn(process.stderr,"write").mockImplementation(text => { said.push(String(text)); return true; });
+    try { await open(folder,"feature"); } finally { write.mockRestore(); }
+    const kept = /Preserved the previous Git worktree registration for .* at "?(.*?)"?\. If/.exec(said.join(""))![1];
+    await open(folder,"feature");
+    expect(existsSync(join(kept,"HEAD"))).toBe(true);
 });

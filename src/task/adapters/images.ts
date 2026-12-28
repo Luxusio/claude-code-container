@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { readFileNow, UnsafeFile } from "@ccc/safe-files";
+import { realPath } from "../../real-path.js";
 import { featureDirectory } from "../../server/adapters/json-store.js";
 import { imageKind, pieceLimits, TaskError } from "../domain/index.js";
 
@@ -17,7 +18,7 @@ export const taskImages = {
         const refuse = (why: string) => new TaskError("invalid",why + ": " + file.slice(0,200));
         for (const {root:folder,below = "."} of folders) {
             let root: string, path: string, bytes: Buffer;
-            try { root = realpathSync(folder); path = realpathSync(resolve(root,below,file)); } catch { continue; }
+            try { root = realPath(folder); path = realPath(resolve(root,below,file)); } catch { continue; }
             try { bytes = readFileNow(path,pieceLimits.imageBytes,root); }
             catch (error) {
                 if (!(error instanceof UnsafeFile)) throw error;

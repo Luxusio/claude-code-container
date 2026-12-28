@@ -1,5 +1,5 @@
 import type { AgentHost, Finish, Gate, TerminalRequest, WorkPlace } from "../ports/host.js";
-import { afterAbsence, follow, stillAsked, type Activity, type ActivityEvent, type Asked, type ToolUse } from "../domain/activity.js";
+import { afterAbsence, askedWithout, follow, stillAsked, type Activity, type ActivityEvent, type Asked, type ToolUse } from "../domain/activity.js";
 import { assigned as assignment, called, maximumAnswer, mostWrong, notKnown, overdue, questions, reminder, restoredWithin, type Field, type FieldValue, type Report } from "../domain/assignment.js";
 import { answerTo, endOf, fingerprint, isEnd, isReserved, maximumPrompt, maximumText, mainAgent, operator, reporter, type Delivered } from "../domain/message.js";
 import {
@@ -779,6 +779,9 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             const ended = list.filter(helper => helper.state === "ended"), oldest = [...ended, ...list.filter(helper => helper.state !== "ended")];
             const surplus = new Set(oldest.slice(0, Math.max(0, ended.length - 10, list.length - 64)));
             s.subagents = list.filter(helper => !surplus.has(helper));
+            const open = asked.get(caller), left = open && state === "ended" ? askedWithout(open,id) : open;
+            if (left) asked.set(caller,left);
+            else if (open) { asked.delete(caller); if (s.activity?.state === "waiting") s.activity = {state:"working",since:host.now()}; }
             host.fact?.({kind:"session",id:s.id});
         },
         /** The user's main agent gives a session more work. */

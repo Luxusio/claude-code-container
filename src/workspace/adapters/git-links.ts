@@ -266,7 +266,7 @@ export const UNREACHABLE_PATH_CODES: readonly string[] = ["ENOENT", "ENOTDIR"];
  * a gitfile at all. Resolution matches Git's own: the recorded path is taken relative to the
  * directory holding the gitfile.
  */
-function gitFileRecordedDirectory(gitPath: string): string | null {
+export function gitFileRecordedDirectory(gitPath: string): string | null {
     let content: string;
     try {
         content = readFileSync(gitPath, "utf-8").trim();

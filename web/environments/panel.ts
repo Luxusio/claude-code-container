@@ -16,7 +16,7 @@ import { explainCode } from "./words";
 /** What the user chose. Without `profile` nobody picked one. */
 type List = Answers["environmentList"];
 interface Operation extends ContainerWork { id: string; state: "running" | "done" | "failed" | "unconfirmed"; code?: string; message?: string }
-interface State extends Review { operation: Operation | null; mise: string | null; /** What a new container gets. */ newSocket: boolean; /** The server was started with it, for all folders. */ socketAlways: boolean; /** Folders of the computer that the user opened for it. */ folders?: {path: string; readonly?: true}[] }
+interface State extends Review { operation: Operation | null; mise: string | null; /** What a new container gets. */ newSocket: boolean; /** The server was started with it, for all folders. */ socketAlways: boolean; /** Folders of the computer that the user opened for it. */ folders?: {path: string; readonly?: true; /** Taken back, but a container may still have it. */ leaving?: true}[] }
 /** A container whose folder is no longer connected or gone. */
 interface Left extends Review { name: string; path: string; profile: string; operation: Operation | null }
 
@@ -107,9 +107,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const docker = toggle("컨테이너에서 Docker 사용",{onchange:allowSocket}), access = h("div",{class:"env-access"},docker,
         h("small",{class:"ui-quiet"},"켜면 컨테이너 안의 AI와 프로그램이 이 컴퓨터의 Docker를 쓸 수 있고, Docker를 거쳐 모든 파일에 닿을 수 있습니다."));
     const opened = h("div",{class:"env-opened"});
-    function openedFolder({path,readonly}: {path: string; readonly?: true}) {
+    function openedFolder({path,readonly,leaving}: NonNullable<State["folders"]>[number]) {
         const at = target(), name = path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
-        return h("div",{class:"env-left"},h("span",{},path),!!readonly && h("span",{class:"ui-quiet"},"읽기만"),button("거두기",async () => {
+        return h("div",{class:"env-left"},h("span",{},path),leaving ? h("span",{class:"ui-quiet"},"아직 컨테이너에 남아 있을 수 있습니다") : !!readonly && h("span",{class:"ui-quiet"},"읽기만"),button(leaving ? "다시 거두기" : "거두기",async () => {
             await app.change({about:name + " 폴더 거두기",of:at,done:() => "폴더를 거뒀습니다. 이미 그 폴더의 파일을 열어 둔 프로그램은 끝날 때까지 쓸 수 있습니다.",run:request => request("environmentFolderClose",{...at,path})});
             await load();
         },{data:{key:"folder-" + path}}));

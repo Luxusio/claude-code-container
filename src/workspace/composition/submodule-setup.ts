@@ -5,7 +5,7 @@ import { hostGit } from "../../git/adapters/host-git.js";
 import { pathExistsStrict } from "../adapters/file-identity.js";
 import { currentBranch, currentRefArguments, hasGitMetadata } from "../adapters/git-queries.js";
 import { noteCreation } from "../adapters/moves.js";
-import { scanDirectory } from "../adapters/repository-scan.js";
+import { scanSourceDirectory } from "../adapters/repository-scan.js";
 import { terminalSafe } from "../adapters/terminal-text.js";
 import { createWorkspaceSubmoduleInitialization } from "../application/submodule-initialization.js";
 
@@ -47,7 +47,7 @@ const workspaceSubmoduleInitialization = createWorkspaceSubmoduleInitialization(
         return runForInitialization(root, "init");
     },
     configureRoot: (root, setting) => runForInitialization(root, "config", ...generatedRepositoryConfiguration[setting]),
-    scanEntries: root => scanDirectory(root),
+    scanEntries: root => scanSourceDirectory(root, {}),
     localBranchExists: (repository, branch) => {
         const result = hostGit("git", ["rev-parse", "--verify", `refs/heads/${branch}`], {
             cwd: repository, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"],

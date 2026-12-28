@@ -59,8 +59,9 @@ const schemas = {
     sessionResize:z.strictObject({...holder,...size,...lease}),
     sessionStop:z.strictObject({...holder,...lease}),
     /** Takes it out of the list. Its program ends a little later, and until then `sessionReopen` brings it back. */
-    sessionClose:z.strictObject(session),
-    sessionReopen:z.strictObject(session),
+    /** `along`: its extra shells, which the page shows only inside it. */
+    sessionClose:z.strictObject({...session,along:z.array(z.uuid()).max(16).optional()}),
+    sessionReopen:z.strictObject({...session,along:z.array(z.uuid()).max(16).optional()}),
     sessionForget:z.strictObject(session),
     sessionComplete:z.strictObject({...session,completed:z.boolean()}),
     /** The user looks at this session. */
@@ -216,11 +217,12 @@ export function sessionApi(ports: {
         },
         sessionResize:input => owner.call("resize",input),
         sessionStop:input => callAboutListed(owner,"stop",input),
-        async sessionClose({project,id}) {
-            if (!closing || !(await sessions.list(project)).sessions.some(s => s.id === id && s.source === "ccc")) throw new ServerError("not-found","Refresh the session list.");
-            return closing.close(project,id);
+        async sessionClose({project,id,along = []}) {
+            const own = closing && (await sessions.list(project)).sessions.filter(s => s.source === "ccc");
+            if (!own?.some(s => s.id === id)) throw new ServerError("not-found","Refresh the session list.");
+            return closing!.close(project,id,along.filter(one => own.some(s => s.id === one && s.parent === id)));
         },
-        async sessionReopen({project,id}) { await closing?.reopen(project,id); },
+        async sessionReopen({project,id,along}) { await closing?.reopen(project,id,along); },
         async sessionForget(input) {
             const value = await sessions.remove(input);
             // Its files stay. Without a session and open work of a feature nothing on the page leads there, so nobody has to ask for it any more.

@@ -197,6 +197,7 @@ function looks(checkout: string, path: string): Record<string,() => Promise<stri
         gitPointAdd:() => look("gitPointAdd",{session:session.id,requestId:point,note:"x"}),
         gitPointList:() => look("gitPointList"),
         gitPointRemove:() => look("gitPointRemove",{id:point}),
+        gitKeptForget:() => look("gitKeptForget",{id:point}),
     };
 }
 async function lookAtEverything() {

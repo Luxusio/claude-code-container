@@ -141,7 +141,7 @@ const newSession = (project?: string, like?: Session, back?: Element | null, che
 setPage({app,store,connection,terminal:{request:connection.request,image:connection.image,client,ended:() => { /* `session.ended` updates the list */ }},newSession,open:id => openTool(id),failed});
 
 const sidebar = createSidebar(app,store,{newProject,newSession});
-const setTitle = attend(app,store,sidebar.account);
+const setTitle = attend(app,store,sidebar.notices);
 const title = h("strong",{class:"clip"}), place = h("small",{class:"clip"});
 const tools: PanelEntry[] = [...panels.filter(p => p.entry === "session"),...workspacePanels];
 let toolbar: Toolbar | undefined, usage: Usage | undefined, homes: Switch | undefined, coming = false;
@@ -239,7 +239,7 @@ function drawStart(shown: boolean) {
 }
 function draw() {
     const view = store.view(), asked = "page" in view ? view.page : undefined;
-    const known = store.listed() === "read", empty = known && store.projects().every(p => p.archived || p.loose && store.listed(p.id) === "read" && !store.sessions(p.id).length), fresh = store.isFresh();
+    const known = store.known(), empty = known && store.projects().every(p => p.archived || p.loose && store.known(p.id) && !store.sessions(p.id).length), fresh = store.isFresh();
     // Nothing to do here yet, and no notice either: the start screen says more than an empty list.
     const starting = empty && asked === "home" && (!attention || fresh);
     const opening = fresh && !empty && asked === "home";
@@ -340,8 +340,8 @@ let finder: Finder | undefined;
 const loadFinder = () => load(() => import("./commands")).then(m => finder = m);
 document.addEventListener("keydown",event => {
     if (document.querySelector("dialog[open]")) return;
-    const typing = (event.target as Element).closest?.(".term-screen,.cm-editor");
-    // Shells and editors use Ctrl+K themselves. The command key is free there too. Without one, Ctrl+Shift+P opens the list from everywhere.
+    const typing = (event.target as Element).closest?.(".term-screen,.cm-editor,.live-keys");
+    // Shells, editors and an app on the live screen use Ctrl+K themselves. The command key is free there too. Without one, Ctrl+Shift+P opens the list from everywhere.
     if (!event.altKey && (event.shiftKey ? !mac && event.ctrlKey && isLetter(event,"p") : (event.metaKey || event.ctrlKey && !typing) && isLetter(event,"k"))) {
         event.preventDefault();
         event.stopPropagation();

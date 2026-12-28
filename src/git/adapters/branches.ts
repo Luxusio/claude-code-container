@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { ServerError } from "../../server/adapters/errors.js";
+import { lastValue } from "./settings.js";
 import type { Outcome, Preview, Worktree } from "../domain/model.js";
 import { commits, compare } from "./history.js";
 import { aftermath, asking, blocked, branchName, contained, follow, headOf, listed, merged, must, names, plan, refusal, refused, sessionIds, sessionWarning, settle, unfinished, withNote, type Context, type Of, type Plan } from "./plan.js";
@@ -140,13 +141,15 @@ export async function rebase({repo,now,around}: Context, {onto}: Of<"rebase">): 
     const [base,moved,merges] = await Promise.all([maybe(repo,["merge-base",now.head,sha]),commits(repo,[now.head,"--not",sha]),text(repo,["rev-list","--count","--merges",now.head,"--not",sha,"--"])]);
     // The oldest commit that moves is on a remote as soon as any of them is.
     const open = moved.total ? Number(await text(repo,["rev-list","--count",now.head,"--not",sha,"--"])) - Number(await text(repo,["rev-list","--count",now.head,"--not",sha,"--remotes","--"])) : 0;
+    // With this setting of Git they are made again instead.
+    const keepsMerges = !/^(false|no|off|0|)$/i.test(lastValue(repo.settings,"rebase.rebasemerges") ?? "");
     const dirty = now.all.filter(row => row.layer !== "untracked");
     const reason = unfinished(now) ?? (base === sha ? blocked("up-to-date","이미 그 커밋 위에 있습니다.") : dirty.length ? blocked("dirty","먼저 커밋하거나 stash에 넣으세요: " + names([...new Set(dirty.map(r => r.path))]))
         // The outcome of a merge has files that no commit names, if the other side renamed their folder.
         : await protect(repo,[...await files(repo,now.head,sha),...await applied(repo,[now.head,"--not",sha]),...(base === now.head ? [] : (await predicted(repo,sha,now.head))?.writes ?? [])]));
     return plan(ids,{branch:now.branch,head:now.head,target:short(onto),targetSha:sha,base,fastForward:base === now.head,commits:moved.commits,commitCount:moved.total},run,{...reason,
         ...(open > 0 ? {confirm:{field:"published",message:`이미 원격에 있는 커밋 ${open}개의 이력이 바뀝니다. 다음 push에서 원격 이력을 다시 써야 합니다.`}} : {}),
-        warnings:[...sessionWarning(sessions),...(Number(merges) ? [`병합 커밋 ${Number(merges)}개는 풀려서 한 줄로 이어집니다.`] : [])]});
+        warnings:[...sessionWarning(sessions),...(Number(merges) && !keepsMerges ? [`병합 커밋 ${Number(merges)}개는 풀려서 한 줄로 이어집니다.`] : [])]});
 }
 /** Applies one commit once more, or its opposite. */
 export async function pick({repo,now,around}: Context, {kind,commit}: Of<"cherry-pick" | "revert">): Promise<Plan> {
@@ -197,7 +200,7 @@ const unnamed = ({unlisted,unlistedNew}: Snapshot) => unlisted > unlistedNew ? [
 const stateOf = ({operation:o}: Snapshot) => o ? [o.kind,o.other ?? "",o.step ?? "",o.current?.sha ?? "",o.waiting ?? "",o.unsure ?? ""].join(" ") : "none";
 export async function proceed({repo,now}: Context, {kind}: Of<"continue" | "skip" | "abort">): Promise<Plan> {
     const active = now.operation, rest = active && active.kind !== "merge" && kind !== "abort" ? restIn(repo.gitDir) : undefined;
-    if (rest?.strange) return refusal({},{branch:active?.branch},blocked("strategy",strangeText(rest.strange)));
+    if (rest?.strange) return refusal({},{branch:active?.branch},blocked("options",strangeText(rest.strange)));
     const asks = rest ? unasked(repo.commonDir,rest) : [];
     if (asks.length) return asking(repo.commonDir,asks,asks.map(([,shown]) => "rebase가 실행할 명령: " + shown),"이 rebase의 남은 작업에 이 컴퓨터에서 실행할 명령이 있습니다. 내용을 확인하고 허용한 뒤 계속하세요.");
     // Rebase puts back every tracked file. The others only touch what belongs to them, and Git keeps further edits.

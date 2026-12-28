@@ -160,3 +160,52 @@ it("refuses a choice that was made on an older view and writes nothing for a vie
     await expect(f.stage(await f.rows("a"))).rejects.toMatchObject({code:"stage-failed",message:expect.stringContaining("다른 프로그램")});
     rmSync(lock);
 });
+
+it("puts a renamed, a deleted, a forgotten and an announced file aside and takes them back", async () => {
+    for (const name of ["old","gone","same","kept"]) box.put(name,name + "\n1\n2\n3\n");
+    box.git("add","."); box.git("commit","-qm","base");
+    const before = box.git("ls-files","--stage"), put = async (...names: string[]) => {
+        const rows = (await f.status()).changes.filter(row => names.includes(row.path));
+        return f.go({kind:"stash",message:"",untracked:false,files:rows.map(row => row.id)});
+    };
+    const clean = () => expect([box.git("status","--porcelain"),box.git("ls-files","--stage")]).toEqual(["",before]);
+    box.git("mv","old","new");
+    const renamed = await put("new");
+    clean();
+    await f.go({kind:"stash-apply",stash:renamed.head!,drop:true});
+    expect([existsSync(join(box.root,"old")),box.get("new")]).toEqual([false,"old\n1\n2\n3\n"]);
+    box.git("reset","-q","--hard");
+    box.git("rm","-q","gone");
+    const deleted = await put("gone");
+    clean();
+    await f.go({kind:"stash-apply",stash:deleted.head!,drop:true});
+    expect(existsSync(join(box.root,"gone"))).toBe(false);
+    box.git("reset","-q","--hard");
+    // Only the index has left it. Its content is the same, so there is nothing to keep.
+    box.git("rm","-q","--cached","same");
+    expect((await put("same")).head).toBeUndefined();
+    clean();
+    box.git("rm","-q","--cached","kept"); box.put("kept","mine\n");
+    await f.go({kind:"stash-apply",stash:(await put("kept")).head!,drop:true});
+    expect(box.get("kept")).toBe("mine\n");
+    box.git("checkout","-q","-f","HEAD","--",".");
+    box.put("fresh","1\n"); box.git("add","-N","fresh");
+    const announced = await put("fresh");
+    clean();
+    await f.go({kind:"stash-apply",stash:announced.head!,drop:true});
+    expect(box.get("fresh")).toBe("1\n");
+    // The same without a choice of files.
+    box.git("reset","-q"); box.git("add","-N","fresh");
+    await f.go({kind:"stash",message:"",untracked:false});
+    clean();
+});
+
+it("leaves the index as it was when a file cannot be put aside", async () => {
+    box.put("old","1\n2\n3\n"); box.git("add","."); box.git("commit","-qm","base");
+    box.git("mv","old","new");
+    const before = readFileSync(join(box.root,".git/index"));
+    writeFileSync(join(box.root,".git/refs/stash"),"broken\n");
+    const [row] = (await f.status()).changes;
+    await expect(f.go({kind:"stash",message:"",untracked:false,files:[row.id]})).rejects.toMatchObject({code:"stash-failed"});
+    expect([readFileSync(join(box.root,".git/index")).equals(before),box.get("new")]).toEqual([true,"1\n2\n3\n"]);
+});

@@ -15,7 +15,7 @@ export class Operation {
     constructor(private readonly git: Git) {}
     draw() {
         const {status} = this.git.folder, o = status?.operation;
-        this.root.hidden = !o && !status?.conflicts && !status?.running && !status?.untrusted;
+        this.root.hidden = !o && !status?.conflicts && !status?.running && !status?.untrusted && !status?.kept;
         if (!status || this.root.hidden) return;
         if (status.untrusted) return this.show("확인 필요",
             "이 저장소의 설정이나 훅이 이 컴퓨터에서 명령을 실행하거나 Git이 연결하는 곳과 방식을 바꾸려고 합니다. "
@@ -24,6 +24,11 @@ export class Operation {
         // Going on or back while Git still works would start a second one on the same files.
         if (status.running) return this.show("Git 실행 중",
             (o ? operations[o.kind] + " 작업이" : "이 폴더의 Git 작업이") + " 아직 끝나지 않았습니다. 끝나면 자동으로 다시 표시합니다.");
+        const {kept} = status;
+        if (kept && !o && !status.conflicts) return this.show("적용하지 않은 결과",
+            "CCC가 꺼진 동안 저장소가 바뀌어서 Git이 하던 작업의 결과를 적용하지 않았습니다. "
+                + (kept.commit ? "그때 만든 커밋: " + kept.commit.slice(0,8) : "그때 만든 커밋이 필요하면 터미널에서 git reflog로 찾으세요."),
+            [...(kept.commit ? [button("브랜치로 남기기…",() => this.git.branchActions.create(kept.commit!))] : []),button("알림 지우기",() => void this.forget(kept.id))]);
         const conflicts = status.conflicts ? `충돌 ${status.conflicts}개` : "충돌 없음";
         if (!this.git.full) return this.show(status.conflicts ? "합치지 못한 파일 " + status.conflicts + "개" : "진행 중인 작업",
             status.conflicts ? "같은 곳이 서로 다르게 바뀌었습니다. 어느 쪽을 남길지 골라야 합니다." : "변경을 합치는 작업이 끝나지 않았습니다.",
@@ -39,6 +44,11 @@ export class Operation {
     private step(kind: "continue" | "skip" | "abort", action: string) {
         const {index,head,operation} = this.git.folder.status!;
         return this.git.ask({title:operations[operation!.kind] + " " + action,action,danger:kind !== "continue",request:() => ({kind}),shown:{ids:{index,head}}});
+    }
+    private async forget(id: string) {
+        const {folder} = this.git;
+        try { await folder.change("알림",() => "알림을 지웠습니다.",(send,at) => send("gitKeptForget",{...at,id})); } catch (error) { this.git.failed(error); }
+        await folder.poll();
     }
     private async askTrust() {
         const {folder} = this.git, wanted = folder.status?.untrusted;

@@ -64,6 +64,7 @@ export const schemas = {
     gitInit:z.strictObject({...checkout,inside:z.boolean().optional()}),
     /** `request`: the user read this in the preview of it. */
     gitTrust:z.strictObject({...checkout,id:row,request:request.optional()}),
+    gitKeptForget:z.strictObject({...checkout,id:z.string().max(100)}),
     gitCancel:z.strictObject({...checkout,requestId:z.uuid()}),
     gitConflict:z.strictObject({...checkout,id:row}),
     gitPreview:z.strictObject({...checkout,request}),

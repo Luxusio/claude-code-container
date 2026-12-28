@@ -11,7 +11,7 @@ import { ServerError } from "../../server/adapters/errors.js";
 import { action, reading, type FeatureFactory } from "../../server/presentation/feature.js";
 import { inside } from "../../server/adapters/session-folders.js";
 import { requireHelper } from "../../system/adapters/helpers.js";
-import { operationStore, settingsStore } from "../adapters/state.js";
+import { operationStore, requestStore, settingsStore } from "../adapters/state.js";
 import { miseFile } from "../adapters/mise.js";
 import { worker, type WorkerLauncher } from "../adapters/worker.js";
 import { folderRequests } from "./folders.js";
@@ -61,7 +61,7 @@ export const environmentFeature = (launcher?: WorkerLauncher): FeatureFactory =>
         report,now:Date.now,
         later(milliseconds,run) { const timer = setTimeout(run,milliseconds); return () => clearTimeout(timer); },
     });
-    const folders = folderRequests(context,change => processes.folder(change)), rootOf = (at: {project: string; checkout?: string}) => projects.resolve(at.project,at.checkout).checkout.path;
+    const folders = folderRequests(context,change => processes.folder(change),requestStore()), rootOf = (at: {project: string; checkout?: string}) => projects.resolve(at.project,at.checkout).checkout.path;
     context.services.environments = {standard:environments.standard,ready:environments.ready,tools:folders.tools};
     return {
         actions:{
@@ -105,7 +105,7 @@ export const environmentFeature = (launcher?: WorkerLauncher): FeatureFactory =>
             environmentStopLeft:action(z.strictObject({name:z.string().min(1).max(300),...consent}),({name,requestId,container,accepted}) => environments.stopLeft(name,requestId,{container,accepted})),
         },
         beforeDisconnect:environments.beforeDisconnect,
-        start:() => environments.start(),
+        async start() { await environments.start(); await folders.resume(); },
         stop:() => environments.end(),
     };
 };

@@ -1,3 +1,4 @@
+import { NATIVE_RUNTIME_SELECTOR_KEYS } from '../runtime/ports/container-runtime-invocation.js';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
     hashPath,
@@ -288,6 +289,11 @@ describe('getProjectId', () => {
 });
 
 describe('EXCLUDE_ENV_KEYS', () => {
+    it('keeps out which Docker or Podman this computer talks to', () => {
+        const kept = NATIVE_RUNTIME_SELECTOR_KEYS.filter(key => /DOCKER|CONTAINER|PODMAN|STORAGE/.test(key) && !EXCLUDE_ENV_KEYS.has(key));
+        expect(kept).toEqual(['DOCKER_API_VERSION']);
+    });
+
     it('is a Set', () => {
         expect(EXCLUDE_ENV_KEYS).toBeInstanceOf(Set);
     });

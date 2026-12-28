@@ -5,8 +5,9 @@ import { nativePlaces } from "../repository/adapters/places.js";
 import { objections } from "../repository/domain/removal.js";
 import { outsideUsers, runningContainers } from "../repository/adapters/users.js";
 import { createRepositoryFeature } from "../repository/presentation/feature.js";
+import { systemFolders } from "./helpers/programs.js";
 import { client } from "./helpers/repository-client.js";
-import { at, git, id, refusal, repository, served, until, useRepositoryHome } from "./helpers/repository-home.js";
+import { at, git, id, refusal, repository, served, useRepositoryHome } from "./helpers/repository-home.js";
 
 // What CCC notes about repositories and copies, once the disk or another program says something else.
 
@@ -99,8 +100,9 @@ it("shows that a copy is being made, and does not continue it twice", async () =
     const project = projects.open(at("p")).project.id, {repository:own} = await repositories.add({requestId:id(),project,url});
     writeFileSync(at("slow-checkout"),""); writeFileSync(at("slow-read-tree"),""); writeFileSync(at("slow-reset"),"");
     const fork = repositories.prepare({requestId:id(),project,repositories:[{repository:own,mode:"fork",branch:"topic"}]});
-    let copy: string | undefined;
-    await until(() => { void repositories.overview(project).then(({others}) => { copy ??= others.find(o => o.making)?.copy; }); return copy !== undefined; });
+    let copy: string | undefined, isDone = false;
+    void fork.finally(() => { isDone = true; });
+    while (!copy && !isDone) copy = (await repositories.overview(project)).others.find(o => o.making)?.copy;
     expect((await refusal(repositories.resume(project,copy!))).code).toBe("unfinished");
     expect((await refusal(Promise.resolve().then(() => repositories.forget(project,copy!)))).code).toBe("unfinished");
     await fork;
@@ -122,7 +124,7 @@ it.skipIf(process.platform === "win32").each([
 it("does not name sessions that nobody saw when the container engine does not answer", async () => {
     const find = async (): Promise<never> => { throw new Error("The look timed out."); };
     writeFileSync(at("bin","docker"),"#!/bin/sh\necho 'context deadline exceeded' >&2; exit 1\n",{mode:0o755});
-    vi.stubEnv("PATH",at("bin") + ":/bin:/usr/bin");
+    vi.stubEnv("PATH",at("bin") + systemFolders);
     expect(await outsideUsers(at("work"),find)).toBe("unknown");
     const nothing = {locked:false,changes:0,unpushed:0,submoduleWork:[],users:[],unreadable:[],nested:[],unfinished:false,replaced:false,remains:false,broken:false,lastFolder:false};
     expect(objections({...nothing,sessions:0,containersUnknown:true}).map(({code}) => code)).toEqual(["environment-unknown"]);

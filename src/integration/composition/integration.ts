@@ -3,7 +3,7 @@ import { basename } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { CccError } from "../../failure/domain/index.js";
 import type { FeatureContext } from "../../server/presentation/feature.js";
-import type { WaitingReview } from "../../server/presentation/services.js";
+import type { ReviewsOf } from "../../server/presentation/services.js";
 import { assignments, createMergeCreation, createRoom, createStarter, follow, type Asker, type Proposal, type WatchState } from "../application/index.js";
 import { describeCheckout, hasBranch, mergeTarget } from "../adapters/checkout.js";
 import { translated } from "../adapters/errors.js";
@@ -400,17 +400,17 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
         return {branch,host:remote && hostOf(remote),...(silent.length ? {off:silent[0].error} : {})};
     }
     /** What waits for the review of the user, everywhere. Contacts each service once, and a few times more for what its list leaves out. */
-    async function reviews(): Promise<{connection: string; name: string; failed?: string; reviews: WaitingReview[]}[]> {
+    async function reviews(): Promise<ReviewsOf[]> {
         const wanted = settings.read().connections.filter(c => (c.kind === "github" || c.kind === "gitlab") && secrets.has(c));
         if (!wanted.length) return [];
         const folders = (await Promise.all(projects.list().filter(p => !p.loose).flatMap(p => p.checkouts.filter(c => c.state === "ready").map(async c =>
             ({project:p.id,remote:(await describeCheckout(c.path).catch(() => ({remote:undefined}))).remote}))))).filter(f => f.remote !== undefined);
         return Promise.all(wanted.map(async c => {
-            const own = {connection:c.id,name:c.name};
+            const own = {connection:c.id,name:c.name,from:"review " + c.baseUrl + " "};
             try {
                 return {...own,reviews:(await open(c).reviews!(mostReviews)).map(({number,...r}) => {
                     const mark = (c.kind === "gitlab" ? "!" : "#") + number, project = folders.find(f => repositoryAt(c,f.remote!)?.toLowerCase() === r.repository.toLowerCase())?.project;
-                    return {...r,mark,item:"review " + c.baseUrl + " " + r.repository.toLowerCase() + mark,...(project ? {project} : {})};
+                    return {...r,mark,item:own.from + r.repository.toLowerCase() + mark,...(project ? {project} : {})};
                 })};
             } catch (error) {
                 if (!(error instanceof IntegrationError)) throw error;

@@ -288,13 +288,17 @@ connects follow the same rule, because Git on this computer would send the user'
   directory: the allowed settings and the allowed content of the hooks are in there, everything else leads to the real
   directory. `core.worktree` is left out, so Git writes in the folder that the panel shows. Hooks and the
   files next to them run from a copy in which they find each other, with the project around them as links (`hook-tree.ts`), and
-  they get the variables that Git itself gives. What a hook writes next to itself is put into the real folder afterwards. Filters,
+  they get the variables that Git itself gives. What a hook writes next to itself is put into the real folder afterwards.
+  Except on Windows the hook finds a `git` of CCC first (`hook-git.ts`), which takes along the files that the hook has changed on its way
+  up and then starts the usual one in the real folder. Filters,
   merge drivers, credential helpers and signature programs get no variables that lead to the private folders, so they can work in
   another repository. Only Git LFS keeps them, because it reads settings that name programs. Edits inside of submodules are not looked for, because Git would start itself
   there with other settings. Automatic cleanup of Git does not start after a change of the panel. The next start of CCC removes the folders of
   a process that was killed, once its Git has ended too. Fetch and push do not enter submodules.
 - A stopped rebase, `am`, cherry-pick or revert goes on from a copy of its state that was looked at (`stopped.ts`), and what Git
-  has written is put into the real place afterwards, also by a later start of CCC. If its options name a way to merge that Git
+  has written is put into the real place afterwards, also by a later start of CCC. That start first checks that HEAD and the state
+  folders are as Git left them. If somebody has worked there since, they win: the result is kept beside (`ccc-git-kept-…`), the
+  panel shows it with its commit, and it can become a branch or be forgotten. If its options name a way to merge that Git
   does not bring itself, or options for patches that Git does not write there, the panel can only abort it and names the terminal.
 - A repository on this computer that receives a push follows the same rules, also if the push updates its files
   (`receive.denyCurrentBranch=updateInstead`): a hook of CCC does there what Git would do, with the settings that were looked at.

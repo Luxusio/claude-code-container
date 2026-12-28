@@ -528,7 +528,10 @@ function macosHelperCommand(device, subcommand, args = [], timeoutMs) {
     if (bridge.error) return { error: bridge.error };
     const remoteScriptPath = device.helper?.remoteScriptPath || `/tmp/ccc-${device.id}-guest-helper.sh`;
     const command = [shellQuote(remoteScriptPath), subcommand, ...args.map(shellQuote)].join(" ");
-    const result = runHelperCommand(bridge.discovery.ssh, [...sshBaseArgs(device), bridge.target, command], timeoutMs, sshCommandOptions(device));
+    const invoke = () => runHelperCommand(bridge.discovery.ssh, [...sshBaseArgs(device), bridge.target, command], timeoutMs, sshCommandOptions(device));
+    let result = invoke();
+    // The shell of the guest did not find the helper: it was never installed, or a restart of the guest cleared /tmp.
+    if (result.status === 127 && device.status === "running" && provisionMacosGuestHelper(device).ok) result = invoke();
     return { result, remoteScriptPath };
 }
 
@@ -719,9 +722,15 @@ export function macosGuestHelperScript(device) {
         "  var down = buttonName === 'right' ? $.kCGEventRightMouseDown : $.kCGEventLeftMouseDown;",
         "  var up = buttonName === 'right' ? $.kCGEventRightMouseUp : $.kCGEventLeftMouseUp;",
         "  var point = $.CGPointMake(x, y);",
-        "  for (var i = 0; i < 2; i++) {",
-        "    $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, down, point, button));",
-        "    $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, up, point, button));",
+        "  function post(kind, count) {",
+        "    var event = $.CGEventCreateMouseEvent(null, kind, point, button);",
+        "    // Without it, apps get two single clicks.",
+        "    $.CGEventSetIntegerValueField(event, $.kCGMouseEventClickState, count);",
+        "    $.CGEventPost($.kCGHIDEventTap, event);",
+        "  }",
+        "  for (var i = 1; i <= 2; i++) {",
+        "    post(down, i);",
+        "    post(up, i);",
         "    delay(0.08);",
         "  }",
         "  return JSON.stringify({ok:true, doubleClicked:{x:x, y:y, button:buttonName}, provider:'macos-helper'});",
@@ -739,8 +748,23 @@ export function macosGuestHelperScript(device) {
         "  type)",
         "    osascript -l JavaScript - \"$2\" <<'JXA'",
         "function run(argv) {",
-        "  var text = String(argv[0] || '');",
-        "  Application('System Events').keystroke(text);",
+        "  ObjC.import('ApplicationServices'); ObjC.import('Foundation');",
+        "  ObjC.bindFunction('CGEventKeyboardSetUnicodeString', ['void', ['void *', 'unsigned long', 'void *']]);",
+        "  var text = String(argv[0] || ''), system = Application('System Events');",
+        "  // Keystrokes only know the letters of the keyboard layout. The others are sent as text.",
+        "  function send(letter) {",
+        "    var units = $(letter).dataUsingEncoding($.NSUTF16LittleEndianStringEncoding);",
+        "    [true, false].forEach(function(isDown) {",
+        "      var event = $.CGEventCreateKeyboardEvent(null, 0, isDown);",
+        "      if (!event) throw Error('keyboard-event-unavailable');",
+        "      $.CGEventKeyboardSetUnicodeString(event, letter.length, units.bytes);",
+        "      $.CGEventPost($.kCGHIDEventTap, event);",
+        "    });",
+        "    delay(0.02);",
+        "  }",
+        "  (text.match(/[\\x00-\\x7f]+|[^\\x00-\\x7f]+/g) || []).forEach(function(part) {",
+        "    if (part.charCodeAt(0) < 128) system.keystroke(part); else Array.from(part).forEach(send);",
+        "  });",
         "  return JSON.stringify({ok:true, typed:{text:text}, provider:'macos-helper'});",
         "}",
         "JXA",

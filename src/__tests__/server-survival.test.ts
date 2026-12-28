@@ -81,6 +81,45 @@ describe("closing a session",() => {
         await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(2));
         expect([calls,report.mock.calls]).toEqual([["claim","stop"],[]]);
     });
+    it("stays closed while the terminal process does not answer yet, and ends then",async () => {
+        const id = randomUUID(), calls: string[] = [], report = vi.fn(), closed = closedSessions();
+        let asked = 0;
+        const owner = ownerOf(method => {
+            if (method !== "list") { calls.push(method); return {}; }
+            if (++asked < 3) throw new TerminalError("owner-unresponsive","x");
+            return {sessions:[{id,project,state:"running"}]};
+        });
+        sessionClosing({owner,closed,client,changed:vi.fn(),report,time:0,again:1}).close(project,id);
+        await vi.waitFor(() => expect(calls).toEqual(["claim","stop"]));
+        expect([closed.of(project).has(id),report.mock.calls]).toEqual([true,[]]);
+    });
+    it("is listed again if the terminal process never answers",async () => {
+        const id = randomUUID(), report = vi.fn(), closed = closedSessions();
+        let time = 0;
+        const owner = ownerOf(() => { time += 25000; throw new TerminalError("owner-unresponsive","x"); });
+        sessionClosing({owner,closed,client,changed:vi.fn(),report,time:0,again:1,now:() => time}).close(project,id);
+        await vi.waitFor(() => expect(report).toHaveBeenCalledOnce());
+        expect(closed.of(project).has(id)).toBe(false);
+    });
+    it("makes room only where that helps, the longest closed first",async () => {
+        const here = Array.from({length:8},() => randomUUID()), elsewhere = randomUUID(), other = "20000000-0000-4000-8000-000000000001";
+        const running = new Map([...here.map(id => [id,project] as const),[elsewhere,other]]);
+        const owner = ownerOf((method,params) => {
+            if (method === "list") return {sessions:[...running].filter(([,p]) => p === params.project).map(([id,p]) => ({id,project:p,mode:"pty",state:"running"}))};
+            if (method === "stop") running.delete(params.id);
+            return {};
+        });
+        let time = 1;
+        const closing = sessionClosing({owner,closed:closedSessions(),client,changed:vi.fn(),report:vi.fn(),now:() => time++});
+        closing.close(other,elsewhere);
+        expect(await closing.makeRoom(project,"pty")).toBe(false);
+        closing.close(project,here[3]);
+        closing.close(project,here[1]);
+        expect(await closing.makeRoom(project,"pipe")).toBe(true);
+        expect(running.has(elsewhere) && running.has(here[1])).toBe(true);
+        expect(running.has(here[3])).toBe(false);
+        closing.stop();
+    });
 });
 
 describe("opening again what ended with the computer",() => {

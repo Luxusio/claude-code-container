@@ -102,8 +102,9 @@ it("installs a package file made on another computer, and refuses damage and uns
 
     const other = temporaryHome();
     vi.stubEnv("HOME",other);
-    cleanup.push(() => rmSync(other,{recursive:true,force:true}));
     const t = server();
+    // After the server, whose programs work in there.
+    cleanup.push(() => rmSync(other,{recursive:true,force:true}));
     const installed = await upload(t,content,name);
     expect(installed.plugins[0]).toMatchObject({state:"review",source:{type:"file",name},waiting:{revision:active}});
     await t.call("pluginApprove",{plugin:id,revision:active,permissions:installed.plugins[0].waiting!.permissions});

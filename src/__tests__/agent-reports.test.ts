@@ -7,6 +7,7 @@ import { coordinator, parseCoordinator, type SavedCoordinator } from "../agent/a
 import { createRegistry } from "../agent/application/registry.js";
 import { askTool } from "../agent/domain/assignment.js";
 import { commitRule } from "../agent/domain/commits.js";
+import { AgentError } from "../agent/domain/session.js";
 import type { Delivered } from "../agent/domain/message.js";
 import type { AgentHost, TerminalRequest } from "../agent/ports/host.js";
 import { briefing, initial } from "../thread/domain/index.js";
@@ -97,10 +98,12 @@ it("takes a report of a turn once, however often it comes", async () => {
     const link = vi.fn(() => Promise.resolve(undefined)), {host,post} = await serve({main:{is:() => Promise.resolve(true),tools() {},context:() => "",link}}), {key} = host.open("claude");
     try {
         const end = {turn:"t1",answer:"a",reason:"answer"};
-        link.mockRejectedValueOnce(new Error("busy")); expect((await post(key,"/link/ended",end)).status).toBe(400);
+        // A disk that is full now may have room later, words that nobody understands stay as they are.
+        link.mockRejectedValueOnce(new Error("disk full")); expect((await post(key,"/link/ended",end)).status).toBe(503);
+        link.mockRejectedValueOnce(new AgentError("invalid","No.")); expect((await post(key,"/link/ended",end)).status).toBe(400); link.mockClear();
         for (let i = 0; i < 2; i++) expect((await post(key,"/link/ended",end)).status).toBe(200);
-        expect(link).toHaveBeenCalledTimes(2);
-        await post(key,"/link/ended",{...end,turn:"t2"}); expect(link).toHaveBeenCalledTimes(3);
+        expect(link).toHaveBeenCalledTimes(1);
+        await post(key,"/link/ended",{...end,turn:"t2"}); expect(link).toHaveBeenCalledTimes(2);
     } finally { host.shutdown(); }
 });
 
@@ -133,4 +136,14 @@ it("tells tasks and decisions each for itself, and notes only what went out", as
 it("takes the longest report that its own tools allow", async () => {
     const {host,post} = await serve({}), {key} = host.open("claude");
     try { expect(await (await post(key,"/mcp",{jsonrpc:"2.0",id:1,method:"ping",params:{x:"\n".repeat(100_000)}})).text()).not.toContain("Invalid or unavailable"); } finally { host.shutdown(); }
+});
+
+it("no longer waits for the answer to a helper that has ended", async () => {
+    const {registry,id} = await working(), state = () => registry.list().find(s => s.id === id)?.activity?.state, tool = (key: string, agent?: string) => ({key,...(agent ? {agent} : {})});
+    registry.subagent(id,"h1","Explore","running");
+    registry.heard(id,"PermissionRequest","",false,tool("a","h1")); registry.heard(id,"PermissionRequest","",false,tool("b"));
+    registry.subagent(id,"h1","Explore","ended"); expect(state()).toBe("waiting");
+    registry.heard(id,"PostToolUse","",false,tool("b")); expect(state()).toBe("working");
+    registry.heard(id,"PermissionRequest","",false,tool("c","h2")); registry.subagent(id,"h1","Explore","ended"); expect(state()).toBe("waiting");
+    registry.subagent(id,"h2","Explore","ended"); expect(state()).toBe("working");
 });

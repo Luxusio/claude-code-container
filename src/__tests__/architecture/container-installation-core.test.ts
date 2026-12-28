@@ -9,7 +9,7 @@ function fixture() {
     const evidence = Symbol("evidence"), probe = Symbol("probe");
     const state = {
         claude: { kind: "valid" } as ClaudeProbeObservation<symbol>, confirmation: { kind: "usable" } as ClaudeConfirmation<symbol>,
-        wrapper: { kind: "missing" } as NpmWrapperObservation<symbol>, cache: { kind: "ready" } as NpmCacheObservation<symbol>,
+        wrapper: { kind: "missing" } as NpmWrapperObservation<symbol>, cache: { kind: "ready" } as NpmCacheObservation<symbol>, cacheAfterRepair: { kind: "ready" } as NpmCacheObservation<symbol>,
         bubble: [{ kind: "available" }] as DependencyObservation<symbol>[], uv: { kind: "available" } as DependencyObservation<symbol>,
         catalog: [{ cmd: "gemini", pkg: "@google/gemini-cli" }], effects: {} as Record<string, ContainerToolEffect<symbol>>,
     };
@@ -19,8 +19,8 @@ function fixture() {
         probeClaude(target, handle) { expect([target, handle]).toEqual(["target", probe]); calls.push("claude"); return state.claude; },
         confirmClaude(target, handle) { expect([target, handle]).toEqual(["target", probe]); calls.push("confirm"); return state.confirmation; },
         installClaude: () => effect("claude-install"), getNpmTools() { calls.push("catalog"); return state.catalog; },
-        probeNpmWrapper() { calls.push("wrapper-probe"); return state.wrapper; }, probeNpmCache() { calls.push("cache"); return state.cache; },
-        installNpmRuntime: () => effect("runtime"), installNpm: () => effect("npm-install"),
+        probeNpmWrapper() { calls.push("wrapper-probe"); return state.wrapper; }, probeNpmCache() { calls.push("cache"); return calls.includes("npm-repair") ? state.cacheAfterRepair : state.cache; },
+        installNpmRuntime: () => effect("runtime"), installNpm: (_target, _tool, change) => effect(`npm-${change}`),
         writeNpmWrapper: () => effect("wrapper"),
         createBubblewrapSession(target) { expect(target).toBe("target"); calls.push("session"); return {
             probe() { calls.push("bubble-probe"); return state.bubble.shift()!; }, updatePackageIndex: () => effect("index"), install: () => effect("bubble-install"),
@@ -63,6 +63,16 @@ describe("finite container installation policy", () => {
         const f = fixture(); f.state.cache = { kind }; f.app.ensureNpm("target", active);
         expect(f.calls).toEqual(["catalog", "wrapper-probe", "cache", ...(kind === "missing" ? ["runtime", "npm-install"] : []), "wrapper"]);
         expect(f.events).toEqual(kind === "missing" ? [{ kind: "npm-installing", command: "gemini" }] : []);
+    });
+    it.each(["ready", "broken", "failed"] as const)("installs a broken tool again and then finds it %s", kind => {
+        const f = fixture(); f.state.cache = { kind: "broken", reason: "bad file", evidence: f.evidence };
+        if (kind === "broken") f.state.cacheAfterRepair = { kind, reason: "still bad", evidence: f.evidence };
+        if (kind === "failed") f.state.cacheAfterRepair = { kind, reason: "timeout", evidence: f.evidence };
+        if (kind === "ready") f.app.ensureNpm("target", active); else expect(() => f.app.ensureNpm("target", active)).toThrow("refused");
+        expect(f.calls).toEqual(["catalog", "wrapper-probe", "cache", "npm-repair", "cache", ...(kind === "ready" ? ["wrapper"] : [])]);
+        expect(f.events).toEqual([{ kind: "npm-repairing", command: "gemini", reason: "bad file" }]);
+        expect(f.failures).toEqual(kind === "ready" ? [] : [[kind === "broken" ? { kind: "npm-still-broken", command: "gemini", detail: "still bad" }
+            : { kind: "mutation-failed", mutation: "npm-cache", reason: "timeout", command: "gemini" }, f.evidence]]);
     });
     it("refuses invalid cache before mutations", () => {
         const f = fixture(); f.state.cache = { kind: "invalid" }; expect(() => f.app.ensureNpm("target", active)).toThrow("refused");

@@ -29,7 +29,7 @@ function attachmentFixture(backend: Backend, options: Options = {}) {
     const leasePorts: PhysicalLeasePorts<string> = {
         owner: () => "owner", now: () => Date.parse(instant), timestamp: () => instant,
         iso: milliseconds => new Date(milliseconds).toISOString(), claimId: () => "allocated-claim",
-        read: () => aggregate, ensure: () => undefined,
+        read: () => aggregate,
         withTransaction: (_backend, _hardware, operation) => operation({
             lease, leases: aggregate,
             writeAggregate(next) { aggregate = next; return undefined; },

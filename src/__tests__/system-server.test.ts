@@ -68,7 +68,8 @@ local("shows the server, announces an update and holds it for the session that b
     const replace = vi.fn(), raised: NewNotice[] = [], closed: string[] = [], answers: Parameters<InboxService["onAnswer"]>[1][] = [];
     const events = createEvents(Date.now,vi.fn());
     const inbox: InboxService = {raise:notice => { raised.push(notice); return "n"; },close:key => { closed.push(key); },onAnswer:(_feature,handle) => { answers.push(handle); }};
-    const context = {projects,owner,events,operations:nativeOperations(),services:{inbox},origin:() => "",report:vi.fn(),
+    const hidden = new Set<string>();
+    const context = {projects,owner,sessions:{isClosed:(_project: string, id: string) => hidden.has(id)},events,operations:nativeOperations(),services:{inbox},origin:() => "",report:vi.fn(),
         server:{id:randomUUID(),release:"1.0.0",startedAt:Date.now(),entry,replace,end:vi.fn()}} as unknown as FeatureContext;
     const login = {state:async () => "off" as const,set:vi.fn(async () => undefined)};
     const feature = systemFeature({login,ready:async () => ready,every:30})(context);
@@ -83,6 +84,10 @@ local("shows the server, announces an update and holds it for the session that b
         expect(events.since(0).events.map(e => [e.type,e.data])).toEqual([["system.update",{version:"2.0.0"}]]);
         const live = [{id:session.id,project:project.id,projectName:project.name,title:"Shell 1"}];
         expect(await ask("systemState")).toMatchObject({release:"1.0.0",update:{version:"2.0.0"},owner:{state:"running"},sessions:live});
+        // One that the user has just closed needs no decision any more.
+        hidden.add(session.id);
+        expect(await ask("systemState")).toMatchObject({owner:{state:"running"},sessions:[]});
+        hidden.clear();
         const requestId = randomUUID();
         for (let i = 0; i < 2; i++) await expect(ask("systemRestart",{requestId})).rejects.toMatchObject({code:"held"});
         await expect(ask("systemRestart",{requestId:randomUUID()})).rejects.toMatchObject({details:{reason:"sessions",sessions:live}});

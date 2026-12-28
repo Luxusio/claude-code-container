@@ -1,24 +1,25 @@
 import { ServerError } from "../../server/adapters/errors.js";
-import type { Json } from "../domain/json.js";
-import { pick } from "../domain/template.js";
 import type { Operation, StepCall } from "../ports/engine.js";
-import { pastEvents, type PastEvent } from "./past-events.js";
+import { had, pastEvents, type PastEvent } from "./past-events.js";
 import { knownZone, zoned } from "./platform.js";
 
 type OwnStep = Pick<Operation,"id" | "title" | "effect" | "input" | "output" | "execute" | "preview">;
-interface Like { field?: string; value?: Json }
+interface Like { field?: string; value?: string | number | boolean }
 const minute = 60000, letters = ["일","월","화","수","목","금","토"];
 const like = {field:{type:"string",title:"같아야 할 값",description:"비워 두면 이 자동화가 받은 이벤트를 모두 셉니다.",maxLength:200},value:{type:["string","number","boolean"],title:"그 값의 내용"}};
 
-/** Events before this one that reached the same rule. */
-function earlier({automation,event}: StepCall, {field,value}: Like): PastEvent[] {
+/** Events before this one that reached the same rule, the newest first. */
+function* earlier({automation,event}: StepCall, {field,value}: Like, from = -Infinity): Generator<PastEvent> {
     if ((field === undefined) !== (value === undefined)) throw new ServerError("invalid","비교할 값과 그 내용을 함께 정하세요.");
-    if (automation === undefined) return [];
-    const keys = field?.split(".") ?? [];
-    return pastEvents.read(automation).filter(e => e.id !== event.id && e.at <= event.at
-        && (!keys.length || same(pick(e.data,keys),value)));
+    if (automation === undefined) return;
+    for (const e of [...pastEvents.read(automation)].reverse()) {
+        if (e.id === event.id || e.at > event.at || e.at <= from) continue;
+        const alike = field === undefined || value === undefined || had(e,field,value);
+        // A wrong count would let the rule do something twice, or not at all.
+        if (alike === undefined) throw new ServerError("invalid","앞서 온 이벤트가 너무 커서 이 값을 남기지 못했습니다. 비교할 값을 다른 것으로 바꾸세요: " + field);
+        if (alike) yield e;
+    }
 }
-const same = (found: Json | undefined, wanted: Json | undefined) => found !== undefined && typeof found !== "object" && String(found) === String(wanted);
 /** It only reads what is stored, so a preview is the same as a run. */
 const reading = (step: Omit<OwnStep,"effect" | "execute" | "preview">, read: (input: unknown, context: StepCall) => unknown): OwnStep => ({...step,effect:"read",
     preview:async (input,context) => read(input,context),execute:async (input,context) => ({output:read(input,context)})});
@@ -29,12 +30,12 @@ export const pastSteps: OwnStep[] = [
         input:{type:"object",additionalProperties:false,required:["minutes"],properties:{minutes:{type:"integer",title:"지난 시간(분)",minimum:1,maximum:43200},...like}},
         output:{type:"object",properties:{count:{type:"integer",title:"횟수 (이번 것 포함)"}}}},(input,context) => {
         const {minutes,...rest} = input as Like & {minutes: number};
-        return {count:earlier(context,rest).filter(e => e.at > context.event.at - minutes * minute).length + 1};
+        return {count:[...earlier(context,rest,context.event.at - minutes * minute)].length + 1};
     }),
     reading({id:"events.since",title:"지난번부터 얼마나 지났는지 보기",
         input:{type:"object",additionalProperties:false,properties:like},
         output:{type:"object",properties:{found:{type:"boolean",title:"전에 온 적이 있음"},minutes:{type:"integer",title:"지난번부터 지난 시간(분)"}}}},(input,context) => {
-        const last = earlier(context,input as Like).at(-1);
+        const [last] = earlier(context,input as Like);
         return last ? {found:true,minutes:Math.floor((context.event.at - last.at) / minute)} : {found:false};
     }),
     reading({id:"time.check",title:"요일과 시각 확인",

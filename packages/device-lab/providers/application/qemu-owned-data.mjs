@@ -90,7 +90,7 @@ export function createQemuOwnedDataApplication(ports) {
         const lab = {
             ...current,
             updatedAt: timestamp,
-            activeSnapshot: action === "restore" ? snapshotName : current.activeSnapshot,
+            activeSnapshot: action === "restore" ? snapshotName : action === "delete" && current.activeSnapshot === snapshotName ? null : current.activeSnapshot,
             snapshots: nextSnapshots,
         };
         ports.writeLab(lab);

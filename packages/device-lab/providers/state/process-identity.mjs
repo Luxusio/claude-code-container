@@ -2,7 +2,7 @@ import { execFile, spawnSync } from "child_process";
 import { createHash } from "crypto";
 import { readFileSync } from "fs";
 import { canonicalWindowsPowerShellPath, canonicalWindowsSystemExecutablePath, hiddenWindowsPowerShellArgs } from "./windows-system-powershell.mjs";
-import { compareProcessRecords, fixedPsArguments, fixedPsEnvironment, livenessOfSignal, parseFixedPsFacts, parseLinuxProcessStat, parseWindowsProcessFacts, processAnswerMs, recordedProcessEnded, relateProcessStart, relateStartTokens, sameProcessRecord, unreadableCommand } from "../domain/process-identity.mjs";
+import { compareProcessRecords, fixedPsArguments, fixedPsEnvironment, livenessOfSignal, parseFixedPsFacts, parseLinuxProcessStat, parseWindowsProcessFacts, processAnswerMs, recordedProcessEnded, relateProcessStart, relateStartTokens, sameProcessRecord, unreadableCommand, windowsSystemModulesOnly } from "../domain/process-identity.mjs";
 
 function captureRemainingMs(durationMs, options = {}) {
     const now = options.now || (() => performance.now());
@@ -81,7 +81,7 @@ function windowsProcessIdentity(pid, remainingMs) {
 }
 
 function windowsProcessIdentityScript(pid) {
-    return `[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); $P = Get-CimInstance Win32_Process -Filter 'ProcessId = ${pid}' -ErrorAction SilentlyContinue; $H = Get-Process -Id ${pid} -ErrorAction SilentlyContinue; if ($P -and $H) { $S = try { $H.StartTime.ToUniversalTime().ToString('o') } catch { $null }; $R = @{ startToken = $S; commandLine = [string]$P.CommandLine }; if (-not $S -or -not $P.CommandLine) { $R = @{ listed = $P.CreationDate.ToUniversalTime().ToString('o') } }; [pscustomobject]$R | ConvertTo-Json -Compress }`;
+    return `${windowsSystemModulesOnly}; [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); $P = Get-CimInstance Win32_Process -Filter 'ProcessId = ${pid}' -ErrorAction SilentlyContinue; $H = Get-Process -Id ${pid} -ErrorAction SilentlyContinue; if ($P -and $H) { $S = try { $H.StartTime.ToUniversalTime().ToString('o') } catch { $null }; $R = @{ startToken = $S; commandLine = [string]$P.CommandLine }; if (-not $S -or -not $P.CommandLine) { $R = @{ listed = $P.CreationDate.ToUniversalTime().ToString('o') } }; [pscustomobject]$R | ConvertTo-Json -Compress }`;
 }
 
 function parseWindowsProcessIdentity(pid, output) {
@@ -259,10 +259,10 @@ export function readProcessStartToken(pid, options = {}) {
     }
     const windows = platform === "win32", fixed = platform === "darwin" && !options.like?.startsWith("ps:");
     const executable = windows ? canonicalWindowsPowerShellPath() : platform === "darwin" ? "/bin/ps" : "ps";
-    const timeout = nativeTimeout(remainingMs);
+    const timeout = nativeTimeout(remainingMs, processAnswerMs(platform));
     if (!executable || timeout < 1) return null;
     const result = spawnSync(executable, windows
-        ? hiddenWindowsPowerShellArgs(["-NoProfile", "-NonInteractive", "-Command", `$P = Get-Process -Id ${pid} -ErrorAction SilentlyContinue; if ($P) { [Console]::Out.Write($P.StartTime.ToUniversalTime().ToString('o')) }`])
+        ? hiddenWindowsPowerShellArgs(["-NoProfile", "-NonInteractive", "-Command", `${windowsSystemModulesOnly}; $P = Get-Process -Id ${pid} -ErrorAction SilentlyContinue; if ($P) { [Console]::Out.Write($P.StartTime.ToUniversalTime().ToString('o')) }`])
         : ["-p", String(pid), "-o", "lstart="], { encoding: "utf-8", timeout, killSignal: "SIGKILL", windowsHide: true, ...(fixed ? { env: fixedPsEnvironment } : {}) });
     const value = result.status === 0 ? result.stdout?.trim() : "";
     return value ? `${windows ? "windows" : fixed ? "utc" : "ps"}:${value}` : null;

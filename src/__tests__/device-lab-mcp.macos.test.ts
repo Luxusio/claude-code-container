@@ -725,6 +725,7 @@ describe("macOS VM backend with fake Tart provider", () => {
             + `}\n`
             + `if (args[0] === "delete") {\n`
             + `  if (!fs.existsSync(resource(args[1]))) process.exit(6);\n`
+            + `  if (args[1].includes("-restore-") && fs.existsSync(process.env.FAKE_TART_INTERRUPTED + "-keep") && fs.readFileSync(resource(args[1]), "utf8") === "primary") process.exit(9);\n`
             + `  if (args[1] === process.env.FAKE_TART_PRIMARY) {\n`
             + `    const state = JSON.parse(fs.readFileSync(process.env.FAKE_TART_STATE, "utf8"));\n`
             + `    const device = state.devices.find((item) => item.id === process.env.FAKE_TART_DEVICE_ID);\n`
@@ -844,6 +845,17 @@ describe("macOS VM backend with fake Tart provider", () => {
             };
             expect(resumedPayload.device.restoreRecovery).toBeNull();
             expect(resumedPayload.device.restoredFrom.name).toBe("Crash Point");
+
+            // A copy that only could not be deleted must not come back as the content of another snapshot.
+            const disk = join(resourceDir, encodeURIComponent(primary));
+            writeFileSync(disk, "second");
+            expect((await handleMacosTool("device_snapshot_create", { deviceId, snapshotName: "Second" }))?.isError).not.toBe(true);
+            writeFileSync(`${interruptionPath}-keep`, "");
+            for (const [snapshotName, content] of [["Crash Point", "primary"], ["Second", "second"], ["Second", "second"]]) {
+                writeFileSync(disk, "changed again");
+                expect((await handleMacosTool("device_snapshot_restore", { deviceId, snapshotName }))?.isError).not.toBe(true);
+                expect(readFileSync(disk, "utf-8")).toBe(content);
+            }
         } finally {
             writeFileSync(tartPath, originalTart);
             chmodSync(tartPath, 0o755);

@@ -27,6 +27,11 @@ export function stillAsked({since,tools}: Asked, ended: ToolUse | undefined, now
     const isBeside = tools.length > 0 && tools.every(t => t.agent !== ended.agent) || ended.took !== undefined && now - ended.took < since;
     return isBeside ? {since,tools} : undefined;
 }
+/** What is still asked after a helper has ended. Nobody answers its questions any more. The same ones if none was its own. */
+export function askedWithout(asked: Asked, helper: string): Asked | undefined {
+    const left = asked.tools.filter(t => t.agent !== helper);
+    return left.length === asked.tools.length ? asked : left.length ? {...asked,tools:left} : undefined;
+}
 /** The state after an event. The events of one session can arrive late or in another order. */
 export function follow(state: ActivityState | undefined, event: ActivityEvent, notification = ""): ActivityState | undefined {
     switch (event) {

@@ -108,9 +108,9 @@ only when both surrounding marker observations are null.
 Positive marker cache and short negative/no-marker TTL rules retain their exact
 wall-clock checks and capture timestamps.
 
-Direct image bytes have priority. Next resolve the file-reference group, then
-the text-path group; within each group try every byte read before any copy.
-Do not flatten the groups into one pass. Linux selects the first URI target
+Direct image bytes have priority. Next resolve the file references that the
+clipboard offers as files; try every one of them before the second pass. A text
+never names a file, because nobody knows who wrote it. Linux selects the first URI target
 with nonempty parsed paths even if those paths later fail. Resolve file
 fallback inside each capture attempt before the final marker observation.
 If all image fallbacks fail, preserve the ordinary captured text. Native

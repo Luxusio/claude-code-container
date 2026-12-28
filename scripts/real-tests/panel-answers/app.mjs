@@ -28,6 +28,43 @@ export const parts = {
         await find(t,"없는 말");
         await t.page.getByText("찾는 프로젝트나 세션이 없습니다.").waitFor();
     },
+    async "a settings file tells every setting that it would change"(t) {
+        const current = {defaultTool:"claude",inbox:{showRead:false,refreshSeconds:10},usage:{warningPercent:20}};
+        await t.on("dashboardCatalog",{answer:{widgets:[],automations:[],projects:[],panels:[]}});
+        await t.on("dashboardList",{answer:{items:[]}});
+        await t.on("settingsApply",{answer:{written:0}});
+        await t.panel("settings-file",{});
+        async function choose(incoming) {
+            await t.on("settingsReview",{answer:{general:{current,incoming},documents:[]}});
+            const chooser = t.page.waitForEvent("filechooser");
+            await t.page.getByRole("button",{name:"파일 가져오기"}).click();
+            await (await chooser).setFiles({name:"ccc.json",mimeType:"application/json",buffer:Buffer.from("{}")});
+            await t.page.locator("dialog").waitFor();
+            return t.page.locator("dialog .dash-list li").allInnerTexts();
+        }
+        const incoming = {sessions:{nameFromPrompt:true,restore:false,commit:false}};
+        assert.deepEqual(await choose(incoming),["세션 복원: 켬 → 끔","에이전트 자동 커밋: 켬 → 끔"]);
+        await t.page.getByRole("button",{name:"적용",exact:true}).click();
+        await t.page.locator("dialog").waitFor({state:"detached"});
+        assert.deepEqual((await t.calls("settingsApply"))[0].params.general,{change:incoming,expected:current});
+        // What is usual anyway is no change, and only what is told is sent.
+        assert.deepEqual(await choose({sessions:{nameFromPrompt:true,restore:true},usage:{warningPercent:20}}),[]);
+        await t.page.getByRole("button",{name:"적용",exact:true}).click();
+        await t.page.locator("dialog").waitFor({state:"detached"});
+        assert.equal("general" in (await t.calls("settingsApply"))[1].params,false);
+    },
+    async "going back to the address of an earlier server shows what it names"(t) {
+        await left(t,[project("a","가게","/w/a"),project("b","창고","/w/b")],[session("s","a","주문 정리"),session("r","b","재고")]);
+        // As the connection does: every server has a path of its own.
+        await t.page.evaluate(() => window.addEventListener("popstate",() => history.replaceState(null,"","/new" + location.hash)));
+        await t.go({project:"a",session:"s"});
+        await t.go({project:"b",session:"r"});
+        await t.page.evaluate(() => history.replaceState(null,"","/new" + location.hash));
+        await t.page.evaluate(() => { history.back(); });
+        await t.settle();
+        assert.match(await t.page.evaluate(() => location.hash),/a\/s$/);
+        assert.equal(await t.page.locator(".tree [aria-current]").getAttribute("data-key").then(key => ["p:a","s:s"].includes(key)),true);
+    },
     async "a session in another working tree marks the project it belongs to"(t) {
         await left(t,[project("a","가게","/w/shop"),project("b","shop--pay","/w/shop--pay",{origin:"/w/shop"})],[session("s","b","결제")]);
         const marked = () => t.page.locator(".tree [aria-current] .clip").allTextContents();

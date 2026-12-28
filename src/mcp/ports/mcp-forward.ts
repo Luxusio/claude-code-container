@@ -5,6 +5,8 @@ export interface McpConfigRegenerationPorts<ClaudeBinding, CodexBinding> {
     /** Nobody else in CCC reads or writes the document meanwhile. */
     readonly withClaudeProfile: <T>(binding: ClaudeBinding, operation: () => T) => T;
     readonly readClaudeProfileDocument: (binding: ClaudeBinding) => (() => string) | undefined;
+    /** The same document as it lies there, only to look something up. */
+    readonly peekClaudeProfileDocument?: (binding: ClaudeBinding) => (() => string) | undefined;
     readonly readHostMcpDocument: () => (() => string) | undefined;
     /** The host document is the list of the profile itself. */
     readonly ownServers?: boolean;

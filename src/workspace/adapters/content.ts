@@ -1,11 +1,12 @@
 import {
-    closeSync, copyFileSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync,
+    chmodSync, closeSync, copyFileSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync,
     unlinkSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep, win32 } from "node:path";
 import { hostGit } from "../../git/adapters/host-git.js";
 import type { WorkspaceEntry } from "../domain/source-entry.js";
-import { assertDirectoryIdentity, captureDirectoryIdentity, type DirectoryIdentity, pathExistsStrict } from "./file-identity.js";
+import { assertDirectoryIdentity, captureDirectoryIdentity, type DirectoryIdentity, pathExistsStrict, relativePathEscapesRoot } from "./file-identity.js";
+import { gitFileRecordedDirectory } from "./git-links.js";
 import { sanitizedGitRepositoryEnvironment } from "./repository-identity.js";
 import { terminalSafe } from "./terminal-text.js";
 
@@ -50,8 +51,18 @@ function isReadable(path: string): boolean {
     }
 }
 
-/** Recursive directory copy */
-function copyDirRecursive(src: string, dest: string, depth: number = 0): void {
+/** A `.git` file that leads out of the copied folder. A copy with it would commit to the branch of the original. */
+function leadsOut(path: string, root: string): boolean {
+    if (basename(path) !== ".git" || !lstatSync(path).isFile()) return false;
+    const recorded = gitFileRecordedDirectory(path);
+    return recorded !== null && relativePathEscapesRoot(relative(root, recorded));
+}
+function noticeUnlinked(path: string): void {
+    process.stderr.write(`[ccc] NOTE: ${terminalSafe(path)} is a working tree of a repository elsewhere. The workspace has a copy of its files, without Git.\n`);
+}
+
+/** `root`: the folder that gets a copy of its own. Without it, everything only moves on. */
+function copyDirRecursive(src: string, dest: string, depth: number = 0, root?: string): void {
     if (depth > 20) throw new Error(`Source entry nesting is too deep to copy safely: ${src}`);
     const stat = lstatSync(src);
     if (stat.isSymbolicLink()) {
@@ -59,10 +70,14 @@ function copyDirRecursive(src: string, dest: string, depth: number = 0): void {
     } else if (!isReadable(src)) {
         noticeUnreadable(src);
     } else if (stat.isDirectory()) {
-        mkdirSync(dest, { recursive: true });
+        mkdirSync(dest, { recursive: true, mode: 0o700 });
         for (const entry of readdirSync(src)) {
-            copyDirRecursive(join(src, entry), join(dest, entry), depth + 1);
+            copyDirRecursive(join(src, entry), join(dest, entry), depth + 1, root);
         }
+        // Its owner can always delete the copy again.
+        chmodSync(dest, stat.mode & 0o777 | 0o700);
+    } else if (root !== undefined && leadsOut(src, root)) {
+        noticeUnlinked(dirname(src));
     } else if (!stat.isFile()) {
         noticeUncopied(src);
     } else {
@@ -75,7 +90,7 @@ export function copyEntry(src: string, dest: string): void {
     const unfinished = join(dirname(dest), unfinishedCopy + basename(dest));
     if (pathExistsStrict(dest)) throw new Error(`Something is already in this place: ${dest}`);
     try {
-        copyDirRecursive(src, unfinished);
+        copyDirRecursive(src, unfinished, 0, src);
         if (pathExistsStrict(unfinished)) renameSync(unfinished, dest);
     } catch (error) {
         try { rmSync(unfinished, { recursive: true, force: true }); } catch { /* The caller sees that the workspace is not empty. */ }
@@ -365,18 +380,18 @@ export function noticeSkippedDependencyTrees(destPath: string, merge: PreservedC
 }
 
 /** Whether two files, links or folders hold the same. What cannot be read counts as different, because nobody knows. */
-export function isSameContent(first: string, second: string): boolean {
+export function isSameContent(first: string, second: string, root = first): boolean {
     try {
         const [a, b] = [lstatSync(first), lstatSync(second)];
         if (a.isSymbolicLink() || b.isSymbolicLink()) {
             return a.isSymbolicLink() && b.isSymbolicLink() && readlinkSync(first) === readlinkSync(second);
         }
         if (a.isDirectory() && b.isDirectory()) {
-            // A pipe or socket was never copied, and neither was what this user cannot read.
+            // A pipe or socket was never copied, and neither was what this user cannot read or a link of Git that leads out.
             const others = readdirSync(second).sort(), known = new Set(others);
-            const names = readdirSync(first).filter(name => isCopied(join(first, name)) && (known.has(name) || isReadable(join(first, name)))).sort();
+            const names = readdirSync(first).filter(name => isCopied(join(first, name)) && (known.has(name) || isReadable(join(first, name)) && !leadsOut(join(first, name), root))).sort();
             return names.length === others.length
-                && names.every((name, index) => name === others[index] && isSameContent(join(first, name), join(second, name)));
+                && names.every((name, index) => name === others[index] && isSameContent(join(first, name), join(second, name), root));
         }
         return a.isFile() && b.isFile() && a.size === b.size && readFileSync(first).equals(readFileSync(second));
     } catch {

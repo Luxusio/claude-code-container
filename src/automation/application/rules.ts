@@ -14,6 +14,8 @@ export interface RulePorts {
     maxQueued: number;
     /** Name of the project if the user has not said that automations may work in it. */
     untrusted(project: string): string | undefined;
+    /** Archived projects. */
+    archived(): ReadonlySet<string>;
 }
 export interface Incoming { id: string; type: string; project?: string; data: Json }
 const maxChain = 5, maxRules = 500;
@@ -142,6 +144,15 @@ export function createRules(ports: RulePorts) {
         },
         /** CCC itself turns it off. Whoever turns it on again starts the count anew. */
         stop(id: string, why: string) { change(id,() => [{type:"stopped",why}]); },
+        /** Its project is archived now, so only the user starts it. */
+        resting: (rule: Rule) => rule.project !== undefined && ports.archived().has(rule.project),
+        /** Notes which rules have their project archived. True if that changed for one that is on. */
+        rest() {
+            const archived = ports.archived(), differs = (r: Rule) => !r.deleted && !!r.resting !== (r.project !== undefined && archived.has(r.project));
+            const found = store.read().filter(differs);
+            if (found.length) store.update(rules => rules.forEach((r,i) => { if (differs(r)) rules[i] = nextRule(r,{type:"rested",on:!r.resting},now()); }));
+            return found.some(r => r.enabled);
+        },
         /** Open runs keep going. Only new events are affected. */
         enable:(id: string, enabled: boolean) => change(id,rule => switched(rule,enabled)),
         remove(id: string) {
@@ -158,7 +169,7 @@ export function createRules(ports: RulePorts) {
             /** Told about each rule that waits for such events, before its conditions are looked at. */
             heard: (rule: string, project: string | undefined) => void = () => undefined) {
             const matched: {rule: Rule; run: string; version: number; definition: Definition; project?: string}[] = [], full: Rule[] = [];
-            let chain: string[] | undefined;
+            let chain: string[] | undefined, archived: ReadonlySet<string> | undefined;
             for (const rule of list()) {
                 const active = activeVersion(rule);
                 if (!rule.enabled && !off || !active || only !== undefined && rule.id !== only) continue;
@@ -166,6 +177,7 @@ export function createRules(ports: RulePorts) {
                 const wanted = only !== undefined || trigger.type === "event" && trigger.settings.event === event.type;
                 if (!wanted || rule.project && event.project && rule.project !== event.project) continue;
                 // Looked up only now, because most events concern no rule.
+                if (rule.project && event.type !== "manual" && (archived ??= ports.archived()).has(rule.project)) continue;
                 chain ??= chainOf();
                 if (chain.includes(rule.id) || chain.length >= maxChain) continue;
                 const project = event.project ?? rule.project;

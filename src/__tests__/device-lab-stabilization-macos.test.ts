@@ -11,6 +11,7 @@ const fixture = vi.hoisted(() => ({
     calls: [] as Array<{ command: string; args: string[]; timeout?: number }>,
     cloneTimeout: false,
     stateFailure: false,
+    guest: "answers" as "answers" | "starting" | "without helper",
 }));
 vi.mock("@modelcontextprotocol/sdk/server/index.js", () => ({ Server: class {
     setRequestHandler(_schema: unknown, handler: (request: any) => Promise<any>) { fixture.handlers.push(handler); }
@@ -26,6 +27,9 @@ vi.mock("@ccc/device-lab/providers/commands.mjs", async original => ({
     },
     runWithTimeout: (command: string, args: string[], timeout: number) => {
         fixture.calls.push({ command, args, timeout });
+        if (command === "/fixture/scp" && fixture.guest === "starting") return { status: 255, stdout: "", stderr: "Connection refused" };
+        if (command === "/fixture/scp") fixture.guest = "answers";
+        if (command === "/fixture/ssh" && fixture.guest === "without helper") return { status: 127, stdout: "", stderr: "no such file or directory" };
         if (args[0] === "clone" && fixture.cloneTimeout) return { status: null, stdout: "", stderr: "clone timed out", error: { code: "ETIMEDOUT" } };
         return { status: 0, stdout: "ok", stderr: "" };
     },
@@ -47,7 +51,7 @@ vi.mock("@ccc/device-lab/providers/state/macos-state.mjs", async original => {
 import { startServer } from "../../device-lab-mcp/src/server.mjs";
 import { TOOLS } from "../../device-lab-mcp/src/tools.mjs";
 import { normalizePublicToolArgs } from "../../device-lab-mcp/src/tool-arguments.mjs";
-import { readMacosDevices } from "@ccc/device-lab/providers/state/macos-state.mjs";
+import { readMacosDevices, updateMacosDevice } from "@ccc/device-lab/providers/state/macos-state.mjs";
 
 const call = (name: string, args: Record<string, unknown>) => fixture.handlers[1]({ params: { name, arguments: { implicitBroker: false, ...args } } });
 const create = (extra: Record<string, unknown> = {}) => call("create_macos_vm", { name: "Managed Mac", image: "custom-base", ...extra });
@@ -63,6 +67,7 @@ beforeEach(() => {
     fixture.calls.length = 0;
     fixture.cloneTimeout = false;
     fixture.stateFailure = false;
+    fixture.guest = "answers";
 });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: true }); });
 
@@ -79,6 +84,21 @@ describe("public managed macOS creation", () => {
         expect((await call("start", { deviceId, waitForBoot: false })).isError).not.toBe(true);
         expect(mutations().map(call => call.args[0])).toEqual(["clone", "run"]);
         expect(mutations()[1].args.includes("--no-graphics")).toBe(headless);
+    });
+
+    it("starts a machine that nobody waits for before its guest answers, and installs the helper at the first use", async () => {
+        const created = await create();
+        const deviceId = JSON.parse(created.content[0].text).device.deviceId;
+        updateMacosDevice(deviceId, (device: Record<string, unknown>) => ({ ...device, ssh: { host: "192.0.2.9", user: "guest" } }));
+        fixture.guest = "starting";
+        const started = await call("start", { deviceId, waitForBoot: false });
+        expect(started.isError, started.content[0].text).not.toBe(true);
+        expect(readMacosDevices()[0]).toMatchObject({ status: "running", helper: { provisioning: { status: "pending", reason: "macos-helper-scp-failed" } } });
+        fixture.guest = "without helper";
+        fixture.calls.length = 0;
+        const clicked = await call("click", { deviceId, x: 1, y: 2 });
+        expect(clicked.isError, clicked.content[0].text).not.toBe(true);
+        expect(fixture.calls.map(({ command, args }) => command === "/fixture/scp" ? "install" : args.at(-1)!.includes(" click ") ? "click" : "check")).toEqual(["click", "install", "check", "click"]);
     });
 
     it.each([{}, { image: "" }, { image: "  " }, { image: "base", provider: "vz" }, { image: "base", provider: "utmctl" }])("rejects unusable creation before effects: %j", async options => {

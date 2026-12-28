@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { jsonStore } from "../../server/adapters/json-store.js";
-import { initial, limits, together, type State } from "../domain/index.js";
+import { fromFirst, initial, limits, together, type State } from "../domain/index.js";
 
 const key = z.string().max(200), meaning = z.string().max(1000);
 const state = z.object({
@@ -11,11 +11,11 @@ const state = z.object({
     most:z.int().min(together.least).max(together.most),
     notes:z.array(z.object({key,byMain:z.literal(true).optional(),request:key.optional(),
         work:z.object({session:key,at:z.number(),order:key.optional(),before:z.string().max(2000).optional(),told:meaning.optional(),
-            news:z.object({id:key,to:key,meaning}).optional(),moved:z.number().optional(),rested:z.literal(true).optional()}).optional(),
+            news:z.object({id:key,to:key,meaning}).optional(),moved:z.number().optional(),rested:z.literal(true).optional(),old:z.literal(true).optional()}).optional(),
         done:z.object({is:z.boolean(),at:z.number()}).optional()})),
     decisions:z.array(z.object({id:key,topic:z.string().max(limits.topic),text:z.string().max(limits.decision),by:key,at:z.number(),over:z.literal(true).optional()})),
     heard:z.record(key,key),
 });
 /** One file for each project. No text of a conversation is in it, except the decisions. Without the file, every conversation is still there. */
-export const threadStore = (project: string) => jsonStore<State>({file:"threads/" + project + ".json",version:2,schema:state,initial,migrate:content => content});
+export const threadStore = (project: string) => jsonStore<State>({file:"threads/" + project + ".json",version:3,schema:state,initial,migrate:(content,version) => version === 1 ? fromFirst(content) : content});
 export type ThreadStore = ReturnType<typeof threadStore>;

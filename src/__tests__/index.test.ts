@@ -722,7 +722,9 @@ describe('informationalCommand', () => {
     expect(unknownArgument(['stop', '--al'])).toBe('--al')
     expect(unknownArgument(['clean', '--dryrun'])).toBe('--dryrun')
     expect(unknownArgument(['profile', 'rm', 'work', 'home'])).toBe('home')
-    for (const known of [['rm', '-f'], ['stop', '--force'], ['clean', '--volumes', '--all', '--dry-run', '--yes'], ['profile', 'rm', 'work'], ['npm', 'x']]) expect(unknownArgument(known)).toBeUndefined()
+    expect(unknownArgument(['update', 'codexx'])).toBe('codexx')
+    expect(unknownArgument(['update', 'codex', 'gemini'])).toBe('gemini')
+    for (const known of [['update'], ['update', 'codex'], ['rm', '-f'], ['stop', '--force'], ['clean', '--volumes', '--all', '--dry-run', '--yes'], ['profile', 'rm', 'work'], ['npm', 'x']]) expect(unknownArgument(known)).toBeUndefined()
   })
 })
 

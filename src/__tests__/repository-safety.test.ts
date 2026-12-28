@@ -13,7 +13,7 @@ import { createEvents } from "../server/application/events.js";
 import { nativeOperations } from "../server/composition/operations.js";
 import { fileSymlinkIfAllowed, fileSymlinkOrSkip } from "./helpers/file-symlink-fixture.js";
 import { client } from "./helpers/repository-client.js";
-import { at, clones, git, home, id, other, real as realGit, refusal, repository, served, until, useRepositoryHome } from "./helpers/repository-home.js";
+import { address, at, clones, git, home, id, other, quoted, real as realGit, refusal, repository, served, until, useRepositoryHome } from "./helpers/repository-home.js";
 import { gone } from "./helpers/terminal-owner.js";
 import { ServerError } from "../server/adapters/errors.js";
 
@@ -57,7 +57,7 @@ describe("which repository an address names", () => {
             "path=${1#*\\'}; path=${path%\\'}",
             `cd "${home}/remote/\${port:-$user}" && exec git upload-pack "./\${path#/}"`,""].join("\n"));
         chmodSync(at("ssh"),0o755);
-        git(home,"config","--global","core.sshCommand",at("ssh").replaceAll("\\","/"));git(home,"config","--global","ssh.variant","ssh");
+        git(home,"config","--global","core.sshCommand",quoted(at("ssh")));git(home,"config","--global","ssh.variant","ssh");
         const {projects,repositories} = client(), p = project(projects,"p");
         for (const [name,url] of [["2222","ssh://git@host:2222/team/app.git"],["2223","ssh://git@host:2223/team/app.git"],["alice","alice@box:team/app.git"],["bob","bob@box:team/app.git"]]) {
             const {checkout} = await add(repositories,p,url);
@@ -219,12 +219,14 @@ describe("a request for several repositories that fails", () => {
         open: Parameters<typeof client>[0] = []) {
         const a = repository("a"), b = repository("b");
         writeFileSync(join(b,".gitattributes"),"big filter=late\n");commit(b,"big");
-        git(home,"config","--global","filter.late.smudge",`touch ${at("filtering")}; while [ ! -f ${at("go")} ]; do sleep .05; done; exit 1`);git(home,"config","--global","filter.late.clean","cat");git(home,"config","--global","filter.late.required","true");
+        git(home,"config","--global","filter.late.smudge",`touch ${quoted(at("filtering"))}; while [ ! -f ${quoted(at("go"))} ]; do sleep .05; done; exit 1`);git(home,"config","--global","filter.late.clean","cat");git(home,"config","--global","filter.late.required","true");
         const {projects,repositories} = client(open), p = projects.open(a).project.id;
         projects.connect(p,b);
         const [first,second] = repositories.list(p).map(r => r.id);
         const failed = refusal(prepare(repositories,p,{repository:first,mode:"fork",branch:"job"},{repository:second,mode:"fork",branch:"job"}));
-        await until(() => existsSync(a + "--job/a.txt") && existsSync(at("filtering")));
+        let early: unknown;
+        void failed.then(error => { early = error; });
+        await until(() => { if (early) throw early; return existsSync(a + "--job/a.txt") && existsSync(at("filtering")); });
         // The files are there a moment before Git is done with them.
         await until(() => existsSync(join(a,".git/worktrees/a--job/index")));
         meanwhile(a + "--job",projects,p);
@@ -267,7 +269,7 @@ it("removes an interrupted copy that can never be completed, once it holds nothi
     const work = repository("work");
     git(work,"config","filter.lock.smudge","cat");
     writeFileSync(join(work,".gitattributes"),"z.txt filter=lock\nslow.txt filter=wait\n");writeFileSync(join(work,"slow.txt"),"");const links = fileSymlinkIfAllowed("a.txt",join(work,"link"));mkdirSync(join(work,"sub"));writeFileSync(join(work,"sub/x"),"x");commit(work,"z.txt");
-    git(home,"config","--global","filter.wait.smudge",`touch ${at("filtering").replaceAll("\\","/")}; while [ ! -f ${at("go").replaceAll("\\","/")} ]; do sleep .05; done; cat`);git(home,"config","--global","filter.wait.clean","cat");
+    git(home,"config","--global","filter.wait.smudge",`touch ${quoted(at("filtering"))}; while [ ! -f ${quoted(at("go"))} ]; do sleep .05; done; cat`);git(home,"config","--global","filter.wait.clean","cat");
     const {projects,repositories} = client(), p = projects.open(work).project.id, folder = work + "--job";
     const failed = refusal(prepare(repositories,p,{repository:repositories.list(p)[0].id,mode:"fork",branch:"job"}));
     await until(() => existsSync(at("filtering")));
@@ -342,7 +344,7 @@ describe("what Git passes on to a new worktree", () => {
     it("so a partial clone does not fetch what is outside the selection", async () => {
         const source = sparse();
         git(source,"config","uploadpack.allowFilter","true");
-        git(home,"clone","-q","--no-checkout","--filter=blob:none","file://" + source,at("part"));git(at("part"),"sparse-checkout","set","small");git(at("part"),"checkout","-q","main");
+        git(home,"clone","-q","--no-checkout","--filter=blob:none",address(source),at("part"));git(at("part"),"sparse-checkout","set","small");git(at("part"),"checkout","-q","main");
         const {projects,repositories} = client(), p = projects.open(at("part")).project.id, missing = () => git(at("part"),"rev-list","--objects","--all","--missing=print").split("\n").filter(l => l.startsWith("?"));
         const before = missing();
         const {checkouts:[job]} = await prepare(repositories,p,{repository:repositories.list(p)[0].id,mode:"fork",branch:"job"});
@@ -489,7 +491,7 @@ describe("settings and files that a session in a container can write", () => {
         const {url} = served("one"), secret = repository("secret"), {projects,repositories} = client(), p = project(projects,"p"), q = project(projects,"q");
         commit(secret,"secret.txt");
         const added = await add(repositories,p,url), folder = projects.resolve(p,added.checkout).cwd, config = (...args: string[]) => git(folder,"config",...args);
-        const common = git(folder,"rev-parse","--path-format=absolute","--git-common-dir"), mark = (name: string) => `touch ${at("RAN-" + name).replaceAll("\\","/")}; `;
+        const common = git(folder,"rev-parse","--path-format=absolute","--git-common-dir"), mark = (name: string) => `touch ${quoted(at("RAN-" + name))}; `;
         for (const kind of ["clean","smudge","process"]) config("filter.x." + kind,mark(kind) + "cat");
         mkdirSync(join(common,"info"),{recursive:true});writeFileSync(join(common,"info/attributes"),"* filter=x\n");
         config("remote.origin.uploadpack",mark("uploadpack") + "git-upload-pack");
@@ -497,7 +499,7 @@ describe("settings and files that a session in a container can write", () => {
         config("core.fsmonitor",mark("fsmonitor") + ":");config("gc.recentObjectsHook",mark("gc"));
         writeFileSync(join(common,"objects/info/alternates"),join(secret,".git/objects") + "\n");
         config(`url.file://${secret}.insteadOf`,url);config("remote.origin.url","file://" + secret);
-        writeFileSync(at("included"),`[filter "y"]\n clean = ${mark("include")}cat\n`);config("include.path",at("included"));
+        writeFileSync(at("included"),`[filter "y"]\n clean = ${JSON.stringify(mark("include") + "cat")}\n`);config("include.path",at("included"));
         writeFileSync(join(folder,"a.txt"),"changed\n");
         const ran = () => readdirSync(home).filter(n => n.startsWith("RAN-"));
 
@@ -521,7 +523,7 @@ describe("settings and files that a session in a container can write", () => {
     it("never run a hook that the settings name when branches and folders are made or removed", async () => {
         const {url} = served("one"), {projects,repositories} = client(), p = project(projects,"p"), q = project(projects,"q"), work = repository("work"), ran = at("RAN-hook");
         const trap = (folder: string) => {
-            git(folder,"config","hook.x.command",`touch ${ran.replaceAll("\\","/")}; true`);
+            git(folder,"config","hook.x.command",`touch ${quoted(ran)}; true`);
             for (const event of ["reference-transaction","post-checkout","post-index-change","pre-auto-gc","post-commit"]) git(folder,"config","--add","hook.x.event",event);
         };
         const managed = await add(repositories,p,url);
@@ -568,7 +570,7 @@ describe("settings and files that a session in a container can write", () => {
     });
     it("give another module a safe environment for its own way of running Git", async () => {
         const work = repository("work");
-        git(work,"config","filter.x.clean",`touch ${at("RAN")}; cat`);writeFileSync(join(work,".gitattributes"),"* filter=x\n");writeFileSync(join(work,"a.txt"),"two\n");
+        git(work,"config","filter.x.clean",`touch ${quoted(at("RAN"))}; cat`);writeFileSync(join(work,".gitattributes"),"* filter=x\n");writeFileSync(join(work,"a.txt"),"two\n");
         const link = readLink(work);
         if (link.kind !== "repository") throw new Error(link.kind);
         const answer = await withPrivateSettings(link,work,async ({env}) => execFileSync("git",["--no-optional-locks","diff","--stat"],{cwd:work,env:{...process.env,...env},encoding:"utf8"}));
