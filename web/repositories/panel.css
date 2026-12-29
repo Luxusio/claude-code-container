@@ -2,7 +2,7 @@
 .repos-bar{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 12px}.repos-bar>:last-child{margin-left:auto}
 .repos-status{flex:none;max-height:45%;overflow:auto;padding:0 12px;overflow-wrap:anywhere}.repos-status p:empty{display:none}
 .repos-status>p{margin:10px 0 0;color:var(--text-soft)}.repos-status>div>.ui-notice{margin:10px 0 8px}
-.repos-body{flex:1;min-height:0;overflow:auto;padding:0 12px 12px}.repos-body>*{max-width:860px}
+.repos-body{flex:1;overflow-wrap:anywhere;min-height:0;overflow:auto;padding:0 12px 12px}.repos-body>*{max-width:860px}
 .repos-list:focus{outline:none}
 .repos-form{background:var(--bg-group)}
 .repos-form .ui-field{margin:0}.repos-form p{margin:8px 0 0}

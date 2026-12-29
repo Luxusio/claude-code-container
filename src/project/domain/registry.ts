@@ -23,7 +23,7 @@ export type CheckoutState = "ready" | "missing" | "replaced" | "away";
 export type Observe = (path: string) => FolderIdentity | undefined;
 
 export type ProjectErrorCode = "unknown-project" | "unknown-checkout" | "folder-missing" | "folder-away" | "folder-replaced" | "folder-outside"
-    | "folder-taken" | "folder-connected" | "folder-invalid" | "folder-unreadable" | "folder-not-shown" | "name-invalid" | "archived" | "in-use" | "state-newer" | "state-unreadable";
+    | "folder-taken" | "folder-connected" | "folder-invalid" | "folder-unreadable" | "folder-not-shown" | "name-invalid" | "archived" | "in-use" | "last-folder" | "state-newer" | "state-unreadable";
 export class ProjectError extends CccError {
     declare readonly code: ProjectErrorCode;
     constructor(code: ProjectErrorCode, message: string, details?: object) {
@@ -142,7 +142,7 @@ export function relink(registry: Registry, projectId: string, checkoutId: string
 export function disconnect(registry: Registry, projectId: string, checkoutId: string) {
     const project = projectOf(registry,projectId);
     const checkout = checkoutOf(project,checkoutId);
-    if (project.checkouts.length === 1) throw new ProjectError("in-use","Archive the project instead of removing its last folder.");
+    if (project.checkouts.length === 1) throw new ProjectError("last-folder","Archive the project instead of removing its last folder.");
     project.checkouts = project.checkouts.filter(c => c !== checkout);
 }
 /** `changed`: the connection is gone already or leads to another folder. `last`: the project has no other folder, so it stays. */

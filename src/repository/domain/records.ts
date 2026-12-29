@@ -67,6 +67,9 @@ export class RepositoryError extends CccError {
     }
 }
 
+/** Systems and Git count bytes, and most letters outside of English have more than one. */
+export const tooLong = () => new RepositoryError("branch-invalid","This branch name is too long. Use a shorter one.",{long:true});
+
 const localName = (common: string) => {
     const parts = common.split(/[\\/]/).filter(Boolean);
     const last = parts.pop() ?? "repository";

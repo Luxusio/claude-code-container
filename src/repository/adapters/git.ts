@@ -419,6 +419,7 @@ export const nativeGit: Git = {
     },
     serves:(common, url) => view({directory:common,common},undefined,async ({run,read}) => {
         const result = await run(["fetch","--quiet","--no-tags","--no-recurse-submodules","--refmap=","origin","HEAD"],30 * 60000,remotes);
+        if (/couldn't find remote ref HEAD/.test(result.err)) throw new RepositoryError("repository-empty","This repository has no commits yet. Push a first commit, then try again.");
         if (result.code !== 0) throw remoteFailure(result.err);
         const there = (await inside(common,["rev-parse","--verify","FETCH_HEAD^{commit}"])).trim();
         const firsts = async (...from: string[]) => (await read(["rev-list","--max-parents=0",...from])).split("\n").filter(Boolean);

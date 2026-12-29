@@ -102,6 +102,9 @@ describe("refusals", () => {
         expect((await ask(fork(undefined,"blocked"))).code).toBe("folder-in-way");
         expect((await ask(fork("origin/dev","dev"))).code).toBe("branch-exists");
         expect((await ask(fork(undefined,"-x"))).code).toBe("branch-invalid");
+        // The folder and the file of the branch would each get a name that the system does not take.
+        if (process.platform === "linux") for (const name of ["가".repeat(100),"가".repeat(84)])
+            expect(await ask(fork(undefined,name))).toMatchObject({code:"branch-invalid",details:{long:true}});
         // The second repository fails after the first worktree exists: a branch name Git cannot store beside `taken`.
         git(second,"branch","part");
         expect((await ask(fork(undefined,"part/one"),fork(undefined,"part/one",b.id))).code).toBe("git-failed");
@@ -123,6 +126,20 @@ describe("refusals", () => {
         expect((await refusal(repositories.add({requestId:id(),project,url:address(at("empty.git"))}))).code).toBe("repository-empty");
         expect(repositories.list(project)).toHaveLength(1);
     });
+});
+
+it("says of a repository without a commit that it has none", async () => {
+    mkdirSync(at("empty"));git(at("empty"),"init","-q");
+    const {projects,repositories} = client(), project = projects.open(at("empty")).project.id, [{id:repository}] = repositories.list(project);
+    expect((await refusal(repositories.prepare({requestId:id(),project,repositories:[{repository,mode:"fork",branch:"x"}]}))).code).toBe("repository-empty");
+});
+
+it("tells every window when a copy that could not be made is not being made any more", async () => {
+    const folder = repository("work"), {projects,repositories,events} = client(), project = projects.open(folder).project.id;
+    git(folder,"branch","part");
+    const before = events.since(0).events.length;
+    await refusal(repositories.prepare({requestId:id(),project,repositories:[{repository:repositories.list(project)[0].id,mode:"fork",branch:"part/one"}]}));
+    expect(events.since(0).events.slice(before).map(e => e.type)).toContain("repository.changed");
 });
 
 it("continues after the process was killed during the clone and during the checkout", async () => {
