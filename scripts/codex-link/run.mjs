@@ -111,6 +111,10 @@ let thread, turn, busy = false, wake = () => undefined;
 let turns = 0;
 /** CCC begins a turn, and Codex has not answered yet. What Codex says has ended by then is the turn before: it reports that end twice, some moments apart. */
 let starting = false;
+/** The turn whose words the conversation has. Codex writes them down only after its hooks: a turn that is stopped before that leaves a conversation without them. */
+let written;
+/** Resolves when they are there, the turn is over, or a hook takes so long that the stop comes first. */
+async function wordsOf(id) { for (const end = Date.now() + 5000; written !== id && turn === id && Date.now() < end;) await pause(50); }
 
 async function connect(address, linked) {
     const socket = new WebSocket(address,{headers:{Authorization:"Bearer " + token}}), waiting = new Map(), open = new Map();
@@ -146,7 +150,9 @@ async function connect(address, linked) {
         const id = thread, before = turns, answer = await call("thread/resume",{threadId:id}).catch(() => undefined);
         if (!answer) return;
         subscribed = id;
-        turn ??= answer.thread.turns?.findLast(t => t.status === "inProgress")?.id;
+        const running = answer.thread.turns?.findLast(t => t.status === "inProgress");
+        turn ??= running?.id;
+        if (running?.items?.length) written = running.id;
         if (turns === before) busy = answer.thread.status?.type === "active";
     }
     /** Conversations whose last turn failed. Codex runs no hook then, and the session would seem to work for ever. */
@@ -160,7 +166,7 @@ async function connect(address, linked) {
     /** What the steps that change files want to change. Codex says it when a step begins, and not again when it asks. */
     const changing = new Map();
     const told = {
-        "item/started":({item}) => { if (item.type === "fileChange") changing.set(item.id,item.changes); },
+        "item/started":({threadId,turnId,item}) => { if (threadId === thread) written = turnId; if (item.type === "fileChange") changing.set(item.id,item.changes); },
         "item/fileChange/patchUpdated":({itemId,changes}) => { changing.set(itemId,changes); },
         "item/completed":({item}) => { changing.delete(item.id); },
         "thread/started":({thread:t}) => { states.set(t.id,t.status?.type ?? "idle"); turnTo(t.id); },
@@ -255,7 +261,10 @@ async function connect(address, linked) {
                 if (!again.signal.aborted) await pause(error.refused ? 5000 : 500);
                 return {op:"none"};
             });
-            if (order.op === "stop" && turn) await call("turn/interrupt",{threadId:thread,turnId:turn}).catch(() => undefined);
+            if (order.op === "stop" && turn) {
+                await wordsOf(turn);
+                if (turn) await call("turn/interrupt",{threadId:thread,turnId:turn}).catch(() => undefined);
+            }
             if (order.op !== "prompt") continue;
             await following;
             busy = starting = true;

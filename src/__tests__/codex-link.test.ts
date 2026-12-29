@@ -28,10 +28,11 @@ else require("node:http").createServer().on("upgrade",(req,socket) => {
             if (!isText) continue;
             const {id,method,params} = JSON.parse(body.toString());
             if (method === "turn/start") require("node:fs").appendFileSync("turns",params.threadId + "\\n");
+            if (method === "turn/interrupt") require("node:fs").writeFileSync("stopped",String(Date.now()));
             if (method === "thread/unsubscribe") require("node:fs").appendFileSync("left",params.threadId + "\\n");
             if (method === "turn/start") ${JSON.stringify(late)}.forEach(one => say(one));
             if (id !== undefined && method) say({id,result:method === "thread/read" ? {thread:{id:params.threadId}} : method === "thread/resume" && params.threadId !== "t" ? {thread:{status:{type:"idle"},turns:[]}} : method === "turn/start" ? {turn:{id:"x"}} : answers[method] ?? {}});
-            if (method === "thread/resume" && params.threadId === "t") { ${JSON.stringify(asks)}.forEach((ask,i) => say(ask.method === "item/started" ? ask : {id:"ask" + i,...ask})); ${JSON.stringify(says)}.forEach(one => say(one)); }
+            if (method === "thread/resume" && params.threadId === "t") { ${JSON.stringify(asks)}.forEach((ask,i) => say(ask.method === "item/started" ? ask : {id:"ask" + i,...ask})); ${JSON.stringify(says)}.forEach(({after,...one}) => after ? setTimeout(() => say(one),after) : say(one)); }
         }
     });
 }).listen(0,"127.0.0.1",function() { console.log("ws://127.0.0.1:" + this.address().port); });
@@ -154,6 +155,26 @@ it("still counts as busy when the end of the turn before is told late", async ()
         await vi.waitFor(() => { expect(asked.length).toBeGreaterThan(2); },{timeout:20000});
         // Asked as idle, it would get the next message while the turn runs.
         expect(asked).not.toContain(false);
+    } finally { child.kill(); await once(child,"exit"); server.closeAllConnections(); server.close(); rmSync(root,{recursive:true,force:true}); }
+},30000);
+
+it("stops a turn only when Codex has written down what the user said, or the conversation would be empty", async () => {
+    const root = temporaryHome(), program = join(root,"codex.cjs"), from = Date.now(); let ordered = 0;
+    writeFileSync(program,codex([],[{method:"turn/started",params:{threadId:"t",turn:{id:"u"}}},{after:1500,method:"item/started",params:{threadId:"t",turnId:"u",item:{type:"userMessage",id:"i"}}}]));
+    const server = createServer((req,res) => {
+        req.resume().on("end",() => {
+            if (req.url !== "/link/next") return void res.end("{}");
+            setTimeout(() => { res.end(JSON.stringify({op:ordered ? "none" : "stop"})); ordered ||= Date.now(); },200);
+        });
+    }).listen(0,"127.0.0.1");
+    await once(server,"listening");
+    const child = spawn(process.execPath,[resolve("scripts/codex-link/run.mjs"),program],{cwd:root,stdio:"ignore",env:{...process.env,CCC_AGENT_URL:"http://127.0.0.1:" + (server.address() as AddressInfo).port,CCC_AGENT_KEY:"k"}});
+    try {
+        await vi.waitFor(() => { expect(existsSync(join(root,"stopped"))).toBe(true); },{timeout:20000});
+        const waited = Number(readFileSync(join(root,"stopped"),"utf8")) - ordered;
+        expect(ordered).toBeGreaterThan(from);
+        expect(waited).toBeGreaterThan(900);
+        expect(waited).toBeLessThan(4500);
     } finally { child.kill(); await once(child,"exit"); server.closeAllConnections(); server.close(); rmSync(root,{recursive:true,force:true}); }
 },30000);
 

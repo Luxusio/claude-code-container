@@ -20,7 +20,7 @@ export interface Scope {
     tool?: string;
     /** Only for the automations: starts with a new rule. */
     create?: true;
-    /** Only for the automations: shows all of them, also while one is open. */
+    /** Only for the automations and the notices: shows all of them, also while one is open or only some are shown. */
     list?: true;
 }
 interface Answered {
