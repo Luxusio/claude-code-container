@@ -73,7 +73,9 @@ globalThis.Date = class Date extends Real { constructor(...a) { if (a.length) su
 
     // ---- the user
     let server, context, page, second, shots = 0, printed = 0;
-    const serve = async () => { const from = now(); server = await t.serve(project); shells.add(server.terminal.pid); return now() - from; };
+    // What stands in the terminal if CCC does not start.
+    let last; const opens = t.terminal; t.terminal = (...given) => last = opens(...given);
+    const serve = async () => { const from = now(); server = await t.serve(project).catch(async error => { console.log("CCC DOES NOT START. The terminal shows:\n" + last?.screen()); say1("run: " + (await all().catch(() => [])).map(r => r.kind + " " + r.pid).join(", ")); for (const name of ["server/state/server.json","server/pty/owner.json"]) { const file = join(t.home,".ccc",name); say1(name + ": " + (existsSync(file) ? readFileSync(file,"utf8").replace(/[a-f0-9]{32,}/g,"…").slice(0,600) : "none")); } throw error; }); shells.add(server.terminal.pid); return now() - from; };
     async function browse() {
         context = await chromium.launchPersistentContext(join(t.home,"browser"),{headless:true,viewport:{width:1360,height:860},locale:"ko-KR",timezoneId:"Asia/Seoul",...process.env.DAILY_BROWSER ? {executablePath:process.env.DAILY_BROWSER} : {}});
         context.setDefaultTimeout(15000);
