@@ -4,6 +4,7 @@ import { expect, it, vi } from "vitest";
 import { endProcess } from "../terminal/application/ending.js";
 import { lastingAbsence } from "../terminal/domain/absence.js";
 import { headlessScreen } from "../terminal/adapters/screen.js";
+import { inWindow } from "../terminal/adapters/window.js";
 import { typedCommand } from "../server/composition/typed-session.js";
 import { attached, type HeldSession, type Reading } from "../terminal/application/attached.js";
 import { isAutomatic } from "../terminal/domain/automatic.js";
@@ -219,4 +220,25 @@ it("asks at most once who has the number of a process while it waits for its end
 it("takes only an absence that lasts for one", () => {
     const gone = lastingAbsence(60);
     expect([gone(true,0),gone(true,59),gone(false,60),gone(true,61),gone(true,120),gone(true,121)]).toEqual([false,false,false,false,false,true]);
+});
+
+it("leaves the window as a new one if somebody else ended a program that had changed it", async () => {
+    const {stdin,stdout} = process, before = Object.getOwnPropertyDescriptor(stdin,"setRawMode"), written: string[] = [];
+    const quietly = [vi.spyOn(stdout,"write").mockImplementation(text => { written.push(String(text)); return true; }),
+        vi.spyOn(stdin,"resume").mockReturnValue(stdin),vi.spyOn(stdin,"pause").mockReturnValue(stdin)];
+    Object.defineProperty(stdin,"setRawMode",{value:() => stdin,configurable:true});
+    try {
+        await inWindow(window => ({type() { /* nobody types */ },resized() { /* always the same */ },leave() { /* it ends by itself */ },
+            outcome:window.write("\x1b[?1h\x1b=\x1b[?1003h\x1b[?1004h\x1b[?2004h\x1b[?2031h\x1b[>4;2m").then(() => ({kind:"stopped" as const}))}),
+        () => ({closed:async () => undefined,told:async () => undefined}));
+    } finally {
+        for (const one of quietly) one.mockRestore();
+        if (before) Object.defineProperty(stdin,"setRawMode",before); else delete (stdin as {setRawMode?: unknown}).setRawMode;
+    }
+    const used = new headless.Terminal({allowProposedApi:true}), fresh = new headless.Terminal({allowProposedApi:true});
+    await new Promise<void>(done => used.write(written.join(""),done));
+    expect(used.modes).toEqual(fresh.modes);
+    // The terminal of this test knows nothing of these two.
+    expect(written.at(-1)).toContain("\x1b[?2031l");
+    expect(written.at(-1)).toContain("\x1b[>4m");
 });

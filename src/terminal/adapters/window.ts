@@ -4,8 +4,9 @@ import type { Outcome, Window } from "../application/attached.js";
 /** Whether this process has a terminal of its own, for everything it reads and writes. */
 export const hasWindow = () => process.stdin.isTTY === true && process.stdout.isTTY === true && process.stderr.isTTY === true;
 
-/** What a program switches on and can no longer switch off if somebody else ended it: mouse, focus, paste marks, key reports, a hidden cursor. */
-const usual = "\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1004l\x1b[?1006l\x1b[?2004l\x1b[<u\x1b[?25h\x1b[0m";
+/** What a program switches on and can no longer switch off if somebody else ended it: mouse, focus, paste marks, news of the colors, other codes
+ *  for arrows, the number pad and keys with Ctrl, key reports, a hidden cursor. */
+const usual = "\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1004l\x1b[?1006l\x1b[?2004l\x1b[?2031l\x1b[?1l\x1b>\x1b[>4m\x1b[<u\x1b[?25h\x1b[0m";
 /** The last word about the second screen, which only a program that uses the whole window has. */
 const switches = /\x1b\[\?(?:1049|1047|47)([hl])/g;
 
