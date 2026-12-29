@@ -92,7 +92,7 @@ await task("G3","주변이 잘못될 때",async t => {
         await page.getByText("새 위치로 연결했습니다.").waitFor({timeout:10000}); const lost = page.getByText("폴더 없음").filter({visible:true}), found = () => until(async () => await lost.count() === 0,"no sign of a lost folder",3000);
         await found(); await look("moved-connected");
         // The changes are behind that tab, and read the folder anew when the user goes back to them.
-        await page.locator('[data-tool="git"]').click(); await page.locator('[data-panel="git"]').getByText("작업 중인 변경").filter({visible:true}).first().waitFor({timeout:10000}); await found(); await look("moved-back-in-git");
+        await page.locator('[data-tool="git"]').click(); await page.locator('[data-panel="git"]').getByText("변경된 파일이 없습니다").filter({visible:true}).first().waitFor({timeout:10000}); await found(); await look("moved-back-in-git");
         await t.session(page,"가게 shop","claude"); await field.waitFor(); await say("셋"); await log.getByText("답: 셋").waitFor();
     });
     await part("the project folder is deleted while a session runs",async () => {
