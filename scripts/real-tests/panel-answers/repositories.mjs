@@ -88,6 +88,20 @@ export const parts = {
         await row.getByText("준비가 중단됨").waitFor();
         assert.equal(await row.getByRole("button").count(),3);
     },
+    async "a folder that cannot be disconnected has one reason, not all there are"(t) {
+        const folder = {path:"/w/a",state:"ready",sessions:1};
+        await t.on("repositoryList",{answer:{folders:[{...folder,checkout:"a"},{...folder,checkout:"b",path:"/w/b"}],repositories:[],others:[]}});
+        await t.on("repositoryProviders",{answer:{providers:[]}});
+        await t.panel("repositories",{project:"p"});
+        const said = async code => {
+            await t.on("checkoutDisconnect",{failure:{code,kind:"state"}});
+            await t.page.getByRole("button",{name:"연결 해제"}).first().click();
+            return t.page.locator(".repos-status .ui-notice > p").innerText();
+        };
+        assert.equal(await said("in-use"),"이 폴더에서 실행 중인 세션을 먼저 종료하세요.");
+        await t.page.getByRole("button",{name:"닫기"}).click();
+        assert.match(await said("last-folder"),/마지막 폴더라/);
+    },
     async "a long name without spaces stays in the panel"(t) {
         await t.page.setViewportSize({width:380,height:700});
         const name = "아주긴이름".repeat(20);

@@ -13,7 +13,8 @@ const withTraces = (texts: Record<string,string>) => Object.fromEntries(Object.e
 const folders = {"folder-taken":"이미 다른 프로젝트에 연결된 폴더입니다. 그 프로젝트에서 쓰거나 다른 폴더를 고르세요.",
     "folder-missing":"폴더를 찾을 수 없습니다. 경로를 확인하세요.",
     "folder-invalid":"폴더의 전체 경로를 입력하세요. 파일은 연결할 수 없습니다."};
-register("checkout",folders);
+register("checkout",{...folders,"in-use":"이 폴더에서 실행 중인 세션을 먼저 종료하세요.",
+    "last-folder":"프로젝트의 마지막 폴더라 연결을 해제할 수 없습니다. 다른 폴더를 먼저 연결하거나, 더 쓰지 않으면 프로젝트를 보관하세요."});
 register("repository",{...folders,...withTraces({
     "base-missing":"기준 브랜치나 커밋을 찾을 수 없습니다. 이름을 확인하세요.",
     "base-ambiguous":"같은 이름의 기준이 서로 다른 커밋을 가리킵니다. 하나를 고르세요.",
