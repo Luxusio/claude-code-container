@@ -20,7 +20,8 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     const opening = new Set<string>(), closing = new Set<string>();
     const closingOwners = new Map<string,string>(), inputSeq = new Map<string,number>();
     const closed = new AbortController();
-    let tabPicks = 0;
+    const closeCooldownMs = 350;
+    let tabPicks = 0, closedAt = 0;
     const {store} = page();
     const surface = createSurface(app);
     const stage = surface.nodes[0];
@@ -29,9 +30,9 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     const tabs = h("div",{class:"tabs",ariaLabel:"이 세션의 터미널"});
     const add = button("새 터미널",() => { void open(); },{icon:"plus",data:{action:"start"}});
     // Distinct buttons per action so a closing/exited transition never morphs "닫기" into "제거" under the user's key or pointer.
-    const close = button("닫기",() => void stop("close"),{kind:"quiet",data:{action:"close"}});
-    const end = button("종료",() => void stop("stop"),{kind:"quiet",data:{action:"stop"}});
-    const remove = button("제거",() => void stop("remove"),{kind:"quiet",data:{action:"remove"}});
+    const close = button("닫기",event => void stop("close",event),{kind:"quiet",data:{action:"close"}});
+    const end = button("종료",event => void stop("stop",event),{kind:"quiet",data:{action:"stop"}});
+    const remove = button("제거",event => void stop("remove",event),{kind:"quiet",data:{action:"remove"}});
     const actions = [close,end,remove] as const;
     const empty = nothing("이 세션의 작업 폴더에서 터미널을 엽니다. 이 컴퓨터의 사용자 권한 전체로 실행되며 CCC가 접근 범위를 제한할 수 없습니다.");
     root.append(h("div",{class:"term"},h("div",{class:"bar"},add,tabs,close,end,remove),empty,...surface.nodes));
@@ -51,7 +52,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         if (state !== drawn) {
             drawn = state;
             const heldTab = tabs.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.session : undefined;
-            tabs.replaceChildren(...list.map(s => button(s.title + ending(s),() => { tabPicks++; if (owner) chosen.set(owner,s.id); draw(true); },
+            tabs.replaceChildren(...list.map(s => button(s.title + ending(s),() => { tabPicks++; closedAt = 0; if (owner) chosen.set(owner,s.id); draw(true); },
                 {kind:"quiet",data:{session:s.id},pressed:s.id === activeId})));
             if (heldTab !== undefined && !focus) {
                 const again = tabs.querySelector<HTMLElement>(`[data-session="${CSS.escape(heldTab)}"]`);
@@ -105,7 +106,9 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         } catch (error) { if (!disposed) app.failed(error); }
         finally { opening.delete(key); draw(); }
     }
-    async function stop(expected: "close" | "stop" | "remove") {
+    async function stop(expected: "close" | "stop" | "remove", event?: MouseEvent) {
+        if (event && event.detail > 1) return;
+        if (event && event.detail > 0 && Date.now() - closedAt < closeCooldownMs) return;
         const owner = scope.session ?? "", currentId = owner ? chosen.get(owner) : undefined;
         const s = shells().find(item => item.id === currentId);
         if (!s || disposed || modeOf(s) !== expected || closing.has(s.id)) return;
@@ -118,6 +121,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         finally {
             closing.delete(s.id);
             if (closingOwners.get(ownerKey) === s.id) closingOwners.delete(ownerKey);
+            if (ok) closedAt = Date.now();
             draw();
             const stillAction = actions.some(b => b === document.activeElement);
             const stillHere = !disposed && visible && scope.project === s.project && scope.session === s.parent && !document.querySelector("dialog[open]");
@@ -127,7 +131,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     const off = store.on(() => draw());
     return {
         setVisible(next) { visible = next; surface.setVisible(next); draw(); },
-        setScope(next) { scope = next; draw(); },
+        setScope(next) { if (next.project !== scope.project || next.session !== scope.session) closedAt = 0; scope = next; draw(); },
         dispose() { disposed = true; visible = false; closed.abort(); off(); opening.clear(); closing.clear(); closingOwners.clear(); inputSeq.clear(); wanted.clear(); surface.dispose(); },
     };
 };

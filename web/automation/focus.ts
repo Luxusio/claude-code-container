@@ -17,12 +17,22 @@ export function leaving(made: HTMLButtonElement) {
     made.addEventListener("click",() => { made.dataset.gone = ""; },true);
     return made;
 }
+type TextControl = HTMLInputElement | HTMLTextAreaElement;
+function readSelection(el: HTMLElement | null): {start: number; end: number; direction: "forward" | "backward" | "none"} | undefined {
+    if (!el || (el.tagName !== "INPUT" && el.tagName !== "TEXTAREA")) return undefined;
+    try {
+        const {selectionStart: start,selectionEnd: end,selectionDirection: direction} = el as TextControl;
+        if (typeof start !== "number" || typeof end !== "number") return undefined;
+        return {start,end,direction:direction ?? "none"};
+    } catch { return undefined; }
+}
 /** Call it before `root` is drawn anew, and what it gives afterwards. The keyboard stays on the control that has the same name in the same place.
  *  If that is gone it never goes to another one, because Enter would do to that what was meant for the first. It rests on what `or` gives, else
  *  on the heading above. What the user unfolded stays unfolded. */
 export function keepPlace(root: HTMLElement, or?: () => HTMLElement | null | undefined): () => void {
     const active = document.activeElement as HTMLElement | null, inside = !!active && active !== root && root.contains(active);
     const held = inside && active.dataset.gone === undefined && reached(root).includes(active) ? same(reached(root),active) : undefined;
+    const selection = held ? readSelection(active) : undefined;
     const above = inside ? headings(root).filter(e => e === active || e.compareDocumentPosition(active) & Node.DOCUMENT_POSITION_FOLLOWING).length - 1 : -1;
     const folds = every(root,"details"), open = every(root,"details[open]").map(d => same(folds,d));
     return () => {
@@ -32,7 +42,16 @@ export function keepPlace(root: HTMLElement, or?: () => HTMLElement | null | und
         const at = document.activeElement;
         if (!inside || at && at !== document.body && at.checkVisibility()) return;
         const found = held && reached(root).filter(e => nameOf(e) === held.name)[held.at];
-        if (found) { found.focus({preventScroll:true}); return; }
+        if (found) {
+            found.focus({preventScroll:true});
+            if (selection && (found.tagName === "INPUT" || found.tagName === "TEXTAREA")) {
+                const field = found as TextControl;
+                const limit = typeof field.value === "string" ? field.value.length : Infinity;
+                try { field.setSelectionRange?.(Math.min(selection.start,limit),Math.min(selection.end,limit),selection.direction); }
+                catch { /* non-selectable input type */ }
+            }
+            return;
+        }
         const titles = headings(root);
         restFocus(or?.() ?? titles[Math.min(Math.max(above,0),titles.length - 1)] ?? root.closest<HTMLElement>("[data-block]") ?? root);
     };

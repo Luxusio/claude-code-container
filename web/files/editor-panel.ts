@@ -172,21 +172,38 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         if (kind) return kind === "project" || d.target.project === scope.project ? kind : undefined;
         return d.target.project === scope.project ? "other-folder" : undefined;
     }
+    /** Whether a detached checkout's folder path has since been reconnected to the same project as a new checkout. */
+    function reconnected(d: Document): boolean {
+        if (detached(d) !== "checkout" || !d.folderPath) return false;
+        const checkouts = page().store.project(d.target.project)?.checkouts ?? [];
+        return checkouts.some(c => c.path === d.folderPath);
+    }
+    /** Disambiguation ordinal `(i/n)` shared by detached notices and discard confirmations. */
+    function ordinalOf(d: Document): string {
+        const kind = detached(d);
+        if (!kind) return "";
+        const samePlace = [...documents.values()].filter(o =>
+            unsettled(o) && detached(o) && o.target.path === d.target.path && o.folderPath === d.folderPath);
+        return samePlace.length > 1 ? ` (${samePlace.indexOf(d) + 1}/${samePlace.length})` : "";
+    }
     async function giveUp(d: Document) {
         const kind = copyState(d);
+        const nth = ordinalOf(d);
+        const where = detached(d) ? d.folderPath : folder(d.target)?.path ?? folder(d.target)?.label;
+        const named = d.target.path + nth + (where ? " (" + where + ")" : "");
         const title = kind === "missing" ? "디스크에 없는 파일입니다"
             : kind === "lost" ? "디스크에 이 내용이 없습니다"
                 : kind === "unverified" ? "디스크 내용을 확인하지 못했습니다"
                     : "저장하지 않은 변경이 있습니다";
         const text = kind === "saving"
-            ? d.target.path + " 파일을 아직 저장하고 있습니다. 저장은 계속하지만 그 뒤에 고친 내용은 버립니다. 저장하지 못하면 저장하던 내용도 되찾을 수 없습니다. 버릴까요?"
+            ? named + " 파일을 아직 저장하고 있습니다. 저장은 계속하지만 그 뒤에 고친 내용은 버립니다. 저장하지 못하면 저장하던 내용도 되찾을 수 없습니다. 버릴까요?"
             : kind === "missing"
-                ? d.target.path + " 파일이 디스크에 없습니다. 버리면 여기에 있는 내용도 되찾을 수 없습니다. 버릴까요?"
+                ? named + " 파일이 디스크에 없습니다. 버리면 여기에 있는 내용도 되찾을 수 없습니다. 버릴까요?"
                 : kind === "lost"
-                    ? d.target.path + " 파일의 이전 내용이 디스크에 없습니다. 버리면 여기에 있는 내용도 되찾을 수 없습니다. 버릴까요?"
+                    ? named + " 파일의 이전 내용이 디스크에 없습니다. 버리면 여기에 있는 내용도 되찾을 수 없습니다. 버릴까요?"
                     : kind === "unverified"
-                        ? d.target.path + " 파일의 디스크 내용을 확인할 수 없어 에디터의 내용이 디스크에 남아 있는지 알 수 없습니다. 버리면 에디터에 있는 내용은 되찾을 수 없습니다. 버릴까요?"
-                        : d.target.path + "의 변경을 버릴까요? 되찾을 수 없습니다.";
+                        ? named + " 파일의 디스크 내용을 확인할 수 없어 에디터의 내용이 디스크에 남아 있는지 알 수 없습니다. 버리면 에디터에 있는 내용은 되찾을 수 없습니다. 버릴까요?"
+                        : named + "의 변경을 버릴까요? 되찾을 수 없습니다.";
         d.asked = true;
         const sure = await app.confirm({title,text,
             action:kind === "missing" || kind === "lost" || kind === "unverified" ? "내용 버리기" : "변경 버리기",danger:true,signal:closed.signal});
@@ -199,7 +216,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     }
     function drawLeft() {
         const found = [...documents.values()].filter(d => asideKind(d) !== undefined);
-        const now = JSON.stringify(found.map(d => [place(d.target),d.target.path,d.folderPath,asideKind(d),dirty(d),d.saving === undefined,d.outside === null,!!d.lost,!!d.unverified]));
+        const now = JSON.stringify(found.map(d => [place(d.target),d.target.path,d.folderPath,asideKind(d),reconnected(d),dirty(d),d.saving === undefined,d.outside === null,!!d.lost,!!d.unverified]));
         if (now === leftOver) return;
         if (leftOver && pressingLeft()) { missedLeft = true; return; }
         leftOver = now;
@@ -207,8 +224,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         left.hidden = !found.length;
         left.replaceChildren(...found.map(d => {
             const kind = asideKind(d)!, state = copyState(d);
-            const samePlace = kind === "other-folder" ? [] : found.filter(o => asideKind(o) !== "other-folder" && o.target.path === d.target.path && o.folderPath === d.folderPath);
-            const nth = samePlace.length > 1 ? ` (${samePlace.indexOf(d) + 1}/${samePlace.length})` : "";
+            const nth = kind === "other-folder" ? "" : ordinalOf(d);
             const where = d.folderPath ? " (" + d.folderPath + ")" : "";
             const onlyCopy = state === "missing" || state === "lost" || state === "unverified";
             const title = state === "unverified" ? "‘" + d.target.path + "’" + nth + " 파일의 디스크 내용을 확인하지 못했습니다"
@@ -228,7 +244,9 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             return notice({kind:"state",title,
                 text:kind === "project"
                     ? "이 파일이 속한 프로젝트가 더 이상 없습니다" + where + ". 필요한 내용은 열어서 복사해 두세요."
-                    : "이 파일이 있던 폴더" + where + "는 더 이상 프로젝트에 없습니다. 필요한 내용은 열어서 복사해 두세요."},
+                    : reconnected(d)
+                        ? "이 경로의 폴더" + where + "가 프로젝트에 다시 연결되었지만, 이 내용은 이전 연결에서 열었던 파일입니다. 필요한 내용은 열어서 복사해 두세요."
+                        : "이 파일이 있던 폴더" + where + "는 더 이상 프로젝트에 없습니다. 필요한 내용은 열어서 복사해 두세요."},
             {next:[{label:"내용 보기",run() { viewing = d; draw(); }},{label:onlyCopy ? "내용 버리기" : "변경 버리기",run:() => giveUp(d)}]},{strip:true});
         }));
         if (focused) rest();
@@ -260,14 +278,20 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             ];
             return [gone === "project"
                 ? {kind:"state",title:"프로젝트가 삭제되었습니다",text:"이 파일이 속한 프로젝트가 더 이상 없어 저장할 수 없습니다" + where + ". 필요한 내용은 복사해 두세요.",steps}
-                : {kind:"state",title:"폴더 연결이 해제되었습니다",text:"이 파일이 있던 폴더" + where + "는 더 이상 프로젝트에 없어 저장할 수 없습니다. 필요한 내용은 복사해 두세요.",
-                    next:{label:"저장소 열기",panel:"repositories",scope:{project:d.target.project}},steps}];
+                : reconnected(d)
+                    ? {kind:"state",title:"이전 폴더 연결의 파일입니다",text:"이 경로의 폴더" + where + "가 프로젝트에 다시 연결되었지만, 이 내용은 이전 연결에서 열었던 파일이라 저장할 수 없습니다. 필요한 내용은 복사해 두세요.",
+                        next:{label:"저장소 열기",panel:"repositories",scope:{project:d.target.project}},steps}
+                    : {kind:"state",title:"폴더 연결이 해제되었습니다",text:"이 파일이 있던 폴더" + where + "는 더 이상 프로젝트에 없어 저장할 수 없습니다. 필요한 내용은 복사해 두세요.",
+                        next:{label:"저장소 열기",panel:"repositories",scope:{project:d.target.project}},steps}];
         }
         const found: Problem[] = [], compare = () => check(d);
         if (d.outside === null) found.push({kind:"state",text:"파일이 디스크에서 삭제되었거나 이름이 바뀌었습니다. 이 내용으로 다시 만들 수 있습니다.",
             steps:[{label:"다시 만들기",run:recreate,data:{action:"recreate"}}]});
-        else if (d.outside !== undefined) found.push({kind:"state",text:"다른 프로그램이 이 파일을 바꿨습니다. 저장하지 않은 편집과 다릅니다.",
-            steps:[{label:"디스크 내용으로 바꾸기",run:() => reread(),data:{action:"reread"}},{label:"내 편집으로 덮어쓰기",run:keep,data:{action:"keep"}}]});
+        else if (d.outside !== undefined) found.push(dirty(d)
+            ? {kind:"state",text:"다른 프로그램이 이 파일을 바꿨습니다. 저장하지 않은 편집과 다릅니다.",
+                steps:[{label:"디스크 내용으로 바꾸기",run:() => reread(),data:{action:"reread"}},{label:"내 편집으로 덮어쓰기",run:keep,data:{action:"keep"}}]}
+            : {kind:"state",text:"다른 프로그램이 이 파일을 바꿨습니다. 에디터에는 이전 내용이 남아 있고 디스크에는 새 내용이 있습니다.",
+                steps:[{label:"디스크 내용으로 바꾸기",run:() => reread(),data:{action:"reread"}},{label:"이전 내용으로 덮어쓰기",run:keep,data:{action:"keep"}}]});
         else if (d.lost) found.push({kind:"state",text:"디스크에서 이 파일의 이전 내용이 사라져 에디터에만 남아 있습니다. 디스크의 문제를 해결한 뒤 다시 확인하거나 필요한 내용을 복사해 두세요."});
         else if (d.unverified) found.push({kind:"state",text:"디스크의 이 파일을 읽을 수 없어 에디터의 내용이 디스크에 그대로 있는지 확인하지 못했습니다. 파일이나 폴더 상태를 확인한 뒤 다시 확인하거나 필요한 내용을 복사해 두세요."});
         // Saving the same text over the same version again is harmless. With a decision to make, its buttons do that.
@@ -314,7 +338,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         coming.hidden = !arriving;
         buffer.hidden = !d;
         setButton(save,{busy:d?.saving !== undefined,blocked:gone === "project" ? "프로젝트가 삭제되어 저장할 수 없습니다."
-            : gone === "checkout" ? "폴더 연결이 해제되어 저장할 수 없습니다."
+            : gone === "checkout" ? (d && reconnected(d) ? "이전 폴더 연결의 파일이라 저장할 수 없습니다." : "폴더 연결이 해제되어 저장할 수 없습니다.")
                 : !d || !dirty(d) ? nothingToSave : d.outside === undefined ? "" : decideFirst});
         const title = d ? (dirty(d) ? "● " : "") + d.target.path : "에디터";
         if (title !== titled) {
@@ -663,6 +687,23 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             const own = folder(d.target), label = own?.label ?? (detached(d) ? d.folderPath : undefined);
             return d.target.path + (label ? " (" + label + ")" : "");
         }),
+        closeQuestion() {
+            const items = [...documents.values()].filter(unsettled);
+            if (!items.length || items.some(d => dirty(d) || d.saving !== undefined)) return undefined;
+            const names = items.map(d => {
+                const own = folder(d.target), label = own?.label ?? (detached(d) ? d.folderPath : undefined);
+                return "\n" + d.target.path + (label ? " (" + label + ")" : "");
+            }).join("");
+            const hasUnverified = items.some(d => d.outside !== null && !d.lost && !!d.unverified);
+            const hasAbsent = items.some(d => d.outside === null || !!d.lost);
+            if (hasUnverified && !hasAbsent) {
+                return {title:"디스크 내용을 확인하지 못했습니다",text:"이 탭을 닫으면 디스크와 비교하지 못한 에디터의 내용을 잃습니다." + names,action:"내용을 버리고 닫기"};
+            }
+            if (hasUnverified && hasAbsent) {
+                return {title:"에디터에만 남아 있거나 확인하지 못한 내용이 있습니다",text:"이 탭을 닫으면 디스크에 없거나 확인하지 못한 에디터의 내용을 잃습니다." + names,action:"내용을 버리고 닫기"};
+            }
+            return {title:"에디터에만 남아 있는 내용이 있습니다",text:"이 탭을 닫으면 디스크에 없는 이전 내용을 잃습니다." + names,action:"내용을 버리고 닫기"};
+        },
         async beforeClose() {
             await Promise.all([...documents.values()]
                 .filter(d => !d.gone && !detached(d) && untouched(d))

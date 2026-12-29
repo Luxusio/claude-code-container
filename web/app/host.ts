@@ -128,6 +128,7 @@ export function createHost(entry: Pick<PanelEntry,"id" | "load">, root: HTMLElem
         dirty: () => panel?.dirty?.() ?? false,
         unsaved: () => panel?.unsaved?.() ?? [],
         beforeClose: () => panel?.beforeClose?.(),
+        closeQuestion: () => panel?.closeQuestion?.(),
         dispose() {
             if (life.signal.aborted) return;
             visible = false;

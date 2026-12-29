@@ -86,9 +86,10 @@ export async function askInstall(app: App, tool: string) {
     const readyCheckout = npmKind !== "mise" && "project" in view ? store.project(view.project)?.checkouts.find(c => c.state === "ready") : undefined;
     const here = readyCheckout && "project" in view ? {project:view.project,checkout:readyCheckout.id} : undefined;
     const before = store.visits();
-    let opened: Session;
+    const stayed = () => store.visits() === before;
+    let opened: Session, left = false;
     try {
-        const {value,told} = await app.change<Session>({about:name + " 설치",shown:() => store.visits() === before,
+        const {value,told} = await app.change<Session>({about:name + " 설치",shown:stayed,
             done:session => ({kind:"info",text:"설치 터미널을 열었습니다.",next:{label:"터미널 열기",run:() => app.select({project:session.project,session:session.id})}}),
             async run(send) {
                 const target = here ?? {project:(await looseFolder(send)).id};
@@ -97,14 +98,18 @@ export async function askInstall(app: App, tool: string) {
                 return session;
             }});
         opened = value;
-        if (!told) app.select({project:opened.project,session:opened.id});
+        left = told;
     } catch (error) { app.failed(error); return; }
-    const viewing = () => { const now = store.view(); return "session" in now && now.project === opened.project && now.session === opened.id; };
     const go = {label:"터미널 열기",run:() => app.select({project:opened.project,session:opened.id})};
     const about = name + " 설치 (‘" + opened.title + "’ 터미널)";
     try {
-        await app.change({about,of:{project:opened.project,session:opened.id},shown:viewing,go,
+        const {told} = await app.change({about,of:{project:opened.project,session:opened.id},shown:() => !left && stayed(),go,
             done:() => ({kind:"info",text:"설치 명령을 보냈습니다.",next:go}),
             run:send => send("sessionInput",{project:opened.project,id:opened.id,client:page().terminal.client,data:command + "\r"})});
-    } catch (error) { app.failed(error,{about:about + ":",go}); }
+        if (told) left = true;
+    } catch (error) {
+        app.failed(error,{about:about + ":",go});
+    } finally {
+        if (!left && stayed()) app.select({project:opened.project,session:opened.id});
+    }
 }

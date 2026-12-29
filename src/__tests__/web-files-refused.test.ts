@@ -439,3 +439,97 @@ it("checks covered untouched files via beforeClose() and background polling, and
     expect(root.all.some(e => e.textContent.includes("파일을 여기서 열지 못했습니다"))).toBe(false);
     panel.dispose();
 });
+
+it("uses accurate clean-file conflict/closeQuestion wording (R5 L12) and reconnected-folder & ordinal discard wording (R5 L13)", async () => {
+    let checkouts = [{id:"c1",path:"/w/main",state:"ready"},{id:"c2",path:"/w/second",state:"ready"}];
+    let scope = {project:"p",checkout:"c1"};
+    let mode: "ok" | "file-missing" | "file-unreadable" | "different" = "ok";
+    const listeners = new Set<() => void>(), confirms: {title: string; text: string; action: string}[] = [];
+    setPage({
+        store:{scope:() => scope,project:() => ({id:"p",name:"가게",checkouts}),on:(fn: () => void) => { listeners.add(fn); return () => listeners.delete(fn); }},
+        connection:{reachable:async () => true},
+    } as never);
+    const texts = new Map<string,{text: string; onChange?: () => void}>();
+    const editorMod = await import("../../web/editor");
+    vi.spyOn(editorMod,"edit").mockImplementation(((_root: HTMLElement, path: string, text: string, changed: () => void) => {
+        const entry = {text,onChange:changed};
+        texts.set(scope.checkout + ":" + path,entry);
+        return {text:() => entry.text,replace(next: string) { entry.text = next; },focus() {},dispose() {},setReadOnly() {}};
+    }) as never);
+    const request = async (_action: string, {path}: {path?: string}) => {
+        if (path === "clean.txt") {
+            if (mode === "file-missing") throw new RequestError("file-missing","",undefined,{kind:"state",action:"fileRead"});
+            if (mode === "file-unreadable") throw new RequestError("file-unreadable","",undefined,{kind:"state",action:"fileRead"});
+            if (mode === "different") return {revision:"r2",mode:0o644,text:"new disk content"};
+        }
+        return {revision:"r1",mode:0o644,text:"base"};
+    };
+    const root = inPage(document.createElement("div"));
+    const panel = mount(root as unknown as HTMLElement,{request,failed:vi.fn(),confirm:vi.fn(async (q: {title: string; text: string; action: string}) => { confirms.push(q); return false; })} as unknown as App,scope);
+    panel.setVisible(true);
+    openFile({...scope,path:"clean.txt",from:scope});
+    await settle();
+
+    // L12: unverified clean file -> closeQuestion says 디스크 내용을 확인하지 못했습니다.
+    mode = "file-unreadable";
+    panel.setVisible(true);
+    await settle();
+    expect(panel.closeQuestion!()).toMatchObject({title:"디스크 내용을 확인하지 못했습니다",action:"내용을 버리고 닫기"});
+
+    // L12: missing clean file -> returns with different content -> accurate conflict & closeQuestion wording (NOT 저장하지 않은 편집 / 내 편집으로 덮어쓰기)!
+    mode = "file-missing";
+    panel.setVisible(true);
+    await settle();
+    mode = "different";
+    panel.setVisible(true);
+    await settle();
+    const noticesText = () => root.all.filter(e => (e as unknown as {className?: string}).className?.includes("ui-notice")).map(e => e.textContent).join("\n");
+    expect(noticesText()).toContain("에디터에는 이전 내용이 남아 있고 디스크에는 새 내용이 있습니다");
+    expect(noticesText()).not.toContain("저장하지 않은 편집");
+    expect(root.all.some(e => e.tag === "button" && e.textContent === "이전 내용으로 덮어쓰기")).toBe(true);
+    expect(panel.closeQuestion!()).toMatchObject({title:"에디터에만 남아 있는 내용이 있습니다",action:"내용을 버리고 닫기"});
+    // Once user actually edits, closeQuestion falls back to default (undefined).
+    texts.get("c1:clean.txt")!.text = "edited";
+    texts.get("c1:clean.txt")!.onChange!();
+    expect(panel.closeQuestion!()).toBeUndefined();
+    panel.dispose();
+
+    // L13: disconnect c2 (/w/second) and reconnect as c3 at same path -> notice says 다시 연결되었지만... and discard confirm includes (1/2) & (2/2)!
+    checkouts = [{id:"c1",path:"/w/main",state:"ready"},{id:"c2",path:"/w/second",state:"ready"}];
+    scope = {project:"p",checkout:"c2"};
+    const root2 = inPage(document.createElement("div"));
+    const panel2 = mount(root2 as unknown as HTMLElement,{request,failed:vi.fn(),confirm:vi.fn(async (q: {title: string; text: string; action: string}) => { confirms.push(q); return false; })} as unknown as App,scope);
+    openFile({...scope,path:"a.txt",from:scope});
+    await vi.waitFor(() => expect(texts.has("c2:a.txt")).toBe(true));
+    texts.get("c2:a.txt")!.text = "draft 1";
+    texts.get("c2:a.txt")!.onChange!();
+    // Disconnect c2, reconnect as c3 at same /w/second!
+    checkouts = [{id:"c1",path:"/w/main",state:"ready"},{id:"c3",path:"/w/second",state:"ready"}];
+    scope = {project:"p",checkout:"c3"};
+    panel2.setScope!(scope);
+    for (const fn of listeners) fn();
+    await settle();
+    const reconnectedNotice = root2.all.filter(e => (e as unknown as {className?: string}).className?.includes("ui-notice")).map(e => e.textContent).join("\n");
+    expect(reconnectedNotice).toContain("다시 연결되었지만, 이 내용은 이전 연결에서 열었던 파일입니다");
+    expect(reconnectedNotice).not.toContain("더 이상 프로젝트에 없습니다");
+    // Open & edit a.txt in c3, then disconnect c3 as well -> two detached a.txt docs (1/2) and (2/2), discard confirms include ordinal & path!
+    openFile({...scope,path:"a.txt",from:scope});
+    await vi.waitFor(() => expect(texts.has("c3:a.txt")).toBe(true));
+    texts.get("c3:a.txt")!.text = "draft 2";
+    texts.get("c3:a.txt")!.onChange!();
+    checkouts = [{id:"c1",path:"/w/main",state:"ready"}];
+    scope = {project:"p",checkout:"c1"};
+    panel2.setScope!(scope);
+    for (const fn of listeners) fn();
+    await settle();
+    const dropButtons = root2.all.filter(e => e.tag === "button" && e.textContent === "변경 버리기");
+    expect(dropButtons).toHaveLength(2);
+    confirms.length = 0;
+    dropButtons[0].press();
+    await settle();
+    dropButtons[1].press();
+    await settle();
+    expect(confirms[0].text).toContain("a.txt (1/2) (/w/second)");
+    expect(confirms[1].text).toContain("a.txt (2/2) (/w/second)");
+    panel2.dispose();
+});

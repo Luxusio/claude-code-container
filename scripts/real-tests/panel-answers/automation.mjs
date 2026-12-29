@@ -382,11 +382,12 @@ export const parts = {
         await t.tell("automation.run");
         const call = await t.open("automationRun");
         await reply.click();
-        await t.page.keyboard.type("안녕");
+        await t.page.keyboard.type("AD");
+        await t.page.keyboard.press("ArrowLeft");
         await t.answer(call.number,run(2));
         await t.page.getByRole("heading",{name:"질문 2"}).waitFor();
-        await t.page.keyboard.type("하세요");
-        assert.equal(await t.page.getByRole("textbox",{name:"답변"}).inputValue(),"안녕하세요");
+        await t.page.keyboard.type("BC");
+        assert.equal(await t.page.getByRole("textbox",{name:"답변"}).inputValue(),"ABCD");
     },
     async "automation syncs history.state to the open rule or run without create/list flags and ignores same-run re-scope (R5 M13)"(t) {
         const run = {id:"x",rule:"r",name:"아침 정리",version:1,createdAt:1,event:{type:"manual",data:{}},status:"answer",

@@ -434,17 +434,19 @@ export const parts = {
         await t.page.locator('[data-tab="one"]').click();
         await t.page.locator('[data-tab="two"]').click();
         await t.settle();
-        // M10: beforeClose() discovers a deleted file asynchronously and flips dirty() -> true before close() asks!
+        // M10 + R5 L12: beforeClose() discovers a deleted file asynchronously and flips dirty() -> true before close() asks with panel's custom closeQuestion!
         await t.page.evaluate(() => {
             globalThis.t.dockBeforeClose.one = async () => {
                 await new Promise(done => setTimeout(done,20));
                 globalThis.t.dockUnsaved.one = ["c1.txt"];
             };
+            globalThis.t.dockCloseQuestion.one = () => ({title:"에디터에만 남아 있는 내용이 있습니다",text:"이 탭을 닫으면 디스크에 없는 이전 내용을 잃습니다.\nc1.txt",action:"내용을 버리고 닫기"});
         });
         await t.agrees(false);
         await t.page.getByRole("button",{name:"one 닫기"}).click();
         await t.page.waitForFunction(() => globalThis.t.questions.length > 0);
-        assert.match(await t.page.evaluate(() => globalThis.t.questions[0]),/c1\.txt/);
+        assert.match(await t.page.evaluate(() => globalThis.t.questions[0]),/디스크에 없는 이전 내용을 잃습니다\.\nc1\.txt/);
+        assert.equal((await t.said()).at(-1),"? 에디터에만 남아 있는 내용이 있습니다");
         assert.equal(await t.page.locator('[data-tab="one"]').count(),1,"declining confirm keeps covered tab open");
 
         // M11: checkout scope set on session s1 survives leaving to project page / session s2 and returning to s1!

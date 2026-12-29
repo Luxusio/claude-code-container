@@ -866,4 +866,34 @@ export const parts = {
         const second = await t.open("assistantSay",1);
         assert.deepEqual([first.params.text,second.params.text],["첫째 부탁","둘째 부탁"]);
     },
+    async "home automation keeps second in-flight switch busy when first switch finishes (R5 L15)"(t) {
+        const r1 = {...rule,id:"r1",name:"아침 정리",enabled:true}, r2 = {...rule,id:"r2",name:"저녁 정리",enabled:true};
+        await begin(t);
+        await t.on("automationList",{answer:{rules:[r1,r2]}});
+        await t.tell("automation.rules");
+        const sw1 = t.page.getByRole("switch",{name:"아침 정리 켜기"});
+        const sw2 = t.page.getByRole("switch",{name:"저녁 정리 켜기"});
+        await sw2.waitFor();
+        await t.on("automationEnable",{held:true});
+        await sw1.click();
+        const call1 = await t.open("automationEnable",0);
+        await sw2.click();
+        const call2 = await t.open("automationEnable",1);
+        assert.equal(await sw2.getAttribute("aria-busy"),"true");
+        assert.equal(await sw2.isChecked(),false);
+        // Answer switch 1 while switch 2 is STILL in flight -> switch 2 MUST stay unchecked & aria-busy="true", never jumping back to checked!
+        await t.on("automationList",{answer:{rules:[{...r1,enabled:false},r2]}});
+        await t.answer(call1.number,{});
+        await t.settle();
+        assert.equal(await sw2.getAttribute("aria-busy"),"true","second switch stays busy until its own call finishes");
+        assert.equal(await sw2.isChecked(),false,"second switch does not jump back to on");
+        await sw2.click();
+        await t.settle();
+        assert.equal((await t.calls("automationEnable")).length,2,"clicking busy second switch sends no duplicate 3rd call");
+        await t.on("automationList",{answer:{rules:[{...r1,enabled:false},{...r2,enabled:false}]}});
+        await t.answer(call2.number,{});
+        await t.settle();
+        assert.equal(await sw2.getAttribute("aria-busy"),null);
+        assert.equal(await sw2.isChecked(),false);
+    },
 };

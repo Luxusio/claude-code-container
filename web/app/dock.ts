@@ -76,8 +76,15 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
             const host = parts.get(id)?.host;
             if (host) await host.beforeClose();
             if (parts.get(id)?.host !== host || (!parts.has(id) && !dock.getPanel(id))) return;
-            const lost = host?.unsaved() ?? [];
-            if (host?.dirty() && !await app.confirm({title:"저장하지 않은 변경이 있습니다",text:"이 탭을 닫으면 저장하지 않은 변경을 잃습니다." + lost.map(name => "\n" + name).join(""),action:"변경을 버리고 닫기",danger:true})) return;
+            if (host?.dirty()) {
+                const lost = host.unsaved();
+                const question = host.closeQuestion() ?? {
+                    title:"저장하지 않은 변경이 있습니다",
+                    text:"이 탭을 닫으면 저장하지 않은 변경을 잃습니다." + lost.map(name => "\n" + name).join(""),
+                    action:"변경을 버리고 닫기",
+                };
+                if (!await app.confirm({...question,danger:true})) return;
+            }
             if (parts.get(id)?.host !== host || (!parts.has(id) && !dock.getPanel(id))) return;
             const had = document.activeElement;
             remove(id);

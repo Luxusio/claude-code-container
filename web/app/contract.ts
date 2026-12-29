@@ -134,6 +134,8 @@ export interface Panel {
     unsaved?(): string[];
     /** Verifies disk/unsaved state before the panel tab closes (e.g. checking a covered open file). */
     beforeClose?(): Promise<void> | void;
+    /** Optional custom confirmation wording when closing a dirty tab (e.g. last copy on disk vs unsaved edits). */
+    closeQuestion?(): {title: string; text: string; action: string} | undefined;
     /** Remove listeners, timers and frames. */
     dispose(): void;
 }

@@ -197,8 +197,8 @@ globalThis.t = {calls,said,failures,named,opened,questions:[],agrees:true,
     async leaveMenu() { (await import("./web/app/keyboard")).leaveMenu(); },
     /** The free arrangement, with panels that have nothing in them. \`unsaved\`: what would be lost with one of them. */
     async dock(ids,unsaved = {}) {
-        const {mountDock} = await import("./web/app/dock"), area = h("div",{id:"docks"}), enlarged = [], apps = {}, scopes = {}, beforeClose = {};
-        const empty = id => async () => ({mount:(_root,ownApp,first) => { apps[id] = ownApp; scopes[id] = first; return {setVisible() {},setScope(s) { scopes[id] = s; },dispose() {},enlarged(large) { enlarged.push([id,large]); },beforeClose:() => beforeClose[id]?.(),dirty:() => id in unsaved,unsaved:() => unsaved[id]}; }});
+        const {mountDock} = await import("./web/app/dock"), area = h("div",{id:"docks"}), enlarged = [], apps = {}, scopes = {}, beforeClose = {}, closeQuestion = {};
+        const empty = id => async () => ({mount:(_root,ownApp,first) => { apps[id] = ownApp; scopes[id] = first; return {setVisible() {},setScope(s) { scopes[id] = s; },dispose() {},enlarged(large) { enlarged.push([id,large]); },beforeClose:() => beforeClose[id]?.(),closeQuestion:() => closeQuestion[id]?.(),dirty:() => id in unsaved,unsaved:() => unsaved[id]}; }});
         area.style.flex = "1";
         root.append(area);
         dock = mountDock(area,app,ids.map(id => ({id,title:id,place:"right",load:empty(id)})),() => undefined);
@@ -207,6 +207,7 @@ globalThis.t = {calls,said,failures,named,opened,questions:[],agrees:true,
         globalThis.t.dockScopes = scopes;
         globalThis.t.dockUnsaved = unsaved;
         globalThis.t.dockBeforeClose = beforeClose;
+        globalThis.t.dockCloseQuestion = closeQuestion;
         await dock.restore();
         dock.show({project:"p",checkout:"c1"},false);
     },

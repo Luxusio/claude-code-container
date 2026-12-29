@@ -508,4 +508,70 @@ export const parts = {
         await t.settle();
         assert.equal(await t.page.locator('[data-session="a4"]').getAttribute("aria-pressed"),"true","undisturbed 새 터미널 still activates the new tab");
     },
+    async "double-clicking 닫기 closes only one extra shell (R5 L16) and askInstall sends sessionInput before opening terminal (R5 L17)"(t) {
+        const s1a = {id:"a1",project:"p",source:"ccc",title:"터미널 1",state:"running",mode:"pty",parent:"s1",refs:{runtime:"shell",environment:"local",cwdRef:"c"}};
+        const s1b = {id:"a2",project:"p",source:"ccc",title:"터미널 2",state:"running",mode:"pty",parent:"s1",refs:{runtime:"shell",environment:"local",cwdRef:"c"}};
+        const s1c = {id:"a3",project:"p",source:"ccc",title:"터미널 3",state:"running",mode:"pty",parent:"s1",refs:{runtime:"shell",environment:"local",cwdRef:"c"}};
+        await t.on("sessionRead",{held:true});
+        let list = [s1a,s1b,s1c];
+        await t.on("sessionClose",{answer:"=>({})"});
+        await t.state({projects:[project],sessions:list});
+        await t.panel("terminal",{project:"p",checkout:"c",session:"s1"});
+        await t.settle();
+        const closeBtn = t.page.locator('[data-action="close"]');
+        // L16: Mouse double-click on 닫기 with fast answer closes ONLY ONE shell!
+        await closeBtn.dblclick();
+        await t.settle();
+        assert.equal((await t.calls("sessionClose")).length,1,"double-click must not close two shells");
+        // Second rapid click 100ms later is also guarded by 350ms cooldown!
+        await t.page.waitForTimeout(100);
+        await closeBtn.click();
+        await t.settle();
+        assert.equal((await t.calls("sessionClose")).length,1,"rapid follow-up click within cooldown must not close second shell");
+        // Clicking a tab resets cooldown so an intentional close succeeds!
+        list = [s1a,s1b];
+        await t.state({sessions:list});
+        await t.changed();
+        await t.page.locator('[data-session="a1"]').click();
+        await closeBtn.click();
+        await t.settle();
+        assert.equal((await t.calls("sessionClose")).length,2,"clicking a tab resets cooldown for intentional close");
+
+        // L17: askInstall sends sessionInput BEFORE calling app.select to open the terminal!
+        await t.state({projects:[project],options:{defaultTool:"claude",missing:["codex"],platform:"linux",profiles:[{id:"default",name:"기본"}]},view:{project:"p"},visits:0});
+        await t.on("toolNpm",{answer:{npm:"path"}});
+        await t.on("sessionStart",{answer:{id:"inst2",project:"p",title:"설치 셸 2",state:"running",source:"ccc",refs:{runtime:"shell",environment:"local",cwdRef:"c"}}});
+        await t.on("sessionInput",{held:true});
+        await t.askInstall("codex");
+        await t.page.getByRole("button",{name:"설치 시작"}).click();
+        const inputCall = await t.open("sessionInput");
+        await t.settle();
+        assert.equal((await t.opened()).some(([k,s]) => k === "select" && s.session === "inst2"),false,"terminal must NOT open while sessionInput is still in flight");
+        await t.answer(inputCall.number,{});
+        await t.page.waitForFunction(() => globalThis.t.opened.some(([k,s]) => k === "select" && s.session === "inst2"));
+
+        // L17 failure path: when sessionInput fails while stayed, finally STILL opens the terminal and reports the failure!
+        await t.on("sessionStart",{answer:{id:"inst3",project:"p",title:"설치 셸 3",state:"running",source:"ccc",refs:{runtime:"shell",environment:"local",cwdRef:"c"}}});
+        await t.on("sessionInput",{held:true});
+        await t.askInstall("codex");
+        await t.page.getByRole("button",{name:"설치 시작"}).click();
+        const failInput = await t.open("sessionInput");
+        await t.settle();
+        assert.equal((await t.opened()).some(([k,s]) => k === "select" && s.session === "inst3"),false,"terminal waits for failing sessionInput too");
+        await t.fail(failInput.number,{code:"offline",kind:"outside",text:"연결 끊김"});
+        await t.page.waitForFunction(() => globalThis.t.opened.some(([k,s]) => k === "select" && s.session === "inst3"));
+        await t.settle();
+        assert.ok((await t.failures()).length > 0,"sessionInput failure is reported");
+
+        // L17 navigate-away path: if user navigates away while sessionInput is in flight, finally does NOT yank them back!
+        await t.on("sessionStart",{answer:{id:"inst4",project:"p",title:"설치 셸 4",state:"running",source:"ccc",refs:{runtime:"shell",environment:"local",cwdRef:"c"}}});
+        await t.on("sessionInput",{held:true});
+        await t.askInstall("codex");
+        await t.page.getByRole("button",{name:"설치 시작"}).click();
+        const awayInput = await t.open("sessionInput");
+        await t.state({visits:1});
+        await t.answer(awayInput.number,{});
+        await t.settle();
+        assert.equal((await t.opened()).some(([k,s]) => k === "select" && s.session === "inst4"),false,"must not yank user to install terminal after navigating away");
+    },
 };

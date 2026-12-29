@@ -45,8 +45,8 @@ export function mount(root: HTMLElement, app: App, tell?: Tell): Panel {
         const made = toggle("",{checked:r.enabled,async onchange(on) {
             try {
                 await app.change({about:"자동화 ‘" + r.name + "’",done:() => on ? "켰습니다." : "껐습니다.",run:send => found.during(() => send("automationEnable",{rule:r.id,enabled:on}))});
-                // The row says by its color and its words what the user has just changed.
-                drawn.now();
+                // The row says by its color and its words what the user has just changed, without clobbering another switch still in flight.
+                drawn.late();
                 return true;
             } catch (error) { app.failed(error,{check:found.refresh}); return false; }
         }});
