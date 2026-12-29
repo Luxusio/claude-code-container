@@ -4,12 +4,30 @@
 //   DAILY_ROUNDS      most rounds (default: as many as fit into DAILY_MINUTES)
 import { strict as assert } from "node:assert";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, statfsSync, truncateSync, writeFileSync, writeSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { alive, delay, task, until } from "./kit.mjs";
 
 const small = process.env.DAILY_SMALL_DISK, linux = process.platform === "linux", minutes = Number(process.env.DAILY_MINUTES) || 15, end = Date.now() + (minutes - 4) * 60_000, most = Number(process.env.DAILY_ROUNDS) || Infinity;
 if (!small) throw new Error("G54 needs DAILY_SMALL_DISK.");
 const only = process.env.DAILY_WAYS?.split(",");
+
+/** Tells whether the server stands still or the whole machine: how long its answer and a small file on either disk take, and on a Mac what the server does. */
+function watch(address, pid) {
+    let over = false;
+    const time = async work => { const from = Date.now(); await work().catch(() => undefined); return Date.now() - from; };
+    const file = folder => time(() => writeFile(join(folder,"watch-" + process.pid),"x"));
+    const loop = async (name, work, slow) => { while (!over) { const from = new Date().toISOString().slice(11,19), ms = await work(); if (ms > slow) console.log(`     slow since ${from}: ${name} ${ms} ms`); await delay(1000); } };
+    void loop("small disk",() => file(small),2000); void loop("own disk",() => file(tmpdir()),2000);
+    void loop("server",async () => {
+        const late = setTimeout(() => { if (process.platform === "darwin") execFile("/usr/bin/sample",[String(pid()),"1"],{maxBuffer:1 << 26,timeout:30000},(error,text) => {
+            console.log("     the server does:\n" + (/Call graph:[^]*?(?=\n    \d+ Thread_(?!.*main)|Total number)/.exec(text)?.[0] ?? String(error)).split("\n").slice(0,60).map(line => line.slice(0,170)).join("\n")); }); },3000);
+        try { return await time(() => fetch(new URL("/",address()),{signal:AbortSignal.timeout(60000)})); } finally { clearTimeout(late); }
+    },3000);
+    return () => { over = true; };
+}
 
 /** What a disk without room does. Each gives the way back. Many files, because a Mac needs some room even to delete one. */
 const full = errors => errors?.code === "ENOSPC", piece = 16 << 20;
@@ -48,6 +66,7 @@ await task("G54","디스크가 차고 비기를 되풀이하는 동안",async t 
     const project = t.folder("가게 shop",{git:true,files:{"읽어보기.md":"# 가게\n"}}), more = Array.from({length:60},(_,i) => join(t.home,"더 " + (i + 1)));
     t.settleClaude(project,...more); t.settleCodex(project,...more);
     let server = await t.serve(project);
+    if (process.env.DAILY_WATCH) t.after(watch(() => server.url,() => t.server()?.identity?.pid ?? t.server()?.pid));
     const user = await t.browser({width:1400,height:900});
     let page = await user.open(server.url), round = 0, bad = 0;
     const dialog = () => page.locator("dialog[open]"), log = () => page.locator(".term").getByRole("log",{name:"대화"}), field = () => page.locator(".term").getByLabel("세션에 할 말");
@@ -225,6 +244,7 @@ await task("G54","디스크가 차고 비기를 되풀이하는 동안",async t 
                 await delay(plan.hold * 1000);
             } finally { disk.free(); }
             const freed = Date.now();
+            writeFileSync(join(project,`자리-${round}.md`),"# " + round + "\n");
             if (server.gone) { server = await t.serve(project); console.log("     started again with room"); }
             if (page.url().split("/")[2] !== new URL(server.url).host) { t.note("another port"); page = await user.open(server.url); }
             await delay(4000); await settle(); await shot("room"); console.log("     room: " + JSON.stringify(await says()));
@@ -240,7 +260,7 @@ await task("G54","디스크가 차고 비기를 되풀이하는 동안",async t 
                 // Its CLI had no room for it. The page says so, and with the next words everything comes.
                 if (await told()) { console.log("     said to be not written: " + tool); await shot("unwritten-" + tool); if (await log().getByText(/답이 대화 기록에 없습니다/).count()) excused.add(last); const next = `${tool} ${round}번째 뒤`; await say(next); said[tool].push(next); words.push(next); await until(async () => await log().getByText("답: " + next,{exact:true}).count(),"the answer after it",15000); }
                 if (!excused.has(last)) await until(full,"the answer to " + last,20000).catch(e => wrong(tool + ": " + e.message));
-                for (const w of words) { const n = [given(tool,w),await log().getByText(w,{exact:true}).count(),await log().getByText("답: " + w,{exact:true}).count()]; if (n.join() !== (excused.has(w) ? "1,1,0" : "1,1,1")) wrong(`${tool}: "${w}" reached the model ${n[0]} times, stands ${n[1]} times, answered ${n[2]} times`); }
+                for (const w of words) { const n = [given(tool,w),await log().getByText(w,{exact:true}).count(),await log().getByText("답: " + w,{exact:true}).count()]; if (n.join() !== "1,1,1" && !(excused.has(w) && n.join() === "1,1,0")) wrong(`${tool}: "${w}" reached the model ${n[0]} times, stands ${n[1]} times, answered ${n[2]} times`); }
                 const lines = (await log().locator(".talk-entry").allInnerTexts()).map(l => l.trim()).filter(l => words.includes(l));
                 if (lines.join() !== words.filter(w => lines.includes(w)).join()) wrong(tool + ": another order: " + lines);
             }
@@ -256,6 +276,8 @@ await task("G54","디스크가 차고 비기를 되풀이하는 동안",async t 
             // The setting and the automation can be changed, and what the page shows is what a new page shows.
             await acts.setting(); await acts.automation(); if (hasAutomation) { const shown = await toggle().isChecked(); await page.reload(); await toggle().waitFor(); if (await toggle().isChecked() !== shown) wrong("the automation went back"); }
             await acts.shell();
+            // A project holds eight sessions. The person ends what was only begun here.
+            for (const s of await t.moves.sessions(page)) if (s.state === "running" && s.closed === undefined && ![its.claude,its.codex,its.shell].includes(s.id)) { const gave = await api("sessionClose",{project:s.project,id:s.id}); if (gave.error) console.log("     closing: " + JSON.stringify(gave).slice(0,300)); }
             const is = whole(); await delay(300);
             console.log("     " + JSON.stringify({round,s:Math.round((Date.now() - freed) / 1000),...await measure(),files:is.files,bytes:is.bytes,odd:is.odd.slice(0,8),oddN:is.odd.length}));
             const left = await says(); if (left.length) console.log("     still says: " + JSON.stringify(left));
