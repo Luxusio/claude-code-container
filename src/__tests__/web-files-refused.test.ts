@@ -17,6 +17,7 @@ it("says in the editor which file it cannot show and offers its folder, until an
     const request = async (action: string, {path}: {path?: string}) => {
         asked.push(action);
         if (path?.endsWith(".xlsx")) throw new RequestError("file-binary","Binary files cannot be edited.");
+        if (path?.endsWith(".csv")) throw new RequestError("file-binary","Only UTF-8 text files can be edited.",{encoding:true},{action:"fileRead"});
         return {revision:"1",mode:0o644,text:"안녕"};
     };
     const root = inPage(document.createElement("div")), app = {request,failed:vi.fn()}, panel = mount(root as unknown as HTMLElement,app as unknown as App,at);
@@ -28,6 +29,9 @@ it("says in the editor which file it cannot show and offers its folder, until an
     expect(app.failed).not.toHaveBeenCalled();
     root.all.find(e => e.tag === "button" && /열기$/.test(e.textContent) && !e.textContent.includes("목록"))!.press();
     expect(asked).toContain("folderReveal");
+    openFile({...at,path:"주문.csv",from:at});
+    await settle();
+    expect(seen()).toContain("UTF-8이 아닌 방식(예: EUC-KR)");
     openFile({...at,path:"메모.txt",from:at});
     await settle();
     expect(seen()).toBe("");
