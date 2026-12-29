@@ -52,6 +52,8 @@ const store = {home:() => shownHome,setHome(next) { shownHome = next; },rows:() 
     session:(project,id) => state.sessions.find(s => s.project === project && s.id === id),scope:() => state.scope ?? {},listed:() => "read",
     load:async () => undefined,loadSessions:async () => undefined,loadOptions:async () => state.options,put() {},on:() => () => undefined,options:() => state.options};
 const shared = {app,connection,terminal:{client:"c"},newSession() {},open:panel => opened.push([panel]),failed:fail};
+// No other computer is connected here.
+shared.computers = {all:() => [],on:() => () => undefined};
 setPage({...shared,store});
 let host, talk, real, dock;
 const root = document.getElementById("panel");
