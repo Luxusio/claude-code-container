@@ -23,6 +23,7 @@ vi.mock("@xterm/xterm",() => ({Terminal:class {
 vi.mock("@xterm/addon-fit",() => ({FitAddon:class { proposeDimensions() { return undefined; } }}));
 vi.mock("../../web/app/theme",() => ({onTheme:() => () => undefined}));
 vi.mock("../../web/terminal/theme",() => ({terminalTheme:() => ({})}));
+vi.mock("../../web/app/client",async load => ({...await load<object>(),openTabs:async () => ["c"]}));
 import { openTerminal } from "../../web/terminal/terminal.js";
 
 /** Whether the terminal that was opened last is in view. */
@@ -287,4 +288,41 @@ describe("files given to a terminal",() => {
         expect(view.status().note).toBeUndefined();
         view.dispose();
     });
+});
+
+/** A new session that nobody types into yet. The words come before the server has answered. */
+async function atOnce(claim: () => Promise<{lease: number}>, read?: () => Promise<unknown>) {
+    const sent: string[] = [];
+    const request = async (name: string, input: {data: string; wait: number}, signal?: AbortSignal) => {
+        if (name === "sessionInput") { sent.push(input.data); return {}; }
+        if (name === "sessionClaim") return claim();
+        if (name !== "sessionRead") return {};
+        if (input.wait) await new Promise<void>((_,stop) => { signal!.addEventListener("abort",() => { stop(new Error("aborted")); }); });
+        return read ? read() : {data:"",cursor:0,end:0,gap:false,owner:false,exited:false,state:"running",cols:80,rows:24};
+    };
+    const view = openTerminal({project:"p",id:"s"},{request:request as never,image:vi.fn(),client:"c",ended:vi.fn()},true), term = drawn.at(-1) as Drawn;
+    Object.assign(view.root,{clientHeight:100,clientWidth:100});
+    view.known("running");
+    view.setVisible(true);
+    for (const key of "seq 3\r") term.type(key);
+    return {view,term,sent};
+}
+it("keeps what is typed while a new session is being connected, from its first letter and in its order", async () => {
+    let grant: ((lease: {lease: number}) => void) | undefined;
+    const {view,term,sent} = await atOnce(() => new Promise(done => { grant = done; }));
+    await vi.waitFor(() => { expect(view.status().state).toBe("running"); });
+    for (const key of "ls") term.type(key);
+    await vi.waitFor(() => { expect(grant).toBeDefined(); });
+    expect(sent).toEqual([]);
+    grant!({lease:1});
+    await vi.waitFor(() => { expect(sent.join("")).toBe("seq 3\rls"); });
+    expect(view.status()).toMatchObject({owner:true,note:undefined});
+    view.dispose();
+});
+it.each([["another window types",() => Promise.reject(new Error("held")),undefined],
+    ["the server cannot be reached",async () => ({lease:1}),refuse("offline")]] as const)("sends nothing and says so when %s",async (_,claim,read) => {
+    const {view,sent} = await atOnce(claim,read);
+    await vi.waitFor(() => { expect(view.status().note?.text).toMatch(/전달하지 않았습니다/); });
+    expect(sent).toEqual([]);
+    view.dispose();
 });

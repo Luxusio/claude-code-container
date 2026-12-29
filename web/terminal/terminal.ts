@@ -87,17 +87,19 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     let cursor = 0, sentSize = "", resizing = false, resized = false, timer = 0, frame = 0, abort: AbortController | undefined;
     const {project,id} = target, holder = {project,id,client:ports.client};
 
-    /** Stands only until the server has answered or the session is known to be over. */
-    const early = notNow("아직 연결하는 중이라 입력을 받지 않았습니다. 화면이 나온 뒤 다시 입력하세요.");
-    const awaited = ({state,answered}: TerminalStatus) => !answered && ["connecting","running"].includes(state);
+    /** Until the server has answered, nobody knows whether this window may type. People type at once all the same, and the end of a line without its beginning would be another command. */
+    const opening = ({state}: TerminalStatus) => state === "connecting" || state === "running", awaited = (s: TerminalStatus) => !s.answered && s.connected && opening(s);
+    const early: string[] = [];
 
     function tell(change: Partial<TerminalStatus>) {
         const next = {...status,...change};
-        if (next.note === early && !awaited(next)) next.note = undefined;
+        const keys = awaited(next) ? [] : early.splice(0), takes = next.owner && next.state === "running";
+        if (keys.length && !takes && opening(next) && !next.note) next.note = notNow("연결하는 동안 입력한 글은 이 세션에 전달하지 않았습니다.");
         if (JSON.stringify(next) === JSON.stringify(status)) return;
         status = next;
+        if (takes) for (const key of keys) input.push(key);
         // Switching this off would drop a syllable that is still being composed, so change it only when needed.
-        const locked = !status.owner || status.state !== "running";
+        const locked = !interactive || !awaited(status) && (!status.owner || status.state !== "running");
         if (term.options.disableStdin !== locked) term.options.disableStdin = locked;
         root.classList.toggle("fixed",locked);
         for (const listener of [...listeners]) listener();
@@ -115,20 +117,22 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     });
     term.onData(data => {
         // A composition without a text ends with an empty input. The server refuses that, and the keys behind it would be lost with it.
-        if (!status.owner || !data) return;
+        if (!data) return;
         const tellsCursor = cursorAsked;
         cursorAsked = false;
         if (tellsCursor || automaticAnswer(data)) {
             // While old output is replayed, xterm answers old questions of the program. Nobody waits for that.
             // A program that prints without pause keeps this state, so keys must still get through.
-            if (!replaying) input.report(data);
+            if (status.owner && !replaying) input.report(data);
             return;
         }
+        const waits = awaited(status);
+        if (!status.owner && !waits) return;
         if (status.note) tell({note:undefined});
         const before = unsent;
         unsent = lineAfter(unsent,data);
         if (before && !unsent) for (const listener of [...sent]) listener();
-        input.push(data);
+        if (waits) early.push(data); else input.push(data);
     });
     // Programs that know only the old way to hear of the mouse get its place as bytes. Text would make two of a byte for a column behind the 95th.
     term.onBinary(data => {
@@ -196,11 +200,6 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         const taken = term.modes.mouseTrackingMode !== "none";
         term.options.macOptionClickForcesSelection = taken;
         term.options.altClickMovesCursor = !taken;
-    },true);
-    // Every other state in which keys are not taken has its own note.
-    root.addEventListener("keydown",event => {
-        const types = event.key.length === 1 || event.key === "Enter";
-        if (types && awaited(status)) tell({note:early});
     },true);
 
     // xterm reads a completed syllable a moment later from its input field.
