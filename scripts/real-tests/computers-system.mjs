@@ -3,7 +3,8 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
-import { createServer } from "node:http";
+import { lookup } from "node:dns/promises";
+import { createServer, get } from "node:http";
 import { createRequire } from "node:module";
 import { homedir, platform, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
@@ -66,7 +67,12 @@ async function together() {
         const app = createServer((_,res) => { res.end("made there"); });
         await new Promise(done => app.listen(0,"127.0.0.1",done));
         const local = await weak.api("computerPort",{id,url:"http://localhost:" + app.address().port + "/"});
-        assert.equal(await (await fetch(local.url)).text(),"made there");
+        // Browsers know the name by themselves. Not every system does.
+        const {host,port} = new URL(local.url), answer = await new Promise((done,fail) => { get({host:"127.0.0.1",port,headers:{Host:host},agent:false},done).on("error",fail); });
+        assert.equal(String(Buffer.concat(await answer.toArray())),"made there");
+        const known = await lookup(host.replace(/:\d+$/,"")).then(() => true,() => false);
+        console.log("the system knows the name of the programs there: " + known);
+        if (system === "darwin") assert.equal(local.unknown === true,!known);
         app.closeAllConnections();
         app.close();
         const said = await until(() => awake() ?? "unknown","stays awake",15000).catch(() => false);
