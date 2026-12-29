@@ -34,6 +34,7 @@ export class StandInElement extends EventTarget {
     }
     setAttribute(name: string, value: string) { this.attributes.set(name,value); }
     getAttribute(name: string) { return this.attributes.get(name) ?? null; }
+    hasAttribute(name: string) { return this.attributes.has(name); }
     removeAttribute(name: string) { this.attributes.delete(name); }
     toggleAttribute(name: string, on = !this.attributes.has(name)) { if (on) this.attributes.set(name,""); else this.attributes.delete(name); return on; }
     get classList() {

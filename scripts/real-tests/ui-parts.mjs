@@ -180,13 +180,32 @@ try {
     // Enter pressed twice or held in a field does not agree to the question that the first one opened.
     const line = part("dialog").getByRole("textbox",{name:"보낼 말"});
     await line.focus(); await page.keyboard.press("Enter"); await dialog.waitFor();
-    assert.equal(await focused(),"취소","a question that begins in a field waits for an answer of its own");
+    const atTitle = () => page.evaluate(() => document.activeElement.matches("dialog[open]>h2") && document.activeElement.textContent);
+    assert.equal(await atTitle(),"보낼까요?","a question that begins in a field waits for an answer of its own");
+    await page.keyboard.press("Enter"); assert.equal(await page.locator("dialog[open]").count(),1,"a second Enter neither agrees nor takes it away unread");
+    await page.keyboard.press("Tab"); assert.equal(await focused(),"취소");
     await page.keyboard.press("Escape"); await closed();
     await part("dialog").getByRole("button",{name:"칸 없는 양식"}).focus();
     await page.keyboard.down("Enter"); await dialog.waitFor(); await page.keyboard.down("Enter"); await page.keyboard.down("Enter");
     assert.equal(await page.locator("dialog[open]").count(),1,"a key that is held answers nothing"); await page.keyboard.up("Enter");
     await page.keyboard.press("Escape"); await closed();
+    const steps = part("dialog").getByRole("button",{name:"이어지는 양식"}), second = page.getByRole("dialog",{name:"둘째 양식"});
+    await steps.click(); await dialog.waitFor(); await page.keyboard.press("Enter"); await second.waitFor();
+    assert.equal(await atTitle(),"둘째 양식","a form right after another one is read first");
+    await page.keyboard.press("Enter"); assert.equal(await second.count(),1,"the second Enter agrees to nothing");
+    await page.keyboard.press("Tab"); await page.keyboard.press("Tab"); await page.keyboard.press("Enter"); await closed();
+    await steps.click(); await dialog.getByRole("button",{name:"계속"}).click(); await second.waitFor();
+    assert.equal(await focused(),"만들기","whoever pressed the button before begins at the main one"); await page.keyboard.press("Escape"); await closed();
     pass("Enter in a field or held down agrees to nothing");
+
+    // The control in use goes away with its press. The next Enter does nothing to another one, and nothing scrolls.
+    const list = part("keepFocus").getByRole("list"), names = () => list.getByRole("button").allTextContents();
+    await list.getByRole("button",{name:"둘 삭제"}).focus();
+    const scrolled = await page.evaluate(() => scrollY); await page.keyboard.press("Enter"); await page.keyboard.press("Enter");
+    assert.deepEqual(await names(),["하나 삭제","셋 삭제"],"only the one that was meant is gone");
+    assert.ok(await list.evaluate(e => e === document.activeElement),"the focus rests on the list, not on another action or a field");
+    assert.equal(await page.evaluate(() => scrollY),scrolled); await page.keyboard.press("Tab"); assert.equal(await focused(),"하나 삭제");
+    pass("the focus never goes on to another action by itself");
 
     const group = part("choice").getByRole("radiogroup").first();
     await group.getByRole("radio").first().focus(); await page.keyboard.press("ArrowRight");
@@ -214,6 +233,7 @@ try {
         await page.keyboard.press("Escape"); await page.locator(".ui-menu:popover-open").waitFor({state:"hidden"});
     }
     assert.deepEqual(await part("without a space").locator(".gallery-tight").evaluate(box => [...box.querySelectorAll("*")].filter(e => !e.closest("svg,.ui-menu") && e.getBoundingClientRect().right > box.getBoundingClientRect().right + 1).map(e => e.className || e.tagName)),[]);
+    assert.ok(await part("section").getByRole("heading",{name:"보관한 대화와 프로젝트"}).evaluate(e => { e.closest(".gallery-tight").style.maxWidth = "240px"; return e.getBoundingClientRect().height < 2 * parseFloat(getComputedStyle(e).lineHeight); }),"a title is not squeezed beside its actions");
     pass("a name without a space stays inside of every part");
 
     const pick = part("select (quiet)").getByRole("combobox",{name:"AI"}), entry = () => page.waitForFunction(() => document.activeElement?.closest("[role=menu],[role=listbox]"));
@@ -286,7 +306,14 @@ try {
     await page.mouse.move(0,0); await shownTip.waitFor({state:"hidden"});
     // The focus stays on a button that is scrolled away, its words do not stay behind.
     await part("button").getByRole("button",{name:"막힘"}).last().focus(); await page.keyboard.press("Shift+Tab"); await shownTip.waitFor();
-    await page.evaluate(() => scrollBy(0,60)); await shownTip.waitFor({state:"hidden"});
+    const gap = () => page.evaluate(() => Math.round(document.querySelector(".ui-tip").getBoundingClientRect().top - document.activeElement.getBoundingClientRect().bottom)), apart = await gap();
+    await page.evaluate(() => scrollBy(0,60)); await page.waitForTimeout(200);
+    assert.deepEqual([await shownTip.count(),await gap()],[1,apart],"the words go along with their button");
+    await page.evaluate(() => scrollBy(0,3000)); await shownTip.waitFor({state:"hidden"});
+    // The key that leads to it scrolls it into sight.
+    await part("button").getByRole("button",{name:"진행 중인 버튼"}).first().focus(); await page.evaluate(() => scrollTo(0,document.body.scrollHeight));
+    await page.keyboard.press("Shift+Tab"); await page.waitForTimeout(300);
+    assert.equal(await shownTip.count(),1,"a key that scrolls a blocked button into sight leaves its words open");
     pass("a tip adds what is not in sight, and nothing else");
 
     await part("tabs").getByRole("tab",{name:"변경"}).focus(); await page.keyboard.press("ArrowRight");
@@ -325,6 +352,15 @@ try {
     await words.focus(); await part("toast").getByRole("button",{name:"outside"}).evaluate(b => b.click());
     await toasts.first().waitFor(); await toasts.first().getByRole("button",{name:"메시지 닫기"}).click();
     assert.equal(await words.evaluate(e => e === document.activeElement),true,"the focus is back where it was");
+    await toasts.waitFor({state:"detached"});
+    // Not back into a field that they had left long ago, but also into one that was drawn anew.
+    const tell = () => part("toast").getByRole("button",{name:"outside"}).evaluate(b => b.click()), shut1 = toasts.first().getByRole("button",{name:"메시지 닫기"});
+    await words.focus(); await tell(); await shut1.focus(); await page.locator("h1").click();
+    await shut1.click(); await toasts.waitFor({state:"detached"});
+    assert.equal(await words.evaluate(e => e === document.activeElement),false,"the field from before is not used again");
+    await words.evaluate(e => { e.dataset.key = "words"; }); await words.focus(); await tell(); await shut1.focus();
+    await words.evaluate(e => { const made = e.cloneNode(); e.replaceWith(made); setTimeout(() => made.replaceWith(e),1500); }); await page.keyboard.press("Enter");
+    assert.equal(await page.evaluate(() => document.activeElement.dataset.key),"words","the same field, drawn anew"); await page.waitForTimeout(1600);
     await toasts.waitFor({state:"detached"});
     await page.setViewportSize({width:380,height:420});
     for (const kind of ["input","state","outside","unsure","defect"]) await part("toast").getByRole("button",{name:kind}).evaluate(b => b.click());

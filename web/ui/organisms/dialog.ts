@@ -1,22 +1,10 @@
 import { button } from "../atoms/button";
+import { focusKeeper, restFocus } from "../atoms/rest";
 import { showTip } from "../atoms/tip";
 import { h, newId, type Child } from "../element";
 import { leave } from "../leave";
 import { held, leftFor, sendingNow } from "./held";
 import "./dialog.css";
-
-/** Remembers `before`, by default what has the focus. If it was drawn again meanwhile, the element with the same `data-key` in the same place gets it. */
-function focusKeeper(before = document.activeElement): () => void {
-    const around: Element[] = [];
-    for (let e = before; e; e = e.parentElement) around.push(e);
-    return () => {
-        const near = around.find(e => e.isConnected);
-        if (!(before instanceof HTMLElement) || !near) return;
-        const key = before.dataset.key;
-        const target = near === before ? before : key && near.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`);
-        if (target) target.focus();
-    };
-}
 
 /** An own box above the page, for what is no form and no question. It is shown with `openBox`. */
 export const box = (name: string, label: string | undefined, ...children: Child[]) => h("dialog",{class:"ui-dialog " + name,...(label ? {ariaLabel:label} : {})},...children);
@@ -34,6 +22,13 @@ function keepDoubleClick(box: HTMLElement) {
 }
 /** Where the focus of a dialog begins: at the first field. */
 export const firstFields = "input:not([hidden]),.ui-select,textarea";
+/** Whether the last thing that the user did was Enter in a dialog. */
+let answered = false, listening = false;
+function listen() {
+    listening = true;
+    const pressed = (event: Event) => { answered = event instanceof KeyboardEvent && event.key === "Enter" && !!(event.target as Element | null)?.closest?.("dialog"); };
+    for (const event of ["keydown","pointerdown"]) document.addEventListener(event,pressed,{capture:true,passive:true});
+}
 /** Opens a box above the page. The one way to do that, so every dialog closes alike: with Escape and with a click beside it, but not
  *  when a press only ends there, for example after text was selected. `left` is true for these two and for `leaveDialog`. */
 export function openBox(box: HTMLDialogElement, closed: (left: boolean) => void) {
@@ -61,6 +56,7 @@ export function openBox(box: HTMLDialogElement, closed: (left: boolean) => void)
         leave(box);
         closed(left || box.returnValue === leftFor);
     });
+    if (!listening) listen();
     document.body.append(box);
     box.showModal();
 }
@@ -70,11 +66,14 @@ export interface DialogOptions {
     signal?: AbortSignal;
     /** Gets the focus at the end. Default: what has it now. */
     back?: Element | null;
+    /** It comes while the user types, so their next Enter is not meant for it. By default so is every dialog that begins in a field or
+     *  right after Enter in another one, because some press Enter there twice. */
+    sudden?: boolean;
     /** For a dialog in which the user types: `draftOf`, so that leaving it by accident loses nothing. */
     draft?(title: string, box: Element): (keep: boolean) => void;
 }
 /** A modal dialog. `body` gets the way to close it. Resolves with the value it was closed with, and with nothing after Escape. */
-export function dialog<T>(title: string, body: (close: (value?: T) => void) => Child[], {wide = false,signal,back,draft:drafted}: DialogOptions = {}): Promise<T | undefined> {
+export function dialog<T>(title: string, body: (close: (value?: T) => void) => Child[], {wide = false,signal,back,sudden = answered || typing(),draft:drafted}: DialogOptions = {}): Promise<T | undefined> {
     if (signal?.aborted) return Promise.resolve(undefined);
     return new Promise(done => {
         let value: T | undefined;
@@ -90,25 +89,24 @@ export function dialog<T>(title: string, body: (close: (value?: T) => void) => C
             giveBack();
             done(value);
         });
-        // What asks for it goes before the first field.
-        (box.querySelector<HTMLElement>("[autofocus]") ?? box.querySelector<HTMLElement>(firstFields))?.focus({preventScroll:true});
+        // What asks for it goes before the first field. An Enter that was not meant for it would press a button unread, also 취소, or send the form of a box to tick.
+        const first = box.querySelector<HTMLElement>("[autofocus]") ?? box.querySelector<HTMLElement>(firstFields);
+        if (sudden && (!first || first.matches("button:not(.ui-select),a[href],summary,[type=checkbox],[type=radio]"))) restFocus(heading); else first?.focus({preventScroll:true});
         // The browser has scrolled to the button with the focus, and below a long text the title and the question would be out of sight.
         box.scrollTop = 0;
     });
 }
 const typing = () => !!document.activeElement?.matches("input:not([type=checkbox],[type=radio]),textarea");
-/** For everything that cannot be undone or that others notice. The safe answer has the focus if the action destroys something,
- *  or if the question is `sudden`: it comes while the user types elsewhere, and their Enter is not meant for it. So is every question
- *  that begins in a field, because some press Enter there twice. */
+/** For everything that cannot be undone or that others notice. The safe answer has the focus if the action destroys something. */
 export function confirm({title,text,effects,action,keep = "취소",
-    danger = false,sudden = typing(),signal,back}: {title: string; text?: string; effects?: Child; action: string; keep?: string; danger?: boolean; sudden?: boolean; signal?: AbortSignal;
+    danger = false,sudden,signal,back}: {title: string; text?: string; effects?: Child; action: string; keep?: string; danger?: boolean; sudden?: boolean; signal?: AbortSignal;
     back?: Element | null}): Promise<boolean> {
     let actions: HTMLElement | undefined;
     const answer = dialog<true>(title,close => {
         const no = button(keep,() => close()), yes = button(action,() => close(true),{kind:danger ? "danger" : "main"});
-        (danger || sudden ? no : yes).autofocus = true;
+        (danger ? no : yes).autofocus = true;
         return [text && h("p",{},text),effects,actions = h("div",{class:"ui-actions end"},no,yes)];
-    },{signal,back}).then(value => value === true);
+    },{signal,back,sudden}).then(value => value === true);
     // The browser shows the focus, and with a long text that is the end of it.
     const box = actions?.closest("dialog");
     if (box) box.scrollTop = 0;

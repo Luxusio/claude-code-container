@@ -3,4 +3,4 @@
 /* The browser gives it the focus after a click on its text. That is no place where a key does something. */
 .ui-dialog:focus-visible{outline:none}.ui-dialog pre{white-space:pre-wrap}
 .ui-dialog.wide{width:min(720px,100vw - 24px)}.ui-dialog::backdrop{background:var(--backdrop)}
-.ui-dialog h2{margin:0 0 12px;font-size:var(--size-title)}.ui-dialog p{margin:6px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.ui-dialog h2:focus{outline:none}.ui-dialog h2{margin:0 0 12px;font-size:var(--size-title)}.ui-dialog p{margin:6px 0;white-space:pre-wrap;overflow-wrap:anywhere}

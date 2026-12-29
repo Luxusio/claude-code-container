@@ -16,9 +16,17 @@ export function showTip(at: Element, text: string) {
     watch.observe(document,{childList:true,subtree:true});
     if (!following) {
         following = true;
-        // It would stay behind where the element was.
-        document.addEventListener("scroll",event => { if (owner && (event.target as Node).contains(owner)) hideTip(); },{capture:true,passive:true});
+        // It would stay behind where the element was. The key that leads to an element can also scroll it into sight.
+        document.addEventListener("scroll",({target}) => {
+            if (!owner || !(target as Node).contains(owner)) return;
+            const {top,bottom} = owner.getBoundingClientRect(), frame = target instanceof Element ? target.getBoundingClientRect() : {top:0,bottom:innerHeight};
+            if (bottom > Math.max(0,frame.top) && top < Math.min(innerHeight,frame.bottom)) put(owner); else hideTip();
+        },{capture:true,passive:true});
     }
+    put(at);
+}
+function put(at: Element) {
+    if (!tip) return;
     const place = at.getBoundingClientRect(), {width,height} = tip.getBoundingClientRect();
     const below = place.bottom + 6 + height < innerHeight, left = place.width < 60 ? place.left + (place.width - width) / 2 : place.left;
     tip.style.left = Math.max(8,Math.min(left,innerWidth - width - 8)) + "px";

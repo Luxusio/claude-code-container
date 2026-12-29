@@ -11,5 +11,6 @@
 .ui-effects li{display:flex;gap:9px;overflow-wrap:anywhere}.ui-effects .ui-dot{margin-top:6px}
 /* A section is a quiet ground. Inside of one there is no second one, only room. What stands apart or is pressed as a whole is a `ui-group`. */
 :is(.ui-section,.ui-group,.ui-effects){padding:14px 16px;border:1px solid var(--edge);border-radius:var(--radius-group);background:var(--bg-group)}.ui-group{background:var(--ground)}.ui-section{margin:12px 0}.ui-section .ui-section{padding:0;border:0;background:none}.ui-section>header{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:8px}
-.ui-section h3{flex:1;min-width:0;overflow-wrap:break-word;margin:0;font-size:var(--size);font-weight:600}.ui-section>p{margin:0 0 8px}
+/* Its actions go below a title that would have no room for a few words beside them. */
+.ui-section h3{flex:1 1 7em;min-width:0;overflow-wrap:break-word;margin:0;font-size:var(--size);font-weight:600}.ui-section>p{margin:0 0 8px}
 .ui-details>summary{display:flex;align-items:center;gap:9px;list-style:none;min-height:var(--target);padding:4px 2px;border-radius:var(--radius-small);cursor:pointer;color:var(--text-soft)}
