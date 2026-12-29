@@ -2,7 +2,7 @@
 name: CI
 on:
   push:
-    branches: ["claude/try-daily-paste**"]
+    branches: ["claude/try-daily-console**"]
 permissions:
   contents: read
 concurrency:
@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: ["new X1"]
+        what: ["new G99"]
     name: ${{ matrix.what }}
     runs-on: windows-latest
     timeout-minutes: 75

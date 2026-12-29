@@ -21,7 +21,7 @@ public static class P {
         s.Append((r[k].Down != 0 ? "+" : "-") + (r[k].Vk == 0 ? "" : "v" + r[k].Vk) + (r[k].St == 0 ? "" : "s" + r[k].St) + (x < 33 ? "<" + (int)x + ">" : "'" + x + "'") + " "); } else s.Append("T" + r[k].T + " "); }
     File.WriteAllText(file, s.ToString(), Encoding.UTF8); }
 }`;
-await task("X1","붙여넣기와 콘솔",async t => {
+await task("G99","붙여넣기와 콘솔",async t => {
     const project = t.folder("가게 shop",{git:true,files:{"a.md":"a\n"}}); t.settleCodex(project);
     writeFileSync(join(t.home,"p.ps1"),"\ufeffparam($kind,$file)\nAdd-Type -TypeDefinition @'" + source + "\n'@\n[P]::Run($kind,$file)\n");
     const texts = {one:"한 줄 one",code:"    if (값) {\n\t\t셋();\n\n\n    }\n끝",lines:"첫 줄\n둘째 줄\n\n넷째 줄",table:"품목\t값\n컵\t9,900\n접시\t12,000"};
