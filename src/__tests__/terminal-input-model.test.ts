@@ -101,11 +101,12 @@ it("does not call everything arrived if a text was dropped while the last one wa
 });
 it("takes nothing behind a gap until the user has seen it, takes the line back or asks for the input", async () => {
     const now = vi.spyOn(performance,"now"), sent: string[] = [], problem = vi.fn();
-    let time = 5000, offline = false, lease = 0;
+    let time = 5000, offline = false, uncertain = false, lease = 0;
     now.mockImplementation(() => time);
     try {
         const input = createInput({problem,ask() {},settle:async ms => { time += ms ?? 0; },image:async () => "",async send(data) {
             if (offline) throw Object.assign(new Error(),{code:"offline"});
+            if (uncertain) throw Object.assign(new Error(),{uncertain:true});
             sent.push(data);
             return {};
         }});
@@ -116,7 +117,15 @@ it("takes nothing behind a gap until the user has seen it, takes the line back o
         await gap(); input.claimed(++lease,false);
         await type("& rm new\rls\r");
         expect(written()).toBe("");
-        expect(problem).toHaveBeenLastCalledWith("offline");
+        expect(problem).toHaveBeenLastCalledWith("undelivered");
+        time += 1000; await type("ls\r");
+        expect(written()).toBe("ls\r");
+        // The answer that it did not arrive comes long after the last key.
+        await type("rm -rf "); uncertain = true; await type("tmp/"); uncertain = false;
+        const doubt = input.doubt()!; time += 1500;
+        input.settle(doubt,{lease:++lease,arrived:false}); expect(problem).toHaveBeenLastCalledWith("undelivered");
+        time += 100; await type("src\r");
+        expect(written()).toBe("rm -rf ");
         time += 1000; await type("ls\r");
         expect(written()).toBe("ls\r");
         await gap(); input.claimed(++lease,false);
