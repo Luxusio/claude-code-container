@@ -128,6 +128,16 @@ describe("a new one in its place", () => {
         expect(f.state.exists).toBe(true);
     });
 
+    it("comes also for one that only showed after its start here that it does not fit", () => {
+        let f = fixture(false, [use, anew]);
+        expect(f.run()).toEqual({ kind: "continue-to-create" });
+        expect(f.yes).toHaveBeenCalledExactlyOnceWith({ containerId: id, running: true, reason: "it may do everything" });
+        expect(f.state.did).toEqual(["look", "start", "look", "try", "recreating", "stop", "remove"]);
+        f = fixture(false, [use, anew]);
+        expect(() => f.run({ replacementGuard: () => false })).toThrow("running: it may do everything");
+        expect(f.state.did).toEqual(["look", "start", "look"]);
+    });
+
     it("does not come when a folder is replaced while the user thinks", () => {
         const moved = new Error("another folder");
         let answered = false;

@@ -26,24 +26,26 @@ export function createContainerExistingLifecycle(ports: ContainerExistingLifecyc
             return fitness;
         };
         const now = () => ports.identity(id);
+        /** It ran when this start began, or this start started it. Whoever else started it needs it. */
+        let ours = initiallyRunningContainerId === id;
         /** Stops it, if it runs and nothing but this start depends on it. Answers whether it stands still. */
         const stopped = (): boolean => {
             const current = now();
             if (!current?.running) return current !== null;
-            // Somebody else started it meanwhile.
-            if (initiallyRunningContainerId !== id) return false;
+            if (!ours) return false;
             ports.stop(id);
             return now()?.running === false;
         };
-        const refuse = (reason: string): never => now()?.running === false ? ports.refuseStopped(reason) : ports.refuseRunning(reason);
+        const refuse = (reason: string, remedy: "anew" | "restart"): never =>
+            now()?.running === false ? ports.refuseStopped(reason) : ports.refuseRunning(reason, remedy);
         const anew = (reason: string): ContainerExistingLifecycleResult => {
             let removed = false;
             replacementGuard(() => {
                 if (removed) return;
                 const current = ports.managedIdentity(id) ?? ports.leave(id, "nobody can prove that CCC made it for this folder");
-                if (current.running && initiallyRunningContainerId !== id) return;
+                if (current.running && !ours) return;
                 // Before the question, too: nobody should agree to lose something for a container that cannot come.
-                ports.assertNewOneCanStart();
+                ports.assertNewOneCanStart(reason);
                 request.assertReplacementApproved({ containerId: id, running: current.running, reason });
                 ports.assertSources();
                 ports.report({ kind: "recreating", reason });
@@ -54,7 +56,7 @@ export function createContainerExistingLifecycle(ports: ContainerExistingLifecyc
                 removed = true;
                 request.onRecreate?.();
             });
-            return removed ? { kind: "continue-to-create" } : refuse(reason);
+            return removed ? { kind: "continue-to-create" } : refuse(reason, "anew");
         };
 
         let fitness = look();
@@ -65,7 +67,7 @@ export function createContainerExistingLifecycle(ports: ContainerExistingLifecyc
                 ports.report({ kind: "restarting", reason });
                 done = stopped();
             });
-            if (!done) return refuse(reason);
+            if (!done) return refuse(reason, "restart");
             fitness = look();
         }
         if (fitness.kind === "use" && debug) ports.report({ kind: "matches", name: containerName });
@@ -73,6 +75,7 @@ export function createContainerExistingLifecycle(ports: ContainerExistingLifecyc
             if (debug) ports.report({ kind: "starting", name: containerName });
             ports.assertSources();
             const startFailure = ports.start(id);
+            ours = true;
             fitness = startFailure === undefined ? look() : containerFitness({ kind: "refused-start", startFailure });
             if (fitness.kind === "use" && !fitness.running) fitness = containerFitness({ kind: "refused-start", startFailure: "it ended again at once" });
         }

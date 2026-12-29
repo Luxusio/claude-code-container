@@ -153,7 +153,7 @@ Object.assign(ports, {
  isWorktreeWorkspace: () => false, familyLock: async (_id, operation) => operation(),
  acquireOwnership: async () => ({lockFile: '/owned/session.lock', existingId: 'pinned-id'}),
  inspectSessionContainer: () => ({known: true, containerId: 'pinned-id'}),
- verifyStoppedSessionContainerForReplacement: () => false,
+ verifySessionContainerForReplacement: () => false,
  ensureClipboard: async () => null, validateClipboard: async selected => selected,
  clipboardPortFile: () => '/owned/clipboard.port', clipboardConnection: () => ({}),
  assertReadable: () => undefined, worktreeMounts: () => [], containerName: () => 'ccc-isolated-exec',
@@ -271,7 +271,7 @@ const ports = {
    return {lockFile: claim, existingId: reused ? target : null};
  },
  inspectSessionContainer: () => ({known: true, containerId: reused ? target : null}),
- verifyStoppedSessionContainerForReplacement: () => false,
+ verifySessionContainerForReplacement: () => false,
  ensureClipboard: async () => null, validateClipboard: async selected => selected,
  clipboardPortFile: () => join(root, 'clipboard.port'), clipboardConnection: () => ({}),
  assertReadable: () => undefined, worktreeMounts: () => [], containerName: () => 'ccc-isolated-library',

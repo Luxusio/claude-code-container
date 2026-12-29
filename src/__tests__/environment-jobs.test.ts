@@ -5,16 +5,17 @@ import ts from "typescript";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ContainerExecPorts, ContainerStartOptions } from "../container/ports/container-exec.js";
 import { ContainerReplacementDeclinedError } from "../container/domain/container-replacement.js";
+import { ContainerRestartRequiredError } from "../container-restart-guidance.js";
 import { prepare } from "../environment/composition/container-jobs.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
 // The job with stand-ins for Docker and for the container start behind it. environment-container.mjs checks the real ones.
-const native = vi.hoisted(() => ({start:vi.fn(),container:{state:"stopped",claims:[]} as object,restart:new Error("restart it"),options:undefined as object | undefined}));
+const native = vi.hoisted(() => ({start:vi.fn(),container:{state:"stopped",claims:[]} as object,options:undefined as object | undefined}));
 vi.mock("../environment/adapters/container.js",async original => ({...await original<object>(),observeContainer:() => native.container}));
 vi.mock("../container-runtime.js",async original => ({...await original<object>(),
     getRuntimeInvocation:() => ({}),runWithNativeRuntimeInvocation:(_:object,run: () => unknown) => run()}));
 vi.mock("../container/composition/container-exec.js",async original => ({...await original<object>(),
-    createNativeContainerExecPorts:() => ({prepareContainer:() => ({start:native.start,initialize() {}}),isRestartRequired:(error: unknown) => error === native.restart})}));
+    createNativeContainerExecPorts:() => ({prepareContainer:() => ({start:native.start,initialize() {}}),isRestartRequired:() => false})}));
 vi.mock("../container/application/container-exec.js",async original => ({...await original<object>(),
     createContainerExec:(ports: ContainerExecPorts<string>) => ({async exec(path: string, _command: string[], options: object) {
         native.options = options;
@@ -28,9 +29,12 @@ afterEach(() => { vi.unstubAllEnvs(); vi.clearAllMocks(); rmSync(home,{recursive
 const job = {id:"1",action:"prepare" as const,root:"/app",profile:"work",container:"ccc-app",accepted:[]};
 
 it("asks nobody, and says so when the container cannot be used without a new one", async () => {
-    for (const refusal of [new ContainerReplacementDeclinedError("it may do everything"),native.restart]) {
+    for (const [refusal,code] of [[new ContainerReplacementDeclinedError("To make it anew, answer y","it may do everything"),"replace-needed"],
+        [new ContainerRestartRequiredError("it may do everything","/app","docker"),"replace-needed"],
+        // Another session keeps it from being started again. Nothing has to be deleted for that.
+        [new ContainerRestartRequiredError("it may do everything","/app","docker","work","restart"),"container-restart"]] as const) {
         native.start.mockImplementationOnce(() => { throw refusal; });
-        await expect(prepare(job,() => {},() => {})).rejects.toMatchObject({code:"replace-needed",message:refusal.message});
+        await expect(prepare(job,() => {},() => {})).rejects.toMatchObject({code,message:"it may do everything"});
         expect(native.options).toEqual({interactive:false});
     }
     native.start.mockImplementationOnce(() => { throw new Error("no space"); });
