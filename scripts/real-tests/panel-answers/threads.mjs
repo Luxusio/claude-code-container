@@ -104,6 +104,13 @@ export const parts = {
         await main.getByRole("button",{name:"허락",exact:true}).waitFor({state:"detached"});
         assert.equal(await main.getByRole("log").evaluate(e => e === document.activeElement),true);
     },
+    async "a conversation that is open elsewhere and could not be read does not ask for words"(t) {
+        const {open,beside} = await begin(t,read([thread("b",{open:true})]));
+        await t.on("threadTalk",{answer:{entries:[],readable:false}});
+        await open("b");
+        await beside.getByText("이 대화의 기록을 읽지 못했습니다.").waitFor();
+        assert.equal(await beside.getByText("말을 보내면").count(),0);
+    },
     async "the focus, an open menu and a click that has begun stay in the list while threads change"(t) {
         const {news} = await begin(t,read([thread("a"),thread("b")])), row = id => t.page.locator(`.thread-list .thread-row:has([data-thread="${id}"])`);
         const active = () => t.page.evaluate(() => document.activeElement.ariaLabel ?? document.activeElement.className), menu = t.page.locator(".thread-list .ui-menu:popover-open");
