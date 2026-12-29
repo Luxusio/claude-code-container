@@ -3,6 +3,7 @@ import type { PanelModule, RequestError, Scope } from "../app/contract";
 import { explain, placeOfNext, type Explained } from "../app/errors";
 import { page } from "../app/page";
 import { empty, h, iconButton, loading, notice, row, select, setOptions, restFocus, type Child, setTip } from "../ui";
+import { pressing } from "../ui/organisms/late";
 import { copyName } from "./copies";
 import { reading } from "./reading";
 import { openFile } from "./selection";
@@ -24,6 +25,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     const head = h("div",{class:"file-bar"}), problem = h("div",{class:"file-problem",attrs:{"aria-live":"polite"}}), tree = h("div",{class:"file-list"});
     const name = h("strong",{class:"ui-clip"}), copies = select([],{label:"작업 사본",onchange(checkout) { scope = {...scope,checkout}; draw(); }});
     const reload = iconButton("refresh","파일 목록 새로고침",() => refresh(true));
+    const pressed = pressing(tree,() => undefined);
     head.append(name,copies,reload);
     root.append(h("div",{class:"files"},head,problem,tree));
 
@@ -75,7 +77,8 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         // The user moved to another folder, or closed this one.
         if (signal.aborted || target.hidden) return;
         const state = JSON.stringify([entries,truncated]), before = shown.get(target);
-        if (before?.state === state) return;
+        // Under the mouse nothing moves. The next look shows it.
+        if (before && (before.state === state || pressed())) return;
         const rows = new Map(entries.map(e => {
             const key = e.kind + "/" + e.name;
             return [key,before?.rows.get(key) ?? entry(folder ? folder + "/" + e.name : e.name,e)];

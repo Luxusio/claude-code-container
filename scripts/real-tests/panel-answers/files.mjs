@@ -158,6 +158,18 @@ export const parts = {
         await t.page.locator(".editor").getByRole("button",{name:"다시 시도"}).waitFor();
         assert.doesNotMatch(await said(),/처리/);
     },
+    async "a new file in the list does not take the click from the one that is being pressed"(t) {
+        await begin(t);
+        const again = async () => { await t.page.getByRole("button",{name:"파일 목록 새로고침"}).evaluate(b => { b.click(); }); await t.settle(); };
+        await row(t,"b.txt").hover();
+        await t.page.mouse.down();
+        await t.on("fileList",{answer:list(["a.txt","a1.txt","a2.txt","b.txt"])});
+        await again();
+        await t.page.mouse.up();
+        await t.page.locator(".editor .file-bar strong").getByText("b.txt").waitFor();
+        await again();
+        assert.equal(await t.page.locator(".file-list [data-path]").count(),4);
+    },
     async "closing a message keeps the focus on the screen"(t) {
         await begin(t);
         await t.on("fileRead",{failure:{code:"file-binary",text:"Binary files cannot be edited."}});
