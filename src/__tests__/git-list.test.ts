@@ -175,6 +175,20 @@ it("says in the graph that there are more changes than the list has", async () =
     expect(await line(false)).toBe("작업 중인 변경 1500개1000500");
 });
 
+it("asks for the width of the graph once and not for every line, because the browser arranges the whole page for each answer", async () => {
+    const rows = Array.from({length:30},(_,i) => ({sha:"s" + i,parents:[],lane:0,through:[],into:[],out:[],refs:[],author:"A",at:0,subject:"t"}));
+    const graph = new GraphView({changes:() => ({edited:0,added:0,removed:0}),working:() => true,labels:() => [],choices:{change() { /* nothing is chosen */ },now:() => () => true},
+        attempt:async (_: string, run: (current: () => boolean) => Promise<void>) => { await run(() => true); return true; },load:async ({count}: {count: number}) => ({graph:"g",total:30,rows:count > 1 ? rows : []})} as never);
+    roomy(graph.body);
+    const width = vi.fn(() => 500);
+    Object.defineProperty(graph.body,"clientWidth",{get:width});
+    await graph.reload(() => true);
+    await vi.waitFor(() => { expect(inPage(graph.body).textContent).toContain("t"); });
+    width.mockClear();
+    graph.redraw();
+    expect(width.mock.calls.length).toBeLessThan(4);
+});
+
 it("leaves the lines as they are while the user holds one, so that the click reaches it", () => {
     vi.useFakeTimers();
     const page = new EventTarget();

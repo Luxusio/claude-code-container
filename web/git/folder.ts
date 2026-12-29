@@ -50,6 +50,8 @@ export class Folder {
     private stale = true;
     private reads = new AbortController();
     private timer = 0;
+    /** Until the next look. Slower for repositories that need long to answer. */
+    private pause = 3000;
     /** How many changes run or are being prepared, by folder. One that takes long in a folder is no reason to wait in another one. */
     private readonly working = new Map<string | undefined,number>();
     /** Folders whose next state comes from a change made here, so nobody has to be told that something else changed a file. */
@@ -163,15 +165,15 @@ export class Folder {
         this.refs = undefined;
         this.missed = false;
     }
-    /** `listed`: folders or sessions of the project may be different. `touched`: this repository is. */
-    news(listed: boolean, touched: boolean) {
+    /** `listed`: folders or sessions of the project may be different. `touched`: this repository is. `heard`: a look has found that. */
+    news(listed: boolean, touched: boolean, heard = false) {
         this.stale ||= listed || touched;
         if (!this.visible) return;
         if (listed) {
             void this.loadRepositories();
             void this.loadReferences();
         }
-        if (touched) void this.poll();
+        if (touched) void this.poll(heard);
     }
     forgetRepositories() {
         this.repositories = [];
@@ -198,13 +200,15 @@ export class Folder {
         // Cut off by hiding the panel, it is read again when the panel is shown.
         else if (!signal.aborted) this.host.none(listed ? "연결된 폴더가 없습니다." : undefined);
     }
-    /** Reads the real state. While the panel is visible it asks again, slower for repositories that need long to answer. */
-    async poll() {
+    /** Reads the real state, and while the panel is visible it asks again. `heard`: only what the look has found that told of a change. */
+    async poll(heard = false) {
         clearTimeout(this.timer);
         if (!this.visible || !this.checkout) return;
         const here = this.choices.now("folder"), {signal} = this, started = performance.now(), {checkout} = this, own = this.own.has(checkout), turn = ++this.looks;
         try {
-            const next = await this.read<Status | {unchanged: true}>("gitStatus",this.status ? {known:this.status.stamp} : {});
+            const next = await this.read<Status | {unchanged: true}>("gitStatus",{...(this.status ? {known:this.status.stamp} : {}),...(heard ? {heard} : {})})
+                // Only the look itself, not the history that is read and drawn for it.
+                .finally(() => { if (!heard) this.pause = Math.min(60000,Math.max(3000,(performance.now() - started) * 8)); });
             if (!here()) return;
             this.host.readable();
             // Several looks can be on their way at once. An earlier one that answers late does not bring back an old state.
@@ -215,7 +219,7 @@ export class Folder {
         if (own && !this.working.has(checkout)) this.own.delete(checkout);
         if (!here() || !this.visible) return;
         clearTimeout(this.timer);
-        this.timer = window.setTimeout(() => void this.poll(),Math.min(60000,Math.max(3000,(performance.now() - started) * 8)));
+        this.timer = window.setTimeout(() => void this.poll(),this.pause);
     }
     /** The state of now, also while the panel is hidden and reads nothing for itself. */
     now() { return this.app.request<Status>("gitStatus",{project:this.scope.project,checkout:this.checkout}); }

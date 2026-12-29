@@ -69,6 +69,23 @@ it("answers after a change with what is there after it, also while an earlier lo
     expect((await early).changes.map(row => row.layer)).toEqual(["unstaged"]);
 });
 
+it("answers whoever heard of a change with what the look has found that told of it, so that looks do not cause each other", async () => {
+    save("a","1\n");
+    const {stamp} = await f.status(), looks = () => vi.mocked(looking.snapshot).mock.calls.length, told = () => box.seen.filter(e => e.type === "git.changed" && e.data?.outside).length;
+    box.put("b","1\n");
+    const found = await f.status(), before = looks();
+    expect([told(),found.changes.map(row => row.path)]).toEqual([1,["b"]]);
+    // The program goes on changing files while everybody hears of the first one.
+    box.put("c","1\n");
+    expect(await f.api<Status>("gitStatus",{known:stamp,heard:true})).toEqual(found);
+    expect(await f.api("gitStatus",{known:found.stamp,heard:true})).toEqual({unchanged:true});
+    expect([looks(),told()]).toEqual([before,1]);
+    // Whoever asks by themselves gets the state of now, and so does everybody after a change made here.
+    expect((await f.status()).changes.map(row => row.path)).toEqual(["b","c"]);
+    await f.stage(await f.rows("b"));
+    expect((await f.api<Status>("gitStatus",{heard:true})).changes.map(row => row.layer).sort()).toEqual(["staged","untracked"]);
+});
+
 it("does not guess the folder of a session that did not name one", async () => {
     save("a","1\n"); box.git("branch","job");
     box.running.push({id:"old",title:"older client",state:"running",refs:{}});
