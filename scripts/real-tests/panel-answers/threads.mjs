@@ -96,6 +96,14 @@ export const parts = {
         await t.page.locator(".thread-main").getByLabel("둘? 직접 쓰기").waitFor();
         assert.deepEqual([await field.inputValue(),await field.evaluate(e => e === document.activeElement)],["아니",true]);
     },
+    async "the focus stays in the conversation when a question there is answered"(t) {
+        const {news} = await begin(t,read([thread("a",{state:"waiting",runs:true,session:"s",asks:[{id:"q",tool:"Bash",about:{command:"ls"}}]})])), main = t.page.locator(".thread-main");
+        await t.on("talkAnswer",{answer:null});
+        await main.getByRole("button",{name:"허락",exact:true}).press("Enter");
+        await news(read([thread("a",{runs:true,session:"s"})]));
+        await main.getByRole("button",{name:"허락",exact:true}).waitFor({state:"detached"});
+        assert.equal(await main.getByRole("log").evaluate(e => e === document.activeElement),true);
+    },
     async "the focus, an open menu and a click that has begun stay in the list while threads change"(t) {
         const {news} = await begin(t,read([thread("a"),thread("b")])), row = id => t.page.locator(`.thread-list .thread-row:has([data-thread="${id}"])`);
         const active = () => t.page.evaluate(() => document.activeElement.ariaLabel ?? document.activeElement.className), menu = t.page.locator(".thread-list .ui-menu:popover-open");

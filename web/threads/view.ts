@@ -335,8 +335,11 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
             return element;
         });
         for (const id of askCards.keys()) if (!waiting.some(t => t.id === id)) askCards.delete(id);
+        const had = asked.contains(document.activeElement);
         for (const element of [...asked.children]) if (!wanted.includes(element as HTMLElement)) element.remove();
         for (const [i,element] of wanted.entries()) if (asked.children[i] !== element) keepPut(asked,element,asked.children[i] ?? null);
+        // Its question is answered. In the field for words the rest of an answer to a question that another window answered would be sent as words.
+        if (had && !asked.contains(document.activeElement)) talk.root.querySelector<HTMLElement>('[role="log"]')?.focus({preventScroll:true});
     }
     const askCards = new Map<string,{key: string; element: HTMLElement}>();
     function askOf(thread: ShownThread) {
