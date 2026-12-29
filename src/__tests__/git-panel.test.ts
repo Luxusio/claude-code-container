@@ -128,20 +128,23 @@ it("looks again as soon as a look takes long, not as what is read and drawn for 
     } finally { vi.useRealTimers(); }
 });
 
-it("lets the next change begin as soon as the state is known, while the history of it is still being read", async () => {
+it("lets the next change begin as soon as the state and its branches are known, while its history is still being read", async () => {
     vi.stubGlobal("window",{setTimeout:() => 0});
-    const ignore = () => { /* not part of this test */ }, request = async (action: string) => action === "gitRepositories" ? {repositories:[{checkout:"c",name:"app"}]} : state("1");
-    let read = ignore, drawn = false;
+    const ignore = () => { /* not part of this test */ }, refs = {branches:[]};
+    let read = ignore, list = ignore, drawn = false;
+    const branches = new Promise<unknown>(done => { list = () => { done(refs); }; });
+    const request = (action: string) => action === "gitReferences" ? branches : Promise.resolve(action === "pluginContributed" ? {contributions:{}} : state("1"));
     const history = new Promise<void>(done => { read = done; });
     const folder: Folder = new Folder({request} as unknown as App,{project:"p"},new Choices(ignore),{draw:ignore,references:ignore,readable:ignore,none:ignore,gone:ignore,
-        failed(error) { throw error; },status:() => history,same:() => history,attempt:(_about,work) => work(() => true).then(() => true)});
+        failed(error) { throw error; },status:() => Promise.all([folder.loadReferences(),history]),same:() => history,attempt:(_about,work) => work(() => true).then(() => true)});
     folder.checkout = "c";
     folder.visible = true;
-    // The first look finds a new state, the second one the same again.
-    for (let i = 0; i < 2; i++) {
-        await folder.hold(() => folder.settle());
-        expect([folder.status?.stamp,folder.busy]).toEqual(["1",false]);
-    }
+    const held = folder.hold(() => folder.settle());
+    await new Promise(done => setImmediate(done));
+    expect([folder.status?.stamp,folder.refs,folder.busy],"what can be pushed depends on the branches").toEqual(["1",undefined,true]);
+    list();
+    await held;
+    expect([folder.refs,folder.busy]).toEqual([refs,false]);
     void folder.poll().then(() => { drawn = true; });
     await new Promise(done => setImmediate(done));
     expect(drawn,"whoever wants to see it as well still waits for it").toBe(false);
@@ -310,7 +313,7 @@ describe("a branch that changes while the user presses",() => {
     async function press(next: Status) {
         const asked: SheetOptions[] = [], said: string[] = [];
         const folder = {status:main,refs:{remoteNames:["origin"],remotes:[{name:"origin/main"}]},repositories:[],checkout:"c",waits:() => new Map(),
-            hold:(work: () => unknown) => work(),async poll() { folder.status = next; }};
+            hold:(work: () => unknown) => work(),async settle() { folder.status = next; }};
         const git = {folder,choices:{now:() => () => true},message:{say:(text: string) => said.push(text),progress:() => () => undefined},ask:async (o: SheetOptions) => { asked.push(o); }};
         inPage(new Remotes(git as unknown as Git).buttons[3]).press();
         await vi.waitFor(() => expect(asked.length + said.length).toBe(1));
