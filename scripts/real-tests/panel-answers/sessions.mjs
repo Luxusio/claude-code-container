@@ -313,4 +313,33 @@ export const parts = {
         await t.page.keyboard.press("Enter");
         assert.deepEqual(await t.opened(),[["select",{project:"p"}]]);
     },
+    async "a missing session that finishes loading keeps focus off the action button, and hiding the bar keeps focus off body"(t) {
+        await t.on("sessionRead",{held:true});
+        await t.state({projects:[project],sessions:[],listed:"loading"});
+        await t.middle({project:"p",session:"s"});
+        await t.page.locator(".session-info").evaluate(e => { e.tabIndex = -1; e.focus(); });
+        await t.state({listed:"read"});
+        await t.changed();
+        await t.page.getByRole("button",{name:"프로젝트 열기"}).waitFor();
+        assert.match(await t.page.evaluate(() => document.activeElement.className),/session-info/);
+        // When the bar hides while its button had focus, focus does not fall to body.
+        await t.state({sessions:[earlier({runtime:"shell"})]});
+        await t.changed();
+        await t.page.getByRole("button",{name:"같은 설정으로 새 세션"}).focus();
+        await t.state({sessions:[{...earlier({runtime:"shell"}),state:"running"}]});
+        await t.changed();
+        assert.notEqual(await t.page.evaluate(() => document.activeElement.tagName),"BODY");
+    },
+    async "a Docker fallback dialog does not open after the user has moved away"(t) {
+        await t.on("sessionRead",{held:true});
+        await t.on("sessionStart",{held:true});
+        await t.state({projects:[project],sessions:[{...earlier({environment:"docker",profile:"default"}),resumable:true}],visits:0});
+        await t.middle({project:"p",session:"s"});
+        await t.page.getByRole("button",{name:"대화 이어가기"}).click();
+        const call = await t.open("sessionStart");
+        await t.state({visits:1});
+        await t.fail(call.number,{code:"engine-unavailable",kind:"outside",text:"Docker가 꺼져 있습니다."});
+        await t.settle();
+        assert.equal(await t.page.locator("dialog").count(),0);
+    },
 };

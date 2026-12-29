@@ -48,7 +48,7 @@ function overview(app: App, project: Project, shown: () => boolean) {
         h("div",{},h("b",{},folderName(c.path)),h("code",{},c.path),
             c.origin && h("small",{class:"ui-quiet"},folderName(c.origin) + "의 워크트리" + (c.branch ? " · 브랜치 " + c.branch : "")),c.state !== "ready" && h("small",{class:"warn"},states[c.state])),
         c.state === "ready" && button(folderLabel,() => showFolder(app,project.id,c.id),{kind:"quiet",data:{key:"folder " + c.id}}),
-        c.state !== "ready" && button("새 위치 연결",() => void connectFolder(app,project,c.id),{data:{key:"connect " + c.id}}),
+        c.state !== "ready" && button("새 위치 연결",() => void connectFolder(app,project,c.id),{data:{key:"reconnect " + c.id}}),
         project.checkouts.length > 1 && button("연결 해제",() => void disconnect(c),{data:{key:"disconnect " + c.id}}));
     const disconnect = async (c: Project["checkouts"][number]) => {
         const sure = await app.confirm({title:"연결을 해제할까요?",text:c.path + " 폴더와 파일은 삭제하지 않습니다.",action:"연결 해제"});
@@ -96,10 +96,14 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     /** While a session runs there is nothing to say about it here: the list on the left has its state and the heading its place. */
     function sessionBar(s: Session) {
         const own = s.source === "ccc", ended = s.state !== "running";
+        const at = document.activeElement, wasInBar = bar.contains(at);
         bar.hidden = !ended && !reopens(s);
-        const now = JSON.stringify(s), at = document.activeElement;
+        const now = JSON.stringify(s);
         // What is drawn anew under the pointer never gets the click.
-        if (barred === now) return;
+        if (barred === now) {
+            if (wasInBar && bar.hidden && document.activeElement === document.body) restFocus(terminal);
+            return;
+        }
         barred = now;
         const held = next.contains(at) ? (at as HTMLElement).dataset.action : undefined;
         const quiet = (label: string, action: string, run: () => unknown, tip = "") => button(label,run,{kind:"quiet",data:{action},tip});
@@ -107,6 +111,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         next.replaceChildren(...([reopens(s) && quiet("되살리기","reopen",() => reopenSession(app,s)),own && s.resumable && quiet(resumeLabel(s),"resume",() => resumeSession(app,s),resumeTitle(s)),
             own && ended && s.mode !== "pipe" && quiet("같은 설정으로 새 세션","again",() => page().newSession(s.project,s))].filter(e => !!e)));
         if (held !== undefined && !bar.hidden) restFocus(next.querySelector<HTMLElement>(`[data-action="${held}"]`) ?? about);
+        else if (wasInBar && bar.hidden && document.activeElement === document.body) restFocus(terminal);
     }
     function drawPath(s: Session) {
         const above = relations(store.sessions(s.project)).above(s), now = JSON.stringify([s.id,s.title,above.map(a => [a.id,a.title])]);
@@ -150,11 +155,11 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             bar.hidden = true;
             body.hidden = false;
             const listed = store.listed(scope.project), now = [scope.project,listed,!p].join();
-            if (told !== now || changed) {
-                const again = body.contains(document.activeElement);
+            if (told !== now) {
+                const at = document.activeElement, again = body.contains(at), onButton = again && at instanceof Element && !!at.closest("button");
                 body.replaceChildren(listed === "loading" ? loading("세션 목록을 불러오는 중")
                     : empty(absent[listed],listed === "read" && p ? {action:{label:"프로젝트 열기",run:() => { app.select({project:p.id}); }}} : {}));
-                if (again) restFocus(body.querySelector("button") ?? body);
+                if (again) restFocus(onButton ? body.querySelector("button") ?? body : body);
             }
             told = now;
             if (held) restFocus(body);
