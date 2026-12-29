@@ -1,12 +1,14 @@
 /** What xterm knows and its public interface does not tell. */
-interface Line { isWrapped: boolean; getTrimmedLength(): number }
+interface Line { isWrapped: boolean; getTrimmedLength(): number; getWidth(column: number): number; hasContent(column: number): number }
 interface Buffer {
     x: number; y: number; ybase: number; ydisp: number;
     lines: {length: number; get(index: number): Line | undefined; push(line: Line): void; pop(): void};
     addMarker(line: number): {line: number; isDisposed: boolean; dispose(): void};
     getBlankLine(look?: undefined): Line;
 }
-interface Term { cols: number; rows: number; resize(cols: number, rows: number): void }
+/** xterm wraps lines anew from this build of Windows on. */
+const wrapsAgain = 21376;
+interface Term { cols: number; rows: number; options: {windowsPty?: {buildNumber?: number}}; resize(cols: number, rows: number): void }
 
 /**
  * Gives a terminal another size in the way of the newer console of Windows. That console keeps its own copy of the screen, says where every
@@ -17,16 +19,23 @@ interface Term { cols: number; rows: number; resize(cols: number, rows: number):
 export function resizeLikeConsole(term: Term, cols: number, rows: number) {
     const {buffer,buffers} = (term as unknown as {_core: {buffer: Buffer; buffers: {normal: Buffer}}})._core, {lines} = buffer;
     // A program with a screen of its own draws it again by itself.
-    if (buffer !== buffers.normal) return term.resize(cols,rows);
+    // The console of an earlier Windows, which stands in when the newer one cannot be used, draws everything again too.
+    if (buffer !== buffers.normal || (term.options.windowsPty?.buildNumber ?? wrapsAgain) < wrapsAgain) return term.resize(cols,rows);
     const first = lines.get(buffer.ybase);
     if (first) first.isWrapped = false;
     const startOf = (row: number) => { while (row > 0 && lines.get(row)?.isWrapped) row--; return row; };
-    const row = buffer.ybase + buffer.y, cells = (row - startOf(row)) * term.cols + buffer.x, other = cols !== term.cols, atEnd = buffer.ydisp === buffer.ybase;
+    const goesOn = (row: number) => lines.get(row + 1)?.isWrapped === true;
+    // A wide letter that does not fit at the end of a row stands in the next one, and leaves a column that is no part of the text.
+    const cellsIn = (row: number, cols: number) => goesOn(row) && lines.get(row + 1)!.getWidth(0) === 2 && !lines.get(row)!.hasContent(cols - 1) && lines.get(row)!.getWidth(cols - 1) === 1 ? cols - 1 : cols;
+    const row = buffer.ybase + buffer.y, other = cols !== term.cols, atEnd = buffer.ydisp === buffer.ybase;
     const top = buffer.addMarker(buffer.ybase);
+    let cells = buffer.x;
+    for (let i = startOf(row); i < row; i++) cells += cellsIn(i,term.cols);
     term.resize(cols,rows);
-    const last = buffer.ybase + buffer.y;
+    let last = buffer.ybase + buffer.y;
+    if (other) for (last = startOf(last); goesOn(last) && cells >= cellsIn(last,cols); last++) cells -= cellsIn(last,cols);
     // Text that just fills its rows has the cursor at the beginning of the next one there, and xterm leaves it at the end.
-    const fills = other && cells > 0 && cells / cols === last - startOf(last) + 1 && !lines.get(last + 1)?.getTrimmedLength();
+    const fills = other && cells === cols && !lines.get(last + 1)?.getTrimmedLength();
     const cursor = fills ? last + 1 : last, begin = Math.max(top.isDisposed ? buffer.ybase : top.line,cursor - rows + 1);
     top.dispose();
     // A full store drops its first row for each new one.
@@ -37,7 +46,6 @@ export function resizeLikeConsole(term: Term, cols: number, rows: number) {
     buffer.y = cursor - begin;
     buffer.ydisp = atEnd ? buffer.ybase : Math.min(buffer.ydisp,buffer.ybase);
     kept.dispose();
-    const now = buffer.ybase + buffer.y;
-    if (fills) lines.get(now)!.isWrapped = true;
-    if (Math.floor(cells / cols) === now - startOf(now)) buffer.x = cells % cols;
+    if (fills) lines.get(buffer.ybase + buffer.y)!.isWrapped = true;
+    if (other) buffer.x = fills ? 0 : Math.min(cells,cols - 1);
 }
