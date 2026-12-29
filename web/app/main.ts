@@ -187,7 +187,7 @@ function create(run: (part: Awaited<ReturnType<typeof creating>>) => Promise<voi
 }
 const newProject = (back?: Element | null) => create(m => m.createProject(app,back));
 const newSession = (project?: string, like?: Session, back?: Element | null) => create(m => project ? m.createSession(app,project,like,back) : m.createLoose(app,back));
-setPage({app,store,connection,terminal:{request:connection.request,image:connection.image,client,ended:() => { /* `session.ended` updates the list */ }},newSession,open:id => openTool(id),failed});
+setPage({app,store,connection,terminal:{request:connection.request,image:connection.image,client,ended:() => { /* `session.ended` updates the list */ }},newSession,open:(id,scope) => openTool(id,scope),failed});
 
 const sidebar = createSidebar(app,store,{newProject,newSession:(project,back) => newSession(project,undefined,back)});
 const setTitle = attend(app,store,sidebar.notices);

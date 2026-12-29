@@ -26,7 +26,8 @@ function reach<T>(use: () => T): T {
     catch (error) {
         if (error instanceof UnsafeFile) throw unsafe[error.trouble]();
         if (isOneOf(error,["ENOENT","ENOTDIR","ENAMETOOLONG"])) throw missing();
-        if (isOneOf(error,["EACCES","EPERM","EBUSY"])) throw new ServerError("file-unreadable","CCC may not read this file or folder. Change its permissions.");
+        if (isOneOf(error,["EACCES","EPERM"])) throw new ServerError("file-unreadable","CCC may not read this file or folder. Change its permissions.");
+        if (isOneOf(error,["EBUSY"])) throw new ServerError("busy","Another program is using this file or folder. Close it there, then try again.");
         if (isOneOf(error,["ELOOP"])) throw linked();
         throw error;
     }
@@ -49,10 +50,15 @@ const inFolder = <T>(use: () => T): T => writing(() => {
     }
 },() => new ServerError("folder-readonly","The folder of this file is write-protected. Nothing was saved."));
 
+/** `.git`, Windows trailing dots/spaces, and NTFS 8.3 short names (both `GIT~n` and hash-collision `GIxxxx~n`). */
+const isGitName = (name: string) => /^(\.git|git~\d+|gi[0-9a-f]{4}~\d+)$/i.test(name.replace(/[. ]+$/,""));
+const isWinDevice = (name: string) => /^(con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[1-9\u00b9\u00b2\u00b3])( *\.|$)/i.test(name.replace(/[. ]+$/,""));
+
 function partsOf(path: string) {
     const parts = reach(() => plainParts(path));
     // Hooks and configuration in there run programs. The Git panel is the way to change a repository.
-    if (parts.some(p => /^(\.git[. ]*|git~\d+)$/i.test(p))) throw new ServerError("file-refused","Git's own data is not edited here.");
+    if (parts.some(isGitName)) throw new ServerError("file-refused","Git's own data is not edited here.");
+    if (process.platform === "win32" && parts.some(isWinDevice)) throw new ServerError("file-refused","Only ordinary files can be opened.");
     return parts;
 }
 /** A link anywhere on the way is refused, because it could lead into another project. */
@@ -72,7 +78,7 @@ function open(root: string, path: string) {
 }
 
 export function listFolder(root: string, folder: string): {entries: Entry[]; truncated: boolean} {
-    const all = within(root,folder,held => reach(() => listIn(held))).filter(e => e.name.toLowerCase() !== ".git");
+    const all = within(root,folder,held => reach(() => listIn(held))).filter(e => !isGitName(e.name));
     const entries = all.flatMap((e): Entry[] => {
         const kind = e.isDirectory() ? "folder" : e.isFile() ? "file" : e.isSymbolicLink() ? "link" : undefined;
         return kind ? [{name:e.name,kind}] : [];
@@ -112,7 +118,10 @@ export function writeText(root: string, path: string, text: string, expected: st
     const wanted = Buffer.from(text,"utf8"), revision = digest(wanted);
     if (wanted.length > maxBytes) throw new ServerError("file-large","Only text files up to 2 MB can be saved.");
     if (expected === null) create(root,path,wanted,mode); else replace(root,path,wanted,expected);
-    if (digest(open(root,path).bytes) !== revision) throw new ServerError("unconfirmed","The saved content could not be confirmed. Read the file again.");
+    let confirmed: Buffer;
+    try { confirmed = open(root,path).bytes; }
+    catch { throw new ServerError("unconfirmed","The saved content could not be confirmed. Read the file again."); }
+    if (digest(confirmed) !== revision) throw new ServerError("unconfirmed","The saved content could not be confirmed. Read the file again.");
     return {revision};
 }
 function replace(root: string, path: string, wanted: Buffer, expected: string) {

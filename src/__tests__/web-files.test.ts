@@ -37,7 +37,17 @@ it("never leaves the selected checkout: no parent paths, links, Git data or fore
         await expect(call("fileWrite",{...at,path,text:"x",revision:"0".repeat(64)}),path).rejects.toMatchObject({code:"file-link"});
     }
     await expect(call("fileList",{...at,folder:"linked"})).rejects.toMatchObject({code:"file-link"});
-    for (const path of [".git/config",".GIT/config",".git./config"]) await expect(call("fileRead",{...at,path}),path).rejects.toMatchObject({code:"file-refused"});
+    for (const path of [".git/config",".GIT/config",".git./config","git~1/config","GIT~1./config","git~1 /config","gi7eba~1/config","GI7EBA~1./config"])
+        await expect(call("fileRead",{...at,path}),path).rejects.toMatchObject({code:"file-refused"});
+    writeFileSync(join(home,"a/.gitignore"),"node_modules\n");
+    mkdirSync(join(home,"a/.github"),{recursive:true});
+    writeFileSync(join(home,"a/.github/ci.yml"),"name: ci\n");
+    expect((await call("fileRead",{...at,path:".gitignore"})).text).toBe("node_modules\n");
+    expect((await call("fileRead",{...at,path:".github/ci.yml"})).text).toBe("name: ci\n");
+    if (process.platform === "win32") {
+        for (const path of ["CON","NUL","AUX.txt","COM1.js","lpt9 .","CON .txt","NUL   .js","CONIN$","CONOUT$"])
+            await expect(call("fileRead",{...at,path}),path).rejects.toMatchObject({code:"file-refused"});
+    }
     await expect(call("fileRead",{project:a.id,checkout:b.checkouts[0].id,path:"private.txt"})).rejects.toMatchObject({code:"unknown-checkout"});
     await expect(call("fileRead",{...at,path:"src"})).rejects.toMatchObject({code:"file-refused"});
     expect(readFileSync(join(home,"b/private.txt"),"utf8")).toBe("other project");

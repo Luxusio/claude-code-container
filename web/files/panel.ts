@@ -24,11 +24,23 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     const head = h("div",{class:"file-bar"}), problem = h("div",{class:"file-problem",attrs:{"aria-live":"polite"}}), tree = h("div",{class:"file-list"});
     const name = h("strong",{class:"ui-clip"}), copies = select([],{label:"작업 사본",onchange(checkout) { scope = {...scope,checkout}; draw(); }});
     const reload = iconButton("refresh","파일 목록 새로고침",() => refresh(true));
-    let missed = false;
+    let missed = false, missedProblem = false;
+    let pendingProblem: {has: boolean; error?: unknown} | undefined;
+    const turns = new WeakMap<HTMLElement,number>();
+    const nextTurn = (target: HTMLElement) => { const n = (turns.get(target) ?? 0) + 1; turns.set(target,n); return n; };
+    const copiesOpen = () => copies.getAttribute("aria-expanded") === "true";
+    head.addEventListener("toggle",event => { if ((event as ToggleEvent).newState === "closed") queueMicrotask(() => { if (!copiesOpen()) draw(); }); },true);
     const pressed = pressing(tree,() => {
         if (!missed || pressed()) return;
         missed = false;
         if (visible && loaded) void refresh();
+    });
+    const pressedProblem = pressing(problem,() => {
+        if (!missedProblem || pressedProblem()) return;
+        missedProblem = false;
+        const next = pendingProblem;
+        pendingProblem = undefined;
+        if (next && visible) tell(next.has ? next.error : undefined);
     });
     head.append(name,copies,reload);
     root.append(h("div",{class:"files"},head,problem,tree));
@@ -38,29 +50,30 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         const {project,checkout} = scope;
         if (kind === "link") return h("div",{class:"link"},row({title:name,detail:"링크 · 열지 않음",tip:path}));
         if (kind === "file") return row({title:name,tip:path,data:{path},open() {
-            page().open("editor");
+            page().open("editor",{project:project!,checkout:checkout!});
             openFile({project:project!,checkout:checkout!,path,from:store.scope()});
         }});
         const children = h("div",{class:"children",hidden:true}), {signal} = abort;
         const line = row({title:name,tip:path,data:{path},expanded:false,async open() {
             children.hidden = !children.hidden;
             line.firstElementChild!.setAttribute("aria-expanded",String(!children.hidden));
+            const mine = nextTurn(children);
             if (children.hidden) {
                 shown.delete(children);
                 children.replaceChildren();
                 return;
             }
             try { await list(path,children); }
-            catch (error) { if (!signal.aborted) tell(error); }
+            catch (error) { if (!signal.aborted && !children.hidden && (turns.get(children) ?? 0) === mine) tell(error); }
         }});
         return h("div",{},line,children);
     }
     /** Shows one folder. It says itself why it cannot be read. Throws what is no matter of this folder, or no news about it. */
     async function list(folder: string, target: HTMLElement) {
-        const {signal} = abort;
-        try { await read(folder,target); }
+        const {signal} = abort, mine = turns.get(target) ?? 0;
+        try { await read(folder,target,mine); }
         catch (error) {
-            if (signal.aborted || target.hidden) return;
+            if (signal.aborted || target.hidden || (turns.get(target) ?? 0) !== mine) return;
             const before = shown.get(target), code = codeOf(error);
             if (before?.failed === code) return;
             // What was read stays while the server is away. A folder that was closed to CCC has nothing to show.
@@ -75,12 +88,12 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         }
     }
     /** Entries that are still there keep their element, so open folders, the focus and the place in the list stay. */
-    async function read(folder: string, target: HTMLElement) {
+    async function read(folder: string, target: HTMLElement, mine: number) {
         const {project,checkout} = scope, {signal} = abort;
         if (!project || !checkout) return;
         const {entries,truncated} = await app.request<{entries: Entry[]; truncated: boolean}>("fileList",{project,checkout,folder},signal);
         // The user moved to another folder, or closed this one.
-        if (signal.aborted || target.hidden) return;
+        if (signal.aborted || target.hidden || (turns.get(target) ?? 0) !== mine) return;
         const state = JSON.stringify([entries,truncated]), before = shown.get(target);
         // Under the mouse nothing moves. The next look shows it.
         if (before && before.state === state) return;
@@ -100,12 +113,22 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         shown.set(target,{state,rows});
     }
     /** A failure that belongs to no folder. The list below keeps what it had. */
-    function tell(error?: unknown) {
-        const text = error === undefined ? undefined : explain(error);
-        const same = text && problem.dataset.code === codeOf(error);
-        if (same) return;
+    function tell(error?: unknown, force = false) {
+        const text = error === undefined ? undefined : explain(error), code = text ? codeOf(error) : "";
+        if (problem.dataset.code === code && !!text === !!problem.childElementCount) {
+            missedProblem = false;
+            pendingProblem = undefined;
+            return;
+        }
+        if (!force && problem.childElementCount > 0 && pressedProblem()) {
+            missedProblem = true;
+            pendingProblem = {has:error !== undefined,error};
+            return;
+        }
+        missedProblem = false;
+        pendingProblem = undefined;
         const focused = problem.contains(document.activeElement);
-        problem.dataset.code = text ? codeOf(error) : "";
+        problem.dataset.code = code;
         problem.replaceChildren(...(text ? [why(text)] : []));
         if (focused) restFocus(tree);
     }
@@ -115,7 +138,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         shown.delete(tree);
         tree.replaceChildren(...content.filter(c => !!c) as (Node | string)[]);
         if (focused) restFocus(tree);
-        tell();
+        tell(undefined,true);
     }
     async function load() {
         if (!visible) return;
@@ -158,7 +181,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         const own = all.find(c => c.id === scope.checkout);
         known = own?.id;
         const state = JSON.stringify(all);
-        if (state !== drawn) {
+        if (state !== drawn && !copiesOpen()) {
             drawn = state;
             setOptions(copies,all.map(c => ({value:c.id,label:copyName(all,c)})));
         }
@@ -167,12 +190,20 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         name.hidden = !copies.hidden;
         if (chosen && copies.hidden) restFocus(name);
         name.textContent = own ? copyName(all,own) : "파일";
-        if (own) copies.value = own.id;
+        if (own && !copiesOpen()) copies.value = own.id;
         setTip(name,own?.path); setTip(copies,own?.path);
         if (loaded !== scope.project + "/" + scope.checkout) void load();
     }
+    function hasFailed() {
+        if (shown.get(tree)?.failed || problem.dataset.code) return true;
+        for (const button of tree.querySelectorAll<HTMLElement>('[aria-expanded="true"]')) {
+            const children = button.parentElement?.nextElementSibling as HTMLElement | null;
+            if (children && shown.get(children)?.failed) return true;
+        }
+        return false;
+    }
     const off = store.on(draw);
-    const back = page().connection.onChange(({online}) => { if (online && visible && shown.get(tree)?.failed) void refresh(); });
+    const back = page().connection.onChange?.(({online}) => { if (online && visible && hasFailed()) void refresh(); });
     return {
         setVisible(next) {
             visible = next;
@@ -190,6 +221,6 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             scope = next;
             draw();
         },
-        dispose() { off(); back(); clearTimeout(timer); abort.abort(); },
+        dispose() { visible = false; off(); back?.(); clearTimeout(timer); abort.abort(); },
     };
 };

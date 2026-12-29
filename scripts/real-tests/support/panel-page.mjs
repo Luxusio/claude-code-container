@@ -55,20 +55,22 @@ const app = {request:send,say,failed:fail,confirm:async question => { said.push(
         }}});
         close = toast(made,{stay:true,key});
     }})};
-const connection = {request:send,start() {},reachable:async () => true,online:() => true,onChange(listener) { connected.add(listener); return () => connected.delete(listener); },
+let isOnline = true;
+const connection = {request:send,start() {},reachable:async () => true,online:() => isOnline,onChange(listener) { connected.add(listener); return () => connected.delete(listener); },
     file:(project,name,blob,signal) => send("file",{project,name},signal)};
 let state = {projects:[],sessions:[],options:{defaultTool:"claude",missing:[]}};
 let shownHome = {elsewhere:[]};
 const store = {home:() => shownHome,setHome(next) { shownHome = next; },rows:() => ({active:[],archived:[]}),projects:() => state.projects,project:id => state.projects.find(p => p.id === id),sessions:id => state.sessions.filter(s => s.project === id),
-    session:(project,id) => state.sessions.find(s => s.project === project && s.id === id),scope:() => state.scope ?? {},listed:() => state.listed ?? "read",visits:() => state.visits ?? 0,
+    session:(project,id) => state.sessions.find(s => s.project === project && s.id === id),scope:() => state.scope ?? {},listed:() => state.listed ?? "read",visits:() => state.visits ?? 0,known:() => true,
     load:async () => undefined,loadSessions:async () => undefined,loadOptions:async () => state.options,put() {},on(listener) { drawn.add(listener); return () => drawn.delete(listener); },options:() => state.options};
 const terminal = {request:send,image:async () => ({path:""}),client:"c",ended() {}};
-const shared = {app,connection,terminal,newSession() {},open:panel => opened.push([panel]),failed:fail};
+const shared = {app,connection,terminal,newSession() {},open:(panel,scope) => opened.push(scope ? [panel,scope] : [panel]),failed:fail};
 setPage({...shared,store});
 let host, talk, real, dock;
 const root = document.getElementById("panel");
 globalThis.t = {calls,said,failures,named,opened,questions:[],agrees:true,
     state(next) { state = {...state,...next}; },
+    online(on) { isOnline = on; for (const listener of [...connected]) listener({online:on,replaced:false}); },
     /** The page has read its list of projects. */
     projects() { for (const listener of [...drawn]) listener(); },
     /** The panels hear that the state is another one. */
@@ -195,7 +197,7 @@ export async function openPanels(browser) {
         const t = name => (...given) => page.evaluate(([to,all]) => globalThis.t[to](...all),[name,given]);
         /** What was asked with this name, the earliest first. */
         const calls = action => page.evaluate(wanted => globalThis.t.calls.filter(c => c.action === wanted).map(({number,params,open,gone}) => ({number,params,open:!!open,gone:!!gone})),action);
-        return {page,errors,calls,...Object.fromEntries(["state","on","answer","fail","tell","panel","edit","add","put","scope","visible","close","dirty","talk","talkOf","threads","project","sidebar","go","toast","pluginView","terminal","newSession","newLoose","middle","taskLine","relink","row","dock","dockOpen","toolbar","settings","leaveMenu","bell","beside","projects","newHome","newProject","changed","surface"].map(name => [name,t(name)])),
+        return {page,errors,calls,...Object.fromEntries(["state","online","on","answer","fail","tell","panel","edit","add","put","scope","visible","close","dirty","talk","talkOf","threads","project","sidebar","go","toast","pluginView","terminal","newSession","newLoose","middle","taskLine","relink","row","dock","dockOpen","toolbar","settings","leaveMenu","bell","beside","projects","newHome","newProject","changed","surface"].map(name => [name,t(name)])),
             said:() => page.evaluate(() => globalThis.t.said), failures:() => page.evaluate(() => globalThis.t.failures), opened:() => page.evaluate(() => globalThis.t.opened),
             /** What the failures were said to be about. */
             named:() => page.evaluate(() => globalThis.t.named),

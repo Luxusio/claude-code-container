@@ -1,5 +1,5 @@
 import type { Connection } from "./connection";
-import { RequestError, type App } from "./contract";
+import { RequestError, type App, type Scope } from "./contract";
 import { setPlaces, textOf } from "./errors";
 import type { Session, Store } from "./store";
 import { scopeOf } from "./where";
@@ -13,7 +13,7 @@ export interface Page {
     terminal: TerminalPorts;
     newSession(project: string, like?: Session): void;
     /** Shows a panel of the session screen without changing the project. */
-    open(panel: string): void;
+    open(panel: string, scope?: Scope): void;
     failed(error: unknown): void;
 }
 let current: Page | undefined;

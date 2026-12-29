@@ -75,3 +75,23 @@ it("turns a lost verification read after fileWrite into an unconfirmed save, not
     expect(doneResult).toMatchObject({kind:"unsure",title:"저장됐는지 확인하지 못했습니다"});
     panel.dispose();
 });
+
+it("omits folder reveal action when opening failed due to offline, unknown-checkout, or folder-missing", async () => {
+    const at = {project:"p",checkout:"c"};
+    setPage({store:{scope:() => at,project:() => undefined,on:() => () => undefined},connection:{reachable:async () => true}} as never);
+    let nextCode = "offline";
+    const request = async () => { throw new RequestError(nextCode,"",{},{action:"fileRead"}); };
+    const root = inPage(document.createElement("div")), app = {request,failed:vi.fn()}, panel = mount(root as unknown as HTMLElement,app as unknown as App,at);
+    const buttons = () => root.all.filter(e => e.tag === "button").map(e => e.textContent);
+    for (const code of ["offline","unknown-checkout","folder-missing"]) {
+        nextCode = code;
+        openFile({...at,path:"a.txt",from:at});
+        await settle();
+        expect(buttons().some(label => /탐색기|Finder|폴더 열기/.test(label)),code).toBe(false);
+    }
+    nextCode = "file-binary";
+    openFile({...at,path:"a.xlsx",from:at});
+    await settle();
+    expect(buttons().some(label => /탐색기|Finder|폴더 열기/.test(label)),"file-binary").toBe(true);
+    panel.dispose();
+});

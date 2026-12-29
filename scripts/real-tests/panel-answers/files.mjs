@@ -275,4 +275,116 @@ export const parts = {
         const shown = await status(t).innerText();
         assert.doesNotMatch(shown,/연결이 끊|다시 연결되면/);
     },
+    async "transient open refusals recover on reconnect or ready checkout while permanent refusals stay"(t) {
+        await begin(t);
+        await t.online(false);
+        await t.on("fileRead",{failure:{code:"offline",kind:"outside",text:""}});
+        await row(t,"b.txt").click();
+        await t.page.locator(".editor .file-status").first().getByText("다시 연결되면 이어서 하세요.").waitFor();
+        await t.on("fileRead",reads);
+        await t.online(true);
+        await t.page.locator(".editor .file-bar strong").getByText("b.txt").waitFor();
+        // With a file already open, offline open refusal clears on reconnect without replacing open doc.
+        await t.online(false);
+        await t.on("fileRead",{failure:{code:"offline",kind:"outside",text:""}});
+        await row(t,"a.txt").click();
+        await t.page.locator(".editor .file-status").first().getByText("다시 연결되면 이어서 하세요.").waitFor();
+        await t.on("fileRead",reads);
+        await t.online(true);
+        await t.settle();
+        assert.equal(await t.page.locator(".editor .file-status").first().isHidden(),true);
+        assert.equal(await t.page.locator(".editor .file-bar strong").textContent(),"b.txt");
+        // Permanent file-binary refusal stays across reconnect.
+        await t.on("fileRead",{failure:{code:"file-binary",kind:"state",text:"Binary"}});
+        await row(t,"c.txt").click();
+        await t.page.locator(".editor .file-status").first().getByText("c.txt").waitFor();
+        await t.online(false);
+        await t.online(true);
+        await t.settle();
+        assert.equal(await t.page.locator(".editor .file-status").first().isHidden(),false);
+    },
+    async "Ctrl+S is blocked during conflict or deleted file and stale offline save refusal clears on reconnect"(t) {
+        await begin(t);
+        await open(t,"a.txt");
+        await text(t).click();
+        await t.page.keyboard.type("x");
+        // Offline save refusal clears on reconnect.
+        await t.on("fileWrite",{failure:{code:"offline",kind:"outside",text:""}});
+        await t.page.keyboard.press("Control+s");
+        await status(t).getByText("서버 연결이 끊겼습니다").waitFor();
+        await t.online(true);
+        await t.settle();
+        assert.equal(await status(t).innerText(),"저장하지 않은 변경");
+        // Conflict blocks Ctrl+S while keeping override button working.
+        await t.on("fileRead",{answer:{mode:420,revision:"other",text:"other\n"}});
+        await looks(t);
+        await status(t).getByText("다른 프로그램이 이 파일을 바꿨습니다").waitFor();
+        const before = (await t.calls("fileWrite")).length;
+        await text(t).click();
+        await t.page.keyboard.press("Control+s");
+        await t.settle();
+        assert.equal((await t.calls("fileWrite")).length,before,"Ctrl+S sends no fileWrite during conflict");
+        await t.on("fileWrite",writes);
+        await t.on("fileRead",reads);
+        await status(t).getByRole("button",{name:"내 편집으로 덮어쓰기"}).click();
+        await status(t).getByText("저장하고 디스크 내용을 확인했습니다.").waitFor();
+    },
+    async "switching checkouts updates status action closures and non-default checkout passes scope to editor"(t) {
+        const copies = [{id:"c",path:"/home/me/shop"},{id:"d",path:"/home/me/shop--two"}];
+        await begin(t);
+        await t.state({projects:[{id:"p",name:"가게",checkouts:copies}]});
+        await t.projects();
+        await open(t,"a.txt");
+        await t.on("fileRead",{failure:away});
+        await looks(t);
+        await t.page.locator(".files .ui-select").click();
+        await t.page.getByRole("option",{name:"shop--two"}).click();
+        await t.on("fileRead",reads);
+        await row(t,"a.txt").click();
+        await t.page.locator(".editor .file-bar strong").getByText("a.txt").waitFor();
+        await t.page.locator(".cm-content:visible").waitFor();
+        assert.deepEqual((await t.opened()).filter(([panel]) => panel === "editor").at(-1),["editor",{project:"p",checkout:"d"}]);
+        await t.on("fileRead",{failure:away});
+        await looks(t);
+        await status(t).getByRole("button",{name:"저장소 열기"}).click();
+        assert.deepEqual((await t.opened()).filter(([panel]) => panel === "repositories").at(-1),["repositories",{project:"p",checkout:"d"}]);
+    },
+    async "deleted project dirty file is read-only without repositories step and reconnect retries failed expanded subfolder"(t) {
+        await begin(t);
+        await t.on("fileList",{answer:{entries:[{name:"docs",kind:"folder"},{name:"a.txt",kind:"file"}],truncated:false}});
+        await t.page.getByRole("button",{name:"파일 목록 새로고침"}).click();
+        await t.on("fileList",{failure:{code:"offline",kind:"outside",text:""}});
+        await row(t,"docs").click();
+        await t.page.locator(".file-list .children .ui-notice").waitFor();
+        await t.on("fileList",{answer:"=>(asked.folder === 'docs' ? {entries:[{name:'sub.txt',kind:'file'}],truncated:false} : {entries:[{name:'docs',kind:'folder'},{name:'a.txt',kind:'file'}],truncated:false})"});
+        await t.online(true);
+        await row(t,"docs/sub.txt").waitFor();
+        // Deleted project dirty file: read-only, no repositories button, 돌아가기 restores view.
+        await open(t,"a.txt");
+        await text(t).click();
+        await t.page.keyboard.type("draft ");
+        await t.state({projects:[{id:"q",name:"다른",checkouts:[{id:"x",path:"/home/me/other"}]}],scope:{project:"q",checkout:"x"}});
+        await t.scope({project:"q",checkout:"x"});
+        await t.projects();
+        await t.page.getByRole("button",{name:"내용 보기"}).click();
+        await status(t).getByText("프로젝트가 삭제되었습니다").waitFor();
+        assert.equal(await status(t).getByRole("button",{name:"저장소 열기"}).count(),0);
+        await t.page.getByRole("button",{name:"돌아가기"}).click();
+        await t.page.getByRole("button",{name:"내용 보기"}).waitFor();
+    },
+    async "narrow 380x500 viewport keeps save bar, editor buffer, and search close button non-overlapping"(t) {
+        await t.page.setViewportSize({width:380,height:500});
+        await begin(t);
+        await open(t,"a.txt");
+        await text(t).click();
+        await t.page.keyboard.press("Control+f");
+        const closeBox = await t.page.locator(".cm-panel.cm-search [name=close]").boundingBox();
+        assert.ok(closeBox && closeBox.width > 0);
+        const others = await t.page.locator(".cm-panel.cm-search .cm-textfield, .cm-panel.cm-search .cm-button, .cm-panel.cm-search label").evaluateAll(els =>
+            els.map(el => el.getBoundingClientRect()).map(({x,y,width,height}) => ({x,y,width,height})));
+        for (const o of others) {
+            const overlap = o.x < closeBox.x + closeBox.width - 1 && o.x + o.width > closeBox.x + 1 && o.y < closeBox.y + closeBox.height - 1 && o.y + o.height > closeBox.y + 1;
+            assert.equal(overlap,false,"search control must not overlap close button");
+        }
+    },
 };

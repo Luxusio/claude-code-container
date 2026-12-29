@@ -50,6 +50,10 @@ const surface = EditorView.theme({
     ".cm-panels.cm-panels-top":{borderBottom:"1px solid var(--border)"},
     ".cm-panels.cm-panels-bottom":{borderTop:"1px solid var(--border)"},
     ".cm-textfield":{backgroundColor:"var(--bg-field)",border:"1px solid var(--border-field)",fontSize:"var(--size-small)"},
+    ".cm-panel.cm-search":{padding:"4px 34px 4px 8px",maxHeight:"45%",overflow:"auto"},
+    ".cm-panel.cm-search [name=close]":{top:"4px",right:"4px",width:"24px",height:"24px",justifyContent:"center",padding:0,margin:0,borderRadius:"var(--radius)",
+        "&:hover":{backgroundColor:"var(--hover)"}},
+    ".cm-panel.cm-search .cm-textfield":{maxWidth:"100%"},
     ".cm-panel.cm-search label":{display:"inline-flex",alignItems:"center",fontSize:"var(--size-small)"},
     // Buttons of the page are `flex`, which would give each one a line of its own.
     ".cm-button":{display:"inline-flex",fontSize:"var(--size-small)",backgroundImage:"none",border:"1px solid var(--border-control)",
@@ -79,11 +83,12 @@ function ownTips(view: EditorView) {
 const brightness = () => EditorView.darkTheme.of(theme() === "dark");
 
 export function edit(parent: HTMLElement, filename: string, doc: string, update: () => void) {
-    const ext = filename.split(".").pop()?.toLowerCase() ?? "";
+    const base = filename.split("/").pop() ?? "", dot = base.lastIndexOf(".");
+    const ext = dot > 0 ? base.slice(dot + 1).toLowerCase() : "";
     const language = /^[cm]?[jt]sx?$/.test(ext) ? javascript({typescript:ext.includes("t"),jsx:ext.endsWith("x")})
         : ext === "json" ? json() : ext === "md" ? markdown() : [];
-    const look = new Compartment();
-    const view = new EditorView({parent,doc,extensions:[surface,words,look.of(brightness()),code,basicSetup,language,EditorView.lineWrapping,
+    const look = new Compartment(), editable = new Compartment();
+    const view = new EditorView({parent,doc,extensions:[surface,words,look.of(brightness()),editable.of(EditorState.readOnly.of(false)),code,basicSetup,language,EditorView.lineWrapping,
         // Any other \r belongs to the file. Text from the clipboard brings none.
         EditorState.lineSeparator.of("\n"),EditorView.clipboardInputFilter.of(text => text.replace(/\r\n?/g,"\n")),
         EditorView.contentAttributes.of({"aria-label":"파일 내용"}),
@@ -94,6 +99,9 @@ export function edit(parent: HTMLElement, filename: string, doc: string, update:
         text: () => view.state.doc.toString(),
         /** Takes over content from the disk. The cursor stays at its text, and undo still leads back to the earlier one. */
         replace: (text: string) => view.dispatch({changes:differences(view.state.doc.toString(),text)}),
+        setReadOnly: (readOnly: boolean) => {
+            if (view.state.readOnly !== readOnly) view.dispatch({effects:editable.reconfigure(EditorState.readOnly.of(readOnly))});
+        },
         focus: () => view.focus(),
         dispose: () => { recolor(); view.destroy(); },
     };

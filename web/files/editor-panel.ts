@@ -5,6 +5,7 @@ import { folderLabel, showFolder } from "../app/folder";
 import { hasKeys, isLetter, shortcut } from "../app/keys";
 import { load, page } from "../app/page";
 import { button, empty, h, loading, notice, restFocus, setButton, type Child, type NoticeContent, type NoticeStep, setTip } from "../ui";
+import { pressing } from "../ui/organisms/late";
 import { copyName } from "./copies";
 import { onOpen, taken, type FileTarget } from "./selection";
 import { decode, encode } from "./text";
@@ -35,12 +36,22 @@ interface Document { target: FileTarget; root: HTMLElement; editor: Editor; revi
     /** The code of that. */
     reason?: string;
     /** Why the disk could not be compared. Gone as soon as that works again. */
-    unread?: Explained }
+    unread?: Explained;
+    /** Error code of the last disk comparison failure. */
+    unreadCode?: string;
+    /** True once the document's project was observed in the store. */
+    knownProject?: boolean;
+    /** Last read-only state synced into the editor instance. */
+    readOnly?: boolean }
 type Why = Omit<Explained,"title"> & {title?: string};
 interface Problem extends Why { steps?: NoticeStep[]; again?(): unknown; check?(): unknown }
 const place = (s: Scope | FileTarget) => s.project + "/" + s.checkout;
 const watchMs = 4000;
-const saves = (event: KeyboardEvent) => (event.metaKey || event.ctrlKey) && isLetter(event,"s");
+const saves = (event: KeyboardEvent) => (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && isLetter(event,"s");
+const idleOf = (mixed: boolean) => mixed ? "줄 끝 문자가 섞인 파일입니다. 기존 줄은 그대로 두고 새 줄만 LF로 저장합니다." : "UTF-8" + (hasKeys() ? " · " + shortcut("S") + "로 저장" : "");
+const folderCodes = new Set(["folder-missing","folder-away","folder-replaced"]);
+const noFolderCodes = new Set(["offline","unknown-checkout","unknown-project","folder-missing","folder-away","folder-replaced"]);
+const uneditableCodes = new Set(["file-unreadable","file-binary","file-large","file-link","file-refused"]);
 /** The focus is on nothing that the user sees. */
 function nowhere() {
     const at = document.activeElement;
@@ -64,7 +75,9 @@ function pathLine(path: string): Child[] {
 
 /** One open file per checkout. An unsaved text stays with its checkout while the user works elsewhere. */
 export const mount: PanelModule["mount"] = (root,app,first) => {
-    let scope: Scope = first, visible = false, timer = 0, wanted = 0;
+    let scope: Scope = first, visible = false, timer: number | undefined, wanted = 0;
+    let viewing: Document | undefined;
+    let refusedOpen: {target: FileTarget; code: string; state?: string; path?: string} | undefined;
     const documents = new Map<string,Document>();
     const name = h("strong",{class:"file-path"}), copy = h("small",{class:"ui-quiet ui-clip"});
     const save = button("저장",() => { void store(); },{kind:"main",data:{action:"save"}});
@@ -77,14 +90,24 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     const refusal = h("div",{class:"file-status",hidden:true,attrs:{"aria-live":"polite"}});
     /** Unsaved texts of folders that left the project. The file list leads to them no more. */
     const left = h("div",{class:"file-status",hidden:true,attrs:{"aria-live":"polite"}});
-    let told = "", titled = "", leftOver = "";
+    let told = "", titled = "", leftOver = "", missedLeft = false;
+    const pressingLeft = pressing(left,() => {
+        if (!missedLeft || pressingLeft()) return;
+        missedLeft = false;
+        drawLeft();
+    });
+    const checkoutOf = ({project,checkout}: FileTarget) => page().store.project(project)?.checkouts.find(c => c.id === checkout);
     /** Where the user can do something about a failure. */
     const stepTo = (next?: Next): NoticeStep[] => next ? [{label:next.label,run:() => app.open(next.panel,placeOfNext(next))}] : [];
     function refuse(target?: FileTarget, error?: unknown) {
-        const why = target && explain(error), {project = "",checkout = "",path = ""} = target ?? {}, focused = refusal.contains(document.activeElement);
+        const why = target && explain(error), code = (error as RequestError | undefined)?.code ?? "";
+        const {project = "",checkout = "",path = ""} = target ?? {}, focused = refusal.contains(document.activeElement);
+        const own = target && checkoutOf(target);
+        refusedOpen = why && target ? {target,code,state:own?.state,path:own?.path} : undefined;
         refusal.hidden = !why;
+        const steps = why ? [...stepTo(why.next),...(noFolderCodes.has(code) ? [] : [{label:folderLabel,run:() => showFolder(app,project,checkout)}])] : [];
         refusal.replaceChildren(...(why ? [notice({...why,title:"‘" + path.split("/").at(-1) + "’ 파일을 여기서 열지 못했습니다"},
-            {again:() => open(target!),close:() => { refuse(); },next:[...stepTo(why.next),{label:folderLabel,run:() => showFolder(app,project,checkout)}]},{strip:true})] : []));
+            {again:() => open(target!),close:() => { refuse(); },next:steps},{strip:true})] : []));
         draw();
         if (focused) rest();
     }
@@ -93,7 +116,14 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     const box = h("div",{class:"editor"},refusal,left,bar,none,coming,buffer,status);
     root.append(box);
 
-    const current = () => documents.get(place(scope));
+    const current = () => viewing ?? documents.get(place(scope));
+    function detached(d: Document): "checkout" | "project" | undefined {
+        const project = page().store.project(d.target.project);
+        if (project) return project.checkouts.some(c => c.id === d.target.checkout) ? undefined : "checkout";
+        if (d.unreadCode === "unknown-project" || d.knownProject || page().store.known?.()) return "project";
+        if (d.unreadCode === "unknown-checkout") return "checkout";
+        return viewing === d ? "checkout" : undefined;
+    }
     /** Not in the text, where the next key would change the file. */
     const rest = () => { restFocus(current() ? name : box); };
     /** Of a closed file only the text of its save counts. */
@@ -111,31 +141,48 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     }
     /** The user went elsewhere. The file stays only if something would be lost with it, also what the disk lost meanwhile. */
     async function leave(key: string, d: Document) {
-        await check(d);
-        if (d.gone || key === place(scope) || unsettled(d)) return;
+        if (!await check(d) || d.gone || d === current() || key === place(scope) || unsettled(d)) return;
         discard(d);
         documents.delete(key);
     }
+    const leaveOthers = () => {
+        for (const [key,d] of documents) if (d !== current() && key !== place(scope) && untouched(d)) void leave(key,d);
+    };
     /** Nothing else on the page leads to this text: its folder is none of the project any more, or the whole project is gone. */
     function unreachable(d: Document) {
-        const project = page().store.project(d.target.project);
-        return d !== current() && unsettled(d) && (!project || project.id === scope.project && !project.checkouts.some(c => c.id === d.target.checkout));
+        const kind = detached(d);
+        if (!kind || d === current() || !unsettled(d)) return false;
+        return kind === "project" || d.target.project === scope.project;
     }
     async function giveUp(d: Document) {
-        if (!await app.confirm({title:"저장하지 않은 변경이 있습니다",text:d.target.path + "의 변경을 버릴까요? 되찾을 수 없습니다.",action:"변경을 버리기",danger:true}) || d.gone) return;
+        const saving = d.saving !== undefined, missing = d.outside === null && !saving;
+        const text = saving
+            ? d.target.path + " 파일을 아직 저장하고 있습니다. 저장은 계속하지만 그 뒤에 고친 내용은 버립니다. 저장하지 못하면 저장하던 내용도 되찾을 수 없습니다. 버릴까요?"
+            : missing
+                ? d.target.path + " 파일이 디스크에 없습니다. 버리면 여기에 있는 내용도 되찾을 수 없습니다. 버릴까요?"
+                : d.target.path + "의 변경을 버릴까요? 되찾을 수 없습니다.";
+        d.asked = true;
+        const sure = await app.confirm({title:missing ? "디스크에 없는 파일입니다" : "저장하지 않은 변경이 있습니다",text,
+            action:missing ? "내용 버리기" : "변경 버리기",danger:true,signal:closed.signal});
+        d.asked = false;
+        if (!sure || d.gone) return;
+        if (viewing === d) viewing = undefined;
         discard(d);
         documents.delete(place(d.target));
         draw();
     }
     function drawLeft() {
-        const found = [...documents.values()].filter(unreachable), now = JSON.stringify(found.map(d => [place(d.target),d.target.path]));
+        const found = [...documents.values()].filter(unreachable), now = JSON.stringify(found.map(d => [place(d.target),d.target.path,detached(d)]));
         if (now === leftOver) return;
+        if (leftOver && pressingLeft()) { missedLeft = true; return; }
         leftOver = now;
         const focused = left.contains(document.activeElement);
         left.hidden = !found.length;
         left.replaceChildren(...found.map(d => notice({kind:"state",title:"‘" + d.target.path.split("/").at(-1) + "’ 파일에 저장하지 않은 변경이 있습니다",
-            text:"이 파일이 있는 폴더는 더 이상 프로젝트에 없습니다. 필요한 내용은 열어서 복사해 두세요."},
-        {next:[{label:"내용 보기",run() { scope = {...scope,project:d.target.project,checkout:d.target.checkout}; draw(); }},{label:"변경 버리기",run:() => giveUp(d)}]},{strip:true})));
+            text:detached(d) === "project"
+                ? "이 파일이 속한 프로젝트가 더 이상 없습니다. 필요한 내용은 열어서 복사해 두세요."
+                : "이 파일이 있는 폴더는 더 이상 프로젝트에 없습니다. 필요한 내용은 열어서 복사해 두세요."},
+        {next:[{label:"내용 보기",run() { viewing = d; draw(); }},{label:"변경 버리기",run:() => giveUp(d)}]},{strip:true})));
         if (focused) rest();
     }
     /** Takes the editor of a file away. */
@@ -155,6 +202,17 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     }
     /** What stands in the way, with every way out that is safe: what the disk has, then what went wrong. */
     function problemsOf(d: Document): Problem[] {
+        const gone = detached(d);
+        if (gone) {
+            const steps: NoticeStep[] = [
+                ...(viewing === d ? [{label:"돌아가기",run() { viewing = undefined; draw(); }}] : []),
+                ...(unsettled(d) ? [{label:d.outside === null && d.saving === undefined ? "내용 버리기" : "변경 버리기",run:() => giveUp(d)}] : []),
+            ];
+            return [gone === "project"
+                ? {kind:"state",title:"프로젝트가 삭제되었습니다",text:"이 파일이 속한 프로젝트가 더 이상 없어 저장할 수 없습니다. 필요한 내용은 복사해 두세요.",steps}
+                : {kind:"state",title:"폴더 연결이 해제되었습니다",text:"이 파일이 있는 폴더는 더 이상 프로젝트에 없어 저장할 수 없습니다. 필요한 내용은 복사해 두세요.",
+                    next:{label:"저장소 열기",panel:"repositories",scope:{project:d.target.project}},steps}];
+        }
         const found: Problem[] = [], compare = () => check(d);
         if (d.outside === null) found.push({kind:"state",text:"파일이 디스크에서 삭제되었거나 이름이 바뀌었습니다. 이 내용으로 다시 만들 수 있습니다.",
             steps:[{label:"다시 만들기",run:recreate,data:{action:"recreate"}}]});
@@ -169,7 +227,8 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     function tell(d?: Document) {
         const problems = d ? problemsOf(d) : [], text = d?.message ?? "";
         // The information to copy has the time in it, and every defect a new number.
-        const now = JSON.stringify([d?.target.path,problems.length ? problems.map(p => [p.kind,p.text]) : text]);
+        const now = JSON.stringify([d && place(d.target),d?.target.path,Boolean(d?.refused),
+            problems.length ? problems.map(p => [p.kind,p.title,p.text,p.output,p.next?.panel,p.next?.label,p.steps?.map(s => s.label)]) : text]);
         if (now === told) return;
         told = now;
         const focused = status.contains(document.activeElement);
@@ -178,16 +237,23 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         if (!problems.length) status.append(h("p",{class:"ui-quiet"},text));
         if (focused) rest();
     }
+    const polling = () => { const d = current(); return visible && !!d && !detached(d); };
     function draw() {
-        const d = current(), own = d && folder(d.target);
+        for (const doc of documents.values()) if (!doc.knownProject && page().store.project(doc.target.project)) doc.knownProject = true;
+        if (viewing && !detached(viewing)) viewing = undefined;
+        const d = current(), own = d && folder(d.target), gone = d && detached(d);
         for (const other of documents.values()) other.root.hidden = other !== d;
+        const ro = !!gone;
+        if (d && Boolean(d.readOnly) !== ro) { d.readOnly = ro; d.editor.setReadOnly?.(ro); }
         bar.hidden = !d;
         // It may be in another folder than the one the editor showed last.
         const arriving = !d && opening !== undefined && same(opening.from,page().store.scope());
         none.hidden = !!d || arriving || !refusal.hidden;
         coming.hidden = !arriving;
         buffer.hidden = !d;
-        setButton(save,{busy:d?.saving !== undefined,blocked:!d || !dirty(d) ? nothingToSave : d.outside === undefined ? "" : decideFirst});
+        setButton(save,{busy:d?.saving !== undefined,blocked:gone === "project" ? "프로젝트가 삭제되어 저장할 수 없습니다."
+            : gone === "checkout" ? "폴더 연결이 해제되어 저장할 수 없습니다."
+                : !d || !dirty(d) ? nothingToSave : d.outside === undefined ? "" : decideFirst});
         const title = d ? (dirty(d) ? "● " : "") + d.target.path : "에디터";
         if (title !== titled) {
             titled = title;
@@ -199,6 +265,8 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         setTip(copy,own?.path);
         tell(d);
         drawLeft();
+        if (!polling() && timer !== undefined) { clearTimeout(timer); timer = undefined; }
+        else if (polling() && timer === undefined) watch();
     }
     const address = ({project,checkout,path}: FileTarget) => ({project,checkout,path});
     /** `send`: for a save, which has to know that the answer got lost. */
@@ -209,25 +277,26 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     function adopt(d: Document, content: Content, message: string) {
         const next = decode(content.text!);
         // First, because the editor reports this like any other change and that sets a message of its own.
-        if (textOf(d) !== next.text) d.editor.replace(next.text);
-        Object.assign(d,{revision:content.revision,mode:content.mode,bom:next.bom,newline:next.newline,saved:next.text,sent:new Set(),
-            outside:undefined,refused:undefined,unread:undefined,message});
+        if (!d.gone && textOf(d) !== next.text) d.editor.replace(next.text);
+        Object.assign(d,{revision:content.revision,mode:content.mode,bom:next.bom,newline:next.newline,saved:next.text,idle:idleOf(next.mixed),sent:new Set(),
+            outside:undefined,refused:undefined,reason:undefined,unread:undefined,unreadCode:undefined,message});
         d.turn++;
-        draw();
+        if (!d.gone) draw();
     }
     /** The disk has this text of the editor. What was typed since stays. */
     function stored(d: Document, revision: string, text: string) {
-        Object.assign(d,{revision,saved:text,sent:new Set(),outside:undefined,refused:undefined,unread:undefined,
+        Object.assign(d,{revision,saved:text,sent:new Set(),outside:undefined,refused:undefined,reason:undefined,unread:undefined,unreadCode:undefined,
             message:textOf(d) === text ? "저장하고 디스크 내용을 확인했습니다." : "저장 후 추가 변경이 있습니다."});
         d.turn++;
-        draw();
+        if (!d.gone) draw();
     }
     /** The reason of a refusal stays only as long as the disk has what the user decided about. */
     function differs(d: Document, outside: Document["outside"]) {
-        if (d.outside !== outside) d.refused = undefined;
+        if (d.outside !== outside) { d.refused = undefined; d.reason = undefined; }
         d.outside = outside;
         d.unread = undefined;
-        draw();
+        d.unreadCode = undefined;
+        if (!d.gone) draw();
     }
     async function open(target: FileTarget) {
         const elsewhere = () => !same(target.from,page().store.scope());
@@ -246,6 +315,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         };
         const show = () => {
             taken();
+            viewing = undefined;
             scope = {...target.from,checkout:target.checkout};
             draw();
             // In a narrow window the editor takes the place of the list, and the focus of the list is gone with it. A phone would open its keyboard.
@@ -271,7 +341,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
                         : "의 변경을 버리고 다른 파일을 열까요?");
                 before.asked = true;
                 const sure = await app.confirm({title:before.outside === null ? "디스크에 없는 파일입니다" : "저장하지 않은 변경이 있습니다",text,
-                    action:before.outside === null ? "내용을 버리고 열기" : "변경을 버리고 열기",danger:true});
+                    action:before.outside === null ? "내용을 버리고 열기" : "변경을 버리고 열기",danger:true,signal:closed.signal});
                 before.asked = false;
                 if (!sure) return taken();
             }
@@ -280,13 +350,13 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             if (before) discard(before);
             const element = h("div",{class:"document"});
             buffer.append(element);
-            const idle = next.mixed ? "줄 끝 문자가 섞인 파일입니다. 기존 줄은 그대로 두고 새 줄만 LF로 저장합니다." : "UTF-8" + (hasKeys() ? " · " + shortcut("S") + "로 저장" : "");
+            const idle = idleOf(next.mixed);
             const made: Document = {target,root:element,revision:content.revision,mode:content.mode,bom:next.bom,newline:next.newline,saved:next.text,
-                sent:new Set(),turn:0,
+                sent:new Set(),turn:0,knownProject:!!page().store.project(target.project),
                 message:idle,idle,
                 editor:module.edit(element,target.path,next.text,() => {
-                    made.message = dirty(made) ? "저장하지 않은 변경" : idle;
-                    if (!dirty(made)) made.refused = undefined;
+                    made.message = dirty(made) ? "저장하지 않은 변경" : made.idle;
+                    if (!dirty(made)) { made.refused = undefined; made.reason = undefined; }
                     draw();
                 })};
             documents.set(key,made);
@@ -306,7 +376,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
      *  `over`: what the user decided to replace, also with text that was saved before. Null creates the file again. */
     async function store(over?: string | null) {
         const d = current(), decided = over !== undefined;
-        if (!d || d.saving !== undefined || (!decided && !dirty(d))) return;
+        if (!d || d.saving !== undefined || detached(d) || (!decided && (!dirty(d) || d.outside !== undefined))) return;
         const snapshot = d.editor.text();
         const {path,project} = d.target, copy = folder(d.target);
         d.saving = snapshot;
@@ -319,7 +389,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         } finally {
             d.saving = undefined;
             d.turn++;
-            draw();
+            if (!d.gone) draw();
         }
     }
     /** What becomes of it is kept with the file. */
@@ -328,7 +398,14 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         try {
             // An earlier save may be on the disk after all. Then this one goes on from there.
             if (d.sent.size && !decided) {
-                await check(d,false,send);
+                const ok = await check(d,false,send);
+                if (!ok) {
+                    if (!d.gone && d.outside === undefined && !d.unread && !d.refused) {
+                        d.refused = reasonOf(new RequestError("offline","",undefined,{kind:"outside",action:"fileRead",about:address(d.target)}));
+                        d.reason = "offline";
+                    }
+                    return;
+                }
                 if (d.outside !== undefined || snapshot === d.saved) return;
             }
             const wantedText = encode(d,snapshot);
@@ -351,21 +428,24 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         }
     }
     /** Compares with the disk. Unsaved text is never replaced without a decision of the user. */
-    async function check(d = current(), decided = false, send?: Send): Promise<void> {
-        if (!d) return;
+    async function check(d = current(), decided = false, send?: Send): Promise<boolean> {
+        if (!d) return false;
         const {turn} = d;
         // After a save that is still running the next look follows by itself.
-        const again = () => d.saving !== undefined ? undefined : check(d,decided,send);
+        const again = () => d.saving !== undefined ? false : check(d,decided,send);
         const over = () => d.gone && d.saving === undefined;
         try {
             const content = await read(d.target,d.revision,send);
-            if (over()) return;
+            if (over()) return false;
             if (d.turn !== turn) return again();
             d.mode = content.mode;
+            d.unreadCode = undefined;
+            if (d.reason === "offline") { d.refused = undefined; d.reason = undefined; }
+            if (refusedOpen && folderCodes.has(refusedOpen.code) && place(refusedOpen.target) === place(d.target)) refuse();
             const found = [...d.sent].find(text => encode(d,text) === content.text);
             if (content.text === undefined) {
                 // The answer to a save was lost, and nothing was saved.
-                if (d.refused?.kind === "unsure") d.refused = undefined;
+                if (d.refused?.kind === "unsure") { d.refused = undefined; d.reason = undefined; }
                 differs(d,undefined);
             }
             // Saved after all, or by somebody else.
@@ -374,39 +454,55 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             else if (found !== undefined) stored(d,content.revision,found);
             else if (decided || d.saving !== undefined || dirty(d)) differs(d,content.revision);
             else adopt(d,content,"다른 프로그램의 변경을 다시 읽었습니다.");
+            return true;
         } catch (error) {
             const {code} = error as RequestError;
-            if (over() || code === "offline" || code === "aborted") return;
+            if (over() || code === "offline" || code === "aborted") return false;
             if (d.turn !== turn) return again();
+            if (d.reason === "offline") { d.refused = undefined; d.reason = undefined; }
             if (code === "file-missing") {
                 // The user asked for a new file and there is still none. Nothing else on the page would show that.
                 if (decided && d.outside === null) d.refused = stillMissing;
-                return differs(d,null);
+                differs(d,null);
+                return false;
             }
-            // It is there. What was known about its content is not certain any more.
-            if (code === "file-unreadable") d.outside = d.refused = undefined;
+            // It is there (or became non-text/linked/special). Any prior conflict/delete decision is invalid now.
+            if (uneditableCodes.has(code)) { d.outside = undefined; d.refused = undefined; d.reason = undefined; }
             d.unread = reasonOf(error);
+            d.unreadCode = code;
             // The same keeps the disk from being read. It is over as soon as that works again, and no longer.
-            if (d.reason === code) d.refused = undefined;
-            draw();
+            if (d.reason === code) { d.refused = undefined; d.reason = undefined; }
+            if (!d.gone) draw();
+            return false;
         }
     }
     /** While a save runs, it looks by itself. */
-    const look = async () => { if (current()?.saving === undefined) await check(); };
+    const look = async () => { const d = current(); if (d && d.saving === undefined && !detached(d)) await check(d); };
     function watch() {
-        clearTimeout(timer);
-        if (visible) timer = window.setTimeout(() => void look().finally(watch),watchMs);
+        if (timer !== undefined) { clearTimeout(timer); timer = undefined; }
+        if (polling()) timer = window.setTimeout(() => void look().finally(watch),watchMs);
     }
     async function reread(d = current()): Promise<void> {
-        if (!d) return;
+        if (!d || d.saving !== undefined || detached(d)) return;
         const {turn} = d, before = d.editor.text();
         try {
             const content = await read(d.target);
-            if (d.gone || d.turn !== turn) return;
+            if (d.gone || d.turn !== turn || d.saving !== undefined) return;
             // The user decided about the text of that moment. What was typed since needs a new decision.
             if (d.editor.text() !== before) differs(d,content.revision);
             else adopt(d,content,"디스크 내용을 다시 읽었습니다.");
-        } catch (error) { if (!d.gone) app.failed(error,{again:() => reread(d)}); }
+        } catch (error) {
+            if (d.gone || d.turn !== turn || d.saving !== undefined) return;
+            const {code} = error as RequestError;
+            if (code === "file-missing") { differs(d,null); return; }
+            if (uneditableCodes.has(code)) {
+                d.outside = undefined; d.refused = undefined; d.reason = undefined;
+                d.unread = reasonOf(error); d.unreadCode = code;
+                draw();
+                return;
+            }
+            if (visible && current() === d) app.failed(error,{again:() => reread(d)});
+        }
     }
     /** Overwrites exactly the version the user was told about, and no later one. */
     async function keep() {
@@ -415,26 +511,66 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     }
     /** Only while there is still no such file. Otherwise the user has to compare again. */
     async function recreate() { if (current()?.outside === null) await store(null); }
+    const closed = new AbortController();
     root.addEventListener("keydown",event => {
         if (saves(event)) { event.preventDefault(); void store(); }
-    });
+    },{signal:closed.signal});
     /** The browser would save the page instead. That is no wish of somebody who chose a file or clicked beside the text. */
     function saveBeside(event: KeyboardEvent) {
         if (!visible || event.defaultPrevented || !current() || !saves(event) || document.querySelector("dialog[open]")) return;
-        if (!nowhere() && !(event.target as Element).closest(".files")) return;
+        if (!nowhere() && !(event.target instanceof Element && event.target.closest(".files"))) return;
         event.preventDefault();
         void store();
     }
-    const closed = new AbortController();
     document.addEventListener("keydown",saveBeside,{signal:closed.signal});
-    const off = onOpen(target => void open(target)), changed = page().store.on(draw);
+    function onStore() {
+        if (refusedOpen && folderCodes.has(refusedOpen.code)) {
+            const own = checkoutOf(refusedOpen.target);
+            const returned = !!own && own.state === "ready" && (refusedOpen.state !== "ready" || own.path !== refusedOpen.path);
+            if (returned) {
+                const {target} = refusedOpen;
+                if (visible && !current() && same(target.from,page().store.scope())) void open(target);
+                else if (current()) { refuse(); if (visible) void look(); }
+            } else if (own) {
+                refusedOpen.state = own.state;
+                refusedOpen.path = own.path;
+            }
+        }
+        draw();
+    }
+    const off = onOpen(target => void open(target)), changed = page().store.on(onStore);
+    const offOnline = page().connection.onChange?.(({online}) => {
+        if (!online) return;
+        for (const d of documents.values()) if (d.reason === "offline" && d.saving === undefined) { d.refused = undefined; d.reason = undefined; }
+        leaveOthers();
+        if (refusedOpen?.code === "offline") {
+            const {target} = refusedOpen;
+            if (visible && !current() && same(target.from,page().store.scope())) void open(target);
+            else if (current()) refuse();
+        }
+        draw();
+        if (visible) void look();
+    });
     draw();
     return {
-        setVisible(next) { visible = next; if (visible) void look(); watch(); },
+        setVisible(next) {
+            visible = next;
+            if (visible) {
+                if (refusedOpen && !current() && same(refusedOpen.target.from,page().store.scope())
+                    && (folderCodes.has(refusedOpen.code) && checkoutOf(refusedOpen.target)?.state === "ready"
+                        || refusedOpen.code === "offline" && page().connection.online?.() !== false)) {
+                    void open(refusedOpen.target);
+                } else if (refusedOpen?.code === "offline" && page().connection.online?.() !== false) {
+                    refuse();
+                }
+                void look();
+            }
+            watch();
+        },
         setScope(next) {
-            if (!same(scope,next)) refuse();
+            if (!same(scope,next)) { viewing = undefined; refuse(); }
             scope = next;
-            for (const [key,d] of documents) if (key !== place(scope) && untouched(d)) void leave(key,d);
+            leaveOthers();
             draw();
             if (visible) void look();
         },
@@ -446,13 +582,17 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         dispose() {
             off();
             changed();
+            offOnline?.();
             closed.abort();
             // What still loads or looks at the disk ends here. Only a save goes on.
             visible = false;
+            viewing = undefined;
+            refusedOpen = undefined;
             wanted++;
             taken();
-            clearTimeout(timer);
+            if (timer !== undefined) { clearTimeout(timer); timer = undefined; }
             for (const d of documents.values()) discard(d);
+            documents.clear();
         },
     };
 };

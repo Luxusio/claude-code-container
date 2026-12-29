@@ -117,12 +117,14 @@ it("asks before the editor gives up the last copy of a file that was deleted on 
     await rest();
     panel.setScope!(at);
     expect([shown(),panel.dirty!()]).toEqual(["에디터",false]);
+    panel.dispose();
 });
 it("saves with a Korean layout that names the letter on the key", async () => {
     const press = (more: object) => Object.assign(new Event("keydown",{cancelable:true}),{ctrlKey:true,metaKey:false,shiftKey:false,isComposing:false,keyCode:0,getModifierState:() => false,...more});
     const root = new StandInElement("div"), panel = mountEditor(root as never,{} as App,{project:"p",checkout:"k"}), save = press({key:"ㄴ",code:"KeyS"});
     root.dispatchEvent(save);
     expect([save.defaultPrevented,panel.dirty!()]).toEqual([true,false]);
+    panel.dispose();
     const field = new StandInElement("textarea"), send = vi.fn();
     takeInput(new StandInElement("div") as never,field as never,{send,at:() => ({x:0,y:0}),picks:() => false});
     const paste = press({key:"ㅍ",code:"KeyV"});
@@ -132,4 +134,50 @@ it("saves with a Korean layout that names the letter on the key", async () => {
     expect(send).toHaveBeenCalledWith({type:"key",down:true,key:"c"});
     // Without a command key the letter is what the person writes.
     expect(shortcutKey({key:"s",code:"KeyO"} as KeyboardEvent),"another layout").toBe("s");
+});
+
+it("keeps a clean open file in documents when leave() cannot check disk offline or unreadable, and saveBeside handles non-Element targets", async () => {
+    const at = {project:"p",checkout:"c"};
+    let mode: "ok" | "offline" | "unreadable" = "ok";
+    const request = async () => {
+        if (mode === "offline") throw new RequestError("offline","",undefined,{kind:"outside",action:"fileRead"});
+        if (mode === "unreadable") throw new RequestError("file-unreadable","",undefined,{kind:"state",action:"fileRead"});
+        return {revision:"1",mode:0o644,text:"one"};
+    };
+    const app = {request,failed:vi.fn(),confirm:vi.fn(async () => true)} as unknown as App;
+    const docKeys: ((event: KeyboardEvent) => void)[] = [];
+    const baseDoc = document as unknown as Record<string,unknown>;
+    vi.stubGlobal("document",{...baseDoc,activeElement:Object.assign(new StandInElement("div"),{checkVisibility:() => true}),querySelector:() => null,
+        addEventListener:(type: string, fn: (event: KeyboardEvent) => void) => { if (type === "keydown") docKeys.push(fn); }});
+    vi.stubGlobal("Element",StandInElement);
+    vi.stubGlobal("window",{setTimeout:() => 0,clearTimeout:() => undefined});
+    setPage({app,store:{scope:() => at,project:() => undefined,session:() => undefined,on:() => () => undefined},connection:{reachable:async () => undefined}} as never);
+    const root = new StandInElement("div"), panel = mountEditor(root as never,app,at);
+    panel.setVisible(true);
+    openFile({...at,path:"a.txt",from:at});
+    await rest();
+    expect(root.querySelector("strong")!.textContent).toBe("a.txt");
+    // Non-Element target on Ctrl+S at document level must not throw TypeError.
+    const fakeEvent = {defaultPrevented:false,ctrlKey:true,metaKey:false,altKey:false,shiftKey:false,key:"s",code:"KeyS",target:document,preventDefault() { this.defaultPrevented = true; }} as unknown as KeyboardEvent;
+    expect(() => { for (const fn of docKeys) fn(fakeEvent); }).not.toThrow();
+    expect(fakeEvent.defaultPrevented).toBe(false);
+    // Leave while offline: document must NOT be discarded.
+    mode = "offline";
+    panel.setScope!({project:"q",checkout:"d"});
+    await rest();
+    panel.setScope!(at);
+    expect(root.querySelector("strong")!.textContent).toBe("a.txt");
+    // Leave while unreadable: document must NOT be discarded either.
+    mode = "unreadable";
+    panel.setScope!({project:"q",checkout:"d"});
+    await rest();
+    panel.setScope!(at);
+    expect(root.querySelector("strong")!.textContent).toBe("a.txt");
+    // Once disk check succeeds, leaving discards clean document.
+    mode = "ok";
+    panel.setScope!({project:"q",checkout:"d"});
+    await rest();
+    panel.setScope!(at);
+    expect(root.querySelector("strong")!.textContent).toBe("에디터");
+    panel.dispose();
 });
