@@ -286,6 +286,7 @@ export function issuesView(host: Host): View {
             titleField.error(title.trim() ? "" : "제목을 입력하세요.");
             targetField.error(to ? "" : "대상 브랜치를 입력하세요.");
             if (title.trim() && to) return host.act(() => create(to),{place,check:look});
+            (title.trim() ? targetField : titleField).root.querySelector("input")!.focus();
         }
         const label = l.kind === "gitlab" ? "MR 만들기" : l.kind === "github" ? "PR 만들기" : "병합 요청 만들기";
         const fresh = details("새로 만들기 (" + l.source + ")",[h("p",{class:"ui-quiet"},"작업 브랜치를 먼저 push하세요."),titleField.root,targetField.root,

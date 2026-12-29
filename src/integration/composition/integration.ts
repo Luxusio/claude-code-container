@@ -616,7 +616,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
          *  `off`: a connection that cannot be used now could still be the missing one. */
         async proposals(c: Connection, key: string): Promise<Proposal[]> {
             const record = await starter.find(c.id,key);
-            if (!record?.checkouts?.length) throw new IntegrationError("not-found",key + "로 시작한 작업이 없습니다.");
+            if (!record?.checkouts?.length) throw new IntegrationError("not-found",key + " 이슈로 시작한 작업이 없습니다.");
             return Promise.all(record.checkouts.map(async ({checkout,base:target}) => {
                 try {
                     const {branch:source,connection:at,repository,host,off} = await hosted(record.plan!.project,checkout,c.id);
