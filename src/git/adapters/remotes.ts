@@ -84,9 +84,12 @@ export async function push({repo,now,signal}: Context, request: Of<"push">): Pro
     const present = there !== "" && await commitOf(repo,there) !== undefined;
     const ahead = present && here !== "" && await isAncestor(repo,there,here);
     const [sent,lost] = here ? await Promise.all([commits(repo,[here,"--not",...(present ? [there] : ["--remotes=" + remote])]),present && !ahead ? commits(repo,[there,"--not",here]) : undefined]) : [];
+    // Pull only brings what the branch follows, which can be nothing or another branch than the one it is sent to.
+    const followed = now.upstream ? followedBy(repo,now.branch) : undefined, pulls = followed?.remote === remote && followed.merge === "refs/heads/" + target;
     const reason = !now.branch || !here ? blocked("no-branch","커밋이 있는 브랜치로 먼저 전환하세요.") : there === here ? blocked("up-to-date","원격에 이미 이 커밋이 있습니다.")
         : request.unattended && checksPush(repo) ? blocked("not-permitted","이 저장소에는 push 전에 실행되는 프로그램(pre-push 훅)이 있습니다. 자동화는 이 프로그램을 실행하지 않으므로 직접 push하세요.")
-        : there && !present ? blocked("fetch-first","원격에 아직 받지 않은 커밋이 있습니다. 먼저 Pull로 받아 합친 뒤 다시 Push하세요.") : {};
+        : there && !present ? blocked("fetch-first","원격에 아직 받지 않은 커밋이 있습니다. " + (pulls ? "먼저 Pull로 받아 합친 뒤 다시 Push하세요."
+            : `먼저 Fetch로 받고, 브랜치 목록에서 ${remote}/${target}을(를) ${now.branch}에 병합한 뒤 다시 Push하세요.`)) : {};
     // A program that the user has allowed or set up for the other side stands for itself.
     const {own,user} = repo.settings, receivepack = "remote." + remote + ".receivepack";
     const isOwn = own.some(([key]) => key === receivepack) || user.some(([key]) => key === receivepack);
