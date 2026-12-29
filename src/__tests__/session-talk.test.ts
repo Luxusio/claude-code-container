@@ -81,6 +81,11 @@ describe("a line of a conversation file", () => {
         expect(line({type:"message",role:"assistant",content:[{type:"output_text",text:"네"}]})).toMatchObject([{kind:"answer",text:"네"}]);
         expect(line({type:"message",role:"developer",content:[{type:"input_text",text:"x"}]})).toEqual([]);
         expect(line({type:"function_call",call_id:"c",name:"shell",arguments:'{"command":["bash","-lc","npm test"]}'})).toMatchObject([{kind:"step",id:"c",about:"npm test"}]);
+        // A tool of CCC is known as one, also where Codex calls it without a script. A thread that it started is shown below it.
+        const [started] = line({type:"function_call",call_id:"t",name:"thread_start",namespace:"mcp__ccc_agent",arguments:'{"title":"장바구니","tool":"codex","task":"고치기"}'});
+        expect(started).toMatchObject({tool:"mcp__ccc_agent__thread_start",about:"장바구니"});
+        expect(madeBy([started as never],[])).toEqual([{thread:undefined,title:"장바구니",how:"started"}]);
+        expect(line({type:"function_call",call_id:"a",name:"spawn_agent",namespace:"agents",arguments:"{}"})).toMatchObject([{tool:"spawn_agent"}]);
         expect(line({type:"function_call",call_id:"q",name:"request_user_input",arguments:'{"questions":[{"id":"w","question":"어디에 올릴까요?"}]}'})).toMatchObject([{about:"어디에 올릴까요?"}]);
         expect(verbOf("request_user_input")).toBe("질문");
         expect(line({type:"custom_tool_call",call_id:"d",name:"apply_patch",input:"*** Begin Patch\n*** Update File: a.ts\n"})).toMatchObject([{about:"a.ts"}]);

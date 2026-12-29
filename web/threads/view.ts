@@ -95,6 +95,8 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
                 beside.move("thread " + session,"thread " + id);
                 if (place().thread === session) place().thread = id;
             }
+            // What was the main conversation can be a thread now. The first words that opened it went with it.
+            for (const {id,session} of value?.threads ?? []) if (session !== undefined && project) talk.belongs(session,"main " + project.id,"thread " + id);
             draw();
         },
         events:["thread.changed","session.*","agent.*","task.*","inbox.changed","delegate.*","project.*"],about:e => !e.project || all().includes(e.project),
