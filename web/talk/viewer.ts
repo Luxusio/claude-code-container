@@ -10,7 +10,15 @@ import { loading } from "../ui/molecules/empty";
 import "./viewer.css";
 import { bare } from "../ui/atoms/bare";
 
-export interface Picture { key: string; name: string; url: string; /** What was said about it before. */ pins: readonly Pin[]; /** What the user is writing. It stays when they close it. */ draft: Pin[] }
+export interface Picture { key: string; name: string; url: string; /** What was said about it before. */ pins: readonly Pin[]; /** What the user is writing. It stays when they close it. */ draft: Pin[]; /** Whether the picture came from `shown` (so `talkMark` applies). */ shown?: boolean }
+/** Draft arrays currently being uploaded/sent, surviving viewer close and reopen. */
+const sendingDrafts = new WeakSet<Pin[]>();
+/** Individual pins currently in flight so they cannot be deleted mid-upload. */
+const sendingPins = new WeakSet<Pin>();
+const sendingListeners = new WeakMap<Pin[],Set<(draft: Pin[], sent?: readonly Pin[]) => void>>();
+function notifySending(draft: Pin[], sent?: readonly Pin[]) {
+    for (const notify of [...sendingListeners.get(draft) ?? []]) notify(draft,sent);
+}
 /** Whom comments go to. Missing: nobody can take them now. */
 export interface Receiver { label: string; send(picture: Picture, pins: Pin[], marked: Blob | undefined): Promise<void> }
 
@@ -49,10 +57,11 @@ async function drawn(url: string, pins: readonly Pin[]) {
 
 /** One picture as large as the window allows, and the others of its row. A click on a place begins a comment there. */
 export function openPictures(app: App, all: Picture[], at: number, to: Receiver | undefined, keep: () => void, /** What opened it was drawn anew. */ rest: () => void) {
-    let picture = all[at], sending = false;
+    let picture = all[at];
+    const isSending = (of = picture) => sendingDrafts.has(of.draft);
     const image = h("img",{alt:""}), marks = h("span",{class:"talk-pins"});
     const area = bare({class:"talk-area",ariaLabel:"사진. 누른 곳에 코멘트를 남깁니다",onclick(event) {
-        if (!to || sending) return;
+        if (!to || isSending()) return;
         const {left,top,width,height} = image.getBoundingClientRect(), part = (value: number) => Math.round(Math.min(100,Math.max(0,value)) * 10) / 10;
         if (event.detail && (!width || !height)) return;
         if (picture.draft.length >= shownLimits.pins) return app.say("한 번에 " + shownLimits.pins + "곳까지 남길 수 있습니다.");
@@ -68,8 +77,40 @@ export function openPictures(app: App, all: Picture[], at: number, to: Receiver 
     const save = h("a",{class:"talk-save"},"저장");
     const box = sheet("talk-viewer",undefined,h("header",{},all.length > 1 && iconButton("back","앞의 사진",() => go(-1)),name,count,all.length > 1 && iconButton("next","다음 사진",() => go(1)),size,save,iconButton("close","닫기",() => { box.close(); })),
         h("div",{class:"talk-stage"},area),h("aside",{},list,hint,h("footer",{},to && h("small",{class:"ui-quiet"},to.label),to && send)));
-    const written = () => picture.draft.filter(p => p.text.trim());
-    const ready = () => { setButton(send,{busy:sending,blocked:written().length ? "" : "사진에서 고칠 곳을 누르고 코멘트를 쓰세요."}); };
+    const written = (of = picture) => of.draft.filter(p => p.text.trim());
+    const ready = () => { const busy = isSending(); setButton(send,{busy,blocked:busy ? "" : written().length ? "" : "사진에서 고칠 곳을 누르고 코멘트를 쓰세요."}); };
+    const syncSending = (draft: Pin[], sent?: readonly Pin[]) => {
+        if (!box.open) return;
+        if (sent?.length) for (const p of all) if (p.draft === draft) p.pins = [...p.pins,...sent];
+        if (picture.draft !== draft) return;
+        const active = document.activeElement instanceof HTMLTextAreaElement && list.contains(document.activeElement) ? document.activeElement : undefined;
+        const activeIndex = active ? [...list.querySelectorAll("textarea")].indexOf(active) : -1;
+        const activePin = activeIndex >= 0 ? picture.draft[activeIndex] : undefined;
+        const sel = active ? [active.selectionStart,active.selectionEnd] as const : undefined;
+        if (sent?.length) draw();
+        else {
+            ready();
+            // Update remove-button disabled states for in-flight pins without rebuilding textareas.
+            for (const [i,p] of picture.draft.entries()) {
+                const remove = list.querySelectorAll<HTMLButtonElement>("li:not(.told) button")[i];
+                if (remove) setButton(remove,{blocked:sendingPins.has(p) ? "보내는 중인 코멘트는 뺄 수 없습니다." : ""});
+            }
+        }
+        if (sent?.length && activePin) {
+            const nextIndex = picture.draft.indexOf(activePin);
+            const nextField = nextIndex >= 0 ? list.querySelectorAll<HTMLTextAreaElement>("textarea")[nextIndex] : undefined;
+            if (nextField) {
+                nextField.focus({preventScroll:true});
+                if (sel) nextField.setSelectionRange(sel[0],sel[1]);
+            }
+        }
+    };
+    const watched = new Set(all.map(p => p.draft));
+    for (const draft of watched) {
+        let listeners = sendingListeners.get(draft);
+        if (!listeners) sendingListeners.set(draft,listeners = new Set());
+        listeners.add(syncSending);
+    }
     function draw() {
         const {draft,pins} = picture;
         image.src = picture.url;
@@ -87,7 +128,9 @@ export function openPictures(app: App, all: Picture[], at: number, to: Receiver 
                 event.preventDefault();
                 void submit();
             });
-            return h("li",{},h("b",{},String(number)),field,iconButton("close",number + "번 빼기",() => { draft.splice(i,1); keep(); draw(); restFocus(draft.length ? list : name); }));
+            const remove = iconButton("close",number + "번 빼기",() => { if (sendingPins.has(p)) return; draft.splice(i,1); keep(); draw(); restFocus(draft.length ? list : name); });
+            if (sendingPins.has(p)) setButton(remove,{blocked:"보내는 중인 코멘트는 뺄 수 없습니다."});
+            return h("li",{},h("b",{},String(number)),field,remove);
         }));
         hint.hidden = draft.length > 0;
         hint.textContent = to ? pins.length ? "다른 곳을 누르면 코멘트를 더 남길 수 있습니다." : "사진에서 고칠 곳을 누르면 코멘트를 남길 수 있습니다. 여러 곳을 눌러 한 번에 보낼 수도 있습니다."
@@ -95,26 +138,36 @@ export function openPictures(app: App, all: Picture[], at: number, to: Receiver 
         ready();
     }
     async function submit() {
-        const pins = written().map(p => ({...p,text:p.text.trim()})), of = picture;
-        if (!to || sending || !pins.length) return;
-        sending = true;
-        ready();
+        const of = picture, targets = written(of), pins = targets.map(p => ({...p,text:p.text.trim()}));
+        if (!to || isSending(of) || !pins.length) return;
+        sendingDrafts.add(of.draft);
+        for (const t of targets) sendingPins.add(t);
+        notifySending(of.draft);
+        let sent: Pin[] | undefined;
         try {
             // Without the marked copy the places are still told in words.
             await to.send(of,pins,await drawn(of.url,pins).catch(() => undefined));
-            of.draft.length = 0;
+            for (const [i,target] of targets.entries()) {
+                const index = of.draft.indexOf(target);
+                if (index >= 0 && target.text.trim() === pins[i].text) of.draft.splice(index,1);
+            }
             keep();
-            of.pins = [...of.pins,...pins];
-            if (!box.open) return;
-            // What was written about the others goes with a press of its own, and is not forgotten here.
-            const next = all.findIndex(p => p.draft.some(d => d.text.trim()));
-            if (next < 0) return box.close();
-            picture = all[at = next];
-            draw();
-            restFocus(name);
-            app.say("보냈습니다. 이 사진에 쓴 코멘트는 아직 보내지 않았습니다.");
+            sent = pins;
         } catch (error) { app.failed(error); }
-        finally { sending = false; if (box.open) ready(); }
+        finally {
+            sendingDrafts.delete(of.draft);
+            for (const t of targets) sendingPins.delete(t);
+            notifySending(of.draft,sent);
+        }
+        if (!sent || !box.open) return;
+        // What was written about the others goes with a press of its own, and is not forgotten here.
+        const next = all.findIndex(p => p.draft.some(d => d.text.trim()));
+        if (next < 0) return box.close();
+        const same = next === at;
+        picture = all[at = next];
+        if (!same) { draw(); restFocus(name); }
+        else if (!(document.activeElement instanceof HTMLTextAreaElement && list.contains(document.activeElement))) restFocus(name);
+        app.say(same ? "보냈습니다. 아직 보내지 않은 코멘트가 남아 있습니다." : "보냈습니다. 이 사진에 쓴 코멘트는 아직 보내지 않았습니다.");
     }
     box.addEventListener("keydown",event => {
         if (event.target instanceof HTMLTextAreaElement || all.length < 2 || event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
@@ -122,7 +175,15 @@ export function openPictures(app: App, all: Picture[], at: number, to: Receiver 
     });
     const back = document.activeElement;
     draw();
-    openBox(box,() => { box.remove(); if (back instanceof HTMLElement && back.isConnected) back.focus(); else rest(); });
+    openBox(box,() => {
+        for (const draft of watched) {
+            const listeners = sendingListeners.get(draft);
+            listeners?.delete(syncSending);
+            if (listeners && !listeners.size) sendingListeners.delete(draft);
+        }
+        box.remove();
+        if (back instanceof HTMLElement && back.isConnected) back.focus(); else rest();
+    });
     area.focus();
 }
 

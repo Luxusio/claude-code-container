@@ -49,7 +49,8 @@ export function summary(steps: readonly Step[]) {
 /** A message that the user wrote here. `lost`: neither the server nor the conversation knows it any more. */
 export interface Own { id: string; text: string; at: number; sent: boolean; failed?: string; /** Only the terminal takes it. */ isCommand?: true; /** Where the user can do something about the failure. */ next?: Next; /** A session was opened for it, so its CLI begins with it, unless the user says something else there first. */ opens?: true;
     /** The server has taken it. */ arrived?: true; /** The session that was opened for it, or goes on with it. */ session?: string;
-    /** An earlier page left it behind, so nobody waits for an answer to it any more. */ left?: true }
+    /** An earlier page left it behind, so nobody waits for an answer to it any more. */ left?: true;
+    /** Shown-picture pins to mark with `talkMark` once this comment message reaches the server. */ mark?: {file: string; pins: {x: number; y: number; text: string}[]} }
 /** Where the work of a session was cut off that was opened again at that time: before the first entry that came after it. */
 export function cutOff(entries: readonly TalkEntry[], opened: number) {
     const i = entries.findIndex(e => e.at >= opened), before = i < 0 ? entries : entries.slice(0,i);

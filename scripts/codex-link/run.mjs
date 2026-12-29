@@ -131,9 +131,11 @@ async function connect(address, linked) {
     }
     function interruptNow() {
         if (!thread || !turn) return false;
-        stopPending = false;
         const targetThread = thread, targetTurn = turn;
-        return call("turn/interrupt",{threadId:targetThread,turnId:targetTurn}).catch(() => undefined);
+        return call("turn/interrupt",{threadId:targetThread,turnId:targetTurn}).then(
+            () => { if (thread === targetThread && turn === targetTurn) stopPending = false; },
+            () => undefined,
+        );
     }
     let subscribed;
     /** Subscribes to a conversation of the user. Those of helpers of the agent have a parent. Before its first prompt there is nothing to subscribe to. */
@@ -268,7 +270,7 @@ async function connect(address, linked) {
                 return {op:"none"};
             });
             if (order.op === "stop") {
-                if (!starting && turn) await interruptNow();
+                if (!starting && turn) { stopPending = true; await interruptNow(); }
                 else if (starting || busy) stopPending = true;
                 continue;
             }

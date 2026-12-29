@@ -141,7 +141,7 @@ else require("node:http").createServer().on("upgrade",(req,socket) => {
         + createHash("sha1").update(req.headers["sec-websocket-key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64") + "\\r\\n\\r\\n");
     const say = value => { const body = Buffer.from(JSON.stringify(value)), head = Buffer.alloc(10); head[0] = 0x81; head[1] = 127; head.writeBigUInt64BE(BigInt(body.length),2); socket.write(Buffer.concat([head,body])); };
     const answers = {"config/read":{config:{projects:{[process.cwd()]:{trust_level:"trusted"}}},layers:[]},"thread/loaded/list":{data:["t"]},"thread/read":{thread:{id:"t"}},"thread/resume":{thread:{status:{type:"active"},turns:[]}}};
-    let rest = Buffer.alloc(0), starts = 0;
+    let rest = Buffer.alloc(0), starts = 0, activeTurn = null;
     socket.on("error",() => {}).on("data",data => {
         rest = Buffer.concat([rest,data]);
         while (rest.length > 5) {
@@ -152,7 +152,14 @@ else require("node:http").createServer().on("upgrade",(req,socket) => {
             if (!isText) continue;
             const {id,method,params} = JSON.parse(body.toString());
             if (method === "turn/interrupt") {
+                // Real Codex answers turn/start before the turn is active and rejects early interrupts with -32600.
+                if (activeTurn !== params.turnId) {
+                    fs.appendFileSync("rejected-interrupts",params.turnId + "\\n");
+                    say({id,error:{code:-32600,message:"no active turn to interrupt"}});
+                    continue;
+                }
                 fs.appendFileSync("interrupts",params.turnId + "\\n");
+                activeTurn = null;
                 say({id,result:{}});
                 say({method:"turn/completed",params:{threadId:"t",turn:{id:params.turnId}}});
                 continue;
@@ -160,7 +167,14 @@ else require("node:http").createServer().on("upgrade",(req,socket) => {
             if (method === "turn/start") {
                 starts++;
                 if (starts === 1) {
-                    setTimeout(() => { say({id,result:{turn:{id:"u2"}}}); },300);
+                    setTimeout(() => {
+                        say({id,result:{turn:{id:"u2"}}});
+                        setTimeout(() => { activeTurn = "u2"; say({method:"turn/started",params:{threadId:"t",turn:{id:"u2"}}}); },150);
+                    },200);
+                } else if (starts === 2) {
+                    // Answers immediately, turn becomes active 150ms later: a stop sent in between hits -32600 first.
+                    say({id,result:{turn:{id:"u3"}}});
+                    setTimeout(() => { activeTurn = "u3"; say({method:"turn/started",params:{threadId:"t",turn:{id:"u3"}}}); },150);
                 } else {
                     say({id,error:{message:"rejected"}});
                 }
@@ -168,7 +182,7 @@ else require("node:http").createServer().on("upgrade",(req,socket) => {
             }
             if (id !== undefined && method) say({id,result:answers[method] ?? {}});
             if (method === "thread/resume") {
-                setTimeout(() => { say({method:"turn/started",params:{threadId:"t",turn:{id:"u1"}}}); },400);
+                setTimeout(() => { activeTurn = "u1"; say({method:"turn/started",params:{threadId:"t",turn:{id:"u1"}}}); },300);
             }
         }
     });
@@ -190,6 +204,8 @@ else require("node:http").createServer().on("upgrade",(req,socket) => {
             if (phase === 1 && !data.busy) { phase = 2; res.end(JSON.stringify({op:"prompt",ids:["m1"],text:"one"})); return; }
             if (phase === 2 && data.busy) { phase = 3; res.end(JSON.stringify({op:"stop"})); return; }
             if (phase === 3 && !data.busy) { phase = 4; res.end(JSON.stringify({op:"prompt",ids:["m2"],text:"two"})); return; }
+            if (phase === 4 && data.busy) { phase = 5; setTimeout(() => res.end(JSON.stringify({op:"stop"})),30); return; }
+            if (phase === 5 && !data.busy) { phase = 6; res.end(JSON.stringify({op:"prompt",ids:["m3"],text:"three"})); return; }
             setTimeout(() => { res.end(JSON.stringify({op:"none"})); },100);
         });
     }).listen(0,"127.0.0.1");
@@ -198,7 +214,9 @@ else require("node:http").createServer().on("upgrade",(req,socket) => {
     try {
         await vi.waitFor(() => {
             expect(existsSync(join(root,"interrupts"))).toBe(true);
-            expect(readFileSync(join(root,"interrupts"),"utf8").trim().split("\n")).toEqual(["u1","u2"]);
+            expect(readFileSync(join(root,"interrupts"),"utf8").trim().split("\n")).toEqual(["u1","u2","u3"]);
+            expect(existsSync(join(root,"rejected-interrupts"))).toBe(true);
+            expect(readFileSync(join(root,"rejected-interrupts"),"utf8").trim().split("\n")).toEqual(["u2","u3"]);
             expect(log.some(e => e.url === "/link/refused" && e.status === 200)).toBe(true);
         },{timeout:20000});
         const first503 = log.findIndex(e => e.url === "/link/refused" && e.status === 503);

@@ -613,4 +613,168 @@ export const parts = {
         await t.settle();
         assert.equal(await t.page.locator(".ui-toast").filter({hasText:"주문 정리"}).count(),0);
     },
+    async "picture viewer preserves comments typed during upload, protects other photo focus, and prevents duplicate send on reopen (M11)"(t) {
+        const {hear} = await begin(t), data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+        await t.on("talkPicture",{answer:{data}});
+        await t.on("talkMark",{answer:{}});
+        await hear({shown:[{at:1,files:[{id:"f1",name:"shot1.png"},{id:"f2",name:"shot2.png"}]}]});
+        await t.page.waitForFunction(() => document.querySelectorAll(".talk-picture img").length === 2);
+        await t.page.locator(".talk-picture").first().click();
+        const box = t.page.locator(".talk-viewer");
+        // Create two pins, fill only first, press 보내기, then type into second while upload is in flight.
+        await t.page.locator(".talk-area").press("Enter");
+        await t.page.locator(".talk-area").press("Enter");
+        await t.page.getByLabel("1번 코멘트").fill("첫째 수정");
+        await box.getByRole("button",{name:"보내기",exact:true}).click();
+        const upload = await t.open("file");
+        // In-flight pin 1's remove button must be blocked while sending.
+        assert.equal(await box.getByRole("button",{name:"1번 빼기"}).getAttribute("aria-disabled"),"true");
+        await t.page.getByLabel("2번 코멘트").fill("업로드 중 추가");
+        // Switch to photo 2 and start typing: photo 1 finishing must NOT disturb photo 2's focused textarea.
+        await box.getByRole("button",{name:"다음 사진"}).click();
+        await t.page.locator(".talk-area").press("Enter");
+        const photo2Field = t.page.getByLabel("1번 코멘트");
+        await photo2Field.fill("사진2 입력");
+        // Switch back to photo 1, Esc & reopen while still uploading: must stay busy and refuse duplicate send.
+        await box.getByRole("button",{name:"앞의 사진"}).click();
+        await t.page.keyboard.press("Escape");
+        await box.waitFor({state:"detached"});
+        await t.page.locator(".talk-picture").first().click();
+        await box.waitFor();
+        const sendBtn = box.getByRole("button",{name:"보내기",exact:true});
+        assert.equal(await sendBtn.getAttribute("aria-busy"),"true","reopened viewer knows send is still in flight");
+        await sendBtn.click({force:true});
+        await t.settle();
+        assert.equal((await t.calls("file")).length,1,"no duplicate upload/send on reopen");
+        // Complete upload while user is focused on photo 2: photo 2 keeps focus, photo 1 preserves pin 2 ("업로드 중 추가")!
+        await box.getByRole("button",{name:"다음 사진"}).click();
+        await t.page.getByLabel("1번 코멘트").focus();
+        await t.answer(upload.number,{path:"/files/3/shot-marked.png"});
+        await t.settle();
+        assert.equal(await t.page.evaluate(() => document.activeElement?.getAttribute("aria-label")),"1번 코멘트","photo 2 textarea kept focus");
+        await box.getByRole("button",{name:"앞의 사진"}).click();
+        const remaining = await t.page.locator(".talk-comments textarea").evaluateAll(els => els.map(e => e.value));
+        assert.deepEqual(remaining,["업로드 중 추가"],"comment typed during upload must survive");
+        // Upload failure re-enables send button and preserves draft.
+        await box.getByRole("button",{name:"보내기",exact:true}).click();
+        const upload2 = await t.open("file");
+        await t.fail(upload2.number,{code:"offline",kind:"outside",text:"오프라인"});
+        await t.settle();
+        assert.equal(await box.getByRole("button",{name:"보내기",exact:true}).getAttribute("aria-busy"),null);
+        assert.deepEqual(await t.page.locator(".talk-comments textarea").evaluateAll(els => els.map(e => e.value)),["업로드 중 추가"]);
+    },
+    async "user-attached pictures skip talkMark, while shown pictures send talkMark after retry, unsure resend, arrival, or late-shown bubble (M12 & L19)"(t) {
+        const {hear} = await begin(t), data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+        await t.on("talkPicture",{answer:{data}});
+        await t.on("file",{answer:{path:"/files/marked.png"}});
+        await t.on("talkMark",{answer:{}});
+        await t.on("talkUnsay",{answer:{taken:true}});
+        const u2Text = "Comments on the picture below. Each place is given from the left and from the top:\n1. [50%, 50%] 예전 의견\n\nAttached files:\n- /shown/s1/shown.png";
+        // Start with a cached comment bubble referencing s1 BEFORE s1 appears in `shown`, plus a user-attached picture.
+        await hear({entries:[
+            {kind:"user",id:"u1",at:1,text:"첨부\n\nAttached files:\n- /files/1/user.png"},
+            {kind:"user",id:"u2",at:2,text:u2Text},
+        ]});
+        // Now `shown` arrives with s1 on a later poll — cached bubble u2 must dynamically recognize s1 as shown!
+        await hear({entries:[
+            {kind:"user",id:"u1",at:1,text:"첨부\n\nAttached files:\n- /files/1/user.png"},
+            {kind:"user",id:"u2",at:2,text:u2Text},
+        ],shown:[{at:2,files:[{id:"s1",name:"shown.png"}]}]});
+        await t.page.waitForFunction(() => document.querySelectorAll(".talk-picture img").length === 3);
+        // M12a: commenting on user-attached picture (first) must NOT call talkMark.
+        await t.page.locator(".talk-picture").first().click();
+        await t.page.locator(".talk-area").press("Enter");
+        await t.page.getByLabel("1번 코멘트").fill("첨부 그림 의견");
+        await t.page.locator(".talk-viewer").getByRole("button",{name:"보내기",exact:true}).click();
+        await t.answer((await t.open("talkSay")).number,{});
+        await t.settle();
+        assert.equal((await t.calls("talkMark")).length,0,"attached picture must not call talkMark");
+
+        // M12b: re-commenting from the cached comment bubble u2 (second .talk-picture) MUST call talkMark with file "s1".
+        await t.page.locator(".talk-picture").nth(1).click();
+        await t.page.locator(".talk-area").press("Enter");
+        await t.page.getByLabel("2번 코멘트").fill("버블에서 추가 의견");
+        await t.page.locator(".talk-viewer").getByRole("button",{name:"보내기",exact:true}).click();
+        await t.answer((await t.open("talkSay")).number,{});
+        await t.page.waitForFunction(() => globalThis.t.calls.filter(c => c.action === "talkMark").length === 1);
+        assert.deepEqual((await t.calls("talkMark"))[0].params,{project,file:"s1",pins:[{x:50,y:50,text:"버블에서 추가 의견"}]});
+
+        // L19a: commenting on shown picture when talkSay fails offline -> talkMark fires after 다시 보내기 succeeds.
+        await t.page.locator(".talk-shown .talk-picture").first().click();
+        await t.page.locator(".talk-area").press("Enter");
+        await t.page.getByLabel("1번 코멘트").fill("보여준 그림 의견");
+        await t.page.locator(".talk-viewer").getByRole("button",{name:"보내기",exact:true}).click();
+        const firstSay = await t.open("talkSay");
+        await t.fail(firstSay.number,{code:"offline",kind:"outside",text:"오프라인"});
+        await t.settle();
+        assert.equal((await t.calls("talkMark")).length,1,"no talkMark while failed");
+        await t.page.getByRole("button",{name:"다시 보내기"}).click();
+        await t.answer((await t.open("talkSay")).number,{});
+        await t.page.waitForFunction(() => globalThis.t.calls.filter(c => c.action === "talkMark").length === 2);
+
+        // L19b: commenting on shown picture when talkSay fails unconfirmed -> talkMark fires when talkRead confirms arrival.
+        await t.page.locator(".talk-shown .talk-picture").first().click();
+        await t.page.locator(".talk-area").press("Enter");
+        await t.page.getByLabel("1번 코멘트").fill("미확인 의견");
+        await t.page.locator(".talk-viewer").getByRole("button",{name:"보내기",exact:true}).click();
+        const secondSay = await t.open("talkSay");
+        await t.fail(secondSay.number,{code:"unconfirmed",kind:"unsure",text:"확인 필요"});
+        await t.settle();
+        assert.equal((await t.calls("talkMark")).length,2,"still 2 while unconfirmed");
+        await hear({entries:[
+            {kind:"user",id:"u1",at:1,text:"첨부\n\nAttached files:\n- /files/1/user.png"},
+            {kind:"user",id:"u2",at:2,text:u2Text},
+        ],shown:[{at:2,files:[{id:"s1",name:"shown.png"}]}],said:[{id:secondSay.params.requestId,text:secondSay.params.text,at:3,reach:"waiting"}]});
+        await t.page.waitForFunction(() => globalThis.t.calls.filter(c => c.action === "talkMark").length === 3);
+
+        // L19c: refused message retried via takeBack -> sayNew preserves mark and sends talkMark.
+        await t.page.locator(".talk-shown .talk-picture").first().click();
+        await t.page.locator(".talk-area").press("Enter");
+        await t.page.getByLabel("1번 코멘트").fill("거절 후 재전송");
+        await t.page.locator(".talk-viewer").getByRole("button",{name:"보내기",exact:true}).click();
+        const thirdSay = await t.open("talkSay");
+        await t.fail(thirdSay.number,{code:"unconfirmed",kind:"unsure",text:"확인 필요"});
+        await hear({entries:[
+            {kind:"user",id:"u1",at:1,text:"첨부\n\nAttached files:\n- /files/1/user.png"},
+            {kind:"user",id:"u2",at:2,text:u2Text},
+        ],shown:[{at:2,files:[{id:"s1",name:"shown.png"}]}],said:[{id:thirdSay.params.requestId,text:thirdSay.params.text,at:4,reach:"refused"}]});
+        assert.equal((await t.calls("talkMark")).length,3,"no talkMark while refused");
+        await row(t,"거절 후 재전송").getByRole("button",{name:"다시 보내기"}).click();
+        await t.answer((await t.open("talkSay")).number,{});
+        await t.page.waitForFunction(() => globalThis.t.calls.filter(c => c.action === "talkMark").length === 4);
+        assert.deepEqual((await t.calls("talkMark"))[3].params,{project,file:"s1",pins:[{x:50,y:50,text:"거절 후 재전송"}]});
+    },
+    async "restores saved scroll position when log regains height and cancels pending restore on user scroll (L20)"(t) {
+        await t.page.setViewportSize({width:900,height:500});
+        const entries = Array.from({length:40},(_,i) => ({kind:"answer",id:"a" + i,at:i + 1,text:"줄 " + i + "\n\n긴 문장 ".repeat(8)}));
+        const {hear,other} = await begin(t);
+        await hear({entries});
+        const log = t.page.locator('[role="log"]');
+        const maxTop = await log.evaluate(e => e.scrollHeight - e.clientHeight);
+        assert.ok(maxTop > 400,"scrollable log");
+        const mid = Math.round(maxTop * 0.4);
+        await log.evaluate((e,y) => { e.scrollTop = y; },mid);
+        await t.settle();
+        // Part 1: Switch away, hide the log (0 height like narrow threads view), switch back, then restore height -> restores to mid.
+        await other("b");
+        await hear({entries:[]});
+        await log.evaluate(e => { e.style.display = "none"; });
+        await other("a");
+        await hear({entries});
+        await log.evaluate(e => { e.style.display = ""; });
+        await t.settle();
+        await t.page.waitForFunction(target => Math.abs(document.querySelector('[role="log"]').scrollTop - target) < 60,mid,{timeout:2000});
+        // Part 2: Hide again with saved `back` STILL PENDING; unhide AND immediately user-scroll to `moved` before ResizeObserver fires -> cancels pending `back`!
+        await other("b");
+        await hear({entries:[]});
+        await log.evaluate(e => { e.style.display = "none"; });
+        await other("a");
+        await hear({entries});
+        const moved = Math.round(maxTop * 0.85);
+        await log.evaluate((e,y) => { e.style.display = ""; e.scrollTop = y; e.dispatchEvent(new Event("scroll")); },moved);
+        await t.settle();
+        await hear({entries:[...entries,{kind:"answer",id:"a40",at:41,text:"새 답"}]});
+        const after = await log.evaluate(e => e.scrollTop);
+        assert.ok(Math.abs(after - moved) < 60,"pending restore cancelled by user scroll: " + after + " vs " + moved);
+    },
 };

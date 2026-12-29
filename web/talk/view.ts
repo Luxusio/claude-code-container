@@ -1,3 +1,4 @@
+import type { Reach } from "../../src/agent/domain/reach.js";
 import { mention } from "../../src/talk/domain/find.js";
 import type { ShownNow } from "../../src/talk/application/shown.js";
 import { markedName, pinsIn, withPins, type Pin, type ShownFile } from "../../src/talk/domain/shown.js";
@@ -48,6 +49,8 @@ interface Target { mine: () => Room; of: {project: string; session?: string}; op
 const stateOf = ({own,answer}: Room) => pending(own.values(),answer ?? {said:[],entered:[]});
 /** Something of the user is only here: it was never sent, or never arrived. */
 const isLeft = (r: Room) => isWritten(r) || stateOf(r).some(o => r.own.has(o.id) && o.state !== "waiting" && o.state !== "handed" && o.state !== "entered");
+/** Whether the server has accepted or delivered this message (not failed, refused, kept, sending, or unsure). */
+const isConfirmed = (state: Reach | "sending" | "failed") => state === "waiting" || state === "handed" || state === "entered";
 const waitMs = 15_000;
 /** What tells a file from all others, in the path of any of its copies. */
 const keyOf = (path: string) => path.split(/[/\\]/).slice(-2).join("/");
@@ -55,7 +58,7 @@ const keyOf = (path: string) => path.split(/[/\\]/).slice(-2).join("/");
 const pathOf = (f: ShownFile) => "/shown/" + f.id + "/" + f.name;
 /** What of a room outlives the page. For what the server has taken, the server answers, unless a session was only just opened for it. */
 function roomOut({draft,files,own,since}: Room) {
-    const given = files.flatMap(({name,path}) => path ? [{name,path}] : []), said = [...own.values()].filter(o => !(o.sent || o.arrived) || o.opens).map(({next:_,arrived,left:_left,...o}) => ({...o,sent:o.sent || arrived === true}));
+    const given = files.flatMap(({name,path}) => path ? [{name,path}] : []), said = [...own.values()].filter(o => !(o.sent || o.arrived) || o.opens || !!o.mark).map(({next:_,arrived,left:_left,...o}) => ({...o,sent:o.sent || arrived === true}));
     return draft.trim() || given.length || said.length ? {draft,files:given,own:said,since} : undefined;
 }
 function roomIn(value: unknown): Room | undefined {
@@ -155,6 +158,14 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     /** Shown below steps that did something elsewhere. `key` changes with what they say. */ cards?(steps: Extract<Part,{kind: "steps"}>["steps"]): {key: string; elements(): HTMLElement[]} | undefined;
     /** The conversation that a file shown here came from. What the user says about it goes there. */ source?(session: string): Source | undefined}) {
     const conversations = shared ??= createRooms(), {rooms,pins:drafts,keyOfSession,failedToasts,clearFailed} = conversations;
+    const shownIds = new Set<string>();
+    function flushMark(own: Own | undefined, of: Target["of"]) {
+        const mark = own?.mark;
+        if (!own || !mark) return;
+        delete own.mark;
+        rooms.save();
+        void app.change({about:"그림에 단 의견",of,done:() => undefined,run:send => send("talkMark",{project:of.project,file:mark.file,pins:mark.pins})}).catch(() => undefined);
+    }
     /** The conversation that is drawn here. */
     let here = "";
     // What is on screen has only another name, so nobody is disturbed who is typing.
@@ -242,8 +253,15 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                 mine.answer = {...answer,entries:answer.entries ?? before?.entries ?? [],more:answer.more ?? before?.more,missed:answer.missed ?? before?.missed,asks:answer.asks ?? before?.asks,shown:answer.shown ?? before?.shown};
                 mine.listened ||= answer.listens;
                 // The answer to it was lost, but the server has it.
-                for (const s of answer.said) { clearFailed(s.id); const own = mine.own.get(s.id); if (own) { own.sent = true; delete own.failed; } }
-                for (const id of [...answer.entered,...answer.taken ?? []]) { clearFailed(id); if (!answer.said.some(s => s.id === id)) mine.own.delete(id); }
+                const targetOf = {project:of.project,session:of.id};
+                for (const s of answer.said) {
+                    clearFailed(s.id);
+                    const own = mine.own.get(s.id);
+                    if (isConfirmed(s.reach)) flushMark(own,targetOf);
+                    if (own) { own.sent = true; delete own.failed; }
+                }
+                for (const id of answer.entered) { clearFailed(id); flushMark(mine.own.get(id),targetOf); if (!answer.said.some(s => s.id === id)) mine.own.delete(id); }
+                for (const id of answer.taken ?? []) { clearFailed(id); if (!answer.said.some(s => s.id === id)) mine.own.delete(id); }
                 // The conversation shows only its last part, so what arrived must not be looked for again later.
                 for (const own of mine.own.values()) if (own.opens && beganOtherwise(own,mine.answer)) delete own.opens;
                 const left = new Set(pending(mine.own.values(),mine.answer).map(o => o.id));
@@ -367,9 +385,9 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         await sayNew(withFiles(text,paths),to);
     }
     /** The same ID is the same message, so sending it again never makes two of it. */
-    async function say(id: string, text: string, {mine,of,open}: Target, tool = open?.tool): Promise<boolean> {
+    async function say(id: string, text: string, {mine,of,open}: Target, tool = open?.tool, mark?: Own["mark"]): Promise<boolean> {
         clearFailed(id);
-        const own: Own = {id,text,at:Date.now(),sent:false,...(open ? {opens:true} : {})};
+        const own: Own = {id,text,at:Date.now(),sent:false,...(open ? {opens:true} : {}),...(mark ? {mark} : {})};
         mine().own.set(id,own);
         rooms.save();
         draw(room() === mine());
@@ -389,6 +407,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                 }});
             ok = true;
             own.arrived = true;
+            flushMark(own,of);
             if (open) own.session = value as string;
             rooms.save();
             // The next answer of the server tells where it is, so until then it counts as being sent.
@@ -406,7 +425,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         if (!disposed) late(redraw);
         return ok;
     }
-    const sayNew = (text: string, to: Target, tool?: string) => say(crypto.randomUUID(),text,to,tool);
+    const sayNew = (text: string, to: Target, tool?: string, mark?: Own["mark"]) => say(crypto.randomUUID(),text,to,tool,mark);
     /** Whether nobody gets it any more. What the server never got needs nothing of it. */
     /** `ended`: the program that it was given to ended without it, so nobody can have it. */
     async function takeBack(own: ReturnType<typeof pending>[number], {mine,of}: Target, ended: boolean) {
@@ -431,8 +450,9 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         if (repeating.has(own.id)) return;
         repeating.add(own.id);
         try {
-            if (own.state === "failed") { await say(own.id,own.text,to); return; }
-            if (await takeBack(own,to,ended)) await sayNew(own.text,to,to.open?.tool);
+            if (own.state === "failed") { await say(own.id,own.text,to,undefined,own.mark); return; }
+            const mark = own.mark;
+            if (await takeBack(own,to,ended)) await sayNew(own.text,to,to.open?.tool,mark);
         } finally { repeating.delete(own.id); }
     }
     const bytesOf = (data: string) => Uint8Array.from(atob(data),c => c.charCodeAt(0));
@@ -450,14 +470,19 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         return {label:source ? "‘" + source.title + "’ 스레드에 보냅니다" : "이 대화에 보냅니다",async send(picture,pins,marked) {
             const {key} = picture, copy = marked && (await page().connection.file(of.project,markedName(picture.name),marked)).path;
             const text = withPins(pins,"/shown/" + key,copy), id = crypto.randomUUID();
-            const mark = () => app.change({about:"그림에 단 의견",of,done:() => undefined,run:send => send("talkMark",{project:of.project,file:key.split("/")[0],pins})}).catch(() => undefined);
-            if (source) { await source.say(id,text); app.say("‘" + source.title + "’ 스레드에 보냈습니다."); await mark(); }
-            else void say(id,text,to).then(ok => { if (ok) void mark(); });
+            const mark = picture.shown ? {file:key.split("/")[0],pins} : undefined;
+            if (source) {
+                await source.say(id,text);
+                app.say("‘" + source.title + "’ 스레드에 보냈습니다.");
+                if (mark) await app.change({about:"그림에 단 의견",of,done:() => undefined,run:send => send("talkMark",{project:of.project,...mark})}).catch(() => undefined);
+            } else {
+                void say(id,text,to,undefined,mark);
+            }
         }};
     }
     interface Seen { path: string; pins: readonly Pin[] }
     /** Pictures that stand together, each a button that opens it. */
-    function inRow(all: Seen[], from?: string) {
+    function inRow(all: Seen[], from?: string, isShown: boolean | (() => boolean) = false) {
         const ofProject = about().project;
         return all.map(({path,pins}) => {
             // What an earlier page wrote about it is there then before the picture is opened.
@@ -500,9 +525,10 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                 const urls = await Promise.all(all.map(p => urlOf(p.path,targetProject))), there = all.flatMap((p,i) => urls[i] ? [{...p,url:urls[i]!}] : []);
                 const index = there.findIndex(p => p.path === path);
                 if (disposed || here !== forHere || index < 0) return;
+                const shown = typeof isShown === "function" ? isShown() : isShown;
                 openPictures(app,there.map(p => {
                     const key = keyOf(p.path), draft = drafts.of(key);
-                    return {key,name:nameOf(p.path),url:p.url,pins:p.pins,draft};
+                    return {key,name:nameOf(p.path),url:p.url,pins:p.pins,draft,shown};
                 }),index,to,drafts.save,() => { if (!disposed) goOn(place,log,log); });
             }
             sizes?.observe(place);
@@ -514,13 +540,13 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         icon("file"),h("span",{class:"clip"},nameOf(path)),size !== undefined && h("small",{},sizeOf(size)));
     function given({files,caption,by}: ShownNow) {
         const seen = files.filter(f => isPicture(f.name)).map(f => ({path:pathOf(f),pins:f.pins ?? []})), others = files.filter(f => !isPicture(f.name)), source = by === undefined ? undefined : acts.source?.(by);
-        return h("figure",{class:"talk-shown"},seen.length > 0 && h("div",{class:"talk-row"},...inRow(seen,by)),others.length > 0 && h("div",{class:"talk-row"},...others.map(f => file(pathOf(f),f.size))),
+        return h("figure",{class:"talk-shown"},seen.length > 0 && h("div",{class:"talk-row"},...inRow(seen,by,true)),others.length > 0 && h("div",{class:"talk-row"},...others.map(f => file(pathOf(f),f.size))),
             (caption || source) && h("figcaption",{},[caption,source && "‘" + source.title + "’ 스레드에서"].filter(Boolean).join(" · ")));
     }
     function words(said: string, more = 0) {
         const comments = pinsIn(said);
-        if (comments) return [h("div",{class:"talk-given"},...inRow([{path:comments.picture,pins:comments.pins}])),h("ol",{class:"talk-bubble talk-said"},...comments.pins.map(p => h("li",{},p.text)))];
-        const {text:all,paths} = filesIn(withoutWords(said)), {text,from} = orderIn(all), seen = inRow(paths.filter(isPicture).map(path => ({path,pins:[]})));
+        if (comments) return [h("div",{class:"talk-given"},...inRow([{path:comments.picture,pins:comments.pins}],undefined,() => shownIds.has(keyOf(comments.picture).split("/")[0]))),h("ol",{class:"talk-bubble talk-said"},...comments.pins.map(p => h("li",{},p.text)))];
+        const {text:all,paths} = filesIn(withoutWords(said)), {text,from} = orderIn(all), seen = inRow(paths.filter(isPicture).map(path => ({path,pins:[]})),undefined,false);
         return [(paths.length > 0 || more > 0) && h("div",{class:"talk-given"},...seen,...paths.filter(p => !isPicture(p)).map(p => file(p)),
             !paths.length && h("span",{class:"talk-file"},"사진 " + more + "장")),!!text && h("div",{class:"talk-bubble"},text),from && h("div",{class:"talk-note"},h("span",{class:"ui-quiet"},from === "main" ? "메인 대화가 맡긴 일" : "메인 에이전트가 맡긴 일"))];
     }
@@ -553,8 +579,22 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         // With less in it the page moves up by itself. Its event comes later, perhaps when a picture is there again, and must not look like the user.
         top = log.scrollTop;
     }
+    /** Restores the saved reading position once the log has height. Answers whether `back` was handled (restored or still waiting for height). */
+    function applyBack() {
+        const there = back && cards.get(back.entry)?.element;
+        if (!back || !there) return false;
+        if (!log.clientHeight) return true;
+        stuck = false;
+        log.scrollTop += belowEdge(there) - back.below;
+        top = log.scrollTop;
+        back = undefined;
+        seen = reading();
+        return true;
+    }
     // A picture that grows leaves the size of the page as it is, so both are watched.
-    const sizes = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(toLast);
+    const sizes = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => {
+        if (back) { if (!applyBack()) toLast(); } else toLast();
+    });
     sizes?.observe(log);
     const isAtEnd = () => log.scrollHeight - log.scrollTop - log.clientHeight < 60;
     /** The place where the user was reading, until the conversation is drawn that they came back to. */
@@ -634,6 +674,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         if (now.missed) put("missed","",() => h("div",{class:"talk-mark"},"이 버전의 CCC가 알아보지 못한 내용이 있습니다. ",button("터미널에서 보기",acts.terminal,{kind:"quiet"})));
         if (now.more) put("more","",() => h("div",{class:"talk-mark"},"더 앞의 대화는 터미널에 있습니다"));
         const files = [...now.shown ?? []];
+        for (const g of files) for (const f of g.files) shownIds.add(f.id);
         const showUntil = (at: number) => { while (files.length && files[0].at < at) { const s = files.shift()!; put("shown:" + s.id,JSON.stringify(s) + (s.by === undefined ? "" : acts.source?.(s.by)?.title ?? ""),() => given(s)); } };
         const all = now.entries ?? [], isCut = session?.restored !== undefined && cutOff(all,session.createdAt ?? 0), behind = isCut ? all.findIndex(e => e.id === isCut.next) : -1;
         const early = behind < 0 ? all : all.slice(0,behind);
@@ -658,7 +699,9 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         shutTo(!canSay);
         // The first words go with the start of the program. Before it takes them it may ask something, like whether the user trusts the folder.
         const asks = runs && session?.activity?.state === "waiting", waits = asks && isPatient(!now.asks?.length), begins = runs && !now.asks?.length && (asks || session?.activity === undefined && Date.now() - (session?.createdAt ?? 0) < 300_000);
-        const open = pending(mine.own.values(),now), isOpen = new Set(open.map(o => o.id)), arrived = [...mine.own.values()].filter(o => o.left && !isOpen.has(o.id));
+        const open = pending(mine.own.values(),now), isOpen = new Set(open.map(o => o.id)), arrived = [...mine.own.values()].filter(o => o.left && !isOpen.has(o.id)), targetOf = about();
+        for (const own of open) if (isConfirmed(own.state)) flushMark(mine.own.get(own.id),targetOf);
+        for (const [id,own] of mine.own) if (!isOpen.has(id)) flushMark(own,targetOf);
         // It had arrived before the earlier page ended.
         for (const own of arrived) { mine.own.delete(own.id); clearFailed(own.id); }
         if (arrived.length) rooms.save();
@@ -669,10 +712,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         for (const id of cards.keys()) if (!used.has(id)) cards.delete(id);
         for (const element of [...log.children]) if (!wanted.includes(element as HTMLElement)) element.remove();
         for (const [i,element] of wanted.entries()) if (log.children[i] !== element) keepPut(log,element,log.children[i] ?? null);
-        const there = back && cards.get(back.entry)?.element;
-        if (back && there) {
-            if (log.clientHeight) { stuck = false; log.scrollTop += belowEdge(there) - back.below; top = log.scrollTop; back = undefined; }
-        } else {
+        if (!applyBack()) {
             toLast();
             back = undefined;
         }
@@ -697,7 +737,8 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             : session.refs.runtime === "codex" ? "Codex가 아직 준비 중이거나 이전 버전이라 여기서는 보낼 수 없습니다."
             : runtimeLabel ? `이 ${runtimeLabel} 세션에는 여기서 말을 보낼 수 없습니다.` : "이 세션에는 여기서 말을 보낼 수 없습니다.");
     }
-    log.addEventListener("scroll",() => { 
+    log.addEventListener("scroll",() => {
+        if (back && log.clientHeight && Math.abs(log.scrollTop - top) > 1) { back = undefined; stuck = isAtEnd(); }
         // The first movement up counts, however small. A page that got shorter also moves up, and stands at its end then.
         const isUp = log.scrollTop < top && log.scrollHeight - log.scrollTop - log.clientHeight > 1;
         if (isUp) stuck = false; else if (log.clientHeight && isAtEnd()) stuck = true;
@@ -774,6 +815,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             if (other || root.hidden) seen = undefined;
             if (root.hidden) back = undefined;
             if (other) {
+                shownIds.clear();
                 cards.clear();
                 log.replaceChildren();
                 refresh();
