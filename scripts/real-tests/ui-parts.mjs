@@ -177,6 +177,17 @@ try {
     assert.equal(await focused(),"만들기","a form without a field begins at its main button");
     await page.keyboard.press("Escape"); await closed();
 
+    // Enter pressed twice or held in a field does not agree to the question that the first one opened.
+    const line = part("dialog").getByRole("textbox",{name:"보낼 말"});
+    await line.focus(); await page.keyboard.press("Enter"); await dialog.waitFor();
+    assert.equal(await focused(),"취소","a question that begins in a field waits for an answer of its own");
+    await page.keyboard.press("Escape"); await closed();
+    await part("dialog").getByRole("button",{name:"칸 없는 양식"}).focus();
+    await page.keyboard.down("Enter"); await dialog.waitFor(); await page.keyboard.down("Enter"); await page.keyboard.down("Enter");
+    assert.equal(await page.locator("dialog[open]").count(),1,"a key that is held answers nothing"); await page.keyboard.up("Enter");
+    await page.keyboard.press("Escape"); await closed();
+    pass("Enter in a field or held down agrees to nothing");
+
     const group = part("choice").getByRole("radiogroup").first();
     await group.getByRole("radio").first().focus(); await page.keyboard.press("ArrowRight");
     assert.equal(await group.getByRole("radio").nth(1).isChecked(),true);

@@ -122,6 +122,7 @@ const molecules = [
             menu(inside,() => [{label:"이름 바꾸기",run() { /* example */ }}]);
             return [box];
         }); }),
+        input({label:"보낼 말",placeholder:"Enter를 누르면 묻습니다"}),
         button("칸 없는 양식",() => { void form({title:"칸 없는 양식",about:"",action:"만들기",body:[button("다른 곳에서 하기")],failed:() => undefined}); }),
         button("넓은 대화상자",() => { void dialog("변경 내용",close => [table(["항목","현재","변경"],[["도구","claude","codex"]],"변경"),
             h("div",{class:"ui-actions end"},button("닫기",() => close()))],{wide:true}); }))),
@@ -143,6 +144,12 @@ const molecules = [
     part("details",details("자세히",[h("p",{},"필요한 사람만 보는 내용")])),
     part("table",table(["이름","상태","마지막 사용"],[["app",badge("실행 중","good"),time(Date.UTC(2026,11,22,3,4))],[long,badge("종료됨"),"없음"]],"컨테이너")),
 ];
+/** Asks on Enter, like a field for messages. */
+document.addEventListener("keydown",event => {
+    if (event.key !== "Enter" || (event.target as Element).ariaLabel !== "보낼 말") return;
+    event.preventDefault();
+    void confirm({title:"보낼까요?",action:"보내기"});
+});
 menu(longOpener,() => [{label:unbroken,run() { /* example */ }},{label:"삭제",blocked:unbroken,run() { /* example */ }}]);
 menu(opener,() => [{label:"이름 바꾸기",icon:"editor",run() { toast("이름 바꾸기"); }},
     {label:"폴더 연결 해제",blocked:"마지막 폴더입니다.",run() { throw new Error("A blocked item ran."); }},{label:"보관",danger:true,run() { toast("보관"); }}]);

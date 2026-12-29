@@ -44,6 +44,8 @@ export function openBox(box: HTMLDialogElement, closed: (left: boolean) => void)
     };
     // A press beside an open list only closes the list.
     box.addEventListener("pointerdown",event => { began = beside(event) && !box.querySelector(".ui-menu:popover-open"); });
+    // The key that opened it is still held down. It answers nothing, and does not open it again.
+    box.addEventListener("keydown",event => { if (event.repeat && event.key === "Enter" && !(event.target as Element).matches("textarea")) event.preventDefault(); });
     box.addEventListener("mousedown",event => { if (event.detail === 1) keepDoubleClick(box); });
     box.addEventListener("click",event => {
         // The second half of a double click that opened the dialog is not meant for it.
@@ -94,10 +96,12 @@ export function dialog<T>(title: string, body: (close: (value?: T) => void) => C
         box.scrollTop = 0;
     });
 }
+const typing = () => !!document.activeElement?.matches("input:not([type=checkbox],[type=radio]),textarea");
 /** For everything that cannot be undone or that others notice. The safe answer has the focus if the action destroys something,
- *  or if the question is `sudden`: it comes while the user types elsewhere, and their Enter is not meant for it. */
+ *  or if the question is `sudden`: it comes while the user types elsewhere, and their Enter is not meant for it. So is every question
+ *  that begins in a field, because some press Enter there twice. */
 export function confirm({title,text,effects,action,keep = "취소",
-    danger = false,sudden = false,signal,back}: {title: string; text?: string; effects?: Child; action: string; keep?: string; danger?: boolean; sudden?: boolean; signal?: AbortSignal;
+    danger = false,sudden = typing(),signal,back}: {title: string; text?: string; effects?: Child; action: string; keep?: string; danger?: boolean; sudden?: boolean; signal?: AbortSignal;
     back?: Element | null}): Promise<boolean> {
     let actions: HTMLElement | undefined;
     const answer = dialog<true>(title,close => {
