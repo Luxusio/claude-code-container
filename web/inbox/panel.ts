@@ -7,6 +7,8 @@ import { nameOf, sessionState, type ShownSession } from "../app/labels";
 import { hasAutomation } from "../app/offered";
 import { createReading } from "../app/reading";
 import { waits, type TreeSession } from "../app/tree";
+import { markdown } from "../assistant/markdown";
+import "../assistant/panel.css";
 // The first view shows this panel, so it takes the parts one by one. The list of all parts brings all of them.
 import { dot } from "../ui/atoms/badge";
 import { button, setButton } from "../ui/atoms/button";
@@ -108,7 +110,7 @@ export function mountNotices(root: HTMLElement, app: App, brief?: Brief): Panel 
     function actions(n: Notice, send: Child, result: HTMLElement, brief = false): Child[] {
         const busy = sending.has(n.id), open = n.state === "open";
         async function showResult() {
-            try { result.textContent = (await app.request<{result: string}>("inboxResult",{id:n.id})).result || "남긴 내용이 없습니다."; result.hidden = false; }
+            try { result.replaceChildren(...markdown((await app.request<{result: string}>("inboxResult",{id:n.id})).result || "남긴 내용이 없습니다.")); result.hidden = false; }
             catch (error) { app.failed(error); }
         }
         return [
@@ -143,14 +145,14 @@ export function mountNotices(root: HTMLElement, app: App, brief?: Brief): Panel 
         return {lead:answers[0],element:h("article",{class:"ui-group inbox-card",data:{id:n.id}},h("header",{class:"notice-head"},dot(noticeTone(n.kind,n.state)),h("h3",{},known?.title ?? kindText(n)),detail && h("span",{class:"ui-quiet ui-clip"},detail)),
             // With a name of its own above, the question itself is enough.
             h("p",{class:"inbox-text"},known && n.text || n.title),!known && n.text && n.text !== n.title && h("p",{class:"inbox-text ui-quiet"},n.text),noticeProgress(n.state),
-            h("div",{class:"ui-actions"},...answers,other,...actions({...n,choices:undefined},undefined,h("pre"),true)),own)};
+            h("div",{class:"ui-actions"},...answers,other,...actions({...n,choices:undefined},undefined,h("div"),true)),own)};
     }
     /** The question itself stands in the conversation, with everything that belongs to it. */
     const ofSession = (s: Asking) => h("article",{class:"ui-group inbox-card",data:{id:s.id}},
         h("header",{class:"notice-head"},dot("wait"),h("h3",{},sessionState(s).label),s.projectName && h("span",{class:"ui-quiet ui-clip"},s.projectName)),
         h("p",{class:"inbox-text"},nameOf(s).name),h("div",{class:"ui-actions"},button("세션 열기",() => app.select({project:s.project,session:s.id}))));
     function card(n: Notice) {
-        const blocked = () => unsendable(drafts.known(n.id) ?? "",8192,missing), result = h("pre",{class:"inbox-text",hidden:true});
+        const blocked = () => unsendable(drafts.known(n.id) ?? "",8192,missing), result = h("div",{class:"inbox-text talk-entry talk-answer",hidden:true});
         const send = n.reply && button("답변 보내기",() => answer(n),{kind:"main",blocked:blocked(),busy:sending.has(n.id)});
         const text = n.reply && n.answerable && textarea({placeholder:n.choices ? "덧붙일 내용 (선택)" : "답변",label:n.title + " 답변",
             value:drafts.known(n.id),

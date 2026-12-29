@@ -1,7 +1,7 @@
 import { wakingWords } from "../../agent/domain/index.js";
 import type { PlacedFolder } from "../../project/domain/index.js";
 import { orderIn } from "../../board/domain/index.js";
-import { filesIn, nameOf, owesAnswer, saidIn, whyNow, type KeptTalk, type TalkEntry, type Why } from "../../talk/domain/index.js";
+import { filesIn, nameOf, owesAnswer, plainLine, saidIn, whyNow, type KeptTalk, type TalkEntry, type Why } from "../../talk/domain/index.js";
 import type { Note } from "./notes.js";
 
 /** Turns of the main session that begin without the user. Every prompt of the user there fills them up again. */
@@ -77,7 +77,7 @@ const askedIn = (said: string) => { const {text,paths} = filesIn(said); return [
 /** What the user asked last and how the last answer ended. Taken from the conversation as it is, so it costs no turn. */
 export function wordsOf({entries,unanswered}: Pick<KeptTalk,"entries" | "unanswered">): Words {
     const last = (words: (e: TalkEntry) => string | undefined) => { for (let i = entries.length - 1; i >= 0; i--) { const text = words(entries[i]); if (text) return line(text,limits.words); } return undefined; };
-    const said = last(e => { const text = saidIn(e); return text === wakingWords || text === undefined ? undefined : askedIn(orderIn(text).text); }), answer = last(e => e.kind === "answer" ? e.text : undefined);
+    const said = last(e => { const text = saidIn(e); return text === wakingWords || text === undefined ? undefined : askedIn(orderIn(text).text); }), answer = last(e => e.kind === "answer" ? plainLine(e.text) : undefined);
     const end = entries.filter(e => owesAnswer(e) !== undefined).at(-1), failed = end?.kind === "failed" ? end.why : end?.kind === "answer" ? end.failed : undefined;
     return {...(said ? {said} : {}),...(answer ? {answer} : {}),...(unanswered ? {unanswered:true} : {}),...(failed ? {failed} : {})};
 }

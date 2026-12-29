@@ -15,10 +15,13 @@ import { relations } from "../app/tree";
 import { hasAutomation } from "../app/offered";
 import { trustMeaning } from "../automation/trust";
 import { button, empty, h, loading, setTip } from "../ui";
+import { markdown } from "../assistant/markdown";
 import { toggle } from "../ui/atoms/toggle";
 import { stateDot } from "./parts/session";
 import { pathBack } from "./parts/work";
 import { reopens, reopenSession } from "./stop";
+import { isJob } from "./parts/state";
+import { createResults, isLive, type Result } from "./results";
 import { createWork } from "./work";
 import { createProjectTalk } from "../threads/view";
 import { createTalk } from "../talk/view";
@@ -75,8 +78,17 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     const about = h("div",{class:"about"}), next = h("div",{class:"next"});
     const bar = h("div",{class:"bar",hidden:true},about,next), body = h("div",{class:"session-info",hidden:true});
     const path = h("div",{hidden:true}), work = createWork(app);
+    const answerText = h("div",{class:"talk-log",tabIndex:0,attrs:{role:"region","aria-label":"답"}}), answer = h("div",{class:"session-talk session-answer",hidden:true},h("div",{class:"talk-page"},answerText));
+    const results = createResults(app,() => draw());
+    /** What came of a task without a terminal. Its program writes lines for other programs, which stay one press away. */
+    function drawAnswer(s: Session, now: Result | undefined) {
+        const key = JSON.stringify([s.id,now]);
+        if (answerText.dataset.shown === key) return;
+        answerText.dataset.shown = key;
+        answerText.replaceChildren(now?.result ? h("article",{class:"talk-entry talk-turn"},h("div",{class:"talk-answer"},...markdown(now.result))) : loading(now ? "결과를 읽는 중입니다." : "답을 불러오는 중","talk"));
+    }
     const talk = createTalk(app,{terminal:() => { const s = store.session(scope.project,scope.session); if (s) choose(s.id,"terminal"); },changed:() => draw()});
-    const lent = createLent(app), terminal = h("div",{class:"term"},path,bar,work.root,lent.root,body,talk.own,talk.root,...surface.nodes);
+    const lent = createLent(app), terminal = h("div",{class:"term"},path,bar,work.root,lent.root,body,talk.own,talk.root,answer,...surface.nodes);
     const talks = (s: Session) => s.source === "ccc" && s.mode !== "pipe" && (s.refs.runtime === "claude" || s.refs.runtime === "codex");
     /** The conversation comes first wherever its CLI listens to it. Before that it can ask something that only its terminal shows.
      *  One that ended listens no more. After the page was opened anew its conversation is still what the user wants to see, not the last lines of its program.
@@ -112,7 +124,9 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     function draw() {
         if (!visible) return;
         const p = store.project(scope.project), s = store.session(scope.project,scope.session);
-        const state = JSON.stringify([scope,p,s]);
+        const ended = s && isJob(s) && !isLive(s) ? s : undefined, result = ended && results.of(ended);
+        const hasAnswer = !!ended && (!result || !!result.result || !!result.reading), isAnswer = hasAnswer && choice(ended.id) !== "terminal";
+        const state = JSON.stringify([scope,p,s,result,isAnswer]);
         const changed = state !== drawn;
         drawn = state;
         // While it starts, a session is listed without its terminal. It takes the focus once that is there.
@@ -126,6 +140,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         terminal.hidden = !scope.session;
         lent.show(scope.session);
         project.hidden = !!scope.session;
+        answer.hidden = !isAnswer;
         if (!scope.session || !s) { talk.show(undefined,false); offer(undefined); }
         if (!scope.session) {
             surface.show(undefined);
@@ -149,6 +164,16 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         if (changed) sessionBar(s);
         drawPath(s);
         work.show(s);
+        if (isAnswer) {
+            drawAnswer(s,result);
+            body.hidden = true;
+            for (const node of surface.nodes) node.classList.add("behind");
+            talk.show(undefined,false);
+            surface.show(undefined);
+            offer(s.source === "ccc" ? {session:s.id,other:"terminal"} : undefined);
+            if (chosen) answerText.focus();
+            return;
+        }
         body.hidden = s.source === "ccc";
         if (s.source === "external") {
             talk.show(undefined,false);
@@ -165,7 +190,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             for (const node of surface.nodes) node.classList.toggle("behind",isTalk);
             talk.show(talks(s) ? s : undefined,isTalk,here);
             surface.show(isTalk ? undefined : s,chosen);
-            offer(isTalk ? {session:s.id,other:"terminal"} : talk.listens(s.id) || talk.known(s.id) ? {session:s.id,other:"talk"} : undefined);
+            offer(isTalk ? {session:s.id,other:"terminal"} : hasAnswer || talk.listens(s.id) || talk.known(s.id) ? {session:s.id,other:"talk"} : undefined);
         }
     }
     const off = store.on(draw), offChoice = watchChoice(() => { shown = undefined; draw(); });
@@ -173,6 +198,6 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         setVisible(next) { visible = next; surface.setVisible(next); talk.setVisible(next); if (next) draw(); else threads.setVisible(false); },
         setScope(next) { scope = next; draw(); },
         dirty:() => talk.dirty() || threads.dirty(),
-        dispose() { off(); offChoice(); lent.dispose(); talk.dispose(); work.dispose(); threads.dispose(); surface.dispose(); },
+        dispose() { off(); offChoice(); results.dispose(); lent.dispose(); talk.dispose(); work.dispose(); threads.dispose(); surface.dispose(); },
     };
 };

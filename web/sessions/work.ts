@@ -1,18 +1,18 @@
+import { plainLine } from "../../src/talk/domain/marks.js";
 import type { App } from "../app/contract";
 import { page } from "../app/page";
 import type { Session } from "../app/store";
 import { relations, workShown } from "../app/tree";
 import { h } from "../ui";
 import { helperCard, subtaskCard, workToggle } from "./parts/work";
-import { isJob, nameOf } from "./parts/state";
+import { nameOf } from "./parts/state";
+import { createResults, isLive } from "./results";
 import { goesOn, stopSession } from "./stop";
-
-const live = (s: Session) => s.state === "running" || s.state === "unknown";
 
 /** What a session has given to others: one line, or one card for each. */
 export function createWork(app: App) {
     const {store} = page(), root = h("div",{class:"work-strip",hidden:true});
-    const results = new Map<string,string>(), asked = new Map<string,object>(), waiting = new Map<string,number>();
+    const waiting = new Map<string,number>();
     let session: Session | undefined, drawn = "", pressed = false, letGo = 0;
 
     /** The user may look at another session by the end. The card of `s` is then not there. */
@@ -34,21 +34,11 @@ export function createWork(app: App) {
         await change(s,pinned ? "고정했습니다." : "고정을 풀었습니다.","sessionPin",{pinned});
         await store.loadSessions(s.project);
     }
-    /** The answer of a task that ended. Asked for once, again after the server reports a change of the task,
-     *  and after a failure when the card is drawn the next time. */
+    const results = createResults(app,() => { draw(); });
+    /** One line. The whole answer is in the session itself. */
     function result(s: Session) {
-        if (!isJob(s) || live(s)) return undefined;
-        if (!asked.has(s.id)) {
-            const question = {};
-            asked.set(s.id,question);
-            app.request<{result?: string; reading?: boolean}>("delegateResult",{project:s.project,session:s.id}).then(answer => {
-                // A change was reported meanwhile, so a later question has the answer that counts.
-                if (asked.get(s.id) !== question) return;
-                results.set(s.id,answer.result || (answer.reading ? "결과를 읽는 중입니다." : "남긴 내용이 없습니다."));
-                draw();
-            },() => { if (asked.get(s.id) === question) asked.delete(s.id); });
-        }
-        return results.get(s.id);
+        const found = results.of(s);
+        return found && !found.failed ? plainLine(found.result ?? "") || (found.reading ? "결과를 읽는 중입니다." : "남긴 내용이 없습니다.") : undefined;
     }
     function draw() {
         if (pressed) return;
@@ -71,18 +61,12 @@ export function createWork(app: App) {
         const toggle = workToggle(sum,open,() => { workShown.set(s.id,!open); draw(); });
         const node = h("ul",{class:"work-list",ariaLabel:"하위 작업"},...items.map(({child,work:below,result:text}) => subtaskCard(child,{work:below,result:text,
             open:() => app.select({project:child.project,session:child.id}),
-            ...(live(child) && child.source === "ccc" ? {stop:() => stop(child)} : {}),
+            ...(isLive(child) && child.source === "ccc" ? {stop:() => stop(child)} : {}),
             ...(child.origin === "agent" ? {pin:(pinned: boolean) => pin(child,pinned)} : {})})),...helpers.map(helperCard));
         root.replaceChildren(toggle,...(open ? [node] : []));
         node.scrollTop = scrolled;
         if (focused) (root.querySelector<HTMLElement>(`[data-key="${CSS.escape(focused)}"]`) ?? toggle).focus({preventScroll:true});
     }
-    // The list of sessions can stay the same when only the text of a result arrives, so nothing else would draw it.
-    const unwatch = app.onEvents(["delegate.changed"],(events,gap) => {
-        if (gap) asked.clear();
-        for (const event of events) if (event.session) asked.delete(event.session);
-        draw();
-    });
     /** A click needs the same element from its beginning to its end. */
     const press = () => { clearTimeout(letGo); pressed = true; };
     const release = () => { clearTimeout(letGo); letGo = window.setTimeout(() => { if (pressed) { pressed = false; draw(); } }); };
@@ -92,5 +76,5 @@ export function createWork(app: App) {
     for (const end of ends) window.addEventListener(end,release);
     return {root,
         show(next?: Session) { session = next; draw(); },
-        dispose() { unwatch(); clearTimeout(letGo); for (const end of ends) window.removeEventListener(end,release); }};
+        dispose() { results.dispose(); clearTimeout(letGo); for (const end of ends) window.removeEventListener(end,release); }};
 }

@@ -24,3 +24,15 @@ it("leaves the answer that the user is writing in its place when another questio
     expect([kindOf("네 b"),kindOf("네 a")]).toEqual(["ui-button main","ui-button plain"]);
     panel.dispose();
 });
+
+it("shows the result of a job as the text that it means, not with its marks",async () => {
+    vi.stubGlobal("HTMLElement",StandInElement);
+    const root = new StandInElement("section"), done = {id:"a",kind:"completed",state:"open",title:"Codex 작업 · 완료",revision:1,feature:"agent",project:"p",session:"s",at:1,attention:true,read:false,answerable:false};
+    const app = {request:async (action: string) => action === "inboxList" ? {notices:[done]} : action === "inboxResult" ? {result:"## 결론\n**서버**에 저장하세요."} : {projects:[]},onEvents:() => () => undefined,failed:vi.fn()} as unknown as App;
+    const panel = mountNotices(root as unknown as HTMLElement,app);
+    panel.setVisible(true);
+    await panel.ready;
+    root.all.find(e => e.tag === "button" && e.textContent === "결과 보기")!.press();
+    await vi.waitFor(() => { expect(root.textContent).toContain("결론서버에 저장하세요."); });
+    panel.dispose();
+});

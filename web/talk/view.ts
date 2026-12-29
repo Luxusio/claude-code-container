@@ -317,7 +317,9 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     }
     /** The same ID is the same message, so sending it again never makes two of it. */
     async function say(id: string, text: string, {mine,of,open}: Target, tool = mine().own.get(id)?.tool ?? open?.tool) {
-        const own: Own = {id,text,at:Date.now(),sent:false,...(open ? {opens:true,tool} : {})};
+        // A session that listens takes it. Otherwise, and for another tool, one is opened.
+        const goesOn = !open || of.session !== undefined && mine().answer?.listens === true && page().store.session(of.project,of.session)?.refs.runtime === tool;
+        const own: Own = {id,text,at:Date.now(),sent:false,...(open ? {tool} : {}),...(goesOn ? {} : {opens:true})};
         mine().own.set(id,own);
         rooms.save();
         draw(room() === mine());
@@ -331,11 +333,15 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                 catch (error) { failure = explain(error); throw error; }
             }});
             own.arrived = true;
-            if (open) own.session = value as string;
+            if (open) {
+                own.session = value as string;
+                // The one that listened has ended meanwhile.
+                if (own.session !== of.session) own.opens = true;
+            }
             rooms.save();
             // The next answer of the server tells where it is, so until then it counts as being sent.
             // A CLI that was opened for it needs some time until its conversation has it.
-            setTimeout(() => { own.sent = true; draw(); },open ? 60_000 : 1500);
+            setTimeout(() => { own.sent = true; draw(); },own.opens ? 60_000 : 1500);
         } catch (error) {
             const {text:why = "",next} = failure ?? {};
             if (error instanceof RequestError && error.code === "is-command") own.isCommand = true;

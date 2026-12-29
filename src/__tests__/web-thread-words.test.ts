@@ -48,7 +48,7 @@ async function projectPage(threads: ShownThread[], more: {session?: object; send
     const view = createProjectTalk(app,() => document.createElement("div")), root = view.root as unknown as StandInElement;
     view.show(project as never,false); view.setVisible(true);
     const row = await vi.waitFor(() => { const found = root.all.find(e => e.dataset.thread === "t" && e.className.includes("thread-main-button")); expect(found).toBeDefined(); return found!; });
-    return {root,row,select,view,answer,failed,asked,project,read:() => { changed([{type:"thread.changed",project:"p"}]); }};
+    return {app,root,row,select,view,answer,failed,asked,project,read:() => { changed([{type:"thread.changed",project:"p"}]); }};
 }
 it("opens the terminal in which Antigravity runs", async () => {
     const {row,select,view} = await projectPage([thread({tool:"antigravity",runs:true,session:"s"})]);
@@ -74,6 +74,26 @@ function write(root: StandInElement, text: string) {
     open.querySelector(".talk-send")!.press();
     return open;
 }
+it("says that a conversation begins only where a session is opened for the message", async () => {
+    const at = async (listens: boolean, words: string) => {
+        const session = {id:"s",project:"p",source:"ccc",state:"running",createdAt:1,activity:{state:"working",since:1},refs:{runtime:"claude",cwdRef:"c",environment:"local"}};
+        const {root,row,view,app} = await projectPage([thread({runs:true,session:"s"})],{session,send:() => new Promise(() => undefined)});
+        const request = app.request;
+        let isRead = false;
+        app.request = (async (action: string, ...rest: []) => action !== "talkRead" ? request(action,...rest) : isRead ? new Promise(() => undefined) : (isRead = true,{state:"1",entries:[],listens,busy:true,said:[],entered:[],asks:[]})) as typeof app.request;
+        row.press();
+        const open = root.querySelector(".thread-open")!;
+        await vi.waitFor(() => { expect(isRead).toBe(true); });
+        await new Promise(done => setTimeout(done,20));
+        write(root,words);
+        await vi.waitFor(() => { expect(open.textContent).toContain(words); });
+        const said = open.textContent;
+        view.dispose();
+        return said;
+    };
+    expect(await at(true,"셋째 말")).toContain("셋째 말보내는 중");
+    expect(await at(false,"넷째 말")).toContain("넷째 말대화를 시작하는 중입니다");
+});
 it("keeps a message in sight that did not arrive because its thread is gone", async () => {
     const {root,row,view,answer,read} = await projectPage([thread({talk:kept})],{send:async () => { throw new RequestError("conversation-gone","gone"); }});
     row.press();
