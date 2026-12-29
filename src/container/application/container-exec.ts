@@ -3,6 +3,9 @@ import type { RuntimeBindGuard } from "../../runtime/ports/index.js";
 import { ContainerReplacementDeclinedError, ContainerReplacementUnapprovedError, replacementDeclined } from "../domain/container-replacement.js";
 import type { ContainerExecOptions, ContainerExecPorts, ContainerExecReadinessPorts, ContainerExecReplacementPorts, ContainerExecReplacementReason } from "../ports/container-exec.js";
 
+/** Exit code of a command that was ended with SIGKILL, as everything in a container that ends. */
+const KILLED = 137;
+
 export async function ensureContainerExecSetupAvailable(containerId: string, restart: () => Promise<string> | string, ports: Pick<ContainerExecReadinessPorts, "running" | "restarted">): Promise<string> {
     if (ports.running(containerId, "id")) return containerId;
     ports.restarted();
@@ -104,6 +107,7 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
         const failures: unknown[] = [];
         let resultStatus = 0;
         let conversationContainerName: string | undefined;
+        let lostContainer = false;
         const acquire = async () => {
             const ownership = await ports.acquireOwnership({
                 projectId, projectPath: fullPath, profile,
@@ -291,7 +295,10 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
 
                 if (needsSetup) {
                     ports.report({ kind: "progress", phase: "mise" });
-                    if (ports.installProjectTools(readyContainerName, projectMountPath) !== false) setup.finish(readyContainerName);
+                    const installed = ports.installProjectTools(readyContainerName, projectMountPath);
+                    // Others go by this record. An installation that Ctrl+C ended can look like one that succeeded.
+                    await ports.confirmOwnership();
+                    if (installed !== false) setup.finish(readyContainerName);
                     else setup.postpone(readyContainerName);
                 }
 
@@ -404,6 +411,8 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
                     ports.setCleanupEnabled(true);
                     await ports.confirmOwnership();
                     resultStatus = await ports.launchCommand(prepared, { interactive: options.interactive !== false, terminal });
+                    // Asked before the end of this session stops the container itself. One that is just ending is still listed as running.
+                    lostContainer = resultStatus === KILLED && !ports.containerAnswers(containerName);
                 } else {
                     resultStatus = preparationStatus;
                 }
@@ -426,12 +435,18 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
         } finally {
             if (ownershipAcquired) {
                 try { ports.cleanupSession(); }
-                catch (error) { failures.push(error); }
+                catch (first) {
+                    // Whoever took the container away may have done so while this session was about to stop it. Then the next look finds it gone.
+                    if (!lostContainer) failures.push(first);
+                    else try { ports.cleanupSession(); } catch (error) { failures.push(error); }
+                }
             }
         }
         if (failures.length === 1) throw failures[0];
         if (failures.length > 1) throw new AggregateError(failures, "Container command and finalization failed", { cause: failures[0] });
 
+        // An engine that is gone has failed the end of the session above, with words of its own.
+        if (lostContainer) ports.report({ kind: "container-lost" });
         if (ports.debugEnabled() && conversationContainerName !== undefined) ports.reportConversationFiles(conversationContainerName, projectId);
 
         return resultStatus;

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SpawnSyncReturns } from "child_process";
 import { basename, dirname, isAbsolute, join, resolve } from "path";
-import { normalizeNativeRuntimeCall, preloadNativeRuntimeFixture } from "../helpers/native-runtime-fixture.js";
+import { apart, normalizeNativeRuntimeCall, preloadNativeRuntimeFixture } from "../helpers/native-runtime-fixture.js";
 
 const native = vi.hoisted(() => ({
     bindGuard: Object.freeze({ get root() { return resolve("/fixture/home/.ccc"); } }) as import("../../runtime/ports/runtime-bind-authority.js").RuntimeBindGuard,
@@ -194,7 +194,7 @@ function fixture(path: Path) {
         if (args[0] === "info" && args.includes("{{.ID}}")) {
             expect(rawCall[0]).toBe("/fixture/runtime/docker");
             expect(args).toEqual(["info", "--format", "{{.ID}}"]);
-            expect(options).toEqual({ encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"], timeout: 10_000, killSignal: "SIGKILL", windowsHide: true });
+            expect(options).toEqual({ ...apart, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"], timeout: 10_000, killSignal: "SIGKILL", windowsHide: true });
             return result(0, "fixture-daemon-id\n");
         }
         if (args[0] === "exec" && args.includes("/usr/bin/docker")) {
@@ -202,7 +202,7 @@ function fixture(path: Path) {
             // The outer exec retains captured authority. The Docker command
             // inside the container addresses its mounted socket directly.
             expect(args).toEqual(["exec", "--user", "root", id, "/usr/bin/docker", "--host", "unix:///var/run/docker.sock", "info", "--format", "{{.ID}}"]);
-            expect(options).toEqual({ encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"], timeout: 10_000, killSignal: "SIGKILL", windowsHide: true });
+            expect(options).toEqual({ ...apart, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"], timeout: 10_000, killSignal: "SIGKILL", windowsHide: true });
             return result(0, "fixture-daemon-id\n");
         }
         if (args[0] === "images") return result(0, "image-id");

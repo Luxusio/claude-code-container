@@ -21,7 +21,7 @@ import { getToolByName, getDefaultTool } from "../../tool-registry.js";
 import { isWorktreeWorkspace, assertWorkspaceReady, getWorktreeGitMounts } from "../../worktree.js";
 import {
     ensureDockerRunning, inspectSessionContainerOwnership, getManagedProjectContainerIdentity, getContainerName, getContainerStatus,
-    prepareProjectContainerStartup, withProjectContainerStateLockAsync, restoreCodexConfigHostOwnership, isContainerRunning,
+    prepareProjectContainerStartup, withProjectContainerStateLockAsync, restoreCodexConfigHostOwnership, isContainerRunning, canExecContainer,
     prepareCodexConfigForContainer, syncClipboardShims, assertClipboardClientAssetsCurrent, ensureContainerManagerSocketAccess, installDockerNote, isDockerDesktop,
 } from "../../docker.js";
 import {
@@ -129,6 +129,8 @@ export function presentContainerExecReport(report: ContainerExecReport): void {
         case "restore-failed": console.warn(`[ccc] Unable to restore Codex config access after command exit: ${report.cause instanceof Error ? report.cause.message : String(report.cause)}`); return;
         case "ownership-unconfirmed": console.warn("[ccc] Unable to confirm session ownership after setup failure."); return;
         case "restarted": console.error("Container became unavailable during setup, restarting..."); return;
+        // The cut off program left the cursor anywhere.
+        case "container-lost": console.error("\n[ccc] The container of this project was stopped or removed from outside, so this session has ended. Your project files are safe. To go on, run the same command again."); return;
         case "mcp-forwarded": console.error(`MCP forwarded: ${report.names.join(", ")}`); return;
         case "environment-skipped": console.error(`Skipped ${report.keys.length} host env var(s) to keep exec size bounded; use --env KEY=VALUE for required overrides.`); return;
         case "environment-multiline": console.warn(`[ccc] Not passed on, because the value has several lines: ${report.keys.join(", ")}. Put such a value into a file of the project and pass the path of the file instead.`); return;
@@ -225,6 +227,7 @@ export function createNativeContainerExecPorts(bindings: ContainerExecNativeBind
         buildMcpConfig,
         setupProxy: setupLocalhostProxy,
         containerRunning: isContainerRunning,
+        containerAnswers: id => canExecContainer(id),
         installTools: ensureTools,
         ensureClaude: ensureClaudeInContainer,
         prepareCodexConfig: prepareCodexConfigForContainer,
@@ -365,6 +368,7 @@ export function createNativeContainerExecPorts(bindings: ContainerExecNativeBind
         buildMcpConfig: (...args) => inRuntime(() => ports.buildMcpConfig(...args)),
         setupProxy: id => inRuntime(() => ports.setupProxy(id)),
         containerRunning: (...args) => inRuntime(() => ports.containerRunning(...args)),
+        containerAnswers: id => inRuntime(() => ports.containerAnswers(id)),
         installTools: (...args) => inRuntime(() => ports.installTools(...args)),
         ensureClaude: id => inRuntime(() => ports.ensureClaude(id)),
         prepareCodexConfig: (...args) => inRuntime(() => ports.prepareCodexConfig(...args)),

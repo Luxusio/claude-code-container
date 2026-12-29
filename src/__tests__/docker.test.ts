@@ -51,6 +51,7 @@ function logicalNativeCall(call: unknown[]): unknown[] {
     return [runtime, (argv as string[]).slice(prefix.length), logicalOptions];
 }
 
+import { apart } from "./helpers/native-runtime-fixture.js";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { SpawnSyncReturns } from "child_process";
 import type { RuntimeBindGuard } from "../runtime/ports/runtime-bind-authority.js";
@@ -1002,7 +1003,7 @@ describe("docker.ts module exports", () => {
             expect(spawnSyncMock).toHaveBeenCalledWith(
                 "docker",
                 ["ps", "-q", "-f", "name=^my-container$"],
-                { encoding: "utf-8", timeout: 5000, killSignal: "SIGKILL", windowsHide: true },
+                { ...apart, encoding: "utf-8", timeout: 5000, killSignal: "SIGKILL", windowsHide: true },
             );
         });
 
@@ -1025,7 +1026,7 @@ describe("docker.ts module exports", () => {
             expect(spawnSyncMock).toHaveBeenCalledWith(
                 "docker",
                 ["ps", "-q", "-f", `id=${containerId}`],
-                { encoding: "utf-8", timeout: 5000, killSignal: "SIGKILL", windowsHide: true },
+                { ...apart, encoding: "utf-8", timeout: 5000, killSignal: "SIGKILL", windowsHide: true },
             );
         });
 
@@ -1870,7 +1871,7 @@ describe("docker.ts module exports", () => {
             spawnSyncMock.mockReturnValue(makeResult(0));
             expect(tagImage("repo/ccc:1.0.0", "ccc")).toEqual({ kind: "completed" });
             expect(spawnSyncMock).toHaveBeenCalledWith(
-                "docker", ["tag", "repo/ccc:1.0.0", "ccc"], { stdio: "ignore", windowsHide: true },
+                "docker", ["tag", "repo/ccc:1.0.0", "ccc"], { ...apart, stdio: "ignore", windowsHide: true },
             );
         });
 
@@ -3977,7 +3978,7 @@ describe("docker.ts module exports", () => {
                 const expectedMounted = ["exec", "--user", "root", TEST_CREATED_CONTAINER_ID,
                     "/usr/bin/docker", "--host", "unix:///var/run/docker.sock", "info", "--format", "{{.ID}}"];
                 expect(daemonIdentityProbe).toHaveBeenCalledWith("docker", expectedHost, {
-                    encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"], timeout: 10000, killSignal: "SIGKILL", windowsHide: true,
+                    ...apart, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"], timeout: 10000, killSignal: "SIGKILL", windowsHide: true,
                 });
                 for (const [, argv] of daemonIdentityProbe.mock.calls) {
                     expect(argv).toEqual((argv as string[])[0] === "info" ? expectedHost : expectedMounted);

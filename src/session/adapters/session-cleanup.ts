@@ -108,6 +108,12 @@ export function stopNativeSessionContainer(readContainerId: () => string | null,
     }
 }
 
+/** Ctrl+C also reaches the program that this process waits for, and `docker exec` then ends as if it had succeeded, with nothing said.
+ *  The handlers of this process run only once the event loop has looked for signals, which it surely has after two turns. */
+export async function waitingSignalsHandled(): Promise<void> {
+    for (let turn = 0; turn < 2; turn++) await new Promise<void>(next => { setImmediate(next); });
+}
+
 export function setupNativeSessionCleanupSignals(cleanupSession: () => void | Promise<void>): () => void {
     let completion: Promise<void> | null = null;
     let finished = false;

@@ -311,7 +311,8 @@ export async function task(id, title, run, options = {}) {
     for (const browser of browsers) await browser.close().catch(() => undefined);
     for (const terminal of [...terminals]) terminal.close();
     for (const pid of [t.server()?.identity?.pid ?? t.server()?.pid,t.owner()?.identity?.pid]) if (pid && alive(pid)) kill(pid);
-    for (const {pid} of running(home,...own)) kill(pid);
+    // The device broker names no home, but has it in its environment. One that stays keeps a port from every later run.
+    for (const {pid} of ownedBy(home,...own)) kill(pid);
     for (const model of Object.values(models)) model.close();
     // node-pty reads the last output of a window for a second.
     if (windows) await Promise.race([Promise.all(closing).then(() => delay(1500)),delay(10000)]);

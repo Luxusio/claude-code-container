@@ -33,6 +33,9 @@ export function preloadNativeRuntimeFixture(
     return facade.getRuntimeInvocation();
 }
 
+/** Ctrl+C in the terminal does not reach a call of the engine that shows no progress. */
+export const apart = process.platform === "win32" ? {} : { detached: true };
+
 /** Keep existing logical-command assertions while checking every emitted fixture prefix. */
 export function normalizeNativeRuntimeCall(call: unknown[], logicalExecutable?: string): unknown[] {
     const [program, args, options] = call;
@@ -42,7 +45,7 @@ export function normalizeNativeRuntimeCall(call: unknown[], logicalExecutable?: 
         ? ["--config", "/fixture/config", "--host", "unix:///fixture/engine.sock", "--tls=false", "--tlscacert=", "--tlscert=", "--tlskey="]
         : ["--remote=false", "--root", "/fixture/storage", "--runroot", "/fixture/run", "--storage-driver", "overlay", "--transient-store=false"];
     expect((args as string[]).slice(0, prefix.length)).toEqual(prefix);
-    const {env, shell, windowsHide, ...logicalOptions} = options as SpawnSyncOptions;
+    const {env, shell, windowsHide, detached: _apart, ...logicalOptions} = options as SpawnSyncOptions & { detached?: true };
     expect(shell).toBe(false);
     // Otherwise Windows shows a console for each call.
     expect(windowsHide).toBe(true);
