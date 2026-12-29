@@ -481,6 +481,16 @@ export const parts = {
         await t.settle();
         assert.ok(["notices","work","todo","plan","reviews","issues"].includes(await at()),await at());
     },
+    async "when the design of an app is ready, the keyboard is not on a button that adds or drops it"(t) {
+        const making = {project:"p",session:"s",text:"보고서"}, {rule:_rule,id:_id,revision:_revision,enabled:_enabled,...draft} = applet;
+        await t.on("appletSetupState",{answer:{state:"running"}});
+        await begin(t,{homes:[home("one",{doc:doc("one",{widgets:[{id:"w",type:"ccc.app",rect:[0,0,6,3],settings:{making}}]})})]});
+        await t.page.getByRole("button",{name:"세션 보기"}).focus();
+        await t.on("appletSetupState",{answer:{state:"completed",draft}});
+        await t.tell("applet.changed",{});
+        await t.page.getByRole("button",{name:"홈에 추가"}).waitFor();
+        assert.equal(await t.page.evaluate(() => document.activeElement.textContent),"새 앱");
+    },
     async "a list that is read again does not take the click of a press that has begun"(t) {
         const task = title => ({id:"a",title,project:"p",changed:1,steps:[],shown:{state:"todo"}});
         await begin(t);
