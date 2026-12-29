@@ -14,6 +14,17 @@ const known = {
 };
 /** The request never left this computer, so nothing can have been written. */
 const unsent = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH"]);
+const distrusted = /^(UNABLE_TO_|DEPTH_ZERO_SELF_SIGNED_CERT$|SELF_SIGNED_CERT_IN_CHAIN$)/;
+/** Why no connection to Slack came about, and what helps. Undefined: there may have been one. */
+function apart(error) {
+    const code = String(error?.cause?.code ?? "");
+    let status;
+    for (let at = error?.cause, depth = 0; at && depth < 5 && !status; at = at.cause, depth++) status = /^Proxy response \((\d+)\)/.exec(at.message)?.[1];
+    if (status === "407") return "프록시가 로그인을 요구합니다. HTTPS_PROXY에 http://사용자:비밀번호@프록시주소:포트 형식으로 넣고 CCC를 다시 시작하세요.";
+    if (status) return "프록시가 연결을 막았습니다. 네트워크 관리자에게 slack.com을 열어 달라고 요청하세요.";
+    if (distrusted.test(code)) return "인증서를 확인할 수 없습니다. 회사 인증서 파일의 경로를 NODE_EXTRA_CA_CERTS에 넣고 CCC를 다시 시작하세요.";
+    if (unsent.has(code)) return "네트워크 연결을 확인하세요. 프록시를 쓰면 HTTPS_PROXY의 주소도 확인하세요 (" + code + ").";
+}
 
 /** @param {{token?: unknown, url?: unknown}} settings @param {string} method @param {Record<string, unknown>} input */
 export async function ask(settings, method, input = {}, { signal, write = false } = {}) {
@@ -28,8 +39,8 @@ export async function ask(settings, method, input = {}, { signal, write = false 
         });
         if (response.status !== 429) answer = await response.json();
     } catch (error) {
-        const code = error?.cause?.code;
-        if (unsent.has(code)) throw problem("unreachable", "Slack에 연결하지 못했습니다: " + code);
+        const code = error?.cause?.code, why = apart(error);
+        if (why) throw problem("unreachable", "Slack에 연결하지 못했습니다. " + why);
         throw lost(error?.name === "TimeoutError" ? "20초 안에 답이 없었습니다." : String(code ?? error?.name ?? ""));
     }
     if (response.status === 429 || answer?.error === "ratelimited" || answer?.error === "rate_limited")

@@ -65,10 +65,33 @@ export function values(value: unknown): string[] {
 
 /** Codes of a certificate that is not trusted. The connection ends before the request goes out. */
 const distrusted = /^(CERT_|ERR_TLS_CERT_|UNABLE_TO_|DEPTH_ZERO_SELF_SIGNED_CERT$|SELF_SIGNED_CERT_IN_CHAIN$)/;
+interface Cause { code?: unknown; syscall?: unknown; errors?: unknown; cause?: unknown; message?: unknown; hostname?: unknown; port?: unknown }
+const causeOf = (error: unknown) => (error as {cause?: unknown} | undefined)?.cause as Cause | undefined;
+/** What a proxy on the way answered in place of a connection. */
+function proxyStatus(error: unknown) {
+    let at = causeOf(error);
+    for (let depth = 0; at && depth < 5; depth++, at = causeOf(at)) {
+        const status = /^Proxy response \((\d+)\)/.exec(typeof at.message === "string" ? at.message : "")?.[1];
+        if (status) return Number(status);
+    }
+}
+/** What the way to the service needs, such as the network of a company. Undefined: the error does not say it. */
+function passage(name: string, error: unknown, url: URL) {
+    const status = proxyStatus(error), cause = causeOf(error), code = typeof cause?.code === "string" ? cause.code : "";
+    const first = Array.isArray(cause?.errors) && cause.errors.length ? cause.errors[0] as Cause : cause;
+    if (status === 407) return "프록시가 로그인을 요구해 " + name + "에 연결하지 못했습니다. HTTPS_PROXY에 http://사용자:비밀번호@프록시주소:포트 형식으로 넣고 CCC를 다시 시작하세요.";
+    if (status) return "프록시가 " + name + "(으)로 가는 연결을 막았습니다. 네트워크 관리자에게 이 주소를 열어 달라고 요청하세요.";
+    if (code === "CERT_HAS_EXPIRED" || code === "ERR_TLS_CERT_ALTNAME_INVALID") return name + "의 인증서가 만료되었거나 다른 주소의 것입니다. 연결의 주소를 확인하고, 맞다면 그 서버의 관리자에게 알리세요.";
+    if (distrusted.test(code)) return name + "의 인증서를 확인할 수 없습니다. 회사 인증서 파일의 경로를 NODE_EXTRA_CA_CERTS에 넣고 CCC를 다시 시작하세요.";
+    // It looked for another name or port than that of the service, so for the proxy.
+    if (first?.syscall === "getaddrinfo" && typeof first.hostname === "string" && first.hostname !== url.hostname
+        || first?.syscall === "connect" && typeof first.port === "number" && first.port !== Number(url.port || (url.protocol === "https:" ? 443 : 80)))
+        return "프록시에 연결할 수 없어 " + name + "에 연결하지 못했습니다. 네트워크 연결과 HTTPS_PROXY의 주소를 확인하세요. 주소를 바꿨다면 CCC를 다시 시작하세요.";
+}
 /** Whether no connection came about, so that the service cannot have got the request. */
 function neverSent(error: unknown) {
-    interface Cause { code?: unknown; syscall?: unknown; errors?: unknown }
-    const cause = (error as {cause?: unknown} | undefined)?.cause as Cause | undefined;
+    if (proxyStatus(error)) return true;
+    const cause = causeOf(error);
     // One for each address of the name.
     const all = Array.isArray(cause?.errors) && cause.errors.length ? cause.errors as Cause[] : [cause];
     return all.every(c => c?.syscall === "connect" || c?.syscall === "getaddrinfo" || c?.code === "UND_ERR_CONNECT_TIMEOUT" || typeof c?.code === "string" && distrusted.test(c.code));
@@ -164,7 +187,7 @@ export function httpClient(connection: Connection, api: string, headers: () => R
             if (error instanceof IntegrationError && !write) throw error;
             if (write && !late && !neverSent(error)) throw new IntegrationError("unconfirmed","응답을 받지 못해 결과를 알 수 없습니다.");
             if (stopped()) throw stopped();
-            throw new IntegrationError("unreachable",timeout.aborted || (call.signal?.reason as Error | undefined)?.name === "TimeoutError" ? connection.name + "의 응답이 늦어 중단했습니다." : connection.name + "에 연결할 수 없습니다. 연결의 주소와 네트워크를 확인하세요.");
+            throw new IntegrationError("unreachable",timeout.aborted || (call.signal?.reason as Error | undefined)?.name === "TimeoutError" ? connection.name + "의 응답이 늦어 중단했습니다." : passage(connection.name,error,url) ?? connection.name + "에 연결할 수 없습니다. 연결의 주소와 네트워크를 확인하세요.");
         }
         const {status} = response;
         const next = status >= 300 && status < 400 && call.moved && !write ? within(response.headers.get("location"),url) : undefined;
