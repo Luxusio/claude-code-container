@@ -12,7 +12,7 @@ import type { Delivered } from "../agent/domain/message.js";
 import type { AgentHost, TerminalRequest } from "../agent/ports/host.js";
 import { briefing, initial } from "../thread/domain/index.js";
 
-const fits = (list: Delivered[], provider: "claude" | "codex" | "antigravity") => fitsContext(provider,promptContext(list,99));
+const fits = (list: Delivered[], provider: Provider) => fitsContext(provider,promptContext(list,99));
 async function working(provider: "claude" | "codex" = "claude") {
     const clock = {now:1e12}, stop = vi.fn(), reports = {keep:vi.fn(),give:vi.fn(),given:vi.fn(),read:vi.fn(),drop:vi.fn()};
     const host = {id:randomUUID,now:() => clock.now,notify() {},changed:() => true,keep() {},launch:() => () => undefined,stop,reports,

@@ -161,7 +161,7 @@ it("reads a conversation of OpenCode 2, and says why it got no answer", async ()
 });
 
 it("reads a conversation that somebody watches again only when it changed, and not more than once a second", async () => {
-    let now = 0, stamp = "a", text = "하나"; const read = vi.fn(() => Promise.resolve({entries:[{id:"1",at:1,kind:"answer" as const,text}],more:false}));
+    let now = 0, stamp = "a", text = "하나"; const read = vi.fn(() => Promise.resolve({entries:[{id:"1",at:1,kind:"answer" as const,text}],more:false,missed:0,unanswered:false}));
     const {read:look} = followed({stamp:() => Promise.resolve(stamp),read},() => now), place = {runtime:"opencode",environment:"local",profile:"default"}, seen = async () => { const {version,entries} = (await look(place,"c"))!; return [version,"text" in entries[0] && entries[0].text,read.mock.calls.length]; };
     expect(await seen()).toEqual([1,"하나",1]); now = 5000; expect(await seen()).toEqual([1,"하나",1]);
     stamp = "b"; text = "둘"; expect(await seen()).toEqual([2,"둘",2]);
