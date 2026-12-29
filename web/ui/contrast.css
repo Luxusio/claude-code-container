@@ -1,0 +1,15 @@
+/* Whoever gives Windows its colors for contrast gets every ground in one color. What a part says only with its ground needs one of theirs.
+   Stronger than the rules of the parts, some of which come later. */
+@media(forced-colors:active){
+:root:root .ui-toggle input{outline:1px solid ButtonText;background:Canvas}:root:root .ui-toggle input:after{background:ButtonText}
+:root:root :is(.ui-toggle,.ui-check) input:is(:checked,:indeterminate){background:Highlight}:root:root :is(.ui-toggle,.ui-check) input:is(:checked,:indeterminate):after{background:HighlightText}
+:root:root .ui-toggle input:focus-visible{outline:3px solid Highlight;outline-offset:2px}
+:root:root .ui-meter{outline:1px solid CanvasText}:root:root .ui-meter>i{background:Highlight}
+:root:root .ui-dot{border:1px solid CanvasText;background:CanvasText}:root:root .ui-dot.off{background:Canvas}
+:root:root .ui-button[aria-busy=true]:after,:root:root .ui-spinner{border-right-color:Canvas}
+:root:root .ui-button[aria-disabled=true]{border-color:GrayText;color:GrayText}
+:root:root .ui-skeleton i:before,:root:root .ui-skeleton i:after{background:GrayText}
+/* What is chosen, and where the arrows are in a list. */
+:root:root :is(.ui-tab[aria-selected=true],.ui-row-main[aria-current],.ui-button[aria-pressed=true],.ui-choice label:has(:checked),.ui-menu button:is(:hover,:focus),.ui-suggest li:is(:hover,[aria-selected=true])){forced-color-adjust:none;background:Highlight;color:HighlightText}
+:root:root :is(.ui-tab[aria-selected=true],.ui-row-main[aria-current],.ui-button[aria-pressed=true],.ui-choice label:has(:checked),.ui-menu button:is(:hover,:focus),.ui-suggest li:is(:hover,[aria-selected=true])) *{color:HighlightText}
+}
