@@ -204,6 +204,19 @@ it("takes no request that is meant to wait for a line that stands still", async 
     } finally { vi.useRealTimers(); }
 });
 
+it("leaves connections of the browser free, however many windows wait for news", async () => {
+    let answer!: () => void;
+    const news = new Promise<void>(done => { answer = done; }), asked: {action: string; wait?: number}[] = [];
+    const page = await serve(undefined,(async (body: {action: string; wait?: number}) => { asked.push(body); if (body.wait) await news; return {status:200,body:{ok:true}}; }) as never);
+    // Each window has its own connection, and the browser lets all of them share six.
+    const windows = await Promise.all([visit(page),visit(page),visit(page)]), all = windows.flatMap(({connection}) => ["eventList","talkRead","talkRead"].map(action => connection.request(action as never,{wait:15000} as never)));
+    await vi.waitFor(() => { expect(asked).toHaveLength(9); },3000);
+    expect([asked.filter(a => a.wait).length,asked.filter(a => a.wait === 0).length]).toEqual([4,5]);
+    answer(); await Promise.all(all);
+    await windows[2].connection.request("talkRead" as never,{wait:15000} as never);
+    expect(asked.at(-1)).toMatchObject({wait:15000});
+});
+
 it("says that a file cannot be read, and does not take that for a server that is away", async () => {
     const {connection,changes} = await visit(await serve()), path = join(home,"gone.txt"), before = sent.length;
     writeFileSync(path,"gone soon");
