@@ -54,6 +54,14 @@ it("puts the cursor behind Korean text wherever a wide letter does not fit at th
         expect([from,to,n,look(term)]).toEqual([from,to,n,{rows,cursor:x === to ? [0,y + 1] : [x,y],follows:true}]);
     }
 });
+it("finds the row of the cursor also at the bottom of the screen, where xterm has just removed rows", async () => {
+    for (const scrollback of [100,5]) for (const [from,over,to] of [[20,20,37],[20,33,60],[31,24,45]] as const) for (let n = 1; n <= 65; n++) {
+        const text = "C:\\a folder> " + "dir 가나 ".repeat(20).slice(0,n), term = await terminal(lines(12) + text,scrollback,from), anew = await terminal(lines(12) + text,scrollback,to);
+        resizeLikeConsole(term,over,6); resizeLikeConsole(term,to,6);
+        const rowsOf = (t: Terminal) => look(t).rows.slice(0,look(t).cursor[1] + 1).filter(r => /dir|가|나|folder/.test(r)), {cursor:[x]} = look(anew);
+        expect([from,over,to,n,look(term).cursor[0],rowsOf(term)]).toEqual([from,over,to,n,x === to ? 0 : x,rowsOf(anew)]);
+    }
+});
 it("leaves everything to the console of an earlier Windows, which draws again", async () => {
     const term = await terminal(lines(9) + "C:\\a fold>",100,20,19045), same = await terminal(lines(9) + "C:\\a fold>",100,20,19045);
     resizeLikeConsole(term,10,6); same.resize(10,6);

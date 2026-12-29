@@ -24,7 +24,9 @@ export function resizeLikeConsole(term: Term, cols: number, rows: number) {
     const first = lines.get(buffer.ybase);
     if (first) first.isWrapped = false;
     const startOf = (row: number) => { while (row > 0 && lines.get(row)?.isWrapped) row--; return row; };
-    const goesOn = (row: number) => lines.get(row + 1)?.isWrapped === true;
+    // The store still gives rows behind its end that it has removed.
+    const at = (row: number) => row < lines.length ? lines.get(row) : undefined;
+    const goesOn = (row: number) => at(row + 1)?.isWrapped === true;
     // A wide letter that does not fit at the end of a row stands in the next one, and leaves a column that is no part of the text.
     const cellsIn = (row: number, cols: number) => goesOn(row) && lines.get(row + 1)!.getWidth(0) === 2 && !lines.get(row)!.hasContent(cols - 1) && lines.get(row)!.getWidth(cols - 1) === 1 ? cols - 1 : cols;
     const row = buffer.ybase + buffer.y, other = cols !== term.cols, atEnd = buffer.ydisp === buffer.ybase;
@@ -35,7 +37,7 @@ export function resizeLikeConsole(term: Term, cols: number, rows: number) {
     let last = buffer.ybase + buffer.y;
     if (other) for (last = startOf(last); goesOn(last) && cells >= cellsIn(last,cols); last++) cells -= cellsIn(last,cols);
     // Text that just fills its rows has the cursor at the beginning of the next one there, and xterm leaves it at the end.
-    const fills = other && cells === cols && !lines.get(last + 1)?.getTrimmedLength();
+    const fills = other && cells === cols && !at(last + 1)?.getTrimmedLength();
     const cursor = fills ? last + 1 : last, begin = Math.max(top.isDisposed ? buffer.ybase : top.line,cursor - rows + 1);
     top.dispose();
     // A full store drops its first row for each new one.
