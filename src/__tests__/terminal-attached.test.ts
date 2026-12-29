@@ -223,7 +223,7 @@ function dying(more: {asked: number; ends?: number; replaced?: boolean}) {
     const run = endProcess({
         exited:() => time >= (more.ends ?? Infinity) || killed !== undefined && time >= killed + 30,
         replaced:async () => { asked++; time += more.asked; return more.replaced === true; },
-        jobGone:() => true, hangUp:() => undefined, kill:() => { killed = time; }, killJob:() => undefined,
+        jobGone:() => true, hangUp:() => undefined, kill:() => { killed = time; }, killJob:() => Promise.resolve(),
         now:() => time, pause:async ms => { time += ms; },
     },1000);
     return run.then(done => ({done,asked,time,killed}));

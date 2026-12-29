@@ -7,7 +7,8 @@ export interface Ending {
     jobGone(): boolean;
     hangUp(): void;
     kill(): void;
-    killJob(): void;
+    /** With everything that it started. */
+    killJob(): Promise<void>;
     now(): number;
     pause(milliseconds: number): Promise<void>;
 }
@@ -25,7 +26,7 @@ export async function endProcess(p: Ending, graceMs: number): Promise<boolean> {
     // Never end a process that only got the number of this one.
     if (!exited()) another = await p.replaced();
     if (!exited()) p.kill();
-    if (!p.jobGone()) p.killJob();
+    if (!p.jobGone()) await p.killJob();
     await wait(20);
     if (!exited()) another = await p.replaced();
     return done();
