@@ -38,7 +38,9 @@ await task("G31","화면에서 파일 다루기",async t => {
     if (!windows) { put("보호됨.txt","그대로\n"); chmodSync(join(project,"보호됨.txt"),0o444); symlinkSync("읽어보기.md",join(project,"바로가기.md")); }
     t.git(project,"add","-A"); t.git(project,"commit","-q","-m","파일들");
 
-    await t.step("another project was opened on another day",async () => { await (await t.serve(other)).stop(); });
+    const copied = join(t.home,"가게 사본");
+    t.git(project,"worktree","add","-q",copied,"-b","copy");
+    await t.step("another project and a second copy were opened on another day",async () => { for (const at of [other,project,copied]) await (await t.serve(at)).stop(); });
     const server = await t.step("ccc agent serve shows an address",() => t.serve(project));
     const {open,context} = await t.browser(), page = await open(server.url);
     const content = page.locator(".editor .document:not([hidden]) .cm-content"), status = page.locator(".editor .file-status").filter({visible:true}), title = page.locator(".editor .file-bar strong");
@@ -247,6 +249,23 @@ await task("G31","화면에서 파일 다루기",async t => {
         await field.click(); await page.keyboard.insertText("파일 없이"); await page.keyboard.press("Enter");
         const text = await until(() => texted().slice(before).find(s => s.includes("파일 없이")),"the words");
         assert.ok(!text.includes("Attached files:"));
+    });
+    await t.also("a copy that is disconnected while its file is edited: the words stay in sight, and the page says what to do",async () => {
+        await show();
+        await page.locator(".files").getByRole("combobox").click();
+        await page.getByText("가게 사본").filter({visible:true}).last().click();
+        await page.locator(".files").getByRole("combobox").filter({hasText:"가게 사본"}).waitFor();
+        await opens("설정.json");
+        await end("내가 쓴 줄");
+        await page.getByRole("button",{name:"더보기"}).filter({visible:true}).first().click();
+        await page.getByText("저장소",{exact:true}).filter({visible:true}).first().click();
+        await page.locator(".repos-folder").filter({hasText:"가게 사본"}).getByRole("button",{name:"연결 해제"}).click();
+        await page.locator("dialog[open]").getByRole("button",{name:"연결 해제"}).click();
+        await page.locator('[data-tab="editor"]').click();
+        await says("저장하지 않은 내용은 복사해 두고");
+        assert.match(await content.innerText(),/내가 쓴 줄/);
+        await t.picture(page,"10-disconnected");
+        assert.equal(readFileSync(join(copied,"설정.json"),"utf8"),texts["설정.json"][0]);
     });
     assert.ok(existsSync(join(other,"남의 메모.txt")));
     await t.step("the page holds nothing back any more, and the server ends",async () => { assert.equal(context.pages().length,1); await server.stop(); });
