@@ -1,4 +1,4 @@
-import { cut, list, longest, record, word, unknown, type Told } from "./entry.js";
+import { cut, list, longest, record, word, unknown, type Told, type Why } from "./entry.js";
 import { piecesOf, type Proof } from "./wrapped.js";
 
 /** The one argument that tells a person what a tool was used for. */
@@ -20,6 +20,7 @@ function messageOf(id: string, at: number, texts: string[], given: number, line:
 
 /** One line of a conversation file of Claude Code. A line that is no part of the conversation says nothing.
  *  The format is not promised: what is not understood in a message is counted, never guessed. Other kinds of lines are notes of Claude for itself. */
+const reasons: Record<string,Why> = {rate_limit:"limit",authentication_failed:"login"};
 const quiet = new Set(["thinking","redacted_thinking","fallback"]), files = new Set(["image","document"]);
 export function claudeLine(value: unknown): Told[] {
     const line = record(value), message = record(line.message), id = word(line.uuid), at = Date.parse(word(line.timestamp));
@@ -40,7 +41,7 @@ export function claudeLine(value: unknown): Told[] {
     // Claude Code fills the place of an answer that never came with this, for itself. Its other words of that kind say what failed.
     if (message.model === "<synthetic>" && parts.length === 1 && parts[0].text === "No response requested." && line.isApiErrorMessage !== true) return [];
     if (line.type === "assistant") return parts.flatMap((part,i): Told[] => {
-        if (part.type === "text") return word(part.text).trim() ? [{id:id + ":" + i,at,kind:"answer",text:cut(word(part.text),longest.text)}] : [];
+        if (part.type === "text") return word(part.text).trim() ? [{id:id + ":" + i,at,kind:"answer",text:cut(word(part.text),longest.text),...(line.isApiErrorMessage === true ? {failed:reasons[word(line.error)] ?? "other"} : {})}] : [];
         if ((part.type === "tool_use" || part.type === "server_tool_use") && word(part.id)) return [{id:word(part.id),at,kind:"step",tool:word(part.name),about:about(record(part.input)),state:part.type === "tool_use" ? "running" : "done"}];
         return quiet.has(word(part.type)) || word(part.type).endsWith("_tool_result") ? [] : [unknown];
     });

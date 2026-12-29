@@ -97,7 +97,9 @@ export interface GraphRow extends CommitInfo {
 }
 /** The first lane belongs to HEAD from the top on, so that the uncommitted changes above it lead there. `work` is the first
  *  line where another commit joins that lane, or the line of HEAD. Undefined if HEAD is not in this history. */
-export interface GraphPage { graph: string; total: number; capped: boolean; from: number; rows: GraphRow[]; at?: number; work?: number; reset?: boolean }
+export interface GraphPage { graph: string; total: number; capped: boolean; from: number; rows: GraphRow[]; at?: number; work?: number; reset?: boolean;
+    /** The commit that HEAD was at, if the history was read anew for this page. Empty before the first commit. */
+    head?: string }
 
 export interface Branch { name: string; ref: string; sha: string; at: number; subject: string; upstream?: string; track?: string; current: boolean; worktree?: string; published?: boolean;
     /** The branch that this one is only another name of. */

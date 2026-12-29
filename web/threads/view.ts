@@ -60,7 +60,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     const preparing = h("div"), asked = h("div",{class:"thread-asks",hidden:true}), warning = h("p",{class:"ui-quiet thread-other",hidden:true});
     const talk = createTalk(app,{above:h("div",{class:"thread-above"},preparing,asked),below:warning,terminal:() => inTerminal(read?.main?.session),changed() { /* It is always on screen here. */ },cards(steps) {
         const made = madeBy(steps,read?.threads ?? []);
-        return made.length ? {key:JSON.stringify(made.map(m => [m.title,m.thread?.id,m.thread?.state])),elements:() => made.map(({thread,title,how}) => threadCard(title,how,thread))} : undefined;
+        return made.length ? {key:JSON.stringify(made.map(m => [m.title,m.thread?.id,m.thread && wordOf(m.thread)])),elements:() => made.map(({thread,title,how}) => threadCard(title,how,thread))} : undefined;
     },source(session) {
         const thread = read?.threads.find(t => t.session === session || t.id === session), of = project;
         return thread && of && talksHere(thread) ? {title:thread.title || toolName(thread.tool),say:(id,text) => app.change({about:"보낸 말",of:{project:of.id},shown:() => project?.id === of.id,done:() => undefined,run:send => say(send,of.id,{thread:thread.id},id,text)})} : undefined;

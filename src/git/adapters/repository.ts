@@ -62,7 +62,11 @@ export async function repositoryAbove(folder: string): Promise<string | undefine
 export const noRepository = (inside?: string) => new ServerError("not-a-repository","이 폴더는 Git 저장소의 최상위 폴더가 아닙니다.",inside ? {inside} : undefined);
 /** The folder itself must be the top of a working copy. A repository further up is not used silently. */
 export async function openRepository(folder: string): Promise<Repository> {
-    const cwd = await realPathAsync(folder), marker = await lstat(join(cwd,".git")).catch(() => undefined);
+    const cwd = await realPathAsync(folder), marker = await lstat(join(cwd,".git")).catch((error: NodeJS.ErrnoException) => {
+        // Nobody knows whether it has a repository, so none is offered.
+        if (["EACCES","EPERM"].includes(error.code ?? "")) throw new ServerError("not-readable","이 폴더를 읽을 수 없습니다. 시스템 설정에서 접근 권한을 확인하세요.");
+        return undefined;
+    });
     if (!marker?.isFile() && !marker?.isDirectory()) throw noRepository(await repositoryAbove(cwd));
     const away = insteadOfGit(cwd,{GIT_CEILING_DIRECTORIES:dirname(cwd)})?.away;
     if (away) throw new ServerError("not-readable","이 저장소의 Git 파일이 다른 컴퓨터의 폴더를 가리켜서 열지 않았습니다. 터미널에서 이 항목을 고치거나 지운 뒤 다시 여세요: " + clear(away));

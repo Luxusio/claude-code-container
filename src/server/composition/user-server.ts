@@ -1,3 +1,4 @@
+import { useProxy } from "../../local-connections.js";
 import { realPath } from "../../real-path.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -59,6 +60,8 @@ function buildOf(entry: string): {build?: string} {
 /** Without a folder it serves the projects that are already connected. `findable`: from now on others can find it, so it must end in order. */
 async function become(entry: string, folder: string | undefined, findable: (end: () => void) => void) {
     const startedAt = Date.now();
+    // Before the first request to a service.
+    useProxy();
     const id = randomUUID(), client = randomUUID(), key = randomBytes(32).toString("hex");
     const projects = nativeProjects();
     projects.keep();
@@ -191,7 +194,8 @@ async function become(entry: string, folder: string | undefined, findable: (end:
         if (unwanted) return;
         unwanted = true;
         // No server follows that could end what the user has closed.
-        void Promise.race([ends.endAll().catch(report),new Promise(done => { setTimeout(done,5000); })]).then(stop).finally(over);
+        let limit: ReturnType<typeof setTimeout> | undefined;
+        void Promise.race([ends.endAll().catch(report),new Promise(done => { limit = setTimeout(done,5000); })]).finally(() => { clearTimeout(limit); }).then(stop).finally(over);
     }
     try {
         await refresh();

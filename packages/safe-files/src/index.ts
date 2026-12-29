@@ -159,6 +159,8 @@ export function openIn(held: Held, name: string, flags = readingHere): number {
     }
     throw new UnsafeFile("changing",join(held.path,name));
 }
+/** One more byte than expected, to see the end. The files of the kernel in /proc say that they are empty, and byte by byte they would take a while. */
+const partOf = (left: number) => Buffer.allocUnsafe(left > 0 ? Math.min(left + 1,1024 * 1024) : 4096);
 /** All of an open file, as long as it has no more than `most` bytes. Its size is not trusted: it can grow meanwhile. */
 export function readAll(fd: number, most: number, path = ""): Buffer {
     const {size} = fstatSync(fd);
@@ -166,8 +168,7 @@ export function readAll(fd: number, most: number, path = ""): Buffer {
     const parts: Buffer[] = [];
     let total = 0;
     for (;;) {
-        // One more byte than expected, to see the end.
-        const part = Buffer.allocUnsafe(Math.min(Math.max(size - total,0) + 1,1024 * 1024)), length = readSync(fd,part,0,part.length,null);
+        const part = partOf(size - total), length = readSync(fd,part,0,part.length,null);
         if (!length) return Buffer.concat(parts,total);
         total += length;
         if (total > most) throw new UnsafeFile("large",path);
@@ -178,7 +179,7 @@ async function readHandle(file: FileHandle, most: number, path: string) {
     const {size} = await file.stat(), parts: Buffer[] = [];
     if (size > most) throw new UnsafeFile("large",path);
     for (let total = 0;;) {
-        const part = Buffer.allocUnsafe(Math.min(Math.max(size - total,0) + 1,1024 * 1024)), {bytesRead} = await file.read(part,0,part.length,null);
+        const part = partOf(size - total), {bytesRead} = await file.read(part,0,part.length,null);
         if (!bytesRead) return Buffer.concat(parts,total);
         total += bytesRead;
         if (total > most) throw new UnsafeFile("large",path);

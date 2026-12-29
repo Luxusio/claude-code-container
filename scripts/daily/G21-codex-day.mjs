@@ -2,7 +2,7 @@
 import { strict as assert } from "node:assert";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { delay, task, until } from "./kit.mjs";
+import { delay, task, until, windows } from "./kit.mjs";
 
 const patch = (...lines) => "apply_patch <<'EOF'\n*** Begin Patch\n" + lines.join("\n") + "\n*** End Patch\nEOF\n", summary = "이어받을 모델에게 남기는 요약";
 /** What the model does, by the words of the user. */
@@ -11,8 +11,9 @@ function codex({text,request,use}) {
     const run = (cmd, more = {}) => use("exec_command",{cmd,...more}), outside = {sandbox_permissions:"require_escalated",justification:"폴더 밖에 쓰기"};
     if (text.includes("handoff summary")) return summary;
     if (text === "세 파일 고쳐 줘") return run(patch("*** Update File: 읽어보기.md","@@","-# 가게","+# 새 가게","*** Add File: src/장바구니.js","+export const a = 1;","*** Add File: 메모.txt","+메모"));
+    if (text === "규칙 써 줘") return run(patch("*** Add File: .codex/규칙.md","+한국어로 답하기","+짧게 답하기"));
     if (text === "없는 파일 읽어 줘") return run("cat 없는파일.txt");
-    if (text === "많이 찍어 줘") return run("seq 1 20000");
+    if (text === "많이 찍어 줘") return run(windows ? "1..20000" : "seq 1 20000");
     if (text === "길게 답해 줘") return Array.from({length:300},(_,i) => i + 1 + "번째 줄").join("\n\n");
     if (text.startsWith("밖에 써")) return run("echo 밖 >> ../밖.txt",outside);
     if (text === "한참 도는 일") return run("sleep 30");
@@ -55,6 +56,11 @@ await task("G21","Codex와 보내는 하루",async t => {
         assert.equal(readFileSync(join(project,"src/장바구니.js"),"utf8"),"export const a = 1;\n");
         const all = await steps(); await shot("patch"); const text = await all.innerText();
         for (const name of ["파일 고치기","읽어보기.md","장바구니.js","메모.txt"]) assert.ok(text.includes(name),name + " in: " + text);
+    });
+    await t.also("a file that Codex may only change when it is allowed: the question names it and shows what goes into it",async () => {
+        const rules = join(project,".codex/규칙.md"); await say("규칙 써 줘"); await yes.waitFor(); await shot("asks-file"); const asks = await log.locator(".talk-ask").innerText();
+        for (const part of ["규칙.md","한국어로 답하기","짧게 답하기"]) assert.ok(asks.includes(part),part + " in: " + asks);
+        assert.doesNotMatch(asks,/전부가 아닙니다/); assert.equal(existsSync(rules),false); await yes.click(); await until(() => existsSync(rules),"the file",10000); await over();
     });
     await t.also("a command that fails is marked",async () => { await done("없는 파일 읽어 줘"); const all = await steps(); await shot("fails"); assert.match(await all.innerText(),/실패 1[\s\S]*없는파일\.txt[\s\S]*실패/); });
     await t.also("long output and a long answer leave the end in sight",async () => {

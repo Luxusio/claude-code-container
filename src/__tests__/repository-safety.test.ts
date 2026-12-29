@@ -826,6 +826,9 @@ it("does not take a number in the address for the answer of the server", async (
     try {
         const {projects,repositories} = client(), p = project(projects,"p");
         expect((await refusal(add(repositories,p,"http://127.0.0.1:1/team403/access-denied-401.git"))).code).toBe("remote-unreachable");
+        // The page says what the network on the way needs.
+        vi.stubEnv("https_proxy","http://proxy.invalid:1"); vi.stubEnv("HTTPS_PROXY","http://proxy.invalid:1");
+        expect(await refusal(add(repositories,p,"https://git.invalid/x.git"))).toMatchObject({code:"remote-unreachable",details:{passage:expect.stringContaining("프록시 주소")}});
     } finally { vi.unstubAllEnvs(); }
 });
 

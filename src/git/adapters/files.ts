@@ -76,6 +76,11 @@ export function within(folder: string, path: string) {
 }
 /** Whether a Git directory may name `common` as the shared one. Git also believes a main one that names any other folder. */
 export const isOwnDirectory = (directory: string, common: string) => directory === common || dirname(directory) === real(join(common,"worktrees"));
+/** Git for Windows refuses a longer GIT_DIR ("too big"), counted in bytes, whatever `core.longpaths` says. A letter of Korean has three. */
+const longestDirectory = 220;
+/** The Git directory as Git takes it in `cwd`: a long one is named from there, with the slashes that a hook gets to see. */
+export const namedFrom = (cwd: string, directory: string, windows = process.platform === "win32") =>
+    windows && Buffer.byteLength(directory) > longestDirectory ? relative(cwd,directory).replaceAll("\\","/") || "." : directory;
 /** Git writes paths with these on Windows too, and runs commands there with its own shell, which wants them. */
 export const slashes = (path: string) => process.platform === "win32" ? path.replaceAll("\\","/") : path;
 /** Git before 2.48 writes the place of private settings into the folder of a new working copy. This puts in the real one. */

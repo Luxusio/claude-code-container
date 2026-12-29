@@ -8,7 +8,7 @@ import { stripVTControlCharacters } from "node:util";
 import { hostProgram } from "@ccc/device-lab/program-search.js";
 import { hasCopiesAway, insteadOfGit } from "../../process/adapters/git-places.js";
 import { endTree } from "../../process-tree.js";
-import { awayText } from "./files.js";
+import { awayText, namedFrom } from "./files.js";
 import type { Closed } from "./links.js";
 
 /**
@@ -30,6 +30,8 @@ export function withoutCommandAddresses(env: NodeJS.ProcessEnv) {
     env.GIT_ALLOW_PROTOCOL = (env.GIT_ALLOW_PROTOCOL ?? addresses).split(":").filter(name => name !== "ext").join(":");
     return env;
 }
+/** These variables for a Git that starts in `cwd`. */
+const startedIn = (cwd: string, all: NodeJS.ProcessEnv) => all.GIT_DIR ? {...all,GIT_DIR:namedFrom(cwd,all.GIT_DIR)} : all;
 function environment(extra: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
     const env = {...process.env};
     for (const name of Object.keys(env)) if (inherited.test(name)) delete env[name];
@@ -171,7 +173,7 @@ export function ask(args: Args, {cwd,env,config = [],input,limit = 4 * 1024 * 10
     if (instead) return Promise.resolve(instead.list === undefined ? {code:128,out:Buffer.alloc(0),err:awayText(instead.away)} : {code:0,out:Buffer.from(instead.list),err:""});
     return new Promise((ok,fail) => {
         // Its own session: ssh cannot reach the terminal of the server, and Ctrl+C there does not break a clone in half.
-        const child = spawn(hostProgram("git"),[...base,...given(args)],{cwd,shell:false,windowsHide:true,detached:own,stdio:["pipe","pipe","pipe"],env:all});
+        const child = spawn(hostProgram("git"),[...base,...given(args)],{cwd,shell:false,windowsHide:true,detached:own,stdio:["pipe","pipe","pipe"],env:startedIn(cwd,all)});
         const chunks: Buffer[] = [];
         let size = 0, err = "", stopped: Answer["stopped"];
         const stop = (reason: Answer["stopped"]) => {
@@ -258,7 +260,7 @@ export function change(cwd: string, args: Args, options: WriteOptions = {}): Pro
         // It would also open every copy, so there is none if one lies on another computer.
         const cleanup = ["gc.worktreePruneExpire=never",...(hasCopiesAway(cwd,all) ? ["gc.auto=0","maintenance.auto=false"] : [])];
         const child = spawn(hostProgram("git"),["--no-pager",...settings([...cleanup,...never,...config]),...given(args)],
-            {cwd,shell:false,windowsHide:true,detached:own,stdio,env:all});
+            {cwd,shell:false,windowsHide:true,detached:own,stdio,env:startedIn(cwd,all)});
         if (child.pid) { record?.begin(cwd,child.pid,options.removes); options.started?.(child.pid); }
         let timedOut = false, cancelled = false, size = 0, last = performance.now(), stopping: Promise<void> | undefined;
         // Windows knows only one way to end a program.

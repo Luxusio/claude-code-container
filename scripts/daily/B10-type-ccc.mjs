@@ -7,20 +7,23 @@ import { cpus, loadavg } from "node:os";
 import { join } from "node:path";
 import * as claude from "../real-tests/fixtures/claude-model.mjs";
 import * as codex from "../real-tests/fixtures/codex-model.mjs";
+import { cleanUp, engine } from "./containers.mjs";
 import { delay, task, until } from "./kit.mjs";
 
-const run = (...args) => spawnSync("docker",args,{encoding:"utf8",windowsHide:true}), docker = (...args) => execFileSync("docker",args,{encoding:"utf8",windowsHide:true}).trim();
+const run = (...args) => spawnSync(engine,args,{encoding:"utf8",windowsHide:true}), ask = (...args) => execFileSync(engine,args,{encoding:"utf8",windowsHide:true}).trim();
 
 await task("B10","터미널에서 ccc",async t => {
-    const engine = run("info","--format","{{.OSType}} {{.OperatingSystem}}");
-    if (engine.status !== 0 || !engine.stdout.startsWith("linux")) return t.skip("ccc in a container","no Docker with Linux containers on this computer");
-    // Only Docker of a Linux computer shares its network with the container.
-    const guest = process.platform === "linux" && !engine.stdout.includes("Desktop") ? "127.0.0.1" : "host.docker.internal";
+    if (engine === "none") return t.skip("ccc in a container","DAILY_ENGINE is none");
+    const info = run("info","--format",engine === "podman" ? "{{.Host.OS}}" : "{{.OSType}} {{.OperatingSystem}}");
+    if (info.status !== 0 || !info.stdout.startsWith("linux")) return t.skip("ccc in a container","no " + engine + " with Linux containers on this computer");
+    t.env.CCC_RUNTIME = engine;
+    // Only an engine of a Linux computer shares its network with the container.
+    const guest = process.platform === "linux" && !info.stdout.includes("Desktop") ? "127.0.0.1" : "host.docker.internal";
     // `ccc codex` begins with the picture that the clipboard of this computer holds. Another task can have copied one.
     delete t.env.DISPLAY; delete t.env.WAYLAND_DISPLAY;
     const name = "day" + Math.random().toString(36).slice(2,8), project = t.folder(name,{git:true,files:{"package.json":`{"name":"${name}"}\n`}});
-    const container = () => docker("ps","-a","--no-trunc","--filter","name=ccc-" + name,"--format","{{.ID}} {{.State}}").split(" ");
-    t.after(() => { const [id] = container(); if (id) run("rm","-f",id); });
+    const container = () => ask("ps","-a","--no-trunc","--filter","name=ccc-" + name,"--format","{{.ID}} {{.State}}").split(" ");
+    t.after(() => cleanUp(t.home));
     // Every sign-in of this home leads to the models that stand in. The folder has its name in the container after the first start.
     const account = join(t.home,".ccc/profiles/default");
     const signIn = folder => {
@@ -47,7 +50,8 @@ await task("B10","터미널에서 ccc",async t => {
         console.log(`     longest pause ${(longest / 1000).toFixed(1)} s after "${after}", load ${load().toFixed(1)} per core`);
         assert.doesNotMatch(terminal.screen(),/^ +at .+:\d+:\d+\)?$|WARNING|[a-f0-9]{64}/m,"no warning, stack or ID on the way");
     }
-    const prompt = /ccc@\S+:\S+\$ *$/, back = /(?:^|\n)(?:bash-\S+[$#]|\S*%|PS .*>) *$/;
+    // A Ctrl+C more, while ccc ends, stands before the prompt.
+    const prompt = /ccc@\S+:\S+\$ *$/, back = /(?:^|\n)(?:\^C)*(?:bash-\S+[$#]|\S*%|PS .*>) *$/;
     const left = terminal => terminal.sees(back,10_000 * load());
     /** Nothing may be left of the sessions: no running container, no lock, no program and no file of CCC in the project. */
     async function gone(patience = 20_000) {
@@ -74,6 +78,11 @@ await task("B10","터미널에서 ccc",async t => {
         await page.keyboard.press("Enter");
     };
 
+    await t.step("the image is ready for this user: a new one takes longer, and ccc says so",async () => {
+        const other = t.terminal(t.folder("first",{files:{"mise.toml":"[tools]\n"}})), from = Date.now(), {text,code} = await other.run("ccc pwd",600_000);
+        assert.equal(code,0,text); if (Date.now() - from > 30_000 * load()) assert.match(text,/only once.*this can take/);
+        other.close();
+    });
     let one = window();
     await t.step("ccc shell starts in the folder of the project",async () => {
         one.enter("ccc shell");

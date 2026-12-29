@@ -2,11 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Preview, Status } from "../git/domain/model.js";
 import { RequestError, type App } from "../../web/app/contract.js";
 import { BranchActions } from "../../web/git/branch-actions.js";
+import { Changes } from "../../web/git/changes.js";
 import { Choices } from "../../web/git/choices.js";
 import { watchChanges } from "../../web/git/count.js";
 import { askedBy, newsOf } from "../../web/git/facts.js";
 import { Folder } from "../../web/git/folder.js";
 import type { Git } from "../../web/git/git.js";
+import { History } from "../../web/git/history.js";
 import { Message } from "../../web/git/message.js";
 import { Remotes } from "../../web/git/remotes.js";
 import { runDirectly, type SheetHost, type SheetOptions } from "../../web/git/sheet.js";
@@ -64,6 +66,21 @@ it("does not go back to an older state whose answer arrives late", async () => {
     answers[2](state("late"));
     await third;
     expect([shown,folder.status]).toEqual([["new"],undefined]);
+});
+
+it("looks at the folder again as soon as the history shows another commit in use than the state, and only then", async () => {
+    vi.stubGlobal("ResizeObserver",class { observe() { /* nothing has a size here */ } });
+    const poll = vi.fn(async () => undefined), choices = new Choices(() => undefined);
+    let head = "one";
+    const folder = {poll,signal:new AbortController().signal,status:state("s",{head:"one"}),read:async () => ({graph:"g" + head,total:0,capped:false,from:0,rows:[],head})};
+    const git = {folder,choices,attempt:async (_about: string, work: (current: () => boolean) => Promise<unknown>) => { await work(() => true); return true; }};
+    const history = new History(git as unknown as Git);
+    await history.look(true,new Set());
+    expect(poll).not.toHaveBeenCalled();
+    // A rebase in a terminal has ended after the state was read.
+    head = "two";
+    await history.look(true,new Set());
+    expect(poll).toHaveBeenCalledTimes(1);
 });
 
 it("sends every step of a change for the folder where it began, and none without a folder", async () => {
@@ -317,4 +334,19 @@ describe("a branch that changes while the user presses",() => {
         await new BranchActions({ask} as unknown as Git).merge("refs/remotes/origin/main","origin/main",main);
         expect((await sent(ask.mock.calls[0][0],"other")).over).toContain("합치지 않았습니다");
     });
+});
+
+it("adds a file to the one that is open with Ctrl or the command key, and picks the open one alone with it", () => {
+    vi.stubGlobal("ResizeObserver",class { observe() { /* nothing changes its size */ } });
+    vi.stubGlobal("requestAnimationFrame",vi.fn());
+    const rows = ["a","b","c"].map(id => ({id,path:id,layer:"unstaged",code:"M"})), git = {full:true,folder:{status:{changes:rows},changes:3},compare:{showsRow:(id: string) => id === "a"}};
+    const pick = (...ids: string[]) => {
+        const changes = new Changes(git as unknown as Git), press = changes as unknown as {press(event: object, i: number, row: object): void};
+        for (const id of ids) press.press({metaKey:true},1,rows.find(r => r.id === id)!);
+        return changes.chosen.map(r => r.id);
+    };
+    expect([pick("b"),pick("b","c"),pick("b","a"),pick("a")]).toEqual([["a","b"],["a","b","c"],["b"],["a"]]);
+    // Staging the picked ones would take the open one out.
+    rows[0].layer = "staged";
+    expect(pick("b")).toEqual(["b"]);
 });

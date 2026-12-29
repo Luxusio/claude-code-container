@@ -47,8 +47,8 @@ export function createSurface(app: App, sent: () => void = () => undefined, open
         if (next?.name !== question?.name) explained.replaceChildren(...(next ? [notice({kind:"info",title:next.title,text:next.text})] : []));
         question = next;
         explained.hidden = !next;
-        // Right below the question, so that nothing on the screen moves or is covered while there is room.
-        if (next) explained.style.top = Math.max(0,Math.min(end + 34,stage.clientHeight - explained.offsetHeight - 8)) + "px";
+        // Right below the question, or above its eight lines if it has no room below, so that nothing on the screen moves or is covered while there is room.
+        if (next) explained.style.top = Math.max(0,next.isLow ? end - 170 - explained.offsetHeight : Math.min(end + 34,stage.clientHeight - explained.offsetHeight - 8)) + "px";
     }
     /** A program that prints all the time does not keep this from happening, nor make it happen all the time. */
     function look(again = false) {

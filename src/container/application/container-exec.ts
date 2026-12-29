@@ -5,6 +5,8 @@ import type { ContainerExecOptions, ContainerExecPorts, ContainerExecReadinessPo
 
 /** Exit code of a command that was ended with SIGKILL, as everything in a container that ends. */
 const KILLED = 137;
+/** Podman ends with this if the container was removed under the program. */
+const GONE = 255;
 
 export async function ensureContainerExecSetupAvailable(containerId: string, restart: () => Promise<string> | string, ports: Pick<ContainerExecReadinessPorts, "running" | "restarted">): Promise<string> {
     if (ports.running(containerId, "id")) return containerId;
@@ -412,7 +414,7 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
                     await ports.confirmOwnership();
                     resultStatus = await ports.launchCommand(prepared, { interactive: options.interactive !== false, terminal });
                     // Asked before the end of this session stops the container itself. One that is just ending is still listed as running.
-                    lostContainer = resultStatus === KILLED && !ports.containerAnswers(containerName);
+                    lostContainer = (resultStatus === KILLED || resultStatus === GONE) && !ports.containerAnswers(containerName);
                     // 127 can also come from inside the command, as from a script that misses something.
                     if (resultStatus === 127 && !commandTool && !ports.hasProgram(containerName, projectMountPath, cmd[0])) ports.report({ kind: "program-missing", name: cmd[0], shell: options.shell ?? "ccc shell" });
                 } else {
