@@ -145,7 +145,7 @@ export class Compare {
         const listed = folder.status?.changes.find(r => r.id === row.id);
         if (data.seen) row.seen = data.seen;
         if (listed && data.seen) listed.seen = data.seen;
-        this.note.textContent = joined(this.git.full ? layerName(row.layer) : codeWord(row.code),...this.about(data),!this.whitespace && this.git.full && "공백을 무시하는 동안에는 줄을 고를 수 없습니다",news);
+        this.note.textContent = joined(this.git.full ? layerName(row.layer) : codeWord(row.code),...this.about(data,true),!this.whitespace && this.git.full && "공백을 무시하는 동안에는 줄을 고를 수 없습니다",news);
         // The numbers of the lines fit only this diff, and after the change there is a new one.
         let running = false;
         const apply = async (lines: number[]) => {
@@ -170,9 +170,10 @@ export class Compare {
     }
     mark() { if (this.shown) this.view.mark(); }
     focus() { this.view.body.focus({preventScroll:true}); }
-    private about(data: DiffResult) {
+    /** `present`: a change that can still be staged. */
+    private about(data: DiffResult, present = false) {
         return [data.binary && "바이너리 파일",data.oldMode && `모드 ${data.oldMode} → ${data.newMode}`,
-            data.truncated && "너무 커서 일부만 표시합니다." + (this.git.full ? " 파일 전체로만 스테이징할 수 있습니다." : ""),
+            data.truncated && "너무 커서 일부만 표시합니다." + (present && this.git.full ? " 파일 전체로만 스테이징할 수 있습니다." : ""),
             withoutLines(data),lineEnds(data)];
     }
     dispose() { this.view.dispose(); }

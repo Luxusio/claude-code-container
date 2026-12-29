@@ -874,7 +874,7 @@ export const parts = {
         const {now} = await begin(t), sha = "a".repeat(40), base = "b".repeat(40), kept = "c".repeat(40);
         await t.on("gitGraph",{answer:{graph:"h",total:1,capped:false,from:0,rows:[{sha,subject:"On main: 둘",author:"나",at:1,refs:[],through:[],into:[],out:[],parents:[base],lane:0}]}});
         await t.on("gitCommitDetail",{answer:{sha,subject:"On main: 둘",author:"나",email:"n@x",at:1,committer:"나",committedAt:1,body:"",parents:[base,"d".repeat(40),kept],files:[{path:"old.txt",code:"M"},{path:"new.txt",code:"A",kept}],truncated:false}});
-        await t.on("gitCommitDiff",{answer:lines});
+        await t.on("gitCommitDiff",{answer:{...lines,truncated:true}});
         await now({one:status("one",{refs:"r2"})});
         await t.tell("git.changed",{project,data:{repository:"one"}});
         await t.page.locator(".git-graph [role=option]",{hasText:"둘"}).click();
@@ -884,6 +884,7 @@ export const parts = {
             const {params} = (await t.calls("gitCommitDiff")).at(-1);
             assert.deepEqual([params.from,params.to],[from,to]);
         }
+        assert.match(await t.page.locator(".git-diff .note").textContent(),/일부만 표시합니다\.$/,"nothing of a commit can be staged");
     },
     async "a dialog says nothing about a remote that was not asked, keeps the keys, and ends its question when it closes"(t) {
         await begin(t);
