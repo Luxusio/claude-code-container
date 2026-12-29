@@ -269,3 +269,38 @@ it("opens contextMenu on a redrawn row with the same data-key inside a visible s
     await new Promise(r => setTimeout(r,10));
     expect(openSpy).not.toHaveBeenCalled();
 });
+
+it("refreshes an open blocked iconButton tooltip when setButton updates label", async () => {
+    vi.resetModules();
+    standInPage();
+    vi.stubGlobal("HTMLElement",StandInElement);
+    vi.stubGlobal("window",{innerWidth:1000,innerHeight:800});
+    vi.stubGlobal("innerWidth",1000);
+    vi.stubGlobal("innerHeight",800);
+    const baseCreate = document.createElement;
+    vi.spyOn(document,"createElement").mockImplementation(((tag: string) => {
+        const node = baseCreate(tag) as unknown as StandInElement;
+        if (tag === "div") Object.defineProperty(node,"isConnected",{get:() => inPage(document.body).contains(node),configurable:true});
+        return node as unknown as HTMLElement;
+    }) as typeof document.createElement);
+    const ui = await import("../../web/ui/index.js");
+    const made = ui.iconButton("close","저장",undefined,{blocked:"읽는 중"});
+    const el = inPage(made);
+    el.getBoundingClientRect = () => ({left:100,top:100,right:132,bottom:132,width:32,height:32});
+    el.dispatchEvent(Object.assign(new Event("pointerenter"),{pointerType:"mouse"}));
+    const tipEl = inPage(document.body).all.find(e => e.className === "ui-tip")!;
+    expect(tipEl).toBeDefined();
+    expect(tipEl.textContent).toBe("저장\n읽는 중");
+    let open = true;
+    tipEl.matches = (sel?: string) => sel === ":popover-open" && open;
+    const hideSpy = vi.spyOn(tipEl,"hidePopover").mockImplementation(() => { open = false; });
+    const showSpy = vi.spyOn(tipEl,"showPopover").mockImplementation(() => { open = true; });
+    ui.setButton(made,{label:"보내기"});
+    expect(tipEl.textContent).toBe("보내기\n읽는 중");
+    expect(showSpy).toHaveBeenCalled();
+    ui.setButton(made,{label:"확정",blocked:"읽는 중"});
+    expect(tipEl.textContent).toBe("확정\n읽는 중");
+    ui.setButton(made,{blocked:""});
+    expect(hideSpy).toHaveBeenCalled();
+    expect(open).toBe(false);
+});

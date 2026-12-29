@@ -151,25 +151,40 @@ function parsed(text: string): [name: string, value: string] | undefined {
         return Array.isArray(found) && typeof found[0] === "string" && typeof found[1] === "string" ? [found[0],found[1]] : undefined;
     } catch { return undefined; }
 }
+const knownKey = (key: string) => claimed.has(key) || waiting.has(key) || onTheWay.has(key)
+    || [...mine.values()].some(k => k.key === key)
+    || [...left.values()].some(list => list.some(k => k.key === key))
+    || [...taken.values()].some(list => list.includes(key));
+let looking: Promise<void> | undefined, lookAgain = false, nextOpen: (() => Promise<Rows>) | undefined;
 /** Finds what this tab had before a reload, and what closed tabs left. `client`: of this tab. */
 export async function lookForLeft(client: string, open: () => Promise<Rows>) {
     own = client;
-    const look = async () => {
-        rows ??= await open();
-        const all = await rows.all(), tabs = new Set(await openTabs());
-        others.clear();
-        for (const words of all) {
-            const found = claimed.has(words.key) || waiting.has(words.key) ? undefined : parsed(words.text);
-            if (!found) continue;
-            const [name,value] = found;
-            if (words.client === client) {
-                // Of this tab before the reload. Later all of them are known.
-                if (isFirst) left.set(name,[...left.get(name) ?? [],{key:words.key,at:words.at,value}]);
-            } else if (!tabs.has(words.client)) others.set(name,[...others.get(name) ?? [],{...words,value}]);
-        }
-        isFirst = false;
-        void write();
-        if (left.size || others.size) tell();
+    nextOpen = open;
+    if (looking) {
+        lookAgain = true;
+        await Promise.race([looking,new Promise(done => setTimeout(done,patienceMs))]);
+        return;
+    }
+    const run = async () => {
+        do {
+            lookAgain = false;
+            rows ??= await nextOpen!();
+            const all = await rows.all(), tabs = new Set(await openTabs());
+            others.clear();
+            for (const words of all) {
+                const found = knownKey(words.key) ? undefined : parsed(words.text);
+                if (!found) continue;
+                const [name,value] = found;
+                if (words.client === client) {
+                    // Of this tab before the reload. Later all of them are known.
+                    if (isFirst) left.set(name,[...left.get(name) ?? [],{key:words.key,at:words.at,value}]);
+                } else if (!tabs.has(words.client)) others.set(name,[...others.get(name) ?? [],{...words,value}]);
+            }
+            isFirst = false;
+            void write();
+            if (left.size || others.size) tell();
+        } while (lookAgain);
     };
-    await Promise.race([look().catch(() => undefined),new Promise(done => setTimeout(done,patienceMs))]); // What is written from now on may still be kept.
+    looking = run().catch(() => undefined).finally(() => { looking = undefined; lookAgain = false; });
+    await Promise.race([looking,new Promise(done => setTimeout(done,patienceMs))]); // What is written from now on may still be kept.
 }

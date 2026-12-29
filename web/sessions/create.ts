@@ -12,7 +12,7 @@ import { runtimes } from "../app/labels";
 import { looseFolder } from "../app/loose";
 import { page } from "../app/page";
 import type { Project, Session } from "../app/store";
-import { button, checkbox, choice, details, field, form, h, icon, input, loading, select, setOptions, alterOption, type Select } from "../ui";
+import { button, checkbox, choice, details, field, form, h, icon, input, loading, restFocus, select, setOptions, alterOption, type Select } from "../ui";
 import { leaveDialog } from "../ui/organisms/held";
 import { createContainer, said } from "./container";
 import { lastChoice, rememberChoice } from "./last-choice";
@@ -230,6 +230,7 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
     const toolNote = h("p",{hidden:true});
     /** For the wanted tool, or for the first one if there is no agent at all. */
     const install = h("div",{hidden:true});
+    let offeredInstall: string | undefined;
     const environment = select([{value:"local",label:"이 컴퓨터"},{value:"docker",label:"Docker 컨테이너"},...more(extended.environments)]);
     const closed = new Map(environment.offered.map(o => [o.value,o.blocked]));
     // What the user wants, also while another choice does not allow it. Otherwise a look at another tool would end in Local.
@@ -336,8 +337,15 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
             : "이 컴퓨터에 " + josa(names.get(tool) ?? tool,"이","가") + " 없어 " + josa(names.get(runtime.value) ?? runtime.value,"을","를") + " 골랐습니다.");
         toolNote.hidden = !toolNote.textContent;
         const wants = [tool,...agents].find(id => Object.hasOwn(installs,id) && lacks(id)), offered = lacks(tool) || agents.every(lacks) ? wants : undefined;
+        const wasInInstall = install.contains(document.activeElement);
         install.hidden = offered === undefined;
-        if (offered !== undefined) install.replaceChildren(h("p",{},lacking(offered)),button(installs[offered].name + " 설치",() => { if (leaveDialog(install)) app.open("install",{tool:offered}); }));
+        if (offered !== offeredInstall) {
+            offeredInstall = offered;
+            install.replaceChildren(...(offered !== undefined ? [h("p",{},lacking(offered)),button(installs[offered].name + " 설치",() => { if (leaveDialog(install)) app.open("install",{tool:offered}); })] : []));
+            if (wasInInstall) restFocus(offered !== undefined ? install : install.parentElement ?? runtime.root);
+        } else if (wasInInstall && install.hidden) {
+            restFocus(install.parentElement ?? runtime.root);
+        }
         // One text about the same thing is enough.
         if (offered === runtime.value) toolNote.hidden = true;
     }
@@ -412,14 +420,17 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
             const chosen = [...others].filter(([,o]) => o.box.checked).map(([id]) => id);
             start ??= startSession({project:project.id,checkout:checkout.value,...(chosen.length ? {checkouts:chosen} : {}),
                 environment:environment.value,runtime:runtime.value,profile:profile.value,...(account ? {account} : {})});
+            const mine = asked = start();
             try {
-                session = await (asked = start());
+                session = await mine;
                 rememberChoice(project.id,base,{runtime:tool,place:{...wanted}});
             }
             catch (error) {
                 // The container may have changed since it was looked at, whatever the refusal is about.
                 if (!undecided(error) && environment.value === "docker") container.look();
                 throw error;
+            } finally {
+                if (asked === mine) asked = undefined;
             }
         },
         started:() => ({session,asked}),

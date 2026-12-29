@@ -166,3 +166,19 @@ it("does not steal focus/view in reopenSession if the user navigated away while 
     await reopenSession({...app,select} as unknown as App,root);
     expect(select).not.toHaveBeenCalled();
 });
+
+it("deduplicates concurrent reopenSession calls for the same session and allows reopening again after settle", async () => {
+    const root = {...withShell({closed:5}),closed:5} as Session, select = vi.fn();
+    listed.now = [root];
+    let release!: () => void;
+    app.request.mockImplementationOnce(() => new Promise(done => { release = () => done({}); }));
+    const first = reopenSession({...app,select} as unknown as App,root);
+    const second = reopenSession({...app,select} as unknown as App,root);
+    await second;
+    expect(app.request).toHaveBeenCalledTimes(1);
+    release();
+    await first;
+    // Allowed again after settling.
+    await reopenSession({...app,select} as unknown as App,root);
+    expect(app.request).toHaveBeenCalledTimes(2);
+});

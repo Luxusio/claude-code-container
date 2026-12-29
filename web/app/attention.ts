@@ -1,4 +1,4 @@
-import { everySession, extraShown, noticesOn, onShown, reporting, supported, wish } from "./attend";
+import { everySession, extraShown, noticesOn, onShown, reporting, setNoticeWish, supported } from "./attend";
 import type { App, ServerEvent } from "./contract";
 import { iconButton } from "./dom";
 import { nameOf, sessionState } from "./labels";
@@ -18,11 +18,13 @@ export function noticeSwitch(app: App, store: Store) {
     const button = iconButton("bell","",() => void turn().catch(app.failed));
     button.dataset.action = "notices";
     async function turn() {
-        if (noticesOn()) localStorage.setItem(wish,"off");
+        if (noticesOn()) setNoticeWish(false);
         // Browsers ask only after a click of the user, and only once.
         else if (await Notification.requestPermission() === "granted") {
-            localStorage.setItem(wish,"on");
-            app.say("이 창이 보이지 않을 때 답변이 필요하거나 작업이 끝난 세션을 알립니다.");
+            const kept = setNoticeWish(true);
+            app.say(kept
+                ? "이 창이 보이지 않을 때 답변이 필요하거나 작업이 끝난 세션을 알립니다."
+                : "이 창이 보이지 않을 때 답변이 필요하거나 작업이 끝난 세션을 알립니다. 브라우저가 저장을 막아 이 창을 닫을 때까지만 유지됩니다.");
         } else app.say("브라우저가 알림을 막고 있어 켜지 못했습니다. 주소 왼쪽의 아이콘을 눌러 알림을 허용한 뒤 다시 누르세요. 지난 알림은 홈에 있습니다.","error");
         for (const listener of listeners) listener();
     }

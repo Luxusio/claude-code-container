@@ -27,7 +27,7 @@ import { placeOf } from "./where";
 import { panels } from "./panels";
 import { ask, prepare } from "./questions";
 import { createSidebar } from "./sidebar";
-import { firstPlace, remember, remembered } from "./last";
+import { firstPlace, lastSessions, remember, remembered } from "./last";
 import { createPageScope } from "./page-scope";
 import { createStore, type Session } from "./store";
 import type { TaskRow } from "../tasks/words";
@@ -267,7 +267,7 @@ let attention = 0, attentionNotices: {session?: string; attention: boolean}[] = 
 function openLast() {
     const last = remembered(), state = last.project ? store.listed(last.project) : "read";
     if (state === "loading" && store.project(last.project)) return;
-    const found = firstPlace(last,store.projects(),id => state === "failed" && last.session ? [{id:last.session}] : store.sessions(id));
+    const found = firstPlace(last,store.projects(),lastSessions(last,state,id => store.sessions(id)));
     // In place of the empty address, so that going back leaves the page instead of coming here again.
     if (found) location.replace("#p/" + [found.project,found.session].filter(Boolean).join("/"));
 }

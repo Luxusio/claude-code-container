@@ -66,3 +66,8 @@ export function firstPlace(last: Partial<Place>, projects: {id: string; archived
     const session = project.id === last.project ? sessions(project.id).find(s => s.id === last.session) : undefined, one = session ?? (project.loose && sessions(project.id)[0]);
     return {project:project.id,...(one ? {session:one.id} : {})};
 }
+/** Keeps the remembered session only for its own project when that project's list could not be read. */
+export function lastSessions(last: Partial<Place>, state: "loading" | "read" | "failed",
+    sessions: (project: string) => {id: string}[]): (project: string) => {id: string}[] {
+    return id => id === last.project && state === "failed" && last.session ? [{id:last.session}] : sessions(id);
+}

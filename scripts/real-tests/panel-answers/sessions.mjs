@@ -649,4 +649,98 @@ export const parts = {
         const overflow = await t.page.locator(".overview").first().evaluate(e => e.scrollWidth > e.clientWidth + 1);
         assert.equal(overflow,false,"narrow checkout row must not overflow horizontally");
     },
+    async "createSession drops stale unconfirmed toast and keeps install focus, sessionBar guards reopen under redraw, source ignores IME Enter, and work-result keeps focus (Step 4 B#9-B#13)"(t) {
+        // B#9: unconfirmed sessionStart shown inline in createSession dialog must NOT fire a duplicate failure toast on Cancel.
+        await begin(t);
+        await t.on("sessionStart",{failure:{code:"unconfirmed",kind:"unsure",text:"확인 중"}});
+        await t.newSession("p");
+        await start(t).click();
+        await t.page.locator("dialog .ui-notice").waitFor();
+        await t.page.getByRole("button",{name:"취소"}).click();
+        await t.page.locator("dialog").waitFor({state:"detached"});
+        await t.settle();
+        assert.equal((await t.failures()).length,0,"unconfirmed error already shown inline must not produce duplicate toast on close");
+
+        // B#12: drawTools preserves focus on install button across tools.changed with same offered tool, and keeps focus in dialog when tool becomes installed.
+        await t.state({projects:[project],options:{defaultTool:"claude",missing:["claude"],profiles:[{id:"default",name:"기본"}]}});
+        await t.newSession("p");
+        const installBtn = t.page.getByRole("button",{name:"Claude Code 설치"});
+        await installBtn.waitFor();
+        await installBtn.focus();
+        await t.state({options:{defaultTool:"claude",missing:["claude","codex"],profiles:[{id:"default",name:"기본"}]}});
+        await t.tell("tools.changed",{});
+        await t.settle();
+        assert.equal(await installBtn.evaluate(e => e === document.activeElement),true,"install button stays focused when offered tool does not change");
+        await t.state({options:{defaultTool:"claude",missing:[],profiles:[{id:"default",name:"기본"}]}});
+        await t.tell("tools.changed",{});
+        await installBtn.waitFor({state:"detached"});
+        await t.settle();
+        assert.equal(await t.page.evaluate(() => !!document.activeElement?.closest("dialog")),true,"focus stays inside dialog when install button disappears");
+        await t.page.getByRole("button",{name:"취소"}).click();
+        await t.page.locator("dialog").waitFor({state:"detached"});
+
+        // B#11: createProject folder picker ignores Korean IME Enter (keyCode 229) and commits on real Enter (keyCode 13).
+        await t.on("folderBrowse",{answer:{path:"/w/shop",entries:[]}});
+        await t.newProject();
+        await t.page.locator('[data-action="add-folder"]').click();
+        const pathInput = t.page.locator("dialog .source input").first();
+        await pathInput.waitFor();
+        await pathInput.fill("/w/shop");
+        await pathInput.evaluate(el => el.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",keyCode:229,isComposing:false,bubbles:true,cancelable:true})));
+        await t.settle();
+        assert.equal(await t.page.locator('[data-action="use-folder"]').count(),1,"IME keyCode 229 Enter must keep folder picker open");
+        await pathInput.evaluate(el => el.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",keyCode:13,isComposing:false,bubbles:true,cancelable:true})));
+        await t.page.locator(".source-folder").waitFor();
+        await t.page.getByRole("button",{name:"취소"}).click();
+        await t.page.locator("dialog").waitFor({state:"detached"});
+
+        // B#10: sessionBar defers redraw while held and keeps aria-busy across redraw without duplicate sessionReopen.
+        const closing = {id:"cl1",project:"p",source:"ccc",title:"닫는 세션",state:"running",closed:Date.now(),mode:"pty",refs:{runtime:"claude",environment:"local",cwdRef:"c"}};
+        await t.on("sessionRead",{held:true});
+        await t.on("sessionReopen",{answer:{}});
+        await t.state({projects:[project],sessions:[closing]});
+        await t.middle({project:"p",session:"cl1"});
+        const reopenBtn = t.page.locator('.bar [data-action="reopen"]');
+        await reopenBtn.waitFor();
+        const rb = await reopenBtn.boundingBox();
+        await t.page.mouse.move(rb.x + rb.width / 2,rb.y + rb.height / 2);
+        await t.page.mouse.down();
+        await t.state({sessions:[{...closing,title:"바뀐 이름",activity:{state:"working",since:2}}]});
+        await t.changed();
+        await t.settle();
+        await t.page.mouse.up();
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "sessionReopen"));
+        assert.equal((await t.calls("sessionReopen")).length,1,"held reopen click must fire despite intermediate updates");
+
+        await t.on("sessionReopen",{held:true});
+        await reopenBtn.click();
+        const reopenCall = await t.open("sessionReopen");
+        assert.equal(await reopenBtn.getAttribute("aria-busy"),"true");
+        // Force sessionBar redraw by toggling resumable -> button must retain aria-busy and ignore duplicate click!
+        await t.state({sessions:[{...closing,resumable:true}]});
+        await t.changed();
+        await t.settle();
+        assert.equal(await reopenBtn.getAttribute("aria-busy"),"true","reopen button retains aria-busy across bar redraw");
+        await reopenBtn.click();
+        await t.settle();
+        assert.equal((await t.calls("sessionReopen")).length,2,"second click while busy sends no duplicate sessionReopen");
+        await t.answer(reopenCall.number,{});
+        await t.settle();
+
+        // B#13: .work-result retains focus across work-strip redraw via data-key="result:<id>".
+        const parentS = {id:"pm2",project:"p",source:"ccc",title:"부모",state:"running",mode:"pty",refs:{runtime:"claude",environment:"local",cwdRef:"c"}};
+        const doneChild = {id:"dc1",project:"p",parent:"pm2",source:"ccc",origin:"agent",title:"끝난 하위",state:"exited",exitCode:0,mode:"pipe",refs:{runtime:"claude",environment:"local",cwdRef:"c"}};
+        await t.close();
+        await t.on("delegateResult",{answer:{result:"결과 본문"}});
+        await t.state({projects:[project],sessions:[parentS,doneChild]});
+        await t.middle({project:"p",session:"pm2"});
+        await t.page.locator(".work-strip button").first().click();
+        const resultEl = t.page.locator('.work-list [data-key="result:dc1"]');
+        await resultEl.waitFor();
+        await resultEl.focus();
+        await t.state({sessions:[parentS,{...doneChild,title:"이름 바뀐 하위"}]});
+        await t.changed();
+        await t.settle();
+        assert.equal(await t.page.evaluate(() => document.activeElement?.dataset?.key),"result:dc1",".work-result keeps focus across redraw");
+    },
 };

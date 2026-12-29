@@ -87,18 +87,19 @@ export function iconButton(name: string, label: string, onpress?: Press, options
 }
 /** Changes only what is named. An empty reason unblocks. */
 export function setButton(button: HTMLButtonElement, state: ButtonState) {
+    const before = reasonOf(button);
     if (state.label !== undefined) {
         const label = button.querySelector(".ui-label");
         if (label) { if (label.textContent !== state.label) label.textContent = state.label; }
-        else { button.ariaLabel = state.label; setTip(button,state.label); }
+        else { mark(button,"aria-label",state.label); setTip(button,state.label); }
     }
     if ("blocked" in state) {
-        const before = reasonOf(button);
         mark(button,"aria-disabled",state.blocked ? "true" : undefined);
         mark(button,"aria-description",state.blocked || described(button));
-        const reason = reasonOf(button);
-        if (!state.blocked) hideTip(button); else if (before && before !== reason) renewTip(button,reason);
     }
     if (state.pressed !== undefined) mark(button,"aria-pressed",String(state.pressed));
     if ("busy" in state) mark(button,"aria-busy",state.busy ? "true" : undefined);
+    const reason = reasonOf(button);
+    if ("blocked" in state && !state.blocked) hideTip(button);
+    else if (before && reason && before !== reason) renewTip(button,reason);
 }

@@ -15,6 +15,7 @@ import { hasAutomation } from "../app/offered";
 import { trustMeaning } from "../automation/trust";
 import { button, empty, h, loading, restFocus, setTip } from "../ui";
 import { toggle } from "../ui/atoms/toggle";
+import { pressing } from "../ui/organisms/late";
 import { stateDot } from "./parts/session";
 import { pathBack } from "./parts/work";
 import { reopens, reopenSession } from "./stop";
@@ -76,6 +77,13 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     const about = h("div",{class:"about"}), next = h("div",{class:"next"});
     const bar = h("div",{class:"bar",hidden:true},about,next), body = h("div",{class:"session-info",hidden:true});
     const path = h("div",{hidden:true}), work = createWork(app);
+    let barDue = false;
+    const barHeld = pressing(bar,() => {
+        if (!barDue || closed.signal.aborted || !visible) return;
+        barDue = false;
+        const current = store.session(scope.project,scope.session);
+        if (current) sessionBar(current);
+    });
     const talk = createTalk(app,{terminal:() => { const s = store.session(scope.project,scope.session); if (s) choose(s.id,"terminal"); },changed:() => draw()});
     const terminal = h("div",{class:"term"},path,bar,work.root,body,talk.own,talk.root,...surface.nodes);
     const talks = (s: Session) => s.source === "ccc" && s.mode !== "pipe" && (s.refs.runtime === "claude" || s.refs.runtime === "codex");
@@ -98,10 +106,13 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
 
     /** While a session runs there is nothing to say about it here: the list on the left has its state and the heading its place. */
     function sessionBar(s: Session) {
-        const own = s.source === "ccc", ended = s.state !== "running";
+        if (barHeld()) { barDue = true; return; }
+        barDue = false;
+        const own = s.source === "ccc", ended = s.state !== "running", reopen = reopens(s);
         const at = document.activeElement, wasInBar = bar.contains(at);
-        bar.hidden = !ended && !reopens(s);
-        const now = JSON.stringify(s);
+        bar.hidden = !ended && !reopen;
+        const {mark,label} = sessionState(s);
+        const now = JSON.stringify([s.project,s.id,own,ended,reopen,s.state,mark,reopen ? "" : label,!!s.resumable,s.mode,s.refs.runtime,s.refs.environment]);
         // What is drawn anew under the pointer never gets the click.
         if (barred === now) {
             if (wasInBar && bar.hidden && document.activeElement === document.body) restFocus(terminal);
@@ -109,10 +120,12 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         }
         barred = now;
         const held = next.contains(at) ? (at as HTMLElement).dataset.action : undefined;
-        const quiet = (label: string, action: string, run: () => unknown, tip = "") => button(label,run,{kind:"quiet",data:{action},tip});
-        about.replaceChildren(stateDot(s),h("b",{data:{state:s.state}},reopens(s) ? "닫는 중 · 곧 종료됩니다" : sessionState(s).label));
-        next.replaceChildren(...([reopens(s) && quiet("되살리기","reopen",() => reopenSession(app,s)),own && s.resumable && quiet(resumeLabel(s),"resume",() => resumeSession(app,s),resumeTitle(s)),
-            own && ended && s.mode !== "pipe" && quiet("같은 설정으로 새 세션","again",() => page().newSession(s.project,s))].filter(e => !!e)));
+        const latest = () => store.session(s.project,s.id) ?? s;
+        const quiet = (label: string, action: string, run: () => unknown, tip = "") =>
+            button(label,run,{kind:"quiet",data:{action,key:"session-bar:" + action + ":" + s.id},tip});
+        about.replaceChildren(stateDot(s),h("b",{data:{state:s.state}},reopen ? "닫는 중 · 곧 종료됩니다" : label));
+        next.replaceChildren(...([reopen && quiet("되살리기","reopen",() => reopenSession(app,latest())),own && s.resumable && quiet(resumeLabel(s),"resume",() => resumeSession(app,latest()),resumeTitle(s)),
+            own && ended && s.mode !== "pipe" && quiet("같은 설정으로 새 세션","again",() => page().newSession(s.project,latest()))].filter(e => !!e)));
         if (held !== undefined && !bar.hidden) restFocus(next.querySelector<HTMLElement>(`[data-action="${held}"]`) ?? about);
         else if (wasInBar && bar.hidden && document.activeElement === document.body) restFocus(terminal);
     }
@@ -165,11 +178,14 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             path.hidden = true;
             work.show();
             bar.hidden = true;
+            barDue = false;
             body.hidden = false;
-            const listed = store.listed(scope.project), now = [scope.project,listed,!p].join();
+            const listed = !p && store.listed() === "read" ? "missing" : store.listed(scope.project);
+            const now = [scope.project,listed,!p].join();
             if (told !== now) {
                 const at = document.activeElement, again = body.contains(at), onButton = again && at instanceof Element && !!at.closest("button");
                 body.replaceChildren(listed === "loading" ? loading("세션 목록을 불러오는 중")
+                    : listed === "missing" ? empty("이 프로젝트를 찾을 수 없습니다.")
                     : empty(absent[listed],listed === "read" && p ? {action:{label:"프로젝트 열기",run:() => { app.select({project:p.id}); }}} : {}));
                 if (again) restFocus(onButton ? body.querySelector("button") ?? body : body);
             }

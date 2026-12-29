@@ -514,4 +514,27 @@ export const parts = {
         await t.settle();
         assert.match(await toolSelect.textContent(),/Claude/);
     },
+    async "a failing server setting save preserves a concurrent theme change message and undo button (Step 4 B#4)"(t) {
+        await t.on("pageOptions",{answer:{profiles:[],defaultTool:"claude",missing:[],refreshSeconds:10}});
+        await t.on("pageSettings",{answer:{version:1,defaultTool:"claude",names:true,inbox:{showRead:false,refreshSeconds:10},usage:{warningPercent:20}}});
+        await t.on("pageSettingsApply",{held:true});
+        await t.settings();
+        await t.page.getByLabel("첫 입력으로 세션 이름 붙이기").click();
+        const applying = await t.open("pageSettingsApply");
+        const themeSelect = t.page.getByRole("combobox",{name:"화면 테마"});
+        await themeSelect.click();
+        await t.page.getByRole("option",{name:"밝게"}).click();
+        const saved = t.page.locator(".general .saved");
+        await saved.getByText(/화면 테마/).waitFor();
+        const undo = saved.getByRole("button",{name:"되돌리기"});
+        assert.equal(await undo.isVisible(),true);
+        await t.fail(applying.number,{code:"disk",kind:"outside",text:"디스크 오류"});
+        await t.page.locator(".general .ui-notice").waitFor();
+        // Theme status and undo button MUST survive the server save failure.
+        assert.match(await saved.textContent(),/화면 테마/);
+        assert.equal(await undo.isVisible(),true);
+        await undo.click();
+        await t.settle();
+        assert.notEqual(await themeSelect.textContent(),"밝게");
+    },
 };

@@ -66,3 +66,13 @@ it("starts at once for a user who wants notices", async () => {
     await open();
     await vi.waitFor(() => expect(watcher.createAttention).toHaveBeenCalledTimes(1));
 });
+
+it("does not throw at startup when localStorage is blocked", async () => {
+    vi.stubGlobal("window",{Notification:true});
+    vi.stubGlobal("Notification",{permission:"granted"});
+    vi.stubGlobal("localStorage",{getItem:() => { throw new DOMException("blocked","SecurityError"); }});
+    const {noticesOn} = await import("../../web/app/attend.js");
+    expect(noticesOn()).toBe(false);
+    await expect(open()).resolves.toBeDefined();
+    expect(watcher.createAttention).not.toHaveBeenCalled();
+});

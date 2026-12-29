@@ -200,3 +200,23 @@ it("hides raw plugin runtime on external sessions, uses Korean josa in past.ts, 
     await continueTalk({confirm,failed:vi.fn()} as unknown as App,{id:"p",name:"p",archived:false,checkouts:[]} as Project,{id:"t3",at:1,runtime:"shell",environment:"local",profile:"default",checkout:"c"});
     expect(confirm).toHaveBeenCalledWith(expect.objectContaining({text:expect.stringContaining("터미널이 실행 중입니다")}));
 });
+
+it("shows missing-project empty state instead of infinite loading when session URL names an unknown project", () => {
+    const store = {
+        project:() => undefined,
+        session:() => undefined,
+        sessions:() => [],
+        visits:() => 0,
+        view:() => ({project:"gone",session:"s1"}),
+        listed:(p = "") => p === "" ? "read" : "loading",
+        on:() => () => undefined,
+        loadSessions:async () => undefined,
+    };
+    setPage({store,terminal:{},connection:{reachable:() => new Promise(() => undefined),onChange:() => () => undefined}} as never);
+    const root = new StandInElement("div");
+    const panel = mount(root as unknown as HTMLElement,{failed:vi.fn(),request:async () => ({}),onEvents:() => () => undefined} as unknown as App,{project:"gone",session:"s1"});
+    panel.setVisible(true);
+    expect(root.textContent).toContain("이 프로젝트를 찾을 수 없습니다.");
+    expect(root.textContent).not.toContain("불러오는 중");
+    panel.dispose();
+});

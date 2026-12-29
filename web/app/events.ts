@@ -25,14 +25,15 @@ export function createEvents(connection: Connection) {
     async function run() {
         for (;;) {
             if (document.hidden || !connection.online()) { await pause(); continue; }
-            abort = new AbortController();
+            const mine = abort = new AbortController();
             // A browser allows six requests per server at once. Windows in the background do not hold one.
             const waits = document.hasFocus();
             try {
                 const first = after === undefined;
                 // What was missed is told now, not after the next event.
                 const from = {after:after ?? 0,...(waits && !first && !missed ? {wait:25000} : {})};
-                const answer = await connection.request("eventList",from,abort.signal);
+                const answer = await connection.request("eventList",from,mine.signal);
+                if (mine.signal.aborted) continue;
                 after = answer.sequence;
                 const gap = missed || (answer.gap && !first);
                 missed = false;

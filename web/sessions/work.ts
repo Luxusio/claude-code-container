@@ -84,7 +84,7 @@ export function createWork(app: App) {
             ...(child.origin === "agent" ? {pin:(pinned: boolean) => pin(child,pinned)} : {})})),...helpers.map(helperCard));
         root.replaceChildren(toggle,...(open ? [node] : []));
         node.scrollTop = scrolled;
-        if (focused) restFocus(root.querySelector<HTMLElement>(`[data-key="${CSS.escape(focused)}"]`) ?? (open ? node : toggle));
+        if (focused || (wasInside && document.activeElement === document.body)) restFocus((focused && root.querySelector<HTMLElement>(`[data-key="${CSS.escape(focused)}"]`)) || (open ? node : toggle));
     }
     // The list of sessions can stay the same when only the text of a result arrives, so nothing else would draw it.
     const unwatch = app.onEvents(["delegate.changed"],(events,gap) => {

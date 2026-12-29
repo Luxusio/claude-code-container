@@ -30,7 +30,7 @@ export function createSource(app: App, changed: () => void) {
         });
         // Enter in the path means this folder and not yet the project.
         own.root.addEventListener("keydown",event => {
-            if (event.key !== "Enter" || event.isComposing || !(event.target instanceof HTMLInputElement)) return;
+            if (event.key !== "Enter" || event.isComposing || event.keyCode === 229 || !(event.target instanceof HTMLInputElement)) return;
             event.preventDefault();
             take();
         });

@@ -30,7 +30,7 @@ export function createUsage(app: App) {
     setTip(opener,"잔여량 상세");
     opener.querySelector(".ui-label")!.classList.add("clip");
     opener.popoverTargetElement = details;
-    let target = "", abort: AbortController | undefined, timer = 0, next: (() => void) | undefined;
+    let target = "", turn = 0, abort: AbortController | undefined, timer = 0, next: (() => void) | undefined;
 
     function draw(usage: Answer) {
         const text = usageSummary(usage);
@@ -47,32 +47,38 @@ export function createUsage(app: App) {
                 ...(a.state !== "ready" || !a.windows.length ? [h("p",{class:"ui-quiet"},unread.get(a.state) || "잔여량 미제공")] : []))),
             h("small",{class:"ui-quiet"},timeText(usage.at) + " 기준"));
     }
-    async function read(project: string, session: string) {
-        const key = target;
-        abort = new AbortController();
+    async function read(project: string, session: string, mine: number) {
+        if (mine !== turn) return;
+        const own = abort = new AbortController();
         try {
-            const usage = await app.request<Answer>("pageUsage",{project,session},abort.signal);
-            if (key !== target) return; // the user moved on
+            const usage = await app.request<Answer>("pageUsage",{project,session},own.signal);
+            if (mine !== turn) return; // the user moved on
             draw(usage);
         } catch {
-            if (key !== target) return;
+            if (mine !== turn) return;
             // An earlier number would look like the present one.
             if (details.matches(":popover-open")) details.hidePopover();
             opener.hidden = true;
         }
-        timer = window.setTimeout(() => { next = () => void read(project,session); if (!document.hidden) { const run = next; next = undefined; run(); } },60000);
+        clearTimeout(timer);
+        timer = window.setTimeout(() => {
+            if (mine !== turn) return;
+            next = () => void read(project,session,mine);
+            if (!document.hidden) { const run = next; next = undefined; run(); }
+        },60000);
     }
     document.addEventListener("visibilitychange",() => { if (!document.hidden && next) { const run = next; next = undefined; run(); } });
     return {nodes:[opener,details],show(project?: string, session?: string, runtime?: string) {
         const key = project && session && runtime && runtime !== "shell" ? project + "/" + session : "";
         if (key === target) return;
         target = key;
+        const mine = ++turn;
         abort?.abort();
         clearTimeout(timer);
         next = undefined;
         if (details.matches(":popover-open")) details.hidePopover();
         opener.hidden = true;
-        if (key) void read(project!,session!);
+        if (key) void read(project!,session!,mine);
     }};
 }
 export type Usage = ReturnType<typeof createUsage>;

@@ -31,6 +31,8 @@ export function showTip(at: Element, text: string) {
 }
 function put(at: Element) {
     if (!tip) return;
+    tip.style.left = "0px";
+    tip.style.top = "0px";
     const place = at.getBoundingClientRect(), {width,height} = tip.getBoundingClientRect();
     const below = place.bottom + 6 + height < innerHeight, left = place.width < 60 ? place.left + (place.width - width) / 2 : place.left;
     tip.style.left = Math.max(8,Math.min(left,innerWidth - width - 8)) + "px";

@@ -35,6 +35,8 @@ export function beside(list: HTMLElement, opener: Element, {wide = false}: {wide
     const place = opener.getBoundingClientRect();
     // A list of choices is never narrower than what it belongs to.
     if (wide) list.style.minWidth = place.width + "px";
+    list.style.left = "0px";
+    list.style.top = "0px";
     list.style.maxHeight = "";
     const width = list.offsetWidth, below = innerHeight - place.bottom - 12, above = place.top - 12, under = list.offsetHeight <= below || below >= above;
     if (list.offsetHeight > (under ? below : above)) list.style.maxHeight = Math.max(80,under ? below : above) + "px";

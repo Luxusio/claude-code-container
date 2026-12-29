@@ -48,7 +48,10 @@ const extraShells = (session: Session) => relations(page().store.sessions(sessio
 /** A session of the user's list is closed: it leaves the list, and its program ends a little later. */
 export const closes = (session: Session) => session.source === "ccc" && session.mode !== "pipe" && session.state !== "unknown" && !archived(session);
 export const reopens = (session: Session) => session.closed !== undefined && session.state === "running";
+const reopening = new Set<string>();
 export async function reopenSession(app: App, session: Session) {
+    if (reopening.has(session.id)) return;
+    reopening.add(session.id);
     const {project,id} = session, {store} = page(), before = store.visits();
     const why = (error: unknown) => (error as {code?: string}).code === "exited" ? "그사이 종료되었습니다. 왼쪽에서 이름을 검색하면 지난 세션에 나옵니다." : undefined;
     try {
@@ -65,6 +68,8 @@ export async function reopenSession(app: App, session: Session) {
     } catch (error) {
         app.failed(error,{why:why(error)});
         await store.loadSessions(project);
+    } finally {
+        reopening.delete(id);
     }
 }
 /** Asks only where something could be lost: it works, waits for an answer or has a result that nobody has seen. True if it was closed. */

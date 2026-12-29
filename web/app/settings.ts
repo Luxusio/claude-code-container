@@ -90,8 +90,11 @@ function general(root: HTMLElement, app: App): Panel {
         } catch (error) {
             // What is shown must be what is stored, without clobbering another focused input.
             await app.request<Settings>("pageSettings").then(stored => fill(stored,true,name),() => undefined);
-            // The notice says that nobody knows.
-            say(mayBeDone(error) ? "" : "저장하지 못했습니다.");
+            // The theme is not kept by the server, so its last change still counts. The notice says that nobody knows.
+            if (last?.name !== "theme") {
+                last = undefined;
+                say(mayBeDone(error) ? "" : "저장하지 못했습니다.");
+            }
             trouble.replaceChildren(failure(app,error,{check:() => queue(load)}) ?? "");
         }
     }

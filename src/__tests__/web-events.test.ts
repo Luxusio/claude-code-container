@@ -84,3 +84,32 @@ it("asks first for what happened while the page was reading", async () => {
     p.events.start();
     expect(p.asked[0]).toMatchObject({after:7,wait:25000});
 });
+
+it("drops a resolved poll when the server is replaced before microtasks resume", async () => {
+    let fireChange!: (c: Change) => void;
+    const asked: {after: number; wait?: number; signal: AbortSignal; resolve(seq: number): void}[] = [];
+    const told: boolean[] = [];
+    const connection = {
+        online:() => true,
+        happened:() => undefined,
+        onChange(listener: typeof fireChange) { fireChange = listener; },
+        request:(_action: string, params: {after: number; wait?: number}, signal: AbortSignal) => new Promise(done => {
+            asked.push({...params,signal,resolve(sequence) { done({events:[],sequence,gap:false}); }});
+        }),
+    } as unknown as Connection;
+    const events = createEvents(connection);
+    events.on(["x"],(_events,gap) => { told.push(gap); });
+    events.start();
+    asked[0].resolve(10);
+    await rest();
+    expect(asked[1]).toMatchObject({after:10,wait:25000});
+    // Poll #1 resolves AND server replacement aborts its signal in the same turn before await resumes.
+    asked[1].resolve(11);
+    fireChange({online:true,replaced:true,outdated:false,missing:false});
+    await rest();
+    expect(asked[2]).toMatchObject({after:0});
+    expect(asked[2].wait).toBeUndefined();
+    asked[2].resolve(1);
+    await rest();
+    expect(told).toEqual([true]);
+});

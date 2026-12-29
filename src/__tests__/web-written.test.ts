@@ -276,3 +276,38 @@ it("forgets committed draft in reopened store and stays empty after reload (R5 L
         kept:{name:"commit",out:t => t.trim() ? t : undefined,in:v => String(v)}});
     expect(await reopened.fetched("c1")).toBeUndefined();
 });
+
+it("serializes concurrent lookForLeft calls without duplicating reloaded drafts or re-opening rows", async () => {
+    (await tab("one")).drafts.set("a",{text:"words"});
+    await crash();
+    vi.resetModules();
+    open.add("one");
+    const written = await import("../../web/app/written.js"), {createDrafts} = await import("../../web/app/drafts.js");
+    tabs.push(written);
+    let releaseOpen!: (r: Rows) => void;
+    const openRows = vi.fn(() => new Promise<Rows>(done => { releaseOpen = done; }));
+    const first = written.lookForLeft("one",openRows);
+    const second = written.lookForLeft("one",openRows);
+    releaseOpen(rows);
+    await Promise.all([first,second]);
+    expect(openRows).toHaveBeenCalledTimes(1);
+    const drafts = createDrafts<{text: string}>({fresh:() => ({text:""}),written:d => !!d.text,join:(a,b) => { b.text = a.text ? a.text + "+" + b.text : b.text; return b; },
+        kept:{name:"talk",out:d => d.text || undefined,in:v => ({text:String(v)})}});
+    expect(drafts.known("a")?.text).toBe("words");
+
+    // Flushing a new draft before a slow initial lookForLeft finishes must not duplicate it in left.
+    vi.resetModules();
+    const written2 = await import("../../web/app/written.js"), {createDrafts:createDrafts2} = await import("../../web/app/drafts.js");
+    tabs.push(written2);
+    const drafts2 = createDrafts2<{text: string}>({fresh:() => ({text:""}),written:d => !!d.text,join:(a,b) => { b.text = a.text ? a.text + "+" + b.text : b.text; return b; },
+        kept:{name:"talk",out:d => d.text || undefined,in:v => ({text:String(v)})}});
+    let releaseAll!: (v: Words[]) => void;
+    const slowRows: Rows = {...rows,all:() => new Promise<Words[]>(done => { releaseAll = done; })};
+    const looking = written2.lookForLeft("one",() => Promise.resolve(slowRows));
+    await vi.waitFor(() => expect(releaseAll).toBeDefined());
+    drafts2.set("b",{text:"fresh"});
+    await settled();
+    releaseAll([...disk.values()]);
+    await looking;
+    expect(drafts2.of("b").text).toBe("fresh");
+});

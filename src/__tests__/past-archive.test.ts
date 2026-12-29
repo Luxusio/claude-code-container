@@ -383,3 +383,15 @@ it("runs the command of the CLI itself", async () => {
     expect(await archiveInTool(request)).toBe(false);
     expect(statSync(out).isFile()).toBe(true);
 });
+
+it("syncs archive state per (runtime, environment, profile, id) when the same conversation id exists locally and in a container", async () => {
+    const id = codex();
+    // Place an unarchived copy with the same conversation ID in docker/default.
+    const dockerRollout = join(home,".ccc/profiles/default/codex/sessions/2026/12/21/rollout-2026-12-21T00-00-00-" + id + ".jsonl");
+    write(dockerRollout,jsonLines([{type:"session_meta",payload:{id,cwd:inContainer(),source:"cli"}},{type:"response_item",payload:{type:"message",role:"user",content:[{type:"input_text",text:"도커"}]}}]));
+    await start({conversation:id});
+    open[0].state = "exited";
+    moveRollout(id,true);
+    await list();
+    expect(open[0].completed).toBe(true);
+});

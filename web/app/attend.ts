@@ -4,7 +4,24 @@ import type { Store } from "./store";
 
 export const wish = "ccc-notices";
 export const supported = () => typeof window !== "undefined" && "Notification" in window;
-export const noticesOn = () => supported() && Notification.permission === "granted" && localStorage.getItem(wish) === "on";
+let wishFallback: boolean | undefined;
+function readWish(): boolean {
+    if (wishFallback !== undefined) return wishFallback;
+    try { return localStorage.getItem(wish) === "on"; }
+    catch { return false; }
+}
+/** Returns false if the browser blocked storage; the choice still holds for this tab. */
+export function setNoticeWish(on: boolean): boolean {
+    try {
+        localStorage.setItem(wish,on ? "on" : "off");
+        wishFallback = undefined;
+        return true;
+    } catch {
+        wishFallback = on;
+        return false;
+    }
+}
+export const noticesOn = () => supported() && Notification.permission === "granted" && readWish();
 /** The tools that say what they do. */
 export const reporting = new Set(["claude","codex"]);
 export const everySession = (store: Store) => store.projects().filter(p => !p.archived).flatMap(p => store.sessions(p.id));

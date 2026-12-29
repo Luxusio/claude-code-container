@@ -359,12 +359,13 @@ export function createSessions(ports: SessionPorts) {
     /** What the user did in a CLI itself shows here too. */
     async function follow(project: string, kept: Kept[]) {
         try {
-            const byId = new Map(kept.map(k => [k.talk.runtime + " " + k.talk.id,k]));
+            const talkKey = (place: TalkPlace, id: string) => JSON.stringify([place.runtime,place.environment,place.profile,id]);
+            const byId = new Map(kept.map(k => [talkKey(k.talk,k.talk.id),k]));
             // Several sessions can have shown one conversation, one after the other. All of them follow.
             const news = new Map<string,ReturnType<PastTalks["news"]>>(), untold = new Set<string>();
             for (const {session:s,id,place} of endedTalks((await list(project)).sessions)) {
-                const key = place.runtime + " " + id, found = byId.get(key);
-                if (!found || found.talk.environment !== place.environment || found.talk.profile !== place.profile) continue;
+                const key = talkKey(place,id), found = byId.get(key);
+                if (!found) continue;
                 if (!news.has(key)) news.set(key,ports.past!.news(found));
                 const completed = news.get(key)?.archived;
                 if (completed === undefined || completed === s.completed) continue;

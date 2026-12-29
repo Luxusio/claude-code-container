@@ -29,7 +29,7 @@ export function subtaskCard(s: ShownSession, {work,result,open,stop,pin}: CardOp
     for (const action of actions.children) action.ariaLabel = name + " " + action.textContent;
     return h("li",{class:"work-card",data:{session:s.id}},stateDot(s),toolIcon(s.refs.runtime),
         h("div",{class:"work-about"},h("b",{class:"ui-clip",tip:name},name),facts),actions,
-        result !== undefined && h("div",{class:"work-result",tabIndex:0,attrs:{role:"region","aria-label":name + " 결과"}},result));
+        result !== undefined && h("div",{class:"work-result",tabIndex:0,...key("result",s.id),attrs:{role:"region","aria-label":name + " 결과"}},result));
 }
 /** An agent inside the program of the session. CCC has no terminal for it. */
 export function helperCard(helper: Helper) {

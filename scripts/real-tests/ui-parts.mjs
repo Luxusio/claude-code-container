@@ -429,6 +429,43 @@ try {
     assert.notEqual(await ground(part("meter").locator("i").first()),await ground(part("meter").locator(".ui-meter").first()));
     assert.notEqual(await ground(part("tabs").getByRole("tab",{selected:true})),await ground(part("tabs").getByRole("tab",{selected:false}).first()));
     pass("with the contrast colors of Windows a switch, a box, a bar and a choice still say what they are");
+    await page.emulateMedia({forcedColors:"none"});
+
+    // Reused tooltip and floating menu reset inline left/top before measuring so right-edge openings never cramp left-edge openings (Step 4 B#15 & B#16).
+    const tipTarget = part("button").getByRole("button",{name:"막힘"}).first();
+    await tipTarget.evaluate(el => { el.style.cssText = "position:fixed;right:8px;top:80px;z-index:9"; });
+    await tipTarget.hover({force:true});
+    await shownTip.waitFor();
+    await page.mouse.move(0,0);
+    await shownTip.waitFor({state:"hidden"});
+    await tipTarget.evaluate(el => { el.style.cssText = "position:fixed;left:12px;top:80px;z-index:9"; });
+    await tipTarget.hover({force:true});
+    await shownTip.waitFor();
+    const tipBox = await shownTip.boundingBox();
+    assert.ok(tipBox.width > 160,"reused tooltip keeps natural width after right-edge open: " + tipBox.width);
+    assert.ok(tipBox.x >= 7 && tipBox.x + tipBox.width <= 1440 - 7,"reused tooltip stays within viewport");
+    await page.mouse.move(0,0);
+    await shownTip.waitFor({state:"hidden"});
+    await tipTarget.evaluate(el => { el.style.cssText = ""; });
+
+    const menuOpener = part("without a space").getByRole("button",{name:"긴 이름의 메뉴"});
+    await menuOpener.evaluate(el => { el.style.cssText = "position:fixed;right:8px;top:80px;z-index:9"; });
+    await menuOpener.click();
+    await page.locator(".ui-menu:popover-open").waitFor();
+    await page.keyboard.press("Escape");
+    await page.locator(".ui-menu:popover-open").waitFor({state:"hidden"});
+    await menuOpener.evaluate(el => { el.style.cssText = "position:fixed;left:12px;top:80px;z-index:9"; });
+    await menuOpener.click();
+    await page.locator(".ui-menu:popover-open").waitFor();
+    const menuBox = await page.locator(".ui-menu:popover-open").boundingBox();
+    const menuNoOverflow = await page.locator(".ui-menu:popover-open").evaluate(e => e.scrollWidth <= e.clientWidth);
+    assert.ok(menuBox.width > 200 && menuNoOverflow,"reused menu keeps natural width after right-edge open: " + menuBox.width);
+    assert.ok(menuBox.x >= 7 && menuBox.x + menuBox.width <= 1440 - 7,"reused menu stays within viewport");
+    await page.keyboard.press("Escape");
+    await page.locator(".ui-menu:popover-open").waitFor({state:"hidden"});
+    await menuOpener.evaluate(el => { el.style.cssText = ""; });
+    pass("reused tooltips and floating menus measure unconstrained after right-edge openings");
+
     assert.deepEqual(problems,[]);
     pass("nothing is wider than a phone");
 } finally {

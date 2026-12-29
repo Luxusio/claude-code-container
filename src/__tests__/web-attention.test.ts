@@ -194,3 +194,35 @@ it("does not raise notifications before the ccc-attention Web Lock is granted, t
     grant();
     await vi.waitFor(() => expect(open()).toEqual(["a"]));
 });
+
+it("keeps noticeSwitch working in memory without failing when localStorage is blocked", async () => {
+    const {inPage,standInPage} = await import("./helpers/page-elements.js");
+    standInPage();
+    class GrantedNotice {
+        static permission = "granted";
+        static requestPermission = vi.fn(async () => "granted");
+    }
+    vi.stubGlobal("window",{Notification:GrantedNotice,focus:vi.fn(),addEventListener:vi.fn()});
+    vi.stubGlobal("Notification",GrantedNotice);
+    vi.stubGlobal("localStorage",{
+        getItem:() => { throw new DOMException("blocked","SecurityError"); },
+        setItem:() => { throw new DOMException("blocked","SecurityError"); },
+    });
+    const say = vi.fn(), failed = vi.fn();
+    const store = {projects:() => [{id:"p",name:"shop",archived:false}],sessions:() => [{id:"a",project:"p",state:"running",refs:{runtime:"claude"},activity:{state:"idle",since:1}}],
+        on:() => () => undefined} as unknown as Store;
+    const {noticeSwitch} = await import("../../web/app/attention.js");
+    const {noticesOn} = await import("../../web/app/attend.js");
+    const btn = noticeSwitch({say,failed} as unknown as App,store);
+    expect(noticesOn()).toBe(false);
+    expect(inPage(btn).getAttribute("aria-pressed")).toBe("false");
+    inPage(btn).press();
+    await vi.waitFor(() => expect(inPage(btn).getAttribute("aria-pressed")).toBe("true"));
+    expect(noticesOn()).toBe(true);
+    expect(failed).not.toHaveBeenCalled();
+    expect(say).toHaveBeenCalledWith(expect.stringContaining("이 창을 닫을 때까지만 유지됩니다"));
+    inPage(btn).press();
+    await vi.waitFor(() => expect(inPage(btn).getAttribute("aria-pressed")).toBe("false"));
+    expect(noticesOn()).toBe(false);
+    expect(failed).not.toHaveBeenCalled();
+});

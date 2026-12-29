@@ -18,7 +18,10 @@ const patience = 60000;
 function finished(child: ChildProcess) {
     return new Promise<void>((done,failed) => {
         const timer = setTimeout(() => child.kill(),patience);
-        child.on("error",failed);
+        child.on("error",error => {
+            clearTimeout(timer);
+            failed(error);
+        });
         // What it prints can hold names of the user and stays unread.
         child.on("close",code => {
             clearTimeout(timer);

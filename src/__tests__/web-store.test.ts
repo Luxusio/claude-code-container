@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createStore, type Project, type Session } from "../../web/app/store.js";
-import { keepScope, normalizeScope, scopeKept, stateWithScope } from "../../web/app/last.js";
+import { firstPlace, keepScope, lastSessions, normalizeScope, scopeKept, stateWithScope } from "../../web/app/last.js";
 import { createPageScope } from "../../web/app/page-scope.js";
 import { createHost } from "../../web/app/host.js";
 import { setPage } from "../../web/app/page.js";
@@ -198,5 +198,15 @@ describe("web/app/store & last", () => {
         host.setVisible(true);
         expect(updated.at(-1)).toEqual({});
         host.dispose();
+    });
+
+    it("lastSessions keeps the remembered session only for its own project on failed load", () => {
+        const last = {project:"p1",session:"s1"};
+        const onlyEmptyLoose = [{id:"l2",archived:false,loose:true as const}];
+        expect(firstPlace(last,onlyEmptyLoose,lastSessions(last,"failed",() => []))).toBeUndefined();
+        const withOwn = [{id:"p1",archived:false},{id:"l2",archived:false,loose:true as const}];
+        expect(firstPlace(last,withOwn,lastSessions(last,"failed",() => []))).toEqual({project:"p1",session:"s1"});
+        const otherSession = lastSessions(last,"failed",id => id === "l2" ? [{id:"s2"}] : []);
+        expect(firstPlace(last,onlyEmptyLoose,otherSession)).toEqual({project:"l2",session:"s2"});
     });
 });
