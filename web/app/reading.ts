@@ -1,4 +1,5 @@
 import { loading } from "../ui/molecules/empty";
+import { restFocus } from "../ui/atoms/rest";
 import { notice } from "../ui/molecules/notice";
 import type { App, Panel, ServerEvent } from "./contract";
 import { explain, type Explained } from "./errors";
@@ -249,7 +250,7 @@ function createBoard(place: HTMLElement, app: App) {
     function draw() {
         const wanted = new Map(all.map(t => [keyOf(t),t]));
         wanted.delete("");
-        const focused = [...place.querySelectorAll("button")].find(b => b === document.activeElement)?.textContent;
+        const used = [...place.querySelectorAll("button")].find(b => b === document.activeElement), focused = used?.textContent;
         for (const [key,element] of made) if (!wanted.has(key)) {
             element.remove();
             made.delete(key);
@@ -263,6 +264,11 @@ function createBoard(place: HTMLElement, app: App) {
             if (focused) [...element.querySelectorAll("button")].find(b => b.textContent === focused)?.focus();
         }
         place.hidden = !made.size;
+        // It could be read, so the button that asked for that is gone. The keys go to the panel, whose content is there now.
+        if (!used || used.isConnected || document.activeElement !== document.body) return;
+        const root = place.closest<HTMLElement>(".panel-body") ?? place.parentElement;
+        const rest = root && ([...root.querySelectorAll<HTMLElement>("h1,h2,h3")].find(e => e.checkVisibility()) ?? root);
+        if (rest) restFocus(rest);
     }
     return (again: () => unknown) => {
         const told: Told = {again};

@@ -257,4 +257,72 @@ export const parts = {
         await t.page.getByRole("button",{name:"브라우저 알림 켜기"}).click();
         assert.match((await t.said())[0],/^error: 브라우저가 알림을 막고/);
     },
+    async "a panel over the whole area has it again after the window was narrow, unless the user went to another one"(t) {
+        const saved = {id:"standard",revision:1,builtin:false,doc:{schemaVersion:1,id:"standard",title:"배치",root:{split:"row",sizes:[.5,.5],children:[{tabs:["session"]},{tabs:["one","two"],active:"two"}]}}};
+        await t.on("dashboardList",{answer:{items:[saved],selected:"standard"}});
+        await t.on("dashboardSave",{answer:{...saved,revision:2}});
+        await t.dock(["one","two"]);
+        await t.settle();
+        const width = async size => { await t.page.setViewportSize({width:size,height:700}); await t.settle(); await t.settle(); }, small = t.page.getByRole("button",{name:"원래 크기로"});
+        await t.page.locator(".dv-groupview",{has:t.page.locator('[data-tab="two"]')}).getByRole("button",{name:"크게 보기"}).click();
+        await width(380);
+        await width(1200);
+        await small.waitFor();
+        assert.equal(await t.page.locator('[data-panel="session"]').isVisible(),false);
+        await width(380);
+        await t.page.locator('[data-tab="session"]').click();
+        await width(1200);
+        assert.equal(await small.count(),0);
+        assert.equal(await t.page.locator('[data-panel="session"]').isVisible(),true);
+        assert.deepEqual(await t.calls("dashboardSave"),[]);
+    },
+    async "the question before a tab closes names what would be lost"(t) {
+        const saved = {id:"standard",revision:1,builtin:false,doc:{schemaVersion:1,id:"standard",title:"배치",root:{split:"row",sizes:[.5,.5],children:[{tabs:["session"]},{tabs:["one"]}]}}};
+        await t.on("dashboardList",{answer:{items:[saved],selected:"standard"}});
+        await t.dock(["one"],{one:["src/a.ts (가게--결제)"]});
+        await t.settle();
+        await t.agrees(false);
+        await t.page.getByRole("button",{name:"one 닫기"}).click();
+        await t.page.waitForFunction(() => globalThis.t.questions.length);
+        assert.match(await t.page.evaluate(() => globalThis.t.questions[0]),/잃습니다\.\nsrc\/a\.ts \(가게--결제\)$/);
+    },
+    async "a search does not say that there is nothing while conversations are still read"(t) {
+        await t.on("projectList",{answer:{projects:[project("a","가게","/w/a")]}});
+        await t.on("sessionList",{answer:{sessions:[]}});
+        await t.on("conversationFolders",{held:true});
+        await t.sidebar();
+        await t.page.locator('.tree [data-key="p:a"]').waitFor();
+        await find(t,"영수증");
+        await t.page.getByText("목록을 읽고 있습니다",{exact:false}).waitFor();
+        await t.answer((await t.open("conversationFolders")).number,{folders:[],failed:[]});
+        await t.page.getByText("찾는 프로젝트나 세션이 없습니다.").waitFor();
+    },
+    async "Enter does nothing to the next session when the one in use has left the list"(t) {
+        await left(t,[{...project("l","빈 폴더","/w/l"),loose:true}],[session("s","l","첫 일"),session("r","l","둘째 일")]);
+        await t.page.locator('[data-key="s:s"]').focus();
+        await t.on("sessionList",{answer:{sessions:[session("r","l","둘째 일")]}});
+        await t.tell("session.ended",{project:"l"});
+        await t.page.locator('[data-key="s:s"]').waitFor({state:"detached"});
+        assert.equal(await t.page.evaluate(() => document.activeElement.className),"tree");
+    },
+    async "the keyboard stays with the general settings when they can be read after all"(t) {
+        await t.on("pageSettings",{failure:{code:"disk",kind:"outside"}});
+        await t.settings();
+        const at = () => t.page.evaluate(() => document.activeElement.textContent);
+        await t.page.getByRole("button",{name:"다시 읽기"}).focus();
+        await t.on("pageSettings",{answer:{version:1,defaultTool:"claude",inbox:{showRead:false,refreshSeconds:10},usage:{warningPercent:20}}});
+        await t.page.keyboard.press("Enter");
+        await t.page.getByLabel("첫 입력으로 세션 이름 붙이기").waitFor();
+        assert.equal(await at(),"일반");
+    },
+    async "the keyboard stays in the panel when what could not be read is there after all"(t) {
+        await t.on("projectList",{answer:{projects:[]}});
+        await t.on("taskList",{failure:{code:"changed"}});
+        await t.panel("tasks",{});
+        await t.page.getByRole("button",{name:"다시 읽기"}).focus();
+        await t.on("taskList",{answer:{tasks:[]}});
+        await t.page.keyboard.press("Enter");
+        await t.page.getByText("작업이 없습니다.",{exact:false}).waitFor();
+        assert.equal(await t.page.evaluate(() => document.activeElement.textContent),"작업");
+    },
 };
