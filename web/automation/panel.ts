@@ -14,7 +14,7 @@ import { keepPlace } from "./focus";
 import { workHead } from "./head";
 import { runHistory } from "./history";
 import { ruleList } from "./list";
-import type { Catalog, Problem, RuleDetail, RuleSummary } from "./model";
+import { blockNames, type Catalog, type Problem, type RuleDetail, type RuleSummary } from "./model";
 import { namesFrom } from "./names";
 import { previewView } from "./preview";
 import { madeByAgent } from "./made";
@@ -67,7 +67,8 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     const calm = (draw: () => void) => { if (pressed()) waits.push(draw); else draw(); };
     const released = () => new Promise<void>(calm);
     const show = (part: "list" | "main") => { split.dataset.show = part; };
-    const title = (type: string) => type === "code" ? "TypeScript 코드" : catalog?.operations.find(o => o.id === type)?.title ?? type;
+    /** What a block is called, also in its runs and in the preview. */
+    const title = (type: string) => blockNames[type] ?? catalog?.operations.find(o => o.id === type)?.title ?? type;
     const startedBy = (type: string) => (catalog?.triggers.find(t => t.id === type) ?? catalog?.events.find(e => e.type === type))?.title ?? type;
     const drawHead = (answer?: boolean) => {
         const w = work, draw = () => {
@@ -365,7 +366,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
 
     function choose(next: View, opened?: string) {
         // Among the runs the history finds the place itself, because they come later.
-        const back = next === "runs" && view === "runs" ? undefined : keepPlace(main,() => run === undefined && head.root.querySelector<HTMLElement>("[role=tab][aria-selected=true]") || head.root);
+        const back = next === "runs" && (view === "runs" || !work) ? undefined : keepPlace(main,() => run === undefined && head.root.querySelector<HTMLElement>("[role=tab][aria-selected=true]") || head.root);
         view = next;
         run = opened;
         layOut();

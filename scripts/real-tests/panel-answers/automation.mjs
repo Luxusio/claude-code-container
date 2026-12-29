@@ -362,4 +362,12 @@ export const parts = {
         assert.deepEqual((await t.opened()).at(-1),["select",{project:"p",session:"s"}]);
         await page.getByText("자동화를 만들지 않았습니다").waitFor();
     },
+    async "a run that is opened with Enter begins at its name, and its steps are called like the blocks"(t) {
+        const summary = {id:"x",rule:"r",name:"아침 정리",version:1,createdAt:1,event:{type:"manual",data:{}},status:"done",endedAt:2};
+        await begin(t,{scope:{},answers:{automationCatalog:{...catalog,operations:[...operations,{id:"approve",title:"승인 받기",effect:"read",input:{},output:{}}]},
+            automationRuns:{runs:[summary]},automationRun:{...summary,steps:[{id:"a",type:"approve",activity:{state:"done",attempts:[],input:{}}}]}}});
+        await t.page.locator(".auto-runs button").press("Enter");
+        await t.page.getByRole("heading",{name:"나에게 물어보기"}).waitFor();
+        assert.equal(await t.page.evaluate(() => document.activeElement.tagName + document.activeElement.textContent),"H3아침 정리");
+    },
 };

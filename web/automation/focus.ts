@@ -34,6 +34,6 @@ export function keepPlace(root: HTMLElement, or?: () => HTMLElement | null | und
         const found = held && reached(root).filter(e => nameOf(e) === held.name)[held.at];
         if (found) { found.focus({preventScroll:true}); return; }
         const titles = headings(root);
-        restFocus(or?.() ?? titles[Math.min(above,titles.length - 1)] ?? root.closest<HTMLElement>("[data-block]") ?? root);
+        restFocus(or?.() ?? titles[Math.min(Math.max(above,0),titles.length - 1)] ?? root.closest<HTMLElement>("[data-block]") ?? root);
     };
 }
