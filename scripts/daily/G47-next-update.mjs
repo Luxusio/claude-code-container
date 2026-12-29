@@ -45,7 +45,13 @@ await task("G47","쓰던 CCC에 다음 판을 설치하고 이어서 쓰기",asy
     });
     let server = await t.step("ccc agent serve shows an address",() => t.serve(shop));
     const {open} = await t.browser(), page = await open(server.url), dialog = page.locator("dialog[open]"); let shots = 0;
-    page.on("response",async r => { if (r.status() === 404 || r.status() === 500) log("answer " + r.status() + " " + new Date().toISOString(),new URL(r.url()).pathname.slice(49) + " " + (r.request().postData() ?? "").slice(0,300) + "\n" + await r.text().catch(String)); });
+    /** Back at the earlier server, the page of the newer version stays open until it is loaded again. It asks for what that server does not have yet. */
+    const notYet = []; let isNewer = false;
+    page.on("response",async r => {
+        const status = r.status(), path = new URL(r.url()).pathname.replace(/[a-f0-9]{48}/,"…"); if (status !== 404 && status !== 500) return;
+        const asked = r.request().postData(), said = await r.text().catch(String); log("answer " + status + " " + path,(asked ?? "") + "\n" + said);
+        if (isNewer && (status === 404 ? path.endsWith(".js") : said.includes('"bad-request"'))) notYet.push({status,what:asked ? JSON.parse(asked).action : path});
+    });
     const shot = async name => { await delay(500); await t.picture(page,String(++shots).padStart(2,"0") + "-" + name); };
     const project = name => page.locator(".tree .project").filter({hasText:name}).first(), press = (name, where = page) => where.getByRole("button",{name,exact:typeof name === "string"}).first().click();
     const term = page.locator(".term:visible"), field = term.getByLabel("세션에 할 말").first(), talk = page.getByRole("log",{name:"대화"}).filter({visible:true}).first();
@@ -145,13 +151,25 @@ await task("G47","쓰던 CCC에 다음 판을 설치하고 이어서 쓰기",asy
     await t.step("back to the earlier version: the page applies it, or says why not and what to do",async () => {
         await go("claude"); await field.fill("되돌리기 전 글"); await delay(800); await install(earlier); await delay(3000);
         await press(/^홈/); await shot("back-home"); await t.settings(page,"system"); await delay(3000); await shot("back-offered"); log("page",await panel.innerText());
+        isNewer = true;
         await panel.getByRole("button",{name:"다시 시작해서 적용"}).click(); await delay(500); if (await dialog.isVisible()) await dialog.getByRole("button",{name:"다시 시작",exact:true}).click();
         await panel.getByText("서버를 다시 시작했습니다").or(panel.getByText(newer)).first().waitFor({timeout:10000}); await shot("back-applied"); t.note("back: " + (await panel.getByText(newer).isVisible() ? "refused, because of newer data" : "applied"));
     });
+    const loaded = () => {
+        isNewer = false;
+        for (const {status,what} of notYet.splice(0)) { const at = t.problems.findIndex(text => text.includes("status of " + status)); assert(at >= 0); t.problems.splice(at,1); t.note("the earlier server does not have " + what); }
+    };
     /** An earlier server prints what it cannot read of the newer data. That version cannot be repaired any more. */
-    const endEarlier = async () => { const known = t.problems.length; await server.stop(); for (const text of t.problems.splice(known)) { assert.match(text,/state-newer/); t.note("the earlier server printed that it cannot read newer data"); } };
+    const endEarlier = async () => {
+        const known = t.problems.length; await server.stop();
+        for (const text of t.problems.splice(known)) {
+            const faults = text.match(/^(?:Incident|.*Background work:) .*$/gm) ?? [text];
+            for (const fault of faults) assert.match(fault,/state-newer|^Incident \S+ \S+ unknown bad-request$/);
+            t.note("the earlier server printed that it cannot read newer data, or does not know a request");
+        }
+    };
     await t.also("the server is ended and started by the earlier version",async () => {
-        await endEarlier(); server = await t.serve(shop); await delay(2000); log("server",server.terminal.screen().replace(/[a-f0-9]{48}/g,"…")); await page.goto(server.url); await delay(3000); await shot("back-page");
+        await endEarlier(); server = await t.serve(shop); await delay(2000); log("server",server.terminal.screen().replace(/[a-f0-9]{48}/g,"…")); await page.goto(server.url); await delay(3000); loaded(); await shot("back-page");
         log("sessions",JSON.stringify(await sessions(),null,1));
         for (const name of ["claude","codex","copy"]) { await go(name); await asTalk(); await answered("새 판에서 " + name); await shot("back-" + name); }
         await go("claude"); await asTalk(); t.note("back, words that were not sent: " + JSON.stringify(await field.inputValue())); await field.fill(""); await say("되돌린 뒤"); await press(/^홈/); await shot("back-home-2");
