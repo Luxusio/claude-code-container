@@ -1,0 +1,219 @@
+import { strict as assert } from "node:assert";
+
+const shell = (id,more = {}) => ({id,project:"p",source:"ccc",title:"터미널 " + id,state:"running",mode:"pty",parent:"s",refs:{runtime:"shell",environment:"local",cwdRef:"c"},...more});
+const output = (data = "",more = {}) => ({data,cursor:data.length,gap:false,sizes:[],end:data.length,owner:true,lease:1,sequence:0,exited:false,state:"running",cols:80,rows:24,...more});
+/** The program prints this once and nothing more. */
+const once = data => "=>asked.after ? " + JSON.stringify(output("",{cursor:data.length,end:data.length})) + " : " + JSON.stringify(output(data));
+/** The panel with the extra terminals of a session. */
+async function begin(t, ...shells) {
+    await t.state({projects:[{id:"p",name:"가게",checkouts:[{id:"c",path:"/w",state:"ready"}]}],sessions:shells});
+    await t.on("sessionResize",{answer:{}});
+    await t.on("sessionInput",{answer:{}});
+    await t.panel("terminal",{project:"p",checkout:"c",session:"s"});
+}
+const field = t => t.page.locator(".term-screen:not([hidden]) .xterm-helper-textarea");
+const typesIn = t => t.page.evaluate(() => !!document.activeElement.closest(".term-screen:not([hidden])"));
+
+export const parts = {
+    async "a syllable that is being composed has the colors of the terminal"(t) {
+        await t.on("sessionRead",{answer:output()});
+        await t.on("sessionResize",{answer:{}});
+        await t.terminal("s");
+        await t.page.locator(".term-screen").evaluate(e => e.parentElement.classList.add("term"));
+        await t.page.locator(".term-screen:not(.fixed)").waitFor();
+        await field(t).focus();
+        await (await t.page.context().newCDPSession(t.page)).send("Input.imeSetComposition",{text:"밥",selectionStart:1,selectionEnd:1});
+        for (const theme of ["light","dark"]) {
+            await t.page.evaluate(next => { document.documentElement.dataset.theme = next; },theme);
+            const [own,wanted] = await t.page.locator(".composition-view.active").evaluate(e => {
+                const probe = document.body.appendChild(document.createElement("i"));
+                probe.style.cssText = "color:var(--terminal-text);background:var(--terminal)";
+                const colors = [e,probe].map(x => [getComputedStyle(x).color,getComputedStyle(x).backgroundColor]);
+                probe.remove();
+                return colors;
+            });
+            assert.deepEqual(own,wanted,theme);
+        }
+    },
+    async "a terminal that cannot be read says that its program may go on, and takes the keyboard back from the button that has done its work"(t) {
+        await t.on("sessionRead",{failure:{code:"offline",kind:"outside",text:""}});
+        await begin(t,shell("a"));
+        await t.page.getByText(/프로그램은 아직 실행 중일 수 있습니다/).waitFor();
+        await t.on("sessionRead",{held:true});
+        await t.page.getByRole("button",{name:"다시 연결"}).focus();
+        await t.answer((await t.open("sessionRead")).number,output("$ "));
+        await t.page.getByRole("button",{name:"다시 연결"}).waitFor({state:"detached"});
+        assert.ok(await typesIn(t));
+    },
+    async "the keyboard goes on to the terminal that takes the place of the one that ended"(t) {
+        await t.on("sessionRead",{answer:output("$ ")});
+        await begin(t,shell("a"),shell("b"));
+        await t.page.locator(".term-screen:not(.fixed)").waitFor();
+        await field(t).focus();
+        await t.state({sessions:[shell("a")]});
+        await t.changed();
+        await t.page.locator(".tabs button").filter({hasText:"터미널 b"}).waitFor({state:"detached"});
+        assert.ok(await typesIn(t));
+        // Nobody typed there, so nothing is taken from the button.
+        await t.page.getByRole("button",{name:"새 터미널"}).focus();
+        await t.state({sessions:[shell("c")]});
+        await t.changed();
+        await t.page.locator(".tabs button").filter({hasText:"터미널 c"}).waitFor();
+        assert.ok(!await typesIn(t));
+    },
+    async "a file that a terminal cannot take has a way that every session offers, also a shell without a conversation"(t) {
+        await t.on("sessionRead",{answer:output("$ ")});
+        await begin(t,shell("a"));
+        await t.page.locator(".term-screen:not(.fixed)").waitFor();
+        await t.page.locator(".term-screen").evaluate(e => {
+            const dataTransfer = new DataTransfer();
+            dataTransfer.items.add(new File(["a"],"a.txt",{type:"text/plain"}));
+            e.dispatchEvent(new DragEvent("drop",{dataTransfer,bubbles:true,cancelable:true}));
+        });
+        await t.page.getByText(/다른 파일은 파일의 경로를 입력하세요\./).waitFor();
+    },
+    async "what an input method writes after a text was selected with the mouse arrives whole"(t) {
+        await t.on("sessionRead",{answer:once("hello world\r\n")});
+        await begin(t,shell("a"));
+        await t.page.locator(".term-screen:not(.fixed) .xterm-rows > div").filter({hasText:"hello"}).waitFor();
+        const keys = await t.page.context().newCDPSession(t.page), line = await t.page.locator(".xterm-rows > div").filter({hasText:"hello"}).boundingBox();
+        const press = () => keys.send("Input.dispatchKeyEvent",{type:"rawKeyDown",key:"Process",code:"KeyR",windowsVirtualKeyCode:229});
+        const typed = async () => (await t.calls("sessionInput")).map(c => c.params.data).join("");
+        const select = async () => {
+            await t.page.mouse.dblclick(line.x + 10,line.y + 5);
+            await t.page.mouse.click(line.x + 10,line.y + 5,{button:"right"});
+            assert.equal(await field(t).inputValue(),"hello");
+        };
+        await select();
+        await press();
+        await keys.send("Input.imeSetComposition",{text:"가",selectionStart:1,selectionEnd:1});
+        await keys.send("Input.insertText",{text:"가"});
+        await t.settle();
+        assert.equal(await typed(),"가");
+        await select();
+        await press();
+        await keys.send("Input.insertText",{text:"1"});
+        await t.settle();
+        assert.equal(await typed(),"가1");
+    },
+    async "the key for the other language in the middle of a syllable does not write the syllable twice"(t) {
+        await t.on("sessionRead",{answer:once("$ ")});
+        await begin(t,shell("a"));
+        await t.page.locator(".term-screen:not(.fixed)").waitFor();
+        await field(t).focus();
+        const keys = await t.page.context().newCDPSession(t.page);
+        await keys.send("Input.imeSetComposition",{text:"한",selectionStart:1,selectionEnd:1});
+        await t.settle();
+        await keys.send("Input.dispatchKeyEvent",{type:"rawKeyDown",key:"HangulMode",code:"Lang1",windowsVirtualKeyCode:21});
+        await keys.send("Input.insertText",{text:"한"});
+        await t.page.keyboard.type("a");
+        await t.settle();
+        assert.equal((await t.calls("sessionInput")).map(c => c.params.data).join(""),"한a");
+    },
+    async "taking the input while the server is away is told in the terminal, and no message covers its buttons"(t) {
+        await t.on("sessionRead",{answer:output("$ ",{owner:false})});
+        await t.on("sessionClaim",{failure:{code:"not-owner"}});
+        await begin(t,shell("a"));
+        const claim = t.page.getByRole("button",{name:"여기서 입력하기"});
+        await claim.waitFor();
+        await t.on("sessionRead",{held:true});
+        const {number} = await t.open("sessionRead");
+        await t.on("sessionClaim",{failure:{code:"unconfirmed",kind:"unsure",text:""}});
+        await claim.click();
+        await t.page.getByRole("button",{name:"다시 연결"}).waitFor();
+        await t.settle();
+        assert.deepEqual(await t.failures(),[]);
+        // It asks at once what became of it, and not only when the question that is on its way is over.
+        const next = await t.open("sessionRead");
+        assert.ok(next.number > number);
+        await t.answer(next.number,output("$ "));
+        await t.page.getByRole("button",{name:"다시 연결"}).waitFor({state:"detached"});
+        await t.page.locator(".term-screen:not(.fixed)").waitFor();
+    },
+    async "a finger scrolls the output, and a program that uses the whole screen"(t) {
+        const first = () => t.page.locator(".xterm-rows > div").first().textContent();
+        const lines = Array.from({length:200},(_,i) => "line " + (i + 1)).join("\r\n");
+        await t.on("sessionRead",{answer:once(lines)});
+        await begin(t,shell("a"));
+        await t.page.locator(".xterm-rows > div").filter({hasText:"line 200"}).waitFor();
+        const keys = await t.page.context().newCDPSession(t.page), {x,y} = await t.page.locator(".xterm-screen").boundingBox();
+        const pull = async () => {
+            await keys.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{x:x + 50,y:y + 50}]});
+            for (let way = 10; way <= 210; way += 10) await keys.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[{x:x + 50,y:y + 50 + way}]});
+            await keys.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+            await t.settle();
+        };
+        const before = Number((await first()).slice(5));
+        await pull();
+        const moved = before - Number((await first()).slice(5));
+        assert.ok(moved >= 9 && moved <= 14,"as far as the finger: " + moved);
+        assert.equal((await t.calls("sessionInput")).length,0);
+        await t.on("sessionRead",{answer:{...output("\x1b[?1049hfull"),cursor:lines.length + 12,end:lines.length + 12}});
+        await t.page.locator(".xterm-rows > div").filter({hasText:"full"}).first().waitFor();
+        await t.on("sessionRead",{held:true});
+        await pull();
+        assert.match((await t.calls("sessionInput")).map(c => c.params.data).join(""),/^(?:\x1b\[A){9,14}$/);
+    },
+    async "the explanation of a question of Codex covers no answer, also in a small window"(t) {
+        const question = ["Folder access","/w","","Trust this folder? Codex can read,","edit, and run files here, subject to","your permission settings. Folder","settings can run code automatically,","even without a model request.","","1. Trust and continue","2. Back"];
+        await t.on("sessionResize",{answer:{}});
+        const text = question.join("\r\n"), explained = t.page.locator(".opening"), row = part => t.page.locator(".xterm-rows > div").filter({hasText:part});
+        await t.on("sessionRead",{answer:once(text)});
+        await t.page.setViewportSize({width:380,height:700});
+        await t.surface(shell("a",{refs:{runtime:"codex",environment:"local",cwdRef:"c"}}));
+        await t.page.getByText("Codex가 이 폴더를 믿어도 되는지 묻습니다").waitFor();
+        const below = await explained.boundingBox(), last = await row("2. Back").boundingBox();
+        assert.ok(below.y >= last.y + last.height,JSON.stringify([below,last]));
+        await t.page.setViewportSize({width:380,height:300});
+        await t.settle();
+        // It draws anew for another size.
+        await t.on("sessionRead",{answer:{...output(" "),cursor:text.length + 1,end:text.length + 1}});
+        await t.page.waitForFunction(from => document.querySelector(".opening").getBoundingClientRect().top < from,below.y);
+        await t.on("sessionRead",{held:true});
+        const above = await explained.boundingBox(), first = await row("1. Trust").boundingBox();
+        assert.ok(above.y + above.height <= first.y,JSON.stringify([above,first]));
+    },
+    async "what is pasted before the terminal is connected is refused for that reason, and only until then"(t) {
+        await t.on("sessionRead",{held:true});
+        await begin(t,shell("a"));
+        await field(t).waitFor({state:"attached"});
+        await field(t).evaluate(e => {
+            const clipboardData = new DataTransfer();
+            clipboardData.setData("text/plain","ls");
+            e.dispatchEvent(new ClipboardEvent("paste",{clipboardData,bubbles:true,cancelable:true}));
+        });
+        const note = t.page.getByText(/아직 연결하는 중이라/);
+        await note.waitFor();
+        await t.answer((await t.open("sessionRead")).number,output("$ "));
+        await note.waitFor({state:"detached"});
+        assert.equal((await t.calls("sessionInput")).length,0);
+    },
+    async "in a window that only watches and is too small, a finger moves first the rows of the screen and then the output"(t) {
+        const lines = Array.from({length:200},(_,i) => "line " + (i + 1)).join("\r\n");
+        await t.on("sessionClaim",{failure:{code:"not-owner"}});
+        await t.on("sessionRead",{answer:once(lines).replaceAll('"owner":true','"owner":false').replaceAll('"rows":24','"rows":30')});
+        await t.page.setViewportSize({width:700,height:500});
+        await begin(t,shell("a"));
+        await t.page.locator(".xterm-rows > div").filter({hasText:"line 200"}).waitFor();
+        await t.page.getByRole("button",{name:"여기서 입력하기"}).waitFor();
+        const keys = await t.page.context().newCDPSession(t.page), {x,y} = await t.page.locator(".term-screen").boundingBox();
+        const place = () => t.page.evaluate(() => [Math.round(document.querySelector(".term-screen").scrollTop),Number(document.querySelector(".xterm-rows > div").textContent.slice(5))]);
+        const pull = async (from, to) => {
+            await keys.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{x:x + 50,y:y + from}]});
+            for (let n = 1; n <= 20; n++) await keys.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[{x:x + 50,y:y + from + (to - from) * n / 20}]});
+            await keys.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+            await t.settle();
+        };
+        const [end,row] = await place();
+        assert.equal(end,0);
+        await pull(20,320);
+        const [moved] = await place();
+        assert.ok(moved < -100,"the rows above come into view: " + moved);
+        await pull(20,320);
+        const [,earlier] = await place();
+        assert.ok(earlier < row,"then the earlier output: " + earlier);
+        await pull(320,20);
+        await pull(320,20);
+        assert.deepEqual(await place(),[0,row]);
+    },
+};
