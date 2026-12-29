@@ -79,7 +79,7 @@ export function createStore(connection: Connection, events: Events, failed: (err
     const known = new Set<string>();
     let home: Home = {elsewhere:[]};
     try { home = {...home,...JSON.parse(localStorage.getItem("ccc-home") ?? "{}")}; } catch { /* no storage */ }
-    let projects: Project[] = [], view = parse(location.hash), loaded = false, last = "", visits = 0, visitedFrom = document.activeElement;
+    let projects: Project[] = [], view = parse(location.hash), before: View | undefined, loaded = false, last = "", visits = 0, visitedFrom = document.activeElement;
     let options: Options = {profiles:[{id:"default",name:"default"}],defaultTool:"claude",missing:[],refreshSeconds:10};
 
     const visit = () => { visits++; visitedFrom = document.activeElement; };
@@ -158,7 +158,8 @@ export function createStore(connection: Connection, events: Events, failed: (err
     for (const moved of ["hashchange","popstate"]) window.addEventListener(moved,() => {
         const asked = parse(location.hash), next = followed(asked);
         if (next !== asked) history.replaceState(null,"",format(next));
-        if (format(next) !== format(view)) visit();
+        // Going back does not say what came before that.
+        if (format(next) !== format(view)) { visit(); before = undefined; }
         view = next;
         changed();
     });
@@ -182,6 +183,8 @@ export function createStore(connection: Connection, events: Events, failed: (err
         },
         ready: () => loaded,
         view: () => view,
+        /** What the user looked at before they came here, if they chose this in the page. */
+        before: () => before,
         isFresh,
         /** Counts choices of the user. Choosing the same session again moves the focus there. */
         visits: () => visits,
@@ -208,7 +211,9 @@ export function createStore(connection: Connection, events: Events, failed: (err
         /** `instead`: nobody chose this. It takes the place of the address that led here, so that going back does not come here again. */
         show(next: View, instead = false) {
             visit();
-            view = followed(next);
+            const to = followed(next);
+            if (format(to) !== format(view)) before = instead || isFresh() ? undefined : view;
+            view = to;
             // The address is what counts: after it changes, the event for that comes only later.
             // Going back to an empty one would only choose a place again.
             if (instead || isFresh()) history.replaceState(null,"",format(view));

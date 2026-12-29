@@ -38,14 +38,15 @@ async function stop(app: App, s: Session) {
     // The user goes on where the removed session came from.
     app.select({project:s.project,...(s.parent && store.session(s.project,s.parent) ? {session:s.parent} : {})});
 }
-/** The next session of the list, as when a tab is closed. */
+/** Closing leads back to where the user came from. Otherwise to the page of the project, which has its other conversations. */
 async function close(app: App, s: Session) {
-    const {store} = page();
+    const {store} = page(), from = store.before();
     if (!await closeSession(app,s)) return;
     const view = store.view();
     if (!("session" in view) || view.session !== s.id) return;
-    const next = store.sessions(s.project).find(o => o.id === s.parent && !archived(o)) ?? store.rows(s.project).active.find(row => row.session)?.session;
-    app.select({project:s.project,...(next ? {session:next.id} : {})});
+    if (from && "page" in from) return store.show(from);
+    const earlier = from && store.session(from.project,from.session), parent = store.session(s.project,s.parent), next = [earlier,parent].find(o => o && o.id !== s.id && !archived(o));
+    app.select(from && !from.session && store.project(from.project) ? {project:from.project} : next ? {project:next.project,session:next.id} : {project:s.project});
 }
 export async function archiveProject(app: App, project: Project) {
     const {id,archived:hidden} = project;

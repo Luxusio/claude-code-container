@@ -64,7 +64,7 @@ export function mountSwitch(app: App) {
                 try { await (await import("./setup")).newHome(app); } catch (error) { app.failed(error); }
             }},
             {label:"이 홈 편집",icon:"edit",blocked,data:{action:"edit-home"},run() { app.open("home"); homes.edit(); }},
-            ...(hasAutomation() ? [{label:"지난 알림",icon:"bell",data:{action:"notices"},run() { app.open("inbox"); }}] : [])];
+            ...(hasAutomation() ? [{label:"지난 알림",icon:"bell",data:{action:"notices"},run() { app.open("inbox",{list:true}); }}] : [])];
     }
     homes.on(() => { reading.moved(); draw(); });
     draw();

@@ -50,7 +50,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, scope) 
         const place = h("div"), element = h("section",{class:"home-part",data:{part:id}},heading,place);
         return {id,title,element,host:createHost({id:"home-" + id,load},place,app,scope)};
     });
-    const foot = h("footer",{},button("지난 알림",() => app.open("inbox"),{kind:"quiet"}));
+    const foot = h("footer",{},button("지난 알림",() => app.open("inbox",{list:true}),{kind:"quiet"}));
     const main = h("div",{class:"home-main"}), side = h("div",{class:"home-side"}), page = h("div",{class:"home"},main,side);
     root.replaceChildren(page);
 

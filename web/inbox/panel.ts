@@ -1,12 +1,12 @@
 import "./panel.css";
 import type { Notice } from "../app/answers";
 import { createIntents } from "../app/change";
-import type { App, Panel, PanelModule, Send } from "../app/contract";
+import type { App, Panel, PanelModule, Scope, Send } from "../app/contract";
 import { createTexts } from "../app/drafts";
 import { nameOf, sessionState, type ShownSession } from "../app/labels";
 import { hasAutomation } from "../app/offered";
 import { createReading } from "../app/reading";
-import { waits, type TreeSession } from "../app/tree";
+import { archived, waits, type TreeSession } from "../app/tree";
 // The first view shows this panel, so it takes the parts one by one. The list of all parts brings all of them.
 import { dot } from "../ui/atoms/badge";
 import { button, setButton } from "../ui/atoms/button";
@@ -35,16 +35,16 @@ export interface Brief {
     silent?: boolean;
 }
 type Asking = ShownSession & TreeSession & {project: string; projectName?: string};
-export function mountNotices(root: HTMLElement, app: App, brief?: Brief): Panel {
-    let notices: Notice[] = [], asking: Asking[] = [], projects = new Map<string,string>();
+export function mountNotices(root: HTMLElement, app: App, brief?: Brief, scope?: Scope): Panel {
+    let notices: Notice[] = [], asking: Asking[] = [], over: Asking[] = [], projects = new Map<string,string>();
     /** Written but not sent. Kept while the list is redrawn. */
     const drafts = createTexts("inbox",(_,id) => { cards.delete(id); draw(); }), answers = createIntents("inbox"), sending = new Set<string>();
     const written = (n: Notice) => drafts.known(n.id) !== undefined;
     /** `lead`: its first answer, which is the main button of the page while the card is the first one. */
     const cards = new Map<string,{key: string; element: HTMLElement; lead?: HTMLButtonElement}>();
-    let touched = false;
+    let touched = !!scope?.list;
     const show = select([{value:"attention",label:"확인 필요"},{value:"all",label:"전체"},...Object.entries(noticeKinds).map(([value,label]) => ({value,label}))],
-        {value:"attention",label:"표시할 알림",onchange() { touched = true; draw(); }});
+        {value:touched ? "all" : "attention",label:"표시할 알림",onchange() { touched = true; draw(); }});
     const project = select([everyProject],{label:"프로젝트",onchange:() => draw()});
     const count = h("span",{class:"ui-quiet",attrs:{role:"status"}}), problem = h("div"), list = h("div",{class:"inbox-list"});
     const all = button("모두 확인",() => act("","모두 확인",async send => {
@@ -53,18 +53,21 @@ export function mountNotices(root: HTMLElement, app: App, brief?: Brief): Panel 
     }));
     all.hidden = true;
     root.replaceChildren(brief ? h("div",{class:"inbox-brief"},problem,list) : h("div",{class:"inbox"},h("div",{class:"inbox-bar"},show,project,count,all),problem,list));
-    const reading = createReading(app), found = reading.reader({of:() => brief?.key() ?? "all",place:problem,events:["inbox.changed",...(brief?.sessions ? ["session.*","agent.*"] : [])],...(brief?.sessions ? {every:15000} : {}),
+    /** The list of its own page also has the sessions of which the browser tells while nobody sees CCC. */
+    const sessionsToo = !brief || !!brief.sessions;
+    const reading = createReading(app), found = reading.reader({of:() => brief?.key() ?? "all",place:problem,events:["inbox.changed",...(sessionsToo ? ["session.*","agent.*"] : [])],...(sessionsToo ? {every:15000} : {}),
         async read(_all,signal) {
             const [{notices},{projects},{rows}] = await Promise.all([app.request("inboxList",{},signal),
                 app.request("projectList",{archived:true},signal),
                 // What runs is told by its own part of the page, with the reason if it cannot be read.
-                brief?.sessions ? app.request<{rows: Asking[]}>("dashboardQuery",{query:"running"},signal).catch(() => ({rows:[]})) : {rows:[]}]);
-            return {notices,projects,asking:rows.filter(waits)};
+                sessionsToo ? app.request<{rows: Asking[]}>("dashboardQuery",{query:"running"},signal).catch(() => ({rows:[]})) : {rows:[]}]);
+            return {notices,projects,asking:rows.filter(waits),over:brief ? [] : rows.filter(s => !archived(s) && s.origin !== "agent" && (s.activity?.state === "ready" || s.activity?.state === "failed"))};
         },
         draw(now) {
             if (!now) return;
             notices = now.notices;
             asking = now.asking;
+            over = now.over;
             drafts.keep(id => notices.some(n => n.id === id && n.answerable));
             if (now.projects.length !== projects.size || now.projects.some(p => projects.get(p.id) !== p.name)) {
                 projects = new Map(now.projects.map(p => [p.id,p.name]));
@@ -147,7 +150,7 @@ export function mountNotices(root: HTMLElement, app: App, brief?: Brief): Panel 
     }
     /** The question itself stands in the conversation, with everything that belongs to it. */
     const ofSession = (s: Asking) => h("article",{class:"ui-group inbox-card",data:{id:s.id}},
-        h("header",{class:"notice-head"},dot("wait"),h("h3",{},sessionState(s).label),s.projectName && h("span",{class:"ui-quiet ui-clip"},s.projectName)),
+        h("header",{class:"notice-head"},dot(sessionState(s).tone),h("h3",{},sessionState(s).label),s.projectName && h("span",{class:"ui-quiet ui-clip"},s.projectName)),
         h("p",{class:"inbox-text"},nameOf(s).name),h("div",{class:"ui-actions"},button("세션 열기",() => app.select({project:s.project,session:s.id}))));
     function card(n: Notice) {
         const blocked = () => unsendable(drafts.known(n.id) ?? "",8192,missing), result = h("pre",{class:"inbox-text",hidden:true});
@@ -163,7 +166,7 @@ export function mountNotices(root: HTMLElement, app: App, brief?: Brief): Panel 
         return h("article",{class:"ui-group inbox-card" + (n.attention ? "" : " settled"),data:{id:n.id}},noticeHead(n),place && h("div",{class:"ui-quiet"},place),
             n.text && h("p",{class:"inbox-text"},n.text),noticeProgress(n.state),text,result,h("div",{class:"ui-actions"},...actions(n,send,result)));
     }
-    const none = (text: string) => brief ? h("p",{class:"ui-quiet"},text) : empty(text,show.value === "attention" && notices.length ? {action:{label:"지난 알림 보기",
+    const none = (text: string) => brief ? h("p",{class:"ui-quiet"},text) : empty(text,show.value === "attention" && (notices.length || over.length) ? {action:{label:"지난 알림 보기",
         run() { touched = true; show.value = "all"; draw(); }}} : {});
     /** Unchanged cards stay in place, so focus and an open composition survive an update. */
     function draw() {
@@ -178,7 +181,7 @@ export function mountNotices(root: HTMLElement, app: App, brief?: Brief): Panel 
             wanted.push(element);
         }
         // A session that also sent a notice is there already.
-        const sessions = asking.filter(s => brief!.shows({feature:"session",project:s.project,session:s.id}) && !notices.some(n => n.session === s.id && n.attention));
+        const sessions = [...["attention","all"].includes(show.value) ? asking : [],...show.value === "all" ? over : []].filter(s => (!brief || brief.shows({feature:"session",project:s.project,session:s.id})) && (!project.value || s.project === project.value) && !notices.some(n => n.session === s.id && n.attention));
         for (const s of sessions) {
             const key = JSON.stringify([s.title,s.label,s.projectName,s.activity?.state]);
             if (cards.get(s.id)?.key !== key) cards.set(s.id,{key,element:ofSession(s)});
@@ -190,12 +193,17 @@ export function mountNotices(root: HTMLElement, app: App, brief?: Brief): Panel 
         for (const element of [...list.childNodes]) if (!wanted.includes(element)) element.remove();
         for (const [i,element] of wanted.entries()) if (list.childNodes[i] !== element) list.insertBefore(element,list.childNodes[i] ?? null);
         brief?.count(rows.filter(n => n.attention).length + sessions.length,rows.flatMap(n => n.session ? [n.session] : []));
-        const text = "확인 필요 " + notices.filter(n => n.attention).length + "개";
+        const text = "확인 필요 " + (notices.filter(n => n.attention).length + asking.filter(s => !notices.some(n => n.session === s.id && n.attention)).length) + "개";
         if (count.textContent !== text) count.textContent = text;
         all.hidden = !rows.some(n => !n.read && !n.answerable);
     }
     // The saved preference decides only how the list starts. Without it the list starts as usual.
     if (!brief) app.request<{inbox?: {showRead?: boolean}}>("settingsRead").then(s => { if (s.inbox?.showRead && !touched && root.contains(show)) { show.value = "all"; draw(); } },() => {});
-    return reading.panel({dirty:() => drafts.written(),dispose() { drafts.end(); root.replaceChildren(); }});
+    return reading.panel({setScope(scope) {
+        if (brief || !scope.list) return;
+        touched = true;
+        show.value = "all";
+        draw();
+    },dirty:() => drafts.written(),dispose() { drafts.end(); root.replaceChildren(); }});
 }
-export const mount: PanelModule["mount"] = (root, app) => mountNotices(root,app);
+export const mount: PanelModule["mount"] = (root, app, scope) => mountNotices(root,app,undefined,scope);
