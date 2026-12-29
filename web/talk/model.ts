@@ -72,7 +72,11 @@ const reachesTo = ({entries = [],more}: Pick<Answer,"entries" | "more">, at: num
 export const beganOtherwise = (own: Own, {entries = [],more}: Pick<Answer,"entries" | "more">) =>
     reachesTo({entries,more},own.at) && entries.some(e => saidIn(e) !== undefined && e.at >= own.at) && !finder(entries)(own.text,own.at);
 /** The CLI has taken it, and since then nothing at all came into the conversation: right after it, or for good if the CLI could not write, for example on a full disk. */
-export const isUnwritten = ({id,at}: Pick<Own,"id" | "at">, {entered,entries = []}: Pick<Answer,"entered" | "entries">) => entered.includes(id) && !entries.some(e => e.at >= at);
+export function isUnwritten({id,at,after}: Pick<Own,"id" | "at" | "after">, {entered,entries = []}: Pick<Answer,"entered" | "entries">) {
+    // Its place tells too, because the clock of a phone or another computer that shows the page can be ahead.
+    const known = after === undefined ? -1 : entries.findIndex(e => e.id === after);
+    return entered.includes(id) && !entries.some((e,place) => e.at >= at || place > known);
+}
 /** A CLI writes at once, so later than this it could not. */
 export const writesMs = 5000;
 /** The CLI is done and wrote down what the user said, but nothing after it. On a full disk that happens to an answer that its terminal shows.
