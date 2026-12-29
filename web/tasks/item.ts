@@ -1,5 +1,6 @@
 import "./item.css";
 import type { Entry, Piece } from "../../src/task/domain/index.js";
+import type { Notice } from "../app/answers";
 import { createIntents } from "../app/change";
 import type { App, Panel } from "../app/contract";
 import { runtimes, sessionState, type ShownSession } from "../app/labels";
@@ -31,7 +32,7 @@ export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean)
     focus(): void} {
     const reading = createReading(app), problem = h("div"), asks = h("div"), live = h("div",{class:"item-live",hidden:true}), title = h("h2"), meta = h("p",{class:"ui-quiet"}), needs = h("div",{class:"item-needs",hidden:true}), body = h("div",{class:"item-body"});
     const steps = h("section",{hidden:true}), ways = h("section"), log = h("section",{class:"item-log"}), options = iconButton("more","작업 메뉴"), pictures = new Map<string,string>();
-    let id: string | undefined, life = new AbortController(), notices = 0, disposed = false;
+    let id: string | undefined, life = new AbortController(), hasQuestion = false, disposed = false;
     const ending = new AbortController(), sending = new Set<string>();
     const field = textarea({rows:1,label:"이 작업에 대해 말하기",placeholder:"이 작업에 대해 말하기",oninput:() => { keep(); drawWrite(); }}), send = iconButton("up","보내기",() => say());
     send.classList.add("item-send");
@@ -95,8 +96,9 @@ export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean)
         });
     }
     const actions = taskActions(app,found,t => t.id === id);
-    const waiting = mountNotices(asks,app,{silent:true,lead:true,shows:n => !!n.session && n.session === found.value()?.task?.session,key:() => found.value()?.task?.session ?? "",
-        names:() => ({title:"답을 기다립니다",detail:""}),count(number) { notices = number; drawNeeds(); }});
+    const isQuestion = (n: Pick<Notice,"kind" | "state" | "answerable">) => n.state === "open" && n.answerable && (n.kind === "question" || n.kind === "approval");
+    const waiting = mountNotices(asks,app,{silent:true,lead:true,shows:n => !!n.session && n.session === found.value()?.task?.session,key:() => found.value()?.task?.session || undefined,
+        names:n => n.kind === "question" && n.answerable ? {title:"답을 기다립니다",detail:""} : undefined,count(_number,_sessions,_visible,shown) { hasQuestion = !!shown?.some(isQuestion); drawNeeds(); }});
     menu(options,() => {
         const t = found.value()?.task;
         if (!t) return [];
@@ -118,9 +120,9 @@ export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean)
     }
     function drawNeeds() { if (!(isDue ||= isPressed())) around(makeNeeds); }
     function makeNeeds() {
-        const {task:t} = found.value() ?? {}, why = t?.shown.why;
-        needs.hidden = !why || notices > 0;
-        if (!t || !why || notices > 0) return needs.replaceChildren();
+        const {task:t} = found.value() ?? {}, why = t?.shown.why, covered = why === "question" && hasQuestion;
+        needs.hidden = !why || covered;
+        if (!t || !why || covered) return needs.replaceChildren();
         const open = t.session && button("세션 열기",() => app.select({project:t.project,session:t.session}),{kind:"main",data:{key:"open"}});
         needs.replaceChildren(dot("wait"),h("span",{},whyText[why] + (t.reason ? ": " + t.reason : ".")),...(open ? [open] : []));
     }
@@ -183,7 +185,7 @@ export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean)
         body.replaceChildren(...(t.result ? [h("section",{},h("h3",{},"결과"),h("p",{},t.result))] : []),...(pieces.length ? [h("p",{class:"ui-quiet"},"에이전트가 정리한 내용"),...pieces] : []),
             ...(t.evidence?.length ? [h("section",{},h("h3",{},"확인한 방법"),...drawPieces(app,t.project,[{type:"checks",items:t.evidence.map(text => ({text,ok:true}))}],pictures,life.signal))] : []),
             ...(paths.length ? [h("section",{},h("h3",{},"이 폴더에서 바뀐 파일",h("span",{},String(paths.length))),h("p",{class:"ui-quiet"},"같은 폴더의 다른 세션이나 직접 바꾼 파일도 함께 보입니다."),h("ul",{class:"item-files"},...paths.slice(0,mostFiles).map(p => h("li",{class:"ui-clip",tip:p},p))),more > 0 && h("p",{class:"ui-quiet"},`그 밖에 ${more}개`))] : []),
-            ...(isFree ? [h("section",{},h("p",{class:"ui-quiet"},t.shown.state === "attention" ? "맡기면 새 세션에서 이어서 합니다." : t.session ? "다시 할 일이 되었습니다. 맡기면 새 세션에서 시작합니다." : "아직 아무도 시작하지 않았습니다."),h("div",{class:"ui-actions"},button("맡기기",() => actions.give(found.value()?.task ?? t),{kind:"main",data:{key:"give"}})))]
+            ...(isFree ? [h("section",{},h("p",{class:"ui-quiet"},t.shown.state === "attention" ? "맡기면 새 세션에서 이어서 합니다." : t.session ? "다시 할 일이 되었습니다. 맡기면 새 세션에서 시작합니다." : "아직 아무도 시작하지 않았습니다."),h("div",{class:"ui-actions"},button("맡기기",() => actions.give(found.value()?.task ?? t),{kind:"main",data:{key:"give:" + t.id}})))]
                 : !pieces.length && !t.result ? [h("p",{class:"ui-quiet"},!t.session
                     ? (t.shown.state === "done" ? "남긴 결과가 없습니다." : "아직 정리한 내용이 없습니다.")
                     : t.shown.state === "done"

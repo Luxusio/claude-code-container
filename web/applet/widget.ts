@@ -36,7 +36,7 @@ export function mountApplet(root: HTMLElement, app: App, applet: Applet, {covers
     /** The run on show. Without a choice the newest one. `fresh`: the user turned back to the inputs. */
     let chosen: string | undefined, fresh = false, runs: Run[] = [], shown: Full | undefined, sending = false, disposed = false;
     const starting = createIntent();
-    const start = button(label,undefined,{kind:"main",submit:true,data:{key:"start"},blocked:applet.enabled ? "" : "꺼져 있는 앱입니다."}), last = bare({class:"applet-last",data:{key:"last"},onclick() { chosen = undefined; fresh = false; void found.refresh(); draw(); }});
+    const start = button(label,undefined,{kind:"main",submit:true,data:{key:"start"},blocked:applet.enabled ? "" : "꺼져 있는 앱입니다."}), last = bare({class:"applet-last",data:{key:"last"},onclick() { chosen = undefined; fresh = false; syncCovered(); void found.refresh(); draw(); }});
     const form = h("form",{class:"applet-form",onsubmit(event: SubmitEvent) { event.preventDefault(); void run(); }},...(applet.enabled ? [] : [notice({kind:"state",title:"꺼져 있는 앱입니다",text:"이 앱의 자동화가 꺼져 있어 실행할 수 없습니다."},{next:{label:"다시 켜기",run:() => turnOn(),data:{key:"on"}}})]),fields.root,h("div",{class:"applet-foot"},fields.problem,last,start));
     const now = h("div",{class:"applet-now",tabIndex:-1}), asks = h("div",{class:"applet-asks"}), answer = h("div",{class:"applet-result talk-answer",data:{key:"result"},attrs:{tabindex:"0",role:"region","aria-label":applet.name + " 결과"}}), state = h("div",{class:"applet-state",attrs:{role:"status"}});
     const foot = h("div",{class:"applet-foot"}), list = h("div",{class:"applet-past"});
@@ -111,7 +111,7 @@ export function mountApplet(root: HTMLElement, app: App, applet: Applet, {covers
         last.textContent = latest ? "지난 결과 · " + timeText(latest.endedAt ?? latest.createdAt) : "";
         tell?.(undefined);
         list.replaceChildren(...(runs.length ? [h("h3",{},"지난 실행"),...[...runs].sort((a,b) => b.createdAt - a.createdAt).map(p =>
-            bare({attrs:{"aria-pressed":String(p.id === r?.id)},data:{run:p.id,key:"run:" + p.id},onclick() { chosen = p.id; fresh = false; void found.refresh(); draw(); }},
+            bare({attrs:{"aria-pressed":String(p.id === r?.id)},data:{run:p.id,key:"run:" + p.id},onclick() { chosen = p.id; fresh = false; syncCovered(); void found.refresh(); draw(); }},
                 h("span",{},p.subject?.key || applet.name),h("small",{},[p.status === "done" ? "" : runText(p),timeText(p.createdAt)].filter(Boolean).join(" · "))))] : []));
         if (!r) { state.replaceChildren(...(sending ? [going("시작하는 중")] : [])); answer.replaceChildren(); foot.replaceChildren(); return; }
         // What was asked is what tells one result from another.
@@ -128,8 +128,13 @@ export function mountApplet(root: HTMLElement, app: App, applet: Applet, {covers
                 running ? button("중지",() => cancel(r.id),{kind:"quiet",data:{key:"cancel:" + r.id}}) : button("다시",again,{data:{again:"",key:"again"}})]).filter(b => b !== undefined));
     }
     const going = (title: string, detail = "") => h("div",{class:"applet-going"},(() => { const made = ring(.28,{}); made.classList.add("applet-turning"); return made; })(),h("div",{},h("strong",{},title),detail && h("span",{class:"ui-quiet"},detail)));
-    const notices = mountNotices(asks,app,{silent:true,lead:true,shows:n => !!n.session && !!chosenRun()?.sessions.some(s => s.session === n.session),key:() => JSON.stringify([chosenRun()?.sessions]),
+    const notices = mountNotices(asks,app,{silent:true,lead:true,shows:n => !!n.session && !!chosenRun()?.sessions.some(s => s.session === n.session),key:() => { const s = chosenRun()?.sessions; return s?.length ? JSON.stringify(s) : undefined; },
         names:() => ({title:applet.name,detail:chosenRun()?.subject?.key ?? ""}),count(number) { body.toggleAttribute("data-asked",number > 0); }});
+    const syncCovered = () => {
+        const r = chosenRun();
+        covers(r && !over(r) ? r.sessions.map(s => s.session) : []);
+        notices.setScope?.({});
+    };
     const found = reading.reader({of:() => rule,place:problem,events:["automation.run"],every:60000,
         async read(rule,signal) {
             const {runs} = await app.request<{runs: Run[]}>("automationRuns",{rule,limit:past},signal);
@@ -139,9 +144,8 @@ export function mountApplet(root: HTMLElement, app: App, applet: Applet, {covers
         draw(next) {
             runs = next?.runs ?? [];
             shown = next?.shown;
-            // The question of its session is asked here.
-            covers(runs.flatMap(r => over(r) ? [] : r.sessions.map(s => s.session)));
-            notices.setScope?.({});
+            // Only the run currently shown inside this tile is covered here; concurrent runs still surface on Home.
+            syncCovered();
             late();
         }});
     const panel = reading.panel({});

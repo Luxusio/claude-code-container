@@ -55,8 +55,12 @@ const tools: Record<string,string[]> = {
 };
 /** For icons of one screen, so that the first view does not carry them. */
 export const addIcons = (more: Record<string,string[]>) => void Object.assign(paths,more);
-/** Drawn in the color of the text around it, and silent for screen readers. */
-export const icon = (name: string) => draw(paths[name === "files" ? "folder" : name] ?? paths.dashboard);
+/** Drawn in the color of the text around it. Silent for screen readers unless `label` names its meaning. */
+export function icon(name: string, label?: string) {
+    const svg = draw(paths[name === "files" ? "folder" : name] ?? paths.dashboard);
+    if (label) { svg.removeAttribute("aria-hidden"); svg.setAttribute("role","img"); svg.setAttribute("aria-label",label); }
+    return svg;
+}
 /** The mark of a tool, in its color. One that a plugin brings has the mark of plugins. The name of the tool stands beside it or in the tip of the row. */
 export function toolIcon(tool: string) {
     const id = Object.hasOwn(tools,tool) ? tool : "plugin", mark = document.createElement("i");

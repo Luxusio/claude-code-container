@@ -91,7 +91,7 @@ function turnTo(next: HTMLElement | undefined, silent = false) {
     clearTimeout(timer);
     over = next;
     // Whoever goes along a row of buttons waits only for the first.
-    if (next && !silent) timer = window.setTimeout(() => { if (over === next && next.isConnected && next.checkVisibility?.() !== false && next.dataset.tip && !behindMenu(next)) showTip(next,next.dataset.tip); },Date.now() - last < 400 ? 60 : 550);
+    if (next && !silent) timer = window.setTimeout(() => { if (over === next && next.isConnected && next.checkVisibility?.() !== false && next.dataset.tip && !(next.getAttribute("aria-disabled") === "true" && next.hasAttribute("aria-description")) && !behindMenu(next)) showTip(next,next.dataset.tip); },Date.now() - last < 400 ? 60 : 550);
 }
 function listen() {
     listening = true;

@@ -71,7 +71,7 @@ const views: Record<string,(answer: Answer, app: App, catalog: Catalog) => Node[
             const id = (event.target as Element).closest<SVGGElement>(".node")?.dataset.id, s = answer.sessions?.find(v => v.id === id);
             if (s && !s.external) app.select({project:s.project,session:s.id});
         };
-        const canvas = h("div",{class:"graph-canvas",onclick:open,onkeydown:e => { if (e.key === "Enter") open(e); }});
+        const canvas = h("div",{class:"graph-canvas",onclick:open,onkeydown:e => { if ((e.key === "Enter" || e.key === " ") && (e.target as Element).closest(".node")) { e.preventDefault(); open(e); } }});
         canvas.append(svg);
         return [canvas,further("세션 관계 모두 보기",() => app.open("graph"))];
     },
@@ -85,6 +85,7 @@ const views: Record<string,(answer: Answer, app: App, catalog: Catalog) => Node[
             return row({title:text(r.name) + folder,detail:joined(r.branch || "분리된 HEAD",operation || "변경 있음"),tone:operation ? "wait" : "off",data:{key:"checkout:" + text(r.checkout)},
                 open:() => app.open("git",{project:text(r.project),checkout:text(r.checkout)})});
         });
+        if (!found.length && !checked && failed) return [empty("작업 사본 " + failed + "개를 확인하지 못했습니다.")];
         const others = total > rows.length ? [h("p",{class:"ui-quiet dash-foot"},"변경이 있는 저장소가 " + (total - rows.length) + "개 더 있습니다.")] : [];
         const unknown = failed ? [h("p",{class:"ui-quiet dash-foot"},"작업 사본 " + failed + "개는 확인하지 못했습니다.")] : [];
         return [...list(found,checked ? "작업 사본 " + checked + "개에 변경이 없습니다." : "확인할 저장소가 없습니다."),...others,...unknown];
@@ -101,7 +102,8 @@ const views: Record<string,(answer: Answer, app: App, catalog: Catalog) => Node[
 const figures: Record<string,(answer: Answer) => {value: string; caption: string; part?: number} | undefined> = {
     recentSessions:({rows = [],unread}) => ({value:String(rows.length),caption:partly("최근 세션",unread)}),
     attention:({notices = []}) => ({value:String(notices.filter(n => n.attention).length),caption:"확인할 알림"}),
-    changedRepositories:({rows = [],total = rows.length}) => ({value:String(total),caption:"변경이 있는 저장소"}),
+    changedRepositories:({rows = [],total = rows.length,checked = 0,failed = 0}) =>
+        !total && !checked && failed ? undefined : {value:String(total),caption:failed ? "변경이 있는 저장소 · 일부 확인 못 함" : "변경이 있는 저장소"},
     usage({rows = []}) {
         const list = rows as unknown as Quota[], blocked = list.filter(r => r.blocked);
         if (blocked.length) {

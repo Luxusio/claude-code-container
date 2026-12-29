@@ -19,6 +19,7 @@ export function contextMenu<T extends HTMLElement>(element: T, items: Items): T 
     async function show(event: Event, at?: {x: number; y: number}) {
         // An inner element with a menu has answered already. In a field the user wants to paste.
         if (event.defaultPrevented || (event.target as Element).closest("input,textarea")) return;
+        if (event.type === "keydown" && (event as KeyboardEvent).key === "ContextMenu") quiet();
         event.preventDefault();
         const active = document.activeElement, held = active instanceof HTMLElement && element.contains(active) ? active : element.querySelector<HTMLElement>("button") ?? element;
         const scope = held.closest<HTMLElement>("dialog,.page,.dock-panel,aside,header,footer");
@@ -37,6 +38,8 @@ export function contextMenu<T extends HTMLElement>(element: T, items: Items): T 
             // The list can have been drawn anew (same data-key inside a still-visible scope) or navigated away meanwhile.
             const live = element.isConnected ? (shown(element) ? element : null) : findReplacement();
             if (!live) return;
+            const modal = [...document.querySelectorAll?.<HTMLElement>("dialog:modal") ?? []].at(-1);
+            if (modal && !modal.contains(live)) return;
             const anchor = at ? place : (shown(held) ? held : findReplacement() ?? live).getBoundingClientRect();
             rowMenu().open(anchor,all,() => shown(held) ? held : findReplacement(),live);
         } finally {
@@ -45,10 +48,6 @@ export function contextMenu<T extends HTMLElement>(element: T, items: Items): T 
     }
     element.addEventListener("contextmenu",event => void show(event,{x:event.clientX,y:event.clientY}));
     // Before the browser makes an event of the mouse out of it, which would have no place.
-    element.addEventListener("keydown",event => {
-        if (!isKey(event)) return;
-        if (event.key === "ContextMenu") quiet();
-        void show(event);
-    });
+    element.addEventListener("keydown",event => { if (isKey(event)) void show(event); });
     return element;
 }

@@ -442,8 +442,89 @@ try {
     });
     assert.notEqual(tabOutline.style,"none","selected tab must keep visible focus outline in forced-colors");
     assert.equal(tabOutline.color,tabOutline.expected,"selected tab focus outline must use HighlightText in forced-colors");
+    // P3B-11 & P3B-15: forced-colors search cancel button paints visibly & aria-disabled checkbox uses GrayText.
+    const fcSearch = await page.evaluate(() => {
+        const search = document.createElement("input");
+        search.id = "p3b11-search";
+        search.className = "ui-input";
+        search.type = "search";
+        search.value = "abc";
+        search.style.cssText = "position:fixed;top:8px;left:8px;width:140px;height:30px;z-index:9999";
+        const box = document.createElement("label");
+        box.id = "p3b15-check";
+        box.className = "ui-check";
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.setAttribute("aria-disabled","true");
+        box.append(cb,document.createTextNode("비활성"));
+        const boxChecked = document.createElement("label");
+        boxChecked.id = "p3b15-check-on";
+        boxChecked.className = "ui-check";
+        const cbChecked = document.createElement("input");
+        cbChecked.type = "checkbox";
+        cbChecked.checked = true;
+        cbChecked.setAttribute("aria-disabled","true");
+        boxChecked.append(cbChecked,document.createTextNode("비활성 선택됨"));
+        document.body.append(search,box,boxChecked);
+        search.focus();
+        const probe = (color) => {
+            const p = document.createElement("span");
+            p.style.cssText = `forced-color-adjust:none;color:${color};position:fixed;left:-9999px`;
+            document.body.append(p);
+            const c = getComputedStyle(p).color;
+            p.remove();
+            return c;
+        };
+        return {
+            cbBorder:getComputedStyle(cb).borderColor,
+            cbOpacity:getComputedStyle(cb).opacity,
+            cbCheckedBg:getComputedStyle(cbChecked).backgroundColor,
+            grayText:probe("GrayText"),
+        };
+    });
+    const searchShot = await page.locator("#p3b11-search").screenshot();
+    const cancelVisiblePx = await page.evaluate(async (b64) => {
+        const img = new Image(); img.src = "data:image/png;base64," + b64; await img.decode();
+        const c = document.createElement("canvas"); c.width = img.width; c.height = img.height;
+        const g = c.getContext("2d"); g.drawImage(img,0,0);
+        // Inspect right cancel-button region (excluding 2px border) for pixels contrasting with Canvas background.
+        const bg = g.getImageData(img.width - 4,Math.floor(img.height / 2),1,1).data;
+        const d = g.getImageData(img.width - 28,4,24,img.height - 8).data;
+        let diff = 0;
+        for (let i = 0; i < d.length; i += 4) {
+            if (Math.abs(d[i] - bg[0]) + Math.abs(d[i + 1] - bg[1]) + Math.abs(d[i + 2] - bg[2]) > 80) diff++;
+        }
+        document.getElementById("p3b11-search")?.remove();
+        document.getElementById("p3b15-check")?.remove();
+        document.getElementById("p3b15-check-on")?.remove();
+        return diff;
+    },searchShot.toString("base64"));
+    assert.ok(cancelVisiblePx >= 20,`search cancel button must paint visibly in forced-colors (got ${cancelVisiblePx} contrasting px)`);
+    assert.equal(fcSearch.cbBorder,fcSearch.grayText,"aria-disabled checkbox border must use GrayText in forced-colors");
+    assert.equal(fcSearch.cbOpacity,"1","aria-disabled checkbox must not double-dim GrayText in forced-colors");
+    assert.equal(fcSearch.cbCheckedBg,fcSearch.grayText,"checked aria-disabled checkbox fill must use GrayText in forced-colors");
     pass("with the contrast colors of Windows a switch, a box, a bar and a choice still say what they are");
     await page.emulateMedia({forcedColors:"none"});
+
+    // P3B-14: disabled danger menu button stays muted (does not inherit red danger color).
+    const dangerCheck = await page.evaluate(() => {
+        const m = document.createElement("div");
+        m.className = "ui-menu";
+        const enabledDanger = document.createElement("button");
+        enabledDanger.className = "danger";
+        const disabledDanger = document.createElement("button");
+        disabledDanger.className = "danger";
+        disabledDanger.setAttribute("aria-disabled","true");
+        m.append(enabledDanger,disabledDanger);
+        document.body.append(m);
+        const out = {
+            enabledColor:getComputedStyle(enabledDanger).color,
+            disabledColor:getComputedStyle(disabledDanger).color,
+        };
+        m.remove();
+        return out;
+    });
+    assert.notEqual(dangerCheck.disabledColor,dangerCheck.enabledColor,"disabled danger menu item must not use danger red");
 
     // P2B-9: toast keepClear() in short viewport with high textarea never clips top/close button above y=0.
     await page.setViewportSize({width:390,height:280});

@@ -101,5 +101,5 @@ export function setButton(button: HTMLButtonElement, state: ButtonState) {
     if ("busy" in state) mark(button,"aria-busy",state.busy ? "true" : undefined);
     const reason = reasonOf(button);
     if ("blocked" in state && !state.blocked) hideTip(button);
-    else if (before && reason && before !== reason) renewTip(button,reason);
+    else if (reason && before !== reason) renewTip(button,reason);
 }

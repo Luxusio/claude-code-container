@@ -21,15 +21,15 @@ const everyProject = {value:"",label:"모든 프로젝트"}, missing = "답변�
 
 /** A part of another page that has its own heading: only what waits for the user. */
 export interface Brief {
-    /** It hears how many there are, and which sessions they are of. `visible`: how many match `filter` (equals `number` when no `filter` is set). */
-    count(number: number, sessions: string[], visible?: number): void;
+    /** It hears how many there are, and which sessions they are of. `visible`: how many match `filter` (equals `number` when no `filter` is set). `shown`: loaded visible attention notices (`undefined` while unread/loading). */
+    count(number: number, sessions: string[], visible?: number, shown?: readonly Notice[]): void;
     /** Whether this place shows the notice. `key` changes with what it answers. */
     shows(notice: Pick<Notice,"feature" | "project" | "session">): boolean;
     /** Optional client-side display filter (e.g. search) applied without refetching or altering the unfiltered count. */
     filter?(notice: Pick<Notice,"feature" | "project" | "session">): boolean;
-    key(): string;
+    key(): string | undefined;
     /** What the notice is about, for a place that knows it better than the session does. */
-    names?(notice: Pick<Notice,"feature" | "project" | "session">): {title: string; detail: string; open?(): void} | undefined;
+    names?(notice: Notice): {title: string; detail: string; open?(): void} | undefined;
     /** The first answer of the first notice is the main button of the page. */
     lead?: boolean;
     /** Also the sessions that ask something in their own conversation. The place asks `shows` about them as `session`. */
@@ -58,7 +58,7 @@ export function mountNotices(root: HTMLElement, app: App, brief?: Brief): Panel 
     }));
     all.hidden = true;
     root.replaceChildren(brief ? h("div",{class:"inbox-brief"},problem,list) : h("div",{class:"inbox"},h("div",{class:"inbox-bar"},show,project,count,all),problem,list));
-    const reading = createReading(app), found = reading.reader({of:() => brief?.key() ?? "all",place:problem,events:["inbox.changed",...(brief?.sessions ? ["session.*","agent.*"] : [])],...(brief?.sessions ? {every:15000} : {}),
+    const reading = createReading(app), found = reading.reader({of:() => brief ? brief.key() : "all",place:problem,events:["inbox.changed",...(brief?.sessions ? ["session.*","agent.*"] : [])],...(brief?.sessions ? {every:15000} : {}),
         async read(_all,signal) {
             const [{notices},{projects},{rows}] = await Promise.all([app.request("inboxList",{},signal),
                 app.request("projectList",{archived:true},signal),
@@ -227,7 +227,8 @@ export function mountNotices(root: HTMLElement, app: App, brief?: Brief): Panel 
         if (count.textContent !== text) count.textContent = text;
         all.hidden = !rows.some(confirmable);
         if (had && (active === all ? all.hidden : !list.contains(active))) focusAgain(held,active);
-        brief?.count(allRows.filter(n => n.attention).length + allSessions.length,allRows.flatMap(n => n.session ? [n.session] : []),rows.filter(n => n.attention).length + sessions.length);
+        const shownAttention = rows.filter(n => n.attention);
+        brief?.count(allRows.filter(n => n.attention).length + allSessions.length,allRows.flatMap(n => n.session ? [n.session] : []),shownAttention.length + sessions.length,shownAttention);
         if (had && (document.activeElement === document.body || list.checkVisibility?.() === false)) brief?.left?.();
     }
     // The saved preference decides only how the list starts. Without it the list starts as usual.

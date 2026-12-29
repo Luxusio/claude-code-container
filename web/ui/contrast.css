@@ -8,6 +8,8 @@
 :root:root .ui-dot{border:1px solid CanvasText;background:CanvasText}:root:root .ui-dot.off{background:Canvas}
 :root:root .ui-button[aria-busy=true]:after,:root:root .ui-spinner{border-right-color:Canvas}
 :root:root .ui-button[aria-disabled=true]{border-color:GrayText;color:GrayText}
+:root:root .ui-check:has([aria-disabled=true]){color:GrayText}:root:root .ui-check input[aria-disabled=true]{border-color:GrayText;opacity:1}:root:root .ui-check input[aria-disabled=true]:is(:checked,:indeterminate){background:GrayText}:root:root .ui-check input[aria-disabled=true]:is(:checked,:indeterminate):after{background:Canvas}
+:root:root input::-webkit-search-cancel-button{forced-color-adjust:none;background:CanvasText}
 :root:root .ui-skeleton i:before,:root:root .ui-skeleton i:after{background:GrayText}
 /* What is chosen, and where the arrows are in a list. */
 :root:root :is(.ui-tab[aria-selected=true],:is(button,a,.ui-row-main)[aria-current],.ui-button[aria-pressed=true],.ui-choice label:has(:checked),.ui-menu button:is(:hover,:focus),.ui-suggest li:is(:hover,[aria-selected=true]),.talk-names [aria-selected=true]){forced-color-adjust:none;background:Highlight;color:HighlightText}
