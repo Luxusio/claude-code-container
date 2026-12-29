@@ -15,7 +15,7 @@ import { spoken } from "../../talk/domain/index.js";
 import { createHandover } from "../../talk/presentation/attach.js";
 import { localTime } from "../adapters/local-time.js";
 import { threadStore, type ThreadStore } from "../adapters/store.js";
-import { createThreads, type ListedSession, type PastTalk } from "../application/index.js";
+import { createThreads, nameOf, type ListedSession, type PastTalk } from "../application/index.js";
 import { fitsCommand, mainTitle, together } from "../domain/index.js";
 import { registerThreadTools } from "./tools.js";
 
@@ -106,11 +106,14 @@ export const createThreadFeature: FeatureFactory = context => {
         for (;;) try { return await start(); }
         catch (error) { if ((error as {code?: unknown}).code !== "limit" || !await threads.makeRoom(project,place)) throw error; }
     }
-    /** Goes on in an earlier conversation, in a new session. */
+    /** Goes on in an earlier conversation, in a new session. One that ended before it had a conversation begins in the same place, and takes the name with it. */
     async function again(project: string, {session,talk}: {session?: ListedSession; talk?: PastTalk}, requestId: string, more: Partial<Pick<StartSession,"title" | "prompt">> = {}) {
+        const isUnsaid = session !== undefined && isOver(session) && services.accounts?.conversationsOf?.([session.id]).has(session.id) === false;
         const {project:own} = placeOf(project,{session,talk}), at = talk ? {checkout:talk.checkout,environment:talk.environment,profile:talk.profile,conversation:talk.id}
-            : {checkout:session!.refs.cwdRef,environment:session!.refs.environment as "local" | "docker",profile:session!.refs.profile,folder:session!.refs.folder,checkouts:session!.refs.checkouts?.filter(c => c !== session!.refs.cwdRef),resumeOf:session!.id};
-        const {id} = await opening(project,own,() => sessions.start({project:own,...at,...(at.checkouts?.length ? {} : {checkouts:undefined}),runtime:(talk?.runtime ?? session!.refs.runtime) as "claude" | "codex",origin:"user",...size,requestId,linked:true,...more}));
+            : {checkout:session!.refs.cwdRef,environment:session!.refs.environment as "local" | "docker",profile:session!.refs.profile,folder:session!.refs.folder,checkouts:session!.refs.checkouts?.filter(c => c !== session!.refs.cwdRef)};
+        const {id} = await opening(project,own,() => sessions.start({project:own,...at,...(at.checkouts?.length ? {} : {checkouts:undefined}),runtime:(talk?.runtime ?? session!.refs.runtime) as "claude" | "codex",origin:"user",...size,requestId,linked:true,...(talk ? {} : isUnsaid ? {title:nameOf(session)} : {resumeOf:session!.id}),...more}));
+        // Nothing is left to go on with there.
+        if (isUnsaid) await sessions.remove({project:own,id:session.id}).catch(report);
         return id;
     }
     /** One turn of Antigravity in its conversation. */

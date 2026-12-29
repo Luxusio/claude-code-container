@@ -82,7 +82,7 @@ const runs = (s: ListedSession) => s.state === "running" || s.state === "unknown
 /** The user closed it, and its program has ended. */
 const isShut = (s: ListedSession) => s.closed !== undefined && !runs(s);
 /** Without the name and the number of the tool. */
-const nameOf = ({title,label}: ListedSession) => label !== undefined && title.endsWith(" · " + label) ? title.slice(0,-label.length - 3) : title;
+export const nameOf = ({title,label}: ListedSession) => label !== undefined && title.endsWith(" · " + label) ? title.slice(0,-label.length - 3) : title;
 
 /** `work`: what its session has from the main one. */
 interface Found extends Thread { work?: Work; keys: string[]; from: {session?: ListedSession; talk?: PastTalk}; standing?: Standing; activity?: ListedSession["activity"] }
