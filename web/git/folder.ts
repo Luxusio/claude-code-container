@@ -47,8 +47,6 @@ export class Folder {
     private readonly waiting = new Map<string,{checkout?: string; kind: "fetch" | "push"; remote: string}>();
     /** The branches could not be read. */
     missed = false;
-    /** The last reading of them. */
-    private listing: Promise<void> | undefined;
     private stale = true;
     private reads = new AbortController();
     private timer = 0;
@@ -206,15 +204,8 @@ export class Folder {
         // Cut off by hiding the panel, it is read again when the panel is shown.
         else if (!signal.aborted) this.host.none(listed ? "연결된 폴더가 없습니다." : undefined);
     }
-    /** Reads what the next change here starts from: the real state and its branches. It does not wait for the history and the comparison:
-     *  nothing is changed by them, and on a slow computer every button would say all that time that something is being changed. */
-    async settle() {
-        await new Promise<void>(done => void this.poll(false,done).then(done));
-        await this.listing;
-    }
-    /** Reads the real state, and while the panel is visible it asks again. `heard`: only what the look has found that told of a change.
-     *  `known`: called as soon as the state is there, and what belongs to it is being read. */
-    async poll(heard = false, known?: () => void) {
+    /** Reads the real state, and while the panel is visible it asks again. `heard`: only what the look has found that told of a change. */
+    async poll(heard = false) {
         // The own look has an answer at least as new.
         if (heard && this.looking) return;
         clearTimeout(this.timer);
@@ -236,9 +227,7 @@ export class Folder {
             // Several looks can be on their way at once. An earlier one that answers late does not bring back an old state.
             const late = turn < this.seen;
             if (!late) this.seen = turn;
-            const drawn = late ? undefined : "unchanged" in next ? this.host.same() : this.apply(next);
-            known?.();
-            await drawn;
+            if (!late) await ("unchanged" in next ? this.host.same() : this.apply(next));
         } catch (error) { if (here() && !signal.aborted) this.host.failed(error); }
         if (own && !this.working.has(checkout)) this.own.delete(checkout);
         if (!here() || !this.visible) return;
@@ -271,8 +260,7 @@ export class Folder {
     /** Number of changed files. A file can be staged and changed again. */
     get changes() { return new Set(this.status?.changes.map(r => r.path)).size; }
     /** `repeat`: nobody asked for it, it only failed before. */
-    loadReferences(repeat = false) { return this.listing = this.readReferences(repeat); }
-    private async readReferences(repeat: boolean) {
+    async loadReferences(repeat = false) {
         const {signal} = this;
         if (!this.checkout) return;
         this.missed = false;

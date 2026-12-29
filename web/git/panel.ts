@@ -313,7 +313,7 @@ export class GitPanel implements Panel, Git {
             agreed:preview => { if (folder.status) agreedTo(folder.status.common,preview); },
             allow:(request,wanted) => this.operation.trust(wanted,request),
             author:(name,email) => app.change({about:"커밋에 쓸 이름",of:{project},done:() => "저장했습니다.",run:send => send("gitAuthor",{project,checkout,name,email})}),
-            after:() => folder.settle(),
+            after:() => folder.poll(),
             failed:error => this.failed(error),
             async diff({id}) {
                 const {lines,binary} = await app.request<DiffResult>("gitDiff",{project,checkout,id});

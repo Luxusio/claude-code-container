@@ -103,7 +103,7 @@ export class Remotes {
     private async push() {
         const {folder,message} = this.git, seen = folder.status!, here = this.git.choices.now("folder");
         // An agent or a terminal may have turned to another branch since, with another place on the remote.
-        await folder.hold(() => folder.settle());
+        await folder.hold(() => folder.poll());
         if (!here()) return;
         const status = folder.status!, target = this.place;
         if (!status.branch) return message.say("그 사이 브랜치가 없는 상태로 바뀌어 보내지 않았습니다. 브랜치로 전환한 뒤 Push를 다시 누르세요.",{kind:"state"});
