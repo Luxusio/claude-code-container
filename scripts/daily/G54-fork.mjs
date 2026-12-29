@@ -90,7 +90,7 @@ await task("G54","포크에서 오픈소스에 기여하기",async t => {
         await part("변경"); await message.fill("fix: 호스트를 열고 규칙을 적는다" + sign); await press("파일 2개 커밋"); await until(() => subject() === "fix: 호스트를 열고 규칙을 적는다","the joined commit",10000); assert.equal(git("rev-list","--count","upstream/main..HEAD"),"1"); await shot("joined");
     });
     await t.also("the review asks for a change: the last commit is corrected and sent",async () => {
-        put(mine,"설정.txt","port = 9000\nhost = all\ntimeout = 60\n"); await view.file("설정.txt").waitFor(); await press("모두 스테이징"); await view.rest(); await panel.getByText("마지막 커밋 고치기").first().click(); await until(async () => (await message.inputValue()).includes("Signed-off-by"),"the last message"); await press("마지막 커밋 고치기");
+        put(mine,"설정.txt","port = 9000\nhost = all\ntimeout = 60\n"); await view.file("설정.txt").waitFor(); await press("모두 스테이징"); await panel.getByText("스테이징됨 1").waitFor(); await panel.getByText("마지막 커밋 고치기").first().click(); await until(async () => (await message.inputValue()).includes("Signed-off-by"),"the last message"); await view.rest(); await press("마지막 커밋 고치기");
         await delay(1000); await shot("amend"); if (await dialog.count()) await agree("커밋"); await until(() => git("show","HEAD:설정.txt").includes("60"),"the correction",10000); assert.equal(git("log","-1","--format=%B").trim(),"fix: 호스트를 열고 규칙을 적는다" + sign);
         await clear(); await press("Push"); await dialog.waitFor(); await delay(500); await dialog.locator(".ui-select").first().click(); await page.locator('.ui-menu[role="listbox"]:popover-open').getByText("내 커밋으로 바꾸기",{exact:false}).click(); await press("계속",dialog); await says("이력을 다시 씁니다",dialog); await agree("Push");
         await until(() => tip(fork,"refs/heads/fix/host") === git("rev-parse","HEAD"),"the corrected branch at the fork",10000);
@@ -106,7 +106,7 @@ await task("G54","포크에서 오픈소스에 기여하기",async t => {
         if (!windows) { chmodSync(at("실행.sh"),0o755); await view.file("실행.sh").click(); await panel.getByText("모드 100644 → 100755").waitFor({timeout:10000}); await shot("mode"); await back("실행.sh"); await says("실행.sh 파일을 바뀌기 전으로 되돌렸습니다"); assert.equal(git("status","--porcelain"),""); git("stash","drop","-q"); await clear(); }
         const plain = (...args) => git("-c","core.autocrlf=false",...args), text = "가\r\n나\r\n";
         put(mine,"윈도.txt",text); plain("add","윈도.txt"); plain("commit","-qnm","chore: 윈도"); put(mine,".gitattributes",".githooks/* text eol=lf\n윈도.txt text eol=lf\n"); plain("add",".gitattributes"); plain("commit","-qnm","chore: 줄 끝"); put(mine,"윈도.txt",text);
-        await view.file("윈도.txt").click(); await delay(500); await shot("line-ends"); await back("윈도.txt"); await says("줄 끝이나 필터 규칙",dialog); await shot("line-ends-back"); await press("닫기",dialog);
+        await view.file("윈도.txt").click(); await delay(500); await shot("line-ends"); await back("윈도.txt"); await says("줄 끝이나 필터 규칙",dialog); await shot("line-ends-back"); assert.equal(await dialog.getByText("줄 끝이나 필터 규칙",{exact:false}).count(),1,"it is said once"); await press("닫기",dialog);
         assert.deepEqual([git("stash","list"),readFileSync(at("윈도.txt"),"utf8")],["",text]); plain("reset","-q","--hard","HEAD~2"); await view.rest();
     });
     await t.also("tags of the project came along, and an own one",async () => {

@@ -267,7 +267,7 @@ export async function stash({repo,now}: Context, {message,untracked,files:chosen
         if (!entries && !added) return run();
         const prepared = await prepareIndex(repo,now,{entries,added});
         try { return await run(prepared.back); } finally { await prepared.done(); }
-    },{warnings:[...(same.length ? [byRule] : []),...(inner.length ? ["서브모듈은 stash에 넣어도 되돌아가지 않습니다. 그 폴더에서 직접 되돌리세요: " + names(inner)] : []),...(both.length ? ["스테이징한 부분과 작업 중인 부분이 함께 들어갑니다: " + names(both)] : []),...(nameless && !picked ? [`이름을 표시할 수 없는 변경 ${nameless}개도 함께 들어갑니다.`] : [])],
+    },{warnings:[...(same.length && same.length < rows.length ? [byRule] : []),...(inner.length ? ["서브모듈은 stash에 넣어도 되돌아가지 않습니다. 그 폴더에서 직접 되돌리세요: " + names(inner)] : []),...(both.length ? ["스테이징한 부분과 작업 중인 부분이 함께 들어갑니다: " + names(both)] : []),...(nameless && !picked ? [`이름을 표시할 수 없는 변경 ${nameless}개도 함께 들어갑니다.`] : [])],
         ...(now.conflicts ? blocked("conflicts","충돌을 먼저 해결하세요.") : active ?? (others.length ? blocked("others-staged","선택하지 않은 스테이징 파일도 stash에 들어갑니다. 먼저 커밋하거나 스테이징을 해제하세요: " + names(others)) : !now.head ? blocked("no-commit","아직 저장한 적이 없어 돌아갈 상태가 없습니다. 먼저 변경을 모두 저장(커밋)하세요. 그 뒤에 바뀐 것부터 되돌리거나 stash에 넣을 수 있습니다.")
         : clash.length ? blocked("overlap","삭제한 폴더나 파일의 자리에 같은 이름을 새로 스테이징해서, 고른 파일만 stash에 넣을 수 없습니다. 파일을 고르지 않고 모두 stash에 넣거나 먼저 커밋하세요: " + names(clash))
         : !rows.length ? blocked("nothing","stash에 넣을 변경이 없습니다.")
