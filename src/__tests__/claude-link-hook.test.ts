@@ -8,10 +8,15 @@ async function claude() {
     const {register} = await import(path) as {register(on: (name: string, run: Handler) => void): void};
     const handlers = new Map<string,Handler>(), sent: {path: string; data: Record<string,unknown>}[] = [], orders: object[] = [], abort = vi.fn(() => Promise.resolve()), marks: string[] = [];
     const notes: string[] = [], rows: {toolUses: object[]}[] = [], tools = [{name:"ToolSearch",description:"",mcp:false},{name:"Skill",description:"",mcp:false}], commands: {name: string; description: string; source: string}[] = [{name:"help",description:"Help",source:"builtin"}];
+    const settings: Record<string,unknown> = {}, disk: Record<string,string> = {};
     let tick = () => Promise.resolve(), away = false, status = 200, entered: (value: object) => void = () => undefined, broken: (error: Error) => void = () => undefined;
     const $ = {tool:{list:() => Promise.resolve(tools)},command:{list:() => Promise.resolve(commands)},session:{messages:() => Promise.resolve(rows),
         append:({message}: {message: {type: string; name?: string; content: {text: string}[]}}) => { if (message.type === "system") marks.push(message.name!); else notes.push(message.content[0].text); return Promise.resolve({}); }},
-        env:{get:(name: string) => Promise.resolve(name)},turn:{abort},clock:{every:(_ms: number, run: () => Promise<void>) => { tick = run; }},
+        env:{get:(name: string) => Promise.resolve(name === "CLAUDE_CONFIG_DIR" ? undefined : name === "HOME" ? "/home/u" : name)},settings:{read:({key}: {key: string}) => Promise.resolve(settings[key])},
+        fs:{read:(path: string) => path in disk ? Promise.resolve(disk[path]) : Promise.reject(new Error("missing")),list:(folder: string) => {
+            const names = new Map(Object.keys(disk).filter(p => p.startsWith(folder + "/")).map(p => p.slice(folder.length + 1).split("/")).map(([name,...rest]) => [name,rest.length ? "directory" : "file"]));
+            return names.size ? Promise.resolve([...names].map(([name,kind]) => ({name,kind}))) : Promise.reject(new Error("missing"));
+        }},turn:{abort},clock:{every:(_ms: number, run: () => Promise<void>) => { tick = run; }},
         prompt:{submit:() => new Promise((done,fail) => { entered = done; broken = fail; })},
         http:{fetch:(url: string, {body}: {body: string}) => {
             const path = url.split("/link/")[1];
@@ -22,7 +27,7 @@ async function claude() {
     register((name,run) => { handlers.set(name,run); });
     const event = (name: string, e = {}) => handlers.get(name)!($,e,() => undefined);
     await event("session.start");
-    return {notes,marks,rows,tools,commands,sent,abort,event,tick:() => tick(),order:(o: object) => { orders.push(o); },enter:() => { entered({}); },drop:() => { entered({drop:"busy"}); },fail:() => { broken(new Error("x")); },away(is: boolean) { away = is; },answers(with_: number) { status = with_; }};
+    return {settings,disk,notes,marks,rows,tools,commands,sent,abort,event,tick:() => tick(),order:(o: object) => { orders.push(o); },enter:() => { entered({}); },drop:() => { entered({drop:"busy"}); },fail:() => { broken(new Error("x")); },away(is: boolean) { away = is; },answers(with_: number) { status = with_; }};
 }
 const prompt = {op:"prompt",ids:["m1"],text:"일",asUser:true};
 
@@ -94,4 +99,18 @@ it("tells which tools and skills there are, because Claude Code does not for a p
     // Once a tool was used, Claude Code has listed them itself.
     c.rows.push({toolUses:[{}]}); c.tools.push({name:"mcp__later__one",description:"",mcp:true}); await ask();
     expect(c.notes).toHaveLength(2);
+});
+
+it("tells the output style and the agents of the user, because Claude Code does not for a prompt of a plugin", async () => {
+    const c = await claude(), ask = async () => { c.order(prompt); await c.tick(); c.enter(); };
+    c.tools.push({name:"Agent",description:"",mcp:false}); c.settings.outputStyle = "사투리";
+    c.disk["/home/u/.claude/output-styles/one.md"] = "---\r\nname: 사투리\r\ndescription: x\r\n---\r\n사투리로 답합니다\r\n";
+    c.disk["/home/u/.claude/agents/team/검토자.md"] = "---\ndescription: >\n  코드를\n  검토합니다\n---\n일"; c.disk["/home/u/.claude/agents/b.md"] = '---\nname: 시험\ndescription: "내 것"\n---\n';
+    c.disk[".claude/agents/b.md"] = "---\nname: 시험\ndescription: 프로젝트의 것\n---\n"; c.disk["/home/u/.claude/agents/메모.md"] = "아무 글";
+    await ask();
+    expect(c.notes).toEqual(["The user chose this output style for all your answers: 사투리\n사투리로 답합니다\nAgent types of the user, for the Agent tool:\n- 시험: 프로젝트의 것\n- 검토자: 코드를 검토합니다"]);
+    c.rows.push({toolUses:[]}); await ask(); expect(c.notes).toHaveLength(1);
+    // One of Claude Code itself is in no file.
+    c.settings.outputStyle = "Explanatory"; await ask(); expect(c.notes[1]).toBe("The user chose this output style for all your answers: Explanatory");
+    c.settings.outputStyle = "default"; await ask(); expect(c.notes).toHaveLength(2);
 });

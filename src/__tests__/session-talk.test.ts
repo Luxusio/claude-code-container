@@ -14,7 +14,7 @@ import { claudeLine } from "../talk/domain/claude.js";
 import { codexLine } from "../talk/domain/codex.js";
 import { isUnanswered, talk } from "../talk/domain/entry.js";
 import { matching, mention } from "../talk/domain/find.js";
-import { asWords, saidWords } from "../slash-words.js";
+import { asWords, isCommand, saidWords } from "../slash-words.js";
 import { filesIn, plainName, spoken, withFiles } from "../talk/domain/files.js";
 import { madeBy } from "../../web/threads/model.js";
 import { beganOtherwise, cutOff, doingNow, parts, pending, summary, verbOf } from "../../web/talk/model.js";
@@ -254,6 +254,10 @@ it("knows words again that got something before their slash", () => {
     // Otherwise the page would say of what arrived that nobody knows it, and offer to send it again.
     const own = {id:"o",text:"/tmp/shop.log 봐 줘",at:5000,sent:true}, entry = {id:"1",kind:"user" as const,at:6000,text:"Message: /tmp/shop.log 봐 줘"};
     expect(pending([own],{entered:[],said:[],entries:[entry]})).toEqual([]);
+});
+it("knows the commands of a user by any name, and no path", () => {
+    for (const text of ["/clear","/인사 길동","/team:deploy 운영","/팀:배포-2",("/인사").normalize("NFD")]) { expect(isCommand(text),text).toBe(true); expect(asWords(text)).toBe(text); }
+    for (const text of ["/tmp/shop.log 봐 줘","/가게/메모.txt","/메모.txt 봐 줘","/ 하나","1/인사"]) expect(isCommand(text),text).toBe(false);
 });
 it("names a tool of CCC only if it is one", () => {
     expect(["mcp__ccc_agent__thread_start","mcp__other__thread_start","mcp__notes__file_show","Read"].map(verbOf)).toEqual(["스레드에 맡기기","other · thread_start","notes · file_show","파일 읽기"]);

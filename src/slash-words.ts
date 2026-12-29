@@ -1,5 +1,5 @@
-/** `/name` or `/plugin:name`, alone or with words behind it. A path goes on with another `/` or a dot. */
-const command = /^\s*\/[a-z][\w-]*(?::[\w-]+)*(?=\s|$)/i, slash = /^\s*\//, before = "Message: ";
+/** `/name` or `/plugin:name`, alone or with words behind it. Users name their own ones in their language. A path goes on with another `/` or a dot. */
+const command = /^\s*\/\p{L}[\p{L}\p{M}\p{N}_-]*(?::[\p{L}\p{M}\p{N}_-]+)*(?=\s|$)/u, slash = /^\s*\//, before = "Message: ";
 /** Claude runs a text like this instead of reading it, and only its own terminal can do that. */
 export const isCommand = (text: string) => command.test(text);
 /** Claude takes every text that begins with `/` for a command. One that is none, such as a path, gets words before it. */
