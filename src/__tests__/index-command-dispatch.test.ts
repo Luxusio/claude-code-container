@@ -1,4 +1,5 @@
 import { hostSocketAllowed } from "../docker-access.js";
+import { workspaceMark } from "../typed-command.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
@@ -249,6 +250,15 @@ describe("a terminal whose folder was deleted", () => {
     });
 });
 
+it("says of a folder that may not be read that it is there", async () => {
+    // As on a Mac without the right to the desktop.
+    vi.spyOn(process, "cwd").mockImplementation(() => { throw Object.assign(new Error("EPERM: process.cwd failed, uv_cwd"), { code: "EPERM" }); });
+    process.argv = [process.execPath, "ccc"];
+    await expect(runCli()).rejects.toMatchObject({ status: 1 });
+    expect(console.error).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^\[ccc\] The folder of this terminal cannot be opened: EPERM.* go to another folder/));
+    expectNoAlternativeEffects();
+});
+
 describe("normalized main command dispatch", () => {
     it("leaves the --runtime of a new device to that command", async () => {
         const create = ["devices", "create", "ios-simulator", "phone", "--runtime", "com.apple.CoreSimulator.SimRuntime.iOS-18-0"];
@@ -332,8 +342,10 @@ describe("normalized main command dispatch", () => {
         expectNoAlternativeEffects();
     });
 
-    it("copies no home folder into a workspace, and asks nothing about it", async () => {
-        fixture.workspaceThere = false;
+    it.each([["missing", false], ["emptied", true]])("copies no home folder into a workspace, and asks nothing about it: the workspace is %s", async (_what, isThere) => {
+        fixture.workspaceThere = isThere;
+        fixture.workspace = join(fixture.home, "emptied");
+        mkdirSync(fixture.workspace);
         fixture.repository = false;
         process.chdir(fixture.home);
         await expect(run(["@feature", "pwd"])).rejects.toMatchObject({ code: "folder-too-wide" });
@@ -501,6 +513,17 @@ describe("normalized main command dispatch", () => {
         preloadNativeRuntimeFixture(await import("../container-runtime.js"));
         await run(args).catch(error => { if (!(error instanceof CliExit) || error.status !== 0) throw error; });
         expect(fixture.launch.mock.calls[0].slice(0, 2)).toEqual([fixture.project, args]);
+    });
+
+    it.each([
+        [["stauts"], "ccc shell"], [["labs", "run", "stauts"], "ccc labs shell"],
+        [["@feature", "stauts"], `ccc ${workspaceMark("feature")} shell`], [["@feature", "labs", "run", "stauts"], `ccc ${workspaceMark("feature")} labs shell`],
+    ])("knows how to open a shell in the container of %j", async (args, shell) => {
+        writeFileSync(join(fixture.workspace, "a"), "");
+        fixture.launch.mockResolvedValue(0);
+        preloadNativeRuntimeFixture(await import("../container-runtime.js"));
+        await run(args).catch(error => { if (!(error instanceof CliExit) || error.status !== 0) throw error; });
+        expect(fixture.launch.mock.calls[0][2]).toMatchObject({ shell });
     });
 
     it("starts Gemini with its own program and flags", async () => {

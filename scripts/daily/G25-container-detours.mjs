@@ -137,7 +137,7 @@ await task("G25","컨테이너를 매일 쓸 때의 곁길",async t => {
         const gone = join(t.home,"gone"); mkdirSync(gone); await one.run("cd " + gone); rmdirSync(gone);
         const {text,code} = await one.run("ccc shell",10000);
         log("deleted",text);
-        assert.notEqual(code,0); assert.match(text,/does not exist any more.*Go to a folder that exists/); assert.doesNotMatch(text,/\n\s+at /);
+        assert.notEqual(code,0); assert.match(text,/is no longer there\..*Go to a folder that exists/); assert.doesNotMatch(text,/\n\s+at /);
         await one.run("cd " + project);
     });
     const server = await t.serve(project), {open: visit} = await t.browser(), page = await visit(server.url);

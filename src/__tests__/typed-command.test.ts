@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { pasteableArgument, workspaceMark } from "../typed-command.js";
+import { pasteableArgument, shownPath, workspaceMark } from "../typed-command.js";
 
 /** On Windows cmd and PowerShell both have to read it, and Git Bash where that can be had as well. `other`: how it arrives, if not letter by letter. */
 const cases: [value: string, typed: string, other?: string][] = [
@@ -58,4 +58,10 @@ it("tells every command with a workspace in it through the one place", () => {
             if (!/^\s*(\/\/|\/?\*)/.test(line) && /ccc (rm |stop )?@[\w<$]|pasteableArgument\("@"|\$USER:/.test(line)) wrong.push(`${name}:${i + 1}`);
     }
     expect(wrong).toEqual([]);
+});
+
+it("shows a path of Windows as it is, and still nothing that a terminal acts on", () => {
+    expect(shownPath("C:\\Users\\day\\app", "win32")).toBe('"C:\\Users\\day\\app"');
+    expect(shownPath("C:\\a\u001b[31m", "win32")).toBe('"C:\\a\\u001b[31m"');
+    expect(shownPath("/home/day/a\\b", "linux")).toBe('"/home/day/a\\\\b"');
 });

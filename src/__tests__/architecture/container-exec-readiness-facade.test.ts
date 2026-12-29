@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import type { SpawnSyncReturns } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { apart, normalizeNativeRuntimeCall, preloadNativeRuntimeFixture } from "../helpers/native-runtime-fixture.js";
+import { normalizeNativeRuntimeCall, preloadNativeRuntimeFixture } from "../helpers/native-runtime-fixture.js";
 
 const native = vi.hoisted(() => ({
     spawn: vi.fn(), exists: vi.fn(), stat: vi.fn(), lstat: vi.fn(), read: vi.fn(), write: vi.fn(),
@@ -220,13 +220,13 @@ function fixture(lifecyclePath: Path, outcomes = [false, false, true]) {
         if (args[0] === "info" && args.includes("{{.ID}}")) {
             expect(rawCall[0]).toBe("/fixture/runtime/docker");
             expect(args).toEqual(["info", "--format", "{{.ID}}"]);
-            expect(options).toEqual({ ...apart, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"], timeout: 10_000, killSignal: "SIGKILL", windowsHide: true });
+            expect(options).toEqual({ encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"], timeout: 10_000, killSignal: "SIGKILL", windowsHide: true });
             return result(0, "fixture-daemon-id\n");
         }
         if (args[0] === "exec" && args.includes("/usr/bin/docker")) {
             expect(rawCall[0]).toBe("/fixture/runtime/docker");
             expect(args).toEqual(["exec", "--user", "root", id, "/usr/bin/docker", "--host", "unix:///var/run/docker.sock", "info", "--format", "{{.ID}}"]);
-            expect(options).toEqual({ ...apart, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"], timeout: 10_000, killSignal: "SIGKILL", windowsHide: true });
+            expect(options).toEqual({ encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"], timeout: 10_000, killSignal: "SIGKILL", windowsHide: true });
             return result(0, "fixture-daemon-id\n");
         }
         if (args[0] === "--version") return result(0, "Docker version 28.0.0");

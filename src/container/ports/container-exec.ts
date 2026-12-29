@@ -10,6 +10,8 @@ export interface ContainerExecOptions {
     /** The user named the profile for this CLI. Keys of the host environment would replace its login. */
     routed?: boolean;
     interactive?: boolean;
+    /** What the user types to open a shell in the same container. */
+    shell?: string;
     env?: Record<string, string>;
     tool?: ToolDefinition;
     worktreeWorkspace?: boolean;
@@ -68,7 +70,7 @@ export type ContainerExecReport =
     | { kind: "mcp-forwarded"; names: string[] }
     | { kind: "environment-skipped" | "environment-multiline"; keys: string[] }
     | { kind: "clipboard-unavailable"; cause: unknown }
-    | { kind: "program-missing"; name: string }
+    | { kind: "program-missing"; name: string; shell: string }
     | { kind: "codex-preparation"; result: ContainerExecCodexPreparation };
 export interface ContainerWorkspacePorts {
     ensureRuntime(): void;
