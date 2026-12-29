@@ -1,4 +1,5 @@
-import { lstatSync } from "node:fs";
+import { lstatSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { z } from "zod";
@@ -9,7 +10,7 @@ import { containerChanges } from "../../container/adapters/container-changes.js"
 import { containerGitConfig, writtenGitConfig } from "../../container/domain/git-config.js";
 import { askEngine, getContainerName, getCurrentImageId, inspectSessionContainerOwnership } from "../../docker.js";
 import { placeInContainer } from "../../folder-access.js";
-import { normalizeProfile } from "../../home-layout.js";
+import { locksDir, normalizeProfile } from "../../home-layout.js";
 import { observeActiveSessionsForContainer } from "../../session.js";
 import { claimOwner, type ClaimOwner } from "../../session/adapters/claim-owner.js";
 import { ContainerEngineUnavailableError } from "../../runtime/domain/container-runtime.js";
@@ -63,6 +64,12 @@ type ReadClaim = Claim & ClaimOwner;
 export function readClaim(prefix: string, name: string): ReadClaim {
     const session = name.slice(prefix.length + 2,-".lock".length);
     return {key:claimKey(name),...(z.uuid().safeParse(session).success ? {session} : {}),...claimOwner(prefix,name)};
+}
+/** Whether a process that came later than this one keeps the container of this folder too. */
+export function keptByLater(root: string, profile: string): boolean {
+    const prefix = containerPrefix(root,profile), since = (name: string) => statSync(join(locksDir(),name),{throwIfNoEntry:false})?.mtimeMs ?? 0;
+    const keepers = observeActiveSessionsForContainer(prefix).filter(name => readClaim(prefix,name).tool === keeper), own = keepers.find(name => readClaim(prefix,name).pid === process.pid);
+    return own !== undefined && keepers.some(name => since(name) > since(own));
 }
 /** Whether the page keeps the container. Undefined: a claim that cannot be read may be the one that does. */
 function isKept(claims: ReadClaim[]) {

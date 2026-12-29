@@ -399,9 +399,15 @@ it("counts a running container as left while a claim on it cannot be read", asyn
 
 it("keeps an environment while Docker does not answer and leaves only after a proven end", async () => {
     const answers = [true,undefined,undefined,undefined,undefined,undefined,undefined,true,undefined,false], pauses: number[] = [];
-    await untilEnded({waited:async () => undefined,running:() => answers.shift(),pause:async ms => { pauses.push(ms); }});
+    await untilEnded({waited:async () => undefined,running:() => answers.shift(),replaced:() => false,pause:async ms => { pauses.push(ms); }});
     expect(answers).toEqual([]);
     expect(pauses).toEqual([1000,2000,4000,8000,16000,30000,30000,1000,2000]);
+});
+
+it("leaves an environment to the process that started it again while Docker did not answer", async () => {
+    let waits = 0;
+    await untilEnded({waited:async () => { if (++waits > 2) throw new Error("It would wait beside the other one until the container ends."); },running:() => undefined,replaced:() => waits === 2,pause:async () => undefined});
+    expect(waits).toBe(2);
 });
 
 it.each([["environments/panel","env"],["environments/parts/container","container-"],["accounts/panel","acct"],["accounts/parts/usage","usage-"]])(
