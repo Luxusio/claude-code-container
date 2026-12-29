@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { spawn, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -50,6 +50,15 @@ function install(version: string, ...args: string[]) {
 }
 const ccc = (...args: string[]) => spawnSync(process.execPath, [join(folder, "ccc.mjs"), ...args], { encoding: "utf8" }).stdout.trim();
 
+/** A program that the user started with the command and has not ended yet. */
+function run() {
+    const child = spawn(`"${join(folder, "ccc.cmd")}" wait`, { shell: true, stdio: ["pipe", "pipe", "inherit"], windowsHide: true });
+    let out = "";
+    child.stdout!.on("data", data => { out += String(data); });
+    const ended = new Promise<string>(done => { child.once("exit", () => done(out)); });
+    return { child, ended, waits: async () => { while (!out.includes("waiting")) await delay(50); } };
+}
+
 beforeEach(() => {
     base = realpathSync(mkdtempSync(join(tmpdir(), "ccc 명령 100% ")));
     source = join(base, "source");
@@ -69,7 +78,7 @@ afterEach(() => { rmSync(base, { recursive: true, force: true, maxRetries: 10 })
 describe("the ccc command on Windows", () => {
     it("runs from a complete folder of its own, whatever happens to the source", () => {
         expect(install("1.0.0", "--skip-image")).toContain("CLI installed.");
-        expect(releases()).toEqual([expect.stringMatching(/^release-1\.0\.0-1-\d{14}$/)]);
+        expect(releases()).toEqual([expect.stringMatching(/^release-1\.0\.0-1-\d{14}-held$/)]);
         expect(current()).toBe(join(folder, "releases", releases()[0], "dist", "index.js"));
         expect(readFileSync(join(folder, "ccc.cmd"), "utf8")).toBe(windowsCommand);
         rmSync(join(source, "dist"), { recursive: true });
@@ -135,6 +144,26 @@ describe("the ccc command on Windows", () => {
         expect(ccc()).toBe("1.1.0");
     });
 
+    /** Makes the installed version one of claude/cause-third: neither its name nor its entry knows of holding. */
+    function earlierRelease() {
+        const [name] = releases(), earlier = name.replace(/-held$/, ""), entry = pathToFileURL(join(folder, "releases", earlier, "dist", "index.js")).href;
+        renameSync(join(folder, "releases", name), join(folder, "releases", earlier));
+        writeFileSync(join(folder, "ccc.mjs"), `import { fileURLToPath } from "node:url";\nconst entry = ${JSON.stringify(entry)};\nprocess.argv[1] = fileURLToPath(entry);\nawait import(entry);\n`);
+        expect(ccc()).toBe("1.0.0");
+        return earlier;
+    }
+    it("keeps a version whose programs do not hold it as long as any program of the command runs", () => {
+        install("1.0.0", "--skip-image");
+        const earlier = earlierRelease();
+        users = ['"C:\\node.exe" "C:\\x\\ccc.mjs" claude'];
+        install("1.1.0", "--skip-image");
+        install("1.2.0", "--skip-image");
+        expect(releases()).toEqual([earlier, expect.stringContaining("1.2.0")]);
+        users = [];
+        install("1.3.0", "--skip-image");
+        expect(releases()).toEqual([expect.stringContaining("1.3.0")]);
+    });
+
     it.skipIf(windows)("holds the version that runs open until it ends", async () => {
         install("1.0.0", "--skip-image");
         const child = spawn(process.execPath, [join(folder, "ccc.mjs"), "wait"], { stdio: ["pipe", "pipe", "inherit"] }), entry = realpathSync(current());
@@ -156,14 +185,7 @@ describe("the ccc command on Windows", () => {
         // Without a word about it, only the open file keeps the version that runs.
         users = told === "the real programs" ? undefined : [];
         install("1.0.0", "--skip-image");
-        const [first] = releases(), command = join(folder, "ccc.cmd");
-        const run = () => {
-            const child = spawn(`"${command}" wait`, { shell: true, stdio: ["pipe", "pipe", "inherit"], windowsHide: true });
-            let out = "";
-            child.stdout!.on("data", data => { out += String(data); });
-            const ended = new Promise<string>(done => { child.once("exit", () => done(out)); });
-            return { child, ended, waits: async () => { while (!out.includes("waiting")) await delay(50); } };
-        };
+        const [first] = releases();
         const old = run();
         await old.waits();
         install("1.1.0", "--skip-image");
@@ -174,6 +196,19 @@ describe("the ccc command on Windows", () => {
         expect((await old.ended).split(/\r?\n/)).toEqual(["waiting", "1.0.0 wait", ""]);
         install("1.3.0", "--skip-image");
         expect(releases()).toEqual([expect.stringContaining("1.3.0")]);
+    }, 240_000);
+
+    it.runIf(windows)("keeps a session whole that was started with a version of before", async () => {
+        users = undefined;
+        install("1.0.0", "--skip-image");
+        const earlier = earlierRelease(), session = run();
+        await session.waits();
+        install("1.1.0", "--skip-image");
+        expect(releases()).toContain(earlier);
+        session.child.stdin!.end("\n");
+        expect((await session.ended).split(/\r?\n/)).toEqual(["waiting", "1.0.0 wait", ""]);
+        install("1.2.0", "--skip-image");
+        expect(releases()).toEqual([expect.stringContaining("1.2.0")]);
     }, 240_000);
 });
 
