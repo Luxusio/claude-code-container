@@ -114,7 +114,7 @@ export function connectionsView(host: Host): View {
         email.inputMode = "email";
         return [
             known("baseUrl",field("주소",address,{hint:"https 주소만 사용합니다." + (d.id ? " 같은 서비스의 주소가 바뀐 때만 고치세요. 토큰은 다시 입력해야 합니다." : "")})),
-            kind === "jira-cloud" && field("계정 이메일",email).root,
+            kind === "jira-cloud" && known("email",field("계정 이메일",email)),
             field("토큰",keyed("secret",input({type:"password",value:d.secret,max:4000,placeholder:d.id ? change : "",oninput:set("secret")})),
                 {hint:tokens[kind] + ". 이 컴퓨터에만 저장합니다."}).root,
         ];
@@ -133,7 +133,7 @@ export function connectionsView(host: Host): View {
         }});
         const name = input({value:d.name,max:200,oninput(value) { d.name = value; touched = true; }});
         form.replaceChildren(h("div",{class:"ig-card"},
-            h("div",{class:"ig-grid"},field("서비스",keyed("service",service)).root,field("이름",keyed("name",name)).root,
+            h("div",{class:"ig-grid"},field("서비스",keyed("service",service)).root,known("name",field("이름",keyed("name",name))),
                 ...(builtin ? builtinFields(d,builtin) : added?.settings.map(s => asked(d,s)) ?? [])),
             !builtin && h("p",{class:"ui-quiet"},added ? "이 연결은 플러그인이 처리합니다. 주소를 바꾸면 비밀값을 다시 입력해야 합니다." : turnedOff),
             problem,

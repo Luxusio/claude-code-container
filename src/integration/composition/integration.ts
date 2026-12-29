@@ -492,13 +492,13 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
                 delete next.email;
                 Object.assign(next,withValues(kind,{...next,settings:readSettings(kind,entered ?? {})},before));
             } else next.baseUrl = serviceAddress(input.baseUrl);
-            if (next.kind === "jira-cloud" && !next.email) throw new IntegrationError("invalid","Jira Cloud에는 계정 이메일이 필요합니다.");
+            if (next.kind === "jira-cloud" && !next.email) throw new IntegrationError("invalid","Jira Cloud에는 계정 이메일이 필요합니다. 계정 이메일을 입력하세요.",undefined,"email");
             if (input.id && !before) throw new IntegrationError("not-found","연결이 없습니다.");
             const family = ({kind}: Connection) => isPlugin(kind) ? kind : kind.split("-")[0];
             if (before && family(before) !== family(next) && records.read().some(r => r.connection === next.id))
                 throw new IntegrationError("invalid","이슈 기록이 있는 연결은 다른 서비스로 바꿀 수 없습니다. 연결을 새로 추가하세요.");
             settings.update(s => {
-                if (s.connections.some(c => c.id !== next.id && c.name === next.name)) throw new IntegrationError("invalid","같은 이름의 연결이 있습니다.");
+                if (s.connections.some(c => c.id !== next.id && c.name === next.name)) throw new IntegrationError("invalid","같은 이름의 연결이 있습니다. 다른 이름을 입력하세요.",undefined,"name");
                 const at = s.connections.findIndex(c => c.id === next.id);
                 if (at < 0) s.connections.push(next); else s.connections[at] = next;
             });
@@ -597,7 +597,7 @@ export function createIntegration(context: FeatureContext, options: IntegrationO
                 if (!at) throw off ?? new IntegrationError("not-configured",missingFor(host));
                 if (branch !== source) throw new IntegrationError("changed","작업 폴더의 브랜치가 바뀌었습니다. 다시 확인하세요.");
                 // Whoever works in the folder can change its remote. Only the repository that the user saw is used.
-                if (at.id !== input.connection || now !== repository) throw new IntegrationError("changed","작업 폴더의 원격 저장소가 " + now + "(으)로 바뀌었습니다. 다시 확인하세요.");
+                if (at.id !== input.connection || now !== repository) throw new IntegrationError("changed","작업 폴더의 원격 저장소가 바뀌었습니다(지금 " + now + "). 다시 확인하세요.");
             });
         },
         /** The repository of a folder at its service, and the branch that is checked out. `name`: the connection to use, if the user named one. */

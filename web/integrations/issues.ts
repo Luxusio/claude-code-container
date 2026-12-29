@@ -17,6 +17,7 @@ const shortName = (ref: string) => ref.replace(/^refs\/heads\//,"이 컴퓨터�
 const openly = (m: Mapping) => (m.solutions.length ? m.solutions : [m]).some(s => (s.environment ?? m.environment) === "local");
 const usualSeconds = 300, inRange = (seconds: number) => seconds >= 30 && seconds <= 86400;
 const minutes = (seconds: number) => String(Math.round(seconds / 6) / 10);
+const contentOf = ({connection,query,everySeconds,enabled,autoStart}: Draft) => JSON.stringify([connection,query,everySeconds,enabled,autoStart]);
 const clock = (at: number) => new Date(at).toLocaleTimeString("ko-KR");
 /** Addresses come from issues, which strangers can write. */
 function link(text: string, address: string) {
@@ -245,7 +246,7 @@ export function issuesView(host: Host): View {
         // An older record does not say which one it was, and the others may be right as they are.
         if (has.length !== 1) return host.wrong(problemOf(id),"매핑이 바뀌었습니다. 매핑 설정에서 확인하세요.");
         for (const rule of rules) rule.branch = name;
-        await host.carryOut("솔루션 매핑","매핑의 기준 브랜치를 " + shortName(name) + "(으)로 바꿨습니다. 기다리던 이슈를 다시 확인합니다.",
+        await host.carryOut("솔루션 매핑","매핑의 기준 브랜치를 바꿨습니다: " + shortName(name) + ". 기다리던 이슈를 다시 확인합니다.",
             send => send("integrationMappingSave",{mapping,revision:state!.revision}));
         await host.reload();
     }
@@ -358,8 +359,11 @@ export function issuesView(host: Host): View {
             state = next;
             forgetProblems();
             const gone = draft && !next.connections.some(c => c.id === draft!.connection);
-            const fresh = !before || !draft || gone;
-            if (fresh) choose(next.watches[0]);
+            // Changed or removed in another window. What the user has begun to write stays.
+            const own = (of: State | undefined) => of?.watches.find(w => w.id === draft?.id), was = own(before), now = own(next);
+            const isOutdated = was !== undefined && !dirty() && contentOf(was) !== (now && contentOf(now)) && !(now && contentOf(draft!) === contentOf(now));
+            const fresh = !before || !draft || gone || isOutdated;
+            if (fresh) choose((isOutdated ? now : undefined) ?? next.watches[0]);
             // Do not take a half-typed query or number away.
             if (fresh) drawForm(); else if (!dirty()) drawLater();
             if (!before || before.limit !== next.limit) drawTop(); else drawTopLater();

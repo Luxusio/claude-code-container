@@ -29,6 +29,32 @@ const pressed = t => async (name,role = "button") => {
 };
 
 export const parts = {
+    async "a missing e-mail and a name that is taken are told at their fields"(t) {
+        const {tab,press} = await begin(t);
+        await tab("연결");
+        await press("연결 추가");
+        for (const [name,at] of [["계정 이메일","email"],["이름","name"]]) {
+            await t.on("integrationConnectionSave",{failure:{code:"invalid",kind:"input",message:"고치세요.",details:{field:at}}});
+            await press("저장");
+            const field = t.page.getByRole("textbox",{name});
+            assert.deepEqual([await field.getAttribute("aria-invalid"),await field.evaluate(e => e === document.activeElement)],["true",true],name);
+        }
+    },
+    async "a condition that nobody edits here follows what another window makes of it"(t) {
+        const {news,press} = await begin(t);
+        await news(state({watches:[watch("one",{query:"새 조건"}),watch("two")]}));
+        assert.equal(await query(t).inputValue(),"새 조건");
+        await query(t).fill("쓰는 중");
+        await news(state({watches:[watch("one",{query:"또 다른 조건"}),watch("two")]}));
+        assert.equal(await query(t).inputValue(),"쓰는 중");
+        await t.on("integrationWatchSave",{answer:watch("one",{query:"쓰는 중"})});
+        await t.on("integrationState",{answer:state({watches:[watch("one",{query:"쓰는 중"}),watch("two")]})});
+        const looks = (await t.calls("integrationIssues")).length;
+        await press("조건 저장");
+        assert.deepEqual([await query(t).inputValue(),(await t.calls("integrationIssues")).length],["쓰는 중",looks]);
+        await news(state({watches:[watch("two")]}));
+        assert.equal(await query(t).inputValue(),"project = two");
+    },
     async "the keyboard goes on where it was after every change of a condition and an issue"(t) {
         const waiting = record({state:"waiting",reason:"environment",text:"컨테이너",main:undefined,session:undefined}), first = state({records:[waiting]});
         await begin(t,first);
