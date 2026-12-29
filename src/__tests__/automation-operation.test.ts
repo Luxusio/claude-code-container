@@ -613,6 +613,45 @@ it.each(["while it runs","with a new start of the server while it is wrong","wit
     expect(started()[0]).toBe(1);
 });
 
+it("starts nothing old when the list comes hours after a start with a wrong clock, whatever comes first in it",async () => {
+    let s = await serve();
+    const hour = 3600000, right = clock += 10 * hour;
+    const issues = enable(s,{trigger:{type:"fake/issues",settings:{}},limit:9,steps:[step("t","transform",{})]});
+    s.stop();
+    clock = right - 8 * hour;
+    s = await serve();
+    clock += 5 * hour;
+    s.round();
+    for (const ago of [7,5,4,2]) emit({id:"old" + ago,data:{},at:right - ago * hour});
+    emit({id:"new",data:{},at:right + hour});
+    await settled(s); await settled(s);
+    expect(runsOf(s,issues).map(r => r.event.id)).toEqual(["fake/issues:new"]);
+});
+
+it("counts from the same time however often the clock falls back and is right again",async () => {
+    let s = await serve();
+    const hour = 3600000, right = clock += 10 * hour;
+    clock = right + 9 * hour;
+    const issues = enable(s,{trigger:{type:"fake/issues",settings:{}},limit:9,steps:[step("t","transform",{})]}), seen: string[] = [];
+    clock = right; s.round();
+    for (let n = 1; n < 4; n++) {
+        for (const wrong of [8,5]) {
+            clock = right - wrong * hour; s.round();
+            if (n === 2) { s.stop(); await s.engine.idle(); s = await serve(); }
+            clock += hour; s.round();
+        }
+        const at = clock = right + n * hour;
+        if (n !== 3) s.round();
+        // The third time the news comes while the clock is wrong.
+        else clock = right - 9 * hour;
+        for (const ago of [1,3,6,8,30]) emit({id:"old" + ago,data:{},at:right - ago * hour});
+        emit({id:"new" + n,data:{},at:at - 1000});
+        seen.push("fake/issues:new" + n);
+        await settled(s); await settled(s);
+        expect(runsOf(s,issues).map(r => r.event.id).sort()).toEqual(seen);
+    }
+});
+
 it("does not start for an event that an earlier condition refused when the clock is set back",async () => {
     const plugins = localRegistry(), object = {type:"object"}, {get,list} = plugins;
     let send!: typeof emit;
