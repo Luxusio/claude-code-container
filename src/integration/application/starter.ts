@@ -135,7 +135,7 @@ export function createStarter(ports: StartPorts) {
     }
     /** A moved issue whose new key the service does not tell. Nobody knows whether that one is worked on already. */
     function present(issue: Issue) {
-        if (issue.movedTo !== undefined) throw new IntegrationError("not-found",issue.key + "은(는) 다른 프로젝트로 옮겨졌습니다. 옮겨진 이슈에서 시작하세요.");
+        if (issue.movedTo !== undefined) throw new IntegrationError("not-found",issue.key + " 이슈는 다른 프로젝트로 옮겨졌습니다. 옮겨진 이슈에서 시작하세요.");
         return issue;
     }
     /** Which of these issues CCC knows under another key. Only the service can tell, so it is asked before a session may be opened for one.
@@ -167,7 +167,7 @@ export function createStarter(ports: StartPorts) {
             } catch (error) {
                 if (!(error instanceof IntegrationError)) throw error;
                 // Without a clear answer nobody knows, and a second main session would be worse than waiting.
-                if (!definite.has(error.code)) throw new IntegrationError(error.code,"같은 이슈가 두 번 시작되지 않도록 " + r.key + "이(가) 옮겨졌는지 확인하고 있습니다. " + error.message,error.retryAt);
+                if (!definite.has(error.code)) throw new IntegrationError(error.code,"같은 이슈가 두 번 시작되지 않도록 " + r.key + " 이슈가 옮겨졌는지 확인하고 있습니다. " + error.message,error.retryAt);
             }
         }));
         return result;

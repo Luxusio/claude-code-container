@@ -465,9 +465,12 @@ it("keeps values that were corrected or became secret out of the answers and out
         ["token","//bob:pa55word@one.example"],["token","bob:pa55word@one.example"]])
         await expect(w.call("integrationConnectionSave",{...base,settings:{address,[key]:value}}),value)
             .rejects.toMatchObject({code:"invalid",kind:"input",details:{field:"settings." + key},message:expect.not.stringContaining("pa55word")});
+    await expect(w.call("integrationConnectionSave",{kind:"jira-cloud",name:"Cloud",baseUrl:"https://one.example",email:""}))
+        .rejects.toMatchObject({code:"invalid",details:{field:"email"}});
     await expect(w.call("integrationConnectionSave",{kind:"gitlab",name:"Lab",baseUrl:"https://bob:pa55word@one.example"}))
         .rejects.toMatchObject({kind:"input",details:{field:"baseUrl"}});
     const first = await w.call("integrationConnectionSave",{...base,settings:{address,token:"OLD-token"}});
+    await expect(w.call("integrationConnectionSave",{kind:"gitlab",name:base.name,baseUrl:address})).rejects.toMatchObject({code:"invalid",details:{field:"name"}});
     await approve("secret","1.1.0");
     const shown = ["address","baseUrl","common","id","kind","name","place","saved","settings","token","tracks"];
     const answers = [await w.call("integrationState")];
