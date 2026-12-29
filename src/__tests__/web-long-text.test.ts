@@ -335,7 +335,7 @@ function everywhere() {
     const task = {id:"t",project:"p",title:"일",state:"doing",session:"s",steps:[],log:[],pieces:[],shown:{state:"doing"}};
     const notice = {id:"n",title:"질문",kind:"question",state:"open",feature:"agent",answerable:true,reply:true,attention:true,read:false,at:1,revision:1};
     const answers: Record<string,object> = {messageList:{session:{id:"s",receives:true,queued:0,delegates:false,parentMissing:false},others:[],elsewhere:[],messages:[]},
-        projectList:{projects:[{id:"p",name:"p"}]},settingsRead:{},inboxList:{notices:[notice]},taskList:{tasks:[task]},taskRead:{task},sessionList:{sessions:[session]},boardOf:{},liveList:{screens:[{id:"1",kind:"web",title:"앱",address:""}]}};
+        projectList:{projects:[{id:"p",name:"p"}]},settingsRead:{},dashboardQuery:{rows:[]},inboxList:{notices:[notice]},taskList:{tasks:[task]},taskRead:{task},sessionList:{sessions:[session]},boardOf:{},liveList:{screens:[{id:"1",kind:"web",title:"앱",address:""}]}};
     setPage({store:{on:() => () => undefined,sessions:() => [session],session:() => session,projects:() => []}} as never);
     const send = async (action: string) => { sent.push(action); return {}; };
     return {sent,app:{onEvents:() => () => undefined,failed:vi.fn(),say:vi.fn(),request:async (action: string) => answers[action],
