@@ -10,14 +10,17 @@ export interface InputPorts {
     image(image: Blob): Promise<string>;
     /** Time for the program to take one image before the next one arrives. */
     settle(ms?: number): Promise<void>;
-    problem(kind: InputProblem, error?: unknown): void;
+    /** `behind`: what was typed after it was dropped with it. */
+    problem(kind: InputProblem, error?: unknown, behind?: boolean): void;
     /** Nothing is typed until the terminal was asked: about `doubt`, if there is one, and then who has the input right. */
     ask(): void;
 }
 /** The last request may or may not have arrived. `typed`: it has input of the user. `dropped`: something typed after it was not sent. */
 export interface Doubt { sequence: number; lease: number; typed: boolean; dropped: boolean }
+/** Pictures that the browser is still asked for. Undefined: it does not give them. */
+type Awaited = Promise<Blob[] | undefined>;
 /** `typed` is false for what the terminal sends by itself. The user never hears about its loss. */
-interface Item { data: string | Blob; typed: boolean; bytes?: boolean }
+interface Item { data: string | Blob | Awaited; typed: boolean; bytes?: boolean }
 /** A person pastes whole logs, as into any terminal. What waits for a server that is away has an end all the same. */
 const maxPending = 2 * 1024 * 1024, chunk = 4096, apart = 200;
 
@@ -62,6 +65,12 @@ export function createInput(ports: InputPorts) {
         void flush();
     }
     const fits = (text: string) => items.reduce((n,{data}) => n + (typeof data === "string" ? data.length : 0),text.length) <= maxPending;
+    /** What was typed behind something that cannot be sent would mean something else without it. */
+    function dropBehind() {
+        const behind = typedWaits();
+        items = items.filter(item => !item.typed);
+        return behind;
+    }
     /** Nobody will answer about this request any more. */
     function giveUp(about: Doubt) {
         if (about.typed) ports.problem("undecided");
@@ -113,9 +122,16 @@ export function createInput(ports: InputPorts) {
                     if (together) burst = performance.now();
                     continue;
                 }
+                if (data instanceof Promise) {
+                    const images = await data;
+                    if (!images) { if (dropBehind()) ports.problem("undelivered"); }
+                    else if (lease !== undefined) items.unshift(...images.map(image => ({data:image,typed})));
+                    else if (images.length) ports.problem("undelivered");
+                    continue;
+                }
                 let text: string;
                 try { text = await ports.image(data); }
-                catch (error) { ports.problem("image",error); continue; }
+                catch (error) { ports.problem("image",error,dropBehind()); continue; }
                 if (lease === undefined) {
                     ports.problem("undelivered");
                     break;
@@ -139,7 +155,7 @@ export function createInput(ports: InputPorts) {
     }
     return {
         /** Input of the user. */
-        push(data: string | Blob, bytes?: boolean) {
+        push(data: string | Blob | Awaited, bytes?: boolean) {
             if (!ready) {
                 if (doubt) doubt.dropped = true;
                 return ports.problem("offline");
