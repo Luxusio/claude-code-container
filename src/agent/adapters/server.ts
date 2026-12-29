@@ -138,6 +138,8 @@ export interface Surroundings {
         briefing(session: string, first: boolean, fits: (text: string) => boolean): string | undefined;
         /** Whether CCC may begin a turn of this idle session for messages that wait there. It counts the turn. */
         wakes(session: string, waiting: {id: string; from: string}[]): boolean;
+        /** Whether that is possible at all now. */
+        goesOn(session: string): boolean;
     };
     /** With them the agent sets up automations for the user. */
     automations?: { tools(server: McpServer, session: string, main: boolean): void };
@@ -308,15 +310,16 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
         const waits = registry.waiting(id);
         if (!waits.length) { wakings.delete(id); return false; }
         // Answers of several jobs are worth one turn, not one each.
-        const wrote = registry.wrote(id) ?? 0, ends = resumed.get(id), goneOn = ends?.wrote === wrote ? ends.times : 0, areEnds = waits.every(m => isEnd(m.id));
-        if (areEnds && (goneOn >= mostResumed || !registry.rests(id, patience))) return false;
+        const wrote = registry.wrote(id) ?? 0, ends = resumed.get(id), goneOn = ends?.wrote === wrote ? ends.times : 0, isOfAutomation = registry.list().some(s => s.id === id && s.origin === "automation");
+        const areReady = registry.rests(id, patience) && (isOfAutomation || goneOn < mostResumed), worth = areReady ? waits : waits.filter(m => !isEnd(m.id));
+        if (!worth.length) return false;
         // Another first message: a turn took some. Another last one: there is a new one.
         const now = waits[0].id + " " + waits[waits.length - 1].id, before = wakings.get(id), times = before?.waits === now ? before.times : 0;
         if (times >= 2) return false;
         let may = false;
-        try { may = threads?.wakes(id, waits) === true; } catch (error) { continuity?.report?.(error); }
-        may ||= registry.list().some(s => s.id === id && s.origin === "automation");
-        if (may && areEnds) resumed.set(id, {wrote, times: goneOn + 1});
+        try { may = threads?.wakes(id, worth) === true; } catch (error) { continuity?.report?.(error); }
+        may ||= isOfAutomation;
+        if (may && areReady) resumed.set(id, {wrote, times: goneOn + 1});
         if (may) wakings.set(id, {waits: now, times: times + 1});
         return may;
     }
@@ -387,7 +390,7 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
                     (isMain ? main! : tasks)?.tools(server, caller);
                     if (!isMain) threads?.tools(server, caller);
                     if (isMain || registry.mayAutomate(caller)) automations?.tools(server, caller, isMain);
-                }, isMain, said.read(caller).listens);
+                }, isMain, said.read(caller).listens && threads?.goesOn(caller) === true);
                 return save();
             }
             if (caller && req.url?.startsWith("/link/")) {

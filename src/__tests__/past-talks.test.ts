@@ -102,7 +102,7 @@ it("does not list the conversation of a run of Antigravity before the run has na
     const folder = join(home,".gemini/antigravity-cli"); mkdirSync(folder,{recursive:true});
     const db = new DatabaseSync(join(folder,"conversation_summaries.db"));
     db.exec("create table conversation_summaries (conversation_id text, title text, preview text, last_modified_time text, workspace_uris text, parent_conversation_id text, step_count integer)");
-    const add = (id: string) => { db.prepare("insert into conversation_summaries values (?,?,'','2026-12-29 01:02:03',?,'',2)").run(id,id,JSON.stringify([pathToFileURL(root).href])); };
+    const add = (id: string, preview = "") => { db.prepare("insert into conversation_summaries values (?,?,?,'2026-12-29 01:02:03',?,'',2)").run(id,id,preview,JSON.stringify([pathToFileURL(root).href])); };
     const shown = async () => (await folders()).folders.flatMap(f => f.talks.map(t => t.id)).sort();
     add("earlier-one");
     expect(await shown()).toEqual(["earlier-one"]);
@@ -110,7 +110,7 @@ it("does not list the conversation of a run of Antigravity before the run has na
     open.push(run); add("of-the-run");
     expect(await shown()).toEqual(["earlier-one"]);
     // It has ended and told its own. What the user began meanwhile is there now.
-    open = [{...run,state:"exited"}]; talks.set("s1","of-the-run"); add("of-the-user");
+    open = [{...run,state:"exited"}]; talks.set("s1","of-the-run"); add("of-the-user"); add("asked","Delegated task:\n무엇이 좋을까?");
     expect(await shown()).toEqual(["earlier-one","of-the-user"]);
     db.close();
 });

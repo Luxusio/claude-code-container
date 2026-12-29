@@ -230,10 +230,11 @@ There is no screen or feature of its own for this. The AI of the conversation do
 These jobs only answer. Claude runs with `--permission-mode=dontAsk` and without its tools for changing
 files, Codex with `--sandbox=read-only`, also in a container. Antigravity has no such option.
 A command that the user has allowed Claude before can still run. Because of this neither tool asks for permission.
-No inbox entry tells of their end, because the conversation does.
+They can start no sessions themselves. No inbox entry tells of their end, because the conversation does.
 
-When its jobs have ended, an idle session goes on by itself, once for all of them. If one takes longer than five
-minutes more than the first, it goes on without it. After 20 such turns it waits until the user writes there again.
+When its jobs have ended, an idle session goes on by itself, once for all of them. An end that it has learned already, through `get_agent_result` or because it cancelled the job, starts no turn. If one takes longer than five
+minutes more than the first, it goes on without it. After 20 such turns it waits until the user writes there again. Where the user has turned off that the main
+conversation goes on by itself, `ask_agents` tells it to wait for the answers in the same turn. The main conversation does not take a thread that waits for its jobs for one that stopped without a report.
 
 `scripts/daily/B16-ask-several.mjs` does this with the real Claude Code and Codex, stand-in models and a stand-in `agy`.
 Not tried: real models, a real `agy`, containers. Whether Google's terms allow another program to call a signed-in `agy -p` has no

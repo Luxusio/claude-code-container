@@ -232,6 +232,6 @@ await sandbox(async ({home,serve}) => {
     server = await serve();
     assert.equal((await notice()).state,"queued");
     const heard = await parent.line("next");
-    assert(heard.includes("Child " + job + " completed"),heard);
+    assert(heard.includes("Child " + job + " (codex) completed"),heard);
     console.log("PASS a parent hears of its child although the state folder was gone, also from the next server");
 });

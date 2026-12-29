@@ -25,10 +25,12 @@ function post(path: string, data: object, key = host.admin) {
         Authorization: "Bearer " + key, "Content-Type": "application/json", Accept: "application/json, text/event-stream",
     },body: JSON.stringify(data)});
 }
+const woken = vi.fn((_session: string, waiting: {id: string; from: string}[]) => waiting.some(m => m.id.startsWith("ended:")));
+let goes = true;
 /** Again, in a project whose sessions CCC may wake. */
 async function awake() {
     host.shutdown();
-    host = coordinator((key, _provider, _text, finish) => { jobs.push({key,finish}); return cancel; }, 100, undefined, {threads:{tools() {},briefing:() => "",wakes:() => true}});
+    host = coordinator((key, _provider, _text, finish) => { jobs.push({key,finish}); return cancel; }, 100, undefined, {threads:{tools() {},briefing:() => "",wakes:woken,goesOn:() => goes}});
     host.server.listen(0,"127.0.0.1"); await once(host.server,"listening");
     url = "http://127.0.0.1:" + (host.server.address() as {port:number}).port;
     const a = await open();
@@ -117,10 +119,32 @@ it("asks several AIs the same once each, and wakes the one that asked when all h
     expect((await tool(a.key,"ask_agents",{...request,agents:["codex"],request_id:"019a0b6e-3c1f-7d20-9a55-0242ac120003"}) as {asked: unknown[]}).asked).toEqual([{agent:"codex",not_asked:expect.stringContaining("3 active children")}]);
     jobs[0].finish(true,"서버"); jobs[1].finish(false,"Quota exceeded");
     expect(await next()).toBe("nothing");
+    await expect(tool(jobs[2].key,"ask_agents",{...request,request_id:"019a0b6e-3c1f-7d20-9a55-0242ac120004"})).resolves.toEqual({asked:request.agents.map(agent => ({agent,not_asked:expect.stringContaining("may not create")}))});
+    // What another session sent is no reason to go on before all are there.
+    const other = await open(); host.registry.link(a.id,other.id,true); await tool(other.key,"send_agent_message",{id:a.id,message:"x"});
+    expect(await next()).toBe("nothing");
+    expect(host.registry.waiting(a.id).length).toBe(3); expect(woken.mock.lastCall![1]).toMatchObject([{from:other.id}]);
     jobs[2].finish(true,"브라우저");
     expect(await next()).toBe("prompt");
     expect(await tool(a.key,"get_agent_result",{id:asked[1].id,wait:true})).toMatchObject({provider:"antigravity",phase:"failed",result:"Quota exceeded"});
     expect(host.registry.notifications()).toEqual([]);
+});
+
+it("begins no turn for an end that the session knows already, nor for a terminal that was closed", async () => {
+    const {a,next} = await awake(), start = async (more = {}) => (await tool(a.key,"spawn_agent",{provider:"codex",task:"일",...more}) as {id: string}).id;
+    expect(await next()).toBe("nothing");
+    const read = await start(), waited = tool(a.key,"get_agent_result",{id:read,wait:true}); jobs[0].finish(true,"끝");
+    expect(await waited).toMatchObject({result:"끝"}); await vi.waitFor(() => { expect(host.registry.waiting(a.id)).toEqual([]); }); expect(await next()).toBe("nothing");
+    const cancelled = await start(); await tool(a.key,"cancel_agent",{id:cancelled}); jobs[1].finish(false,"x"); expect(await next()).toBe("nothing");
+    const {id} = host.open("codex",a.id); host.close(id); expect(await next()).toBe("nothing");
+    // The answer came before the end that was asked for.
+    const late = await start(); await tool(a.key,"cancel_agent",{id:late}); jobs[2].finish(true,"가".repeat(40000)); expect(await next()).toBe("prompt");
+    expect(await tool(a.key,"get_agent_result",{id:late})).toMatchObject({phase:"completed",note:expect.stringContaining("only its end")});
+});
+
+it("tells a session that nothing will wake to wait for the answers", async () => {
+    const {a,next} = await awake(); expect(await next()).toBe("nothing");
+    goes = false; try { expect((await tool(a.key,"ask_agents",{agents:["codex"],question:"x",request_id:"019a0b6e-3c1f-7d20-9a55-0242ac120005"}) as {next: string}).next).toContain("wait"); } finally { goes = true; }
 });
 
 it("does not go on for its jobs without end while the user is away", async () => {

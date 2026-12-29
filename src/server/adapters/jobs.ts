@@ -114,7 +114,7 @@ export function delegatedJobs(owner: OwnerClient, project: string, client: strin
             const confirmed = await cancelled;
             if (confirmed === undefined) return;
             // An end without an error can be its own, from right before the request. Then it has an answer.
-            if (confirmed && end.exitCode !== 0) return finish(false,missing);
+            if (confirmed && end.exitCode !== 0) return finish(false,"This job was cancelled.");
             if (!confirmed && !end.known) return finish(undefined,"CCC could not confirm that this job ended. Check its session.");
         }
         if (!end.known) return finish(undefined,"CCC lost track of this job. Check its changes before running it again.");

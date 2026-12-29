@@ -71,6 +71,8 @@ export interface ThreadService {
     briefing(project: string, session: string, first: boolean, fits?: (text: string) => boolean): string | undefined;
     /** Whether CCC may begin a turn of this idle session for the messages that wait there. */
     wakes(project: string, session: string, waiting: {id: string; from: string}[]): boolean;
+    /** Whether that is possible at all now. */
+    goesOn(project: string, session: string): boolean;
 }
 /** src/integration. Issues of the connected services. `connection`: its name or ID, or "" if there is only one. */
 export interface IssueService {

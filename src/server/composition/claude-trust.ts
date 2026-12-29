@@ -1,8 +1,8 @@
-import { readFileSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { CccError } from "../../failure/domain/index.js";
-import { readLink } from "../../git/adapters/files.js";
+import { isOwnDirectory, readLink } from "../../git/adapters/files.js";
 import { realPath, sameSpelling } from "../../real-path.js";
 
 /** Where Claude on this computer notes what the user answered about a folder. An earlier version wrote the first one, and it still counts where it is. */
@@ -17,7 +17,7 @@ function answered(): Map<string,boolean> {
     }
     return new Map();
 }
-/** Whether the user has told Claude that they trust this folder: for itself, for one above it, or for the repository that it is a working tree of.
+/** Whether the user has told Claude that they trust this folder: for itself, for one above it up to its repository, or for the repository that it is a working tree of.
  *  Claude Code 2.1.358 asks in exactly the other cases. */
 export function isTrustedByClaude(folder: string) {
     const known = answered(), own = (() => { try { return realPath(folder); } catch { return folder; } })();
@@ -25,8 +25,10 @@ export function isTrustedByClaude(folder: string) {
         || process.platform === "win32" && [...known].some(([noted,is]) => is && sameSpelling(noted,path));
     for (let path = own, last = ""; path !== last; last = path, path = dirname(path)) {
         if (isNoted(path)) return true;
+        if (!lstatSync(join(path,".git"),{throwIfNoEntry:false})) continue;
+        // The answer for its working trees stands at the main folder, and without one at the repository itself.
         const link = readLink(path);
-        if (link.kind === "worktree" && isNoted(dirname(link.common))) return true;
+        return link.kind === "worktree" && isOwnDirectory(link.directory,link.common) && isNoted(basename(link.common) === ".git" ? dirname(link.common) : link.common);
     }
     return false;
 }

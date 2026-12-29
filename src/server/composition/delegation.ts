@@ -218,6 +218,7 @@ export function delegation(ports: DelegationPorts) {
                 tools:(server,session) => ports.threads?.()?.tools(server,project,session),
                 briefing:(session,first,fits) => { const threads = ports.threads?.(); return threads ? threads.briefing(project,session,first,fits) : ""; },
                 wakes:(session,waiting) => ports.threads?.()?.wakes(project,session,waiting) ?? false,
+                goesOn:session => ports.threads?.()?.goesOn(project,session) ?? false,
             },
             main:{
                 is:async session => await ports.assistant?.()?.is(session) ?? false,

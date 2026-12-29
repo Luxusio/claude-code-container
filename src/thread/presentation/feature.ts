@@ -82,6 +82,7 @@ export const createThreadFeature: FeatureFactory = context => {
         },
         briefing:(project,session,first,fits) => threads.briefing(home(project),session,first,fits,registry(project)?.confined(session) ?? false),
         wakes:(project,session,waiting) => threads.wakes(home(project),session,waiting),
+        goesOn:(project,session) => threads.goesOn(home(project),session),
     };
     const hasMain = (project: string) => store(project).read().main !== undefined;
     const usual = (project: string) => services.environments?.standard(project) ?? {environment:"docker",profile:"default"};

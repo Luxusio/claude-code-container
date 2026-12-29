@@ -34,7 +34,7 @@ const said = (kind: "user" | "answer", text: string, at = 1) => ({kind,text,at,i
 const ports = (): Parameters<typeof createThreads>[0] => ({store:threadStore,now:() => now,time:String,id:randomUUID,report,changed() {},later:(ms,run) => { later.push({ms,run}); },
     list:async () => sessions,past:async () => ({talks:past,incomplete:false}),conversations:ids => new Map(ids.flatMap(id => talks.has(id) ? [[id,talks.get(id)!]] : [])),
     kept:{read},asks:(_,id) => [...cards.values()].filter(c => c.session === id).map(c => c.ask),question(_,id,ask,decided) { if (!canAsk) return false; cards.set(ask.id,{session:id,ask,decided}); return true; },work:async (_,all) => all.map(s => ({session:s.id,project:s.project ?? project,asks:false,tasks:[],begun:true,...work.get(s.id)}) as Seen),
-    registry:of => ({prompted:id => byUser.get(id),wrote:id => byUser.get(id),askedByUser:id => byUser.has(id),mayLeaveTo:() => leaves,letLeaveTo:(...given) => { left(...given); leaves = true; },reached:id => reach.get(id) ?? "received",instruct:(...given) => { asked.push(of); instructed(...given); },tell:told,notifications:() => []}),
+    registry:of => ({prompted:id => byUser.get(id),wrote:id => byUser.get(id),askedByUser:id => byUser.has(id),awaits:id => awaiting.has(id),mayLeaveTo:() => leaves,letLeaveTo:(...given) => { left(...given); leaves = true; },reached:id => reach.get(id) ?? "received",instruct:(...given) => { asked.push(of); instructed(...given); },tell:told,notifications:() => []}),
     begin:async request => { begun(request); const id = "new" + begun.mock.calls.length; session(id,{createdAt:now}); return id; },
     hand:async (_,_from,text) => text,shown:(_,id) => showed.get(id) ?? [],
     rest:async (_,id) => { rested.push(id); if (heldByWindow.has(id)) return false; sessions.find(s => s.id === id)!.state = "exited"; return true; },
@@ -43,7 +43,7 @@ const ports = (): Parameters<typeof createThreads>[0] => ({store:threadStore,now
 type Question = Parameters<Parameters<typeof createThreads>[0]["question"]>;
 const cards = new Map<string,{session: string; ask: Question[2]; decided: Question[3]}>(), left = vi.fn();
 let canAsk = false;
-let reach = new Map<string,Reach>(), leaves = false, rested: string[] = [], heldByWindow = new Set<string>();
+let reach = new Map<string,Reach>(), leaves = false, rested: string[] = [], heldByWindow = new Set<string>(), awaiting = new Set<string>();
 const start = () => { reach = new Map(); leaves = false; canAsk = false; cards.clear(); left.mockReset(); rested = []; heldByWindow = new Set(); return createThreads(ports()); };
 type Threads = ReturnType<typeof start>;
 const withMain = () => { const t = start(); session("main"); t.setMain(project,"main","claude"); return t; };
@@ -227,6 +227,18 @@ it("wakes a thread for the main conversation or the user, but not for any other 
     expect(t.wakes(project,"a",[{id:"3",from:"operator"}])).toBe(true);
     // What the user decided on a card comes from CCC, under the ID of an answer.
     expect([t.wakes(project,"a",[{id:"4",from:"ccc"}]),t.wakes(project,"a",[{id:"answer:4",from:"ccc"}])]).toEqual([false,true]);
+});
+
+it("does not call a thread ended while it waits for its own jobs", async () => {
+    const t = withMain(); await work1(t); Object.assign(sessions[1],{activity:{state:"ready",since:now}});
+    awaiting.add("new1"); now += 61_000; await news(t); expect(told).not.toHaveBeenCalled();
+    awaiting.clear(); now += 61_000; await news(t); expect(lastNews()).toMatch(/without a report/);
+});
+
+it("says whether a session can go on for its own jobs, which the user can turn off for the main one", () => {
+    const t = withMain(); session("a");
+    expect([t.goesOn(project,"main"),t.goesOn(project,"a")]).toEqual([true,true]);
+    t.stop(project,true); expect([t.goesOn(project,"main"),t.goesOn(project,"a")]).toEqual([false,true]);
 });
 
 it("tells the other conversations what was decided in one of them, once", () => {

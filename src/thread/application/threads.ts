@@ -29,6 +29,8 @@ interface Reached {
     /** When the user wrote in it last. */
     wrote(id: string): number | undefined;
     askedByUser(id: string): boolean;
+    /** Whether it waits for its own jobs, or has just heard of an end. */
+    awaits(id: string): boolean;
     mayLeaveTo(id: string, environment: string): boolean;
     /** The user lets it work in that environment from now on. */
     letLeaveTo(id: string, environment: string): unknown;
@@ -203,7 +205,7 @@ export function createThreads(ports: Ports) {
         // The user looked at it, or another session goes on with it. Its turn is over all the same.
         const isIdle = t.runs && standing.state === "doing" && order !== "queued" && t.state !== "working" && !own?.askedByUser(session);
         const since = !isIdle ? undefined : (activity?.state === "ready" || activity?.state === "idle") && activity.since > (work.moved ?? work.at) ? activity.since : work.moved;
-        if (since !== undefined && now() - since < quiet) return {wait:true};
+        if (since !== undefined && (now() - since < quiet || own?.awaits(session))) return {wait:true};
         // The end of its program is no news if the main session knows how its work ended.
         if (work.rested && isOver(work)) return undefined;
         if (since !== undefined || work.rested && standing.state === "ended") {
@@ -294,6 +296,11 @@ export function createThreads(ports: Ports) {
                 // It gave work away itself and goes on with the result.
             } else if (!byUser && !waiting.some(m => m.from === mainAgent || isEnd(m.id))) return false;
             return true;
+        },
+        /** Whether a session can begin a turn for its own work. The user can turn that off for the main one. */
+        goesOn(project: string, session: string) {
+            const state = store(project).read();
+            return state.main?.session !== session || !state.stopped && refill(project,state).turns > 0;
         },
         /** For the next prompt of a session. */
         briefing(project: string, session: string, first: boolean, fits?: (text: string) => boolean, confined = false) {
