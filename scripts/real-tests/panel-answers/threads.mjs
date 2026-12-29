@@ -409,4 +409,45 @@ export const parts = {
         await main.getByText(/다른 창에서 메인 대화가 바뀌었습니다/).waitFor();
         assert.equal(await t.page.locator(".thread-prepare").count(),0,"does not open container preparation after main changed");
     },
+    async "refused mainSettings resets after visiting another project, and copy-continue skips container dialog after switching threads (M1 & L3)"(t) {
+        const openElsewhere = thread("a",{open:true,runs:false,talk:{runtime:"claude",environment:"docker",profile:"default",checkout:"cp"}});
+        const otherThread = thread("b",{runs:false});
+        const {page,open,beside} = await begin(t,read([openElsewhere,otherThread],{stopped:false,most:3}));
+        // M1: switch off auto-continue and change limit in 정보, go to another project before refusal arrives, then come back.
+        await t.page.getByRole("tab",{name:"정보"}).click();
+        const sw = t.page.getByLabel("스레드가 끝나면 스스로 이어서 일하기");
+        const limit = t.page.locator(".thread-setting .ui-select");
+        await sw.waitFor();
+        assert.equal(await sw.isChecked(),true);
+        assert.equal(await limit.evaluate(e => e.value),"3");
+        await t.on("threadStop",{held:true});
+        await t.on("threadLimit",{held:true});
+        await sw.click();
+        await limit.click();
+        await t.page.locator('.ui-menu[role="listbox"]:popover-open').getByRole("option",{name:"5개"}).click();
+        const stopCall = await t.open("threadStop");
+        const limitCall = await t.open("threadLimit");
+        await page("q");
+        await t.fail(stopCall.number,{code:"offline",kind:"outside",text:"연결이 끊겼습니다."});
+        await t.fail(limitCall.number,{code:"offline",kind:"outside",text:"연결이 끊겼습니다."});
+        await t.settle();
+        await page("p");
+        await sw.waitFor();
+        assert.equal(await sw.isChecked(),true,"refused toggle resets to saved true after returning to project");
+        assert.equal(await limit.evaluate(e => e.value),"3","refused limit resets to saved 3 after returning to project");
+
+        // L3: start 사본으로 이어가기 on thread a, open thread b before start fails with environment-not-ready -> no container dialog over thread b.
+        await t.page.getByRole("tab",{name:"스레드"}).click();
+        await t.on("threadTalk",{answer:{entries:[entry("1","대화")]}});
+        await open("a");
+        await t.on("sessionStart",{held:true});
+        await beside.getByRole("button",{name:"사본으로 이어가기"}).click();
+        const copyStart = await t.open("sessionStart");
+        await beside.getByRole("button",{name:"스레드 목록"}).click();
+        await open("b");
+        await t.settle();
+        await t.fail(copyStart.number,{code:"environment-not-ready",kind:"outside",text:"컨테이너가 준비되지 않았습니다."});
+        await t.settle();
+        assert.equal(await t.page.locator("dialog[open]").count(),0,"does not open container prepare dialog over another thread");
+    },
 };

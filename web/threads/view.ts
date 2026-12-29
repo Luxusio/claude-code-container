@@ -336,7 +336,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     function waysOn(thread: ShownThread) {
         const again = {label:"다시 확인",run:() => threads.refresh()}, {talk:at} = thread;
         if (at?.checkout === undefined) return [again];
-        const {runtime,environment,profile,checkout} = at, of = thread.project ?? project!.id;
+        const {runtime,environment,profile,checkout} = at, shownProject = project!.id, of = thread.project ?? shownProject;
         const copyKey = JSON.stringify([of,thread.id,checkout,environment,runtime,profile]);
         // One wish opens one copy, also if its answer was lost.
         const start = copies.get(copyKey) ?? startSession({project:of,checkout,environment,runtime,profile,conversation:thread.id,copy:true});
@@ -344,7 +344,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         return [{label:"사본으로 이어가기",title:"지금까지의 대화를 복사해 새 스레드로 엽니다. 원래 대화는 그대로 둡니다.",async run() {
             try {
                 const {value:made,told} = await openPrepared(app,{project:of,checkout,environment,profile},{title:"사본으로 이어가기",action:"이어가기"},start,
-                    {about:"사본으로 이어가기",of:{project:of},done:() => "사본을 새 스레드로 열었습니다."});
+                    {about:"사본으로 이어가기",of:{project:of},shown:() => !disposed && visible && project?.id === shownProject && place().thread === thread.id,done:() => "사본을 새 스레드로 열었습니다."});
                 copies.delete(copyKey);
                 if (!made) return;
                 copied.add(made.id);
@@ -470,6 +470,9 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
                     if (isHere() && read) {
                         if (ok && threads.failure()) { heldMost = read; drawnMost = ""; }
                         else { heldMost = undefined; most.value = drawnMost = number(); }
+                    } else {
+                        heldMost = undefined;
+                        drawnMost = "";
                     }
                 }
             }
@@ -485,6 +488,9 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
                     if (isHere() && read) {
                         if (ok && threads.failure()) { heldOn = read; drawnOn = ""; }
                         else { heldOn = undefined; box.checked = isOn(); drawnOn = String(isOn()); }
+                    } else {
+                        heldOn = undefined;
+                        drawnOn = "";
                     }
                 }
             }
