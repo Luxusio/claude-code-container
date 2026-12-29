@@ -258,7 +258,10 @@ describe("validated derived image cache", () => {
         const target = { ...identity, uid: 1000, gid: 1000, mapping: "podman-keep-id" as const };
         const bareBuiltId = builtId.slice(7);
         fakeRuntime({ target, builtId: bareBuiltId });
+        const said = vi.spyOn(console, "error").mockReturnValue(undefined);
         expect(ensureIdentityImage(baseId.slice(7), target)).toBe(bareBuiltId);
+        // The first container after the build waits without a word of Podman.
+        expect(said).toHaveBeenLastCalledWith(expect.stringMatching(/^Podman copies the image for your user now/));
         expect(ensureIdentityImage(baseId, target)).toBe(bareBuiltId);
         expect(buildCalls()).toHaveLength(1);
         expect(mocks.lock.mock.calls[0][0]).toBe(mocks.lock.mock.calls[1][0]);

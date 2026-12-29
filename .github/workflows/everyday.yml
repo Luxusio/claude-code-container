@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   tasks:
-    name: ${{ matrix.ids }} (${{ matrix.os }})
+    name: ${{ matrix.ids }} (${{ matrix.engine || matrix.os }})
     strategy:
       fail-fast: false
       matrix:
@@ -40,6 +40,7 @@ jobs:
           - {os: windows-latest, ids: A3 A9 G35}
           - {os: macos-15-intel, ids: G36}
           - {os: ubuntu-latest, ids: D1 D2 D3 D7 B10 G25, engine: docker}
+          - {os: ubuntu-latest, ids: D1 D2 D3 B10 B13 G25, engine: podman}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
     defaults:
@@ -67,16 +68,22 @@ jobs:
         if: runner.os == 'Windows'
         run: rm -fv /c/Windows/System32/docker.exe
       - name: The image of CCC
-        if: matrix.engine == 'docker'
+        if: matrix.engine
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: node scripts/build-distribution-image.mjs --runtime docker
+        run: node scripts/build-distribution-image.mjs --runtime ${{ matrix.engine }}
+      - name: Rootless Podman keeps its images in the home, and every task has a new one
+        if: matrix.engine == 'podman'
+        run: |
+          printf '#!/bin/sh\nHOME=%s XDG_RUNTIME_DIR=/run/user/%s exec /usr/bin/podman "$@"\n' "$HOME" "$(id -u)" | sudo tee /usr/local/bin/podman
+          sudo chmod 755 /usr/local/bin/podman && sudo apt-get install -y xclip
       - name: The app and its installer
         if: startsWith(matrix.ids, 'A3')
         run: npm ci --prefix desktop && node desktop/node_modules/electron/install.js && node desktop/build/build.mjs --built --test-installer
+      # The display :99 is the one of the containers, which share the network of this computer.
       - name: The tasks
         timeout-minutes: 60
-        run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} node scripts/daily/run.mjs $IDS
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a -n 50' || '' }} node scripts/daily/run.mjs $IDS
       # The pages in them show only what the tasks made up.
       - if: failure()
         uses: actions/upload-artifact@v5

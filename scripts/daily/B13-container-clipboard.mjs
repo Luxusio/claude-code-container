@@ -11,7 +11,7 @@ import { engine } from "./containers.mjs";
 import { delay, task, until } from "./kit.mjs";
 
 await task("B13","컨테이너 안에 그림 붙여넣기",async t => {
-    if (process.platform !== "linux") return t.skip("all","Docker is on GitHub's Linux only");
+    if (process.platform !== "linux" || engine === "none") return t.skip("all","needs a container engine on Linux");
     const project = t.folder("shop",{git:true,files:{"mise.toml":"[tools]\n"}}), picture = join(project,"sign.png"), other = join(project,"menu.png");
     writeFileSync(picture,png(321,123));
     writeFileSync(other,png(222,111));

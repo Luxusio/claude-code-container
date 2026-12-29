@@ -7,7 +7,7 @@ import { cpus, loadavg } from "node:os";
 import { join } from "node:path";
 import * as claude from "../real-tests/fixtures/claude-model.mjs";
 import * as codex from "../real-tests/fixtures/codex-model.mjs";
-import { engine } from "./containers.mjs";
+import { cleanUp, engine } from "./containers.mjs";
 import { delay, task, until } from "./kit.mjs";
 
 const run = (...args) => spawnSync(engine,args,{encoding:"utf8",windowsHide:true}), ask = (...args) => execFileSync(engine,args,{encoding:"utf8",windowsHide:true}).trim();
@@ -23,7 +23,7 @@ await task("B10","터미널에서 ccc",async t => {
     delete t.env.DISPLAY; delete t.env.WAYLAND_DISPLAY;
     const name = "day" + Math.random().toString(36).slice(2,8), project = t.folder(name,{git:true,files:{"package.json":`{"name":"${name}"}\n`}});
     const container = () => ask("ps","-a","--no-trunc","--filter","name=ccc-" + name,"--format","{{.ID}} {{.State}}").split(" ");
-    t.after(() => { const [id] = container(); if (id) run("rm","-f",id); });
+    t.after(() => cleanUp(t.home));
     // Every sign-in of this home leads to the models that stand in. The folder has its name in the container after the first start.
     const account = join(t.home,".ccc/profiles/default");
     const signIn = folder => {
@@ -77,6 +77,11 @@ await task("B10","터미널에서 ccc",async t => {
         await page.keyboard.press("Enter");
     };
 
+    await t.step("the image is ready for this user: a new one takes longer, and ccc says so",async () => {
+        const other = t.terminal(t.folder("first",{files:{"mise.toml":"[tools]\n"}})), from = Date.now(), {text,code} = await other.run("ccc pwd",600_000);
+        assert.equal(code,0,text); if (Date.now() - from > 30_000 * load()) assert.match(text,/only once.*this can take/);
+        other.close();
+    });
     let one = window();
     await t.step("ccc shell starts in the folder of the project",async () => {
         one.enter("ccc shell");
