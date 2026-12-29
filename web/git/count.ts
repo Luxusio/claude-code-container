@@ -11,17 +11,21 @@ export type Changed = number | "failed" | "none" | undefined;
 /** Watches how many files are changed in the folder the user works in.
  *  Agents and other programs change files without telling this server, so it has to look. A slow repository is asked less often. */
 export function watchChanges(app: App, show: (count: Changed, more: boolean) => void) {
-    let scope: Scope = {}, visible = false, stamp: string | undefined, timer = 0, failures = 0, abort = new AbortController();
+    let scope: Scope = {}, visible = false, stamp: string | undefined, timer = 0, failures = 0, usual = 10000, abort = new AbortController();
+    /** Something happened that nobody has looked at yet. */
+    let news = false;
 
-    async function look() {
+    /** `heard`: only what the look has found that told of a change. */
+    async function look(heard = false) {
         clearTimeout(timer);
+        news = false;
         abort.abort();
         const {project,checkout} = scope;
         if (!visible || !project || !checkout) return;
         const {signal} = abort = new AbortController(), began = performance.now();
         let pause = 0;
         try {
-            const next = await app.request<Status | {unchanged: true}>("gitStatus",{project,checkout,...(stamp ? {known:stamp} : {})},signal);
+            const next = await app.request<Status | {unchanged: true}>("gitStatus",{project,checkout,...(stamp ? {known:stamp} : {}),...(heard ? {heard} : {})},signal);
             if (signal.aborted) return;
             failures = 0;
             if (!("unchanged" in next)) {
@@ -41,14 +45,16 @@ export function watchChanges(app: App, show: (count: Changed, more: boolean) => 
             }
             else if (failures > 1) show("failed",false);
         }
-        timer = window.setTimeout(() => void look(),pause || Math.min(longest,Math.max(10000,(performance.now() - began) * 20)));
+        if (!heard) usual = Math.min(longest,Math.max(10000,(performance.now() - began) * 20));
+        timer = window.setTimeout(() => void look(),pause || usual);
     }
     // An agent that has stopped working says what it changed, and the page must not say otherwise beside it.
     app.onEvents(["git.changed","session.ended","agent.activity"],(events,gap) => {
         if (!gap && !events.some(e => e.project === scope.project)) return;
         // One operation tells of several changes, and the Git panel looks at the same moment.
         clearTimeout(timer);
-        timer = window.setTimeout(() => void look(),500);
+        news ||= gap || events.some(e => !e.data?.outside);
+        timer = window.setTimeout(() => void look(!news),500);
     });
     return (next: Scope, shown: boolean) => {
         const same = next.project === scope.project && next.checkout === scope.checkout;

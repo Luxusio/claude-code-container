@@ -3,6 +3,7 @@ import type { Preview, Status } from "../git/domain/model.js";
 import { RequestError, type App } from "../../web/app/contract.js";
 import { BranchActions } from "../../web/git/branch-actions.js";
 import { Choices } from "../../web/git/choices.js";
+import { watchChanges } from "../../web/git/count.js";
 import { newsOf } from "../../web/git/facts.js";
 import { Folder } from "../../web/git/folder.js";
 import type { Git } from "../../web/git/git.js";
@@ -100,6 +101,32 @@ it("says why nothing can be changed", () => {
     expect([folder.locked(),folder.blocked]).toEqual([false,""]);
 });
 
+it("looks again as soon as a look takes long, not as what is read and drawn for it takes long", async () => {
+    vi.useFakeTimers();
+    try {
+        vi.stubGlobal("window",globalThis);
+        const sent: object[] = [], ignore = () => { /* not part of this test */ };
+        const slow = (ms: number) => new Promise(done => setTimeout(done,ms));
+        const request = async (action: string, params: object) => {
+            if (action === "gitRepositories") return {repositories:[{checkout:"c",name:"app"}]};
+            sent.push(params);
+            await slow(200);
+            return state(String(sent.length));
+        };
+        const folder: Folder = new Folder({request} as unknown as App,{project:"p"},new Choices(ignore),{draw:ignore,references:ignore,readable:ignore,none:ignore,gone:ignore,
+            failed(error) { throw error; },status:() => slow(2000),same:async () => undefined,attempt:(_about,work) => work(() => true).then(() => true)});
+        folder.show(true);
+        await vi.advanceTimersByTimeAsync(2300);
+        expect(sent).toHaveLength(1);
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(sent,"3 seconds after the history was drawn").toHaveLength(2);
+        folder.news(false,true,true);
+        folder.news(false,true);
+        expect(sent.slice(2).map(params => "heard" in params)).toEqual([true,false]);
+        folder.show(false);
+    } finally { vi.useRealTimers(); }
+});
+
 const broken = (code = "git-failed") => new RequestError(code,"",undefined,{kind:"outside",action:"gitStatus"});
 
 it("reads the folders and the branches again after a failure", async () => {
@@ -128,6 +155,28 @@ it("reads the folders and the branches again after a failure", async () => {
     failing.clear();
     await folder.loadReferences(true);
     expect([folder.refs,folder.missed]).toEqual([answers.gitReferences,false]);
+});
+
+it("counts what another look has found instead of looking itself, unless something else happened too", async () => {
+    vi.useFakeTimers();
+    try {
+        vi.stubGlobal("window",globalThis);
+        const sent: Record<string,unknown>[] = [], shown: unknown[] = [];
+        let tell: Parameters<App["onEvents"]>[1] = () => undefined;
+        const app = {onEvents:(_types: string[],run: typeof tell) => { tell = run; return () => undefined; },
+            request:async (_action: string, params: Record<string,unknown>) => { sent.push(params); return state(String(sent.length)); }} as unknown as App;
+        const found = (outside: boolean) => { tell([{type:"git.changed",project:"p",data:{outside}} as never],false); };
+        watchChanges(app,count => { shown.push(count); })({project:"p",checkout:"c"},true);
+        found(true);
+        await vi.advanceTimersByTimeAsync(600);
+        found(false);
+        found(true);
+        await vi.advanceTimersByTimeAsync(600);
+        found(true);
+        await vi.advanceTimersByTimeAsync(600);
+        expect(sent.map(({heard}) => heard)).toEqual([undefined,true,undefined,true]);
+        expect(shown.at(-1)).toBe(0);
+    } finally { vi.useRealTimers(); }
 });
 
 it("keeps the notice of a failed reading until that was read, and offers to read it again", () => {

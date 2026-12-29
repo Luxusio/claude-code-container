@@ -1,8 +1,9 @@
 import "./files.css";
 import type { PanelModule, RequestError, Scope } from "../app/contract";
 import { explain } from "../app/errors";
+import { folderLabel, showFolder } from "../app/folder";
 import { page } from "../app/page";
-import { empty, h, iconButton, loading, notice, row, select, setOptions, type Child, setTip } from "../ui";
+import { button, empty, h, iconButton, loading, notice, row, select, setOptions, type Child, setTip } from "../ui";
 import { copyName } from "./copies";
 import { openFile } from "./selection";
 import "./texts";
@@ -74,8 +75,8 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             const key = e.kind + "/" + e.name;
             return [key,before?.rows.get(key) ?? entry(folder ? folder + "/" + e.name : e.name,e)];
         }));
-        const remark = truncated ? "처음 1,000개만 표시합니다." : entries.length ? "" : "빈 폴더입니다.";
-        const all = new Set<ChildNode>([...rows.values(),...(remark ? [h("p",{class:"ui-quiet"},remark)] : [])]);
+        const remark = truncated ? "처음 1,000개만 표시합니다. 나머지는 폴더를 열어 다른 프로그램에서 여세요." : entries.length ? "" : "빈 폴더입니다.";
+        const all = new Set<ChildNode>([...rows.values(),...(remark ? [h("p",{class:"ui-quiet"},remark,truncated && button(folderLabel,() => showFolder(app,project,checkout)))] : [])]);
         // A row that leaves the document, even for a moment, loses the focus and the scroll position with it.
         for (const old of [...target.childNodes]) if (!all.has(old)) old.remove();
         let next = target.firstChild;

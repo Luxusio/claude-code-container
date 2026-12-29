@@ -50,7 +50,7 @@ const whitespace = flag;
 const person = z.string().trim().min(1).max(200).refine(value => !/[<>\0-\x1f\x7f]/.test(value) && !value.startsWith("-"));
 export const schemas = {
     gitRepositories:z.strictObject({project:z.uuid()}),
-    gitStatus:z.strictObject({...checkout,known:row.optional()}),
+    gitStatus:z.strictObject({...checkout,known:row.optional(),heard:flag}),
     gitDiff:z.strictObject({...checkout,id:z.string().max(100),whitespace}),
     gitGraph:z.strictObject({...checkout,graph:row.optional(),scope:z.enum(["all","head"]).optional(),from:z.int().min(0).max(1000000),count:z.int().min(1).max(400),locate:sha.optional()}),
     gitSearch:z.strictObject({...checkout,words:typed(z.string().trim().min(2).max(200).refine(w => !/[\0\n]/.test(w)),"검색어는 한 줄로 2자부터 200자까지 쓸 수 있습니다.")}),

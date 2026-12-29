@@ -160,8 +160,8 @@ class GitPanel implements Panel, Git {
             if (gap || events.some(e => e.type.startsWith("session."))) void this.review.refresh();
             if (!gap && !events.some(e => e.project === undefined || e.project === this.folder.scope.project)) return;
             const common = this.folder.status?.common;
-            const touched = events.some(e => e.type === "git.changed" && e.data?.repository === common);
-            this.folder.news(gap || events.some(e => e.type !== "git.changed"),gap || touched);
+            const touching = events.filter(e => e.type === "git.changed" && e.data?.repository === common);
+            this.folder.news(gap || events.some(e => e.type !== "git.changed"),gap || touching.length > 0,!gap && touching.every(e => e.data?.outside));
         });
         this.draw();
     }
