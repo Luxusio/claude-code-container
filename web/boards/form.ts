@@ -45,6 +45,7 @@ export async function editBoard(app: App, entry?: WidgetEntry, home = homes().cu
     }
     const service = select(connections.map(c => ({value:c.id,label:c.name})),{value:first.id,onchange(id) { connection = connections.find(c => c.id === id)!; own = ""; drawIssues(); }});
     const prompt = textarea({rows:7,max:8000,value:firstPrompt,oninput:() => wanted.error()}), wanted = field("첫 메시지",prompt,{hint:"{{issue.key}}처럼 쓴 자리에 이슈의 값이 들어갑니다."});
+    const saying = details("에이전트에게 보낼 말",[wanted.root]);
     const project = select(projects.map(p => ({value:p.id,label:p.name})));
     const chosen = typeof entry?.automationId === "string" ? entry.automationId : newWork + "claude";
     const action = select([...Object.entries(runtimeNames).map(([id,name]) => ({value:newWork + id,label:name + "로 개발 시작"})),...automations.map(a => ({value:a.id,label:"자동화: " + a.title,...(a.enabled ? {} : {blocked:"꺼짐"})}))],
@@ -52,7 +53,7 @@ export async function editBoard(app: App, entry?: WidgetEntry, home = homes().cu
     const makes = () => action.value.startsWith(newWork);
     const place = h("div",{class:"ui-stack"},projects.length === 1 ? undefined : field("프로젝트",project).root,
         h("p",{class:"ui-quiet"},"이슈마다 새 작업 사본에서 시작합니다. 실행 환경이 ‘이 컴퓨터’인 프로젝트에서는 에이전트가 내 권한으로 실행됩니다."),
-        details("에이전트에게 보낼 말",[wanted.root]));
+        saying);
     function drawAction() { place.hidden = !makes(); }
     which.value = "";
     setOptions(which,[{value:"mine",label:""},{value:"own",label:""}],!own || own === mine() ? "mine" : "own");
@@ -74,7 +75,7 @@ export async function editBoard(app: App, entry?: WidgetEntry, home = homes().cu
             const text = which.value === "own" ? own.trim() : mine();
             if (!text) { asked.error("이슈를 찾을 조건을 입력하세요."); query.focus(); throw silent; }
             if (makes() && noProject) throw new RequestError("invalid","먼저 왼쪽에서 프로젝트를 만드세요.",undefined,{kind:"input"});
-            if (makes() && !prompt.value.trim()) { wanted.error("에이전트에게 보낼 말을 입력하세요."); throw silent; }
+            if (makes() && !prompt.value.trim()) { saying.open = true; wanted.error("에이전트에게 보낼 말을 입력하세요."); prompt.focus(); throw silent; }
         },
         async submit() {
             await app.change({about:"이슈 목록",done:() => entry ? "저장했습니다." : "홈에 이슈 목록을 추가했습니다.",async run(send) {

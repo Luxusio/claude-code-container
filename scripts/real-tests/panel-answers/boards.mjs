@@ -22,4 +22,34 @@ export const parts = {
         await t.page.getByRole("combobox",{name:"프로젝트"}).click();
         assert.deepEqual(await t.page.getByRole("option").allInnerTexts(),["가게","창고"]);
     },
+    async "a form without words for the agent shows the field that is missing them"(t) {
+        await begin(t);
+        await t.page.getByRole("button",{name:"목록 설정"}).click();
+        await t.page.getByRole("combobox",{name:/개발 시작/}).click();
+        await t.page.getByRole("option",{name:"Claude로 개발 시작"}).click();
+        const more = t.page.getByText("에이전트에게 보낼 말",{exact:true}), words = t.page.getByRole("textbox",{name:"첫 메시지"});
+        await more.click();
+        await words.fill("");
+        await more.click();
+        await t.page.getByRole("button",{name:"저장",exact:true}).click();
+        await t.page.getByText("에이전트에게 보낼 말을 입력하세요.").waitFor();
+        assert.ok(await words.evaluate(e => e === document.activeElement));
+    },
+    async "an issue whose work begins or stops keeps the focus"(t) {
+        const issue = n => ({key:"A-" + n,title:"이슈 " + n,status:"To Do",url:"https://j.example/A-" + n});
+        await begin(t,{issues:[issue(1),issue(2)]});
+        const at = () => t.page.evaluate(() => document.activeElement.closest(".ui-row")?.querySelector("[data-issue]").dataset.issue);
+        await t.page.getByRole("button",{name:"개발 시작"}).first().focus();
+        const goes = async progress => { await t.on("boardProgress",{answer:{progress:{"A-1":progress}}}); await t.tell("board.changed"); await t.settle(); };
+        await t.on("boardStart",{answer:{progress:{state:"doing",run:"u"}}});
+        await t.on("boardProgress",{answer:{progress:{"A-1":{state:"doing",run:"u"}}}});
+        await t.page.keyboard.press("Enter");
+        await t.page.getByRole("button",{name:"열기",exact:true}).waitFor();
+        assert.equal(await at(),"A-1");
+        await goes({state:"attention",why:"failed",run:"u"});
+        assert.equal(await at(),"A-1");
+        await t.page.getByRole("link",{name:/이슈 2/}).focus();
+        await goes({state:"done",over:true,run:"u"});
+        assert.equal(await at(),"A-2");
+    },
 };

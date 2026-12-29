@@ -14,15 +14,22 @@ export function issueRow({key,title,status,url,progress:p}: Issue, {label,blocke
             : [button(p.state === "attention" ? "확인" : "열기",open,{kind:"quiet",data:{key:key + ":open"}})]
         : p ? [button("열기",open,{kind:"quiet",data:{key:key + ":open"}}),button("다시 시작",() => start?.(p.run ?? ""),{kind:"quiet",blocked,data:{key:key + ":start"}})]
         : [button(label,() => start?.(),{blocked,data:{key:key + ":start"}})];
-    return row({title,tip:title,stacked:true,detail:[key,p ? said(p,grouped && p.state === "doing" && !!p.steps) : statusText(status)].filter(Boolean).join(" · "),tone:p ? states[p.state].tone : "off",data:{issue:key},
+    return row({title,tip:title,stacked:true,detail:[key,p ? said(p,grouped && p.state === "doing" && !!p.steps) : statusText(status)].filter(Boolean).join(" · "),tone:p ? states[p.state].tone : "off",data:{issue:key,key:key + ":issue"},
         ...(p && grouped ? {open} : {href:url}),actions});
 }
-/** Draws the rows again and leaves the focus and the place of the list where they were. */
+/** Draws the rows again and leaves the place of the list where it was. */
 export function redraw(content: HTMLElement, body: HTMLElement, rows: Node[]) {
-    const focused = document.activeElement instanceof HTMLElement && content.contains(document.activeElement) ? document.activeElement.dataset.key : undefined, top = body.scrollTop;
+    const top = body.scrollTop;
     content.replaceChildren(...rows);
     body.scrollTop = top;
-    if (focused) content.querySelector<HTMLElement>(`[data-key="${CSS.escape(focused)}"]`)?.focus();
+}
+/** Leaves the focus where it was in `area`. An issue whose button is gone, because its work has begun or ended, gets it itself. */
+export function keepAt(area: HTMLElement, draw: () => void) {
+    const focused = document.activeElement, key = focused instanceof HTMLElement && area.contains(focused) ? focused.dataset.key : undefined;
+    draw();
+    if (key === undefined || area.contains(document.activeElement)) return;
+    const now = (wanted: string) => area.querySelector<HTMLElement>(`[data-key="${CSS.escape(wanted)}"]:not(:disabled)`);
+    (now(key) ?? now(key.replace(/:\w+$/,":issue")))?.focus();
 }
 
 /** Issues of one search as a widget. Each starts the automation of the widget and shows how its work goes. */
@@ -31,8 +38,8 @@ export function mountIssues(body: HTMLElement, app: App, entry: WidgetEntry, cat
     const {reading,label,blocked,start,open,edit} = createIssues(app,entry,catalog,problem,now => {
         if (!now) return content.replaceChildren();
         if ("setup" in now) return content.replaceChildren(empty(now.setup.text,now.setup.action ? {action:now.setup.action} : {}));
-        redraw(content,body,[...(now.issues.length ? now.issues.map(i => issueRow(i,{label,blocked,start:again => start(i,again),open:() => { if (i.progress) open(i.progress); }}))
-            : [empty("조건에 맞는 이슈가 없습니다.")]),...(now.more ? [h("p",{class:"ui-quiet dash-foot"},"처음 " + now.issues.length + "개만 표시합니다.")] : [])]);
+        keepAt(content,() => redraw(content,body,[...(now.issues.length ? now.issues.map(i => issueRow(i,{label,blocked,start:again => start(i,again),open:() => { if (i.progress) open(i.progress); }}))
+            : [empty("조건에 맞는 이슈가 없습니다.")]),...(now.more ? [h("p",{class:"ui-quiet dash-foot"},"처음 " + now.issues.length + "개만 표시합니다.")] : [])]));
     },home);
     body.replaceChildren(problem,content,h("div",{class:"dash-further"},button("목록 설정",edit,{kind:"quiet",icon:"edit"})));
     const panel = reading.panel({dispose() { body.replaceChildren(); }});
