@@ -8,8 +8,8 @@ function look(term: Terminal) {
     const {baseY,cursorX,cursorY,viewportY} = term.buffer.active;
     return {rows:Array.from({length:term.rows},(_,y) => term.buffer.active.getLine(baseY + y)!.translateToString(true)),cursor:[cursorX,cursorY],follows:baseY === viewportY};
 }
-async function terminal(text: string, scrollback = 100) {
-    const term = new Terminal({cols:20,rows:6,scrollback,allowProposedApi:true,reflowCursorLine:true,windowsPty:{backend:"conpty",buildNumber:26100}});
+async function terminal(text: string, scrollback = 100, cols = 20, buildNumber = 26100, rows = 6) {
+    const term = new Terminal({cols,rows,scrollback,allowProposedApi:true,reflowCursorLine:true,windowsPty:{backend:"conpty",buildNumber}});
     await write(term,text);
     return term;
 }
@@ -41,6 +41,23 @@ it("puts the cursor into the next row when the line just fills its rows", async 
     expect(look(term)).toEqual({rows:["row 6","row 7","row 8","row 9","C:\\a fold>",""],cursor:[0,5],follows:true});
     resizeLikeConsole(term,20,6);
     expect(look(term)).toEqual({rows:["row 6","row 7","row 8","row 9","C:\\a fold>",""],cursor:[10,4],follows:true});
+});
+it("puts the cursor behind Korean text wherever a wide letter does not fit at the end of a row", async () => {
+    const text = "D:\\일> echo 가나다라 마바사a 아자차카타파하 거너더러 ab머버서어 저처커터퍼허";
+    const term = await terminal("일".repeat(12) + "이삼",100,30);
+    resizeLikeConsole(term,21,6);
+    expect(look(term)).toMatchObject({rows:["일".repeat(10),"일일이삼","","","",""],cursor:[8,1]});
+    for (const [from,to] of [[30,21],[21,30],[20,33],[33,20],[17,40],[40,17],[15,19],[19,15],[12,100],[100,13]] as const) for (let n = 1; n <= text.length; n++) {
+        const term = await terminal(text.slice(0,n),100,from,26100,12), anew = await terminal(text.slice(0,n),100,to,26100,12);
+        resizeLikeConsole(term,to,12);
+        const {rows,cursor:[x,y]} = look(anew);
+        expect([from,to,n,look(term)]).toEqual([from,to,n,{rows,cursor:x === to ? [0,y + 1] : [x,y],follows:true}]);
+    }
+});
+it("leaves everything to the console of an earlier Windows, which draws again", async () => {
+    const term = await terminal(lines(9) + "C:\\a fold>",100,20,19045), same = await terminal(lines(9) + "C:\\a fold>",100,20,19045);
+    resizeLikeConsole(term,10,6); same.resize(10,6);
+    expect(look(term)).toEqual(look(same));
 });
 it("a line that began above the screen is not joined again, because the console has forgotten its beginning", async () => {
     const term = await terminal("b".repeat(30) + "\r\n" + lines(4) + "> ");
