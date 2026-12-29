@@ -139,7 +139,7 @@ export interface Opening {
     entries?: Answer["entries"];
     more?: boolean;
     shown?: Answer["shown"];
-    /** Something happened in it since then, which is being read. Whether words arrived cannot be told before. */
+    /** Something happened in it since then, which is being read. Whether words arrived cannot be told before. `false`: all of it is here. */
     stale?: boolean;
     /** What was said cannot be sent before the user has decided something that is shown below. */
     held?: boolean;
@@ -476,8 +476,8 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     function draw(toEnd = false) {
         if (!session && !opening || root.hidden) return;
         const mine = room(), wanted: HTMLElement[] = [], used = new Set<string>();
-        // What a session showed stays while no session does.
-        const now = mine.answer ?? (opening?.entries && {state:"",entries:opening.entries,more:opening.more,shown:opening.shown,listens:false,busy:false,said:[],entered:[]});
+        // What a session showed stays while no session does, until all that happened since then has been read.
+        const now = (session || opening?.stale !== false ? mine.answer : undefined) ?? (opening?.entries && {state:"",entries:opening.entries,more:opening.more,shown:opening.shown,listens:false,busy:false,said:[],entered:[]});
         if (!now) { shutTo(false); if (!log.querySelector(".ui-loading")) { log.replaceChildren(loading("대화를 불러오는 중","talk")); setText(status,""); } look.hidden = stop.hidden = true; return; }
         const put = (id: string, key: string, build: () => HTMLElement) => {
             if (cards.get(id)?.key !== key) {

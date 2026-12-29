@@ -162,7 +162,9 @@ export function createThreads(ports: Ports) {
         });
         // Only the last sessions of a project stay listed. The name of a thread and that its work is done would go with the others.
         const news = threads.flatMap(t => {
-            const own = t.byMain && t.id !== t.session ? noteOf(state,t.keys) : undefined, isReported = t.standing?.state === "done" && t.state === "done" && !(own?.done && t.at <= own.done.at);
+            // Its CLI writes a little more into the conversation when it ends.
+            const own = t.byMain && t.id !== t.session ? noteOf(state,t.keys) : undefined, last = t.runs ? t.at : Math.max(t.at,recorded.get(t.id) ?? 0);
+            const isReported = t.standing?.state === "done" && t.state === "done" && !(own?.done && last <= own.done.at);
             return own && (own.title !== t.title || isReported) ? [{keys:t.keys,title:t.title,...(isReported ? {done:{is:true,at:now()}} : {})}] : [];
         });
         if (news.length) state = store(project).update(s => { for (const one of news) keep(s,one.keys,one); return structuredClone(s); });

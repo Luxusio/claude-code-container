@@ -89,6 +89,8 @@ it("does not keep a main conversation that ended before anything was said", asyn
 it("knows the name of a thread and that its work is done after its session has left the list", async () => {
     const t = withMain(); talks.set("main","m"); await t.start(project,"main",{title:"조회",task:"고쳐 줘",tool:"claude",requestId:"r1"}); talks.set("new1","t1");
     sessions.find(s => s.id === "new1")!.title = "조회"; now += 40_000; done("new1"); expect((await t.read(project)).threads).toMatchObject([{id:"t1",title:"조회",state:"done"}]);
+    // Its CLI writes a little more when it ends.
+    now += 5000; sessions.find(s => s.id === "new1")!.state = "exited"; past = [talk("t1",{at:now})]; now += 1000; await t.read(project);
     // CCC keeps only the last sessions of a project.
     sessions = sessions.filter(s => s.id !== "new1"); work.delete("new1"); past = [talk("t1",{title:"고쳐 줘 (From the main conversation",at:now - 1000})];
     expect((await t.read(project)).threads).toMatchObject([{id:"t1",title:"조회",state:"done",runs:false}]);

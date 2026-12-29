@@ -89,6 +89,8 @@ await task("G40","한꺼번에 스레드 스물네 개",async t => {
             for (const text of said[title]) assert.equal(given(title,text),1,title + ": " + text); assert.equal(toldOf(title),1,"the ends of " + title + "\n" + reports.filter(r => r.includes(title)).join("\n"));
         }
         await back(); assert.equal(await list.locator("[data-thread]").count(),24); await shot("end");
+        // Those to which the user said more afterwards are at work for the user again.
+        const [,done] = /완료 (\d+)/.exec(await list.innerText()) ?? []; assert.ok(Number(done) >= 24 - new Set([...used,names[0][0]]).size,done + " of 24 are done");
         // CCC keeps the last sixteen sessions of a project. The threads keep their names and that they are done.
         for (const [title] of names) if (title !== closed) assert.equal((await row(title).innerText()).split("\n")[0],title);
     });
