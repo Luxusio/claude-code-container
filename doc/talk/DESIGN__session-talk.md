@@ -37,7 +37,8 @@ CLI가 죽거나 세션이 끝나도 CLI가 받지 않은 말은 지우지 않�
 | --- | --- | --- | --- |
 | Claude | `projects/<폴더>/<대화 ID>.jsonl` | `scripts/claude-link` 플러그인 | 공식 `PermissionRequest` 훅. 터미널의 물음과 나란히 있고 먼저 답한 쪽이 통한다. 터미널에서 답하면 Claude가 훅을 끝내지 않으므로, 기록에 그 단계의 결과가 생기면 닫는다 |
 | Codex | `sessions/<날짜>/rollout-*.jsonl` | `scripts/codex-link/run.mjs`가 `codex app-server`와 `codex --remote`를 함께 띄우고 둘째 클라이언트로 붙는다. 토큰을 아는 클라이언트만 받는다. 안 되면 평소처럼 `codex`만 띄운다. 컨테이너에서 이어 열 때 권한 옵션은 화면이 아니라 app-server에 설정으로 준다. Codex 0.180은 화면이 말하면 거절한다. 터미널에서 `/resume`으로 다른 대화를 열면 그 대화를 따라간다. 단, 아직 메모리에 남아 있는 이전 대화로 돌아가기만 하면 Codex가 알리지 않으므로, 거기서 말을 시작할 때까지 CCC의 메시지는 직전 대화로 간다 | app-server의 승인 요청. 비밀을 묻는 것은 터미널에서만 답한다 |
-| Antigravity | 없음 | 없음 | 터미널만 보인다 |
+| OpenCode | `~/.local/share/opencode`의 SQLite. 버전 1은 `message`와 `part`, 2는 `session_message`와 `session_part` | `scripts/opencode-link` 플러그인 | 플러그인이 듣는 물음에 페이지와 터미널에서 답한다. 먼저 답한 쪽이 통한다 |
+| Antigravity | `brain/<대화 ID>`의 기록 파일 | 쉬는 동안 터미널에 붙여 넣는다. 상태는 상태 줄이 알린다 | 터미널에서만 답한다 |
 
 컨테이너에는 새 폴더를 붙일 수 없으므로 통로의 파일을 프로필 폴더의 `claude/ccc-link`, `codex/ccc-link`에 둔다. Docker Desktop은 바꿔 쓴 파일을 컨테이너에 수십 초까지 늦게 보여 주지만 새 파일은 바로 보여 주므로(2026-12-24에 잼), 내용마다 새 폴더를 쓴다. Codex는 `ccc` 명령이 준비를 마친 뒤 마지막에 이 프로그램으로 바꿔 띄운다(`CCC_LINKED_CODEX`).
 

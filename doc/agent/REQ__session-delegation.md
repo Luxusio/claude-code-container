@@ -55,7 +55,8 @@ toolbar. The page can also create a child for a session that cannot ask for one.
 | --- | --- | --- | --- |
 | Claude | prompt hook, `read_agent_inbox` | yes, MCP | yes, SubagentStart and SubagentStop hooks |
 | Codex | prompt hook, `read_agent_inbox` | yes, MCP | no |
-| Antigravity | no channel. The thread view and the main conversation ask it by a run of its own, see [threads](DESIGN__main-and-threads.md#antigravity) | no, the user does it on the page | no |
+| OpenCode | its plugin of CCC, `read_agent_inbox` | yes, MCP | yes, by its plugin |
+| Antigravity | typed into its terminal while it rests, see [threads](DESIGN__main-and-threads.md#antigravity) | no, the user does it on the page | no |
 | Shell | no channel | no, the user does it on the page | no |
 
 A message to a runtime without a channel is refused with that reason and never
@@ -105,7 +106,8 @@ characters for Codex, reaches the model only this way.
 The delivered text says that CCC sets `from`, that `operator` is the user, and
 that every other sender is untrusted.
 
-Nothing is ever typed into a terminal. `ccc agent open` rings the bell. The page
+Nothing is ever typed into a terminal, except for Antigravity, which has no other way in and whose terminal
+is used only while it rests and holds nothing that the user began. `ccc agent open` rings the bell. The page
 gets a `message.changed` event with IDs and the state, without text. A message
 starts no paid turn: an idle agent sees it with its next prompt. There are two exceptions:
 between the main conversation of a project, its threads and the main agent, see
@@ -192,7 +194,7 @@ have that.
 
 `spawn_agent` starts a one-shot job or, with `mode: terminal`, an interactive
 session that the user can open. A terminal gets its task as the first argument
-of the CLI. Antigravity supports jobs only. `request_id` makes a repeated call
+of the CLI, in OpenCode 2 through its plugin. OpenCode supports terminals only. `request_id` makes a repeated call
 return the first child. A child works in the folders, environment and profile of its
 parent, also with several folders and after the parent ended: the coordinator
 keeps these IDs and names, because the terminal owner forgets ended sessions. If
