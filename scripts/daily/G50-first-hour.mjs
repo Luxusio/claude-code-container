@@ -63,7 +63,7 @@ await task("G50","처음 온 백엔드 개발자의 한 시간",async t => {
                 w.enter("clear; ccc claude --permission-mode default"); await shows(/Make auto mode|for shortcuts/,120000);
                 if (/Make auto mode/.test(tail())) { await delay(800); w.type("\x1b[B"); await yes(); await shows(/for shortcuts/); }
                 await delay(1500); w.type("테스트가 왜 실패하는지 찾아서 고쳐 줘"); await yes(); await shows(/Do you want to proceed/); await yes();
-                await shows(/edit to Discount\.java/); assert.ok(read(at + "Discount.java").includes(mistake)); assert.match(tail(),/percent \/ 100/); await yes();
+                await shows(/edit to Discount\.java/); assert.ok(read(at + "Discount.java").includes(mistake)); await shows(/percent \/ 100/,3000); await yes();
                 await shows(/edit to OrderService\.java/); await yes(); await shows(/edit to build\.gradle/); assert.ok(!read("build.gradle").includes("5.11.0")); await yes(); await shows(/고쳤습니다/);
                 assert.ok(read(at + "Discount.java").includes("쿠폰 할인: 진행 중"),"the own change is still there");
             });
@@ -108,17 +108,17 @@ await task("G50","처음 온 백엔드 개발자의 한 시간",async t => {
         await t.step("a thread on this computer asks before every change, and one is refused",async () => {
             await t.session(page,"order-service","claude"); await delay(5000);
             if (await button("터미널에서 답하기").isVisible()) { await button("터미널에서 답하기").click(); await t.sees(page,"Make auto mode"); await page.locator(".xterm:visible").click(); await delay(500); await page.keyboard.press("ArrowDown"); await delay(400); await page.keyboard.press("Enter"); await t.sees(page,"manual mode on"); await button("대화로 보기").click(); }
-            await page.getByPlaceholder("무엇을 할까요?").click(); await page.keyboard.insertText("테스트가 왜 실패하는지 찾아서 고쳐 줘"); await page.keyboard.press("Enter");
+            await page.locator(".term:visible").getByLabel("세션에 할 말").click(); await page.keyboard.insertText("테스트가 왜 실패하는지 찾아서 고쳐 줘"); await page.keyboard.press("Enter");
             const main = page.locator("main"), allow = async what => { await main.getByText(what).filter({visible:true}).last().waitFor(); await button("허락").click(); };
             await allow("./gradlew test"); await main.getByText(right).first().waitFor(); await t.picture(page,"4-change"); assert.ok(read(at + "Discount.java").includes(mistake)); await allow(right); await allow(/multiplyExact/);
             await main.getByText("5.11.0").first().waitFor(); await button("거절").click(); await main.getByText("고쳤습니다",{exact:false}).last().waitFor(); assert.ok(!read("build.gradle").includes("5.11.0")); assert.equal(await test(),0);
         });
         await t.step("멈추기 stops it",async () => {
-            await page.getByPlaceholder("무엇을 할까요?").click(); await page.keyboard.insertText("전체를 정리해 줘"); await page.keyboard.press("Enter"); await button("허락").click(); await delay(1500); await button("멈추기").click(); await page.getByText("멈췄습니다").waitFor({timeout:8000});
+            await page.locator(".term:visible").getByLabel("세션에 할 말").click(); await page.keyboard.insertText("전체를 정리해 줘"); await page.keyboard.press("Enter"); await button("허락").click(); await delay(1500); await button("멈추기").click(); await page.getByText("멈췄습니다").waitFor({timeout:8000});
         });
         await t.step("one change is taken back, the wrong one comes back, and the rest is committed under the own name",async () => {
             await page.getByRole("button",{name:/^변경/}).filter({visible:true}).first().click(); await page.getByText(/작업 중인 변경 \d개/).first().click();
-            const back = async file => { await page.getByText(file,{exact:true}).filter({visible:true}).first().hover(); await page.getByRole("button",{name:"이 파일의 변경 되돌리기"}).filter({visible:true}).first().click(); await page.getByText(new RegExp(file.replace(".","\\.") + " 파일을 바뀌기 전으로 되돌렸습니다")).waitFor(); };
+            const undo = "이 파일의 변경 되돌리기", back = async file => { const name = page.getByText(file,{exact:true}).filter({visible:true}).first(); await name.hover(); await name.locator(`xpath=ancestor::*[.//button[@aria-label="${undo}"]][1]`).getByRole("button",{name:undo}).click(); await page.getByText(new RegExp(file.replace(".","\\.") + " 파일을 바뀌기 전으로 되돌렸습니다")).waitFor(); };
             await back("Discount.java"); assert.ok(!read(at + "Discount.java").includes("진행 중")); await button("되돌린 변경 다시 가져오기").click(); await until(() => read(at + "Discount.java").includes("진행 중"),"the own change is back",8000); assert.ok(read(at + "Discount.java").includes(right));
             await delay(800); await back("OrderService.java"); assert.deepEqual(changed(),[at + "Coupon.java",at + "Discount.java"]);
             await page.getByPlaceholder("무엇을 바꿨는지 적어 두세요").fill("할인 계산 고침"); await button("변경 저장").click(); await page.getByText("변경을 이 컴퓨터에 저장했습니다.").waitFor(); await t.picture(page,"5-committed");
