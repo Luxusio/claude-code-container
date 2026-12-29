@@ -10,6 +10,7 @@ import { runtimes } from "../app/labels";
 import { button, iconButton, setButton } from "../ui/atoms/button";
 import { input, textarea, tooLong } from "../ui/atoms/input";
 import { h } from "../ui/element";
+import { pressing } from "../ui/organisms/late";
 import { draw as drawEntry, result, holdAsked, isAsked, type Acts, type Around } from "./entry";
 import { joined, missedText, statusText, type Conversation, type Entry, type Going, type Page } from "./model";
 
@@ -57,6 +58,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
     root.classList.add("assistant");
     root.replaceChildren(h("header",{},title,back,finder,terminal),search,problem,log,missed,h("div",{class:"talk-now"},status,unlock,stop),over,h("div",{class:"talk-write"},field,talk,submit),begin);
     unlock.hidden = stop.hidden = terminal.hidden = true;
+    const pressed = pressing(log,() => { draw(); });
 
     const reader = reading.reader({of:() => "all",place:problem,every:() => calm ? 30000 : 5000,
         events:["assistant.changed","task.changed","session.*","agent.*","inbox.changed","project.*","automation.rules"],
@@ -110,7 +112,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         busy = true;
         draw();
         try { await app.change({about:"메인 에이전트 " + about,done:() => undefined,run:send => reader.during(() => run(send))}); }
-        catch (error) { app.failed(error,{check:reader.refresh}); }
+        catch (error) { app.failed(error,{about:"‘" + about + "’:",check:reader.refresh}); }
         finally { busy = false; draw(); }
     }
     /** What is typed or on its way outlives the page. */
@@ -199,6 +201,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
             if (words.value.trim() !== wanted || search.hidden) return;
             found = page;
             draw();
+            log.scrollTop = found ? 0 : log.scrollHeight;
         } catch (error) { app.failed(error); }
     }
     const isAtEnd = () => log.scrollHeight - log.scrollTop - log.clientHeight < 40;
@@ -212,7 +215,8 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
     /** What did not change stays in place, with the focus and with what was typed there. `toEnd`: the user did something at the end. */
     function draw(toEnd = false) {
         const now = reader.value();
-        if (!now) return;
+        // A card that is made anew under a press never gets its click.
+        if (!now || pressed() && !toEnd) return;
         const state = now.status.state, line = statusText({...now,entries:known});
         setText(status,line);
         unlock.hidden = state !== "setup";
@@ -263,8 +267,9 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         arrange(log,wanted);
         // The button that was pressed is gone with its question.
         if (had && (document.activeElement !== active || active === stop)) log.focus({preventScroll:true});
-        if (found) log.scrollTop = 0;
-        else if (stick) log.scrollTop = log.scrollHeight;
+        // What was found begins at its first line, see `look`, and stays where the user reads it.
+        if (found) return;
+        if (stick) log.scrollTop = log.scrollHeight;
         else if (grew) log.scrollTop = log.scrollHeight - below;
         saw();
     }

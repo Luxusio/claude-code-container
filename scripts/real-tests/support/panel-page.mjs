@@ -24,7 +24,7 @@ import { createProjectTalk } from "./web/threads/view";
 import { h } from "./web/ui/element";
 import { toast } from "./web/ui";
 
-const calls = [], said = [], failures = [], listeners = new Set(), rules = new Map(), opened = [], connected = new Set(), drawn = new Set();
+const calls = [], said = [], failures = [], named = [], listeners = new Set(), rules = new Map(), opened = [], connected = new Set(), drawn = new Set();
 let number = 0;
 const problem = ({code = "refused",text = "안 됩니다.",kind = "state",uncertain = false,details},action,params) => new RequestError(code,text,details,{kind,uncertain,action,about:aboutOf(params)});
 function send(action,params = {},signal) {
@@ -41,7 +41,7 @@ function send(action,params = {},signal) {
     });
 }
 const say = text => { said.push(text); };
-const fail = (error,more = {}) => { const shown = explain(error); if (shown) failures.push(more.why ?? shown.text ?? String(error)); };
+const fail = (error,more = {}) => { const shown = explain(error); if (shown) { failures.push(more.why ?? shown.text ?? String(error)); named.push(more.about); } };
 const app = {request:send,say,failed:fail,confirm:async question => { said.push("? " + question.title); globalThis.t.questions.push(question.text); return globalThis.t.agrees; },select:scope => opened.push(["select",scope]),
     open:(panel,scope) => opened.push([panel,scope]),onEvents(types,handle) { const one = {types,handle}; listeners.add(one); return () => listeners.delete(one); },
     change:createChange({send,allow:async () => false,failed:fail,say,projectName:id => id,tell:content => said.push(content.text)})};
@@ -57,7 +57,7 @@ const shared = {app,connection,terminal,newSession() {},open:panel => opened.pus
 setPage({...shared,store});
 let host, talk, real, dock;
 const root = document.getElementById("panel");
-globalThis.t = {calls,said,failures,opened,questions:[],agrees:true,
+globalThis.t = {calls,said,failures,named,opened,questions:[],agrees:true,
     state(next) { state = {...state,...next}; },
     /** The page has read its list of projects. */
     projects() { for (const listener of [...drawn]) listener(); },
@@ -146,6 +146,8 @@ globalThis.t = {calls,said,failures,opened,questions:[],agrees:true,
     talk() { talk = createTalk(app,{terminal() {},changed() {}}); root.append(talk.root); },
     /** The conversations of a project, also a part of it. */
     threads(id) { if (!talk) { talk = createProjectTalk(app,() => h("div")); root.append(talk.root); talk.setVisible(true); } talk.show(store.project(id),true); },
+    /** The project page in its own panel, with the folders and settings of the project. */
+    async project(id) { host = createHost({id:"session",load:() => import("./web/sessions/view")},root,app,{project:id}); host.setVisible(true); await host.ready; },
     talkOf(project,id,shown = true) { talk.setVisible(true); talk.show(store.session(project,id),shown); }};
 `;
 
@@ -165,8 +167,10 @@ export async function openPanels(browser) {
         const t = name => (...given) => page.evaluate(([to,all]) => globalThis.t[to](...all),[name,given]);
         /** What was asked with this name, the earliest first. */
         const calls = action => page.evaluate(wanted => globalThis.t.calls.filter(c => c.action === wanted).map(({number,params,open,gone}) => ({number,params,open:!!open,gone:!!gone})),action);
-        return {page,errors,calls,...Object.fromEntries(["state","on","answer","fail","tell","panel","edit","add","put","scope","visible","close","dirty","talk","talkOf","threads","sidebar","go","toast","pluginView","terminal","newSession","middle","relink","row","dock","dockOpen","settings","leaveMenu","bell","beside","projects","newHome","newProject","changed","surface"].map(name => [name,t(name)])),
+        return {page,errors,calls,...Object.fromEntries(["state","on","answer","fail","tell","panel","edit","add","put","scope","visible","close","dirty","talk","talkOf","threads","project","sidebar","go","toast","pluginView","terminal","newSession","middle","relink","row","dock","dockOpen","settings","leaveMenu","bell","beside","projects","newHome","newProject","changed","surface"].map(name => [name,t(name)])),
             said:() => page.evaluate(() => globalThis.t.said), failures:() => page.evaluate(() => globalThis.t.failures), opened:() => page.evaluate(() => globalThis.t.opened),
+            /** What the failures were said to be about. */
+            named:() => page.evaluate(() => globalThis.t.named),
             agrees:yes => page.evaluate(value => { globalThis.t.agrees = value; },yes),
             /** The next one that waits for its answer. */
             async open(action,at = 0) {

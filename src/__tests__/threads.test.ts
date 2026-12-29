@@ -74,6 +74,12 @@ it("does not keep a main conversation that ended before anything was said", asyn
     expect((await shown(t)).map(([id]) => id).sort()).toEqual(["asks","talk"]);
 });
 
+it("finds a main conversation that runs without reading what was before", async () => {
+    session("main"); const past = vi.fn(async () => ({talks:[],incomplete:false})), t = createThreads({...ports(),past}); t.setMain(project,"main","claude");
+    expect(await t.earlier(project)).toMatchObject({session:{id:"main"},tool:"claude",runs:true}); expect(past).not.toHaveBeenCalled();
+    sessions[0].state = "exited"; expect(await t.earlier(project)).toMatchObject({session:{id:"main"},runs:false}); expect(past).toHaveBeenCalled();
+});
+
 it("goes on with the main conversation after its session has left the list", async () => {
     const t = withMain(); talks.set("main","talk"); past = [talk("talk"),talk("other")];
     await t.read(project);

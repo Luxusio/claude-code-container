@@ -38,6 +38,7 @@ export const parts = {
         assert.equal(first,again);
         assert.notEqual(first,other);
         assert.equal(await message.inputValue(),"둘");
+        assert.equal((await t.named())[0],"‘메시지’:");
     },
     async "what CCC wrote for the agent says why it is not in the language of the user"(t) {
         await begin(t);
@@ -47,5 +48,25 @@ export const parts = {
         const said = t.page.getByText("AI가 읽는 글이라 영어로 씁니다.");
         await said.waitFor();
         assert.equal(await said.count(),1);
+    },
+    async "a click on a child counts while the list changes, and the focus goes to no other action of it"(t) {
+        const {turn} = await begin(t), child = (id,phase,title = id) => ({...session(id),title,agent:{phase,job:true}});
+        const list = async next => { await t.state({sessions:[session("a"),next]}); await t.page.evaluate(() => { globalThis.t.changed(); }); await t.settle(); };
+        await t.state({sessions:[session("a"),child("c","running")]});
+        await t.on("messageList",{answer:{...view("a"),others:[{id:"c",receives:true,linked:false,relation:"child"}]}});
+        await turn("b");
+        await turn("a");
+        await t.page.locator("summary",{hasText:"자식 세션"}).click();
+        const open = t.page.getByRole("button",{name:"열기",exact:true}), {x,y,width,height} = await open.boundingBox();
+        await t.page.mouse.move(x + width / 2,y + height / 2);
+        await t.page.mouse.down();
+        await list(child("c","running","다른 이름"));
+        await t.page.mouse.up();
+        await t.settle();
+        assert.deepEqual((await t.opened()).at(-1),["select",{project:"p",session:"c"}]);
+        await t.page.getByText("다른 이름").first().waitFor();
+        await t.page.getByRole("button",{name:"취소",exact:true}).focus();
+        await list(child("c","completed"));
+        assert.equal(await t.page.evaluate(() => document.activeElement.className),"msgs-list");
     },
 };

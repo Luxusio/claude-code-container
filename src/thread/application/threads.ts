@@ -103,13 +103,17 @@ export function createThreads(ports: Ports) {
         const all = sessions.filter(s => s.id === own.session || s.restored === own.session || conversation !== undefined && talks.get(s.id) === conversation);
         return all.sort((a,b) => Number(runs(b)) - Number(runs(a)) || (b.createdAt ?? 0) - (a.createdAt ?? 0))[0] as ListedSession | undefined;
     }
+    /** Those that can be the main one or a thread. */
+    function countedOf(all: ListedSession[], talks: Map<string,string>) {
+        // While a session starts, its claim is listed before its terminal is, like one of another program. But CCC knows its conversation.
+        const listed = all.filter(s => (s.source === "ccc" || talks.has(s.id)) && isTalk(s.refs.runtime) && s.origin !== "agent");
+        return listed.filter(s => s.mode !== "pipe" || isRun(s) && talks.has(s.id));
+    }
     /** All threads as they are now, the newest first. Nothing of it is stored. */
     async function look(project: string): Promise<Look> {
         // In this order: a conversation that is opened meanwhile is in both, and never in neither.
         const past = await ports.past(project), all = await ports.list(project), talks = ports.conversations(all.map(s => s.id)), open = new Set(talks.values());
-        // While a session starts, its claim is listed before its terminal is, like one of another program. But CCC knows its conversation.
-        const listed = all.filter(s => (s.source === "ccc" || talks.has(s.id)) && isTalk(s.refs.runtime) && s.origin !== "agent");
-        const sessions = listed.filter(s => s.mode !== "pipe" || isRun(s) && talks.has(s.id));
+        const sessions = countedOf(all,talks);
         let state = store(project).read();
         const main = mainOf(state,sessions,talks), conversation = main && talks.get(main.id);
         if (main && state.main && (main.id !== state.main.session || conversation !== undefined && conversation !== state.main.conversation)) {
@@ -446,7 +450,12 @@ export function createThreads(ports: Ports) {
             return false;
         },
         /** The session that was the main one, or its conversation, to go on with. */
-        async earlier(project: string) { return (await look(project)).main; },
+        async earlier(project: string): Promise<Look["main"]> {
+            const all = await ports.list(project), talks = ports.conversations(all.map(s => s.id)), state = store(project).read(), session = mainOf(state,countedOf(all,talks),talks);
+            // While it runs, nothing of the past can take its place, and reading that takes seconds.
+            if (session && session.id === state.main?.session && runs(session)) return {session,tool:session.refs.runtime,runs:true};
+            return (await look(project)).main;
+        },
         stop(project: string, is: boolean) {
             store(project).update(s => { if (is) s.stopped = true; else { delete s.stopped; s.turns = automaticTurns; } });
             ports.changed(project);

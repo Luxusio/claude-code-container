@@ -131,7 +131,7 @@ export const parts = {
         assert.match(await active(),/^이름 3, /,"back in the list the thread has the focus that was open");
         await news(read([thread("a",{title:"끝",state:"done"}),thread("b")]));
         const done = t.page.locator('[data-action="done-threads"]');
-        assert.equal(await done.evaluate(e => e === document.activeElement),true,"the folded group has it when the thread goes in there");
+        assert.equal(await t.page.evaluate(() => document.activeElement.className),"thread-list","the thread is folded away, and the group is another action");
         await done.press("Enter");
         assert.equal(await done.evaluate(e => e === document.activeElement),true);
         await row("a").waitFor();
@@ -152,13 +152,88 @@ export const parts = {
         await t.page.waitForTimeout(300);
         assert.deepEqual(await goesOn.evaluate(e => [e.checked,e === document.activeElement]),[false,true]);
     },
+    async "a long name of a project makes the empty field for words no higher"(t) {
+        await t.page.setViewportSize({width:380,height:600});
+        await t.state({projects:[{...project("p"),name:"아주 긴 이름의 프로젝트 ".repeat(8)}]});
+        await t.on("threadRead",{answer:read([])});
+        await t.on("environmentList",{answer:{effective:{profile:"default"}}});
+        await t.threads("p");
+        await t.settle();
+        assert.ok(await t.page.locator(".thread-main").getByLabel("세션에 할 말").evaluate(e => e.getBoundingClientRect().height) < 50);
+    },
     async "on a narrow screen the focus goes to the other side with the user"(t) {
         await t.page.setViewportSize({width:380,height:600});
         await begin(t,read([thread("a")]));
         const active = () => t.page.evaluate(() => document.activeElement.ariaLabel ?? document.activeElement.textContent);
         await t.page.getByRole("button",{name:/^스레드 1/}).press("Enter");
-        assert.equal(await active(),"메인 대화 보기");
+        assert.equal(await active(),"스레드");
         await t.page.keyboard.press("Enter");
-        assert.equal(await active(),"스레드 1");
+        assert.equal(await active(),"스레드","a second Enter does not go back");
+        await t.page.getByRole("button",{name:"메인 대화 보기"}).press("Enter");
+        assert.equal(await t.page.evaluate(() => document.activeElement.role),"log");
+    },
+    async "the switch shows what is saved after an answer got lost, and nothing of another project"(t) {
+        const {page} = await begin(t,read([])), goesOn = t.page.getByRole("switch",{name:/스스로 이어서/});
+        await t.page.getByRole("tab",{name:"정보"}).click();
+        await t.on("threadStop",{held:true});
+        await goesOn.click();
+        await t.on("threadRead",{answer:read([],{stopped:true})});
+        await t.fail((await t.open("threadStop")).number,{code:"unconfirmed",kind:"unsure"});
+        await t.page.waitForTimeout(300);
+        await t.settle();
+        assert.equal(await goesOn.isChecked(),false,"it was saved, only the answer got lost");
+        assert.deepEqual(await t.named(),["‘스스로 이어서 일하기’:"],"the message stays, and says what it is about");
+        await goesOn.click();
+        const {number} = await t.open("threadStop");
+        await page("q");
+        await t.page.getByRole("tab",{name:"정보"}).click();
+        await t.settle();
+        assert.equal(await goesOn.isChecked(),false);
+        await t.fail(number,{code:"refused"});
+        await t.settle();
+        assert.equal(await goesOn.isChecked(),false);
+        assert.equal(await goesOn.getAttribute("aria-busy"),null);
+    },
+    async "all that is said while a container is not ready waits for one answer"(t) {
+        await begin(t,read([]));
+        const main = t.page.locator(".thread-main"), field = main.getByLabel("세션에 할 말"), here = main.getByRole("button",{name:"이 컴퓨터에서 실행"});
+        await t.page.setViewportSize({width:390,height:400});
+        await t.on("threadSay",{failure:{code:"engine-unavailable",text:"Docker가 꺼져 있습니다."}});
+        await t.on("environmentReady",{answer:{ready:false,reason:"unavailable",code:"engine-unavailable"}});
+        for (const text of ["하나","둘","셋"]) { await field.fill(text); await field.press("Enter"); await t.settle(); }
+        await here.first().waitFor();
+        assert.equal(await main.getByText("아직 보내지 않았습니다").count(),3);
+        assert.equal(await here.count(),1);
+        assert.equal(await field.evaluate(e => e.getBoundingClientRect().bottom <= innerHeight),true,"the place to write is in sight");
+        await t.on("threadSay",{held:true});
+        await here.press("Enter");
+        await t.open("threadSay",2);
+        assert.deepEqual((await t.calls("threadSay")).slice(-3).map(c => [c.params.text,c.params.here]),[["하나",true],["둘",true],["셋",true]]);
+        assert.equal(await main.getByText("아직 보내지 않았습니다").count(),0);
+        assert.equal(await t.page.evaluate(() => document.activeElement.role),"log");
+    },
+    async "the focus and a click stay with the folders of a project while they change"(t) {
+        const folder = id => ({id,path:"/" + id,state:"ready"}), of = (name,...ids) => ({id:"p",name,checkouts:ids.map(folder)});
+        await t.state({projects:[of("p","a","b")]});
+        await t.on("threadRead",{answer:read([])});
+        await t.project("p");
+        await t.page.getByRole("tab",{name:"정보"}).click();
+        const active = () => t.page.evaluate(() => document.activeElement.textContent), next = async project => { await t.state({projects:[project]}); await t.page.evaluate(() => { globalThis.t.changed(); }); await t.settle(); };
+        const name = t.page.locator(".overview-head button");
+        await name.focus();
+        await next(of("새 이름","a","b"));
+        assert.equal(await active(),"새 이름");
+        const off = t.page.getByRole("button",{name:"연결 해제"});
+        const {x,y,width,height} = await off.nth(1).boundingBox();
+        await t.page.mouse.move(x + width / 2,y + height / 2);
+        await t.page.mouse.down();
+        await next(of("또 다른 이름","a","b"));
+        await t.page.mouse.up();
+        await t.settle();
+        assert.deepEqual((await t.said()).filter(s => s.startsWith("?")),["? 연결을 해제할까요?"]);
+        await name.getByText("또 다른 이름").waitFor();
+        await off.nth(1).focus();
+        await next(of("또 다른 이름","a"));
+        assert.equal(await t.page.evaluate(() => document.activeElement.className),"thread-about");
     },
 };

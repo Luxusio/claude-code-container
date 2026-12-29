@@ -148,6 +148,30 @@ export const parts = {
         assert.deepEqual(await t.page.evaluate(() => document.activeElement.getAttribute("aria-label")),"메인 에이전트와 나눈 대화");
         assert.equal(await waits.count(),0);
     },
+    async "what was found in the conversation stays where it is read, and a press on it counts, while the main agent works"(t) {
+        const entries = Array.from({length:60},(_,i) => ({id:"e" + i,at:i + 1,kind:"answer",text:"말 " + i})), work = {id:"w",at:99,kind:"work",project:"p",session:"s",text:"고치기"};
+        const read = (state,more) => ({agreed:true,status:{state},working:0,missed:{done:0,attention:0,questions:0,answers:0},entries:[...entries,work],more:false,work:{s:more},rules:{}});
+        await begin(t);
+        await t.on("assistantSeen",{answer:null});
+        const news = async (...given) => { await t.on("assistantRead",{answer:read(...given)}); await t.tell("assistant.changed"); await t.page.waitForTimeout(300); await t.settle(); };
+        await news("idle",{state:"doing"});
+        await t.page.getByRole("button",{name:"메인 에이전트와 나눈 대화"}).click();
+        const row = t.page.locator('[data-kind="work"]').getByRole("button").first(), {x,y,width,height} = await row.boundingBox();
+        await t.page.mouse.move(x + width / 2,y + height / 2);
+        await t.page.mouse.down();
+        await news("idle",{state:"done"});
+        await t.page.mouse.up();
+        assert.deepEqual((await t.opened()).at(-1),["select",{project:"p",session:"s"}]);
+        await t.on("assistantSearch",{answer:{entries,more:false,work:{},rules:{}}});
+        await t.page.getByRole("button",{name:"대화에서 찾기"}).click();
+        await t.page.getByRole("searchbox",{name:"대화에서 찾기"}).fill("말");
+        const log = t.page.getByRole("log");
+        await log.locator(".talk-result").first().waitFor();
+        assert.equal(await log.evaluate(e => e.scrollTop),0);
+        await log.evaluate(e => { e.scrollTop = 200; });
+        await news("thinking",{state:"done"});
+        assert.equal(await log.evaluate(e => e.scrollTop),200);
+    },
     async "a main agent that is not installed comes with the button that its words name"(t) {
         await begin(t);
         const entries = [{id:"n",at:2,kind:"system",what:"failed",code:"runtime-missing"}];
