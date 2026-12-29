@@ -28,6 +28,7 @@ import { contextMenu } from "../ui/context";
 import { toggle } from "../ui/atoms/toggle";
 import { toolIcon } from "../ui/atoms/icon";
 import { listMenu } from "../ui/molecules/menu";
+import { workComputer } from "../app/within";
 import { tabs } from "../ui/molecules/tabs";
 import { pressing } from "../ui/organisms/late";
 import { groups, isElsewhere, lineOf, isAsked, madeBy, stateWords, talksHere, terminalsOf, wordOf, type Read, type ShownThread, type State } from "./model";
@@ -137,7 +138,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
                 // They have asked for another look, and it would only have to be prepared.
                 else if (tried && state === "prepare") go();
             },local:() => { end(() => { done(true); }); }});
-            const about = h("p",{class:"ui-quiet"},"AI가 일할 격리된 공간(Docker 컨테이너)이 준비되면 보냅니다." + (canMove ? " ‘이 컴퓨터에서 실행’은 그 공간 없이 바로 시작하고, AI가 내 권한으로 이 컴퓨터의 파일과 프로그램을 씁니다." : ""));
+            const about = h("p",{class:"ui-quiet"},"AI가 일할 격리된 공간(Docker 컨테이너)이 준비되면 보냅니다." + (canMove ? " ‘" + workComputer() + "에서 실행’은 그 공간 없이 바로 시작하고, AI가 내 권한으로 " + workComputer() + "의 파일과 프로그램을 씁니다." : ""));
             box.append(about,looks,container.root,button("보내지 않기",() => { end(() => { failed(new RequestError("aborted","The user did not want to send it.")); }); },{kind:"quiet"}));
             box.dataset.fixed = String(!canMove);
             box.dataset.project = shownFor;

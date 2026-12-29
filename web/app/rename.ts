@@ -9,5 +9,5 @@ export function rename(app: App, {title,about,name,hint,back,submit}: {title: st
     submit(name: string): Promise<void>}) {
     const control = input({value:name,max:200});
     control.required = hint === undefined;
-    return form({title,about,action:"저장",back,body:[field("이름",control,{hint}).root],submit:() => submit(control.value),failed:error => failure(app,error)});
+    return form({title,about,action:"저장",back,opened() { queueMicrotask(() => { control.select(); }); },body:[field("이름",control,{hint}).root],submit:() => submit(control.value),failed:error => failure(app,error)});
 }
