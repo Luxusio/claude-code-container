@@ -32,7 +32,7 @@ await task("D2","컨테이너에서 Claude와 Codex",async t => {
                 terminal.enter("clear; ccc claude"); await terminal.sees(/bypass permissions on|for shortcuts/,120000); await delay(2000);
                 terminal.type("안녕"); await delay(400); terminal.enter(); await terminal.sees("답: 안녕");
                 await page.locator(".tree .project",{hasText:"가게 shop"}).click();
-                await page.locator(".tree").getByText("안녕").first().click(); await log.getByText("답: 안녕").first().waitFor(); await t.picture(page,"podman-1-from-terminal");
+                await page.locator("main").getByText("안녕",{exact:true}).first().click(); await log.getByText("답: 안녕").first().waitFor(); await t.picture(page,"podman-1-from-terminal");
                 assert.equal(containers(t.home).length,1);
             });
             await t.step("once it ended, the page cannot go on in Podman and says what to do",async () => {

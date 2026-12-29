@@ -2877,6 +2877,19 @@ describe("docker.ts module exports", () => {
             })).toHaveLength(1);
         });
 
+        it("does not start a container whose socket of Podman is gone, and names the way to get it", () => {
+            _setRuntimeInfoForTest({ runtime: "podman" });
+            const inspected = JSON.parse(fullCredentialMountsJson());
+            inspected.State = { Running: false };
+            inspected.Mounts.find((mount: { Destination: string }) => mount.Destination === "/var/run/docker.sock").Source = "/run/podman/podman.sock";
+            mockReplacementRuntime(JSON.stringify(inspected), { identityRunning: false, startTransitionsToRunning: true });
+            const usual = mockExistsSync.getMockImplementation();
+            mockExistsSync.mockImplementation((...args: unknown[]) => String(args[0]) === "/run/podman/podman.sock" ? false : usual?.(...args));
+
+            expect(() => startProjectContainer(projectPath, ensureDirs)).toThrow(/enable --now podman\.socket/);
+            expect(spawnSyncMock.mock.calls.some((c: unknown[]) => ["start", "rm", "run"].includes((c[1] as string[])[0]))).toBe(false);
+        });
+
         it("removes nothing before the user agreed, although the session guard allows it", () => {
             mockExistsSync.mockReturnValue(false);
             mockReplacementRuntime(JSON.stringify({
