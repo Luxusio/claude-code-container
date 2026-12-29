@@ -210,14 +210,14 @@ describe("setup of a container that runs already", () => {
         expect(setup.finish).not.toHaveBeenCalled();
     });
 
-    it.each([[137, false, 1], [137, true, 0], [1, false, 0]] as const)("says that the container is gone: exit code %s, answers %s", async (status, answers, said) => {
+    it.each([[137, false, 1], [137, true, 0], [255, false, 1], [255, true, 0], [1, false, 0]] as const)("says that the container is gone: exit code %s, answers %s", async (status, answers, said) => {
         const f = fixture({running: true});
         f.ports.containerAnswers = id => { f.events.push("asked"); return id === "final-id" && answers; };
         vi.mocked(f.ports.launchCommand).mockImplementation(async () => { f.events.length = 0; return status; });
         await expect(f.exec("/repo", ["codex"])).resolves.toBe(status);
         expect(vi.mocked(f.ports.report).mock.calls.filter(([report]) => report.kind === "container-lost")).toHaveLength(said);
         // The end of the last session stops the container itself.
-        expect(f.events).toEqual([...(status === 137 ? ["asked"] : []), "restore", "dispose", "cleanup"]);
+        expect(f.events).toEqual([...(status !== 1 ? ["asked"] : []), "restore", "dispose", "cleanup"]);
     });
 
     it("ends quietly when the container was removed while the session was about to stop it", async () => {
