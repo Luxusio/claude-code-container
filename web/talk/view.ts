@@ -443,6 +443,15 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         again = setTimeout(draw,rest);
         return false;
     }
+    /** A container can install the tools of the project for minutes before the program starts. Only the terminal shows how far that is. */
+    let later: ReturnType<typeof setTimeout> | undefined;
+    function isSlow() {
+        const rest = (session?.createdAt ?? Date.now()) + 10_000 - Date.now();
+        clearTimeout(later);
+        if (rest <= 0) return true;
+        later = setTimeout(draw,rest);
+        return false;
+    }
     /** Claude takes words only when nothing is open in its terminal, such as the list of `/model`, and nothing works there, such as `/compact` or a `!command`. Nobody says which. Usually that is at once. */
     let handed: {id: string; at: number} | undefined;
     function isHeld({id,state}: ReturnType<typeof pending>[number]) {
@@ -514,12 +523,13 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         for (const own of arrived) mine.own.delete(own.id);
         if (arrived.length) rooms.save();
         // Its program may end before it says a word, for example because it could not be installed. Then nothing more comes of what was said.
+        const slow = begins && !waits && open.length > 0 && isSlow();
         const isDead = (own: (typeof open)[number]) => (own.state === "sending" || own.state === "unsure") && own.session !== undefined && own.session === session?.id && (session.state === "exited" || session.state === "lost");
-        for (const own of open) put("own:" + own.id,own.state + isDead(own) + isHeld(own) + canSay + begins + waits + opening?.held + (own.failed ?? ""),() => {
+        for (const own of open) put("own:" + own.id,own.state + isDead(own) + isHeld(own) + canSay + begins + waits + slow + opening?.held + (own.failed ?? ""),() => {
             // Whoever sees it go and closes the page at once must not find it again.
             const drop = button("지우기",async () => { if (await takeBack(own,target(),isDead(own))) { await settled(); draw(); } },{kind:"quiet"});
             const again = canSay && button(own.state === "kept" ? "보내기" : "다시 보내기",() => repeat(own,target(),isDead(own)),{kind:"quiet"});
-            const note = own.state === "failed" ? [own.failed!,!own.isCommand && nextButton(app,own.next,place()),own.isCommand ? !!session && button("터미널 열기",acts.terminal,{kind:"quiet"}) : again,drop] : isDead(own) ? ["답하기 전에 프로그램이 끝났습니다" + (session!.exitCode ? " (종료 코드 " + session!.exitCode + ")" : "") + ". 터미널에 까닭이 남아 있습니다.",button("까닭 보기",acts.terminal,{kind:"quiet"}),again,drop] : (own.state === "unsure" || own.state === "sending") && begins ? [waits ? "터미널에서 먼저 답하면 전달됩니다." : "시작하면 전달합니다."] : own.state === "unsure" ? ["전달됐는지 확인하지 못했습니다.",again,drop]
+            const note = own.state === "failed" ? [own.failed!,!own.isCommand && nextButton(app,own.next,place()),own.isCommand ? !!session && button("터미널 열기",acts.terminal,{kind:"quiet"}) : again,drop] : isDead(own) ? ["답하기 전에 프로그램이 끝났습니다" + (session!.exitCode ? " (종료 코드 " + session!.exitCode + ")" : "") + ". 터미널에 까닭이 남아 있습니다.",button("까닭 보기",acts.terminal,{kind:"quiet"}),again,drop] : (own.state === "unsure" || own.state === "sending") && begins ? slow ? ["아직 시작하는 중입니다. 도구를 처음 설치하면 몇 분 걸릴 수 있습니다. 시작하면 전달합니다.",button("터미널 열기",acts.terminal,{kind:"quiet"})] : [waits ? "터미널에서 먼저 답하면 전달됩니다." : "시작하면 전달합니다."] : own.state === "unsure" ? ["전달됐는지 확인하지 못했습니다.",again,drop]
                 : own.state === "refused" ? ["세션이 이 말을 받지 않았습니다. 직접 만든 훅이 막았다면 터미널에 까닭이 있습니다.",button("까닭 보기",acts.terminal,{kind:"quiet"}),again,drop]
                 : own.state === "kept" ? ["앞의 일이 끊겨 보내지 않았습니다.",again,drop]
                 : isHeld(own) ? ["아직 전달되지 않았습니다. 터미널에서 하는 일이 끝나거나 거기 열려 있는 목록이나 창을 닫으면 전달됩니다.",button("터미널 열기",acts.terminal,{kind:"quiet"})]

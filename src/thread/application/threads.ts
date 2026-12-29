@@ -19,6 +19,8 @@ export interface ListedSession {
     /** Missing: the one that was asked about. */
     project?: string;
     id: string; title: string; label?: string; source: string; state: string; mode?: string; exitCode?: number; origin?: string; completed?: boolean; closed?: number; createdAt?: number; restored?: string;
+    /** Its CLI tells the server what it does. Missing in a session that a window opened while no server ran. */
+    agent?: object;
     activity?: {state: string; since: number}; subagents?: {state: string}[];
     refs: {runtime: string; environment?: string; profile?: string; cwdRef?: string; folder?: string; checkouts?: string[]};
 }
@@ -130,8 +132,10 @@ export function createThreads(ports: Ports) {
             const best = all.sort((a,b) => Number(runs(b)) - Number(runs(a)) || (b.createdAt ?? 0) - (a.createdAt ?? 0))[0];
             // A main conversation that ended before anything was said, for example at the sign-in. There is nothing to go on with.
             const isEmpty = !runs(best) && nameOf(best) === mainTitle && !talks.has(best.id);
+            // The user typed `ccc` while no server ran, so nobody heard of a conversation. If there was one, it is among the ones of before.
+            const isUnheard = best.state === "exited" && !best.agent && takesMessages(best.refs.runtime) && !talks.has(best.id) && !given.has(best.id) && ports.registry(best.project ?? project)?.wrote(best.id) === undefined;
             // Closing ends the program. The conversation can go on, like the ones of before.
-            return best.completed || isEmpty || isShut(best) && !talks.has(best.id) ? [] : [{key,best,session:best.id,keys:[...new Set([key,...all.flatMap(s => [s.id,s.restored ?? s.id])])]}];
+            return best.completed || isEmpty || isUnheard || isShut(best) && !talks.has(best.id) ? [] : [{key,best,session:best.id,keys:[...new Set([key,...all.flatMap(s => [s.id,s.restored ?? s.id])])]}];
         });
         // First, because a session that was opened again takes over only what still counts.
         if (state.notes.some(n => n.work?.old)) state = store(project).update(s => { dropGone(s,new Set(chosen.flatMap(c => c.keys))); return structuredClone(s); });

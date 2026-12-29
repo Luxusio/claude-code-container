@@ -174,6 +174,22 @@ it("goes on sending the user to the terminal when the same wait is noticed once 
     expect(await shows("working",3)).toBe(false); expect(await shows("waiting",4)).toBe(false); talk.dispose();
 });
 
+it("leads to the terminal when a start takes long, and says nothing of that before", async () => {
+    vi.useFakeTimers({toFake:["Date","setTimeout","clearTimeout"]});
+    try {
+        const terminal = vi.fn(), its = opened({key:"slow",say:vi.fn(async () => "first")}), own = app(), talk = createTalk(own.app,{terminal,changed() {}}), root = inPage(talk.root), settled = () => vi.advanceTimersByTimeAsync(20);
+        own.app.change = (async ({run}: {run(send: unknown): Promise<unknown>}) => ({value:await run(async () => ({value:{taken:false}}))})) as never;
+        own.app.request = ((_: string, {wait}: {wait: number}) => wait ? new Promise(() => undefined) : Promise.resolve({state:"1",entries:[],listens:false,busy:false,said:[],entered:[]})) as never;
+        const open = () => [...root.querySelectorAll("button")].find(b => b.textContent.includes("터미널 열기"));
+        talk.setVisible(true); talk.show(undefined,true,false,its);
+        type(labelled(root,"세션에 할 말"),"안녕"); labelled(root,"보내기").press(); await settled();
+        talk.show({id:"first",project:"p",state:"running",createdAt:Date.now(),refs:{runtime:"claude"}} as never,true,false,its); await settled();
+        expect(root.textContent).toContain("시작하면 전달합니다"); expect(open()).toBeUndefined();
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(root.textContent).toContain("아직 시작하는 중입니다"); open()!.press(); expect(terminal).toHaveBeenCalledOnce(); talk.dispose();
+    } finally { vi.useRealTimers(); }
+});
+
 it("shows what was written and not sent wherever the same conversation is open", async () => {
     const change = createChange({allow:async () => false,failed() {},say() {},send:(async () => { throw new RequestError("limit","자리가 없습니다."); }) as never,tell() {},projectName:() => undefined});
     const read = {state:"1",entries:[],listens:true,busy:false,said:[],entered:[]};
