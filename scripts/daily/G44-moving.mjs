@@ -22,7 +22,7 @@ function copy(from, to) {
 
 await task("G44","새 컴퓨터로 옮기기",async t => {
     t.env.CCC_AUTOMATION = "1";
-    const old = join(dirname(t.home),windows ? "김 하루" : "kim"), before = trialHome(old); mkdirSync(old);
+    const old = join(dirname(t.home),windows ? "김 하루" : "kim"), before = trialHome(old); mkdirSync(old,{recursive:true});
     const uuid = () => crypto.randomUUID(), {open} = await t.browser();
     let server, page;
     const api = async (action, more = {}) => { const r = await fetch(server.url + "/api",{method:"POST",headers:{"Content-Type":"application/json",Origin:new URL(server.url).origin,Connection:"close"},body:JSON.stringify({action,...more})}), value = await r.json(); if (!r.ok) throw Object.assign(new Error(action + ": " + value.code + " " + value.message),{code:value.code}); return value; };
