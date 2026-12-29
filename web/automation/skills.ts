@@ -12,10 +12,11 @@ export function askSkill(skills: () => Promise<Skill[]>, ports: {plugins(): void
         const list = h("div",{class:"auto-skills"},loading()), name = input({code:true,max:65,placeholder:"예: code-review"});
         const own = field("목록에 없는 내 스킬",name,{hint:"이 컴퓨터의 AI에 직접 넣어 둔 스킬의 이름입니다. / 없이 적으세요."});
         void skills().then(found => {
+            if (!list.isConnected) return;
             const usable = found.filter(s => s.callable);
             list.replaceChildren(...(usable.length ? usable.map(s => row({title:skillName(s,found),detail:s.description,stacked:true,open:() => close({plugin:s.plugin,skill:s.skill})}))
                 : [h("p",{class:"ui-quiet"},"켜져 있는 플러그인에 직접 부를 수 있는 스킬이 없습니다."),button("플러그인 보기",() => { close(); ports.plugins(); })]));
-        },error => { list.replaceChildren(notice({kind:"state",text:"스킬 목록을 읽지 못했습니다."})); ports.failed(error); });
+        },error => { if (!list.isConnected) return; list.replaceChildren(notice({kind:"state",text:"스킬 목록을 읽지 못했습니다."})); ports.failed(error); });
         return [list,h("form",{method:"dialog",onsubmit(event: SubmitEvent) {
             event.preventDefault();
             const skill = name.value.trim().replace(/^\//,"");

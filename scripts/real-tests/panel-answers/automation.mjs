@@ -424,4 +424,82 @@ export const parts = {
         await t.settle();
         assert.equal(await reply.inputValue(),"쓰던 답");
     },
+    async "automation guards IME composition, environmentList failure, condition saves, double-share, setup calm navigation, and narrow layout (Batch 6)"(t) {
+        // 1) IME keyCode 229 ignored in start.ts; environmentList failure in make() does NOT silently create a "local" rule.
+        await begin(t,{rules:[],scope:{create:true},answers:{automationList:{rules:[]},environmentList:{failure:{code:"offline",kind:"outside",text:"끊김"}}}});
+        const ask = t.page.getByRole("textbox",{name:"무엇을 자동으로 할까요?"});
+        await ask.waitFor();
+        await ask.fill("매일 아침 정리");
+        await ask.evaluate(el => el.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",keyCode:229,bubbles:true,cancelable:true})));
+        await t.settle();
+        assert.equal((await t.calls("automationSetup")).length,0,"IME keyCode 229 Enter must not submit startView");
+        await t.on("environmentList",{failure:{code:"offline",kind:"outside",text:"끊김"}});
+        await t.on("automationCreate",{answer:rule()});
+        await t.page.locator(".auto-start .ui-row-main").first().click();
+        await t.settle();
+        assert.equal((await t.calls("automationCreate")).length,0,"environmentList failure in make() must not fall back to local");
+        await t.close();
+
+        // 2) Setup made(s.rule) waits for pointer release on 세션 보기 before navigating.
+        await begin(t,{rules:[],scope:{create:true},answers:{automationList:{rules:[]},automationSetup:{session:"s-setup"},automationSetupState:{state:"running"}}});
+        await t.page.getByRole("textbox",{name:"무엇을 자동으로 할까요?"}).fill("가게 프로젝트 자동화");
+        await t.page.getByRole("button",{name:"만들기",exact:true}).click();
+        const seeBtn = t.page.getByRole("button",{name:"세션 보기"});
+        await seeBtn.waitFor();
+        await t.on("automationSetupState",{answer:{state:"completed",rule:"r"}});
+        await seeBtn.hover();
+        await t.page.mouse.down();
+        await t.tell("automation.rules");
+        await t.settle();
+        assert.equal((await t.calls("automationRead")).length,0,"setup navigation must wait while pointer is held");
+        await t.page.mouse.up();
+        await t.page.locator("[data-block]").first().waitFor();
+        await t.close();
+
+        // 3) Background automation.run during IME composition defers redraw until compositionend.
+        const run = (n = 1) => ({id:"x",rule:"r",name:"아침 정리",version:n,createdAt:1,event:{type:"manual",data:{}},status:"answer",
+            steps:[{id:"a",type:"approve",title:"질문 " + n,activity:{state:"waiting",attempts:[],input:{},wait:{id:"w1",reason:"answer",question:"무엇을 할까요?",fixed:false}}}]});
+        await begin(t,{scope:{run:"x"},answers:{automationRun:run(1)}});
+        const reply = t.page.getByRole("textbox",{name:"답변"});
+        await reply.waitFor();
+        await t.page.getByRole("button",{name:"← 목록"}).focus();
+        await t.on("automationRun",{held:true});
+        await t.tell("automation.run");
+        const runCall = await t.open("automationRun");
+        await reply.click();
+        await t.page.evaluate(() => document.querySelector(".auto-body").dispatchEvent(new CompositionEvent("compositionstart",{bubbles:true})));
+        await t.answer(runCall.number,run(2));
+        await t.settle();
+        assert.equal(await t.page.getByRole("heading",{name:"질문 2"}).count(),0,"compositionstart defers run redraw");
+        await t.page.evaluate(() => document.querySelector(".auto-body").dispatchEvent(new CompositionEvent("compositionend",{bubbles:true})));
+        await t.page.getByRole("heading",{name:"질문 2"}).waitFor();
+        await t.close();
+
+        // 4) Trigger condition remove calls automationSave immediately; double-clicking 공유하기 while integrationState is in flight opens only 1 dialog; narrow 380px [data-alone] .auto-top paddingTop is 8px.
+        const shareCatalog = {...catalog,triggers:[...catalog.triggers,{id:"issue.assigned",title:"이슈",settings:[{key:"connection",title:"연결",type:"connection"}],output:{}}]};
+        const condRule = rule({definition:{trigger:{type:"issue.assigned",settings:{connection:"c1"}},limit:3,when:[{value:"{{event.type}}",is:"equals",to:"manual"}],steps:[{id:"wait",type:"delay",title:"잠깐 쉬기",input:{minutes:5}}]}});
+        await begin(t,{read:condRule,answers:{automationCatalog:shareCatalog}});
+        await t.on("automationSave",{answer:rule({revision:4})});
+        await t.page.locator('[data-block="when"] .auto-face').click();
+        await t.page.getByRole("button",{name:"조건 없애기"}).click();
+        await t.settle();
+        assert.equal((await t.calls("automationSave")).length,1,"trigger condition removal persists immediately");
+        const beforeShare = (await t.calls("integrationState")).length;
+        await t.on("integrationState",{held:true});
+        await t.page.getByRole("button",{name:"자동화 메뉴"}).click();
+        await t.page.getByRole("menuitem",{name:"공유하기"}).click();
+        const connCall = await t.open("integrationState");
+        await t.page.getByRole("button",{name:"자동화 메뉴"}).click();
+        await t.page.getByRole("menuitem",{name:"공유하기"}).click();
+        await t.settle();
+        assert.equal((await t.calls("integrationState")).length,beforeShare + 1,"second 공유하기 click while share() is running is ignored");
+        await t.answer(connCall.number,{connections:[{id:"c1",name:"Jira"}]});
+        await t.page.locator("dialog[open]").waitFor();
+        assert.equal(await t.page.locator("dialog[open]").count(),1);
+        await t.page.keyboard.press("Escape");
+        await t.page.setViewportSize({width:380,height:600});
+        await t.settle();
+        const padTop = await t.page.locator(".auto-split[data-alone] .auto-top").evaluate(el => getComputedStyle(el).paddingTop);
+        assert.equal(padTop,"8px","narrow [data-alone] .auto-top uses 8px top padding");
+    },
 };

@@ -29,7 +29,7 @@ const projectOf = (context: Pick<StepContext,"project">) => {
 };
 
 /** Steps that work in the project of their run. */
-export const inProject: ReadonlySet<string> = new Set(["session.start","session.delegate","repository.prepare","git.summary"]);
+export const inProject: ReadonlySet<string> = new Set(["session.start","session.delegate","repository.prepare","git.summary","git.push"]);
 
 /** Write steps that change nothing in a folder of the project. A session that one of them opens is known by itself. */
 export const outsideFolders: ReadonlySet<string> = new Set(["session.start","session.delegate","merge-request.create","issue.merge-requests"]);
@@ -143,7 +143,7 @@ export function builtinSteps({projects,sessions,services,report}: FeatureContext
         if (found && !found.callable) throw new ServerError("invalid",`플러그인 ${plugin}의 스킬 ${skill}은 직접 부를 수 없게 만들어졌습니다. 다른 스킬을 고르세요.`);
         if (found) return {skill:{plugin,command:found.command}};
         return limited({cause:"plugin",key:"plugin.changed",question:list.some(s => s.plugin === plugin) || services.plugins?.names(project).includes(plugin)
-            ? `플러그인 ${plugin}에 스킬 ${skill}이 없습니다. 플러그인을 확인하세요.` + goesOn : `플러그인 ${plugin}을(를) 이 프로젝트에서 켜세요. 켜면 이어서 진행합니다.`});
+            ? `플러그인 ${plugin}에 스킬 ${skill}이 없습니다. 플러그인을 확인하세요.` + goesOn : `‘${plugin}’ 플러그인을 이 프로젝트에서 켜세요. 켜면 이어서 진행합니다.`});
     }
     /** The session whose conversation goes on: that of the AI block before, if it worked in the same place. `Waiting`: until its CLI has ended. */
     async function before(project: string, input: Job, previous: StepCall["previous"]): Promise<{continues?: string} | Waiting> {

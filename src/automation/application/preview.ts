@@ -44,7 +44,8 @@ export async function preview(d: Definition, event: RunEvent, project: string | 
         call:() => Promise.reject(new AutomationError("not-allowed","미리보기에서는 실행하지 않습니다."))});
     async function show(operation: Operation, input: Json, step: string): Promise<Json | undefined> {
         if (!operation.preview) return undefined;
-        return JSON.parse(JSON.stringify(await operation.preview(input,context(operation,step,ports.aborter().signal)) ?? null)) as Json;
+        const result = await operation.preview(input,context(operation,step,ports.aborter().signal));
+        return result === undefined ? undefined : JSON.parse(JSON.stringify(result)) as Json;
     }
     async function codeStep(step: StepDefinition, input: Json): Promise<PreviewStep> {
         const base = {step:step.id,operation:"code",effect:"read" as const,input};

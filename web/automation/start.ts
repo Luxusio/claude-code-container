@@ -23,7 +23,7 @@ export function startView(ports: StartPorts) {
     const make = () => { if (text.value.trim()) ports.said(text.value); else text.focus(); };
     text.addEventListener("keydown",event => {
         // Enter that ends a Korean syllable is no request.
-        if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+        if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
         event.preventDefault();
         make();
     });

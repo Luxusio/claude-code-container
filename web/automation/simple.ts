@@ -52,5 +52,5 @@ export function whenText(d: Definition, title: (id: string) => string, catalog?:
     if (type === "webhook") return ["외부 서비스가 알려 오면","Webhook"];
     const own = catalog?.triggers.find(t => t.id === type)?.settings?.flatMap(s => settings[s.key] === undefined || settings[s.key] === "" ? [] : [s.title + ": " + (settings[s.key] === "*" ? "모두" : s.choicesFrom && catalog.names ? catalog.names.of(s.choicesFrom,settings,String(settings[s.key])) : String(settings[s.key]))]);
     if (own?.length) return [title(type),own.join(" · ")];
-    return [title(type === "event" ? String(settings.event) : type),type === "event" ? "CCC 이벤트" : "확장이 알려 줍니다"];
+    return [title(type === "event" ? String(settings.event) : type),type === "event" ? "CCC 이벤트" : "플러그인이 알려 줍니다"];
 }

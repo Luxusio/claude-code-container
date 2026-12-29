@@ -74,6 +74,15 @@ it("tells what a rule that was read again means for the one that is open", () =>
     lost.name = "내 이름";
     lost.sent = content(lost);
     expect([found(lost,rule({revision:2,name:"내 이름"})),edited(lost),lost.rule!.revision],"its own change, without the answer").toEqual(["moved",false,2]);
+    // Untrimmed name sent before lost response matches the server's trimmed name without triggering false conflict.
+    const untrimmed = open();
+    untrimmed.name = "  내 이름  ";
+    untrimmed.sent = content(untrimmed);
+    expect([found(untrimmed,rule({revision:2,name:"내 이름"})),edited(untrimmed),untrimmed.rule!.revision]).toEqual(["moved",false,2]);
+    const conflict = open();
+    conflict.name = "  내 이름  ";
+    conflict.sent = content(conflict);
+    expect(found(conflict,rule({revision:2,name:"다른 이름"}))).toBe("both");
 });
 
 it("offers the settings of an automation wherever a value is chosen", () => {

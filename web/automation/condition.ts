@@ -77,7 +77,8 @@ export function askCondition(title: string, {judge,none = "아직 비교할 값�
                 draw();
             }});
             const several = test.is === "one-of", none = yes || test.is === "exists" || test.is === "missing", numeric = !several && (kindOf(schema) === "number" || kindOf(schema) === "integer");
-            const to = !none && (schema?.enum && !several ? select(schema.enum.map(v => ({value:String(v),label:String(v)})),{label:"기준",value:written(test.to),onchange(v) { test.to = v; }})
+            const to = !none && (schema?.enum && !several ? select(offered(schema.enum.map(v => ({value:written(v),label:written(v)})),written(test.to)),
+                {label:"기준",value:written(test.to),onchange(v) { test.to = schema.enum!.find(item => written(item) === v) ?? v; }})
                 : input({label:"기준",value:words.shown(basis(test.to)),...(numeric ? {type:"number"} : {}),oninput(v) { test.to = numeric && v !== "" ? Number(v) : basisOf(test.is,words.stored(v)); }}));
             return h("div",{class:"auto-test"},what,to,way,tests.length > 1 && leaving(iconButton("close",`조건 ${i + 1} 삭제`,() => { tests.splice(i,1); draw(); })));
         }

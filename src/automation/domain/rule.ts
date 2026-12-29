@@ -97,7 +97,7 @@ const eventSchema: Schema = {type:"object",properties:{id:{type:"string"},type:{
 /** Steps that open sessions or run commands in a project, so the user has to trust it first. */
 /** Steps that begin work on the issue of their run. */
 export const opensWork: ReadonlySet<string> = new Set(["issue.start","session.start","session.delegate"]);
-const working = new Set(["session.start","session.delegate","repository.prepare"]);
+const working = new Set(["session.start","session.delegate","repository.prepare","git.push"]);
 export const needsTrust = (d: Definition) => allSteps(d).some(s => (s.type === "code" ? s.grants ?? [] : [s.type]).some(id => working.has(id)));
 export const trustText = (name: string) => `‘${name}’ 프로젝트를 신뢰해야 자동화가 AI와 명령을 실행할 수 있습니다.`;
 

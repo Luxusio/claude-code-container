@@ -226,6 +226,11 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
             if (ended || !host.isConnected) return;
             const view = edit(host,step.id + ".ts",step.code ?? "",() => { step.code = view.text(); changed(); });
             open.push(view);
+        },() => {
+            if (ended || !host.isConnected) return;
+            host.style.height = "auto";
+            host.replaceChildren(notice({kind:"outside",text:"코드 편집기를 불러오지 못했습니다. 아래 입력란에서 바로 고칠 수 있습니다."}),
+                textarea({rows:10,code:true,label:"TypeScript 코드",value:step.code ?? "",oninput(v) { step.code = v; changed(); }}));
         });
         const usable = catalog.operations.filter(o => o.id !== "condition" && o.id !== "transform");
         const granted = () => `허용한 작업 ${step.grants?.length ?? 0}개`;

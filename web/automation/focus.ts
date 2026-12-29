@@ -9,7 +9,7 @@ function nameOf(e: Element) {
 const every = (root: HTMLElement, what: string) => [...root.querySelectorAll<HTMLElement>(what)];
 const headings = (root: HTMLElement) => every(root,"h2,h3,h4").filter(e => e.checkVisibility());
 /** What the keyboard can reach. An open menu lies on top and closes by itself. */
-const reached = (root: HTMLElement) => every(root,"button,input,textarea,summary").filter(e => !e.closest("[popover]") && e.checkVisibility());
+const reached = (root: HTMLElement) => every(root,"button,input,select,textarea,summary").filter(e => !e.closest("[popover]") && e.checkVisibility());
 const same = (all: HTMLElement[], e: HTMLElement) => { const name = nameOf(e), alike = all.filter(x => nameOf(x) === name); return {name,at:alike.indexOf(e)}; };
 
 /** For a button that takes itself away. The next one gets its name, such as the second of several values, but is not the same. */

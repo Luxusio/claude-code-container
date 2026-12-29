@@ -52,17 +52,21 @@ export function previewView(w: Work, app: App, ports: PreviewPorts) {
     const result = h("div");
     const sample = textarea({rows:8,code:true,value:example(w),oninput(v) { w.sample = v; content.error(); }});
     const content = field("예시 이벤트 내용",sample,{hint:"이 이벤트로 실행할 내용을 보여줍니다. 세션을 시작하거나 외부에 쓰지 않습니다."});
+    let turn = 0;
     async function look() {
         if (!ports.ready()) return;
         let data: Json;
         try { data = JSON.parse(sample.value) as Json; }
-        catch { content.error("올바른 JSON이 아닙니다."); return; }
-        const {trigger} = w.draft, type = trigger.type === "event" ? String(trigger.settings.event) : trigger.type;
-        const answer = await app.request<Preview>("automationPreview",{...(w.rule ? {rule:w.rule.id} : {}),project:w.project,draft:w.draft,
-            event:{type,data}});
-        result.replaceChildren(...previewResult(answer,ports.title).filter(n => !!n));
+        catch { turn++; content.error("올바른 JSON이 아닙니다."); return; }
+        const mine = ++turn, {trigger} = w.draft, type = trigger.type === "event" ? String(trigger.settings.event) : trigger.type;
+        try {
+            const answer = await app.request<Preview>("automationPreview",{...(w.rule ? {rule:w.rule.id} : {}),project:w.project,draft:w.draft,
+                event:{type,data}});
+            if (mine !== turn || !result.isConnected) return;
+            result.replaceChildren(...previewResult(answer,ports.title).filter(n => !!n));
+        } catch (error) {
+            if (mine === turn && result.isConnected) ports.failed(error);
+        }
     }
-    // Nothing was changed, so whoever went on to something else has no use for this.
-    const failed = (error: unknown) => { if (result.isConnected) ports.failed(error); };
-    return [content.root,h("div",{class:"ui-actions"},button("미리보기",() => look().catch(failed))),result];
+    return [content.root,h("div",{class:"ui-actions"},button("미리보기",() => { void look(); })),result];
 }

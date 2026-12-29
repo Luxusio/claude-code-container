@@ -105,6 +105,21 @@ describe("the plugin feature",() => {
         await s.call("pluginEnable",{plugin:"alerts",enabled:false});
         expect(await offered()).toEqual([]);
     });
+    it("resolves human-readable titles for installed-disabled and shipped missing plugins, and omits title for unknown plugins",async () => {
+        await add("helper","",{title:"도움 플러그인",main:undefined,provides:undefined});
+        const alertsFolder = writePlugin(join(home,"alerts"),"",{name:"alerts",main:undefined,provides:undefined,automations:["automations/alert.json"],
+            needs:[{plugin:"helper"},{plugin:"slack"},{plugin:"unknown-missing"}]},{"automations/alert.json":JSON.stringify(carried())});
+        const {plugins} = await s.call("pluginConnect",{path:alertsFolder});
+        const plugin = plugins.find(p => p.id === "alerts")!;
+        await s.call("pluginApprove",{plugin:"alerts",revision:plugin.waiting!.revision,permissions:[],projects:"all"});
+        const [{missing}] = await offered() as unknown as {missing: {plugin: string; title?: string; installed: boolean}[]}[];
+        expect(missing.find(m => m.plugin === "helper")).toMatchObject({plugin:"helper",installed:true,title:"도움 플러그인"});
+        expect(missing.find(m => m.plugin === "unknown-missing")).toEqual({plugin:"unknown-missing",installed:false});
+        const slack = missing.find(m => m.plugin === "slack");
+        expect(slack).toMatchObject({plugin:"slack",installed:false});
+        // If the shipped slack plugin exists in this repo, its manifest title is resolved.
+        if (existsSync(join(process.cwd(),"plugins/slack/plugin.json"))) expect(slack?.title).toBeTruthy();
+    });
     it("shows every file before it leaves, and writes it only into a new folder",async () => {
         const input = {name:"alert-cause",title:"알림 원인",automation:{title:"알림 원인",...shared()}};
         const made = await s.call("pluginShare",input) as unknown as {files: {path: string; text: string}[]; content: string; warnings: string[]};

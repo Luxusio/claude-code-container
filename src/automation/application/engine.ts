@@ -164,9 +164,16 @@ export function createEngine(ports: EnginePorts) {
             owedAt = ports.now() + noticeAgain;
         }
     }
-    const unclear = (id: string, path: string, {text:about,session}: {text: string; session?: string} = {text:""}) => suspend(id,path,{reason:"unconfirmed",key:"unconfirmed",...(session ? {session} : {}),
-        question:"이 단계가 실행됐는지 확인할 수 없습니다. 실제 상태를 확인한 뒤 선택하세요: " + path + (about && ". " + about),
-        choices:[{id:"recheck",label:"다시 확인"},{id:"done",label:"실행됨. 다음으로"},{id:"retry",label:"실행 안 됨. 다시 실행"},{id:"stop",label:"실행 끝내기"}]});
+    function stepTitle(run: Run | undefined, path: string) {
+        if (!run) return path;
+        const a = run.activities[path], step = stepOf(run,path.split("/")[0]);
+        const op = a ? ports.operation(a.operation,run.revisions)?.title : undefined;
+        if (path.includes("/")) return op || step?.title || path;
+        return step?.title || op || path;
+    }
+    const unclear = (id: string, path: string, {text:about,session}: {text: string; session?: string} = {text:""}, canRecheck = true) => suspend(id,path,{reason:"unconfirmed",key:"unconfirmed",...(session ? {session} : {}),
+        question:"이 단계가 실행됐는지 확인할 수 없습니다. 실제 상태를 확인한 뒤 선택하세요: " + stepTitle(runs.read(id),path) + (about && ". " + about),
+        choices:[...(canRecheck ? [{id:"recheck",label:"다시 확인"}] : []),{id:"done",label:"실행됨. 다음으로"},{id:"retry",label:"실행 안 됨. 다시 실행"},{id:"stop",label:"실행 끝내기"}]});
     function fail(id: string, path: string, error: unknown, operation: string) {
         const {code,message,details} = described(error), limited = runs.read(id)?.activities[path]?.limited;
         const run = change(id,r => [{type:"failed",path,code,message,...(details === undefined ? {} : {details}),operation,requestId:r.activities[path]?.requestId ?? ports.uuid(id + "|" + path + "|1")}]);
@@ -250,7 +257,7 @@ export function createEngine(ports: EnginePorts) {
         for (;;) {
             if (operation.effect === "write" && how === "recover") {
                 const found = await reality(a.requestId);
-                if (found === undefined || found === "not-done" && a.tries >= maxTries) return unclear(id,path,about);
+                if (found === undefined || found === "not-done" && a.tries >= maxTries) return unclear(id,path,about,!!operation.reconcile);
                 if (found !== "not-done") return conclude(found,"reconciled");
             } else if (operation.effect === "write" && a.earlier && a.tries === 0) {
                 // The user asked for a new attempt. A late result of the earlier one still counts.
@@ -267,7 +274,7 @@ export function createEngine(ports: EnginePorts) {
             let result: StepOutcome;
             try {
                 const given = outcome(await interruptible<unknown>(work,signal));
-                if (!given) throw new AutomationError("output","단계가 결과를 돌려주지 않았습니다: " + a.operation);
+                if (!given) throw new AutomationError("output","단계가 결과를 돌려주지 않았습니다: " + (operation.title || a.operation));
                 result = given;
             }
             catch (error) {
@@ -328,7 +335,7 @@ export function createEngine(ports: EnginePorts) {
                 if (known.operation !== operation || canonical(known.input) !== canonical(asked))
                     throw new AutomationError("replay","코드가 이어서 실행할 때 다른 작업을 요청했습니다. 시각이나 난수 대신 ccc.now와 입력만 사용하세요.");
             } else {
-                if (!callable(operation) || !step.grants?.includes(operation)) throw new AutomationError("not-allowed","이 코드에 허용하지 않은 작업입니다: " + operation.slice(0,100));
+                if (!callable(operation) || !step.grants?.includes(operation)) throw new AutomationError("not-allowed","이 코드에 허용하지 않은 작업입니다: " + (ports.operation(operation,current.revisions)?.title || operation.slice(0,100)));
                 await begin(current,path,operation,checked(current,operation,input),signal);
             }
             if (current.ended || current.paused || signal.aborted) throw new Suspended();

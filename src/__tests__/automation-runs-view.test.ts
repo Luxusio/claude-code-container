@@ -26,3 +26,26 @@ it("leads to the environment of the project while a run waits for its container"
     expect(open).toHaveBeenCalledWith("environments",{project:"p"});
     expect(shown({cause:"places"}).button("실행 환경 열기")).toBeUndefined();
 });
+
+it("ignores IME keyCode 229 Enter in reply input and falls back from null output session/project", () => {
+    const select = vi.fn(), act = vi.fn(async () => undefined), root = new StandInElement("div");
+    const run = {id:"r",rule:"a",name:"a",version:1,project:"proj-fallback",createdAt:0,event:{type:"manual",at:0,data:{}},status:"answer",retried:false,
+        steps:[{id:"job",type:"session.delegate",activity:{path:"job",state:"waiting",session:"sess-fallback",output:{session:null,project:null},attempts:[],
+            wait:{id:"w1",reason:"answer",key:"k",question:"답하세요",fixed:false}}}]} as unknown as RunDetail;
+    const replies = new Map<string,string>([["r w1","가"]]);
+    const nodes = runDetail(run,{app:{select} as unknown as App,title:t => t,startedBy:t => t,act,leave() { /* noop */ },replies});
+    root.append(...nodes.filter(n => !!n) as never[]);
+    // Fallback renders 세션 열기 using a.session and r.project when output fields are null.
+    const openSession = root.querySelectorAll("button").find(b => b.textContent.includes("세션 열기"));
+    expect(openSession).toBeDefined();
+    openSession!.press();
+    expect(select).toHaveBeenCalledWith({project:"proj-fallback",session:"sess-fallback"});
+    // IME Enter (keyCode 229) must NOT submit reply.
+    const sendBtn = root.querySelectorAll("button").find(b => b.textContent.includes("답변 보내기"))!;
+    (sendBtn as unknown as {click: () => void}).click = () => { sendBtn.press(); };
+    const field = root.querySelector("input")!;
+    field.dispatchEvent(Object.assign(new Event("keydown"),{key:"Enter",isComposing:false,keyCode:229}));
+    expect(act).not.toHaveBeenCalled();
+    field.dispatchEvent(Object.assign(new Event("keydown"),{key:"Enter",isComposing:false,keyCode:13}));
+    expect(act).toHaveBeenCalledWith("automationAnswer",{wait:"w1",text:"가"});
+});

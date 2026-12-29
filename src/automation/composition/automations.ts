@@ -405,7 +405,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
                     const changed = Math.max(from.since,activeVersion(from)!.at);
                     if (trigger.plugin.revision && event.at !== undefined && event.at < changed && heardBefore(id,incoming.id,changed)) return;
                     const {asked,declined} = beforeOf(id);
-                    if (!asked.includes(incoming.id) && !declined.includes(incoming.id)) offer(rule,incoming,{there,backlog:false,since},failed);
+                    if (!asked.includes(incoming.id) && !declined.includes(incoming.id)) offer(from,incoming,{there,backlog:false,since},failed);
                 });
             },signal,problem => {
                 if (!current()) return;
@@ -417,7 +417,11 @@ export function createAutomations(context: FeatureContext, now: () => number = D
                 const events = first;
                 first = undefined;
                 if (events.length || Object.hasOwn(before.read(),id)) later(() => {
-                    if (current()) for (const {event,...news} of lookedFirst(rule,events)) later(failed => { if (current()) offer(rule,event,{...news,backlog:true},failed); });
+                    const from = current() ? meant() : undefined;
+                    if (from) for (const {event,...news} of lookedFirst(from,events)) later(failed => {
+                        const latest = current() ? meant() : undefined;
+                        if (latest) offer(latest,event,{...news,backlog:true},failed);
+                    });
                 });
             });
             // A trigger of an installed plugin says nothing about its state. Its plugin does.
@@ -450,16 +454,17 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         for (const rule of rules.list()) {
             const trigger = activeVersion(rule)?.definition.trigger;
             if (!rule.enabled || trigger?.type !== "schedule" || rules.resting(rule)) continue;
+            let key: string | undefined;
             try {
                 const found = dueNow(schedule(trigger.settings),rule.since,now(),zoned);
-                const key = found && rule.active + ":" + found.due;
+                key = found && rule.active + ":" + found.due;
                 if (!found || handled.get(rule.id) === key) continue;
                 // The due time is the event ID. After a restart the same time finds the run it already has.
                 begin({id:"schedule:" + found.due,type:"schedule",data:{scheduled:found.due,late:found.late}},undefined,rule.id);
                 handled.set(rule.id,key!);
             } catch (error) {
                 if ((error as {code?: string}).code !== "busy") { report(error); continue; }
-                handled.set(rule.id,rule.active + ":" + dueNow(schedule(trigger.settings),rule.since,now(),zoned)?.due);
+                if (key) handled.set(rule.id,key);
             }
         }
     }

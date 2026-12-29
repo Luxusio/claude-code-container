@@ -96,7 +96,7 @@ export const createAutomationFeature: FeatureFactory = context => {
             automationSave:action(z.strictObject({...rule,...revision,...content}),guarded(({rule:id,revision:seen,...value}) => { project(value.project); return changed(detail(rules.save(id,seen,value))); })),
             /** Only the name, while the user is still at work on the rest. */
             automationRename:action(z.strictObject({...rule,...revision,...named}),guarded(input => changed(detail(rules.rename(input.rule,input.revision,input.name))))),
-            automationReview:action(z.strictObject({...rule,hashes:z.array(z.string().regex(/^[a-f0-9]{64}$/)).max(50)}),guarded(input => detail(rules.review(input.rule,input.hashes)))),
+            automationReview:action(z.strictObject({...rule,hashes:z.array(z.string().regex(/^[a-f0-9]{64}$/)).max(50)}),guarded(input => changed(detail(rules.review(input.rule,input.hashes))))),
             automationActivate:action(z.strictObject({...rule,...revision,/** `false`: only makes the version ready. */ enabled:z.literal(false).optional()}),
                 guarded(input => changed(detail(rules.activate(input.rule,input.revision,input.enabled ?? true))))),
             automationEnable:action(z.strictObject({...rule,enabled:z.boolean()}),guarded(input => changed(detail(rules.enable(input.rule,input.enabled))))),
@@ -127,9 +127,9 @@ export const createAutomationFeature: FeatureFactory = context => {
                 guarded(input => automations.start(input.rule,input.requestId,input.input ?? {},input.project,input.off))),
             automationWebhook:action(z.strictObject(rule),guarded(input => {
                 if (rules.definitionOf(rules.read(input.rule))?.trigger.type !== "webhook") throw new AutomationError("invalid","Webhook으로 시작하는 자동화가 아닙니다.");
-                return automations.webhook.renew(input.rule);
+                return changed(automations.webhook.renew(input.rule));
             })),
-            automationWebhookMoved:action(z.strictObject(rule),guarded(input => { const found = rules.read(input.rule); automations.webhook.moved(found.id); return detail(found); })),
+            automationWebhookMoved:action(z.strictObject(rule),guarded(input => { const found = rules.read(input.rule); automations.webhook.moved(found.id); return changed(detail(found)); })),
             automationRuns:reading(z.strictObject({rule:z.uuid().optional(),/** Only those that have not ended. */ open:z.literal(true).optional(),limit:z.int().min(1).max(200).optional()}),guarded(input =>
                 ({runs:recent(r => (!input.rule || r.rule === input.rule) && !(input.open && r.ended),input.limit ?? 50).map(brief)}))),
             automationRun:reading(z.strictObject(run),guarded(input => full(automations.run(input.run)))),

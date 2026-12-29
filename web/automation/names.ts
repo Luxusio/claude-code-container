@@ -10,6 +10,10 @@ export interface Names {
     of(from: string, given: JsonObject, value: string): string;
     /** `most`: how old the answer may be, in milliseconds. */
     read(from: string, given: JsonObject, most?: number): Promise<Option[]>;
+    /** Returns previously fetched options without starting a new request. */
+    cached?(from: string, given: JsonObject): Option[] | undefined;
+    /** Returns the sibling field names that `from` declared it depends on, once known. */
+    uses?(from: string): readonly string[] | undefined;
 }
 const kept = 5 * 60000, retried = 60000;
 
@@ -18,7 +22,11 @@ export function namesFrom(app: Pick<App,"request">, changed: () => void, now: ()
     const lists = new Map<string,{at: number; options?: Option[]; failed?: true; reading?: Promise<Option[]>}>();
     /** Which fields of the form a list depends on. The first answer tells. Until then it is one list for every form. */
     const uses = new Map<string,string[]>();
-    const keyOf = (from: string, given: JsonObject) => JSON.stringify([from,...(uses.get(from) ?? []).map(name => given[name] ?? null)]);
+    const keyOf = (from: string, given: JsonObject) => {
+        const known = uses.get(from);
+        if (known) return JSON.stringify([from,...known.map(name => given[name] ?? null)]);
+        return JSON.stringify([from,...Object.entries(given).filter(([,v]) => v !== undefined).sort(([a],[b]) => a < b ? -1 : 1)]);
+    };
     function read(from: string, given: JsonObject, most = kept): Promise<Option[]> {
         const key = keyOf(from,given), known = lists.get(key) ?? {at:0};
         lists.set(key,known);
@@ -30,9 +38,20 @@ export function namesFrom(app: Pick<App,"request">, changed: () => void, now: ()
             lists.delete(key);
             lists.set(keyOf(from,asked),{at:now(),options:answer.choices});
             return answer.choices;
-        },error => { Object.assign(known,{at:now(),failed:true,reading:undefined}); throw error; });
+        },error => {
+            known.reading = undefined;
+            const failKey = keyOf(from,asked);
+            if (failKey !== key) {
+                lists.delete(key);
+                const existing = lists.get(failKey);
+                if (existing?.options || existing?.reading) throw error;
+                lists.set(failKey,known);
+            }
+            Object.assign(known,{at:now(),failed:true});
+            throw error;
+        });
     }
-    return {read,of(from,given,value) {
+    return {read,cached:(from,given) => lists.get(keyOf(from,given))?.options,uses:from => uses.get(from),of(from,given,value) {
         const known = lists.get(keyOf(from,given)), age = now() - (known?.at ?? 0);
         if (!known?.reading && age > (known?.failed ? retried : kept)) void read(from,given).then(changed,changed);
         const name = (one: string) => known?.options?.find(o => o.value === one)?.label;
@@ -42,7 +61,7 @@ export function namesFrom(app: Pick<App,"request">, changed: () => void, now: ()
 }
 
 /** Chooses one of many by its name. */
-export function pick(title: string, from: string, given: JsonObject, names: Names): Promise<string | undefined> {
+export function pick(title: string, from: string, given: JsonObject, names: Names, signal?: AbortSignal): Promise<string | undefined> {
     return dialog<string>(title + " 고르기",close => {
         const list = h("div",{class:"auto-skills"}), most = 50;
         let options: Option[] = [];
@@ -55,13 +74,20 @@ export function pick(title: string, from: string, given: JsonObject, names: Name
                 ...(found.length > most ? [h("p",{class:"ui-quiet"},`${found.length - most}개가 더 있습니다. 이름을 적어 좁히세요.`)] : []),
                 ...(found.length ? [] : [h("p",{class:"ui-quiet"},options.length ? "맞는 이름이 없습니다." : "고를 것이 없습니다.")]));
         }
+        let turn = 0;
         async function load(most: number) {
+            const mine = ++turn;
             list.replaceChildren(loading());
-            try { options = await names.read(from,given,most); show(); }
-            catch (error) {
+            try {
+                const next = await names.read(from,given,most);
+                if (mine !== turn || !list.isConnected) return;
+                options = next;
+                show();
+            } catch (error) {
+                if (mine !== turn || !list.isConnected) return;
                 const said = explain(error);
                 // What was read before is better than nothing, for example while the service refuses more questions.
-                options = await names.read(from,given,Infinity).catch(() => []);
+                options = names.cached?.(from,given) ?? [];
                 if (options.length) show(); else list.replaceChildren();
                 if (said) list.prepend(notice(said));
             }
@@ -69,5 +95,5 @@ export function pick(title: string, from: string, given: JsonObject, names: Name
         // The user may just have added the bot to a channel.
         void load(10000);
         return [search,list,h("div",{class:"ui-actions end"},again,button("취소",() => close()))];
-    },{wide:true});
+    },{wide:true,signal});
 }

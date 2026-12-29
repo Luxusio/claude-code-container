@@ -4,9 +4,10 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { AutomationStep, AutomationTrigger } from "@ccc/plugin-sdk";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { localRegistry } from "../automation/adapters/steps.js";
+import { inProject, localRegistry } from "../automation/adapters/steps.js";
 import { createAutomations } from "../automation/composition/automations.js";
-import type { Definition, StepDefinition } from "../automation/domain/rule.js";
+import { needsTrust, type Definition, type StepDefinition } from "../automation/domain/rule.js";
+import { createAutomationFeature } from "../automation/presentation/feature.js";
 import { status } from "../automation/domain/run.js";
 import { nativeProjects } from "../project/composition/native.js";
 import { createEvents } from "../server/application/events.js";
@@ -228,13 +229,34 @@ it("looks a lost write up instead of writing again, and asks when nobody can tel
     const blind = await start();
     expect(state(s,blind)).toBe("unconfirmed");
     expect(write).toHaveBeenCalledTimes(2);
-    expect([...notices.values()].at(-1)?.choices?.map(c => c.id)).toEqual(["recheck","done","retry","stop"]);
-    s.engine.answer(blind,"make#1",{choice:"recheck"});
-    await s.engine.idle();
-    expect([state(s,blind),write.mock.calls.length]).toEqual(["unconfirmed",2]);
-    s.engine.answer(blind,"make#2",{choice:"done"});
+    // Operations without reconcile omit the dead "recheck" choice and show human-readable title ("확인 불가").
+    const blindNotice = [...notices.values()].at(-1)!;
+    expect(blindNotice.choices?.map(c => c.id)).toEqual(["done","retry","stop"]);
+    expect(blindNotice.text).toContain("확인 불가");
+    expect(() => s.engine.answer(blind,"make#1",{choice:"recheck"})).toThrow(expect.objectContaining({code:"invalid"}));
+    s.engine.answer(blind,"make#1",{choice:"done"});
     await s.engine.idle();
     expect(s.run(blind)).toMatchObject({ended:{outcome:"done"},activities:{make:{how:"confirmed"}}});
+    // Operations WITH reconcile returning undefined still include "recheck", and step title overrides op title.
+    reconcile.mockImplementation(async () => { throw Object.assign(new Error("still unclear"),{code:"unconfirmed"}); });
+    const namedRule = enable(s,define([step("make","fake/write",{},{title:"내 쓰기 단계"})],{trigger:{type:"manual",settings:{}}}));
+    const {run:recheckable} = s.start(namedRule,randomUUID(),{});
+    await s.engine.idle();
+    expect([...notices.values()].at(-1)?.choices?.map(c => c.id)).toEqual(["recheck","done","retry","stop"]);
+    expect([...notices.values()].at(-1)?.text).toContain("내 쓰기 단계");
+    s.engine.answer(recheckable,"make#1",{choice:"recheck"});
+    await s.engine.idle();
+    expect(state(s,recheckable)).toBe("unconfirmed");
+    s.engine.answer(recheckable,"make#2",{choice:"done"});
+    await s.engine.idle();
+    // Nested code/0 unconfirmed shows operation title, not raw "code/0".
+    const codeRule = enable(s,define([step("c","code",{},{code:"export default async (ccc) => ccc.call('fake/blind',{})",grants:["fake/blind"]})],{trigger:{type:"manual",settings:{}}}));
+    const {run:nested} = s.start(codeRule,randomUUID(),{});
+    await s.engine.idle();
+    expect([...notices.values()].at(-1)?.text).toContain("확인 불가");
+    expect([...notices.values()].at(-1)?.text).not.toContain("c/0");
+    s.engine.answer(nested,"c/0#1",{choice:"stop"});
+    await s.engine.idle();
     const again = await start();
     write.mockResolvedValue({output:{}});
     s.engine.answer(again,"make#1",{choice:"retry"});
@@ -406,6 +428,53 @@ it("previews without a single write", async () => {
     expect(reviewed.at(-1)).toMatchObject({state:"later",calls:[{operation:"fake/write",effect:"write",input:{text:"z"},shows:{would:{text:"z"}}}]});
     await delay(50);
     expect([write.mock.calls.length,vi.mocked(context.sessions.start).mock.calls.length,notices.size,s.runs.list().length - before]).toEqual([0,0,0,0]);
+});
+
+it("marks git.push as project-scoped and trust-gated, keeps undefined preview unavailable, passes fresh rule to watcher, and publishes automation.rules on review/webhook", async () => {
+    expect(inProject.has("git.push")).toBe(true);
+    expect(needsTrust(define([step("p","git.push",{checkout})]))).toBe(true);
+    expect(needsTrust(define([step("c","code",{},{grants:["git.push"]})]))).toBe(true);
+
+    // Operation preview returning undefined stays unavailable (never shows: null).
+    const plugins = context.services.contributions as unknown as ReturnType<typeof localRegistry>;
+    plugins.registerBuiltin("undef","1",{steps:[{id:"undef/noop",title:"빈 미리보기",effect:"read",input:{type:"object"},output:{type:"object"},
+        preview:async () => undefined as never,execute:async () => ({output:{}})}]});
+    const s = await serve();
+    const previewRes = await s.preview(define([step("u","undef/noop")]),project,{type:"issue.found",data:{}});
+    expect(previewRes.steps[0]).toMatchObject({step:"u",state:"unavailable"});
+    expect("shows" in previewRes.steps[0]).toBe(false);
+
+    // Watcher offer() receives updated rule after rule edit (e.g., adding opensWork step triggers board.automatic).
+    const automatic = vi.fn(async (_r,_i,_m,start: () => unknown) => start());
+    context.services.board = {automatic} as never;
+    const watchedId = enable(s,define([step("r","fake/read")],{trigger:{type:"fake/issues",settings:{}}}));
+    const edited = s.rules.save(watchedId,s.rules.read(watchedId).revision,{name:"수정됨",project,
+        draft:define([step("s","session.start",{runtime:"claude",environment:"local"})],{trigger:{type:"fake/issues",settings:{}}})});
+    s.rules.activate(watchedId,edited.revision);
+    emit!({id:"ev-1",data:{connection:"c",issue:{key:"K-1",title:"t"}}});
+    await delay(30);
+    await s.engine.idle();
+    expect(automatic).toHaveBeenCalledTimes(1);
+
+    // Feature actions automationReview, automationWebhook, automationWebhookMoved publish automation.rules.
+    const published: string[] = [];
+    const origPublish = context.events.publish.bind(context.events);
+    context.events.publish = e => { published.push(e.type); return origPublish(e); };
+    const feature = createAutomationFeature(context);
+    await feature.start?.();
+    try {
+        const created = await feature.actions!.automationCreate.run({requestId:randomUUID(),name:"웹훅",project,
+            draft:define([step("c","code",{},{code:"export default () => 1"})],{trigger:{type:"webhook",settings:{}}})} as never) as {id: string; unread: {hash: string}[]};
+        published.length = 0;
+        await feature.actions!.automationReview.run({rule:created.id,hashes:created.unread.map(u => u.hash)} as never);
+        expect(published).toContain("automation.rules");
+        published.length = 0;
+        await feature.actions!.automationWebhook.run({rule:created.id} as never);
+        expect(published).toContain("automation.rules");
+        published.length = 0;
+        await feature.actions!.automationWebhookMoved.run({rule:created.id} as never);
+        expect(published).toContain("automation.rules");
+    } finally { feature.stop?.(); }
 });
 
 it.skipIf(process.platform === "win32")("finds a real shell again after its start answer was lost", async () => {

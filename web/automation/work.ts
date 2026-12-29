@@ -82,9 +82,13 @@ export function found(w: Work, rule: RuleDetail): "same" | "moved" | "newer" | "
         return "moved";
     }
     // The answer to the own change was lost.
-    if (w.sent !== undefined && same(JSON.parse(w.sent),of(rule).map(v => v ?? null))) {
-        answered(w,rule,w.sent);
-        return "moved";
+    if (w.sent !== undefined) {
+        const sent = JSON.parse(w.sent) as [unknown,unknown,unknown];
+        const normalized = [typeof sent[0] === "string" ? sent[0].trim() : sent[0],sent[1],sent[2]];
+        if (same(normalized,of(rule).map(v => v ?? null))) {
+            answered(w,rule,w.sent);
+            return "moved";
+        }
     }
     if (!edited(w)) return "newer";
     w.theirs = rule;

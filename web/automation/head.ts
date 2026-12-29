@@ -1,4 +1,4 @@
-import { badge, button, h, iconButton, input, menu, notice, select, tabs, toggle, type Child, type NoticeKind, type NoticeStep } from "../ui";
+import { badge, button, h, iconButton, input, menu, notice, restFocus, select, tabs, toggle, type Child, type NoticeKind, type NoticeStep } from "../ui";
 import type { RuleDetail } from "./model";
 import { placeOptions } from "./places";
 import type { View, Work } from "./work";
@@ -109,7 +109,14 @@ export function workHead(ports: HeadPorts) {
         draw(answer = false) {
             const active = document.activeElement, focused = active && root.contains(active) ? nameOf(active) : undefined;
             build(answer);
-            if (focused) [...root.querySelectorAll<HTMLElement>("button,input,select")].find(e => nameOf(e) === focused)?.focus();
+            if (focused) {
+                const next = [...root.querySelectorAll<HTMLElement>("button,input,select")].find(e => nameOf(e) === focused);
+                if (next) next.focus();
+                else {
+                    const current = document.activeElement;
+                    if (!current || !root.contains(current)) restFocus(root);
+                }
+            }
         },
     };
 }

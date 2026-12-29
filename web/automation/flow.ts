@@ -1,3 +1,4 @@
+import { RequestError } from "../app/contract";
 import { runtimes } from "../app/labels";
 import { button, choice, dialog, field, h, icon, iconButton, menu, notice, row, section, select, textarea, toast, toggle, type Child, type MenuItem, bare } from "../ui";
 import { newId } from "../ui/element";
@@ -163,7 +164,8 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
         const close = toast(notice({kind:"info",text:`‘${name}’ 블록을 지웠습니다.${hint}`},{next:{label:"되돌리기",run() {
             close();
             // Whatever was done since then counts more.
-            if (gone || now() !== after) return ports.failed(new Error("그 사이 자동화를 고쳐서 되돌리지 못했습니다."));
+            if (gone) return;
+            if (now() !== after) return ports.failed(new RequestError("changed","그 사이 자동화를 고쳐서 되돌리지 못했습니다.",undefined,{kind:"state",original:"그 사이 자동화를 고쳐서 되돌리지 못했습니다."}));
             w.draft = old;
             changed(steps[0].id);
         }}}),{key:"automation-block"});
@@ -210,7 +212,7 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
             s.type === "approve" && h("p",{class:"ui-quiet"},"거절하면 여기서 끝납니다.")];
         const skill = s.input.skill as unknown as ChosenSkill | undefined;
         const chosen = skill && h("div",{class:"auto-chosen"},h("span",{},h("strong",{},skillName(skill,skills)),h("span",{class:"ui-quiet"},skills.find(x => x.plugin === skill.plugin && x.skill === skill.skill)?.description)),
-            button("다른 스킬",async () => { const next = await chooseSkill(); if (next) { s.input.skill = {...next}; draw(); } }));
+            button("다른 스킬",async () => { const next = await chooseSkill(); if (next) { s.input.skill = {...next}; kept(); before = now(); draw(); } }));
         const own = blocks.listOf(d(),place), follows = [...(place === "failed" ? d().steps : []),...own.slice(0,own.indexOf(s))].some(x => x.type === job);
         const asked = d().steps.map(x => x.when && blocks.judgement(d(),x.when)).filter(j => j?.step === s).map(j => "‘" + j!.phrase + "’");
         return [chosen,...text(s,place,taskLabel(!!skill),skill ? "예: 이슈 번호나 지켜야 할 것" : "예: 알림의 원인을 찾아 근거와 함께 정리해 줘. 코드는 바꾸지 마."),
@@ -269,7 +271,7 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
         const made = card(s.id,face(pictureOf(s.type,catalog,skill),skill && !s.title ? skillName(s.input.skill as unknown as ChosenSkill,skills) : name,detail,missing.length ? "채울 것: " + missing.join(", ") : ""),
             () => ends ? [h("p",{class:"ui-quiet"},"이 조건에 맞지 않으면 나머지를 하지 않고 끝냅니다."),button("조건 고치기",async () => {
                 const i = d().steps.indexOf(s), next = await condition("언제 이어서 할까요?",d().steps.slice(0,i),s,s.when);
-                if (next) { s.when = next.when; draw(); }
+                if (next) { s.when = next.when; kept(); before = now(); draw(); }
             })] : fields(s,place),[more(name + " 메뉴",() => blockMenu(s,group))]);
         const shared = JSON.stringify(group?.when ?? "");
         return h("div",{},dragging(made,s),room(p => p.step === s.id && !(pathIn(p) && shared.includes("{{" + pathIn(p) + "}}"))));
@@ -316,8 +318,8 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
                 // Another start may have been chosen since this was drawn, and it brings other values.
                 const values = blocks.known(d(),d().steps[0],"steps",catalog).filter(s => !s.path.startsWith("steps.")), {when} = d();
                 const next = await askCondition("어떤 때만 시작할까요?",{none:"이렇게 시작할 때는 비교할 값이 없습니다. 다른 시작 조건을 고르거나, 블록을 추가한 뒤 그 앞에 조건을 두세요.",from:values,words:lookOf(d(),values,catalog,skills).words,...(when?.length ? {now:{when}} : {}),about:w,advanced:ports.advanced});
-                if (next?.when && !gone) { d().when = next.when; draw(); }
-            },{kind:"quiet",icon:only ? "edit" : "plus"}),only && button("조건 없애기",() => { delete d().when; draw(); },{kind:"quiet"}))];
+                if (next?.when && !gone) { d().when = next.when; kept(); before = now(); draw(); }
+            },{kind:"quiet",icon:only ? "edit" : "plus"}),only && button("조건 없애기",() => { delete d().when; kept(); before = now(); draw(); },{kind:"quiet"}))];
         }),room(p => !p.step && p.text !== noSteps));
     }
     /** Who does it and where. One answer for the whole automation. */
@@ -376,7 +378,7 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
     }
     draw();
     // The names of the skills are nicer than their folders. Nobody waits for them.
-    if (agents().some(s => s.input.skill)) void ports.skills(w.project).then(found => { skills = found; ports.calm(() => { if (!open) draw(); }); },() => undefined);
+    if (agents().some(s => s.input.skill)) void ports.skills(w.project).then(found => { if (gone) return; skills = found; ports.calm(() => { if (!gone && !open) draw(); }); },() => undefined);
     return {
         root:h("div",{class:"auto-simple"},w.said && h("p",{class:"ui-quiet"},"“" + w.said + "”로 만들었습니다. 확인하고 켜세요."),root,foot),
         show(next: Problem[]) { problems = next; tell(); },
@@ -384,7 +386,7 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
         /** For new values to choose from. */
         renew() {
             // The card with the project offers what belongs to it. Nothing is typed there.
-            if (!open || open === "crew") draw();
+            if (!open || open === "crew" && !root.querySelector(".ui-menu:popover-open")) draw();
         },
         dispose() { gone = true; form?.dispose(); },
     };

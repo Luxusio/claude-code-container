@@ -28,7 +28,7 @@ export interface SetupPorts {
 /** An agent sets up what the user asked for in one sentence. It works in an ordinary session, so leaving this view ends nothing. */
 export function setupView({text,project,likely,runtime}: Asked, {app,starting,projects,made,again,back,alone,calm}: SetupPorts) {
     const title = h("h2"), body = h("div",{attrs:{role:"status"}});
-    let session: string | undefined, gone = false, reading = false, stale = false, shown = "";
+    let session: string | undefined, gone = false, reading = false, stale = false, startingNow = false, shown = "";
     const seeSession = () => session !== undefined && button("세션 보기",() => app.select({project,session}));
     const offers = () => h("div",{class:"auto-actions"},button("문장 고치기",() => again(text)),button("AI 없이 만들기",() => alone(text),{kind:"quiet"}),seeSession());
     function put(name: string, ...content: Child[]) {
@@ -41,7 +41,7 @@ export function setupView({text,project,likely,runtime}: Asked, {app,starting,pr
     /** Only the user knows it, and one answer is enough. */
     function ask() {
         const chosen = select(projects.map(p => ({value:p.id,label:p.name})),{label:"프로젝트",...(likely ? {value:likely} : {})});
-        put("새 자동화",h("p",{},"어느 프로젝트의 일인가요?"),h("div",{class:"auto-actions"},chosen,button("계속",() => { project = chosen.value; void start(); },{kind:"main"}),
+        put("새 자동화",h("p",{},"어느 프로젝트의 일인가요?"),h("div",{class:"auto-actions"},chosen,button("계속",() => { project = chosen.value; return start(); },{kind:"main"}),
             button("문장 고치기",() => again(text),{kind:"quiet"})));
     }
     function draw(s: State) {
@@ -63,13 +63,15 @@ export function setupView({text,project,likely,runtime}: Asked, {app,starting,pr
                 stale = false;
                 const s = await app.request<State>("automationSetupState",{project,session});
                 if (gone) return;
-                if (s.rule && s.state !== "running") { dispose(); return made(s.rule); }
+                if (s.rule && s.state !== "running") { const id = s.rule; return calm(() => { if (gone) return; dispose(); made(id); }); }
                 calm(() => draw(s));
             } while (stale);
         } catch (error) { if (!gone) app.failed(error,{check:look}); }
         finally { reading = false; }
     }
     async function start() {
+        if (startingNow || gone) return;
+        startingNow = true;
         draw({});
         try {
             const {value} = await app.change({about:"새 자동화",shown:() => !gone,done:() => "AI가 만들고 있습니다. 끝나면 자동화 목록에 나타납니다.",
@@ -87,7 +89,7 @@ export function setupView({text,project,likely,runtime}: Asked, {app,starting,pr
             // The reason and the way on stand where the user looks.
             put("새 자동화",notice(told ?? {kind:"state",text:declined ? "이 프로젝트에서 자동화를 허용하지 않아 AI를 시작하지 않았습니다." : "AI 세션을 시작하지 못했습니다."},
                 {again:start,next:next && {label:next.label,run:() => app.open(next.panel,next.scope)}}),offers());
-        }
+        } finally { startingNow = false; }
     }
     const stop = app.onEvents(["delegate.changed","session.ended","automation.rules","inbox.changed"],() => { void look(); });
     function dispose() { gone = true; stop(); }

@@ -78,7 +78,7 @@ export function runDetail(r: RunDetail, {app,title,startedBy,act,leave,replies}:
             setButton(send,{blocked:unsendable(v,8192,missing)});
         }});
         text.dataset.key = key;
-        text.addEventListener("keydown",event => { if (event.key === "Enter" && !event.isComposing) send.click(); });
+        text.addEventListener("keydown",event => { if (event.key === "Enter" && !event.isComposing && event.keyCode !== 229) send.click(); });
         return [choices.length > 0 && h("div",{class:"ui-actions"},...choices),h("div",{class:"ui-actions auto-reply"},text,send)];
     }
     /** What the user can do about it, and a way not to wait for the next look. */
@@ -106,7 +106,8 @@ export function runDetail(r: RunDetail, {app,title,startedBy,act,leave,replies}:
         if (a && a.state !== "skipped") {
             const lost = (a.error?.details as {session?: unknown} | undefined)?.session;
             // A step such as the start of an issue may choose the project itself. A step that waits or failed may name its session too.
-            const {session = a.session ?? lost,project = r.project,answer,untrusted} = (a.output ?? {}) as Record<string,unknown>;
+            const out = (a.output ?? {}) as Record<string,unknown>;
+            const session = out.session ?? a.session ?? lost, project = out.project ?? r.project, {answer,untrusted} = out;
             // Nothing goes on in a run that has ended, whatever it waited for.
             const wait = r.endedAt ? undefined : a.wait, targets = a.target ? [a.target] : a.targets ?? [];
             content.push(
