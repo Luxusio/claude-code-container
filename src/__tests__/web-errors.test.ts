@@ -85,6 +85,17 @@ it("prefers the words of the feature, then a Korean message of the server, then 
     expect(() => register("trial",{})).toThrow();
 });
 
+it("adds nothing to what a field takes, because that says what to correct", () => {
+    const text = (details?: unknown) => explain(failure("invalid",{kind:"input",original:"별칭은 1자부터 60자까지 쓸 수 있습니다."},details))?.text;
+    expect(text({field:"alias"})).toBe("별칭은 1자부터 60자까지 쓸 수 있습니다.");
+    expect(text()).toMatch(/고친 뒤 다시 시도하세요\.$/);
+});
+it("tells the last folder of a project from one in use, wherever it is disconnected", () => {
+    const text = (code: string) => explain(failure(code,{action:"other"}))?.text;
+    expect(text("in-use")).toBe("이 폴더에서 실행 중인 세션을 먼저 종료하세요.");
+    expect(text("last-folder")).toContain("마지막 폴더");
+});
+
 it("calls an exception of the page a defect, one number for one place, without its message or the private address", () => {
     const broken = (message: string) => { const error = new TypeError(message); error.stack = "TypeError: " + message + "\n    at x (http://127.0.0.1:1/"
         + secret + "/app.js:1:2)\n    at chunk-A1.js:3:4"; return error; };

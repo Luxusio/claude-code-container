@@ -67,7 +67,8 @@ it("follows the next server to its new path, without telling it to anyone in bet
     // No request was open and some time went by, so nobody has told the page. It asks before it sends anything.
     const now = performance.now();
     vi.spyOn(performance,"now").mockImplementation(() => now + 5000);
-    expect(await outcome(connection.request("secret"))).toBe("offline");
+    // It names the request, so that the text of its feature is found.
+    await expect(connection.request("secret")).rejects.toMatchObject({code:"offline",action:"secret"});
     expect(await outcome(connection.reachable())).toBe("offline");
     await vi.waitFor(() => expect(changes.at(-1)).toMatchObject({online:false,missing:true}));
     expect(new Set(seen)).toEqual(new Set(["POST /probe"]));

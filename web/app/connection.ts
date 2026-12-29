@@ -93,17 +93,17 @@ export function createConnection({key,build}: {key: string; build: string}) {
     document.addEventListener("visibilitychange",() => { if (!document.hidden) void check().then(ok => { if (!ok) { lost(); void recover(250); } }); });
 
     /** Resolves only if the server has proven itself just now. */
-    async function reachable() {
+    async function reachable(action?: string) {
         if (await check()) return;
         lost();
-        throw refused("offline","outside");
+        throw refused("offline","outside",action);
     }
     async function send<T>(action: string, address: string, type: string, body: BodyInit, about: Scope | undefined, signal?: AbortSignal): Promise<T> {
         // The browser breaks every open request when the page ends. That says nothing about the server, and nothing can be waited for any more.
         if (leaving) { /* sent as it is */ }
         else if (checking) await checking;
         // An open request breaks when the server ends. Without one, nobody would tell that the port has a new owner.
-        else if (online && !open && performance.now() - answered > 1000) await reachable();
+        else if (online && !open && performance.now() - answered > 1000) await reachable(action);
         // It may be back since the last look, and a hidden page does not look by itself. Nothing was sent yet, so nothing can arrive twice.
         else if (!online) await check();
         if (!online && !leaving) throw refused("offline","outside",action);
@@ -127,7 +127,7 @@ export function createConnection({key,build}: {key: string; build: string}) {
         start: () => recover(250),
         online: () => online,
         happened:() => happened,
-        reachable,
+        reachable:() => reachable(),
         request:(<T>(action: string, params: object = {}, signal?: AbortSignal) => send<T>(action,"/api","application/json",
             JSON.stringify({...params,action}),aboutOf(params),signal)) as Requests,
         async image(project: string, session: string, image: Blob) {
