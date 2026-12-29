@@ -100,7 +100,7 @@ it("never lets a child do more than its parent, nor leave the container unasked"
     // A shell is only known by its ID. Its children are the first generation all the same.
     const orphan = registry.open("codex",randomUUID(),"local");
     expect(registry.list().find(s => s.id === orphan)!.create).toMatchObject({depth:2,environments:["local"]});
-    await expect(registry.adopt(root,{provider:"antigravity",task:"x",mode:"terminal"})).rejects.toThrow(code("unsupported"));
+    await expect(registry.delegate(root,{provider:"opencode",task:"x"})).rejects.toThrow(code("unsupported"));
     expect(terminal).not.toHaveBeenCalled();
 
     // The same end, reported twice across a server change, is one message.

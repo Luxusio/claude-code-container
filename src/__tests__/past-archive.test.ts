@@ -18,6 +18,7 @@ import { getProjectId } from "../utils.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
 // Made-up conversations in the places of the CLIs. The terminal owner, the accounts and the CLIs themselves are stand-ins.
+vi.mock("../docker.js",async original => ({...await original<object>(),isDockerDesktop:() => false}));
 let home: string, root: string, project: string, checkout: string, sessions: Sessions, agents: ReturnType<typeof coordinator>;
 let open: {id: string; state: string; completed: boolean; refs: Record<string,unknown>; args: string[]; title: string}[], talks: Map<string,string>;
 let asked: ToolArchive[], refuses: boolean, container: boolean, told: string[], reported: unknown[], unanswered: boolean, engine: {project: string; profile: string}[] | undefined, profiles: string[];
