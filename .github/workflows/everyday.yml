@@ -1,8 +1,8 @@
 name: Everyday use
 
 # What people do every day, with the real Claude Code, Codex, terminals and a real browser. Only the models are stand-ins: scripts/daily.
-# It takes hours of machines, so it runs at night and not for every push. GitHub runs a schedule only for the default branch;
-# until this file is there, a push to nightly/everyday starts it for the state that was pushed.
+# It takes hours of machines, so it runs at night and not for every push. GitHub runs a schedule only from the file on the default branch,
+# so that one tries the branch on which CCC is developed. A push to nightly/everyday tries the state that was pushed.
 on:
   schedule:
     - cron: "0 17 * * *" # 02:00 in Korea
@@ -19,13 +19,13 @@ concurrency:
 
 jobs:
   tasks:
-    name: ${{ matrix.ids }} (${{ matrix.os }})
+    name: ${{ matrix.ids }} (${{ matrix.engine || matrix.os }})
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-15-intel]
         ids:
-          - A1 A2 A5 A6 A7 A8 A9
+          - A1 A2 A5 A6 A7 A8
           - B1 B2 B3 B4 B7 B8 B9 B14
           - B5 B6 B11 B12 F5
           - B15 F4
@@ -35,9 +35,13 @@ jobs:
           - G1 G3 G4 G7 G8
           - G20 G21 G22 G23 G24
           - G26 G27 G28 G29
+          - G30 G31 G32 G33 G34
+          - G37 G38 G39
         include:
-          - {os: windows-latest, ids: A3}
+          - {os: windows-latest, ids: A3 A9 G35}
+          - {os: macos-15-intel, ids: G36}
           - {os: ubuntu-latest, ids: D1 D2 D3 D7 B10 G25, engine: docker}
+          - {os: ubuntu-latest, ids: D1 D2 D3 B10 B13 G25, engine: podman}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
     defaults:
@@ -48,6 +52,8 @@ jobs:
       DAILY_ENGINE: ${{ matrix.engine || 'none' }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event_name == 'schedule' && 'claude/project-thread-qr82k3' || github.ref }}
       - uses: actions/setup-node@v5
         with:
           node-version: 24
@@ -64,15 +70,29 @@ jobs:
       - name: These machines have a Docker for Windows containers only, which nobody with CCC has
         if: runner.os == 'Windows'
         run: rm -fv /c/Windows/System32/docker.exe
+      # Podman is on these machines too, and CCC would take it first.
+      - name: Only the container program that is tried, or none
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y xclip
+          for name in docker podman; do [ "$name" = "${{ matrix.engine }}" ] || sudo rm -fv "/usr/bin/$name"; done
       - name: The image of CCC
-        if: matrix.engine == 'docker'
-        run: docker build -t ccc .
+        if: matrix.engine
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/build-distribution-image.mjs --runtime ${{ matrix.engine }}
+      - name: Rootless Podman keeps its images in the home, and every task has a new one
+        if: matrix.engine == 'podman'
+        run: |
+          printf '#!/bin/sh\nHOME=%s XDG_RUNTIME_DIR=/run/user/%s exec /usr/bin/podman "$@"\n' "$HOME" "$(id -u)" | sudo tee /usr/local/bin/podman
+          sudo chmod 755 /usr/local/bin/podman
       - name: The app and its installer
-        if: matrix.ids == 'A3'
+        if: startsWith(matrix.ids, 'A3')
         run: npm ci --prefix desktop && node desktop/node_modules/electron/install.js && node desktop/build/build.mjs --built --test-installer
+      # The display :99 is the one of the containers, which share the network of this computer.
       - name: The tasks
         timeout-minutes: 60
-        run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} node scripts/daily/run.mjs $IDS
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a -n 50' || '' }} node scripts/daily/run.mjs $IDS
       # The pages in them show only what the tasks made up.
       - if: failure()
         uses: actions/upload-artifact@v5

@@ -465,6 +465,8 @@ it("leads from the old ID of a session to the one under which it was opened agai
 
 it("explains what Codex asks before its conversation, however narrow the terminal is, and nothing else", () => {
     const trust = "  Trust this\n  folder? Codex can read, edit, and run files here\n› 1. Trust and\n     continue\n  2. Back to Agent Command Center", hooks = "  Hooks need review\n  1 hook is new or changed.\n› 1. Review hooks\n  3. Continue without trusting (hooks won't run)";
+    const sandbox = "  Set up the Codex agent sandbox to protect your files\n› 1. Set up default\n     sandbox (requires Administrator permissions)\n  2. Use non-admin sandbox (higher risk if prompt injected)\n  3. Quit";
+    expect(openingQuestion("codex",sandbox)?.name).toBe("sandbox");
     expect([trust,hooks,"Ask Codex to do anything","Trust this folder?"].map(screen => openingQuestion("codex",screen)?.name)).toEqual(["trust","hooks",undefined,undefined]);
     expect(openingQuestion("claude",trust)).toBeUndefined();
 });

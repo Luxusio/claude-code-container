@@ -88,6 +88,7 @@ import {
     runWithNativeRuntimeInvocation,
     containerManagerSocketPath,
     containerManagerSocketMountArgs,
+    assertManagerSocket,
     bindMountArgs,
     runtimeExtraRunArgs,
     isContainerHostRemote,
@@ -1944,6 +1945,9 @@ function startProjectContainerLocked(
         beforeStop: () => { assertNewContainerCanBeChecked(); beforeMutation(); },
         beforeStart: () => {
             try {
+                const engineSocket = previousMounts.find(mount => mount?.Destination === CONTAINER_MANAGER_SOCKET)?.Source;
+                // Without it the engine refuses the start, and only a new container would seem to help.
+                if (typeof engineSocket === "string") assertManagerSocket(engineSocket);
                 prepareRetainedState();
                 pointAgent();
                 if (ownPaths) keepOwnFolders([hostSshPath, join(homedir(), ".config", "git")].filter(path => previousMounts.some(mount => mount?.Source === path)));

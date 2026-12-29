@@ -34,7 +34,7 @@ const said = (kind: "user" | "answer", text: string, at = 1) => ({kind,text,at,i
 const ports = (): Parameters<typeof createThreads>[0] => ({store:threadStore,now:() => now,time:String,id:randomUUID,report,changed() {},later:(ms,run) => { later.push({ms,run}); },
     list:async () => sessions,past:async () => ({talks:past,incomplete:false}),conversations:ids => new Map(ids.flatMap(id => talks.has(id) ? [[id,talks.get(id)!]] : [])),
     kept:{read},asks:(_,id) => [...cards.values()].filter(c => c.session === id).map(c => c.ask),question(_,id,ask,decided) { if (!canAsk) return false; cards.set(ask.id,{session:id,ask,decided}); return true; },work:async (_,all) => all.map(s => ({session:s.id,project:s.project ?? project,asks:false,tasks:[],begun:true,...work.get(s.id)}) as Seen),
-    registry:of => ({prompted:id => byUser.get(id),wrote:id => byUser.get(id),askedByUser:id => byUser.has(id),mayLeaveTo:() => leaves,letLeaveTo:(...given) => { left(...given); leaves = true; },reached:id => reach.get(id) ?? "received",instruct:(...given) => { asked.push(of); instructed(...given); },tell:told,notifications:() => []}),
+    registry:of => ({prompted:id => byUser.get(id),wrote:id => byUser.get(id),askedByUser:id => byUser.has(id),awaits:id => awaiting.has(id),mayLeaveTo:() => leaves,letLeaveTo:(...given) => { left(...given); leaves = true; },reached:id => reach.get(id) ?? "received",instruct:(...given) => { asked.push(of); instructed(...given); },tell:told,notifications:() => []}),
     begin:async request => { begun(request); const id = "new" + begun.mock.calls.length; session(id,{createdAt:now}); return id; },
     hand:async (_,_from,text) => text,shown:(_,id) => showed.get(id) ?? [],
     rest:async (_,id) => { rested.push(id); if (heldByWindow.has(id)) return false; sessions.find(s => s.id === id)!.state = "exited"; return true; },
@@ -43,7 +43,7 @@ const ports = (): Parameters<typeof createThreads>[0] => ({store:threadStore,now
 type Question = Parameters<Parameters<typeof createThreads>[0]["question"]>;
 const cards = new Map<string,{session: string; ask: Question[2]; decided: Question[3]}>(), left = vi.fn();
 let canAsk = false;
-let reach = new Map<string,Reach>(), leaves = false, rested: string[] = [], heldByWindow = new Set<string>();
+let reach = new Map<string,Reach>(), leaves = false, rested: string[] = [], heldByWindow = new Set<string>(), awaiting = new Set<string>();
 const start = () => { reach = new Map(); leaves = false; canAsk = false; cards.clear(); left.mockReset(); rested = []; heldByWindow = new Set(); return createThreads(ports()); };
 type Threads = ReturnType<typeof start>;
 const withMain = () => { const t = start(); session("main"); t.setMain(project,"main","claude"); return t; };
@@ -183,6 +183,25 @@ it("asks a conversation of Antigravity one thing at a time, and tells the main c
     expect((await t.read(project)).threads[0].failed).toBe(true);
 });
 
+it("starts a new thread with Antigravity, whose conversation is known once it has answered", async () => {
+    const t = withMain(); await t.start(project,"main",{title:"검토",task:"살펴봐 줘",tool:"antigravity",requestId:"r1"});
+    Object.assign(sessions[1],{mode:"pipe",refs:{runtime:"antigravity",environment:"local",profile:"default"}});
+    expect(await shown(t)).toEqual([["new1","working"]]);
+    Object.assign(sessions[1],{state:"exited",exitCode:0}); talks.set("new1","agy"); read.mockResolvedValue({entries:[said("answer","괜찮습니다")],more:false});
+    now += 5000; await news(t); await news(t);
+    expect(told).toHaveBeenCalledTimes(1);
+    expect(told.mock.calls[0][1]).toMatch(/id agy\).*answered: "괜찮습니다"/);
+    await t.message(project,"main","agy","하나 더","m1");
+    expect(begun).toHaveBeenLastCalledWith("하나 더");
+});
+
+it("says so when a new thread with Antigravity ended without an answer", async () => {
+    const t = withMain(); await t.start(project,"main",{title:"검토",task:"살펴봐 줘",tool:"antigravity",requestId:"r1"});
+    Object.assign(sessions[1],{mode:"pipe",refs:{runtime:"antigravity"},state:"exited",exitCode:1}); now += 5000; await news(t);
+    expect(told.mock.calls[0][1]).toContain("could not answer");
+    expect((await t.read(project)).threads).toMatchObject([{id:"new1",failed:true}]);
+});
+
 it("tells a question to Antigravity from its terminal, which takes nothing from here", async () => {
     const t = withMain(); session("asks",{mode:"pipe",refs:{runtime:"antigravity"}}); talks.set("asks","one"); session("open",{mode:"pty",refs:{runtime:"antigravity"}}); talks.set("open","two");
     const {threads} = await t.read(project);
@@ -215,9 +234,23 @@ it("wakes a thread for the main conversation or the user, but not for any other 
     expect(t.wakes(project,"a",[])).toBe(false);
     expect(t.wakes(project,"a",[{id:"1",from:"b"}])).toBe(false);
     expect(t.wakes(project,"a",[{id:"2",from:"main-agent"}])).toBe(true);
+    // The end of a job that it started itself.
+    expect(t.wakes(project,"a",[{id:"ended:b",from:"b"}])).toBe(true);
     expect(t.wakes(project,"a",[{id:"3",from:"operator"}])).toBe(true);
     // What the user decided on a card comes from CCC, under the ID of an answer.
     expect([t.wakes(project,"a",[{id:"4",from:"ccc"}]),t.wakes(project,"a",[{id:"answer:4",from:"ccc"}])]).toEqual([false,true]);
+});
+
+it("does not call a thread ended while it waits for its own jobs", async () => {
+    const t = withMain(); await work1(t); Object.assign(sessions[1],{activity:{state:"ready",since:now}});
+    awaiting.add("new1"); now += 61_000; await news(t); expect(told).not.toHaveBeenCalled();
+    awaiting.clear(); now += 61_000; await news(t); expect(lastNews()).toMatch(/without a report/);
+});
+
+it("says whether a session can go on for its own jobs, which the user can turn off for the main one", () => {
+    const t = withMain(); session("a");
+    expect([t.goesOn(project,"main"),t.goesOn(project,"a")]).toEqual([true,true]);
+    t.stop(project,true); expect([t.goesOn(project,"main"),t.goesOn(project,"a")]).toEqual([false,true]);
 });
 
 it("tells the other conversations what was decided in one of them, once", () => {
@@ -410,6 +443,13 @@ it("tells that the work of a session was cut off, until it goes on", async () =>
     now += 9000; sessions[1].activity = {state:"ready",since:now}; read.mockResolvedValue({entries:[said("user","고쳐 줘"),said("answer","고쳤습니다")],more:false,unanswered:false}); expect(await cut()).toBeUndefined();
 });
 
+it("tells that work was cut off whose program ended by itself, but not if the user closed it", async () => {
+    const t = withMain(), one = session("one",{state:"exited",exitCode:137}); talks.set("one","talk"); read.mockResolvedValue({entries:[said("user","고쳐 줘")],more:false,unanswered:true});
+    const cut = async () => { await t.read(project); await pass(); return (await t.read(project)).threads[0].cut; };
+    expect(await cut()).toBe(true);
+    one.closed = now; expect(await cut()).toBeUndefined();
+});
+
 it("says of a conversation whose session has ended that Codex still holds it, and opens it nowhere else", async () => {
     const t = withMain(); session("a",{state:"exited",refs:{runtime:"codex",environment:"local",profile:"default"}}); talks.set("a","one"); past = [talk("one",{runtime:"codex",open:true})];
     expect((await t.read(project)).threads).toMatchObject([{id:"one",open:true,talk:{checkout:"c1"}}]);
@@ -570,4 +610,19 @@ it("shows the user what a thread was asked, without what CCC adds for the agent"
     const {howToReport,orderIn} = await import("../board/domain/index.js"), {withFiles} = await import("../talk/domain/files.js"), {wordsOf} = await import("../thread/domain/index.js");
     expect(orderIn("고쳐 줘" + howToReport.main)).toEqual({text:"고쳐 줘",from:"main"}); expect(orderIn("고쳐 줘")).toEqual({text:"고쳐 줘"});
     expect(wordsOf({entries:[said("user",withFiles("고쳐 줘" + howToReport.main,[]))],unanswered:true}).said).toBe("고쳐 줘");
+    expect(wordsOf({entries:[said("user",withFiles("고쳐 줘" + howToReport.main,["/home/u/.ccc/server/attachments/p/1/매출.csv"]))],unanswered:true}).said).toBe("고쳐 줘 매출.csv");
+});
+
+it("tells the page and the main conversation why the AI of a thread gave no answer, until it answers again", async () => {
+    const t = withMain(), {thread} = await t.start(project,"main",{title:"정리",task:"해 줘",tool:"codex",requestId:"r1"}), failed = {id:"f",at:now,kind:"failed" as const,why:"limit" as const};
+    read.mockResolvedValue({entries:[said("user","해 줘"),failed],more:false,unanswered:false});
+    now += 60_000; sessions.find(s => s.id === thread)!.activity = {state:"ready",since:now}; now += 60_000; await news(t);
+    expect(told.mock.calls[0]?.[1]).toContain("because the usage limit of its account is reached. Its task is not finished");
+    expect((await t.index(project,{})).threads[0]).toMatchObject({failed:expect.stringContaining("usage limit")});
+    expect((await t.read(project)).threads[0].words?.failed).toBe("limit");
+    // Claude says itself what failed, and when it can go on.
+    const {wordsOf} = await import("../thread/domain/index.js"); expect(wordsOf({entries:[said("user","해 줘"),{...said("answer","resets 3pm"),kind:"answer",text:"resets 3pm",failed:"limit"}],unanswered:false})).toEqual({said:"해 줘",answer:"resets 3pm",failed:"limit"});
+    read.mockResolvedValue({entries:[said("user","해 줘"),failed,said("user","다시"),said("answer","다 했습니다")],more:false,unanswered:false});
+    now += 60_000; sessions.find(s => s.id === thread)!.activity = {state:"ready",since:now};
+    expect((await t.index(project,{})).threads[0]).not.toHaveProperty("failed");
 });

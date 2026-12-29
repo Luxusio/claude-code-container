@@ -56,6 +56,8 @@ const table = {
     "remote-unreachable":environment("again","원격 저장소에 연결할 수 없습니다. 네트워크를 확인하세요."),
     "login-required":environment("user","원격 저장소의 Git 로그인이 필요합니다. 평소 쓰는 방법으로 로그인하세요."),
     "host-unknown":environment("user","원격 저장소의 SSH 서버를 아직 모릅니다. 터미널에서 한 번 연결해 서버 키를 확인하세요."),
+    "folder-untrusted":environment("user","Claude가 이 폴더를 믿어도 되는지 아직 모릅니다. 그 폴더에서 새 스레드로 Claude를 열고 터미널에 나오는 물음에 답하세요."),
+    "home-untrusted":input("Claude는 홈 폴더를 믿는다는 답을 기억하지 않습니다. 일할 폴더를 따로 만들어 프로젝트로 연결하세요."),
     "folder-missing":environment("user","연결된 폴더를 찾을 수 없습니다. 저장소 화면에서 새 위치를 연결하세요."),
     "folder-away":environment("again","작업 폴더가 있는 드라이브가 응답하지 않습니다. 드라이브나 네트워크 연결을 확인하세요."),
     "links-broken":environment("user","연결된 폴더의 Git 연결이 경로와 맞지 않습니다. 저장소 화면에서 확인하세요."),

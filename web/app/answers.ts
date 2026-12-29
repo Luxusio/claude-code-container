@@ -4,6 +4,7 @@ import type { Runtime } from "../accounts/words";
 import type { NoticeKind, NoticeState } from "../inbox/parts/notice";
 import type { TalkFolder } from "../sessions/talks";
 import type { TaskRow } from "../tasks/words";
+import type { Computer } from "./computers";
 import type { ServerEvent } from "./contract";
 import type { Options, Project } from "./store";
 
@@ -24,6 +25,8 @@ export interface Place { environment: string; profile?: string }
  *  screen describes such an answer itself: `guard-answers.test.ts`. `web-answers.test.ts` compares them with what the server makes. */
 export interface Answers {
     accountList: {real: RealAccount[]; accounts: Account[]; logins: Login[]; profiles: Profile[]};
+    /** `name`: of this computer. */
+    computerList: {name: string; computers: Computer[]};
     /** `unplaced`: conversations whose folder nobody knows. */
     conversationFolders: {folders: TalkFolder[]; unplaced: number; incomplete: boolean};
     environmentList: {

@@ -27,7 +27,7 @@ describe("shared tool launcher authority", () => {
                 needsNodeRuntime: false, updateCommand: ["sh", "-c", buildNpmToolInstallScript({ cmd: "gemini", pkg: "@google/gemini-cli" }, "update")], installCommand: "npm install -g @google/gemini-cli" },
             { name: "codex", displayName: "Codex", binary: "codex", defaultFlags: ["--dangerously-bypass-approvals-and-sandbox"],
                 subcommands: ["exec", "e", "review", "login", "logout", "mcp", "plugin", "mcp-server", "app-server", "remote-control", "completion", "update", "doctor", "migrate-rollouts", "sandbox", "debug", "apply", "a", "resume", "fork", "cloud", "exec-server", "features", "help"],
-                subcommandsAcceptingDefaultFlags: ["exec", "e", "resume", "fork"], credentialMounts: [
+                subcommandsAcceptingDefaultFlags: ["exec", "e", "resume", "fork"], defaultFlagsYieldTo: ["--sandbox", "-s"], credentialMounts: [
                     { hostDir: ".ccc/codex", containerDir: "/home/ccc/.codex" }, { hostDir: ".omx", containerDir: "/home/ccc/.omx" },
                     { hostDir: ".agents", containerDir: "/home/ccc/.agents" }],
                 needsNodeRuntime: false, updateCommand: ["sh", "-c", buildNpmToolInstallScript({ cmd: "codex", pkg: "@openai/codex" }, "update")], installCommand: "npm install -g @openai/codex" },

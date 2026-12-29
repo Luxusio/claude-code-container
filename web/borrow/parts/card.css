@@ -1,0 +1,15 @@
+.borrow-card{justify-items:stretch}.borrow-card>.ui-row{justify-self:stretch;flex-wrap:wrap}
+/* A long card must not hide that there is something to decide. */
+.borrow-card>.ui-row{position:sticky;bottom:calc(-1*var(--around,0px));margin:0 -16px -14px;padding:10px 16px 14px;border-radius:0 0 var(--radius-group) var(--radius-group);backdrop-filter:blur(24px)}
+.borrow-open,.borrow-open:hover{display:block;width:100%;padding:0;border:0;background:none;cursor:zoom-in}.borrow-open:has([data-large]){cursor:zoom-out}
+/* The part of the page around the marked places, so that they can be read and the buttons below are seen too. */
+.borrow-shot{position:relative;aspect-ratio:calc(var(--shape)/var(--part));width:min(100%,280px*var(--shape)/var(--part));overflow:hidden;border-radius:var(--radius);background:var(--chip)}
+.borrow-page{position:absolute;inset:calc(var(--from)/var(--part)*-100%) 0 auto;aspect-ratio:var(--shape)}
+.borrow-shot[data-large]{aspect-ratio:var(--shape);width:100%}.borrow-shot[data-large] .borrow-page{top:0}
+.borrow-page img{display:block;width:100%;height:100%}.borrow-page img:not([src]){visibility:hidden}.borrow-shot>p{padding:14px}
+.borrow-mark{position:absolute;min-width:14px;min-height:14px;border-radius:4px;outline:3px solid var(--red);outline-offset:1px;box-shadow:0 0 0 6px var(--bg)}
+.borrow-mark b{position:absolute;left:calc(100% + 5px);top:calc(50% - 10px);min-width:20px;padding:0 5px;border-radius:var(--radius);background:var(--red);color:var(--bg);font-size:var(--size-small);line-height:20px;text-align:center}
+.borrow-mark[data-wide] b{left:auto;right:3px}
+.borrow-steps{display:grid;gap:8px;margin:0;color:var(--text-strong)}ol.borrow-steps{padding-left:20px}
+.borrow-steps pre{margin:4px 0 0;padding:8px 10px;max-height:200px;overflow:auto;border-radius:var(--radius);background:var(--chip);font:var(--size-small) var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
+.borrow-card .borrow-local{margin-top:6px;color:var(--yellow)}

@@ -94,7 +94,8 @@ export function terminateWindowsProcessByStartToken(
     const result = spawnSync(powershellPath, hiddenWindowsPowerShellArgs(["-NoProfile", "-NonInteractive", "-Command", script]), {
         encoding: "utf8",
         windowsHide: true,
-        timeout: Math.max(1000, timeoutMs + 1000),
+        // PowerShell alone takes up to seven seconds to start on a busy computer.
+        timeout: Math.max(0, timeoutMs) + 15_000,
         env: {
             ...process.env,
             CCC_WINDOWS_TERMINATE_PID: String(pid),

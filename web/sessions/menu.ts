@@ -1,5 +1,6 @@
 import type { App } from "../app/contract";
 import { folderLabel, showFolder } from "../app/folder";
+import { isWithin } from "../app/within";
 import { page } from "../app/page";
 import type { Project, Session } from "../app/store";
 import type { MenuItem } from "../ui";
@@ -57,7 +58,7 @@ export async function archiveProject(app: App, project: Project) {
 /** The same actions as for a session, in the same place and order. */
 export const projectMenu = (app: App, project: Project): MenuItem[] => [
     {label:"이름 변경",data:{action:"rename"},run:() => void renameProject(app,project)},
-    ...(project.checkouts.length ? [{label:folderLabel,data:{action:"folder"},run:() => showFolder(app,project.id,project.checkouts[0].id)}] : []),
+    ...(project.checkouts.length && !isWithin() ? [{label:folderLabel,data:{action:"folder"},run:() => showFolder(app,project.id,project.checkouts[0].id)}] : []),
     {label:project.archived ? "복원" : "보관",data:{action:"archive"},run:() => void archiveProject(app,project)},
 ];
 /** What can be done with a conversation that a CLI keeps. */
@@ -79,7 +80,7 @@ export function sessionMenu(app: App, s: Session): MenuItem[] {
         ...(own ? [item("이름 변경","rename",() => void renameSession(app,s))] : []),
         ...(own && s.fork ? [item("포크","fork",() => void forkSession(app,s),{blocked:forkBlocked(s)})] : []),
         ...(own ? [item(s.completed ? "보관 해제" : "보관","archive",() => complete(app,s,!s.completed),{title:archiving})] : []),
-        ...(own ? [item(folderLabel,"folder",() => showFolder(app,s.project,s.refs.cwdRef))] : []),
+        ...(own && !isWithin() ? [item(folderLabel,"folder",() => showFolder(app,s.project,s.refs.cwdRef))] : []),
         ...(closes(s) ? [item("닫기","close",() => void close(app,s),{danger:true})]
             : reopens(s) ? [item("되살리기","reopen",() => void reopenSession(app,s))]
             : own || s.state !== "running" ? [item(stopLabel(s),"stop",() => void stop(app,s),{danger:true})] : []),

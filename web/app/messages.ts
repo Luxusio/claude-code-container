@@ -3,6 +3,7 @@ import { engineCauseCodes, forCauses } from "../../src/environment/domain/engine
 import { accountProblem, accountsNext } from "../accounts/parts/blocked";
 import { common, steps, titlesByCode, useless, type Next } from "./errors";
 import { installNext, lacking } from "./installs";
+import { workComputer } from "./within";
 
 /** Loaded with the first refusal of the server. */
 Object.assign(common,{
@@ -30,6 +31,13 @@ Object.assign(common,{
     "host-unknown":"이 컴퓨터에서 처음 접속하는 서버입니다. 터미널에서 ssh로 한 번 접속해 서버 키를 확인하세요.",
     "login-required":"터미널에서 평소 쓰는 방법으로 Git에 로그인한 뒤 다시 시도하세요.",
     login:"로그인이 필요합니다. 연결 설정에서 다시 로그인한 뒤 시도하세요.",
+    "computer-away":"그 컴퓨터에 연결하지 못했습니다. 켜져 있는지, 그 컴퓨터의 CCC에서 ‘다른 컴퓨터의 연결 허용’이 켜져 있는지, 방화벽이 CCC를 막지 않는지 확인하세요.",
+    "computer-itself":"이 컴퓨터의 주소입니다. 연결할 다른 컴퓨터의 주소를 입력하세요. 이 컴퓨터를 복제한 컴퓨터라면 그 컴퓨터에서 CCC를 종료하고 홈 폴더의 .ccc/server/computer 폴더를 지운 뒤 다시 켜세요.",
+    "computer-refused":({name,port}: Record<string,unknown>) => `${typeof name === "string" ? name : "그 컴퓨터"}의 ${String(port)}번 포트에서 응답하는 프로그램이 없습니다. 그 프로그램이 실행 중인지 확인하세요.`,
+    "pair-busy":"그 컴퓨터가 다른 연결 코드를 확인하고 있습니다. 잠시 후 다시 시도하세요.",
+    "pair-code":"연결 코드가 맞지 않거나 시간이 지났습니다. 그 컴퓨터에 지금 보이는 코드를 입력하세요.",
+    "door-closed":"먼저 ‘다른 컴퓨터의 연결 허용’을 켜세요.",
+    "only-there":"이 일은 그 컴퓨터에서 연 CCC에서만 할 수 있습니다. 그 컴퓨터에서 직접 하세요.",
     "git-missing":"이 컴퓨터에 Git이 없습니다. git-scm.com에서 Git을 설치한 뒤 다시 시도하세요.",
     "git-failed":"Git이 명령을 끝내지 못했습니다. 터미널에서 git status를 실행해 저장소 상태를 확인하세요.",
     "git-refused":"Git이 요청을 거부했습니다. 터미널에서 git status를 실행해 저장소 상태를 확인하세요.",
@@ -57,6 +65,8 @@ Object.assign(common,{
     "unknown-project":"등록된 프로젝트를 선택하세요.",
     "unknown-checkout":"이 프로젝트에 연결된 폴더를 선택하세요.",
     "folder-missing":"폴더를 찾을 수 없습니다. 옮겼다면 새 위치를 연결하세요.",
+    "folder-untrusted":"Claude가 이 폴더를 믿어도 되는지 아직 모릅니다. 이 프로젝트에서 새 스레드로 Claude를 열고, 터미널에 나오는 물음에 답한 뒤 다시 시도하세요.",
+    "home-untrusted":"Claude는 홈 폴더를 믿는다는 답을 기억하지 않습니다. 일할 폴더를 따로 만들어 프로젝트로 연결하세요.",
     "folder-away":"폴더가 있는 드라이브가 응답하지 않습니다. 드라이브나 네트워크 연결을 확인한 뒤 다시 시도하세요. 연결된 폴더와 기록은 그대로 있습니다.",
     remains:"정리가 중간에 끊겨 일부 파일만 남았습니다. 저장소 패널에서 남은 폴더를 확인하고 직접 지운 뒤 다시 정리하세요.",
     "plugin-replaced":"플러그인이 업데이트되어 화면을 다시 불러옵니다. 화면이 나오면 이어서 하세요.",
@@ -80,10 +90,10 @@ Object.assign(common,{
     "state-newer":"더 새로운 CCC가 저장한 상태입니다. CCC를 업데이트하세요.",
     "environment-not-ready":"이 프로젝트의 Docker 컨테이너가 실행 중이 아닙니다. 설정의 실행 환경에서 준비하거나 터미널에서 ccc로 시작한 뒤 다시 시도하세요. CCC는 컨테이너를 만들거나 시작하지 않았습니다.",
     "replace-needed":"기존 컨테이너가 이 컴퓨터의 Docker를 제어할 수 있거나 현재 CCC와 맞지 않아 시작하지 않았습니다. 그대로 두었습니다. 계속하려면 실행 환경에서 교체하세요.",
-    "engine-missing":"Docker가 설치되어 있지 않습니다. Docker를 설치하고 실행한 뒤 다시 시도하세요. Docker 없이 시작하려면 실행 위치로 '이 컴퓨터'를 고르세요.",
-    "engine-unavailable":"Docker가 꺼져 있거나 응답하지 않습니다. Docker를 실행한 뒤 다시 시도하세요. Docker 없이 시작하려면 실행 위치로 '이 컴퓨터'를 고르세요.",
-    ...forCauses(({text,way}) => text + " " + way + " Docker 없이 시작하려면 실행 위치로 '이 컴퓨터'를 고르세요."),
-    "engine-unsupported":"웹에서는 Docker 컨테이너만 쓸 수 있습니다. 지금은 Podman이 선택돼 있습니다. Docker가 없으면 먼저 설치하고, CCC_RUNTIME=docker로 CCC 서버를 다시 시작하거나, 실행 위치로 '이 컴퓨터'를 고르세요.",
+    "engine-missing":() => "Docker가 설치되어 있지 않습니다. Docker를 설치하고 실행한 뒤 다시 시도하세요. Docker 없이 시작하려면 실행 위치에서 '" + workComputer() + "' 항목을 고르세요.",
+    "engine-unavailable":() => "Docker가 꺼져 있거나 응답하지 않습니다. Docker를 실행한 뒤 다시 시도하세요. Docker 없이 시작하려면 실행 위치에서 '" + workComputer() + "' 항목을 고르세요.",
+    ...forCauses(({text,way}) => () => text + " " + way + " Docker 없이 시작하려면 실행 위치에서 '" + workComputer() + "' 항목을 고르세요."),
+    "engine-unsupported":() => "웹에서는 Docker 컨테이너만 쓸 수 있습니다. 지금은 Podman이 선택돼 있습니다. Docker가 없으면 먼저 설치하고, CCC_RUNTIME=docker로 CCC 서버를 다시 시작하거나, 실행 위치에서 '" + workComputer() + "' 항목을 고르세요.",
     "environment-running":"이 폴더의 Docker 컨테이너가 계속 실행되도록 설정돼 있습니다. 실행 환경에서 먼저 중지하세요.",
     "environment-unknown":"이 폴더의 Docker 컨테이너가 아직 실행 중인지 확인하지 못해 폴더를 지우지 않았습니다. Docker가 응답하는지 확인한 뒤 다시 시도하세요.",
     "agents-unavailable":"지금은 이 프로젝트에서 에이전트를 시작할 수 없습니다. 서버 출력에서 원인을 확인하세요.",

@@ -135,7 +135,7 @@ it("leaves the list on the left for the search when the conversation is archived
     const store = {on(run: () => void) { heard = run; return () => undefined; },view:() => ({page:"home"}),home:() => ({elsewhere:[]}),projects:() => [],listed:() => "read",sessions:() => []};
     setPage({store,connection:{request,reachable:async () => true}} as never);
     const {createSidebar} = await import("../../web/app/sidebar.js"), {archiveChanged} = await import("../../web/sessions/talks.js");
-    const app = {request,onEvents:() => () => undefined,failed:vi.fn()} as unknown as App, root = inPage(createSidebar(app,store as never,{newProject() { /* not pressed */ },newSession() { /* not pressed */ }}).root);
+    const app = {request,onEvents:() => () => undefined,failed:vi.fn()} as unknown as App, root = inPage(createSidebar(app,store as never,{newProject() { /* not pressed */ },newSession() { /* not pressed */ },newThere() { /* not pressed */ }}).root);
     const tree = root.querySelector("nav")!, line = (id: string) => tree.all.find(e => e.dataset.key === "a:" + id);
     for (const of of [root,tree]) Object.assign(of,{querySelectorAll:() => of.all.filter(e => e.dataset.key),querySelector:() => null});
     heard();

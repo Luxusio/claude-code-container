@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { Socket } from "node:net";
 import { fileURLToPath } from "node:url";
-import { withoutLocalProxy } from "../../local-connections.js";
+import { nodeReadsProxy, withoutLocalProxy } from "../../local-connections.js";
 import { endTree } from "../../process-tree.js";
 import { PluginError, type Described, type SettingDefinition } from "../domain/index.js";
 import type { Stored } from "../ports/index.js";
@@ -46,17 +46,6 @@ export interface ProcessOptions {
     printed(text: string): void;
     /** Reported once, also for a process that never became ready. */
     exited(reason: {code: string; message: string}): void;
-}
-/** Node.js uses a proxy of the environment only when told to, and then does not even start with an address that it cannot read. */
-function nodeReadsProxy(env: Record<string,string>) {
-    const addresses = Object.entries(env).filter(([name,value]) => value && /^https?_proxy$/i.test(name)).map(([,value]) => value);
-    return addresses.length > 0 && addresses.every(address => {
-        try {
-            const {protocol,username,password,pathname,search,hash} = new URL(address);
-            decodeURIComponent(username + password);
-            return (protocol === "http:" || protocol === "https:") && pathname === "/" && !search && !hash;
-        } catch { return false; }
-    });
 }
 /** The user's keys and CCC's own variables stay out. Network settings are needed to reach company services.
  *  Windows names the search path `Path`. Beside another `PATH` only one of the two would count, so it has one name everywhere. */

@@ -267,10 +267,10 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
             if (repository.kind === "managed" && !offline) {
                 try { repository = await fetched(repository); }
                 catch (error) {
-                    const {code = "",message} = error as RepositoryError;
+                    const {code = "",message,details} = error as RepositoryError;
                     // The user may decide to start from what is here. That commit can be old, so CCC does not decide it.
                     const known = ["remote-unreachable","login-required","host-unknown"].includes(code) ? await make().catch(() => undefined) : undefined;
-                    throw known ? new RepositoryError(code,message,{known:known.base}) : error;
+                    throw known ? new RepositoryError(code,message,{...details as object | undefined,known:known.base}) : error;
                 }
             } else if (repository.kind === "folder" && source) usable(source);
             return {copy:await make(),repository};

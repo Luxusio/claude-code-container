@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { ServerError } from "../../server/adapters/errors.js";
-import { connectionProblem } from "../domain/connection.js";
+import { connectionProblem, passageProblem } from "../domain/connection.js";
 import type { Outcome } from "../domain/model.js";
 import { text as fileText } from "./files.js";
 import { commits } from "./history.js";
@@ -24,7 +24,8 @@ async function pushAddress(repo: Repository, remote: string) {
 function unreached(code: string, message: string, said: Parameters<typeof refused>[2], end = "") {
     const problem = said.timedOut ? undefined : connectionProblem(said.output);
     const text = problem === "login-required" ? "이 컴퓨터에 저장된 Git 로그인이 없거나 맞지 않습니다. 터미널에서 평소 쓰는 방법으로 Git에 로그인한 뒤 다시 시도하세요."
-        : problem === "host-unknown" ? "이 컴퓨터에서 처음 접속하는 서버입니다. 터미널에서 ssh로 한 번 접속해 서버 키를 확인한 뒤 다시 시도하세요." : message;
+        : problem === "host-unknown" ? "이 컴퓨터에서 처음 접속하는 서버입니다. 터미널에서 ssh로 한 번 접속해 서버 키를 확인한 뒤 다시 시도하세요."
+        : !said.timedOut && passageProblem(said.output) || message;
     return refused(problem ?? code,text + end,said);
 }
 /** With a person there, a program can ask for the sign-in in a browser. Ending it early would only make it ask again. */

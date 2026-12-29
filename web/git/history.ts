@@ -115,6 +115,9 @@ export class History {
             if (page) this.capped = page.capped;
             if (page) setTip(this.search,page.capped ? "최근 커밋 30만 개까지 표시합니다. 더 오래된 커밋은 검색하세요." : "");
             this.wait();
+            // Another program went on after the look that this history belongs to. The panel would show two times at once until the next one.
+            const {status} = this.git.folder;
+            if (page && status && page.head !== status.head) void this.git.folder.poll();
         },{again:() => this.reload(),repeat});
         // The user may have chosen another commit meanwhile, whose line was not asked for.
         if (drawn) return this.due ? this.reload() : this.graph.find();

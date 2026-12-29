@@ -1,6 +1,7 @@
 import type { App } from "../app/contract";
 import { folderName } from "../app/dom";
 import { createFolders } from "../app/folders";
+import { workComputer } from "../app/within";
 import { button, h, icon, iconButton, setButton } from "../ui";
 
 /** The place of a new project's files: empty, a list to choose from, or the chosen folder. Everything happens in this one place,
@@ -13,7 +14,7 @@ export function createSource(app: App, changed: () => void) {
         chosen = folders = undefined;
         // Which computer it is stands first: that is where a choice belongs once there is more than one.
         const add = button("추가",choose,{icon:"folder",data:{action:"add-folder"}});
-        place.replaceChildren(h("div",{class:"source-empty"},h("p",{},h("strong",{},"이 컴퓨터"),"에 폴더 추가"),add,
+        place.replaceChildren(h("div",{class:"source-empty"},h("p",{},h("strong",{},workComputer()),"에 폴더 추가"),add,
             h("small",{class:"ui-quiet"},"추가하지 않으면 새 폴더를 만듭니다.")));
         return add;
     }

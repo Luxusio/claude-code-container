@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { changes } from "./guard-fields.js";
 import { hold, parse, sources } from "./guard.js";
 
-// Listed: a new rule in `rules.ts`, the steps from versions 1 and 3 of the file in `adapters/state.ts`, and answers for the page in `feature.ts`, which nobody stores.
+// Listed: a new rule in `rules.ts`, the step from version 1 of the file in `adapters/state.ts`, and answers for the page in `feature.ts`, which nobody stores.
 it("lets only one function change the state of a rule",() => hold("automation-state",{
     rule:"Whether a rule is on, what runs and what can be taken back changes only in `nextRule` (src/automation/domain/rule-state.ts). Send it an event.",
     files:sources("src/automation").filter(file => file !== "src/automation/domain/rule-state.ts"),

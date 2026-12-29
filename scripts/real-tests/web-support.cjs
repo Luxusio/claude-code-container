@@ -14,7 +14,7 @@ const { trialHome } = require("./trial-home.cjs");
 
 const alive = pid => { try { process.kill(pid,0); return true; } catch { return false; } };
 /** A loaded computer is slow, and that is not what these checks look for. */
-const patience = 60000;
+const patience = Number(process.env.CCC_WEB_TEST_PATIENCE) || 60000;
 async function until(check, what, timeout = patience) {
     for (const end = Date.now() + timeout; Date.now() < end; await delay(30)) { const value = await check(); if (value) return value; }
     throw new Error("Timed out: " + what);

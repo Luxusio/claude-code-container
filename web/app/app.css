@@ -30,6 +30,13 @@ body>aside [aria-current]{background:var(--active);color:var(--text-strong)}
 .filter:focus-within{outline:2px solid var(--focus);outline-offset:-2px}.filter input{flex:1;outline:none;border:0;background:none;padding:0;color:var(--text)}
 kbd{font:var(--size-small) system-ui;color:var(--muted);white-space:nowrap}@media(hover:none){kbd{display:none}}
 .group{margin:18px 0 4px 8px;color:var(--muted);font-size:var(--size-small);font-weight:550;display:flex;align-items:center;justify-content:space-between}
+/* With other computers every heading names one. */
+.tree .group{justify-content:flex-start;gap:9px}.tree .group>.glyph{flex:none}.tree .group>:is(span,button.clip){flex:1}.tree .group>button.clip{height:auto;padding:0;color:inherit;font:inherit}.tree .group>button.clip:hover{background:none;color:var(--text)}
+.tree>.far:first-child>.group,.tree>.group:first-child{margin-top:18px}.far.away>.project>button{color:var(--muted)}
+/* The page of another computer has a header and a footer of its own. */
+body.far.led>main>header{display:none}body.far.led>main>.content{grid-area:1/1/-1}@media(max-width:830px){body.far.led>footer{display:none}}
+.whose{display:flex;align-items:center;gap:7px;min-width:0;flex:0 3 auto;color:var(--muted)}
+body.within{grid-template-columns:minmax(0,1fr)!important;background:var(--bg)!important}body.within>main{grid-area:1/1!important;border-radius:0!important;box-shadow:none!important}body.within>footer{padding:0 12px;background:none}
 .tree{flex:1;min-height:0;overflow:auto;padding-bottom:10px}
 .project{display:flex;align-items:center}.project>button:first-child{flex:1;overflow:hidden}.project>button:first-child svg{color:var(--muted)}
 .tree .session,.tree .fold{height:var(--target);font-size:var(--size-small);gap:7px}
@@ -72,5 +79,6 @@ body>footer .line{flex-wrap:nowrap;flex:none}body>footer button{height:24px;padd
 body:not(.compact)>main{background:var(--bg);border-radius:var(--radius-dialog) 0 0 var(--radius-dialog);box-shadow:0 0 0 1px var(--border-faint);overflow:clip}}
 @media(min-width:831px){body.compact{grid-template-columns:minmax(0,1fr)}body.compact>aside{display:none}body.compact>main{grid-area:1/1}body.compact>footer{padding:0 12px;border:0;background:none}}
 @media(max-width:830px){body{grid-template-columns:minmax(0,1fr)}body>main{grid-area:1/1}body>footer{padding:0 12px;border:0;background:none}main>header [data-tip="사이드바"]{display:flex}main>header [data-tip="사이드바 접기"]{display:none}
-body>aside{display:none;position:fixed;inset:0 auto 0 0;z-index:30;width:min(290px,86vw);box-shadow:var(--shadow-side)}body.menu>aside{display:flex}}
+body>aside{display:none;position:fixed;inset:0 auto 0 0;z-index:30;width:min(290px,86vw);box-shadow:var(--shadow-side)}body.menu>aside{display:flex}
+/* A press on the page beside the side bar closes it, also on the one of another computer. */body.menu .computer iframe{pointer-events:none}}
 @media(max-width:560px){main>header{gap:3px;padding:0 6px}main>header small{display:none}}

@@ -1,12 +1,16 @@
 // G23: a big, old repository of a company, for a day: find, read and edit files, the history, a huge commit, a change of 3,000 files,
 // new names, branches, a pull. It has to be quick, right, and leave encodings and line ends alone.
+import { windowsSystemModulesOnly } from "@ccc/device-lab/providers/domain/process-identity.mjs";
 import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gitOf } from "./git-page.mjs";
-import { task, until } from "./kit.mjs";
+import { task, until, windows } from "./kit.mjs";
 import { long, makeOldRepository, migration, migrations, source, sourcePath, special } from "./old-repository.mjs";
+
+/** Megabytes that a process holds. */
+const held = pid => Number(windows ? execFileSync("powershell.exe",["-NoProfile","-Command",windowsSystemModulesOnly + `; (Get-Process -Id ${pid}).WorkingSet64 / 1KB`],{encoding:"utf8",windowsHide:true}) : execFileSync("ps",["-o","rss=","-p",String(pid)],{encoding:"utf8"})) / 1024;
 
 await task("G23","크고 오래된 저장소의 하루",async t => {
     const project = join(t.home,"회사 legacy"), git = (...args) => t.git(project,...args), colleague = join(t.home,"colleague");
@@ -26,21 +30,30 @@ await task("G23","크고 오래된 저장소의 하루",async t => {
     const devtools = await context.newCDPSession(page);
     /** Megabytes of the server and of the page. */
     const memory = async () => {
-        const rss = Number(execFileSync("ps",["-o","rss=","-p",String(t.server().identity.pid)],{encoding:"utf8"})) / 1024;
+        const rss = held(t.server().identity.pid);
         await devtools.send("HeapProfiler.collectGarbage");
         const {usedSize} = await devtools.send("Runtime.getHeapUsage");
         const {nodes} = await devtools.send("Memory.getDOMCounters");
         return {server:Math.round(rss),page:Math.round(usedSize / 1048576),nodes};
     };
-    await page.evaluate(() => { let last = performance.now(); window.gap = 0; const go = () => { const now = performance.now(); window.gap = Math.max(window.gap,now - last); last = now; requestAnimationFrame(go); }; go(); });
-    /** One act of the user, how long it takes until they see its result, and how long the page stood still meanwhile. */
-    const quick = async (name, act, most = 3) => {
-        await page.evaluate(() => { window.gap = 0; });
+    await page.evaluate(() => { let last = performance.now(); window.gap = 0; const go = () => { const now = performance.now(); window.gap = Math.max(window.gap,now - last); last = now; requestAnimationFrame(go); }; go();
+        // The longest time in which the user saw nothing change.
+        let seen = performance.now(); window.same = () => { const now = performance.now(); window.longest = Math.max(window.longest,now - seen); seen = now; }; window.longest = 0;
+        new MutationObserver(window.same).observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true});
+    });
+    /** Seconds that Git alone needs for this. It stores and writes thousands of files, on some computers 10 ms and more for each. */
+    const bare = (args, env = {}) => { const from = performance.now(); execFileSync("git",args,{cwd:project,env:{...t.env,...env},windowsHide:true,stdio:"ignore"}); return (performance.now() - from) / 1000; };
+    /** One act of the user, how long it takes until they see its result, and how long the page stood still meanwhile.
+     *  `itself`: seconds of Git alone for the same, or a question for them that is asked afterwards. Where these are many, CCC may add little, and the user has to see all the time that it goes on. */
+    const quick = async (name, act, most = 3, itself = 0) => {
+        await page.evaluate(() => { window.gap = 0; window.same(); window.longest = 0; });
         const from = performance.now();
         await t.step(name,act);
-        const seconds = (performance.now() - from) / 1000, still = await page.evaluate(() => window.gap / 1000);
-        if (seconds > most) t.note(`${name}: ${seconds.toFixed(1)} s`);
-        assert.ok(seconds <= 10,`${name} took ${seconds.toFixed(1)} s`);
+        const seconds = (performance.now() - from) / 1000, [still,same] = await page.evaluate(() => { window.same(); return [window.gap / 1000,window.longest / 1000]; });
+        const alone = typeof itself === "function" ? itself() : itself;
+        if (seconds > most) t.note(`${name}: ${seconds.toFixed(1)} s` + (alone ? `, Git alone ${alone.toFixed(1)} s, longest without a change on the screen ${same.toFixed(1)} s` : ""));
+        assert.ok(seconds <= Math.max(10,alone * 1.5 + 5),`${name} took ${seconds.toFixed(1)} s, Git alone ${alone.toFixed(1)} s`);
+        assert.ok(same <= 10,`${name}: nothing changed on the screen for ${same.toFixed(1)} s`);
         if (still > 0.5) t.note(`${name}: the page stood still for ${still.toFixed(1)} s`);
     };
     const tell = async name => { const m = await memory(); console.log("     memory " + name + ": " + JSON.stringify(m)); return m; };
@@ -150,7 +163,11 @@ await task("G23","크고 오래된 저장소의 하루",async t => {
         await commit("일부만 먼저",git("diff","--cached","--name-only").split("\n").length,true);
     },5);
     await t.picture(page,"15-committed");
-    await quick("all the rest is staged",async () => { await panel.getByRole("listbox",{name:"변경된 파일"}).focus(); await page.keyboard.press("Home"); await panel.getByRole("button",{name:"모두 스테이징"}).click(); await until(() => git("diff","--name-only") === "","all staged",60000); await view.rest(); },10);
+    // With an index and a store of its own, so that nothing is staged by this.
+    const apart = {GIT_INDEX_FILE:join(t.home,"index"),GIT_OBJECT_DIRECTORY:join(t.home,"objects"),GIT_ALTERNATE_OBJECT_DIRECTORIES:join(project,".git/objects")};
+    mkdirSync(apart.GIT_OBJECT_DIRECTORY); copyFileSync(join(project,".git/index"),apart.GIT_INDEX_FILE);
+    const adding = bare(["add","-A"],apart);
+    await quick("all the rest is staged",async () => { await panel.getByRole("listbox",{name:"변경된 파일"}).focus(); await page.keyboard.press("Home"); await panel.getByRole("button",{name:"모두 스테이징"}).click(); await panel.getByText("스테이징 안 됨 0",{exact:true}).waitFor({timeout:120000}); await view.rest(); assert.equal(git("diff","--name-only"),""); },10,adding);
     await t.picture(page,"16-all");
     await quick("and committed",async () => {
         await commit("모든 파일에 새 규칙",git("diff","--cached","--name-only").split("\n").length,true);
@@ -189,14 +206,26 @@ await task("G23","크고 오래된 저장소의 하루",async t => {
     const filter = panel.getByPlaceholder("브랜치 찾기"), target = git("for-each-ref","--format=%(refname:short)","refs/heads").split("\n").find(b => b.endsWith("-150"));
     await quick("a branch is found",async () => { await filter.fill("-150"); await view.row(target).waitFor(); });
     await t.picture(page,"18-branch");
+    // Git tells itself how long it was at work. The same switch in a terminal took 9 to 15 s on one Windows machine, so another one says little about this one.
+    const told = join(t.home,"told"); mkdirSync(told);
+    git("config","--global","trace2.eventTarget",told.replaceAll("\\","/"));
+    const heard = new Set(), worked = () => readdirSync(told).filter(name => !heard.has(name) && heard.add(name)).reduce((sum,name) => {
+        const lines = readFileSync(join(told,name),"utf8").split("\n"), isSwitch = lines.some(line => line.includes('"event":"start"') && line.includes('"switch"'));
+        return sum + (isSwitch ? Number(/"t_abs":([\d.]+)/.exec(lines.find(line => line.includes('"event":"exit"')))?.[1]) : 0);
+    },0), alone = () => { const seconds = worked(); assert.ok(seconds > 0,"Git told of its switch"); console.log(`     Git itself: ${seconds.toFixed(1)} s`); return seconds; };
+    /** Read from the file: on Windows and on a Mac a question to Git every 50 ms would be half of the work. */
+    const on = branch => readFileSync(join(project,".git/HEAD"),"utf8") === `ref: refs/heads/${branch}\n`;
     looks = 0;
-    await quick("switch to a branch 3,000 commits back",async () => { await view.goTo(target); await until(() => git("branch","--show-current") === target,"switched",30000); await view.rest(); },6);
+    const began = performance.now();
+    await quick("switch to a branch 3,000 commits back",async () => { await view.goTo(target); await until(() => on(target),"switched",120000); await view.rest(); },6,alone);
     await page.waitForTimeout(500);
     await t.picture(page,"19-switched");
-    await quick("and back",async () => { await filter.fill("main"); await view.goTo("main"); await until(() => git("branch","--show-current") === "main","switched",30000); await view.rest(); },6);
-    console.log("     looks during both switches: " + looks);
-    // Every look finds other files while Git is at work. One must not be the reason for the next.
-    assert.ok(looks <= 20,"the page looked " + looks + " times");
+    await quick("and back",async () => { await filter.fill("main"); await view.goTo("main"); await until(() => on("main"),"switched",120000); await view.rest(); },6,alone);
+    const lasted = (performance.now() - began) / 1000;
+    console.log(`     looks during both switches: ${looks} in ${lasted.toFixed(0)} s`);
+    git("config","--global","--remove-section","trace2");
+    // Every look finds other files while Git is at work. One must not be the reason for the next: there is one every 3 s, and the page asks once more what it has found.
+    assert.ok(looks <= Math.max(20,10 + lasted * 2 / 3),"the page looked " + looks + " times");
     await filter.fill("");
     await tell("after branches");
     // ---- a pull
@@ -233,7 +262,7 @@ await task("G23","크고 오래된 저장소의 하루",async t => {
         for (let i = 0; i < 300; i++) { await page.keyboard.press(i % 50 ? "ArrowDown" : "PageDown"); if (i % 10 === 0) await page.waitForTimeout(200); }
     });
     await tell("after 300 commits");
-    await quick("scrolling through all",async () => { for (let i = 0; i < 60; i++) { await graph.hover(); await page.mouse.wheel(0,2500); await page.waitForTimeout(30); } },10);
+    await quick("scrolling through all",async () => { await graph.hover(); for (let i = 0; i < 60; i++) { await page.mouse.wheel(0,2500); await page.waitForTimeout(30); } },10);
     await tell("after scrolling");
     await t.step("60 files are opened one after the other",async () => {
         for (let i = 0; i < 60; i++) { await show(sourcePath(77 + i * 6 % 60 + Math.floor(i / 10) * 60 * 6)); await until(async () => (await bar.textContent()).includes(sourcePath(77 + i * 6 % 60 + Math.floor(i / 10) * 60 * 6)),"open"); }

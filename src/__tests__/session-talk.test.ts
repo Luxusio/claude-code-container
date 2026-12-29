@@ -41,7 +41,8 @@ describe("a line of a conversation file", () => {
     });
     it("of Claude that only fills a turn without an answer is none, but a failure is", () => {
         const own = (more = {}) => claudeLine({type:"assistant",uuid:"u1",timestamp:at,message:{model:"<synthetic>",content:[{type:"text",text:"No response requested."}]},...more});
-        expect(own()).toEqual([]); expect(own({isApiErrorMessage:true})).toMatchObject([{kind:"answer"}]);
+        expect(own()).toEqual([]); expect(own({isApiErrorMessage:true})).toMatchObject([{kind:"answer",failed:"other"}]);
+        expect(["rate_limit","authentication_failed"].flatMap(error => own({isApiErrorMessage:true,error}))).toMatchObject([{failed:"limit"},{failed:"login"}]);
     });
     it("shows where work was cut off that began before the session was opened again", () => {
         const user = {id:"a",at:1,kind:"user",text:"해 줘"} as const, step = {id:"b",at:2,kind:"step",tool:"Read",about:"",state:"running"} as const, answer = {id:"c",at:3,kind:"answer",text:"네"} as const, stopped = {id:"d",at:3,kind:"note",what:"stopped"} as const;
@@ -213,6 +214,10 @@ describe("attached files", () => {
         expect(plainName("a\nb$(x).png")).toBe("a_b$(x).png");
         expect(plainName("...")).toBe("file");
         expect(plainName(plainName("가".repeat(300) + ".png"))).toBe(plainName("가".repeat(300) + ".png"));
+    });
+    it("get a name that Claude Code reads without asking: no dot or space at the end, no short name of Windows", () => {
+        for (const [given,name] of [["끝에 점.","끝에 점"],["초안...","초안"],["초안 . ","초안"],["v1.2 정리.txt.","v1.2 정리.txt"],["보고서~1.txt","보고서_1.txt"],["~메모~.txt","~메모~.txt"]]) expect(plainName(given)).toBe(name);
+        for (const mark of [" ","."]) { const cut = plainName("가".repeat(59) + mark + "나".repeat(30)); expect([cut,plainName(cut)]).toEqual(["가".repeat(59),cut]); }
     });
 });
 
@@ -401,7 +406,7 @@ describe("what a CLI asks", () => {
         expect(asks.since("s")).toBe(1000);
         await asks.answer("s","a",{allow:true});
         expect(asks.since("s")).toBe(2000);
-        await asks.answer("s","c",{allow:false});
+        asks.withdraw("s","c"); asks.withdraw("s","c");
         expect([asks.since("s"),changed.mock.calls]).toEqual([undefined,[["s"],["s"],["s"],["s"]]]);
     });
     it("is gone when it was answered in the terminal, and stays while its hook only asks again", async () => {

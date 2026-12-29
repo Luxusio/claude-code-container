@@ -34,7 +34,7 @@ fetch("http://127.0.0.1:"+p+"/json/list").then(r=>r.json()).then(l=>{const w=new
             return JSON.parse(docker("exec",name,"node","-e",code));
         };
         const dist = fileURLToPath(new URL("../../dist",import.meta.url)), program = join(t.home,"serve.mjs");
-        writeFileSync(program,`import {features} from ${JSON.stringify(dist + "/server/composition/features.js")};
+        writeFileSync(program,`import {features} from ${JSON.stringify(dist + "/features.js")};
 import {createLiveFeature,liveFeature} from ${JSON.stringify(dist + "/live/presentation/feature.js")};
 import {captureNativeRuntimeInvocation} from ${JSON.stringify(dist + "/container-runtime.js")};
 const place={invocation:captureNativeRuntimeInvocation("docker"),containerId:${JSON.stringify(id)},cwd:"/"};

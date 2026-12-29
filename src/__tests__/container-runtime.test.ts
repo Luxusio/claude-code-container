@@ -41,6 +41,7 @@ const {
     peekRuntimeInvocation,
     setRuntimeOverride,
     isContainerHostRemote,
+    containerManagerSocketMountArgs,
     selinuxRunArgs,
     isSelinuxEnforcing,
     bindMountArgs,
@@ -674,6 +675,22 @@ describe("container-runtime", () => {
             const b = getRuntimeInfo();
             expect(b).toBe(a); // same object ref
             expect(spawnSyncMock.mock.calls.length).toBe(countAfterFirst);
+        });
+    });
+
+    describe("the socket of Podman for a container that may use Docker", () => {
+        const own = "/run/user/1000/podman/podman.sock", dockers = "/var/run/docker.sock";
+        const mounts = (there: string[], info = {}) => {
+            _setRuntimeInfoForTest({ runtime: "podman", rootless: true, socketPath: own, ...info });
+            mockExistsSync.mockImplementation((path: unknown) => there.includes(String(path)));
+            return containerManagerSocketMountArgs();
+        };
+        it.each([
+            ["its own", [own, dockers], {}, own], ["the one that podman-docker puts there", [dockers], {}, dockers], ["one in its machine, which nobody sees from here", [], { remote: true }, dockers],
+        ])("is %s", (_name, there, info, source) => { expect(mounts(there, info)).toEqual(["-v", `${source}:${dockers}`]); });
+        it("is missing: names the way to get it, and the one without", () => {
+            expect(() => mounts([])).toThrow(/systemctl --user enable --now podman\.socket.*ccc docker-access off/);
+            expect(() => mounts([], { rootless: false })).toThrow(/sudo systemctl enable --now podman\.socket/);
         });
     });
 });

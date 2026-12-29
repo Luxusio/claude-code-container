@@ -4,7 +4,7 @@ import { devNull } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { CccError } from "../../failure/domain/index.js";
 import { insteadOfGit } from "../../process/adapters/git-places.js";
-import { awayText, isOwnDirectory } from "./files.js";
+import { awayText, isOwnDirectory, namedFrom } from "./files.js";
 import { strayIn } from "./links.js";
 import { missing, neverStarted, withoutCommandAddresses, withoutSubmodules } from "./process.js";
 import { commandsIn, notAllowed, refusedFilters, settingsFrom, viewOf, type Setting } from "./settings.js";
@@ -128,7 +128,7 @@ export const hostGit = ((command: string, args: string[], options: GitOptions = 
     options = { maxBuffer: Number.POSITIVE_INFINITY, ...options } as GitOptions;
     const env = withoutCommandAddresses({ ...(options.env ?? process.env) });
     const start = (environment: NodeJS.ProcessEnv) =>
-        startProgram("git", [...NEVER_STARTED, ...args], { ...options, env: withLongPaths(environment) });
+        startProgram("git", [...NEVER_STARTED, ...args], { ...options, env: withLongPaths(environment.GIT_DIR ? { ...environment, GIT_DIR: namedFrom(resolve(options.cwd ?? "."), environment.GIT_DIR) } : environment) });
     const isFree = isIn(PROGRAM_FREE_COMMANDS, args), writes = changes(args);
     // A missing object would otherwise be fetched, with the programs that the settings name.
     const local = { ...env, GIT_ALLOW_PROTOCOL: "", GIT_NO_LAZY_FETCH: "1" };

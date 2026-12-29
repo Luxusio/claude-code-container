@@ -33,6 +33,8 @@ export function outsideRequests({server:{id,key,origins,build},features,open,sta
                 const {id,project} = await start(typedSession.parse(session));
                 return reply(res,200,{id,project});
             }
+            const command = features.find(f => action !== undefined && Object.hasOwn(f.commands ?? {},action))?.commands?.[action!];
+            if (command) return reply(res,200,await command());
             if (action === "open" && typeof path === "string") await open(path);
             else if (action === "hello") {
                 repair();

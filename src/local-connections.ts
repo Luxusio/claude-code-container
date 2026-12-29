@@ -1,6 +1,8 @@
+import { setGlobalProxyFromEnv } from "node:http";
+
 const proxy = /^(https?|all)_proxy$/i;
-/** Where sessions and containers reach the servers of CCC and of the user on this computer. */
-const local = ["127.0.0.1","::1","localhost","host.docker.internal"];
+/** Where sessions and containers reach the servers of CCC and of the user on this computer. Node.js knows the address with colons only as it stands in a URL. */
+const local = ["127.0.0.1","::1","[::1]","localhost","host.docker.internal"];
 
 /** Sends what stays on this computer past the proxy of the user, which cannot reach it. Everything else keeps its way. */
 export function withoutLocalProxy<T extends NodeJS.ProcessEnv>(env: T, windows = process.platform === "win32"): T {
@@ -12,4 +14,22 @@ export function withoutLocalProxy<T extends NodeJS.ProcessEnv>(env: T, windows =
         const direct = (env[name] || either || "").split(/[\s,]+/).filter(Boolean);
         return [name,(direct.join() === "*" ? direct : [...direct,...local.filter(host => !direct.includes(host))]).join(",")];
     }))};
+}
+
+/** Node.js uses a proxy of the environment only when told to, and then does not even start with an address that it cannot read. */
+export function nodeReadsProxy(env: NodeJS.ProcessEnv) {
+    const addresses = Object.entries(env).filter(([name,value]) => value && /^https?_proxy$/i.test(name)).map(([,value]) => value!);
+    return addresses.length > 0 && addresses.every(address => {
+        try {
+            const {protocol,username,password,pathname,search,hash} = new URL(address);
+            decodeURIComponent(username + password);
+            return (protocol === "http:" || protocol === "https:") && pathname === "/" && !search && !hash;
+        } catch { return false; }
+    });
+}
+/** Lets the requests of this process to services take the way out that the user named. What stays on this computer never does, and neither does that
+ *  of the programs which it starts with this environment. Gives the way back for its own requests. */
+export function useProxy(env: NodeJS.ProcessEnv = process.env): (() => void) | undefined {
+    Object.assign(env,withoutLocalProxy(env));
+    return nodeReadsProxy(env) ? setGlobalProxyFromEnv(env) : undefined;
 }

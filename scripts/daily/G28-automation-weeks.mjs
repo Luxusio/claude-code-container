@@ -19,7 +19,8 @@ await task("G28","자동화와 연동을 몇 주 쓰기",async t => {
 let read = 0, by = 0;
 const now = () => { const at = Real.now(); if (Math.abs(at - read) > 200) { read = at; by = Number(readFileSync(${JSON.stringify(offset)},"utf8")) || 0; } return at + by; };
 globalThis.Date = class Date extends Real { constructor(...a) { if (a.length) super(...a); else super(now()); } static now() { return now(); } };\n`);
-    t.env.NODE_OPTIONS = "--require=" + clock;
+    // The home of a Windows user has spaces in its name, and Node parts these words at them.
+    t.env.NODE_OPTIONS = "--require=" + JSON.stringify(clock);
     const hub = await github(token), tracker = await jira(token,Array.from({length:510},(_,n) => ({key:"SHOP-" + (n + 1),title:"주문 화면 고치기 " + (n + 1)})));
     hub.issues.push({number:1,title:"지난 이슈",repository:"team/app",created_at:"2026-01-01T00:00:00Z"});
     const project = t.folder("가게 shop",{git:true,files:{"읽어보기.md":"# 가게\n"}});

@@ -8,7 +8,7 @@ export const pictures = [];
 /** Every question with the key or login that it came with, and the tools that the CLI offered. */
 export const asked = [];
 export const key = "sk-ant-api03-" + "stand-in-".repeat(9) + "AA";
-/** Answers of one test, asked before the usual ones: `({text, results, tools, use})` gives the parts of an answer, `{status, message}` for a failure, or nothing. */
+/** Answers of one test, asked before the usual ones: `({text, results, tools, use})` gives the parts of an answer, `{status, message, type, headers}` for a failure, or nothing. */
 export const replies = [];
 /** A new home in which the CLI asks nothing before its first turn. It names a folder with / on every system. */
 export const settled = folder => ({hasCompletedOnboarding:true,lastOnboardingVersion:"9.9.9",theme:"light",customApiKeyResponses:{approved:[key.slice(-20)],rejected:[]},
@@ -75,7 +75,7 @@ export async function model(script) {
             const request = JSON.parse(body), {text,out} = answerTo(request,script);
             if (request.tools?.length) last = body;
             if (request.tools?.length) asked.push({key:req.headers["x-api-key"] ?? req.headers.authorization?.replace("Bearer ",""),text,tools:request.tools.map(t => t.name)});
-            if (out.status) return json(out.status,{type:"error",error:{type:"api_error",message:out.message}});
+            if (out.status) { for (const [name,value] of Object.entries(out.headers ?? {})) res.setHeader(name,value); return json(out.status,{type:"error",error:{type:out.type ?? "api_error",message:out.message}}); }
             const stop_reason = out.some(c => c.type === "tool_use") ? "tool_use" : "end_turn";
             const message = {id:"msg_" + Date.now(),type:"message",role:"assistant",model:request.model,content:[],stop_reason:null,stop_sequence:null,usage:{input_tokens:10,output_tokens:1}};
             const slow = out.some(c => c.slow), said = c => c.slow ? c.text.match(/[^\n]*\n|[^\n]+$/g) : [c.text];

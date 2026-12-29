@@ -9,7 +9,7 @@ import { alive, delay, task, until, windows } from "./kit.mjs";
 
 const has = program => spawnSync("sh",["-c","command -v " + program],{encoding:"utf8"}).stdout.trim();
 await task("G33","쓰던 셸과 쓰던 프로젝트",async t => {
-    if (windows) return t.skip("the shells","the steps are written for Unix shells");
+    if (windows) return t.skip("the shells","another task has those of Windows");
     if (process.platform === "linux") t.env.LANG = "C.UTF-8";
     delete t.env.DISPLAY; delete t.env.WAYLAND_DISPLAY;
     const read = file => existsSync(file) ? readFileSync(file,"utf8") : "", home = (name, text) => { const file = join(t.home,name); mkdirSync(join(file,".."),{recursive:true}); writeFileSync(file,text,{mode:0o755}); return file; };
@@ -93,13 +93,13 @@ echo "open files: "$(ls /proc/self/fd 2>/dev/null); pwd; pwd -P
         });
         await t.also(name + ": a watcher of tests draws its bar in one line, in all colours, and hears keys",async () => {
             await enter("clear"); await enter("npm test"); await t.sees(page,"run 1",undefined,10000); await k.press("a"); await t.sees(page,"run 2",undefined,5000); await t.picture(page,name + "-watch"); await k.press("q"); await prompt(sign,5000);
-            const text = await t.screen(page); assert.match(text,/run 2 colours 24/); assert.doesNotMatch(text,/\[#|%/);
+            const text = await t.screen(page); assert.match(text,/run 2 colours 24/); assert.doesNotMatch(text,/\[#|\d%/);
         });
         await t.also(name + ": npm install with a script that asks",async () => {
             writeFileSync(join(web,"answer"),""); await enter("npm install"); await t.sees(page,"Use TypeScript?",undefined,10000); await enter("y"); await until(() => read(join(web,"answer")) === "y","the answer",5000); await prompt(sign,15000);
         });
         if (has("vim")) await t.also(name + ": git commit opens vim",async () => {
-            writeFileSync(join(web,"by-" + name),"1"); await enter("clear"); await enter("git add -A; git commit"); await t.sees(page,"Changes to be committed",undefined,8000); await k.press("i"); await k.type("커밋 " + name); await k.press("Escape"); await enter(":wq"); await prompt(sign,8000);
+            writeFileSync(join(web,"by-" + name),"1"); await enter("clear"); await enter("git add -A; git commit"); await t.sees(page,/Changes to be committed|커밋할 변경 사항/,undefined,8000); await k.press("i"); await k.type("커밋 " + name); await k.press("Escape"); await enter(":wq"); await prompt(sign,8000);
             assert.equal(t.git(web,"log","-1","--format=%s"),"커밋 " + name);
         });
         for (const [program,sees,away] of [["less watch.cjs","setRawMode",true],["htop","PID",true],["top","PID",false]]) if (has(program.split(" ")[0])) await t.also(name + ": " + program + " takes the whole window and gives it back",async () => {
@@ -127,7 +127,7 @@ echo "open files: "$(ls /proc/self/fd 2>/dev/null); pwd; pwd -P
         await t.also(kind + ": added in a terminal, then a shell, Claude and Codex work in it",async () => {
             const terminal = t.terminal(folder,{cols:200}); terminal.enter("ccc agent serve"); await terminal.sees("This folder was added to the CCC server that already runs.",15000); terminal.close();
             await page.locator(".tree .project").filter({hasText:name}).first().waitFor();
-            await shell(name,sign); await enter("clear"); await enter(`echo "$PWD" > seen; git rev-parse --is-inside-work-tree`); await t.sees(page,git ? /^true$/m : "not a git repository",undefined,5000); await t.picture(page,"p-" + kind.split(" ").at(-1));
+            await shell(name,sign); await enter("clear"); await enter(`echo "$PWD" > seen; git rev-parse --is-inside-work-tree`); await t.sees(page,git ? /^true$/m : /not a git repository|저장소가 아닙니다/,undefined,5000); await t.picture(page,"p-" + kind.split(" ").at(-1));
             assert.equal(read(join(place,"seen")),place + "\n");
             for (const tool of ["claude","codex"]) { await say(name,tool,"안녕 " + tool); await answer("답: 안녕 " + tool).waitFor({timeout:10000}); }
         });

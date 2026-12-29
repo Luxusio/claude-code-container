@@ -7,7 +7,7 @@ import { setTimeout as pause } from "node:timers/promises";
 import { probeDeviceRuntimeProcessLiveness, readStableProcessStart } from "@ccc/device-lab/device-lab-process-identity.js";
 import { askLocal, type LocalAnswer } from "../../local-request.js";
 import { nativeProjects } from "../../project/composition/native.js";
-import { coordinatorFile } from "../../server/adapters/state.js";
+import { allowComputer, coordinatorFile, runningServer } from "../../server/adapters/state.js";
 import { AgentError, isProvider, type Provider } from "../domain/session.js";
 import { containerAgent } from "../adapters/launch.js";
 import { envelope } from "../adapters/rpc.js";
@@ -29,6 +29,14 @@ export async function agentCli(args: string[], entry: string) {
         if (more.length) console.error("ccc agent serve has no options. Ignored: " + more.join(" "));
         const { serveUser } = await import("../../server/composition/user-server.js");
         return serveUser(entry, folder);
+    }
+    if (action === "allow") {
+        const server = await runningServer();
+        if (!server) throw refused("Run ccc agent serve first.");
+        const {name,address,code,left} = await allowComputer(server);
+        console.log("This computer can now be used from another one with CCC. There, open Settings, Computers and add it.\n"
+            + "Name     " + name + (address ? "\nAddress  " + address : "") + "\nCode     " + code + "  (" + Math.ceil(left / 60000) + " minutes, once)");
+        return;
     }
     let file = coordinatorFile(folder);
     // Folders of one project share one coordinator.
@@ -129,6 +137,6 @@ export async function agentCli(args: string[], entry: string) {
         : ["link","unlink"].includes(action) ? await post(action, {id: target, peer: rest[0]})
         : ["list","preview","result","cancel"].includes(action) ? await post(action, {id: target})
         : undefined;
-    if (!response) throw refused("Usage: ccc agent serve|open|spawn|list|graph|link|unlink|send|preview|result|cancel");
+    if (!response) throw refused("Usage: ccc agent serve|allow|open|spawn|list|graph|link|unlink|send|preview|result|cancel");
     console.log(JSON.stringify(await response.json(), null, 2));
 }

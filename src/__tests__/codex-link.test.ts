@@ -31,16 +31,16 @@ else require("node:http").createServer().on("upgrade",(req,socket) => {
             if (method === "thread/unsubscribe") require("node:fs").appendFileSync("left",params.threadId + "\\n");
             if (method === "turn/start") ${JSON.stringify(late)}.forEach(one => say(one));
             if (id !== undefined && method) say({id,result:method === "thread/read" ? {thread:{id:params.threadId}} : method === "thread/resume" && params.threadId !== "t" ? {thread:{status:{type:"idle"},turns:[]}} : method === "turn/start" ? {turn:{id:"x"}} : answers[method] ?? {}});
-            if (method === "thread/resume" && params.threadId === "t") { ${JSON.stringify(asks)}.forEach((ask,i) => say({id:"ask" + i,...ask})); ${JSON.stringify(says)}.forEach(one => say(one)); }
+            if (method === "thread/resume" && params.threadId === "t") { ${JSON.stringify(asks)}.forEach((ask,i) => say(ask.method === "item/started" ? ask : {id:"ask" + i,...ask})); ${JSON.stringify(says)}.forEach(one => say(one)); }
         }
     });
 }).listen(0,"127.0.0.1",function() { console.log("ws://127.0.0.1:" + this.address().port); });
 `;
 
 /** What the program tells CCC when Codex asks these things. */
-async function askedFor(asks: object[]) {
+async function askedFor(asks: object[], first: object[] = []) {
     const root = temporaryHome(), program = join(root,"codex.cjs"), asked = new Map<string,{tool: string; about: Record<string,string>; cut?: boolean}>();
-    writeFileSync(program,codex(asks));
+    writeFileSync(program,codex([...first,...asks]));
     const server = createServer((req,res) => {
         let body = "";
         req.on("data",(part: Buffer) => { body += part.toString(); }).on("end",() => {
@@ -60,8 +60,18 @@ const command = (text: string, more = {}) => ({method:"item/commandExecution/req
 
 it("says when it does not give everything that Codex asks to allow", async () => {
     const asked = await askedFor([command("echo a"),command("echo a; ".repeat(1000)),{method:"item/fileChange/requestApproval",params:{reason:"고칩니다"}}]);
-    // What Codex wants to change in the files, it does not say here.
+    // It asks here about a step that it has not told anything of.
     expect(asked.map(a => [a.tool,a.cut ?? false])).toEqual([["exec_command",false],["exec_command",true],["apply_patch",true]]);
+},30000);
+
+it("shows which files Codex wants to change, and how", async () => {
+    const diff = "@@ -1 +1 @@\n-a\n+b\n", changes = [{path:"/elsewhere/a.md",kind:{type:"update",move_path:null},diff},{path:"/elsewhere/b.md",kind:{type:"add"},diff:"새 글\n"},{path:"/elsewhere/c.md",kind:{type:"delete"},diff:"옛 글\n"}];
+    const begins = (id: string, all: object[]) => ({method:"item/started",params:{threadId:"t",turnId:"u",item:{type:"fileChange",id,changes:all,status:"inProgress"}}});
+    const asks = (itemId: string) => ({method:"item/fileChange/requestApproval",params:{threadId:"t",turnId:"u",itemId,startedAtMs:1}});
+    const [some,long] = await askedFor([asks("some"),asks("long")],[begins("some",changes),begins("long",[{...changes[0],diff:"+a\n".repeat(5000)}])]);
+    expect(some.cut ?? false).toBe(false);
+    expect(some.about.changes.replace(/[^\s]*elsewhere\//g,"")).toBe("a.md\n" + diff + "\nb.md (새 파일)\n새 글\n\nc.md (삭제)\n옛 글");
+    expect(long.cut).toBe(true);
 },30000);
 
 it("gives every permission that a command of Codex wants, and says so when there is one that it does not know", async () => {
@@ -163,3 +173,47 @@ it("tells CCC when a turn failed, because Codex runs no hook then", async () => 
         await vi.waitFor(() => { expect(told).toEqual([{event:"StopFailure",type:""}]); },{timeout:20000});
     } finally { child.kill(); await once(child,"exit"); server.closeAllConnections(); server.close(); rmSync(root,{recursive:true,force:true}); }
 },30000);
+
+it("ends with a reason when the app server that holds the conversation has ended, instead of a screen that waits for it for ever", async () => {
+    const root = temporaryHome(), program = join(root,"codex.cjs");
+    // Its usual screen stays, as that of Codex does.
+    writeFileSync(program,`require("node:fs").writeFileSync(process.argv[2] === "app-server" ? "server" : "screen",String(process.pid));if (process.argv[2] === "app-server") console.error("thread 'main' panicked at the disk");` + codex([]));
+    const server = createServer((req,res) => { if (req.url !== "/link/next") res.end("{}"); }).listen(0,"127.0.0.1");
+    await once(server,"listening");
+    const child = spawn(process.execPath,[resolve("scripts/codex-link/run.mjs"),program],{cwd:root,stdio:["ignore","ignore","pipe"],env:{...process.env,CCC_AGENT_URL:"http://127.0.0.1:" + (server.address() as AddressInfo).port,CCC_AGENT_KEY:"k"}});
+    let said = "";
+    child.stderr.on("data",(part: Buffer) => { said += part.toString(); });
+    const ended = new Promise<number | null>(done => child.once("exit",done)), pid = (name: string) => Number(readFileSync(join(root,name),"utf8"));
+    try {
+        await vi.waitFor(() => { expect(pid("screen")).toBeGreaterThan(0); },{timeout:20000});
+        const screen = pid("screen");
+        process.kill(pid("server"),"SIGKILL");
+        expect(await Promise.race([ended,new Promise(done => setTimeout(() => { done("still there"); },8000))])).toBe(1);
+        expect(said).toContain("다시 보내");
+        expect(said).toContain("SIGKILL");
+        expect(said).toContain("panicked at the disk");
+        expect(() => process.kill(screen,0)).toThrow();
+    } finally { child.kill(); await ended; server.closeAllConnections(); server.close(); rmSync(root,{recursive:true,force:true}); }
+},30000);
+
+it("leaves Codex on Windows its question about the sandbox before CCC follows the conversation", async () => {
+    const root = temporaryHome(), program = join(root,"codex.cjs"), windows = join(root,"windows.cjs"), has = (name: string) => existsSync(join(root,name));
+    const known = `"config/read":{config:{projects:{[process.cwd()]:{trust_level:"trusted"}}},layers:[]}`, stand = codex([]);
+    expect(stand).toContain(known);
+    writeFileSync(windows,`Object.defineProperty(process,"platform",{value:"win32"});`);
+    // The user answers one question after the other, and Codex writes each answer down.
+    writeFileSync(program,`const {existsSync,writeFileSync} = require("node:fs"); if (process.argv[2] !== "app-server") writeFileSync(process.argv.includes("--remote") ? "linked" : "asks","");`
+        + stand.replace(known,`get "config/read"() { return {config:{projects:existsSync("trusted") ? {[process.cwd().toLowerCase()]:{trust_level:"trusted"}} : {},...existsSync("protected") ? {windows:{sandbox:"unelevated"}} : {}},layers:[{name:{type:"project"}}]}; },
+            "windowsSandbox/readiness":{status:"notConfigured"},"thread/list":{data:[]}`));
+    const server = createServer((req,res) => { if (req.url !== "/link/next") res.end("{}"); }).listen(0,"127.0.0.1");
+    await once(server,"listening");
+    const child = spawn(process.execPath,["--require",windows,resolve("scripts/codex-link/run.mjs"),program],{cwd:root,stdio:"ignore",env:{...process.env,CCC_AGENT_URL:"http://127.0.0.1:" + (server.address() as AddressInfo).port,CCC_AGENT_KEY:"k"}});
+    try {
+        await vi.waitFor(() => { expect(has("asks")).toBe(true); },{timeout:20000});
+        writeFileSync(join(root,"trusted"),"");
+        await new Promise(done => setTimeout(done,1500));
+        expect(has("linked")).toBe(false);
+        writeFileSync(join(root,"protected"),"");
+        await vi.waitFor(() => { expect(has("linked")).toBe(true); },{timeout:20000});
+    } finally { child.kill(); await once(child,"exit"); server.closeAllConnections(); server.close(); rmSync(root,{recursive:true,force:true}); }
+},45000);
