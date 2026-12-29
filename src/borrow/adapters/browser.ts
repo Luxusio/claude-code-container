@@ -56,14 +56,17 @@ function isIn(inner: Element, outer: Element): boolean {
 /** Runs in the page. In a closed part of it only that part itself knows what has the focus. */
 const hasFocus = (element: Element) => (element.getRootNode() as Document | ShadowRoot).activeElement === element;
 const isSame = (a: Place, b: Place, around: boolean) => a.name === b.name && a.kind === b.kind && a.row === b.row && (!around || a.around === b.around);
-const within = <T>(work: Promise<T>, milliseconds: number, why: string) => {
+/** Whatever `work` does later counts no more. */
+export const within = <T>(work: Promise<T>, milliseconds: number, why: string) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     return Promise.race([work,new Promise<never>((_done,failed) => { timer = setTimeout(() => { failed(new Unfit(why)); },milliseconds); })]).finally(() => { clearTimeout(timer); });
 };
 
 /** Leads one browser window for an agent. Only what is here can be done with it: no scripts, no cookies, no tools for developers. */
 export function lead(context: BrowserContext, may: May, close: () => Promise<void>): Running {
-    let current: Page, asked: (() => void) | undefined;
+    let current: Page;
+    /** Who waits for something, and wants to know if a page asks meanwhile. */
+    const waiting = new Set<(page: Page) => void>();
     /** A page that asks waits for the answer. Another tab may ask meanwhile. */
     const questions = new Map<Page,Dialog>(), question = () => questions.get(current);
     const border = createBorder(may);
@@ -81,7 +84,7 @@ export function lead(context: BrowserContext, may: May, close: () => Promise<voi
         page.setDefaultTimeout(stepMs);
         border.watch(page);
         const note = (line: string) => { border.note(placeOf(page.mainFrame()),line); };
-        page.on("dialog",d => { questions.set(page,d); if (page === current) asked?.(); });
+        page.on("dialog",d => { questions.set(page,d); for (const tell of waiting) tell(page); });
         page.on("console",m => { void border.said(page,m); });
         page.on("pageerror",error => { border.failed(page,"exception: " + error.message); });
         void realms(page).catch(() => undefined);
@@ -98,10 +101,24 @@ export function lead(context: BrowserContext, may: May, close: () => Promise<voi
 
     /** Until it is done, or the page asks something and waits. */
     async function unlessAsked(work: Promise<unknown>) {
-        const asks = new Promise<void>(done => { asked = done; });
+        let tell: ((page: Page) => void) | undefined;
+        const asks = new Promise<void>(done => { tell = page => { if (page === current) done(); }; });
+        waiting.add(tell!);
         // It ends once the question is answered, or never.
         work.catch(() => undefined);
-        try { if (!question()) await Promise.race([work,asks]); } finally { asked = undefined; }
+        try { if (!question()) await Promise.race([work,asks]); } finally { waiting.delete(tell!); }
+    }
+    /** What a page is asked about itself. The browser sets no limit for that: a page that is busy, or asks the user something, never answers. */
+    async function soon<T>(work: Promise<T>, milliseconds = lookMs): Promise<T> {
+        const page = current;
+        let tell: ((page: Page) => void) | undefined;
+        const asks = new Promise<never>((_done,failed) => { tell = one => { if (one === page) failed(new Unfit(askedBy(page,questions.get(page)!.message()) + " Answer it first, with an answer step.")); }; });
+        waiting.add(tell!);
+        // Only one of them is waited for.
+        work.catch(() => undefined);
+        asks.catch(() => undefined);
+        if (questions.has(page)) tell!(page);
+        try { return await within(Promise.race([work,asks]),milliseconds,"The page does not answer."); } finally { waiting.delete(tell!); }
     }
     /** A click may lead somewhere. */
     const settle = () => unlessAsked(new Promise(done => { setTimeout(done,150); }).then(() => current.waitForLoadState("load",{timeout:settleMs}).catch(() => undefined)));
@@ -115,16 +132,18 @@ export function lead(context: BrowserContext, may: May, close: () => Promise<voi
             const wanted = pages.at(tab);
             if (!wanted) throw new Unfit("There is no such tab.");
             current = wanted;
-            await current.bringToFront();
+            await soon(current.bringToFront());
         }
         const page = current, tabs = pages.length > 1 ? {tabs:pages.map((p,i) => i + ": " + border.address(p) + (p === page ? " (this one)" : ""))} : {};
+        const asks = questions.get(page);
         try {
-            const asks = questions.get(page);
             if (asks) { border.check(page); return {address:bare(page.url()),title:"",text:"",dialog:asks.message(),...tabs}; }
-            const [text,picture,title] = await within(border.looking(page,async closed => Promise.all([border.text(page,closed,lookMs),
-                border.picture(closed,() => page.screenshot({type:"jpeg",quality:70,scale:"css",timeout:lookMs})),page.title()])),lookMs,"The page does not answer.");
+            const [text,picture,title] = await soon(border.looking(page,async closed => Promise.all([border.text(page,closed,lookMs),
+                border.picture(closed,() => page.screenshot({type:"jpeg",quality:70,scale:"css",timeout:lookMs})),page.title()])));
             return {address:bare(page.url()),title,text:text.length > longest ? text.slice(0,longest) + "\n(cut)" : text,picture,...tabs};
         } catch (error) {
+            // It asked while it was looked at.
+            if (!asks && current === page && questions.has(page)) return see();
             // Tabs that opened each other can share one program, and that waits for the answer.
             if (!(error instanceof Elsewhere) && [...questions.keys()].some(p => p !== page)) throw new Unfit("The page does not answer, because another tab asks something and waits. See that tab first: " + tabs.tabs?.filter((_t,i) => pages[i] !== page && questions.has(pages[i])).join(", "));
             throw error instanceof Elsewhere ? new Elsewhere(error.place,tabs.tabs) : error;
@@ -132,14 +151,14 @@ export function lead(context: BrowserContext, may: May, close: () => Promise<voi
     }
     /** A press on something can meet a part of another site in it. */
     async function strangerIn(element: Spot): Promise<string | undefined> {
-        const own = await element.ownerFrame();
+        const own = await soon(element.ownerFrame());
         // The browser knows every part of another site. The page can hide where it is.
         for (const stranger of current.frames().filter(f => !border.isOpen(f))) {
             let outer: Frame | null = stranger;
             while (outer && outer.parentFrame() !== own) outer = outer.parentFrame();
             if (!outer) continue;
             // One that went meanwhile is nowhere. Of any other that cannot be asked nobody knows.
-            const isHere = await outer.frameElement().then(e => e.evaluate(isIn,element)).catch(() => !stranger.isDetached());
+            const isHere = await soon(outer.frameElement().then(e => e.evaluate(isIn,element))).catch(() => !stranger.isDetached());
             if (isHere) return placeOf(stranger) ?? "another site";
         }
         return undefined;
@@ -149,8 +168,8 @@ export function lead(context: BrowserContext, may: May, close: () => Promise<voi
     /** What a key would go to. */
     async function focused(): Promise<Spot | null> {
         for (let frame = current.mainFrame();;) {
-            const all = await Promise.all(frame.childFrames().map(async inner => ({inner,has:await inner.frameElement().then(e => e.evaluate(hasFocus)).catch(() => !inner.isDetached())}))), inner = all.find(f => f.has)?.inner;
-            if (!inner) return (await frame.evaluateHandle(() => { let e = document.activeElement; while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement; return e ?? document.body; })).asElement();
+            const all = await Promise.all(frame.childFrames().map(async inner => ({inner,has:await soon(inner.frameElement().then(e => e.evaluate(hasFocus))).catch(() => !inner.isDetached())}))), inner = all.find(f => f.has)?.inner;
+            if (!inner) return (await soon(frame.evaluateHandle(() => { let e = document.activeElement; while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement; return e ?? document.body; }))).asElement();
             if (!border.isOpen(inner)) throw new Unfit("What has the focus is a part of " + (placeOf(inner) ?? "another site") + ", which the user has not agreed to.");
             frame = inner;
         }
@@ -160,35 +179,35 @@ export function lead(context: BrowserContext, may: May, close: () => Promise<voi
     async function picture(fixed: Fixed[]) {
         const pictures: Buffer[] = [], at = new Map<Fixed,Planned["at"]>();
         // A page that asks something answers nothing else.
-        const {width,height} = question() ? {width:0,height:0} : await current.evaluate(() => ({width:innerWidth,height:innerHeight}));
+        const {width,height} = question() ? {width:0,height:0} : await soon(current.evaluate(() => ({width:innerWidth,height:innerHeight})));
         for (const one of fixed) if (one.element && one.place?.kind && !at.has(one)) {
-            await one.element.scrollIntoViewIfNeeded({timeout:stepMs});
-            pictures.push(await shoot());
+            await soon(one.element.scrollIntoViewIfNeeded({timeout:stepMs}));
+            pictures.push(await soon(shoot()));
             for (const other of fixed) if (other.element && other.place?.kind && !at.has(other)) {
-                let box = await other.element.boundingBox();
+                let box = await soon(other.element.boundingBox());
                 const isInside = box && box.x >= 0 && box.y >= 0 && box.x + box.width <= width && box.y + box.height <= height;
                 // The user has to see what the tap meets, not what the agent called it.
                 if (other.step.do === "tap" && box && (isInside || other === one)) {
-                    other.element = (await other.element.evaluateHandle(met)).asElement() ?? other.element;
-                    other.place = await other.element.evaluate(describe);
-                    box = await other.element.boundingBox();
+                    other.element = (await soon(other.element.evaluateHandle(met))).asElement() ?? other.element;
+                    other.place = await soon(other.element.evaluate(describe));
+                    box = await soon(other.element.boundingBox());
                 }
                 if (box && (isInside || other === one)) at.set(other,{picture:pictures.length - 1,x:box.x / width * 100,y:box.y / height * 100,width:box.width / width * 100,height:box.height / height * 100});
             }
         }
-        if (!pictures.length && !question()) pictures.push(await shoot());
+        if (!pictures.length && !question()) pictures.push(await soon(shoot()));
         return {pictures,at,size:{width,height}};
     }
     /** The browser can lay a window of its own over the page, such as a warning. That takes the presses, and nobody else says so. */
     async function reaching(element: Spot | undefined, events: string[], press: () => Promise<void>) {
-        const came = await element?.evaluateHandle((e,events) => {
+        const came = element && await soon(element.evaluateHandle((e,events) => {
             const seen = {yes:false,page:e.ownerDocument};
             for (const event of events) e.ownerDocument.defaultView?.addEventListener(event,() => { seen.yes = true; },{capture:true,once:true});
             return seen;
-        },events);
+        },events));
         await press();
         // One in a frame of its own has the focus then. A page that is gone was reached.
-        if (await came?.evaluate(s => !s.yes && !s.page.activeElement?.matches("iframe,object,embed")).catch(() => false)) throw new Unfit("CCC cannot tell whether the page got it. Look with borrowed_see before you do it again. If nothing changed, the browser probably shows a window of its own over the page. Then ask the user to look at the browser window and close that.");
+        if (came && await soon(came.evaluate(s => !s.yes && !s.page.activeElement?.matches("iframe,object,embed"))).catch(() => false)) throw new Unfit("CCC cannot tell whether the page got it. Look with borrowed_see before you do it again. If nothing changed, the browser probably shows a window of its own over the page. Then ask the user to look at the browser window and close that.");
     }
     async function carryOut({step,element}: Fixed) {
         const {text = ""} = step;
@@ -196,8 +215,8 @@ export function lead(context: BrowserContext, may: May, close: () => Promise<voi
             case "tap": return reaching(element,["pointerdown","mousedown","pointerup","mouseup","click","focus"],() => element!.click({timeout:stepMs}));
             case "type": return element!.fill(text,{timeout:stepMs});
             case "choose": { await element!.selectOption({label:text},{timeout:stepMs}); return; }
-            case "key": return reaching(element,["keydown","keypress","input","keyup"],() => current.keyboard.press(text));
-            case "scroll": return current.evaluate(by => { scrollBy({top:by * innerHeight * 0.8,behavior:"instant"}); },text === "up" ? -1 : 1);
+            case "key": return reaching(element,["keydown","keypress","input","keyup"],() => within(current.keyboard.press(text),stepMs,"The page does not answer, so nobody knows whether it got the key. Look with borrowed_see before you do it again."));
+            case "scroll": return soon(current.evaluate(by => { scrollBy({top:by * innerHeight * 0.8,behavior:"instant"}); },text === "up" ? -1 : 1));
             case "back": { await current.goBack({timeout:navigationMs,waitUntil:"domcontentloaded"}); return; }
             case "answer": { const open = question()!; questions.delete(current); return text === "yes" ? open.accept() : open.dismiss(); }
         }
@@ -205,6 +224,12 @@ export function lead(context: BrowserContext, may: May, close: () => Promise<voi
     async function plan(steps: Step[]): Promise<Plan> {
         const page = current;
         border.check(page);
+        const wasAsking = questions.has(page);
+        try { return await prepare(page,steps); }
+        // It asked meanwhile, and that is why it did not say where things are.
+        catch (error) { const asks = questions.get(page); throw asks && !wasAsking ? new Unfit(askedBy(page,asks.message()) + " Answer it first, with an answer step.") : error; }
+    }
+    async function prepare(page: Page, steps: Step[]): Promise<Plan> {
         const address = page.url(), asks = questions.get(page)?.message();
         if (asks !== undefined && steps[0].do !== "answer") throw new Unfit(askedBy(page,asks) + " Answer it first, with an answer step.");
         if (asks === undefined && steps[0].do === "answer") throw new Unfit("The page asks nothing.");
@@ -220,17 +245,17 @@ export function lead(context: BrowserContext, may: May, close: () => Promise<voi
                 if (after && !after.element) throw new Unfit("Step " + (i + 1) + ": look first, then press the key, because nobody knows where it goes after a step like that.");
                 if (after) { fixed.push({step,after}); continue; }
                 const element = await focused();
-                fixed.push({step,...(element ? {element,place:await element.evaluate(describe),...siteOf(await element.ownerFrame())} : {})});
+                fixed.push({step,...(element ? {element,place:await soon(element.evaluate(describe)),...siteOf(await soon(element.ownerFrame()))} : {})});
                 continue;
             }
             if (!step.ref) { fixed.push({step}); continue; }
             if (asks !== undefined) throw new Unfit("The page may change with your answer. Answer first, look, and go on then.");
             const element = await page.locator("aria-ref=" + step.ref).elementHandle({timeout:1000}).catch(() => null);
-            const frame = await element?.ownerFrame();
+            const frame = element && await soon(element.ownerFrame());
             if (!element || !frame || !border.isOpen(frame)) throw new Unfit("Step " + (i + 1) + ": the page has no place " + step.ref + " any more. Look again with borrowed_see.");
             const stranger = await strangerIn(element);
             if (stranger) throw new Unfit("Step " + (i + 1) + ": this place has a part of " + stranger + " in it, which the user has not agreed to. Take a smaller place" + (stranger.includes("//") ? ", or ask for it with device_borrow." : "."));
-            fixed.push({step,element,place:await element.evaluate(describe),...siteOf(frame)});
+            fixed.push({step,element,place:await soon(element.evaluate(describe)),...siteOf(frame)});
         }
         const {pictures,at,size} = await picture(fixed);
         // A key after other steps goes to where the last of them was.
@@ -238,23 +263,31 @@ export function lead(context: BrowserContext, may: May, close: () => Promise<voi
         const planned = fixed.map((one): Planned => ({do:one.step.do,...(one.place ? {name:one.place.name || one.place.now} : one.step.do === "answer" && one === fixed[0] ? {name:asks} : {}),...rowOf(one.place),...(one.site === undefined ? {} : {site:one.site}),...(one.step.text === undefined ? {} : {text:one.step.text}),...(at.get(one) ? {at:at.get(one)} : {})}));
         return {steps:planned,pictures,size,address,async run() {
             const changed = "The page is not the same any more as when you asked. Look again with borrowed_see.";
-            const still = async ({element,place}: Fixed, around: boolean) => !element || await element.evaluate(e => e.isConnected).catch(() => false) && isSame(await element.evaluate(describe),place!,around);
+            const still = async ({element,place}: Fixed, around: boolean) => !element || await soon(element.evaluate(e => e.isConnected)).catch(() => false) && isSame(await soon(element.evaluate(describe)),place!,around);
             // The user agreed to what they saw, so all of it has to be there still.
-            const isThere = async ({step,element}: Fixed) => step.do !== "key" || !element || await focused().then(e => e?.evaluate((a,b) => a === b,element)).catch(() => false) === true;
+            const isThere = async ({step,element}: Fixed) => step.do !== "key" || !element || await focused().then(e => e && soon(e.evaluate((a,b) => a === b,element))).catch(() => false) === true;
             border.check(page);
-            if (current !== page || page.url() !== address || questions.get(page)?.message() !== asks) return {done:0,stopped:changed};
-            if (!questions.has(page)) for (const one of fixed) if (!await still(one,true) || !one.after && !await isThere(one)) return {done:0,stopped:changed};
-            for (const [done,one] of fixed.entries()) {
-                if (done && question() && one.step.do !== "answer") return {done,stopped:askedBy(current,question()!.message())};
-                if (done && (current !== page || !border.isOpen(page.mainFrame()) || !await still(one,false))) return {done,stopped:changed};
-                if (done && one.step.do === "answer" && !question()) return {done,stopped:"Step " + (done + 1) + ": the page asked nothing."};
-                if (done && !await isThere(one)) return {done,stopped:"Step " + (done + 1) + ": the focus is somewhere else now, so the key was not pressed. Look again with borrowed_see."};
-                // It could have come meanwhile. Where a key goes was asked just now.
-                if (one.element && one.step.do !== "key" && await strangerIn(one.element).catch(() => "")) return {done,stopped:changed};
-                try { await unlessAsked(carryOut(one).catch((error: unknown) => { throw new Unfit((error as Error).message.split("\n")[0]); })); }
-                catch (error) { return {done,stopped:"Step " + (done + 1) + " did not work: " + (error as Error).message}; }
-                await settle();
-            }
+            let done = 0;
+            // A question that came meanwhile is why nothing else could be asked of the page.
+            const stop = (why = changed) => ({done,stopped:questions.has(page) && (done || asks === undefined) ? askedBy(page,questions.get(page)!.message()) : why});
+            if (current !== page || page.url() !== address || questions.get(page)?.message() !== asks) return stop();
+            try {
+                if (!questions.has(page)) for (const one of fixed) if (!await still(one,true) || !one.after && !await isThere(one)) return stop();
+                for (const one of fixed) {
+                    if (done) {
+                        if (question() && one.step.do !== "answer") return {done,stopped:askedBy(current,question()!.message())};
+                        if (current !== page || !border.isOpen(page.mainFrame()) || !await still(one,false)) return stop();
+                        if (one.step.do === "answer" && !question()) return {done,stopped:"Step " + (done + 1) + ": the page asked nothing."};
+                        if (!await isThere(one)) return stop("Step " + (done + 1) + ": the focus is somewhere else now, so the key was not pressed. Look again with borrowed_see.");
+                    }
+                    // It could have come meanwhile. Where a key goes was asked just now.
+                    if (one.element && one.step.do !== "key" && await strangerIn(one.element).catch(() => "unknown")) return stop();
+                    try { await unlessAsked(carryOut(one).catch((error: unknown) => { throw new Unfit((error as Error).message.split("\n")[0]); })); }
+                    catch (error) { return {done,stopped:"Step " + (done + 1) + " did not work: " + (error as Error).message}; }
+                    await settle();
+                    done++;
+                }
+            } catch (error) { return stop((error as Error).message.split("\n")[0]); }
             return {done:fixed.length};
         }};
     }

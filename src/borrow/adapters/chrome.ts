@@ -6,7 +6,7 @@ import { probeDeviceRuntimeProcessLiveness } from "@ccc/device-lab/device-lab-pr
 import { featureDirectory } from "../../feature-directory.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { May, Running } from "../ports/index.js";
-import { lead } from "./browser.js";
+import { lead, within } from "./browser.js";
 
 /** Chrome first, because most sites are made for it. Every Windows has Edge. */
 function candidates(): string[] {
@@ -45,15 +45,18 @@ function isHeld(id: string) {
     return probeDeviceRuntimeProcessLiveness(pid) !== "exited" && startOf(pid)?.includes(id) !== false;
 }
 
+const startMs = 30_000;
+/** Such as an unpacked Chromium that the system denies its sandbox. CCC never starts one without it. */
+const notStarted = () => new ServerError("browser-start","It ended by itself, or the system did not let it start. Ask the user to install Chrome from its package.");
 /** Runs a Chrome that only this process can lead: through a pipe, not through an address that others could reach. */
 async function launch(id: string, headless: boolean) {
-    const {chromium} = await import("playwright-core");
-    return chromium.launchPersistentContext(folder(id),{executablePath:program(),headless,acceptDownloads:false,viewport:headless ? {width:1280,height:800} : null,
+    const {chromium} = await import("playwright-core"), executablePath = program();
+    return chromium.launchPersistentContext(folder(id),{executablePath,headless,acceptDownloads:false,viewport:headless ? {width:1280,height:800} : null,
         // Chrome refuses its sandbox to root.
         chromiumSandbox:process.getuid?.() !== 0,
         // The same way to keep secrets as in the window for signing in. Otherwise the sign-in cannot be read.
         ignoreDefaultArgs:["--password-store=basic","--use-mock-keychain"],args:kept,
-        handleSIGHUP:false,handleSIGINT:false,handleSIGTERM:false,timeout:30_000});
+        handleSIGHUP:false,handleSIGINT:false,handleSIGTERM:false,timeout:startMs}).catch(() => { throw notStarted(); });
 }
 /** Many sites want to be forgotten with the window. Chrome does that when its last window is closed, unless it is set to go on where it was left.
  *  Only Chrome itself can write this setting, so its own page for settings does it, once per folder. */
@@ -89,12 +92,17 @@ export const chrome = {
         await prepare(id);
         const child = spawn(program(),["--user-data-dir=" + folder(id),...kept,address],{stdio:"ignore"});
         const own = !signingIn.has(id);
+        let isGone = false;
         if (own) signingIn.set(id,child);
         await new Promise<void>((done,failed) => {
             child.once("error",() => { signingIn.delete(id); failed(new ServerError("browser-missing","The browser could not be started.")); });
             child.once("spawn",() => { done(); });
-            child.once("exit",() => { if (signingIn.get(id) === child) signingIn.delete(id); closed(); });
+            child.once("exit",() => { isGone = true; if (signingIn.get(id) === child) signingIn.delete(id); closed(); });
         });
+        // It takes its folder once it runs. One that ends before that opened no window.
+        const until = Date.now() + startMs;
+        while (!isGone && !isHeld(id) && Date.now() < until) await new Promise(done => { setTimeout(done,100); });
+        if (isGone && !isHeld(id)) throw notStarted();
     },
     /** Closes the window as the user would, so that Chrome writes down who is signed in. */
     async finish(id: string) {
@@ -112,10 +120,17 @@ export const chrome = {
     },
     async start(id: string, may: May, gone: () => void): Promise<Running> {
         const context = await launch(id,!hasScreen());
-        context.on("close",gone);
         // What was open before is loaded again otherwise, and could be taken for something that the agent did.
-        const own = await context.newPage();
-        await Promise.all(context.pages().filter(p => p !== own).map(p => p.close().catch(() => undefined)));
+        try {
+            await within((async () => {
+                const own = await context.newPage();
+                await Promise.all(context.pages().filter(p => p !== own).map(p => p.close().catch(() => undefined)));
+            })(),startMs,"It does not answer.");
+        } catch (error) {
+            void context.close().catch(() => undefined);
+            throw error;
+        }
+        context.on("close",gone);
         return lead(context,may,() => context.close());
     },
     remove(id: string) {

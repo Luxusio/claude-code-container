@@ -4,6 +4,7 @@ import { register } from "../app/errors";
 export const texts = register("borrow",{
     "in-use":"지금 AI가 쓰고 있습니다. 먼저 돌려받으세요.",
     "browser-missing":"이 컴퓨터에서 크롬이나 엣지를 찾지 못했습니다. 크롬을 설치한 뒤 다시 누르세요.",
+    "browser-start":"브라우저가 켜지지 못했습니다. 압축만 푼 크롬이나 크로미움이라면 설치 파일이나 패키지로 설치한 뒤 다시 누르세요.",
     "browser-name-taken":"이미 있는 이름입니다. 다른 이름을 쓰세요.",
     "no-display":"이 컴퓨터에는 창을 띄울 화면이 없습니다. 화면이 있는 컴퓨터의 CCC에서 추가하세요.",
     "android-missing":"안드로이드 스튜디오를 설치하고, 한 번 열어 첫 설정까지 마치세요. CCC는 다시 켜지 않아도 됩니다.",
