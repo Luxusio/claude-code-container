@@ -5764,6 +5764,152 @@
    "type": "array"
   }
  },
+ "computer/computers.json": {
+  "1": {
+   "properties": {
+    "awake": {
+     "type": "boolean"
+    },
+    "guests": {
+     "items": {
+      "properties": {
+       "id": {
+        "pattern": "^[a-f0-9]{64}$",
+        "type": "string"
+       },
+       "name": {
+        "maxLength": 100,
+        "minLength": 1,
+        "type": "string"
+       },
+       "seen": {
+        "type": "number"
+       },
+       "since": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "id",
+       "name",
+       "since"
+      ],
+      "type": "object"
+     },
+     "maxItems": 100,
+     "type": "array"
+    },
+    "hosts": {
+     "items": {
+      "properties": {
+       "address": {
+        "properties": {
+         "host": {
+          "maxLength": 253,
+          "minLength": 1,
+          "type": "string"
+         },
+         "port": {
+          "maximum": 65535,
+          "minimum": 1,
+          "type": "integer"
+         }
+        },
+        "required": [
+         "host",
+         "port"
+        ],
+        "type": "object"
+       },
+       "id": {
+        "pattern": "^[a-f0-9]{64}$",
+        "type": "string"
+       },
+       "machine": {
+        "maxLength": 253,
+        "type": "string"
+       },
+       "name": {
+        "maxLength": 100,
+        "minLength": 1,
+        "type": "string"
+       },
+       "page": {
+        "maximum": 65535,
+        "minimum": 1,
+        "type": "integer"
+       },
+       "seen": {
+        "type": "number"
+       },
+       "since": {
+        "type": "number"
+       },
+       "views": {
+        "maximum": 65535,
+        "minimum": 1,
+        "type": "integer"
+       }
+      },
+      "required": [
+       "id",
+       "name",
+       "address",
+       "since"
+      ],
+      "type": "object"
+     },
+     "maxItems": 100,
+     "type": "array"
+    },
+    "name": {
+     "maxLength": 100,
+     "minLength": 1,
+     "type": "string"
+    },
+    "on": {
+     "type": "boolean"
+    },
+    "port": {
+     "maximum": 65535,
+     "minimum": 1,
+     "type": "integer"
+    }
+   },
+   "required": [
+    "on",
+    "port",
+    "awake",
+    "guests",
+    "hosts"
+   ],
+   "type": "object"
+  }
+ },
+ "computer/identity.json": {
+  "1": {
+   "properties": {
+    "own": {
+     "properties": {
+      "certificate": {
+       "maxLength": 4000,
+       "type": "string"
+      },
+      "key": {
+       "maxLength": 1000,
+       "type": "string"
+      }
+     },
+     "required": [
+      "key",
+      "certificate"
+     ],
+     "type": "object"
+    }
+   },
+   "type": "object"
+  }
+ },
  "containers/folders.json": {
   "1": {
    "properties": {

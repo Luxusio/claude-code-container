@@ -19,7 +19,7 @@ export const mount: PanelModule["mount"] = (root,app) => {
     const problem = h("div",{class:"ui-stack"}), body = h("div",{class:"general",hidden:true}), wrong = h("div",{hidden:true});
     root.append(problem,body);
     const allow = toggle("다른 컴퓨터의 연결 허용",{onchange:on => save("다른 컴퓨터의 연결 허용","computerAllow",{on},on ? "켰습니다." : "껐습니다.")});
-    const awake = toggle("연결 중에는 절전 모드 끄기",{onchange:on => save("절전 모드","computerAwake",{on},on ? "켰습니다." : "껐습니다.")});
+    const awake = toggle("다른 컴퓨터가 연결된 동안 절전 모드로 바꾸지 않기",{onchange:on => save("절전 모드","computerAwake",{on},on ? "켰습니다." : "껐습니다.")});
     const line = (name: string, value: HTMLElement, ...more: (HTMLElement | undefined)[]) => h("div",{class:"computer-line"},h("span",{class:"name"},name),value,...more);
     const copy = (what: string, text: () => string) => button("복사",() => navigator.clipboard.writeText(text()).then(() => app.say(what + " 복사했습니다."),() => app.say("복사하지 못했습니다. 직접 옮겨 적으세요.","error")),{kind:"quiet"});
     const name = h("span",{class:"value"}), address = h("span",{class:"value"}), code = h("span",{class:"value big"}), left = h("small",{class:"ui-quiet"});

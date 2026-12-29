@@ -198,7 +198,7 @@ it("lets nobody in without the code, whoever stands in between",async context =>
     expect(closed).toBe(true);
     // A computer that does not know the code cannot pass for the one that shows it.
     const user = await computer("user"), {createDoor} = await import("../computer/adapters/door.js"), never = () => { throw new Error("Not asked."); };
-    const false_ = createDoor({identity:stranger,allowed:() => false,enter:async () => ({answer:"0".repeat(64)}),self:() => ({name:"strong",machine:"x"}),overview:never,path:never,page:never,view:never,left:never,changed:() => undefined,report:() => undefined});
+    const false_ = createDoor({identity:stranger,allowed:() => false,enter:async () => ({answer:"0".repeat(64)}),self:() => ({name:"strong",machine:"x"}),overview:never,own:() => [],path:never,page:never,view:never,left:never,changed:() => undefined,report:() => undefined});
     const port = await false_.open(0);
     open.push(false_.close);
     await expect(user.run("computerConnect",{address:"127.0.0.1:" + port,code})).rejects.toMatchObject({code:"pair-code"});

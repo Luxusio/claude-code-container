@@ -45,7 +45,7 @@ export const mount: PanelModule["mount"] = (root,app) => {
         if (!text || !computer) return bar.replaceChildren();
         const {name} = computer;
         // Drawn once for each state, so that a screen reader says it once.
-        bar.replaceChildren(...(state === "away" ? [h("span",{},h("strong",{},name + "에 연결할 수 없습니다.")," 켜져 있는지 확인해 주세요. 다시 켜지면 자동으로 연결됩니다."),button("연결 주소 수정",() => askAddress(app,computer))]
+        bar.replaceChildren(...(state === "away" ? [h("span",{},h("strong",{},name + "에 연결할 수 없습니다.")," 켜져 있는지 확인하세요. 다시 켜지면 자동으로 연결됩니다. 주소가 바뀌었다면 연결 주소를 수정하세요."),button("연결 주소 수정",() => askAddress(app,computer))]
             : [h("span",{},h("strong",{},name + "에서 이 컴퓨터의 연결을 해제했습니다.")," 다시 쓰려면 새 연결 코드가 필요합니다."),button("다시 연결",() => askComputer(app,computer.address))]));
     }
     function draw() {
