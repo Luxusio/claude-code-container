@@ -1,6 +1,7 @@
 import type { App } from "../app/contract";
 import { explain } from "../app/errors";
 import { button, h, loading, notice } from "../ui";
+import { keepPlace } from "./focus";
 import type { RunDetail, RunSummary } from "./model";
 import { runDetail, runList } from "./runs";
 
@@ -29,6 +30,7 @@ export function runHistory(body: HTMLElement, {app,title,startedBy,named,again,o
         /** What is on screen stays until the answer is there, so an update does not flicker. */
         async draw(rule: string | undefined, run: string | undefined, current: () => boolean) {
             // The rule says only which runs a list has.
+            const back = keepPlace(body);
             const place = JSON.stringify([run ? undefined : rule,run]), here = () => shown.startsWith(place);
             if (!here()) {
                 body.replaceChildren(loading());
@@ -56,6 +58,7 @@ export function runHistory(body: HTMLElement, {app,title,startedBy,named,again,o
                     : runDetail(answer,{app,title,startedBy,replies,act:act(answer),leave:() => open()});
                 body.replaceChildren(...content.filter(c => !!c));
                 for (const d of body.querySelectorAll("details")) if (opened.includes(d.dataset.key ?? "")) d.open = true;
+                back();
                 body.scrollTop = scroll;
                 shown = state;
             } catch (error) {

@@ -40,7 +40,7 @@ const lasting = (minutes: number) => minutes % 60 ? minutes + "분" : minutes / 
 /** When it starts, in the words of the user, and what else is worth knowing about that. */
 export function whenText(d: Definition, title: (id: string) => string, catalog?: Pick<Catalog,"triggers" | "names">): [string,string] {
     const {type,settings} = d.trigger;
-    if (type === "schedule") return settings.every !== undefined ? [lasting(Number(settings.every)) + "마다","CCC가 켜져 있는 동안 실행합니다"]
+    if (type === "schedule") return settings.every !== undefined ? [Number(settings.every) >= 1 ? lasting(Number(settings.every)) + "마다" : "간격을 적으세요","CCC가 켜져 있는 동안 실행합니다"]
         : [daysText(settings.days) + " " + String(settings.time ?? "") + elsewhere(settings.zone),"꺼져 있던 동안 놓친 실행은 " + (settings.missed === "skip" ? "건너뜁니다" : "켜졌을 때 한 번 합니다")];
     if (type === "issue.assigned") {
         const seconds = Number(settings.everySeconds) || 300;

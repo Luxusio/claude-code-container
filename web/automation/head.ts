@@ -12,6 +12,8 @@ export interface HeadPorts {
     now(): HeadState;
     back(): void;
     moved(w: Work): void;
+    /** The name was changed and left. */
+    renamed(w: Work): void;
     turnTo(next: View): void;
     runList(): void;
     save(w: Work): Promise<unknown>;
@@ -68,6 +70,7 @@ export function workHead(ports: HeadPorts) {
                 w.project = v || undefined;
                 ports.moved(w);
             }});
+            name.addEventListener("change",() => ports.renamed(w));
             name.classList.toggle("auto-title",view === "blocks");
             names.replaceChildren(name,...view === "blocks" ? [state] : [place]);
             root.replaceChildren(back(),names,controls);

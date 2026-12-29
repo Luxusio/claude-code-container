@@ -225,7 +225,13 @@ export function ruleActions(ports: ActionPorts) {
         return {there:"되돌렸습니다.",here:"되돌렸습니다."};
     }
     /** Saves by itself what the user did. Nobody pressed anything, so nobody is told to press again. */
-    const keep = (w: Work) => running.has(w) ? void later.add(w) : keeping(w);
+    const keep = (w: Work) => {
+        // While somebody else's version waits, the user says first whose is kept.
+        if (w.theirs || w.gone) return undefined;
+        return running.has(w) ? void later.add(w) : keeping(w);
+    };
+    /** Ends with what CCC saves by itself for this Work now. */
+    async function kept(w: Work) { for (let now = running.get(w); now?.quiet; now = running.get(w)) await now.done; }
     /** With a complete draft only. */
     const whole = (act: (w: Work, send: Send) => Promise<End | undefined>, quiet = false) => (w: Work) => once(w,async send => refused(w) ? undefined : act(w,send),quiet);
     const stores = async (w: Work, send: Send) => {
@@ -247,7 +253,7 @@ export function ruleActions(ports: ActionPorts) {
         async settled(rule: string) {
             await Promise.all([...running].filter(([w]) => w.rule?.id === rule).map(([,{done}]) => done));
         },
-        keep,save:whole(stores),
+        keep,kept,save:whole(stores),
         apply:whole(apply),
         attempt:whole(attempt),
         start:current(start),remove:current(remove),undo:current(undo),enable:current(enable),

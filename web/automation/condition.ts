@@ -3,6 +3,7 @@ import { wholeReference } from "../../src/automation/domain/template.js";
 import { button, choice, dialog, field, h, iconButton, input, notice, select, type Option } from "../ui";
 import { newId } from "../ui/element";
 import { flat, type Wording } from "./blocks";
+import { keepPlace } from "./focus";
 import { comparisons, type Schema, type Source } from "./model";
 import { basis, basisOf, offered, written } from "./values";
 
@@ -11,6 +12,8 @@ export type Condition = {phrase: string; when?: undefined} | {when: Test[]; phra
 export interface ConditionPorts {
     /** What the block of the agent is called that can decide. Without one only values can be compared. */
     judge?: string;
+    /** Why there is nothing to compare, if a block of an agent before it would not help. */
+    none?: string;
     now?: {phrase?: string; when: Test[]};
     from: Source[];
     words: Wording;
@@ -36,7 +39,7 @@ interface Left { ai: boolean; phrase: string; tests: Comparison[] }
 const leftBy = new WeakMap<object,Map<string,Left>>();
 
 /** Asks when something is done. Nobody has to write a value or a rule by its name. */
-export function askCondition(title: string, {judge,now,from,words,about,advanced}: ConditionPorts): Promise<Condition | undefined> {
+export function askCondition(title: string, {judge,none = "아직 비교할 값이 없습니다. 먼저 AI에게 맡기는 블록을 추가하세요.",now,from,words,about,advanced}: ConditionPorts): Promise<Condition | undefined> {
     const usable = from.filter(readable), written0 = now?.when ?? [];
     const kept = leftBy.get(about) ?? new Map<string,Left>(), name = JSON.stringify([title,judge,now,usable.map(s => s.path)]), left = kept.get(name);
     leftBy.set(about,kept);
@@ -79,12 +82,14 @@ export function askCondition(title: string, {judge,now,from,words,about,advanced
             return h("div",{class:"auto-test"},what,to,way,tests.length > 1 && iconButton("close",`조건 ${i + 1} 삭제`,() => { tests.splice(i,1); draw(); }));
         }
         function draw() {
-            const ai = which.value === "ai";
+            const ai = which.value === "ai", back = keepPlace(list);
+            problem.replaceChildren();
             said.root.hidden = !ai;
             list.hidden = ai;
             list.replaceChildren(...(usable.length ? [...tests.map(line),button("조건 추가",() => { tests.push(start()); draw(); },{icon:"plus",kind:"quiet"}),
                 ...(tests.length > 1 ? [h("p",{class:"ui-quiet"},"모두 맞을 때만 합니다.")] : [])]
-                : [h("p",{class:"ui-quiet"},"아직 비교할 값이 없습니다. 먼저 AI에게 맡기는 블록을 추가하세요.")]));
+                : [h("p",{class:"ui-quiet"},none)]));
+            back();
         }
         which.root.addEventListener("change",draw);
         draw();
@@ -92,7 +97,9 @@ export function askCondition(title: string, {judge,now,from,words,about,advanced
             const lacks = (text: string) => { problem.replaceChildren(notice({kind:"input",text})); };
             if (which.value === "ai") {
                 const text = phrase.value.replace(/\s+/g," ").trim();
-                return text ? close({phrase:text}) : said.error("어떤 경우인지 적으세요.");
+                if (text) return close({phrase:text});
+                said.error("어떤 경우인지 적으세요.");
+                return phrase.focus();
             }
             if (!tests.length) return lacks("비교할 값이 없습니다.");
             if (tests.some(t => t.is !== "exists" && t.is !== "missing" && (t.to === undefined || t.to === ""))) return lacks("비교할 기준을 적으세요.");
