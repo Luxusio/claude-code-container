@@ -7,6 +7,8 @@ import "./words";
 
 interface Choice { plugin: string; view: string; title: string }
 interface Opened { html: string; tool: {name: string}; result: unknown; state: string[]; reading: string[]; revision: string; title: string; address: string }
+/** `project`: the one that it belongs to, also while it says farewell because the user has gone to another one. */
+interface Shown extends Opened { project: string }
 interface Message { jsonrpc?: unknown; id?: string | number; method?: unknown; params?: Record<string,unknown>; result?: unknown; error?: unknown }
 
 /** Standard names of MCP Apps and the colors of this page that they mean. */
@@ -44,8 +46,8 @@ async function changeOnce(send: Send, call: object): Promise<unknown> {
 
 /** Shows a view of a plugin (MCP Apps). It runs under another address and reaches the tools of its own plugin only through here. */
 export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}: Choice, first: Scope): Panel {
-    let scope = first, isLeaving = false, visible = false, disposed = false, loading = false, again = false, ready = false, typed = false, asking = false, running = 0, asked = 0;
-    let current: Opened | undefined, frame: HTMLIFrameElement | undefined, slow = 0, stopEvents: (() => void) | undefined;
+    let scope = first, isLeaving = false, isMoving = false, visible = false, disposed = false, loading = false, again = false, ready = false, typed = false, asking = false, running = 0, asked = 0;
+    let current: Shown | undefined, frame: HTMLIFrameElement | undefined, slow = 0, stopEvents: (() => void) | undefined;
     let lifetime = new AbortController(), looking = new AbortController(), recent: number[] = [];
     const answers = new Map<number,() => void>();
 
@@ -71,10 +73,10 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
         window.open(url,"_blank","noopener,noreferrer");
         return {};
     }
-    function callTool(shown: Opened, {name,arguments:input = {}}: Record<string,unknown>, signal: AbortSignal) {
+    function callTool(shown: Shown, {name,arguments:input = {}}: Record<string,unknown>, signal: AbortSignal) {
         if (typeof name !== "string" || typeof input !== "object") throw new Refused(wrongInput,"도구 이름과 입력을 확인하세요.");
         // A view that is about to be replaced saves its draft with the version that is there now.
-        const {project} = scope, call = {project,plugin,...(isLeaving ? {} : {revision:shown.revision}),tool:name,input};
+        const {project} = shown, call = {project,plugin,...(isLeaving ? {} : {revision:shown.revision}),tool:name,input};
         if (shown.reading.includes(name)) return app.request("pluginAsk",call,signal);
         return app.change({about:title,of:{project},shown:() => !signal.aborted,done:() => undefined,
             run:send => createIntent().run("",requestId => changeOnce(send,{...call,requestId}))}).then(({value}) => value);
@@ -82,7 +84,8 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
     async function limited<T>(work: () => Promise<T>): Promise<T> {
         const now = Date.now(), {signal} = lifetime;
         recent = recent.filter(at => now - at < 1000);
-        if (!visible) throw new Refused(refusedCode,"숨은 화면은 요청할 수 없습니다.");
+        // One that is asked to save what was typed may be out of sight already.
+        if (!visible && !isLeaving) throw new Refused(refusedCode,"숨은 화면은 요청할 수 없습니다.");
         if (running >= 8 || recent.length >= 30) throw new Refused(refusedCode,"요청이 너무 많습니다. 잠시 후 다시 시도하세요.");
         recent.push(now);
         running++;
@@ -90,7 +93,7 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
         finally { if (!signal.aborted) running--; }
     }
     /** Everything a view may ask for. */
-    function answer(shown: Opened, method: unknown, params: Record<string,unknown>): Promise<unknown> | object {
+    function answer(shown: Shown, method: unknown, params: Record<string,unknown>): Promise<unknown> | object {
         const {signal} = lifetime;
         switch (method) {
             case "ping": return {};
@@ -100,11 +103,11 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
                     timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone,platform:"web",userAgent:"ccc"}};
             case "ui/open-link": return limited(() => confirmLink(params.url,signal));
             case "tools/call": return limited(async () => callTool(shown,params,signal));
-            case "resources/read": return limited(() => app.request("pluginRead",{project:scope.project,plugin,revision:shown.revision,uri:params.uri},signal));
+            case "resources/read": return limited(() => app.request("pluginRead",{project:shown.project,plugin,revision:shown.revision,uri:params.uri},signal));
             default: throw new Refused(noMethod,"CCC가 지원하지 않는 요청입니다.");
         }
     }
-    async function respond(shown: Opened, {id,method,params = {}}: Message) {
+    async function respond(shown: Shown, {id,method,params = {}}: Message) {
         const {signal} = lifetime;
         try {
             const result = await answer(shown,method,params);
@@ -123,7 +126,7 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
             // Also after the page moved the frame, which loads it anew.
             ready = false;
             clearTimeout(slow);
-            tellLoss();
+            tellLoss(true);
             post({method:"ui/notifications/sandbox-resource-ready",params:{html:current.html}});
         } else if (method === "ui/notifications/initialized") {
             ready = true;
@@ -161,13 +164,13 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
         answers.delete(id);
         isLeaving = false;
     }
-    /** Only the view knows whether it saved what was typed. */
-    function tellLoss() {
-        if (typed && !disposed) app.say("‘" + title + "’ 화면을 다시 불러왔습니다. 입력하던 내용이 남아 있는지 확인하세요.");
+    /** Only the view knows whether it saved what was typed. `isBack`: it is there again, so the user can look. */
+    function tellLoss(isBack: boolean) {
+        if (typed && !disposed) app.say("‘" + title + "’ 화면" + (isBack ? "을 다시 불러왔습니다. 입력하던 내용이 남아 있는지 확인하세요." : "이 닫혔습니다. 입력하던 내용이 저장되지 않았을 수 있습니다."));
         typed = false;
     }
-    function clear() {
-        tellLoss();
+    function clear(isBack = false) {
+        tellLoss(isBack);
         lifetime.abort();
         lifetime = new AbortController();
         clearTimeout(slow);
@@ -184,8 +187,8 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
         const own = shown.kind === "input" ? {...shown,kind:"outside" as const,title:"플러그인 화면을 열지 못했습니다"} : shown;
         root.replaceChildren(h("div",{class:"panel-failed"},notice(own,{again:load,check:load,next})));
     }
-    function show(next: Opened) {
-        clear();
+    function show(next: Shown) {
+        clear(true);
         current = next;
         frame = document.createElement("iframe");
         // The frame has an address of its own. The view inside of it has none.
@@ -224,7 +227,7 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
     async function load() {
         // Something changed during a request, so its answer may be old already.
         again = loading;
-        if (loading || disposed || !visible) return;
+        if (loading || isMoving || disposed || !visible) return;
         const {project} = scope;
         if (project === undefined) return;
         loading = true;
@@ -241,7 +244,7 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
             }
             await sayFarewell();
             // What changed meanwhile is read again afterwards. Waiting for quiet could ask the old view forever.
-            if (!disposed && project === scope.project) show(next);
+            if (!disposed && project === scope.project) show({...next,project});
         } catch (error) {
             // A lost connection is no reason to take away what the user reads or types. The page says that it is lost.
             stopped = error instanceof RequestError && ["activation-failed","crashed"].includes(error.code);
@@ -251,6 +254,23 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
             loading = false;
             if (again) void load();
         }
+    }
+    /** The user has gone to another project. The view of the earlier one is out of sight at once, but saves what was typed as it does for
+     *  another version. */
+    async function move() {
+        again = loading;
+        if (isMoving) return;
+        isMoving = true;
+        if (frame) {
+            frame.style.display = "none";
+            root.append(loadingPart());
+        }
+        await sayFarewell();
+        isMoving = false;
+        if (disposed) return;
+        clear();
+        root.replaceChildren();
+        void load();
     }
     return {
         setVisible(next) {
@@ -274,10 +294,7 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
         setScope(next) {
             const isOther = next.project !== scope.project;
             scope = next;
-            if (!isOther) return;
-            clear();
-            root.replaceChildren();
-            if (visible) void load();
+            if (isOther) void move();
         },
         dispose() {
             // Best effort: the page takes the frame away at once.

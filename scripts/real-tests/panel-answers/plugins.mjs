@@ -64,7 +64,27 @@ export const parts = {
         await card("notes").getByRole("button",{name:"제거"}).focus();
         await t.page.keyboard.press("Enter");
         await done("pluginRemove",list([]));
-        assert.equal(await focus(),"플러그인 추가");
+        // On the list: a second Enter must not open the question for a new plugin.
+        assert.equal(await t.page.evaluate(() => document.activeElement.className),"plugin-list");
+        await t.page.keyboard.press("Enter");
+        assert.equal(await t.page.locator("dialog[open]").count(),0);
+    },
+    async "news about a plugin neither closes a list that is open nor takes the click of a press"(t) {
+        const own = more => list([plugin({settings:[{key:"kind",title:"종류",type:"choice",choices:["전체","배달"],value:"전체"}],...more})]);
+        const {card,news,focus} = await begin(t,own()), title = () => card("notes").locator("h3").innerText(), choice = card("notes").locator(".ui-select");
+        await t.on("pluginEnable",{held:true});
+        await choice.click();
+        await news(own({name:"메모 2"}));
+        await t.page.locator(".ui-menu:popover-open").getByText("배달",{exact:true}).click();
+        await t.settle();
+        assert.deepEqual([await title(),await choice.evaluate(e => e.value),await focus()],["메모 2","배달","notes/kind"]);
+        await card("notes").getByRole("button",{name:"끄기"}).hover();
+        await t.page.mouse.down();
+        await news(own({name:"메모 3",description:"다음 줄"}));
+        await t.page.mouse.up();
+        await t.settle();
+        assert.equal((await t.calls("pluginEnable")).length,1);
+        assert.equal(await title(),"메모 3");
     },
     async "the projects chosen for a plugin are not chosen for its next installation"(t) {
         const {card,news} = await begin(t,list([fresh()]));
@@ -96,6 +116,18 @@ export const parts = {
         assert.equal(await title(),"새 버전을 불러오지 못해 지금 버전을 계속 사용합니다");
         await news(list([plugin({state:"failed",problem:{...problem,revision:"a"}})]));
         assert.equal(await title(),"실행하지 못했습니다");
+        // Something went wrong while it ran, and then the user turned it off.
+        await news(list([plugin({state:"disabled",problem:{...problem,revision:"a"}})]));
+        assert.equal(await title(),"문제가 있었습니다");
+    },
+    async "what is wrong in the files of a plugin is no entry of the user"(t) {
+        const {card} = await begin(t,list([fresh()]));
+        await t.on("pluginApprove",{held:true});
+        await card("notes").locator('[name="project/p1"]').click();
+        await card("notes").getByRole("button",{name:"확인하고 켜기"}).click();
+        await t.fail((await t.open("pluginApprove")).number,{code:"invalid",kind:"input",text:"steps add: execute 함수가 필요합니다."});
+        await t.settle();
+        assert.deepEqual(await t.failures(),["steps add: execute 함수가 필요합니다. 플러그인을 고친 뒤 다시 시도하세요."]);
     },
     async "an empty package file is refused before it is sent"(t) {
         await begin(t,list([]));

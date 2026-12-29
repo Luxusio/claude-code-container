@@ -15,11 +15,14 @@ const meaning = ({project,plugin,tool,input}: z.infer<typeof changing>) =>
     JSON.stringify(["pluginChange",project,plugin,tool,createHash("sha256").update(JSON.stringify(input)).digest("hex")]);
 
 /** What the views of plugins ask for. */
-export function viewActions(context: FeatureContext, {servers,enabled}: Pick<InstalledPlugins,"servers" | "enabled">): Feature["actions"] {
+export function viewActions(context: FeatureContext, {servers,enabled,enabledOne}: Pick<InstalledPlugins,"servers" | "enabled" | "enabledOne">): Feature["actions"] {
     const {projects,operations} = context;
     /** A view of an earlier version must not act on the present one. */
     function port({project,plugin,revision}: {project: string; plugin: string; revision?: string}) {
         projects.resolve(project);
+        // On elsewhere: the card of the plugin says that it is on, and only the list of projects on it helps.
+        if (!enabled(project).some(e => e.plugin.name === plugin)) throw new PluginError("plugin-stopped",enabledOne(plugin)
+            ? "이 프로젝트에서는 쓰지 않는 플러그인입니다. 플러그인 설정에서 사용할 프로젝트에 넣으세요." : "이 플러그인은 꺼져 있습니다. 설정에서 켜세요.");
         const found = servers.views(project,plugin);
         if (revision !== undefined && found.revision !== revision) throw new PluginError("plugin-replaced","플러그인이 업데이트되었습니다. 화면을 다시 불러옵니다.");
         return found;

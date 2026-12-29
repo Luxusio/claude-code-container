@@ -4,8 +4,9 @@ import { createDrafts } from "../app/drafts";
 import { explain } from "../app/errors";
 import { hasAutomation } from "../app/offered";
 import {
-    badge, button, checkbox, details, empty, field, form, h, input, loading, notice, row, select, setButton, timeText, type Child, type Tone,
+    badge, button, checkbox, details, empty, field, form, h, input, loading, notice, restFocus, row, select, setButton, timeText, type Child, type Tone,
 } from "../ui";
+import { pressing } from "../ui/organisms/late";
 import { addPlugin } from "./add";
 import { isPerProject, type List, type PackageContent, type Plugin, type Projects, type Setting, type Version } from "./model";
 import { doubtful, gainsText, paths, projectChoice, review } from "./review";
@@ -35,12 +36,16 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
     root.replaceChildren(h("div",{class:"plugins"},h("div",{class:"plugin-bar"},
         h("p",{class:"ui-quiet"},"플러그인은 에이전트에게 스킬과 도구를, CCC에 화면과 기능을 더합니다. 만든 사람을 믿을 때만 추가하세요."),
         adding),unread,cardList));
-    // A new card would end the syllable that is being composed in the old one.
+    // A new card would end the syllable that is being composed in the old one, close its open list and take the click of a press.
+    const due = () => { if (later) draw(); }, pressed = pressing(cardList,due);
+    const working = () => composing || pressed() || !!cardList.querySelector(".ui-menu:popover-open");
     cardList.addEventListener("compositionstart",() => { composing = true; });
     cardList.addEventListener("compositionend",() => {
         composing = false;
-        if (later) draw();
+        due();
     });
+    // The list gives the focus back before the new card looks for it.
+    cardList.addEventListener("toggle",() => setTimeout(due),{capture:true});
 
     /** By `<plugin>/<key>`: where the plugin comes from and the kind of value. */
     function meanings({builtin,plugins}: List) {
@@ -75,7 +80,11 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
         } catch (error) {
             // Turning off, returning or removing ends a check for updates. The user did that.
             const ended = error instanceof RequestError && error.code === "cancelled";
-            if (!ended) app.failed(error,{check:refresh});
+            const shown = !ended && explain(error);
+            // Only settings are entered here. Everything else that is wrong stands in the files of the plugin.
+            if (shown && shown.kind === "input" && action !== "pluginSettings" && error instanceof RequestError)
+                app.failed(new RequestError(error.code,error.original,error.details,{...error,kind:"outside"}),{check:refresh,why:error.original + (/[.!?]$/.test(error.original) ? " " : ". ") + "플러그인을 고친 뒤 다시 시도하세요."});
+            else if (shown) app.failed(error,{check:refresh});
             return false;
         } finally {
             busy.delete(key);
@@ -207,7 +216,7 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
         const refused = problem.revision !== active && (follow || problem.revision !== undefined);
         const kept = follow ? "새 버전을 불러오지 못해 이전 버전을 계속 사용합니다" : "고른 버전을 불러오지 못해 지금 버전을 계속 사용합니다";
         const unread = problem.revision === undefined;
-        const title = state !== "running" ? (unread ? "새 버전을 불러오지 못했습니다" : "실행하지 못했습니다") : refused ? kept : unread ? "새 버전을 불러오지 못해 지금 버전을 계속 사용합니다" : "문제가 있었습니다";
+        const title = state !== "running" ? (unread ? "새 버전을 불러오지 못했습니다" : state === "disabled" ? "문제가 있었습니다" : "실행하지 못했습니다") : refused ? kept : unread ? "새 버전을 불러오지 못해 지금 버전을 계속 사용합니다" : "문제가 있었습니다";
         return h("div",{class:"plugin-problem"},notice({kind:"outside",title,text:problem.message + "\n" + timeText(problem.at)}),
             problem.output && details("실패한 버전의 출력",[h("pre",{class:"plugin-output"},problem.output)]));
     }
@@ -288,11 +297,6 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
     const partName = (part: HTMLElement) => part.dataset.part ?? part.parentElement!.className + part.querySelector("summary")!.textContent!.replace(/\d+/g,"");
     /** By its name, or a button by what it acts on. The label only names a button that is the only one of its kind. */
     const focusName = (element: HTMLElement) => (element as HTMLInputElement).name || element.dataset.acts || (element.matches("summary") ? partName(element.parentElement!) : element.textContent);
-    /** For a control that is gone. The next key must not start at the top of the page. */
-    function hold(title: HTMLElement) {
-        title.tabIndex = -1;
-        title.focus({preventScroll:true});
-    }
     /** What the user opened and where they type survives a new card. */
     function takeOver(old: HTMLElement, fresh: HTMLElement) {
         const opened = (element: HTMLElement) => [...element.querySelectorAll("details")].map(d => [partName(d),d] as const);
@@ -313,15 +317,15 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
             const same = [...fresh.querySelectorAll<HTMLElement>("input,select,button,summary")].filter(element => focusName(element) === name);
             // Enter on another button with the same label would act on something the user did not choose.
             const again = same.length === 1 ? same[0] : undefined;
-            if (again) again.focus({preventScroll:true}); else hold(fresh.querySelector("h3")!);
+            if (again) again.focus({preventScroll:true}); else restFocus(fresh.querySelector("h3")!);
             if (place !== null) (again as HTMLInputElement | undefined)?.setSelectionRange(place,place);
         };
     }
     /** Unchanged cards stay in place, so focus and an open composition survive an update. */
     function draw() {
         if (!list || disposed) return;
-        later = composing;
-        if (composing) return;
+        later = working();
+        if (later) return;
         const {builtin,plugins} = list, wanted: Node[] = [];
         const after: (() => void)[] = [];
         const add = (id: string, state: unknown, make: () => HTMLElement) => {
@@ -339,12 +343,13 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
         for (const id of cards.keys()) if (!ids.has(id)) cards.delete(id);
         if (!plugins.length) wanted.unshift(empty((hasAutomation() ? "스킬, 도구, 화면, 자동화 단계를" : "스킬, 도구, 화면을") + " 플러그인으로 더할 수 있습니다.",{title:"추가한 플러그인이 없습니다."}));
         // First out, then in: otherwise a card that stays would be moved, and lose the focus.
-        const held = cardList.contains(document.activeElement);
-        for (const child of [...cardList.childNodes]) if (!wanted.includes(child)) child.remove();
+        for (const child of [...cardList.childNodes]) if (!wanted.includes(child)) {
+            // A new card for the same plugin takes the focus back below.
+            if (child.contains(document.activeElement)) restFocus(cardList);
+            child.remove();
+        }
         for (const [i,element] of wanted.entries()) if (cardList.childNodes[i] !== element) cardList.insertBefore(element,cardList.childNodes[i] ?? null);
         for (const restore of after) restore();
-        // The card with the focus is gone.
-        if (held && !cardList.contains(document.activeElement)) adding.focus({preventScroll:true});
     }
     return {
         setVisible(next) {
