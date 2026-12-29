@@ -84,7 +84,11 @@ export function setCondition(d: Definition, group: Group, title: string, when: T
 
 /** What `path` names of an earlier step. */
 const stepIn = (path: string) => /^steps\.([^.]+)/.exec(path)?.[1];
-const uses = (s: StepDefinition) => [...references(s.input),...compared(s.when ?? []).flatMap(t => [...references(t.value),...references(t.to ?? null)])];
+const whenRefs = (when: Test[] = []) => compared(when).flatMap(t => [...references(t.value),...references(t.to ?? null)]);
+const uses = (s: StepDefinition) => [...references(s.input),...whenRefs(s.when)];
+/** Whether a condition refers to one of `given` steps. */
+export const conditionUses = (when: Test[], given: StepDefinition[]) =>
+    whenRefs(when).some(path => given.some(g => g.id === stepIn(path)));
 /** The steps that build on the result of one of these. */
 export const usersOf = (d: Definition, given: StepDefinition[]) =>
     [...d.steps,...d.failed ?? []].filter(s => !given.includes(s) && uses(s).some(path => given.some(g => g.id === stepIn(path))));

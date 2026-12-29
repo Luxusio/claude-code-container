@@ -40,12 +40,12 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
         adding),unread,cardList));
     // A new card would end the syllable that is being composed in the old one, close its open list and take the click of a press.
     const due = () => { if (later) draw(later === "late"); }, pressed = pressing(cardList,due);
-    const working = (late: boolean) => {
-        if (composing || pressed() || !!cardList.querySelector(".ui-menu:popover-open")) return true;
+    const blocked = () => composing || pressed() || !!cardList.querySelector(".ui-menu:popover-open");
+    const cardWorking = (card: HTMLElement, late: boolean) => {
+        if ([...card.querySelectorAll<HTMLInputElement>('input[type="number"]')].some(el => el.validity.badInput)) return true;
         if (!late) return false;
-        if ([...cardList.querySelectorAll<HTMLInputElement>('input[type="number"]')].some(el => el.validity.badInput)) return true;
         const at = document.activeElement;
-        return at instanceof HTMLElement && cardList.contains(at)
+        return at instanceof HTMLElement && card.contains(at)
             && (at.matches("input:not([type=checkbox],[type=radio],[type=file]),textarea,select") || at.isContentEditable);
     };
     cardList.addEventListener("compositionstart",() => { composing = true; });
@@ -78,9 +78,9 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
     }
     async function act(key: string, action: string, params: object, done?: string | ((next: List) => string)) {
         if (busy.has(key)) return false;
-        busy.add(key);
-        draw();
         const id = key.split("/")[0], name = list?.plugins.find(e => e.id === id)?.name ?? builtinNames[id] ?? "플러그인";
+        busy.add(key);
+        draw(false,id);
         try {
             const end = (next: List) => typeof done === "function" ? done(next) : done;
             const {next,told} = await change("플러그인 ‘" + name + "’",action,params,next => end(next) ?? "처리했습니다.");
@@ -95,14 +95,14 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
             if (shown && shown.kind === "input" && action !== "pluginSettings" && error instanceof RequestError) {
                 const raw = textOf(ownText(error,action),error.code,"outside",error.original,(error.details ?? {}) as Record<string,unknown>);
                 const why = saysWay(raw) ? raw : raw + (/[.!?)]$/.test(raw) ? " " : ". ") + "플러그인을 고친 뒤 다시 시도하세요.";
-                app.failed(new RequestError(error.code,raw,error.details,{...error,original:raw,kind:"outside"}),{check:refresh,why});
-            } else if (shown) app.failed(error,{check:refresh});
+                app.failed(new RequestError(error.code,raw,error.details,{...error,original:raw,kind:"outside"}),{check:() => refresh(),why});
+            } else if (shown) app.failed(error,{check:() => refresh()});
             return false;
         } finally {
             busy.delete(key);
             if (!disposed) {
-                draw();
-                void refresh();
+                draw(false,id);
+                void refresh(true);
             }
         }
     }
@@ -122,7 +122,7 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
                 if (!shown) return;
                 // It stays in the panel and goes with the next reading that works.
                 const place = list ? unread : cardList;
-                place.replaceChildren(notice(shown,{again:refresh,check:refresh}));
+                place.replaceChildren(notice(shown,{again:() => refresh(),check:() => refresh()}));
                 place.hidden = false;
             } finally {
                 if (reading === run) reading = undefined;
@@ -137,12 +137,12 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
             if (!list && reading) await reading;
             if (disposed || !visible) return;
             const before = new Set(list?.plugins.map(e => e.id + e.waiting?.revision));
-            const added = await addPlugin(app,{kit:list?.kit,shipped:list?.shipped,signal:ending.signal,add:(action,params) => change("플러그인 추가",action,params,() => undefined),check:refresh});
+            const added = await addPlugin(app,{kit:list?.kit,shipped:list?.shipped,signal:ending.signal,add:(action,params) => change("플러그인 추가",action,params,() => undefined),check:() => refresh()});
             if (!added || disposed) return;
             draw();
             const fresh = list?.plugins.find(e => !before.has(e.id + e.waiting?.revision));
             if (fresh) cards.get(fresh.id)?.element.scrollIntoView({block:"nearest"});
-            void refresh();
+            void refresh(true);
         } finally { addingOpen = false; }
     }
 
@@ -222,7 +222,7 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
     function settle(id: string, sent: Map<string,string | boolean | undefined>) {
         for (const [name,value] of sent) if (drafts.known(name)?.value === value) drafts.forget(name);
         cards.delete(id);
-        if (!disposed) draw();
+        if (!disposed) draw(false,id);
     }
 
     /** A package is made for others, so its files are listed first. */
@@ -230,7 +230,7 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
         const key = id + "/pack/" + revision;
         if (busy.has(key)) return;
         busy.add(key);
-        draw();
+        draw(false,id);
         try {
             let content: PackageContent;
             try { content = await app.request<PackageContent>("pluginFiles",{plugin:id,revision}); }
@@ -247,7 +247,7 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
             }});
         } finally {
             busy.delete(key);
-            if (!disposed) draw();
+            if (!disposed) draw(false,id);
         }
     }
     async function save(plugin: string, revision: string) {
@@ -287,7 +287,7 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
         const key = id + "/remove";
         if (busy.has(key) || busy.has(id)) return;
         busy.add(key);
-        draw();
+        draw(false,id);
         let sure = false;
         try {
             const used = inUse ? "실행 중인 작업 " + inUse + "개가 이 플러그인을 사용하고 있습니다. " : "";
@@ -295,9 +295,9 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
             sure = await app.confirm({title:name + " 제거",text,action:"제거",danger:true,signal:ending.signal});
         } finally {
             busy.delete(key);
-            if (!sure && !disposed) draw();
+            if (!sure && !disposed) draw(false,id);
         }
-        if (sure && !disposed && !await act(id,"pluginRemove",{plugin:id},"제거했습니다.")) draw();
+        if (sure && !disposed && !await act(id,"pluginRemove",{plugin:id},"제거했습니다.")) draw(false,id);
     }
     function actions(e: Plugin, off: boolean, reading: boolean) {
         const {id,state,source} = e, git = source.type === "git", running = state === "running";
@@ -318,7 +318,7 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
         const current = e.versions.find(v => v.revision === e.active);
         const offers = current ? gainsText(current) : "", first = isNew(e);
         const projects = first ? wanted.get(id) ?? (scope.project && list!.projects.some(p => p.id === scope.project) ? [scope.project] : []) : e.projects;
-        const choose = (next: Projects) => { wanted.set(id,next); cards.delete(id); draw(); };
+        const choose = (next: Projects) => { wanted.set(id,next); cards.delete(id); draw(false,id); };
         const stays = e.source.type === "folder" && !e.follow && state !== "disabled";
         const returned = !e.problem || e.problem.revision === e.active || e.problem.revision === undefined;
         const exact = waiting && {plugin:id,revision:waiting.revision};
@@ -395,16 +395,22 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
         };
     }
     /** Unchanged cards stay in place, so focus and an open composition survive an update. */
-    function draw(late = false) {
+    function draw(late = false, target?: string) {
         if (!list || disposed) return;
-        if (working(late)) { later = later === "now" || !late ? "now" : "late"; return; }
+        if (blocked()) { later = later === "now" || !late ? "now" : "late"; return; }
         later = false;
         const {builtin,plugins} = list, wanted: Node[] = [];
         const after: (() => void)[] = [];
         const add = (id: string, state: unknown, make: () => HTMLElement) => {
             const key = JSON.stringify([state,[...busy].filter(k => k === id || k.startsWith(id + "/")).sort()]), old = cards.get(id);
             if (old?.key !== key) {
-                const element = make(), shown = old?.element ?? cardList.querySelector<HTMLElement>(`:scope>[data-id="${CSS.escape(id)}"]`);
+                const shown = old?.element ?? cardList.querySelector<HTMLElement>(`:scope>[data-id="${CSS.escape(id)}"]`);
+                if (shown && id !== target && cardWorking(shown,late || target !== undefined)) {
+                    later = later === "now" || !late && target === undefined ? "now" : "late";
+                    wanted.push(shown);
+                    return;
+                }
+                const element = make();
                 if (shown) after.push(takeOver(shown,element));
                 cards.set(id,{key,element});
             }

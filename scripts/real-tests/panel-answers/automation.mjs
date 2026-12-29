@@ -611,4 +611,21 @@ export const parts = {
         const created = (await t.calls("automationCreate")).at(-1);
         assert.equal(created.params.project,"q","AI 없이 만들기 must carry the project picked in disambiguation");
     },
+    async "narrow 380px initial load failure keeps retry notice visible above hidden sidebar without wiping run view (Step 4 P3C-1)"(t) {
+        await t.page.setViewportSize({width:380,height:700});
+        await t.on("automationCatalog",{failure:{code:"offline",kind:"outside",text:"offline"}});
+        await t.on("automationList",{failure:{code:"offline",kind:"outside",text:"offline"}});
+        await t.on("projectList",{failure:{code:"offline",kind:"outside",text:"offline"}});
+        await t.on("automationRun",{answer:{id:"r1",rule:"r",ruleName:"아침 정리",status:"done",createdAt:1,endedAt:2,trigger:{type:"manual"},steps:[]}});
+        await t.panel("automation",{run:"r1"});
+        await t.settle();
+        const unreadNotice = t.page.locator(".auto-unread .ui-notice");
+        await unreadNotice.waitFor();
+        const box = await unreadNotice.boundingBox();
+        assert.ok(box && box.width > 0 && box.height > 0,"error notice must be visible in narrow main view");
+        assert.equal(await unreadNotice.getByRole("button",{name:"다시 시도"}).isVisible(),true,"retry button must be visible at 380px");
+        assert.equal(await t.page.locator(".auto-split").getAttribute("data-show"),"main");
+        assert.equal(await t.page.locator(".auto-list .ui-loading").count(),0,"sidebar spinner must be cleared");
+        assert.ok((await t.page.locator(".auto-body").innerText()).trim().length > 0,"active run view in body must not be wiped");
+    },
 };

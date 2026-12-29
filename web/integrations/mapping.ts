@@ -13,12 +13,12 @@ const split = (text: string) => text.split(",").map(v => v.trim()).filter(Boolea
 interface Sample { solution: string; cycle: string }
 type Choices = Partial<Pick<Mapping,"runtime" | "profile" | "environment" | "prompt">>;
 
-export function mappingView(host: Host): View & {sample(solution: string[], cycle: string[]): void} {
+export function mappingView(host: Host): View & {sample(solution: string[], cycle: string[]): void; invalidateRepositories(): void} {
     const element = resting("mapping",h("section")), result = h("div"), sampleList = resting("samples",h("div"));
     const problem = h("div",{class:"ig-problem"}), previewProblem = h("div",{class:"ig-problem"});
-    const connected = new Map<string,Repositories>(), asked = new Set<string>();
+    const connected = new Map<string,Repositories>(), asked = new Map<string,number>();
     const samples: Sample[] = [{solution:"",cycle:""}];
-    let draft: Mapping | undefined, saved = "", revision = 0, state: State | undefined, projectNames = "", behind = false, previewTurn = 0;
+    let draft: Mapping | undefined, saved = "", revision = 0, state: State | undefined, projectNames = "", behind = false, previewTurn = 0, repoEpoch = 0, reposInvalidated = false;
     const {now,late:drawLater} = lateDrawing(element,() => drawAround(element,make));
     /** `to`: the control that takes the focus, in what was added. */
     function draw(to?: string) {
@@ -35,12 +35,18 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
     }
     const dirty = () => draft !== undefined && JSON.stringify(draft) !== saved;
 
+    function clearRepositories() {
+        connected.clear();
+        asked.clear();
+        repoEpoch++;
+    }
     async function repositories(project: string) {
         if (!project || connected.has(project) || asked.has(project)) return;
-        asked.add(project);
-        const found = await host.act(() => host.request<Repositories>("integrationRepositories",{project}),{again:() => repositories(project)});
-        asked.delete(project);
-        if (!host.alive()) return;
+        const epoch = repoEpoch;
+        asked.set(project,epoch);
+        const found = await host.act(() => host.request<Repositories>("integrationRepositories",{project}),{again:() => repositories(project),current:() => epoch === repoEpoch});
+        if (asked.get(project) === epoch) asked.delete(project);
+        if (!host.alive() || epoch !== repoEpoch) return;
         if (found) connected.set(project,found);
         // Drawing asks again for what is missing, so after a failure that waits for the user.
         if (found) drawLater();
@@ -144,9 +150,9 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
     }
     /** Jira and Git services name their fields differently, so each connection may have its own. */
     function connectionFields(m: Mapping) {
-        const all = state?.connections ?? [];
-        const own = all.flatMap(c => { const fields = m.fields?.find(f => f.connection === c.id); return fields ? [{c,fields}] : []; });
-        const rest = all.filter(c => !own.some(o => o.c === c));
+        const all = state?.connections ?? [], known = new Map(all.map(c => [c.id,c]));
+        const own = (m.fields ?? []).map(fields => ({c:known.get(fields.connection),fields}));
+        const rest = all.filter(c => !m.fields?.some(f => f.connection === c.id));
         function remove(connection: string) {
             m.fields = m.fields!.filter(f => f.connection !== connection);
             if (!m.fields.length) delete m.fields;
@@ -157,10 +163,13 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
             (m.fields ??= []).push({connection:c.id,solutionField,cycleField});
             draw("fields:" + c.id);
         }
-        const rows = own.map(({c,fields}) => h("div",{class:"ig-base"},
-            keyed("fields:" + c.id,input({value:fields.solutionField,max:200,label:c.name + " 솔루션 필드",oninput(v) { fields.solutionField = v; }})),
-            input({value:fields.cycleField,max:200,label:c.name + " 기준 브랜치 필드",oninput(v) { fields.cycleField = v; }}),
-            removal(c.name + "만의 필드 삭제",() => remove(c.id),"mapping")));
+        const rows = own.map(({c,fields}) => {
+            const name = c?.name ?? "없어진 연결";
+            return h("div",{class:"ig-base"},
+                keyed("fields:" + fields.connection,input({value:fields.solutionField,max:200,label:name + " 솔루션 필드",oninput(v) { fields.solutionField = v; }})),
+                input({value:fields.cycleField,max:200,label:name + " 기준 브랜치 필드",oninput(v) { fields.cycleField = v; }}),
+                removal(c ? c.name + "만의 필드 삭제" : "없어진 연결 필드 삭제",() => remove(fields.connection),"mapping"));
+        });
         if (!rest.length || all.length < 2 && !own.length) return rows;
         return [...rows,h("div",{class:"ig-row"},h("small",{class:"ui-quiet"},"필드 이름이 다른 연결:"),...rest.map(c => button(c.name + " 따로 정하기",() => add(c),{data:{key:"add-fields:" + c.id}})))];
     }
@@ -215,18 +224,25 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
     }
     return {
         element,dirty,
-        update(next) {
-            const names = JSON.stringify([host.projects().map(p => [p.id,p.name]),next.connections.map(c => [c.id,c.name])]);
+        update(next,reconnected) {
+            const names = JSON.stringify([host.projects().map(p => [p.id,p.name,(p.checkouts ?? []).map(c => [c.id,c.path])]),next.connections.map(c => [c.id,c.name])]);
             const watched = !!state?.watches.length !== !!next.watches.length;
-            const first = !draft, keep = dirty();
+            const first = !draft, keep = dirty(), reset = reposInvalidated || names !== projectNames || !!reconnected;
+            if ((names !== projectNames || reconnected) && !reposInvalidated) clearRepositories();
+            reposInvalidated = false;
             state = next;
-            if (names !== projectNames) connected.clear();
-            behind ||= names !== projectNames || watched;
+            behind ||= reset || watched;
             projectNames = names;
             // Unsaved input stays. Saving it then reports that another page was faster.
             const replaced = !keep && next.revision !== revision;
             if (first || replaced) takeOver();
             if (first || replaced || behind && !keep) drawLater();
+            else if (reset && draft) for (const s of draft.solutions) if (s.project) void repositories(s.project);
+        },
+        invalidateRepositories() {
+            clearRepositories();
+            reposInvalidated = true;
+            behind = true;
         },
         sample(solution,cycle) {
             samples.splice(0,samples.length,{solution:solution.join(", "),cycle:cycle.join(", ")});

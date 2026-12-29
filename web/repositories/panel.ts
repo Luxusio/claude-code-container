@@ -7,6 +7,7 @@ import { examplePath } from "../app/folder";
 import { createReading } from "../app/reading";
 import { badge, button, confirm, effects, empty, field, h, iconButton, input, notice, restFocus, row, section, select, setButton, setOptions,
     type ButtonOptions, type Child, type Field, type NoticeActions, type NoticeContent, type NoticeStep, type Tone } from "../ui";
+import { hideTip, resting, showTip } from "../ui/atoms/tip";
 import { pressing } from "../ui/organisms/late";
 import { folderPlace, folderProblem, type FolderFacts } from "./parts/folder";
 import { linkRepairs, some } from "./words";
@@ -97,7 +98,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
         return made;
     }
     function lock() {
-        for (const b of box.querySelectorAll<HTMLButtonElement>(".ui-button")) if (b !== pressed) setButton(b,{blocked:working ? waiting : ""});
+        for (const b of box.querySelectorAll<HTMLButtonElement>(".ui-button,button.ui-row-main")) if (b !== pressed) setButton(b,{blocked:working ? waiting : ""});
     }
     /** The user went on to something else. Who only looks at another tab of the browser comes back. */
     const left = (project?: string) => disposed || scope.project !== project || !visible && !document.hidden;
@@ -186,6 +187,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
         opened = opening = undefined;
         slot.replaceChildren();
         bar.hidden = false;
+        if (!working) show();
         if (!inside) return;
         // The list may have been drawn anew meanwhile.
         const same = opener?.isConnected ? opener : inList(opener?.dataset.key);
@@ -334,19 +336,40 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
     function find() {
         const asks = asker();
         return work("저장소를 찾는 중입니다.",async () => {
-            if (asks()) results.replaceChildren();
+            if (!asks()) return undefined;
+            results.replaceChildren();
             const params = {provider:service.value,query:query.control.value.trim()};
             try {
                 const {repositories} = await app.request<{repositories: Remote[]}>("repositorySearch",params);
                 if (!asks()) return undefined;
-                results.replaceChildren(...repositories.map(({name,cloneUrl}) => row({title:name,detail:cloneUrl,open:() => addRepository(cloneUrl)})));
+                results.replaceChildren(...repositories.map(({name,cloneUrl}) => {
+                    const item = row({title:name,detail:cloneUrl,open:() => addRepository(cloneUrl)});
+                    const main = item.querySelector<HTMLButtonElement>("button.ui-row-main");
+                    if (main) {
+                        const explainBlocked = () => {
+                            const reason = main.getAttribute("aria-disabled") === "true" && main.getAttribute("aria-description");
+                            if (reason) showTip(main,reason);
+                        };
+                        main.addEventListener("pointerenter",event => { if (!resting(event)) explainBlocked(); });
+                        main.addEventListener("focus",() => { if (main.matches(":focus-visible")) explainBlocked(); });
+                        main.addEventListener("click",event => {
+                            if (main.getAttribute("aria-disabled") !== "true") return;
+                            event.preventDefault();
+                            event.stopImmediatePropagation();
+                            explainBlocked();
+                        },{capture:true});
+                        for (const end of ["pointerleave","blur"]) main.addEventListener(end,() => hideTip(main));
+                        main.addEventListener("keydown",event => { if (event.key === "Escape") hideTip(main); });
+                    }
+                    return item;
+                }));
                 return repositories.length ? "추가할 저장소를 고르세요." : "찾은 저장소가 없습니다.";
             } catch (error) {
                 // Nobody waits for what a closed form was looking for.
                 if (!asks()) return undefined;
                 throw error;
             }
-        },{repeat:true,at:() => query.field});
+        },{repeat:true,at:() => asks() ? query.field : undefined});
     }
     const search = entry("찾기",find,[h("div",{class:"repos-fields two"},field("서비스에서 찾기",service).root,query.field.root)],[results],false);
     search.classList.add("repos-search");

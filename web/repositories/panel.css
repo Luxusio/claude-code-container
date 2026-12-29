@@ -11,4 +11,5 @@
 .repos-folder{padding:11px 0}.repos-folder+.repos-folder{border-top:1px solid var(--border-faint)}.repos-folder:last-child{padding-bottom:0}
 .repos-folder>p{margin:4px 0 0}.repos-folder>.ui-actions{margin-top:8px}
 .repos-apart{display:flex;flex-wrap:wrap;gap:4px;margin-left:auto}
+.repos .ui-row-main[aria-disabled=true]{color:var(--muted);background:none;cursor:help}
 @container(min-width:520px){.repos-fields.two{grid-template-columns:1fr 1fr}}

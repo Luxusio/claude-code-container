@@ -285,4 +285,29 @@ export const parts = {
         await service.click();
         await t.page.locator(".ui-menu:popover-open").getByRole("option",{name:"GitLab"}).waitFor();
     },
+    async "locking during repositoryAdd disables provider search result rows with muted styling and aria-disabled (Step 4 P3C-11)"(t) {
+        await t.on("repositoryList",{answer:{folders:[],repositories:[],others:[]}});
+        await t.on("repositoryProviders",{answer:{providers:[{id:"gh",title:"GitHub"}]}});
+        await t.on("repositorySearch",{answer:{repositories:[{id:"1",name:"repo-one",cloneUrl:"https://host/one.git"},{id:"2",name:"repo-two",cloneUrl:"https://host/two.git"}]}});
+        await t.panel("repositories",{project:"p"});
+        await t.settle();
+        await t.page.getByRole("button",{name:"원격 저장소 추가"}).click();
+        await t.page.getByRole("button",{name:"찾기",exact:true}).click();
+        const rows = t.page.locator(".repos-search button.ui-row-main");
+        await rows.nth(1).waitFor();
+        await t.on("repositoryAdd",{held:true});
+        await rows.nth(0).click();
+        const req = await t.open("repositoryAdd");
+        assert.equal(await rows.nth(0).getAttribute("aria-disabled"),"true");
+        assert.equal(await rows.nth(1).getAttribute("aria-disabled"),"true");
+        assert.match(await rows.nth(1).getAttribute("aria-description"),/앞선 작업이 끝나면/);
+        assert.equal(await rows.nth(1).evaluate(el => getComputedStyle(el).cursor),"help");
+        // Cold-Eyes R1: clicking a locked search row explains why via tooltip and sends no second repositoryAdd!
+        await rows.nth(1).click({force:true});
+        await t.page.locator(".ui-tip:popover-open").getByText(/앞선 작업이 끝나면/).waitFor();
+        assert.equal((await t.calls("repositoryAdd")).length,1);
+        await t.fail(req.number,{code:"offline",kind:"outside",text:"offline"});
+        await t.settle();
+        assert.equal(await rows.nth(1).getAttribute("aria-disabled"),null,"rows unlock after request ends");
+    },
 };

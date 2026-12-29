@@ -361,4 +361,29 @@ export const parts = {
         await t.page.getByRole("button",{name:"플러그인 추가"}).focus();
         await t.page.waitForFunction(() => document.querySelector('.plugin-card[data-id="notes"] h3')?.textContent === "메모 2");
     },
+    async "toggling another plugin and its follow-up refresh preserve badInput number field on sibling card (Step 4 P3C-12)"(t) {
+        const pair = (nameA, stateB) => list([
+            plugin({id:"notes",name:nameA,settings:[{key:"port",title:"포트",type:"number",value:8080}]}),
+            plugin({id:"other",name:"다른 플러그인",state:stateB}),
+        ]);
+        const {card} = await begin(t,pair("메모","running"));
+        const portInput = card("notes").locator('input[name="notes/port"]');
+        await portInput.waitFor();
+        await portInput.focus();
+        await portInput.fill("");
+        await t.page.keyboard.type("1e");
+        assert.equal(await portInput.evaluate(el => el.validity.badInput),true);
+        // Toggle sibling plugin "other" while server also returns updated name for "notes":
+        await t.on("pluginEnable",{answer:pair("메모 변경됨","disabled")});
+        await t.on("pluginList",{answer:pair("메모 변경됨","disabled")});
+        await card("other").getByRole("button",{name:"끄기"}).click();
+        await card("other").getByRole("button",{name:"켜기"}).waitFor();
+        await t.settle();
+        assert.equal(await portInput.evaluate(el => el.validity.badInput),true,"badInput on sibling card must survive act() + follow-up refresh(true)");
+        assert.equal(await card("notes").locator("h3").innerText(),"메모","sibling card redraw stays deferred until badInput clears");
+        await portInput.focus();
+        await portInput.fill("8080");
+        await t.page.getByRole("button",{name:"플러그인 추가"}).focus();
+        await t.page.waitForFunction(() => document.querySelector('.plugin-card[data-id="notes"] h3')?.textContent === "메모 변경됨");
+    },
 };

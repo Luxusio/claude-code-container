@@ -1,3 +1,4 @@
+import { allSteps } from "../../src/automation/domain/rule.js";
 import { RequestError } from "../app/contract";
 import { runtimes } from "../app/labels";
 import { button, choice, dialog, field, h, icon, iconButton, menu, notice, row, section, select, textarea, toast, toggle, type Child, type MenuItem, bare } from "../ui";
@@ -161,16 +162,33 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
     }
 
     function deleted(steps: StepDefinition[], name: string) {
-        const users = blocks.usersOf(d(),steps), old = structuredClone(d());
+        const users = blocks.usersOf(d(),steps), dropped = waiting && blocks.conditionUses(waiting.when,steps) ? structuredClone(waiting) : undefined;
+        const allBefore = allSteps(d()), old = structuredClone(d()), allOld = allSteps(old);
+        const oldFormats = new Map<StepDefinition,string>();
+        allBefore.forEach((step,i) => {
+            const text = w.formats.get(step);
+            if (text !== undefined) oldFormats.set(allOld[i],text);
+        });
+        if (dropped) waiting = undefined;
         blocks.remove(d(),steps);
+        for (const s of steps) w.formats.delete(s);
         changed();
-        const after = now(), hint = users.length ? ` ${users.map(s => "‘" + titleOf(catalog,s) + "’").join(", ")}에서 이 결과를 쓰고 있어 다시 채워야 합니다.` : "";
-        const close = toast(notice({kind:"info",text:`‘${name}’ 블록을 지웠습니다.${hint}`},{next:{label:"되돌리기",run() {
+        const formatState = () => JSON.stringify([...w.formats].map(([s,text]) => [s.id,text]));
+        const after = now(), afterWaiting = JSON.stringify(waiting), afterFormats = formatState();
+        const hints = [
+            users.length ? `${users.map(s => "‘" + titleOf(catalog,s) + "’").join(", ")}에서 이 결과를 쓰고 있어 다시 채워야 합니다.` : "",
+            dropped ? `이 결과를 쓰던 빈 조건 ‘${dropped.title}’도 함께 지웠습니다.` : "",
+        ].filter(Boolean).join(" ");
+        const close = toast(notice({kind:"info",text:`‘${name}’ 블록을 지웠습니다.${hints ? " " + hints : ""}`},{next:{label:"되돌리기",run() {
             close();
             // Whatever was done since then counts more.
             if (gone) return;
-            if (now() !== after) return ports.failed(new RequestError("changed","그 사이 자동화를 고쳐서 되돌리지 못했습니다.",undefined,{kind:"state",original:"그 사이 자동화를 고쳐서 되돌리지 못했습니다."}));
+            if (now() !== after || JSON.stringify(waiting) !== afterWaiting || formatState() !== afterFormats)
+                return ports.failed(new RequestError("changed","그 사이 자동화를 고쳐서 되돌리지 못했습니다.",undefined,{kind:"state",original:"그 사이 자동화를 고쳐서 되돌리지 못했습니다."}));
             w.draft = old;
+            w.formats.clear();
+            for (const [step,text] of oldFormats) w.formats.set(step,text);
+            if (dropped) waiting = structuredClone(dropped);
             changed(steps[0].id);
         }}}),{key:"automation-block"});
     }

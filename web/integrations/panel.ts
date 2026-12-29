@@ -52,7 +52,7 @@ export type Tab = "issues" | "mapping" | "connections";
 
 export const mount: PanelModule["mount"] = (root, app) => {
     const ending = new AbortController();
-    let visible = false, stale = true, reconnected = false, state: State | undefined, projects: Project[] = [], reading: Promise<void> | undefined, closeLoadError: (() => void) | undefined;
+    let visible = false, stale = true, reconnected = false, reposChanged = false, state: State | undefined, projects: Project[] = [], reading: Promise<void> | undefined, closeLoadError: (() => void) | undefined;
     const alive = () => !ending.signal.aborted;
     function failed(error: unknown, {place,again,check = reload,login,onTold}: Attempt = {}) {
         if (!alive()) return;
@@ -94,13 +94,15 @@ export const mount: PanelModule["mount"] = (root, app) => {
     }
     function load(): Promise<void> {
         if (reading) return reading;
-        let hadReconnect = false;
+        let hadReconnect = false, hadRepos = false;
         reading = (async () => {
             while (stale && alive()) {
-                const wasReconnected = reconnected;
+                const wasReconnected = reconnected, wasRepos = reposChanged;
                 hadReconnect ||= wasReconnected;
+                hadRepos ||= wasRepos;
                 stale = false;
                 reconnected = false;
+                reposChanged = false;
                 const [next,list] = await Promise.all([host.request<State>("integrationState"),app.request("projectList",{},ending.signal)]);
                 if (!alive()) return;
                 const first = !state;
@@ -110,20 +112,28 @@ export const mount: PanelModule["mount"] = (root, app) => {
                 closeLoadError = undefined;
                 status.replaceChildren();
                 content.hidden = false;
+                if (wasRepos) mapping.invalidateRepositories();
                 for (const view of Object.values(views)) view.update(state,wasReconnected);
                 hadReconnect = false;
+                hadRepos = false;
                 if (first && !state.connections.length) show("connections");
             }
         })().catch(error => {
             stale = true;
             if (hadReconnect) reconnected = true;
+            if (hadRepos) reposChanged = true;
             failed(error,{again:reload,...(state ? {onTold:close => { closeLoadError?.(); closeLoadError = close; }} : {place:status})});
         }).finally(() => { reading = undefined; });
         return reading;
     }
     show("issues");
     root.replaceChildren(h("div",{class:"ccc-integrations"},bar.root,status,content));
-    const stop = app.onEvents(["integration.changed","session.started","session.ended","project.changed"],(_events,gap) => { stale = true; if (gap) reconnected = true; if (visible) void load(); });
+    const stop = app.onEvents(["integration.changed","session.started","session.ended","project.changed","repository.changed"],(events,gap) => {
+        stale = true;
+        if (gap) reconnected = true;
+        if (gap || events.some(e => e.type === "repository.changed")) reposChanged = true;
+        if (visible) void load();
+    });
     return {
         setVisible(next) { visible = next; if (visible && stale) void load(); },
         dirty:() => Object.values(views).some(view => view.dirty?.()),

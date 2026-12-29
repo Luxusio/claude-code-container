@@ -265,7 +265,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         if (offered) update(pickProfile,[profiles,shown],() => setProfiles(pickProfile,profiles,shown));
         if (pickProfile.getAttribute("aria-expanded") !== "true") profileField.hidden = !offered || only(offered,shown);
         drawStatus();
-        const all = offered?.standard.environment, here = offered?.effective.environment, trouble = now?.state === "unavailable";
+        const all = offered?.standard.environment, here = project ? lists.value()?.list.effective.environment : undefined, trouble = now?.state === "unavailable";
         meaning.show(all);
         ownMeaning.show(here === all ? undefined : here);
         // Docker is missing for every project, and only whoever wants to use it has to know.

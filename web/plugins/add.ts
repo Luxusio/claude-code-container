@@ -41,13 +41,17 @@ export function addPlugin(app: App, {kit,shipped = [],signal,add,check}: {kit?: 
     /** `sent` is the place whose request runs or ran last. The user may look at another one before it ends. */
     let selected = shipped.length ? "shipped" : "folder", sent = selected, main: (state: {blocked?: string}) => void = () => undefined;
     const update = () => main({blocked:sources[selected].blocked()}), getting = createIntent();
+    const edited = () => {
+        for (const f of sources[selected].fields) f.error();
+        update();
+    };
     const text = (name: string, placeholder: string) => {
-        const control = input({code:true,placeholder,oninput:update});
+        const control = input({code:true,placeholder,oninput:edited});
         control.name = name;
         return control;
     };
     const path = text("path",examplePath("my-plugin")), url = text("url","https://git.example.com/team/plugin.git"), ref = text("ref","main");
-    const file = fileField({accept:".cccplugin",name:"file",onchange:() => update()});
+    const file = fileField({accept:".cccplugin",name:"file",onchange:edited});
 
     async function install(chosen: File) {
         let content: string;
@@ -126,7 +130,10 @@ export function addPlugin(app: App, {kit,shipped = [],signal,add,check}: {kit?: 
             // Whoever types in another place meanwhile keeps it, with the focus and an unfinished syllable.
             if (selected !== sent) elsewhere = notice({kind:shown.kind,text:`'${source.label}' 추가에 실패했습니다. 이유는 그 탭에 있습니다.`});
             const added = selected === sent ? source.failure : elsewhere;
-            if (added) body.append(added);
+            if (added) {
+                body.append(added);
+                added.scrollIntoView?.({block:"nearest"});
+            }
             return undefined;
         }});
 }

@@ -38,7 +38,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     let work: Work | undefined, view: View = "runs", run: string | undefined, importing = false;
     /** The rule that the user chose, until it was read. What finishes meanwhile must not take its place. */
     let opening: {id: string} | undefined;
-    let editor: {dispose(): void; show?(problems: Problem[]): void; renew?(): void; follow?(): void} | undefined, hook: {show(): void} | undefined;
+    let editor: {dispose(): void; show?(problems: Problem[]): void; renew?(): void; follow?(): void} | undefined, hook: {root: HTMLElement; show(): void} | undefined;
     /** The first question, before there is a rule. */
     let asking: {draw(): void; dirty(): boolean; dispose?(): void} | undefined;
     /** What a new rule can build on. Nothing for what could not be read: then the rule says itself what it lacks. */
@@ -158,7 +158,11 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         else head.tell("실행을 시작했습니다.",{label:"실행 보기",run:() => choose("runs",id)},"info");
     }
     function renewed(w: Work) {
-        if (onScreen(w)) calm(() => { if (onScreen(w)) hook?.show(); });
+        if (onScreen(w)) calm(() => {
+            if (!onScreen(w)) return;
+            if (hook) hook.show();
+            else head.tell("새 비밀 값을 만들었습니다. 이전 비밀 값은 더 이상 쓸 수 없습니다.",{label:"비밀 값 보기",run:() => { void turnTo("edit"); }},"info");
+        });
         else if (work !== w || disposed) ended(w);
     }
     /** The Work is left. A secret that nobody saw is lost with it. */
@@ -519,14 +523,16 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
             const shown = !disposed && explain(error);
             if (!shown) return;
             const told = notice(shown,{again:refresh,check:refresh});
-            if (listed || asking) {
-                const backUnread = keepUnread();
-                unreadHost.replaceChildren(told);
-                backUnread();
-                return;
+            const keepBody = !!asking || !!work || !!opening || importing || run !== undefined || split.dataset.show === "main" || history.shows();
+            if (!catalog) {
+                if (listed) drawList();
+                else side.replaceChildren();
+                if (!keepBody) body.replaceChildren();
+                else if (work && !editor && (view === "blocks" || view === "edit")) for (const child of [...body.children]) if (child !== hook?.root) child.remove();
             }
-            side.replaceChildren(told);
-            body.replaceChildren();
+            const backUnread = keepUnread();
+            unreadHost.replaceChildren(told);
+            backUnread();
         }
     }
     let timer: ReturnType<typeof setTimeout> | undefined;
