@@ -1,5 +1,6 @@
 // G30: a work computer that is a server. The user reaches it by ssh, works in tmux, loses the line, comes back with another window, and
 // has the page open on the laptop through a forwarded port that stalls and breaks. The ssh is a terminal that looks like one and is cut.
+// Where there is no tmux, as on Windows, the user leaves the window of the server open and does the rest just the same.
 import { strict as assert } from "node:assert";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -7,7 +8,7 @@ import { connect, createServer } from "node:net";
 import { join } from "node:path";
 import * as claude from "../real-tests/fixtures/claude-model.mjs";
 import * as codex from "../real-tests/fixtures/codex-model.mjs";
-import { alive, delay, task, until } from "./kit.mjs";
+import { alive, delay, task, until, windows } from "./kit.mjs";
 import { cleanUp, engine } from "./containers.mjs";
 
 /** `ssh -L`: a port of the laptop that leads to one of the server. `stall`: nothing goes through any more, and nobody hears of it. */
@@ -32,22 +33,29 @@ async function forwarded(target) {
         close() { server.close(); for (const side of [...pairs].flat()) side.destroy(); }};
 }
 
+/** What `echo` wrote. The PowerShell of Windows writes UTF-16. */
+const textOf = bytes => bytes.toString(bytes[0] === 0xff && bytes[1] === 0xfe ? "utf16le" : "utf8").replace(/^\uFEFF/,"");
+
 await task("G30","ssh와 tmux 너머의 작업 컴퓨터",async t => {
-    if (process.platform !== "linux" || spawnSync("tmux",["-V"]).status !== 0) return void t.skip("all","needs Linux with tmux");
-    const docker = engine !== "none";
+    const docker = engine !== "none", tmux = !windows && spawnSync("tmux",["-V"]).status === 0;
     if (docker) { t.env.CCC_RUNTIME = engine; t.after(() => cleanUp(t.home)); }
     for (const name of ["DISPLAY","WAYLAND_DISPLAY","TMUX","TMUX_PANE"]) delete t.env[name];
     const project = t.folder("가게 shop",{git:true,files:{"mise.toml":"[tools]\n"}}), sockets = join(t.home,"tmux");
     mkdirSync(sockets,{mode:0o700});
-    Object.assign(t.env,{LANG:"C.UTF-8",TMUX_TMPDIR:sockets,SSH_CONNECTION:"192.0.2.7 50122 192.0.2.1 22",SSH_CLIENT:"192.0.2.7 50122 22",SSH_TTY:"/dev/pts/9"});
+    if (process.platform === "linux") t.env.LANG = "C.UTF-8";
+    Object.assign(t.env,{TMUX_TMPDIR:sockets,SSH_CONNECTION:"192.0.2.7 50122 192.0.2.1 22",SSH_CLIENT:"192.0.2.7 50122 22",SSH_TTY:"/dev/pts/9"});
     writeFileSync(join(t.home,".tmux.conf"),"set -g default-terminal tmux-256color\nset -g default-command 'bash --norc --noprofile'\nset -g history-limit 5000\n");
     t.settleClaude(project); t.settleCodex(project);
-    t.after(() => spawnSync("tmux",["kill-server"],{env:t.env}));
+    if (tmux) t.after(() => spawnSync("tmux",["kill-server"],{env:t.env}));
     const ssh = (cols = 100, rows = 30) => t.terminal(project,{cols,rows}), attach = async (name, cols, rows) => { const one = ssh(cols,rows); one.enter("tmux new -A -s " + name); await one.sees("[" + name); return one; };
     const said = text => t.said.claude.filter(s => s.text.split("\n").at(-1) === text).length;
 
-    let url = "";
-    await t.step("ccc agent serve in tmux, and the line breaks",async () => {
+    let url = "", kept;
+    if (!tmux) await t.step("ccc agent serve in a window that stays open",async () => {
+        t.skip("ccc agent serve in tmux","no tmux here"); kept = ssh(); kept.enter("ccc agent serve");
+        [url] = await kept.sees(/http:\/\/127\.0\.0\.1:\d+\/[a-f0-9]{48}/,60000); await kept.sees("Open terminals keep running");
+    });
+    else await t.step("ccc agent serve in tmux, and the line breaks",async () => {
         const one = await attach("web",100,30);
         one.enter("ccc agent serve");
         [url] = await one.sees(/http:\/\/127\.0\.0\.1:\d+\/[a-f0-9]{48}/,60000);
@@ -109,7 +117,7 @@ await task("G30","ssh와 tmux 너머의 작업 컴퓨터",async t => {
         await delay(3000); await t.picture(page,"awake"); await its(page).field.press("Enter"); await once(page,"자기 전에 쓴 말"); await once(two,"자기 전에 쓴 말");
     });
     await t.also("a shell of the page gets what is typed while the line stalls, once and in order; without a line it says that it takes nothing",async () => {
-        await t.session(page,"가게 shop","shell"); await t.sees(page,/[$#] *$/m); const screen = page.locator('[data-panel="session"] .term-screen:not([hidden])'), file = join(project,"typed.txt"), typed = () => { try { return readFileSync(file,"utf8").trim().split("\n"); } catch { return []; } };
+        await t.session(page,"가게 shop","shell"); await t.sees(page,windows ? "shop>" : /[$#%] *$/m); const screen = page.locator('[data-panel="session"] .term-screen:not([hidden])'), file = join(project,"typed.txt"), typed = () => { try { return textOf(readFileSync(file)).trim().split(/ *\r?\n/); } catch { return []; } };
         await screen.click(); const enter = async text => { await page.keyboard.type(text,{delay:20}); await page.keyboard.press("Enter"); };
         await enter("echo one >> typed.txt"); await until(() => typed().length === 1,"the first line",5000);
         line.stall(); await enter("echo two >> typed.txt"); await enter("echo three >> typed.txt"); await seesTrouble(page,"shell-stalled"); await enter("echo four >> typed.txt"); await delay(3000); await t.picture(page,"shell-stalled-more"); line.flow(); await delay(6000); await t.picture(page,"shell-flows");
@@ -117,14 +125,18 @@ await task("G30","ssh와 tmux 너머의 작업 컴퓨터",async t => {
         line.cut(); await seesTrouble(page,"shell-cut"); await enter("echo five >> typed.txt"); await page.getByText("연결이 끊겨 입력을 보내지 않았습니다. 다시 연결된 뒤 입력하세요.").first().waitFor({timeout:5000}); line.mend(); await isBack("shell-mended");
         await delay(1000); await enter("echo six >> typed.txt"); await until(() => typed().length === 5,"the shell goes on",5000); assert.deepEqual(typed(),["one","two","three","four","six"]);
     });
-    await t.also("ccc agent serve without tmux ends with the line; started again, the page and the sessions go on",async () => {
-        const running = (await t.moves.sessions(page)).filter(s => s.state === "running").map(s => s.id).sort(), web = await attach("web",100,30); web.interrupt(); await until(() => !alive(t.server()?.identity?.pid),"the server ends",15000);
+    await t.also("ccc agent serve in a plain window ends with the line; started again, the page and the sessions go on",async () => {
+        const running = (await t.moves.sessions(page)).filter(s => s.state === "running").map(s => s.id).sort(), web = tmux ? await attach("web",100,30) : kept; web.interrupt(); await until(() => !alive(t.server()?.identity?.pid),"the server ends",15000);
         const bare = ssh(); bare.enter("ccc agent serve"); await bare.sees("Open terminals keep running",30000); await isBack("found");
         const {pid} = t.server().identity; bare.hangUp(); await until(() => !alive(pid),"the server ends with its line",15000); await seesTrouble(page,"server-gone");
-        web.enter("clear; ccc agent serve"); await web.sees("Open terminals keep running",30000); await isBack("found-next");
+        const again = () => { web.enter("clear; ccc agent serve"); return until(() => { const now = t.server()?.identity?.pid; return now !== pid && alive(now); },"the server runs again",windows ? 10000 : 30000); };
+        // Windows can throw away the first line that is typed after Ctrl+C, see `stop` in kit.mjs.
+        await again().catch(error => { if (!windows || web.screen().trimEnd().endsWith("serve")) throw error; t.note("the shell of Windows lost the first line after Ctrl+C"); return again(); });
+        await isBack("found-next");
         assert.deepEqual((await t.moves.sessions(page)).filter(s => s.state === "running").map(s => s.id).sort(),running); web.close();
     });
-    if (!docker) return t.skip("ccc in tmux","no Docker here");
+    if (!docker) return t.skip("ccc in a container","no Docker here");
+    if (!tmux) return t.skip("ccc in tmux","no tmux here");
 
     const profile = join(t.home,".ccc/profiles/default"), json = path => { try { return JSON.parse(readFileSync(path,"utf8")); } catch { return {}; } };
     await t.step("the container is there, and both tools are signed in",async () => {
