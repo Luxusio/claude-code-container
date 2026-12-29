@@ -52,3 +52,5 @@ button.talk-file{border:0;color:inherit;font-family:inherit;text-align:left;curs
 @media(hover:hover){.talk-original:not([open],:focus-within){opacity:0}.talk-turn:hover .talk-original{opacity:1}}
 /* The terminal below it stays in sight. */
 .talk-above{flex:none;max-height:75%;overflow:auto;padding:16px;border-bottom:1px solid var(--border)}.talk-above>*{max-width:640px;margin-inline:auto}
+/* A finger gets no tip with the rest of a line that is cut. */
+@media(hover:none){.talk-steps code:has(>.clip){display:block}.talk-steps code,.talk-steps code>.clip{min-width:0;overflow-wrap:anywhere;white-space:normal}}

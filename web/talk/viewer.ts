@@ -3,6 +3,7 @@ import { shownLimits } from "../../src/talk/domain/shown.js";
 import type { App } from "../app/contract";
 import { button, iconButton, setButton } from "../ui/atoms/button";
 import { textarea } from "../ui/atoms/input";
+import { restFocus } from "../ui/atoms/rest";
 import { h } from "../ui/element";
 import { box as sheet, openBox } from "../ui/organisms/dialog";
 import { loading } from "../ui/molecules/empty";
@@ -47,7 +48,7 @@ async function drawn(url: string, pins: readonly Pin[]) {
 }
 
 /** One picture as large as the window allows, and the others of its row. A click on a place begins a comment there. */
-export function openPictures(app: App, all: Picture[], at: number, to: Receiver | undefined, keep: () => void) {
+export function openPictures(app: App, all: Picture[], at: number, to: Receiver | undefined, keep: () => void, /** What opened it was drawn anew. */ rest: () => void) {
     let picture = all[at], sending = false;
     const image = h("img",{alt:""}), marks = h("span",{class:"talk-pins"});
     const area = bare({class:"talk-area",ariaLabel:"사진. 누른 곳에 코멘트를 남깁니다",onclick(event) {
@@ -85,7 +86,7 @@ export function openPictures(app: App, all: Picture[], at: number, to: Receiver 
                 event.preventDefault();
                 void submit();
             });
-            return h("li",{},h("b",{},String(number)),field,iconButton("close",number + "번 빼기",() => { draft.splice(i,1); keep(); draw(); (list.querySelectorAll("textarea")[Math.min(i,draft.length - 1)] ?? area).focus(); }));
+            return h("li",{},h("b",{},String(number)),field,iconButton("close",number + "번 빼기",() => { draft.splice(i,1); keep(); draw(); restFocus(draft.length ? list : name); }));
         }));
         hint.hidden = draft.length > 0;
         hint.textContent = to ? pins.length ? "다른 곳을 누르면 코멘트를 더 남길 수 있습니다." : "사진에서 고칠 곳을 누르면 코멘트를 남길 수 있습니다. 여러 곳을 눌러 한 번에 보낼 수도 있습니다."
@@ -112,7 +113,7 @@ export function openPictures(app: App, all: Picture[], at: number, to: Receiver 
     });
     const back = document.activeElement;
     draw();
-    openBox(box,() => { box.remove(); if (back instanceof HTMLElement && back.isConnected) back.focus(); });
+    openBox(box,() => { box.remove(); if (back instanceof HTMLElement && back.isConnected) back.focus(); else rest(); });
     area.focus();
 }
 
