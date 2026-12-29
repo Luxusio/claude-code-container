@@ -229,13 +229,13 @@ export function createStore(connection: Connection, events: Events, failed: (err
             return {project,...(checkout ? {checkout} : {}),...(session ? {session} : {})};
         },
         /** `instead`: nobody chose this. It takes the place of the address that led here, so that going back does not come here again. */
-        show(next: View, instead = false) {
+        show(next: View, instead = false, state: unknown = null) {
             visits++;
             view = followed(next);
             // The address is what counts: after it changes, the event for that comes only later.
             // Going back to an empty one would only choose a place again.
-            if (instead || isFresh()) history.replaceState(null,"",format(view));
-            else if (format(parse(location.hash)) !== format(view)) history.pushState(null,"",format(view));
+            if (instead || isFresh()) history.replaceState(state,"",format(view));
+            else if (format(parse(location.hash)) !== format(view)) history.pushState(state,"",format(view));
             changed();
         },
         /** A project that the server has just made, so that work in it does not wait for the list. */

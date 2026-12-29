@@ -70,7 +70,7 @@ function mountList(root: HTMLElement, app: App, tell: (tasks: ReadonlySet<string
 }
 /** The list of all tasks, or the page of the one that the scope names. */
 export const mount: PanelModule["mount"] = (root,app,scope) => {
-    const places = [h("div"),h("div")], item = mountItem(places[1],app,() => app.open("tasks",{})), list = mountList(places[0],app,item.listed);
+    const places = [h("div"),h("div")], item = mountItem(places[1],app,replace => app.open("tasks",{},replace ? {replace:true} : undefined)), list = mountList(places[0],app,item.listed);
     let task = scope.task, visible = false, top = 0;
     root.replaceChildren(...places);
     function draw() {

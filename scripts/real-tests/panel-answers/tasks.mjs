@@ -237,4 +237,45 @@ export const parts = {
         assert.equal((await t.calls("taskGive"))[0].params.revision,3);
         assert.equal(await at(),"H2 작업 1");
     },
+    async "deleting a task replaces history when still shown, and does not pull the user back when they already left (M17 & L23)"(t) {
+        await begin(t,[task(1),task(2,{title:"작업 2"}),task(3,{title:"작업 3"})]);
+        await t.panel("tasks",{task:id(1)});
+        await t.page.getByRole("heading",{name:"작업 1"}).waitFor();
+        await t.on("taskRemove",{held:true});
+        await t.page.getByRole("button",{name:"작업 메뉴"}).click();
+        await t.page.getByRole("menuitem",{name:"삭제"}).click();
+        const del1 = await t.open("taskRemove");
+        // Still visible and on task 1 -> calls app.open("tasks", {}, {replace: true}).
+        await t.answer(del1.number,{});
+        await t.settle();
+        assert.deepEqual((await t.opened()).at(-1),["tasks",{},{replace:true}]);
+
+        // Switching browser tab (document.hidden = true, panel still inFront) before taskRemove answers STILL replaces back to tasks list.
+        await t.scope({task:id(3)});
+        await t.page.getByRole("heading",{name:"작업 3"}).waitFor();
+        await t.page.getByRole("button",{name:"작업 메뉴"}).click();
+        await t.page.getByRole("menuitem",{name:"삭제"}).click();
+        const del3 = await t.open("taskRemove");
+        const countHidden = (await t.opened()).length;
+        await t.page.evaluate(() => Object.defineProperty(document,"hidden",{value:true,configurable:true}));
+        await t.visible(false);
+        await t.answer(del3.number,{});
+        await t.settle();
+        assert.equal((await t.opened()).length,countHidden + 1,"background browser tab still leaves deleted task");
+        assert.deepEqual((await t.opened()).at(-1),["tasks",{},{replace:true}]);
+        await t.page.evaluate(() => Object.defineProperty(document,"hidden",{value:false,configurable:true}));
+        await t.visible(true);
+
+        // Now delete task 2, hide panel (user navigated to a session) before taskRemove answers -> must NOT call app.open!
+        await t.scope({task:id(2)});
+        await t.page.getByRole("heading",{name:"작업 2"}).waitFor();
+        await t.page.getByRole("button",{name:"작업 메뉴"}).click();
+        await t.page.getByRole("menuitem",{name:"삭제"}).click();
+        const del2 = await t.open("taskRemove");
+        const countBefore = (await t.opened()).length;
+        await t.visible(false);
+        await t.answer(del2.number,{});
+        await t.settle();
+        assert.equal((await t.opened()).length,countBefore,"must not yank user back to tasks after leaving");
+    },
 };

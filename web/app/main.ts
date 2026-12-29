@@ -27,8 +27,8 @@ import { placeOf } from "./where";
 import { panels } from "./panels";
 import { ask, prepare } from "./questions";
 import { createSidebar } from "./sidebar";
-import { firstPlace, keepTask, remember, remembered, taskKept } from "./last";
-import { createStore, parse, type Session } from "./store";
+import { firstPlace, keepScope, remember, remembered, sameScope, scopeKept, stateWithScope } from "./last";
+import { createStore, type Session } from "./store";
 import type { TaskRow } from "../tasks/words";
 import { startTheme } from "./theme";
 import { relations, unnoticedWaiting } from "./tree";
@@ -49,17 +49,9 @@ window.addEventListener("focus",() => void findWritten());
 setBuild(build);
 const connection = createConnection({key,build});
 const events = createEvents(connection);
-/** Pages stay loaded after the first visit, hidden and silent. Synced before store's popstate/hashchange so draw() reads the popped task state. */
-const pageScopes = new Map<string,Scope>();
-function syncTaskFromHistory() {
-    const view = parse(location.hash);
-    if (!("page" in view) || view.page !== "tasks") return;
-    const kept = taskKept();
-    if (kept !== undefined) pageScopes.set("tasks",{task:kept}); else pageScopes.delete("tasks");
-}
-syncTaskFromHistory();
-window.addEventListener("popstate",syncTaskFromHistory);
-window.addEventListener("hashchange",syncTaskFromHistory);
+/** Set on explicit `app.open(..., scope)` or browser `popstate` so `draw()` pushes the restored scope into the active page host. */
+let forceScope = false;
+window.addEventListener("popstate",() => { forceScope = true; });
 
 /** What the page reads by itself fails again with every poll. That is told once, and taken back when all of it can be read. */
 let closeLast: (() => void) | undefined, closeUnread: (() => void) | undefined;
@@ -84,7 +76,7 @@ const app: App = {
     request:connection.request,
     change:change => changing(change),
     onEvents:events.on,
-    open(panel,scope) {
+    open(panel,scope,options) {
         if (panel === "install") {
             const before = store.visits();
             return void load(() => import("../sessions/install")).then(({askInstall}) => {
@@ -99,14 +91,16 @@ const app: App = {
             return;
         }
         if (panel === "settings" || isPage(panel) && !(scope?.session && tools.some(t => t.id === panel)) || isSetting(panel)) {
-            if (scope) {
-                const current = store.view();
-                const sameTasks = panel === "tasks" && "page" in current && current.page === "tasks" && (pageScopes.get("tasks")?.task || undefined) !== (scope.task || undefined);
-                pageScopes.set(panel,scope);
-                if (sameTasks) keepTask(scope.task,true);
-                pages.get(isSetting(panel) ? "settings" : panel)?.host.setScope(scope,true);
+            const replace = !!options?.replace;
+            const current = store.view();
+            const samePage = "page" in current && current.page === panel;
+            if (scope !== undefined) forceScope = true;
+            if (replace) return store.show({page:panel},true,stateWithScope(scope));
+            if (samePage && !store.isFresh()) {
+                if (scope !== undefined && !sameScope(scopeKept(),scope)) keepScope(scope,true);
+                return store.show({page:panel});
             }
-            return store.show({page:panel});
+            return store.show({page:panel},false,scope !== undefined ? stateWithScope(scope) : null);
         }
         const view = store.view(), here = "project" in view ? view : undefined;
         // A panel of the project the user already works in does not close the session.
@@ -301,8 +295,10 @@ function dismissOverlays() {
 }
 function draw() {
     const used = document.activeElement, view = store.view();
-    const taskKey = "page" in view && view.page === "tasks" ? pageScopes.get("tasks")?.task || undefined : undefined;
-    const choice = JSON.stringify([store.visits(),view,taskKey]);
+    const currentScope = "page" in view ? scopeKept() ?? {} : {};
+    const ask = forceScope;
+    forceScope = false;
+    const choice = JSON.stringify([store.visits(),view,currentScope]);
     if (chosen !== choice) {
         dismissOverlays();
         uncover();
@@ -355,15 +351,14 @@ function draw() {
     if (shownPage !== undefined && !pages.has(shownPage)) {
         const root = h("div",{class:"page",data:{page:shownPage}});
         pageRoot.append(root);
-        pages.set(shownPage,{root,host:createHost(shownPage === "settings" ? settings : panels.find(p => p.id === shownPage)!,root,app,pageScopes.get(page!) ?? {})});
+        pages.set(shownPage,{root,host:createHost(shownPage === "settings" ? settings : panels.find(p => p.id === shownPage)!,root,app,currentScope)});
     }
     for (const [id,{root,host}] of pages) {
         const shown = id === shownPage;
         root.hidden = !shown;
-        if (shown) host.setScope(pageScopes.get(page!) ?? {});
+        if (shown) host.setScope(currentScope,ask);
         host.setVisible(shown && !document.hidden);
     }
-    if (page === "tasks") keepTask(pageScopes.get(page)?.task);
     // What led here is out of sight with the page it stood on. The keys go to what is shown now, if that did not take them itself.
     const front = shownPage === undefined ? undefined : pages.get(shownPage)?.root;
     if (front && used && !used.checkVisibility() && (document.activeElement === used || document.activeElement === document.body)) restFocus(front);
@@ -384,8 +379,9 @@ const syncAttention = () => sidebar.attention(attentionNotices.length + unnotice
 store.on(() => { syncAttention(); draw(); });
 for (const moved of ["popstate","hashchange"]) window.addEventListener(moved,() => {
     const view = store.view();
-    // Same-hash task back/forward (store.ts did not see a hash change).
-    if (moved === "popstate" && "page" in view && view.page === "tasks") draw();
+    // Same-hash page back/forward (store.ts did not see a hash change, so draw() did not run yet).
+    if (moved === "popstate" && forceScope && "page" in view) draw();
+    else forceScope = false;
     dismissOverlays();
 });
 /** Notices that wait for the user. The list itself belongs to the Inbox. */
@@ -433,7 +429,7 @@ document.addEventListener("keydown",event => {
         if (back instanceof HTMLElement) back.blur();
         const inSession = !!toolbar && !toolbar.root.hidden, offered = tools.filter(t => toolbar?.offers(t.id));
         const open = (m: Finder) => m.openCommands([...m.sessionCommands(store,(project,back) => newSession(project,undefined,back)),
-            ...m.pageCommands(store,{...(inSession ? {tools:offered,external} : {tools:[],external:[]}),openTool,newProject}),
+            ...m.pageCommands(app,{...(inSession ? {tools:offered,external} : {tools:[],external:[]}),openTool,newProject}),
             ...m.archivedCommands(store)],back);
         // At once if it can be. Then the first letters are not lost.
         if (finder) open(finder); else loadFinder().then(open).catch(failed);

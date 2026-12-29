@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { archivedCommands, sessionCommands } from "../../web/app/commands.js";
+import { describe, expect, it, vi } from "vitest";
+import { archivedCommands, pageCommands, sessionCommands } from "../../web/app/commands.js";
 import { keys, search } from "../../web/app/search.js";
 
 const item = (label: string, hint = "") => ({label,hint});
@@ -65,4 +65,14 @@ it("offers archived projects and archived sessions via archivedCommands", () => 
     items[1].run();
     expect(shown).toEqual([{project:"c"},{project:"a",session:"s-arch"}]);
     expect(loaded).toEqual(["c"]);
+});
+
+it("pageCommands opens pages and settings with an explicit empty scope via app.open (L24)", () => {
+    const opened: unknown[][] = [];
+    const app = {open:(panel: string, scope?: object) => { opened.push([panel,scope]); }};
+    const items = pageCommands(app as never,{tools:[],external:[],openTool:vi.fn(),newProject:vi.fn()});
+    items.find(c => c.label === "작업")!.run();
+    items.find(c => c.label === "일반 설정")!.run();
+    items.find(c => c.label === "실행 환경")!.run();
+    expect(opened).toEqual([["tasks",{}],["settings",{}],["environments",{}]]);
 });

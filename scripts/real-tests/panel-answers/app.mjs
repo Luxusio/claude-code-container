@@ -388,4 +388,19 @@ export const parts = {
         await width(1200);
         assert.equal(await small.count(),0);
     },
+    async "settings forwards a changed scope to the visible environments section immediately (M16)"(t) {
+        const projects = [project("a","알파","/w/a"),project("b","베타","/w/b")];
+        await t.on("projectList",{answer:{projects}});
+        await t.on("sessionList",{answer:{sessions:[]}});
+        await t.on("environmentList",{answer:{environments:[{id:"docker",title:"Docker",source:"ccc",prepares:true},{id:"local",title:"local",source:"ccc",prepares:false}],profiles:["default"],standard:{environment:"docker"},project:null,effective:{environment:"docker",profile:"default"}}});
+        await t.on("environmentLeft",{answer:{containers:[]}});
+        await t.on("environmentState",{answer:{container:{state:"stopped",id:"c",kept:false},sessions:[],mise:null,newSocket:false,operation:null}});
+        await t.settings();
+        await t.go({page:"environments"});
+        await t.scope({project:"a"});
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "environmentState" && c.params.project === "a"));
+        // Same-hash scope update (like browser Back to another project's environments entry) updates immediately while visible!
+        await t.scope({project:"b"});
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "environmentState" && c.params.project === "b"),{timeout:2500});
+    },
 };

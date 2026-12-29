@@ -1,6 +1,6 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createStore, type Project, type Session } from "../../web/app/store.js";
-import { keepTask, taskKept } from "../../web/app/last.js";
+import { keepScope, scopeKept, stateWithScope } from "../../web/app/last.js";
 
 describe("web/app/store & last", () => {
     let historyState: unknown = null;
@@ -26,15 +26,28 @@ describe("web/app/store & last", () => {
     });
     afterEach(() => { vi.unstubAllGlobals(); });
 
-    it("keepTask pushes history entry when requested and skips redundant states", () => {
-        keepTask("t1",true);
-        expect(pushed).toEqual([{task:"t1"}]);
-        expect(taskKept()).toBe("t1");
-        keepTask("t1",true);
+    it("keepScope stores normalized page scope in history.state, reads legacy task, and store.show attaches state before listeners run (M16 & L23)", () => {
+        keepScope({project:"p1",checkout:"c1"},true);
+        expect(pushed).toEqual([{scope:{project:"p1",checkout:"c1"}}]);
+        expect(scopeKept()).toEqual({project:"p1",checkout:"c1"});
+        // Key order does not trigger a duplicate push.
+        keepScope({checkout:"c1",project:"p1"},true);
         expect(pushed).toHaveLength(1);
-        keepTask(undefined,true);
-        expect(pushed).toEqual([{task:"t1"},null]);
-        expect(taskKept()).toBeUndefined();
+        keepScope({},true);
+        expect(pushed).toEqual([{scope:{project:"p1",checkout:"c1"}},null]);
+        expect(scopeKept()).toBeUndefined();
+        // Legacy {task} state is still read cleanly.
+        historyState = {task:"legacy-1"};
+        expect(scopeKept()).toEqual({task:"legacy-1"});
+        // store.show passes state atomically before store.on fires.
+        const connection = {online:() => true,request:vi.fn()};
+        const store = createStore(connection as never,{on:() => () => undefined} as never,() => undefined);
+        const seenDuringListener: unknown[] = [];
+        store.on(() => { seenDuringListener.push(scopeKept()); });
+        store.show({page:"environments"},false,stateWithScope({project:"p2"}));
+        expect(seenDuringListener).toEqual([{project:"p2"}]);
+        store.show({page:"tasks"},true,stateWithScope({}));
+        expect(replaced.at(-1)).toBeNull();
     });
 
     it("store.put preserves existing checkout origin/branch and survives stale loadProjects", async () => {

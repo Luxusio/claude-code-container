@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { changeSetting, fields } from "../../web/app/setting.js";
 import { typedFolder } from "../../web/app/folders.js";
 import { watchChanges } from "../../web/git/count.js";
-import { firstPlace, keepTask, remember, remembered, taskKept } from "../../web/app/last.js";
+import { firstPlace, keepScope, remember, remembered, scopeKept } from "../../web/app/last.js";
 import { containerOf, startButton, unusable } from "../../web/sessions/place.js";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -35,16 +35,16 @@ describe("the place where a page opens", () => {
     });
 });
 
-it("keeps the task that is open in the entry of the history, which a reload leaves as it is", () => {
+it("keeps the page scope in the entry of the history, which a reload leaves as it is", () => {
     let state: unknown = null;
     const replaceState = vi.fn((next: unknown) => { state = next; });
     vi.stubGlobal("history",{get state() { return state; },replaceState});
-    expect(taskKept()).toBeUndefined();
-    keepTask("t1");
-    keepTask("t1");
-    expect(taskKept()).toBe("t1");
-    keepTask(undefined);
-    expect(taskKept()).toBeUndefined();
+    expect(scopeKept()).toBeUndefined();
+    keepScope({task:"t1"});
+    keepScope({task:"t1"});
+    expect(scopeKept()).toEqual({task:"t1"});
+    keepScope(undefined);
+    expect(scopeKept()).toBeUndefined();
     expect(replaceState).toHaveBeenCalledTimes(2);
 });
 

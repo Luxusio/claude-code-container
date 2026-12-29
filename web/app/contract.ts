@@ -102,7 +102,7 @@ export interface App {
     /** `gap` is true when events were missed. Read your state again. Returns the removal. */
     onEvents(types: string[], handle: (events: ServerEvent[], gap: boolean) => void): () => void;
     /** Shows a panel, by default for the current project. `install` is none, but the offer to install the tool of the scope. */
-    open(panel: string, scope?: Scope): void;
+    open(panel: string, scope?: Scope, options?: {replace?: boolean}): void;
     /** Gives the panel the whole area, or its place back. Missing where a panel has the whole page anyway. */
     enlarge?(large: boolean): void;
     /** Selects a session in the sidebar and shows its terminal. */

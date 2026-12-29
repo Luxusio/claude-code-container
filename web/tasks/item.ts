@@ -24,17 +24,17 @@ interface Known { task?: Opened; origin?: Origin; session?: Listed; project?: st
 const mostFiles = 8;
 
 /** One piece of work: what the agent wrote down about it, what it needs from the user and where it goes on. */
-export function mountItem(root: HTMLElement, app: App, back: () => void): Panel & {show(id: string | undefined): void;
+export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean) => void): Panel & {show(id: string | undefined): void;
     /** All tasks of these projects, as the list has them now. */
     listed(tasks: ReadonlySet<string>, projects: ReadonlySet<string>): void;
     /** To its heading. */
     focus(): void} {
     const reading = createReading(app), problem = h("div"), asks = h("div"), live = h("div",{class:"item-live",hidden:true}), title = h("h2"), meta = h("p",{class:"ui-quiet"}), needs = h("div",{class:"item-needs",hidden:true}), body = h("div",{class:"item-body"});
     const steps = h("section",{hidden:true}), ways = h("section"), log = h("section",{class:"item-log"}), options = iconButton("more","작업 메뉴"), pictures = new Map<string,string>();
-    let id: string | undefined, visible = false, life = new AbortController(), notices = 0, sending = false;
+    let id: string | undefined, life = new AbortController(), notices = 0, sending = false;
     const field = textarea({rows:1,label:"이 작업에 대해 말하기",placeholder:"이 작업에 대해 말하기",oninput:() => drawWrite()}), send = iconButton("up","보내기",() => say());
     send.classList.add("item-send");
-    const toList = button("작업 목록",back,{kind:"quiet",icon:"back"}), write = h("div",{class:"item-write"},h("div",{},field,send));
+    const toList = button("작업 목록",() => back(),{kind:"quiet",icon:"back"}), write = h("div",{class:"item-write"},h("div",{},field,send));
     root.replaceChildren(h("div",{class:"item"},h("div",{class:"item-main"},h("div",{class:"item-top"},toList,options),title,meta,problem,
         h("div",{class:"item-body"},needs,asks,live,body),write),h("aside",{class:"item-side"},steps,ways,log)));
     let isDue = false, told = "";
@@ -82,7 +82,7 @@ export function mountItem(root: HTMLElement, app: App, back: () => void): Panel 
         if (!t) return [];
         const done = t.state === "done";
         return [done ? {label:"다시 열기",icon:"undo",run:() => void actions.change(t,{state:"todo"},"다시 열었습니다.")} : {label:"완료로 표시",icon:"check",run:() => void actions.change(t,{state:"done"},"완료로 표시했습니다.")},
-            {label:"수정",icon:"edit",run:() => void actions.edit(t)},{label:"삭제",icon:"close",danger:true,async run() { if (await actions.remove(t)) { gone.add(t.id); back(); } }}];
+            {label:"수정",icon:"edit",run:() => void actions.edit(t)},{label:"삭제",icon:"close",danger:true,async run() { const removed = await actions.remove(t); if (removed) { gone.add(t.id); if (removed === "shown" && id === t.id) back(true); } }}];
     });
 
     /** Draws a part anew and leaves the focus with its control, or with the heading if that is gone. */
@@ -222,6 +222,6 @@ export function mountItem(root: HTMLElement, app: App, back: () => void): Panel 
             waiting.setScope?.({});
         },
         focus() { restFocus(title); },
-        setVisible(next) { visible = next; panel.setVisible(next); waiting.setVisible(visible); },
+        setVisible(next) { panel.setVisible(next); waiting.setVisible(next); },
         dispose() { forget(); drafts.end(); panel.dispose(); waiting.dispose(); root.replaceChildren(); }};
 }

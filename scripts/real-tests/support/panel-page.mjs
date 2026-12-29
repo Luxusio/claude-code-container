@@ -55,7 +55,7 @@ const fail = (error,more = {}) => {
     }
 };
 const app = {request:send,say,failed:fail,sessionName:(project,id) => store.session(project,id)?.title,confirm:async question => { said.push("? " + question.title); globalThis.t.questions.push(question.text); return globalThis.t.agrees; },select:scope => opened.push(["select",scope]),
-    open:(panel,scope) => opened.push([panel,scope]),onEvents(types,handle) { const one = {types,handle}; listeners.add(one); return () => listeners.delete(one); },
+    open:(panel,scope,options) => opened.push(options ? [panel,scope,options] : [panel,scope]),onEvents(types,handle) { const one = {types,handle}; listeners.add(one); return () => listeners.delete(one); },
     change:createChange({send,allow:async () => false,failed:fail,say,projectName:id => id,tell(content,key) {
         said.push(content.text);
         const {next,...rest} = content;
@@ -73,7 +73,7 @@ const connection = {request:send,start() {},reachable:async () => true,online:()
 let state = {projects:[],sessions:[],options:{defaultTool:"claude",missing:[]}};
 let shownHome = {elsewhere:[]};
 const store = {home:() => shownHome,setHome(next) { shownHome = next; },rows:() => ({active:[],archived:[]}),projects:() => state.projects,project:id => state.projects.find(p => p.id === id),sessions:id => state.sessions.filter(s => s.project === id),
-    session:(project,id) => state.sessions.find(s => s.project === project && s.id === id),scope:() => state.scope ?? {},listed:() => state.listed ?? "read",visits:() => state.visits ?? 0,known:() => true,
+    session:(project,id) => state.sessions.find(s => s.project === project && s.id === id),scope:() => state.scope ?? {},view:() => state.view ?? {page:"home"},listed:() => state.listed ?? "read",visits:() => state.visits ?? 0,known:() => true,
     load:async () => undefined,loadSessions:async () => undefined,loadOptions:async () => state.options,put() {},on(listener) { drawn.add(listener); return () => drawn.delete(listener); },options:() => state.options};
 const terminal = {request:send,image:async () => ({path:""}),client:"c",ended() {}};
 const shared = {app,connection,terminal,newSession() {},open:(panel,scope) => opened.push(scope ? [panel,scope] : [panel]),failed:fail};

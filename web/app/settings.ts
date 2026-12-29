@@ -198,7 +198,7 @@ export function mount(root: HTMLElement, app: App, scope: Scope): Panel {
     const off = store.on(() => { if (visible) draw(); });
     return {
         /** Of the section that is shown next, for example the project whose environment the user wants to see. */
-        setScope(next) { scope = next; },
+        setScope(next) { scope = next; if (visible) draw(); },
         setVisible(next) { visible = next; if (next) draw(); else for (const {host} of hosts.values()) host.setVisible(false); },
         dirty: () => [...hosts.values()].some(({host}) => host.dirty()),
         dispose() { off(); for (const {host} of hosts.values()) host.dispose(); },

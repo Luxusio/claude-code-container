@@ -2,7 +2,7 @@ import { h, icon, input } from "../ui";
 import { toolIcon } from "../ui/atoms/icon";
 import { box, openBox } from "../ui/organisms/dialog";
 import "./commands.css";
-import type { PanelEntry } from "./contract";
+import type { App, PanelEntry } from "./contract";
 import { hold } from "./keyboard";
 import { isLetter } from "./keys";
 import { runtimes, sessionState } from "./labels";
@@ -61,9 +61,9 @@ export function archivedCommands(store: Pick<Store,"projects" | "rows" | "show" 
 }
 
 /** Tools, pages and settings, after the sessions and projects. */
-export function pageCommands(store: Pick<Store,"show">, {tools,external,openTool,newProject}: {tools: PanelEntry[]; external: PanelEntry[];
+export function pageCommands(app: Pick<App,"open">, {tools,external,openTool,newProject}: {tools: PanelEntry[]; external: PanelEntry[];
     openTool(id: string): void; newProject(back?: Element | null): void}): Command[] {
-    const go = (id: string) => () => store.show({page:id});
+    const go = (id: string) => () => app.open(id,{});
     const tool = (t: PanelEntry, icon = t.id) => ({label:t.title,hint:t.id === "git" ? "도구 · Git" : "도구",icon,panel:t.id,run:() => openTool(t.id)});
     return [...tools.map(t => tool(t)),...external.map(t => tool(t,"plugin")),
         ...panels.filter(p => p.entry === "page").map(p => ({label:p.title,hint:"화면",icon:p.id,run:go(p.id)})),

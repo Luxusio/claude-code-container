@@ -30,15 +30,19 @@ export function taskActions(app: App, {during,refresh}: {during<R>(run: () => Pr
     shown: (t: TaskRow) => boolean = () => true) {
     const about = (t: TaskRow) => "작업 ‘" + t.title + "’", at = (t: TaskRow) => ({project:t.project,id:t.id,revision:t.revision});
     async function run(t: TaskRow, done: string, change: (send: Send) => Promise<unknown>) {
-        try { await app.change({about:about(t),of:{project:t.project},shown:() => shown(t),done:() => done,run:send => during(() => change(send))}); return true; }
-        catch (error) { app.failed(error,{check:refresh}); return false; }
+        try {
+            const {told} = await app.change({about:about(t),of:{project:t.project},shown:() => shown(t),done:() => done,run:send => during(() => change(send))});
+            return {ok:true as const,shown:!told};
+        }
+        catch (error) { app.failed(error,{check:refresh}); return {ok:false as const,shown:false}; }
     }
     return {
-        change:(t: TaskRow, wanted: object, done: string) => run(t,done,send => send("taskChange",{...at(t),...wanted})),
-        give:(t: TaskRow) => run(t,"세션에 맡겼습니다.",send => send("taskGive",at(t))),
-        async remove(t: TaskRow) {
-            return await app.confirm({title:"작업을 삭제할까요?",text:"‘" + t.title + "’과 그 기록을 삭제합니다. 세션과 파일은 그대로 있습니다. 되돌릴 수 없습니다.",action:"삭제",danger:true})
-                && run(t,"삭제했습니다.",send => send("taskRemove",at(t)));
+        change:async (t: TaskRow, wanted: object, done: string) => (await run(t,done,send => send("taskChange",{...at(t),...wanted}))).ok,
+        give:async (t: TaskRow) => (await run(t,"세션에 맡겼습니다.",send => send("taskGive",at(t)))).ok,
+        async remove(t: TaskRow): Promise<"shown" | "left" | false> {
+            if (!await app.confirm({title:"작업을 삭제할까요?",text:"‘" + t.title + "’과 그 기록을 삭제합니다. 세션과 파일은 그대로 있습니다. 되돌릴 수 없습니다.",action:"삭제",danger:true})) return false;
+            const result = await run(t,"삭제했습니다.",send => send("taskRemove",at(t)));
+            return result.ok ? (result.shown ? "shown" : "left") : false;
         },
         async edit(first: TaskRow) {
             let t = first, merged: string | undefined;

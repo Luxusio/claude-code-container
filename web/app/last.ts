@@ -1,3 +1,4 @@
+import type { Scope } from "./contract";
 import type { View } from "./store";
 
 const key = "ccc-last";
@@ -12,18 +13,51 @@ export function remembered(): Partial<Place> {
         return {project,session};
     } catch { return {}; }
 }
-/** The address names a page and not what it shows. The entry of the history, which outlives a reload, holds the task that is open. */
-export function keepTask(task: string | undefined, push = false) {
-    const normalized = task || undefined;
-    if (taskKept() === normalized) return;
-    const prev = history.state && typeof history.state === "object" ? {...history.state as Record<string,unknown>} : {};
-    if (normalized === undefined) delete prev.task; else prev.task = normalized;
-    const state = Object.keys(prev).length ? prev : null;
-    if (push) history.pushState(state,""); else history.replaceState(state,"");
+const stringScopeKeys = ["project","checkout","session","profile","automation","run","task","merge","tool"] as const;
+const flagScopeKeys = ["create","list"] as const;
+/** Keeps only defined, non-empty page-scope fields. Undefined when empty. */
+export function normalizeScope(scope?: Scope): Scope | undefined {
+    if (!scope || typeof scope !== "object") return undefined;
+    const out: Record<string,unknown> = {};
+    for (const k of stringScopeKeys) {
+        const value = (scope as Record<string,unknown>)[k];
+        if (typeof value === "string" && value.length > 0) out[k] = value;
+    }
+    for (const k of flagScopeKeys) {
+        if ((scope as Record<string,unknown>)[k] === true) out[k] = true;
+    }
+    return Object.keys(out).length ? out as Scope : undefined;
 }
-export function taskKept(): string | undefined {
-    const {task} = (history.state ?? {}) as {task?: unknown};
-    return typeof task === "string" && task.length > 0 ? task : undefined;
+/** Order-independent equality of normalized page scopes. */
+export function sameScope(a?: Scope, b?: Scope): boolean {
+    const na = normalizeScope(a) as Record<string,unknown> | undefined;
+    const nb = normalizeScope(b) as Record<string,unknown> | undefined;
+    if (!na && !nb) return true;
+    if (!na || !nb) return false;
+    for (const k of stringScopeKeys) if (na[k] !== nb[k]) return false;
+    for (const k of flagScopeKeys) if (na[k] !== nb[k]) return false;
+    return true;
+}
+/** Reads the page scope from `history.state`, including legacy `{task}` entries. */
+export function scopeKept(): Scope | undefined {
+    const state = history.state as Record<string,unknown> | null | undefined;
+    if (!state || typeof state !== "object") return undefined;
+    if (state.scope && typeof state.scope === "object") return normalizeScope(state.scope as Scope);
+    return typeof state.task === "string" && state.task.length > 0 ? {task:state.task} : undefined;
+}
+/** Builds a `history.state` object carrying the normalized scope (or null when empty). */
+export function stateWithScope(scope?: Scope, base: unknown = null): Record<string,unknown> | null {
+    const next = base && typeof base === "object" ? {...base as Record<string,unknown>} : {};
+    delete next.task;
+    const normalized = normalizeScope(scope);
+    if (normalized === undefined) delete next.scope; else next.scope = normalized;
+    return Object.keys(next).length ? next : null;
+}
+/** The address names a page and not what it shows. The entry of the history, which outlives a reload, holds the scope that is open. */
+export function keepScope(scope: Scope | undefined, push = false) {
+    if (sameScope(scopeKept(),scope)) return;
+    const state = stateWithScope(scope,history.state);
+    if (push) history.pushState(state,""); else history.replaceState(state,"");
 }
 /** Where a page without an address opens: the last session if it is still there, then its project, then any project. */
 export function firstPlace(last: Partial<Place>, projects: {id: string; archived: boolean; loose?: true}[],
