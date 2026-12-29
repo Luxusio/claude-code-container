@@ -3,7 +3,7 @@ import { basename, dirname, join } from "node:path";
 import type { ZodType } from "zod";
 import { withSharedMutationLock, writeJsonFileAtomically } from "@ccc/device-lab/device-lab-shared-state.js";
 import { featureDirectory, persistentDirectory } from "../../feature-directory.js";
-import { readPrivateJson, remembered } from "../../private-json.js";
+import { readPrivateJson, refusedFile, remembered } from "../../private-json.js";
 import { ServerError } from "./errors.js";
 
 export { featureDirectory, persistentDirectory };
@@ -70,7 +70,7 @@ export function jsonStore<T>(options: JsonStoreOptions<T>) {
         const file = path();
         const found = readPrivateJson(file);
         if (found.kind === "missing") return {content:options.initial()};
-        const damaged = () => new ServerError("state-unreadable","This saved state is damaged. It was left unchanged: " + file,{file});
+        const damaged = () => new ServerError("state-unreadable","This saved state is damaged. It was left unchanged: " + file,refusedFile(file));
         if (found.kind !== "value") throw damaged();
         const value = found.value as {version?: unknown; content?: unknown} | null;
         const version = value?.version;

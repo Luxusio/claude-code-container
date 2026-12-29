@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { z } from "zod";
 import { withSharedMutationLock, writeJsonFileAtomically } from "@ccc/device-lab/device-lab-shared-state.js";
 import { cccHome, runDir } from "../../home-layout.js";
-import { readPrivateJson, remembered } from "../../private-json.js";
+import { readPrivateJson, refusedFile, remembered } from "../../private-json.js";
 import { open, ProjectError, type Registry } from "../domain/registry.js";
 import type { ProjectStore } from "../ports/store.js";
 import { nativeFolders } from "./folders.js";
@@ -49,7 +49,7 @@ export function nativeProjectStore(file = projectsFile()): ProjectStore {
         const found = readPrivateJson(file);
         if (found.kind === "missing") return fromCoordinators();
         // Refuse rather than guess. The file stays exactly as it is.
-        if (found.kind === "unsafe") throw new ProjectError("state-unreadable","Unsafe project list: " + file,{file});
+        if (found.kind === "unsafe") throw new ProjectError("state-unreadable","Unsafe project list: " + file,refusedFile(file));
         if (found.kind !== "value") throw new ProjectError("state-unreadable","The project list is damaged: " + file,{file});
         const {value} = found;
         const version = (value as {version?: unknown} | null)?.version;
@@ -65,7 +65,7 @@ export function nativeProjectStore(file = projectsFile()): ProjectStore {
             mkdirSync(directory,{recursive:true,mode:0o700});
             const stat = lstatSync(directory);
             if (!stat.isDirectory() || (process.getuid && stat.uid !== process.getuid()))
-                throw new ProjectError("state-unreadable","Expected a private directory: " + directory,{file:directory});
+                throw new ProjectError("state-unreadable","Expected a private directory: " + directory,refusedFile(directory));
             if (process.platform !== "win32") chmodSync(directory,0o700);
             return withSharedMutationLock(file + ".lock",() => {
                 const value = read();

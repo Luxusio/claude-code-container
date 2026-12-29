@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { zstdCompressSync } from "node:zlib";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -94,6 +94,21 @@ it("finds what Claude and Codex kept for a folder, on this computer and in every
         {id:b,at:2000,title:"테스트 추가",runtime:"codex",environment:"local",profile:"default",...at},
         {id:a,at:1000,title:"결제 오류 고쳐 줘",runtime:"claude",environment:"local",profile:"default",...at},
     ]);
+});
+
+it.each(["renamed","copied to another disk"])("keeps the conversations of a folder that was %s and connected again", async how => {
+    const inside = inContainer(), a = claude(1,"안내 고치기"), b = codex(2,"컨테이너의 일",{folder:join(home,".ccc/profiles/work/codex"),cwd:inside}), c = claude(3,"안쪽 폴더의 일",{cwd:join(root,"docs")});
+    mkdirSync(join(root,"docs"));
+    const now = join(home,"moved"), projects = nativeProjects();
+    if (how === "renamed") renameSync(root,now); else { cpSync(root,now,{recursive:true}); rmSync(root,{recursive:true}); }
+    expect(await list()).toEqual([]);
+    projects.relink(project,checkout,now);
+    expect((await list()).map(t => t.id)).toEqual([b,a]);
+    const shown = (await folders()).folders;
+    expect(shown.map(f => [f.path,f.talks.map(t => t.id)]).toSorted()).toEqual([[now,[b,a]],[join(now,"docs"),[c]]].toSorted());
+    // Another folder at the place from before has its own.
+    mkdirSync(root); projects.open(root);
+    expect((await list()).map(t => t.id)).toEqual([]);
 });
 
 it("leaves out what a container linked from elsewhere, and says that something is missing", async () => {

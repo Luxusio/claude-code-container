@@ -160,22 +160,35 @@ export function pastTalks({projects,profiles,report,container,archive = archiveI
         const found = all.flat(), originals = new Set(found.map(k => k.talk.runtime === "claude" ? k.talk.id : undefined));
         return {kept:found.filter(k => k.copyOf === undefined || !originals.has(k.copyOf)),incomplete:incomplete || leftOut !== before};
     }
-    /** Real paths of the folders on this computer in which conversations began. Those that are gone have none. */
+    const connected = () => projects.list(true).flatMap(p => p.checkouts).filter(c => c.state === "ready");
+    /** Where a connected folder was before it moved, without the places that another one has now. */
+    function before({earlier = []}: {earlier?: readonly string[]}) {
+        const taken = earlier.length ? connected() : [];
+        return earlier.filter(path => !taken.some(c => sameSpelling(c.path,path)));
+    }
+    /** Real paths of the folders on this computer in which conversations began. One that is gone may have moved with a connected folder.
+     *  Otherwise it has none. */
     async function realPaths(kept: Kept[]) {
         const paths = [...new Set(kept.filter(k => k.talk.environment === "local").map(k => k.cwd))];
-        return new Map(await Promise.all(paths.map(async path => [path,await realPathAsync(path).catch(() => undefined)] as const)));
+        const moved = connected().flatMap(c => before(c).map(earlier => ({earlier,path:c.path})));
+        return new Map(await Promise.all(paths.map(async path => {
+            const home = moved.find(m => isWithin(m.earlier,path));
+            return [path,await realPathAsync(path).catch(() => home && realPathAsync(join(home.path,relative(home.earlier,path)))).catch(() => undefined)] as const;
+        })));
     }
+    /** What containers call this folder, and called it where it was before. */
+    const names = (folder: {path: string; earlier?: readonly string[]}) => [folder.path,...before(folder)].map(inContainer);
     /** Whether a conversation began in this folder. */
-    async function of(path: string, kept: Kept[]) {
-        const real = await realPaths(kept), inside = inContainer(path);
+    async function of(folder: {path: string; earlier?: readonly string[]}, kept: Kept[]) {
+        const {path} = folder, real = await realPaths(kept), inside = names(folder);
         return kept.filter(({talk,cwd}) => {
-            if (talk.environment === "docker") return cwd === inside;
-            const folder = real.get(cwd);
-            return folder !== undefined && sameSpelling(folder,path);
+            if (talk.environment === "docker") return inside.includes(cwd);
+            const place = real.get(cwd);
+            return place !== undefined && sameSpelling(place,path);
         }).map(k => k.talk);
     }
     /** The folder on this computer that a container shows under this path, if a project has it. */
-    const outside = (cwd: string) => projects.list(true).flatMap(p => p.checkouts).find(c => c.state === "ready" && inContainer(c.path) === cwd)?.path;
+    const outside = (cwd: string) => connected().find(c => names(c).includes(cwd))?.path;
     /** Lets its own CLI do it. False if that has no way, or none that works now. */
     async function askTool({talk:{runtime,environment,profile,id},cwd,archives}: Kept, wanted: boolean) {
         if (!archives) return false;
@@ -241,7 +254,7 @@ export function pastTalks({projects,profiles,report,container,archive = archiveI
         /** The newest first. */
         async list(project: string, {kept,incomplete}: Awaited<ReturnType<typeof everywhere>>, except: ReadonlySet<string>) {
             const left = kept.filter(k => !except.has(k.talk.id));
-            const talks = await Promise.all(ready(project).map(async ({id:checkout,path}) => (await of(path,left)).map((talk): PastTalk => ({...talk,checkout}))));
+            const talks = await Promise.all(ready(project).map(async folder => (await of(folder,left)).map((talk): PastTalk => ({...talk,checkout:folder.id}))));
             return {talks:newest(talks.flat()),incomplete};
         },
         /** All by folder, the one with the newest first, whether it is a project or not. Those of archived projects are left out. `except`: sessions show them.
@@ -271,7 +284,7 @@ export function pastTalks({projects,profiles,report,container,archive = archiveI
             // A container names a folder only by a hash of its path. Git knows more folders than those of conversations on this computer.
             for (const source of new Set(folders.filter(f => !f.loose).map(f => f.origin ?? f.path))) for (const path of [source,...treesOf(source)]) add(path);
             for (const source of [...hidden]) hidden.push(...treesOf(source));
-            const inside = new Map(folders.map(f => [inContainer(f.path),f])), placed = new Set([...hidden,...away].map(inContainer));
+            const known = connected(), inside = new Map(folders.flatMap(f => names(known.find(c => c.id === f.checkout) ?? f).map(name => [name,f] as const))), placed = new Set([...hidden,...away].map(inContainer));
             let unplaced = 0;
             for (const {talk,cwd} of kept) {
                 const folder = talk.environment === "docker" ? inside.get(cwd) : at.get(cwd);
@@ -282,7 +295,7 @@ export function pastTalks({projects,profiles,report,container,archive = archiveI
         },
         /** The one that the page names, if it is really there. */
         async find(project: string, {checkout,...place}: Place, id: string): Promise<PastTalk | undefined> {
-            const root = ready(project).find(c => c.id === checkout)?.path;
+            const root = ready(project).find(c => c.id === checkout);
             if (root === undefined) return undefined;
             const talk = (await of(root,(await at(place)).filter(k => k.talk.id === id)))[0];
             return talk && {...talk,checkout};
