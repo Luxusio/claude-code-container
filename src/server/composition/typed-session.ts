@@ -12,6 +12,7 @@ import { listSessions, openTerminal, ownerClient, fenceInput, type OwnerClient, 
 import { hasWindow, inWindow, windowSize } from "../../terminal/adapters/window.js";
 import { attached, type HeldSession } from "../../terminal/application/attached.js";
 import { Hold } from "../../terminal/application/hold.js";
+import { endVariable } from "../../terminal/domain/program-end.js";
 import { TerminalError } from "../../terminal/domain/session.js";
 import type { Command } from "../../terminal/ports/host.js";
 import { runningServer, startTyped, type TypedSession } from "../adapters/state.js";
@@ -74,8 +75,8 @@ export async function openTyped(typed: Typed, launcher?: OwnerLauncher): Promise
     const folder = realPath(typed.folder);
     // The command itself says that such a folder is no project.
     if (!hasWindow() || tooWideForProject(folder)) return undefined;
-    const client = randomUUID(), env = Object.fromEntries(Object.entries(process.env).filter((e): e is [string,string] => e[1] !== undefined));
-    const request: TypedSession = {...typed,folder,env,client,...windowSize(),requestId:randomUUID()}, owner = ownerClient(launcher ? {launcher} : {});
+    const client = randomUUID(), word = randomUUID(), env = Object.fromEntries(Object.entries(process.env).filter((e): e is [string,string] => e[1] !== undefined));
+    const request: TypedSession = {...typed,folder,env:{...env,[endVariable]:word},client,...windowSize(),requestId:randomUUID()}, owner = ownerClient(launcher ? {launcher} : {});
     try {
         let session: {id: string; project: string};
         try {
@@ -96,7 +97,7 @@ export async function openTyped(typed: Typed, launcher?: OwnerLauncher): Promise
         const outcome = await inWindow(window => attached(own,window),() => ({
             async closed() { if (!await isShown()) await stop(); },
             told:stop,
-        }));
+        }),word);
         if (outcome.signal !== undefined) return 128 + outcome.signal;
         if (outcome.kind === "ended") return outcome.code;
         console.error(farewell[outcome.kind]);
