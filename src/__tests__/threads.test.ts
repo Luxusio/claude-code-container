@@ -886,3 +886,29 @@ it("rejects conversation-open before connecting folders and enters worktree main
     expect(result).toEqual({session:"mw",project:subProject});
     expect(saidProjects).toEqual([subProject]);
 });
+
+it("migrates v6 thread store files to v7 with a .v6 backup and preserves reset (R5 L4)", async () => {
+    const t = withMain();
+    const store = threadStore(project), path = store.path();
+    const v6 = {
+        version:6,
+        content:{
+            main:{session:"main",tool:"claude",conversation:"c1",since:now - day},
+            turns:2,
+            most:4,
+            notes:[{key:"k1",byMain:true,title:"장바구니"}],
+            decisions:[{id:"d1",topic:"구조",text:"단순하게",by:"main",at:now}],
+            heard:{h1:"done"},
+        },
+    };
+    writeFileSync(path,JSON.stringify(v6));
+    expect(store.read()).toMatchObject(v6.content);
+    t.resetMain(project);
+    const saved = JSON.parse(readFileSync(path,"utf8")) as {version: number; content: {main?: {reset?: boolean}; turns: number; most: number; notes: unknown[]; decisions: unknown[]; heard: Record<string,string>}};
+    expect(saved.version).toBe(7);
+    expect(saved.content.main).toMatchObject({session:"main",tool:"claude",conversation:"c1",reset:true});
+    expect(saved.content).toMatchObject({turns:2,most:4,notes:v6.content.notes,decisions:v6.content.decisions,heard:v6.content.heard});
+    const backup = JSON.parse(readFileSync(path + ".v6","utf8"));
+    expect(backup).toEqual(v6);
+    expect(store.read().main?.reset).toBe(true);
+});
