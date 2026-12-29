@@ -143,15 +143,17 @@ describe.skipIf(!isPodmanAvailable())('E2E: Podman Integration', () => {
     })
 
     describe('Podman image build', () => {
-        it('builds image from Containerfile', { timeout: 600000 }, () => {
+        it('builds image from Containerfile', { timeout: 1500000 }, () => {
             // Podman picks up Containerfile automatically when -f is omitted;
             // we pass it explicitly to make the intent visible in CI logs.
+            // The server of one download (Maven) sometimes gives 45 kB/s, which alone takes four minutes.
             const result = spawnSync(
                 'podman',
                 ['build', '-t', 'ccc', '-f', join(__dirname, '../..', 'Containerfile'), join(__dirname, '../..')],
-                { encoding: 'utf-8', timeout: 600000 },
+                { encoding: 'utf-8', timeout: 1500000 },
             )
-            expect(result.status).toBe(0)
+            // A download that fails is named only here.
+            expect(result.status, `${result.error?.message ?? ''}\n${(result.stderr ?? '').slice(-3000)}`).toBe(0)
         })
 
         it('image is tagged as ccc and inspectable', () => {

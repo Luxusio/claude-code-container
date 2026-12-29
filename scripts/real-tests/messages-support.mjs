@@ -5,7 +5,7 @@ import { once } from "node:events";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { trialHome } from "./trial-home.cjs";
+import { trialHome, trustFolders } from "./trial-home.cjs";
 
 const dist = join(process.cwd(),"dist");
 export const alive = pid => { try { process.kill(pid,0); return true; } catch { return false; } };
@@ -70,6 +70,7 @@ export async function sandbox(run) {
     const env = {...trialHome(home),CCC_PROGRAM_FOLDERS:"given",PATH:bin + ":/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",CCC_AUTOMATION:process.env.CCC_AUTOMATION ?? "1",CCC_PROFILE:"default",CCC_DEVICE_BROKER_AUTO_START:"0",DOCKER_HOST:"unix://" + home + "/no-docker.sock"};
     const root = join(home,"work/app");
     mkdirSync(root,{recursive:true});
+    trustFolders(home,root,join(home,"work/lib"));
     async function serve() {
         const child = spawn(process.execPath,[join(dist,"index.js"),"agent","serve"],{cwd:root,env,stdio:["ignore","pipe","pipe"]});
         servers.add(child);
