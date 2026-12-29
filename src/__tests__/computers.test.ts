@@ -44,11 +44,12 @@ interface Row { id: string; name: string; state: string; activity?: {state: stri
 async function computer(name: string, port?: number) {
     const page = await startPage({assets}), events = createEvents(Date.now,error => { throw error; }), identity = newIdentity();
     let saved: Computers = {...noComputers(),name,port:port ?? await freePort()};
+    let awake = false;
     const store = {read:() => structuredClone(saved),look:() => saved,update<R>(change: (content: Computers) => R) { const next = structuredClone(saved), result = change(next); saved = next; return result; }};
     const project = {id:randomUUID(),name:name + "-api",archived:false,checkouts:[{id:randomUUID(),path:join(home,name),state:"ready" as const}]}, sessions: Row[] = [], reported: unknown[] = [];
     const projects = {shown:() => [project],list:() => [project],look:async () => undefined};
     const context = {events,projects,sessions:{list:async () => ({sessions})},origin:() => page.origin,origins:() => page.origins,report:(error: unknown) => reported.push(error)} as unknown as FeatureContext;
-    const feature = createComputerFeature({page,look:async () => [],nearby:false,kept:{store,identity:() => identity}})(context);
+    const feature = createComputerFeature({page,look:async () => [],nearby:false,awake:{set:on => { awake = on; }},kept:{store,identity:() => identity}})(context);
     const typed: unknown[] = [], other: Feature = {actions:{testType:action(z.strictObject({text:z.string()}),({text}) => { typed.push(text); return {got:text}; })}};
     const api = sessionApi({projects,sessions:context.sessions,events,features:[feature,other],changed:async () => undefined} as never);
     const outside = vi.fn(async (_req: unknown, res: {writeHead(status: number): {end(): void}}) => { res.writeHead(200).end(); });
@@ -62,7 +63,7 @@ async function computer(name: string, port?: number) {
     let ended = false;
     const end = async () => { if (ended) return; ended = true; await feature.stop?.(); await Promise.all([page.close(),page.views.close()]); };
     open.push(end);
-    return {page,events,identity,run,sessions,typed,project,reported,outside,end,port:() => saved.port,saved:() => saved};
+    return {awake:() => awake,page,events,identity,run,sessions,typed,project,reported,outside,end,port:() => saved.port,saved:() => saved};
 }
 type Computer = Awaited<ReturnType<typeof computer>>;
 interface Shown { state: string; name: string; projects: Overview["projects"] }
@@ -119,6 +120,7 @@ it("shows the page of another computer after its code was entered, with the same
     expect(id).toBe(strong.identity.id);
     expect(await shown(weak)).toMatchObject([{name:"strong",projects:[{id:strong.project.id,name:"strong-api"}]}]);
     await vi.waitFor(async () => expect(await guests(strong)).toMatchObject([{id:weak.identity.id,name:"weak",connected:true}]));
+    expect([strong.awake(),weak.awake()]).toEqual([true,false]);
     // The code was for one computer.
     const third = await computer("third");
     await expect(third.run("computerConnect",{address:"127.0.0.1:" + strong.port(),code:"K7QF-9MXA"})).rejects.toMatchObject({code:"pair-code"});

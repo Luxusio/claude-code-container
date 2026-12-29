@@ -1,0 +1,4 @@
+.computer-pick{display:grid;gap:2px}.computer-pick button{width:100%;min-height:36px}.computer-pick [aria-checked=true]{background:var(--active)}.computer-pick .glyph{color:var(--muted)}.computer-pick .clip{flex:1}.computer-pick [aria-checked=true]>.glyph:last-child{color:var(--text)}
+input.computer-code{font-family:var(--mono);letter-spacing:.06em;text-transform:uppercase}input.computer-code::placeholder{text-transform:none}
+.computer-line{display:flex;align-items:center;gap:12px;min-height:52px}.computer-line>.glyph{color:var(--muted)}.computer-line>div{flex:1;min-width:0;display:grid}.computer-line>.name{width:72px;flex:none;color:var(--muted)}.computer-line>.value{flex:1;min-width:0;overflow-wrap:anywhere}
+.computer-line>.value.big{font:22px var(--mono);letter-spacing:.06em;color:var(--text-strong)}

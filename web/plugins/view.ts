@@ -1,5 +1,6 @@
 import { typedNotice, type ViewDomains } from "../../src/plugin/domain/index.js";
 import { createIntent } from "../app/change";
+import { placeOfView } from "../app/within";
 import { RequestError, type App, type Panel, type Scope, type Send } from "../app/contract";
 import { explain } from "../app/errors";
 import { h, loading as loadingPart, notice } from "../ui";
@@ -228,7 +229,7 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
         loading = true;
         if (!root.hasChildNodes()) root.replaceChildren(loadingPart());
         try {
-            const next = await app.request<Opened>("pluginOpen",{project,plugin,view});
+            const opened = await app.request<Opened>("pluginOpen",{project,plugin,view}), next = {...opened,address:placeOfView(opened.address)};
             stopped = false;
             if (disposed || again) return;
             const isSame = current && next.revision === current.revision && next.address === current.address && next.html === current.html;

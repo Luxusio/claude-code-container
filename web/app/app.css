@@ -30,6 +30,12 @@ body>aside [aria-current]{background:var(--active);color:var(--text-strong)}
 .filter:focus-within{outline:2px solid var(--focus);outline-offset:-2px}.filter input{flex:1;outline:none;border:0;background:none;padding:0;color:var(--text)}
 kbd{font:var(--size-small) system-ui;color:var(--muted);white-space:nowrap}@media(hover:none){kbd{display:none}}
 .group{margin:18px 0 4px 8px;color:var(--muted);font-size:var(--size-small);font-weight:550;display:flex;align-items:center;justify-content:space-between}
+/* With other computers every heading names one. */
+.tree .group{justify-content:flex-start;gap:9px}.tree .group>.glyph{flex:none}.tree .group>:is(span,button.clip){flex:1}.tree .group>button.clip{height:auto;padding:0;color:inherit;font:inherit}.tree .group>button.clip:hover{background:none;color:var(--text)}
+.tree>.far:first-child>.group,.tree>.group:first-child{margin-top:18px}.far.away>.project{opacity:.45}
+/* The page of another computer has a header and a footer of its own. */
+body.far>main>header{display:none}body.far>main>.content{grid-area:1/1/-1}@media(max-width:830px){body.far>footer{display:none}}
+body.within{grid-template-columns:minmax(0,1fr)!important;background:var(--bg)!important}body.within>main{grid-area:1/1!important;border-radius:0!important;box-shadow:none!important}body.within>footer{padding:0 12px;background:none}
 .tree{flex:1;min-height:0;overflow:auto;padding-bottom:10px}
 .project{display:flex;align-items:center}.project>button:first-child{flex:1;overflow:hidden}.project>button:first-child svg{color:var(--muted)}
 .tree .session,.tree .fold{height:var(--target);font-size:var(--size-small);gap:7px}

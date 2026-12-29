@@ -2,6 +2,7 @@ import { randomInt } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
+import { createAwake } from "../../computer/adapters/awake.js";
 import type { Identity } from "../../computer/adapters/certificate.js";
 import { createDoor, type Door, type Seen } from "../../computer/adapters/door.js";
 import { connectHost, type Host } from "../../computer/adapters/host.js";
@@ -19,7 +20,7 @@ import { computerStore, ownIdentity, type ComputerStore } from "./computer-store
 
 type Through = (req: IncomingMessage, res: ServerResponse, seen: Seen) => void;
 /** What the door leads to. `nearby`: the UDP port of the question who is there, only for tests. */
-export interface ComputerOptions { page: {path: string; through: Through; views: {through: Through}}; look?: typeof lookAround; nearby?: number | false; kept?: {store: ComputerStore; identity(): Identity} }
+export interface ComputerOptions { page: {path: string; through: Through; views: {through: Through}}; look?: typeof lookAround; nearby?: number | false; awake?: Pick<ReturnType<typeof createAwake>,"set">; kept?: {store: ComputerStore; identity(): Identity} }
 
 const away = () => new ServerError("computer-away","그 컴퓨터에 연결하지 못했습니다. 켜져 있는지, 그 컴퓨터의 CCC에서 ‘다른 컴퓨터의 연결 허용’이 켜져 있는지, 방화벽이 CCC를 막지 않는지 확인하세요.");
 const wrongCode = () => new ServerError("pair-code","연결 코드가 맞지 않거나 시간이 지났습니다. 그 컴퓨터에 지금 보이는 코드를 입력하세요.",{field:"code"});
@@ -32,7 +33,7 @@ const addressText = typed(z.string().trim().min(1).max(300),"컴퓨터의 이름
 
 /** Other computers of the user: the door to this one, and those that this one shows. It is made here, because it needs the page and the sessions,
  *  and nothing needs it. */
-export const createComputerFeature = ({page,look = lookAround,nearby,kept = {store:computerStore(),identity:ownIdentity}}: ComputerOptions): FeatureFactory => context => {
+export const createComputerFeature = ({page,look = lookAround,nearby,awake = createAwake(),kept = {store:computerStore(),identity:ownIdentity}}: ComputerOptions): FeatureFactory => context => {
     const {events,report} = context;
     const {store} = kept;
     let known: Identity | undefined;
@@ -47,6 +48,7 @@ export const createComputerFeature = ({page,look = lookAround,nearby,kept = {sto
         return isProof(proof,proofOf("guest",key,ends)) ? proofOf("host",key,ends) : undefined;
     }});
     let door: {door: Door; port: number; hide(): void} | undefined, problem: string | undefined;
+    function stayAwake() { awake.set(store.look().awake && store.look().guests.some(g => door?.door.isHere(g.id))); }
     const guestOf = (guest: string) => store.look().guests.find(g => g.id === guest);
     function makeDoor() {
         return createDoor({identity:own(),report,allowed:guest => guestOf(guest) !== undefined,
@@ -61,6 +63,7 @@ export const createComputerFeature = ({page,look = lookAround,nearby,kept = {sto
             left:dismiss,
             changed(guest) {
                 store.update(state => { const found = state.guests.find(g => g.id === guest); if (found) found.seen = Date.now(); });
+                stayAwake();
                 changed();
             }});
     }
@@ -89,10 +92,12 @@ export const createComputerFeature = ({page,look = lookAround,nearby,kept = {sto
         pairing.close();
         open?.hide();
         await open?.door.close();
+        awake.set(false);
     }
     function dismiss(guest: string) {
         store.update(state => { state.guests = state.guests.filter(g => g.id !== guest); });
         door?.door.cut(guest);
+        stayAwake();
         changed();
     }
 
@@ -158,7 +163,7 @@ export const createComputerFeature = ({page,look = lookAround,nearby,kept = {sto
             /** For the settings. */
             computerState:here(reading(z.strictObject({}),async () => {
                 const state = store.read(), address = await ownAddress();
-                return {name:selfName(),on:state.on,...(door && address ? {address:showAddress({host:address,port:door.port})} : {}),...(problem && state.on ? {problem} : {}),
+                return {name:selfName(),on:state.on,awake:state.awake,...(door && address ? {address:showAddress({host:address,port:door.port})} : {}),...(problem && state.on ? {problem} : {}),
                     guests:state.guests.map(({id,name,since,seen}) => ({id,name,since,seen,connected:door?.door.isHere(id) ?? false})),
                     hosts:state.hosts.map(({id,name,address,since,seen}) => ({id,name,address:showAddress(address),since,seen,state:stateOf(id)}))};
             })),
@@ -171,6 +176,7 @@ export const createComputerFeature = ({page,look = lookAround,nearby,kept = {sto
                 store.update(state => { state.on = on; });
                 try { if (on) await openDoor(); else await closeDoor(); } finally { changed(); }
             })),
+            computerAwake:here(action(z.strictObject({on:z.boolean()}),({on}) => { store.update(state => { state.awake = on; }); stayAwake(); changed(); })),
             /** Only this gives a code, so none counts while nobody looks at it. */
             computerCode:here(action(z.strictObject({}),() => {
                 if (!door) throw new ServerError("door-closed","먼저 ‘다른 컴퓨터의 연결 허용’을 켜세요.");
