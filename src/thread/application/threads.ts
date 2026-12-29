@@ -308,6 +308,7 @@ export function createThreads(ports: Ports) {
         /** Whether news is on its way to the main session. */
         awaits:(project: string) => store(project).read().notes.some(n => n.work?.news !== undefined),
         isMain,
+        mainRecord:(project: string) => store(project).read().main,
         /** Whether CCC may begin a turn of this idle session for the messages that wait there, the oldest first. Counts the turn. */
         wakes(project: string, session: string, waiting: {id: string; from: string}[]) {
             if (!waiting.length) return false;

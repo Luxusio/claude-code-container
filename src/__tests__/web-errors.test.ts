@@ -259,4 +259,8 @@ it("explains offline reads distinctly, applies titlesByCode across kinds without
     expect(explain(failure("busy",{kind:"state",action:"fileWrite"}))?.retryable).toBe(true);
     expect(explain(failure("changing",{kind:"state",action:"gitRun"}))?.retryable).toBe(true);
     expect(explain(failure("file-binary",{kind:"state",action:"fileRead"}))?.retryable).toBeUndefined();
+
+    // R5 L1: page-outdated delivers server's Korean reload advice on threadSay and has fallback text containing 새로고침.
+    expect(explain(failure("page-outdated",{kind:"state",action:"threadSay",original:"다른 창에서 메인 대화가 바뀌었거나 이전 화면입니다. 페이지를 새로고침한 뒤 다시 보내세요."}))?.text).toContain("새로고침");
+    expect(explain(failure("page-outdated",{kind:"state"}))?.text).toContain("새로고침");
 });

@@ -249,7 +249,17 @@ export const createThreadFeature: FeatureFactory = context => {
                 return sayOnce(project,thread,tool,text,nextId(requestId),here,expectedMain,expectedSession,client,openerFrom,ownMain);
             }
             const chosen: "claude" | "codex" = session.refs.runtime === "codex" ? "codex" : session.refs.runtime === "claude" ? "claude" : (tool ?? threads.toolOf(project));
-            if (thread === undefined && !threads.isMain(project,session.id)) threads.setMain(project,session.id,chosen);
+            if (thread === undefined && !threads.isMain(project,session.id)) {
+                const rawMain = threads.mainRecord(project), earlier = await threads.earlier(project);
+                const earlierAt = earlier?.session?.createdAt ?? earlier?.talk?.at;
+                const maySet = rawMain?.reset
+                    ? expectedMain === "" && rawMain.session !== session.id && session.createdAt !== undefined && session.createdAt > rawMain.since
+                    : !earlier
+                        ? !rawMain || (session.createdAt !== undefined && session.createdAt > rawMain.since)
+                        : expectedMain !== undefined && matchesMain(earlier,expectedMain,expectedSession)
+                            && session.createdAt !== undefined && earlierAt !== undefined && session.createdAt > earlierAt;
+                if (maySet) threads.setMain(project,session.id,chosen);
+            }
             if (session.state === "running" && !fitsCommand(words)) await enter(made.project,session.id,words,requestId);
             return {session:session.id,project:made.project};
         }
@@ -264,7 +274,7 @@ export const createThreadFeature: FeatureFactory = context => {
                 if (!matchesMain(earlier,expectedMain,expectedSession) && !sameWindow)
                     throw new ServerError("main-changed","다른 창에서 메인 대화가 바뀌었습니다. 바뀐 대화를 확인한 뒤 다시 보내세요.");
             } else if (hasMain && tool !== undefined && earlier.tool !== tool) {
-                throw new ServerError("main-changed","다른 창에서 메인 대화가 바뀌었거나 이전 화면입니다. 페이지를 새로고침한 뒤 다시 보내세요.");
+                throw new ServerError("page-outdated","다른 창에서 메인 대화가 바뀌었거나 이전 화면입니다. 페이지를 새로고침한 뒤 다시 보내세요.");
             }
         }
         if (earlier?.gone && earlier.tool === chosen)

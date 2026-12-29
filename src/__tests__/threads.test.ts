@@ -778,8 +778,8 @@ it("refuses stale two-window threadSay with main-changed while allowing matching
     // 4-M3: another window (different/missing client) with stale main:"" or main:"C1" even with SAME tool:"codex" -> rejected!
     await expect(runSay({main:"",tool:"codex",client:"winB"})).rejects.toMatchObject({code:"main-changed"});
     await expect(runSay({main:"C1",tool:"codex",client:"winB"})).rejects.toMatchObject({code:"main-changed"});
-    // 4-M4: pre-update page without main sending a different tool -> rejected with reload guidance!
-    await expect(runSay({tool:"claude"})).rejects.toMatchObject({code:"main-changed",message:expect.stringContaining("새로고침")});
+    // 4-M4 + R5 L1: pre-update page without main sending a different tool -> rejected with page-outdated reload guidance!
+    await expect(runSay({tool:"claude"})).rejects.toMatchObject({code:"page-outdated",message:expect.stringContaining("새로고침")});
     expect(saidIn).toHaveLength(2);
     // Explicit tool switch matching current main C3 (or running s2) from winA -> opens Claude s3, and quick 2nd message from SAME winA enters s3 while winB is rejected!
     let liveSessions: ListedSession[] = [s2];
@@ -839,10 +839,10 @@ it("uses the existing Codex main conversation when threadSay omits tool, and all
     expect(result).toEqual({session:"m1",project});
     expect(started).toEqual([]);
     expect(saidIn).toHaveLength(1);
-    // Retrying with the same requestId after a session was already created preserves the session's actual runtime.
+    // Retrying with the same requestId after a session was already created preserves the session's actual runtime (matching pre-request main "m1").
     const rid = randomUUID();
-    shared.sessions.push({...session("m2"),requestId:rid,refs:{runtime:"claude",environment:"local",profile:"default"}} as typeof shared.sessions[number]);
-    await made.actions!.threadSay.run({project,tool:"codex",text:"다시",requestId:rid} as never);
+    shared.sessions.push({...session("m2",{createdAt:now}),requestId:rid,refs:{runtime:"claude",environment:"local",profile:"default"}} as typeof shared.sessions[number]);
+    await made.actions!.threadSay.run({project,tool:"codex",main:"m1",text:"다시",requestId:rid} as never);
     expect(threadStore(project).read().main).toMatchObject({session:"m2",tool:"claude"});
 });
 
@@ -1066,4 +1066,82 @@ it("marks threads with missing conversation files as gone and never resurrects a
     expect((await t.read(pid)).threads.find(th => th.id === "conv-gone-thread")?.gone).toBeUndefined();
     keptImpl = async () => { throw Object.assign(new Error("EACCES"),{code:"EACCES"}); };
     expect((await t.read(pid)).threads.find(th => th.id === "conv-gone-thread")?.gone).toBeUndefined();
+});
+
+it("does not clobber a moved-on main conversation when resending an older requestId after server restart (R5 L3)", async () => {
+    const pid = randomUUID(), rid = randomUUID();
+    const s1 = {id:"s1",title:"메인 대화",state:"running",source:"ccc",requestId:rid,createdAt:100,refs:{runtime:"claude",environment:"local",profile:"default",cwdRef:"c1"}} as ListedSession;
+    const s2 = {id:"s2",title:"메인 대화",state:"running",source:"ccc",createdAt:200,refs:{runtime:"codex",environment:"local",profile:"default",cwdRef:"c1"}} as ListedSession;
+    talks.set("s1","C1");
+    talks.set("s2","C2");
+    threadStore(pid).update(state => { state.main = {session:"s2",tool:"codex",conversation:"C2",since:200}; });
+    const makeFeat = () => {
+        const ctx = {
+            projects:{list:() => [{id:pid,name:"p",archived:false,checkouts:[{id:"c1",path:"/w/p",state:"ready"}]}],shown:() => ctx.projects.list()},
+            report,
+            services:{
+                accounts:{conversationsOf:(ids: string[]) => new Map(ids.flatMap(id => talks.has(id) ? [[id,talks.get(id)!]] : []))},
+                tasks:{work:async (of: string, ids: string[]) => ids.map(id => ({session:id,project:of,runs:true,asks:false,tasks:[]}))},
+                environments:{standard:() => ({environment:"local",profile:"default"})},
+                delegation:{registry:() => ports().registry(pid),asks:() => undefined,said:() => ({read:() => ({listens:true}),say:() => undefined})},
+            },
+            events:{publish() {},subscribe:() => () => undefined},
+            sessions:{list:async () => ({sessions:[s1,s2]}),pastFolders:async () => ({incomplete:false,folders:[]}),start:async () => ({id:"s3"})},
+        } as unknown as FeatureContext;
+        return createThreadFeature(ctx);
+    };
+    // Simulated server restart: fresh feature instance, resend rid without main and with stale main -> returns s1 without overwriting main s2!
+    const restarted = makeFeat();
+    await expect(restarted.actions!.threadSay.run({project:pid,tool:"claude",text:"다시",requestId:rid} as never)).resolves.toEqual({session:"s1",project:pid});
+    expect(threadStore(pid).read().main?.session).toBe("s2");
+    await expect(restarted.actions!.threadSay.run({project:pid,tool:"claude",main:"",text:"다시",requestId:rid} as never)).resolves.toEqual({session:"s1",project:pid});
+    expect(threadStore(pid).read().main?.session).toBe("s2");
+    await expect(restarted.actions!.threadSay.run({project:pid,tool:"claude",main:"C0",text:"다시",requestId:rid} as never)).resolves.toEqual({session:"s1",project:pid});
+    expect(threadStore(pid).read().main?.session).toBe("s2");
+
+    // Reset main: retrying abandoned s1 after restart MUST NOT resurrect s1 or clear reset!
+    threadStore(pid).update(state => { state.main = {session:"s1",tool:"claude",conversation:"C1",since:300,reset:true}; });
+    const afterReset = makeFeat();
+    await expect(afterReset.actions!.threadSay.run({project:pid,tool:"claude",main:"",text:"다시",requestId:rid} as never)).resolves.toEqual({session:"s1",project:pid});
+    expect(threadStore(pid).read().main).toMatchObject({session:"s1",reset:true});
+
+    // Past talk main (no running session, talk.at = 200 > s1.createdAt = 100): retrying s1 MUST NOT clobber the newer talk main!
+    threadStore(pid).update(state => { state.main = {session:"old-exited",tool:"codex",conversation:"C2",since:200}; });
+    const withPast = createThreadFeature({
+        projects:{list:() => [{id:pid,name:"p",archived:false,checkouts:[{id:"c1",path:"/w/p",state:"ready"}]}],shown:() => [{id:pid,name:"p",archived:false,checkouts:[{id:"c1",path:"/w/p",state:"ready"}]}]},
+        report,
+        services:{
+            accounts:{conversationsOf:(ids: string[]) => new Map(ids.flatMap(id => talks.has(id) ? [[id,talks.get(id)!]] : []))},
+            tasks:{work:async (of: string, ids: string[]) => ids.map(id => ({session:id,project:of,runs:true,asks:false,tasks:[]}))},
+            environments:{standard:() => ({environment:"local",profile:"default"})},
+            delegation:{registry:() => ports().registry(pid),asks:() => undefined,said:() => ({read:() => ({listens:true}),say:() => undefined})},
+        },
+        events:{publish() {},subscribe:() => () => undefined},
+        sessions:{
+            list:async () => ({sessions:[s1]}),
+            pastFolders:async () => ({incomplete:false,folders:[{project:pid,checkout:"c1",path:"/w/p",talks:[{id:"C2",at:200,title:"C2",runtime:"codex",environment:"local",profile:"default",checkout:"c1"}]}]}),
+            start:async () => ({id:"s3"}),
+        },
+    } as unknown as FeatureContext);
+    await expect(withPast.actions!.threadSay.run({project:pid,tool:"claude",main:"C2",text:"다시",requestId:rid} as never)).resolves.toEqual({session:"s1",project:pid});
+    expect(threadStore(pid).read().main?.conversation).toBe("C2");
+    expect(threadStore(pid).read().main?.session).toBe("old-exited");
+
+    // Newer empty main (createdAt 200 > s1.createdAt 100): retrying older s1 MUST NOT overwrite it!
+    const sEmpty = {id:"sEmpty",title:"메인 대화",state:"exited",source:"ccc",createdAt:200,refs:{runtime:"codex",environment:"local",profile:"default",cwdRef:"c1"}} as ListedSession;
+    threadStore(pid).update(state => { state.main = {session:"sEmpty",tool:"codex",since:200}; });
+    const withEmpty = createThreadFeature({
+        projects:{list:() => [{id:pid,name:"p",archived:false,checkouts:[{id:"c1",path:"/w/p",state:"ready"}]}],shown:() => [{id:pid,name:"p",archived:false,checkouts:[{id:"c1",path:"/w/p",state:"ready"}]}]},
+        report,
+        services:{
+            accounts:{conversationsOf:(ids: string[]) => new Map(ids.flatMap(id => talks.has(id) ? [[id,talks.get(id)!]] : []))},
+            tasks:{work:async (of: string, ids: string[]) => ids.map(id => ({session:id,project:of,runs:true,asks:false,tasks:[]}))},
+            environments:{standard:() => ({environment:"local",profile:"default"})},
+            delegation:{registry:() => ports().registry(pid),asks:() => undefined,said:() => ({read:() => ({listens:true}),say:() => undefined})},
+        },
+        events:{publish() {},subscribe:() => () => undefined},
+        sessions:{list:async () => ({sessions:[s1,sEmpty]}),pastFolders:async () => ({incomplete:false,folders:[]}),start:async () => ({id:"s3"})},
+    } as unknown as FeatureContext);
+    await expect(withEmpty.actions!.threadSay.run({project:pid,tool:"claude",main:"",text:"다시",requestId:rid} as never)).resolves.toEqual({session:"s1",project:pid});
+    expect(threadStore(pid).read().main?.session).toBe("sEmpty");
 });

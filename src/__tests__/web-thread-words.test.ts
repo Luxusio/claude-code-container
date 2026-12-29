@@ -358,3 +358,84 @@ it("marks gone threads as lost and surfaces thread container preparation cards w
         page.view.dispose();
     }
 });
+
+it("keeps explicit AI choice if threadRead fails after switching AI, and clears once threadRead succeeds (R5 L2)", async () => {
+    standInPage();
+    vi.stubGlobal("Node",StandInElement);
+    vi.stubGlobal("window",Object.assign(new EventTarget(),{setTimeout,clearTimeout}));
+    const create = document.createElement.bind(document);
+    Object.assign(document,{activeElement:null,removeEventListener() {},createElement:(tag: string) => Object.assign(create(tag),{toggleAttribute() {}})});
+    const project = {id:"p",name:"p",checkouts:[{id:"c",path:"/p",state:"ready"}]};
+    const otherProject = {id:"q",name:"q",checkouts:[{id:"cq",path:"/q",state:"ready"}]};
+    setPage({store:{
+        on:() => () => undefined,load:async () => undefined,loadSessions:async () => undefined,
+        projects:() => [project,otherProject],project:(id: string) => id === "q" ? otherProject : project,session:() => undefined,sessions:() => [],
+        rows:() => ({active:[],archived:[]}),options:() => ({defaultTool:"claude",missing:[]}),
+    },connection:{onChange:() => () => undefined}} as never);
+    let readFails = false, holdPRead = false;
+    let mainState: object = {session:"s1",conversation:"c1",tool:"codex",runs:false};
+    const sent: Record<string,unknown>[] = [];
+    const change = createChange({allow:async () => false,isRead:a => a === "threadRead" || a === "talkRead" || a === "threadTalk",failed:vi.fn(),say:vi.fn(),send:async (_a: string, params?: Record<string,unknown>) => {
+        sent.push(params ?? {});
+        return {session:"s2",project:"p"};
+    },tell() {},projectName:() => undefined});
+    const app = {select:vi.fn(),failed:vi.fn(),say:vi.fn(),change:(wanted: Change<unknown>) => change({...wanted,shown:() => true}),onEvents:() => () => undefined,
+        request:async (action: string, params?: {project?: string}, signal?: AbortSignal) => {
+            if (action === "talkRead") return new Promise((_,reject) => { signal?.addEventListener("abort",() => reject(new RequestError("aborted","aborted"))); });
+            if (action === "threadRead") {
+                if (params?.project === "q") return {main:{session:"sq",conversation:"cq",tool:"codex",runs:true},threads:[],turns:1,stopped:false,most:3,decisions:[]};
+                if (holdPRead) return new Promise((_,reject) => { signal?.addEventListener("abort",() => reject(new RequestError("aborted","aborted"))); });
+                if (readFails) throw new RequestError("offline","offline",undefined,{kind:"outside"});
+                return {main:mainState,threads:[],turns:1,stopped:false,most:3,decisions:[]};
+            }
+            return {entries:[],more:false,readable:true};
+        }} as unknown as App;
+    const view = createProjectTalk(app,() => document.createElement("div")), root = view.root as unknown as StandInElement;
+    view.show(project as never,false); view.setVisible(true);
+    const mainSection = root.querySelector(".thread-main")!;
+    const picker = await vi.waitFor(() => { const p = mainSection.querySelector(".ui-select") as (StandInElement & {value?: string; onchange?: (e: unknown) => void}) | null; expect(p).not.toBeNull(); return p!; });
+    expect(picker.value).toBe("codex");
+    // Choose Claude via the select's onchange handler, then make post-send threadRead fail.
+    picker.value = "claude";
+    picker.onchange?.(new Event("change"));
+    readFails = true;
+    const field = mainSection.querySelector("textarea")! as StandInElement & {value: string; oninput(event: object): void};
+    field.value = "클로드로 전환"; field.oninput({target:field});
+    mainSection.querySelector(".talk-send")!.press();
+    await vi.waitFor(() => { expect(sent).toHaveLength(1); });
+    expect(sent[0].tool).toBe("claude");
+    await new Promise(done => setTimeout(done,20));
+    // Because threadRead failed, picker MUST stay "claude" and next send MUST send tool:"claude"!
+    expect(picker.value).toBe("claude");
+    field.value = "두 번째 말"; field.oninput({target:field});
+    mainSection.querySelector(".talk-send")!.press();
+    await vi.waitFor(() => { expect(sent).toHaveLength(2); });
+    expect(sent[1].tool).toBe("claude");
+    // Switching from p to q while p's post-send threadRead is aborted MUST NOT clear p's explicit AI choice!
+    readFails = false;
+    holdPRead = true;
+    field.value = "전환 중 말"; field.oninput({target:field});
+    mainSection.querySelector(".talk-send")!.press();
+    await vi.waitFor(() => { expect(sent).toHaveLength(3); });
+    await new Promise(done => setTimeout(done,10));
+    view.show(otherProject as never,false);
+    await new Promise(done => setTimeout(done,30));
+    holdPRead = false;
+    readFails = true;
+    view.show(project as never,false);
+    await new Promise(done => setTimeout(done,20));
+    expect(picker.value).toBe("claude");
+    // Once threadRead succeeds with Claude main, explicit choice is cleared while picker reflects Claude main.
+    readFails = false;
+    mainState = {session:"s2",conversation:"c2",tool:"claude",runs:true};
+    field.value = "세 번째 말"; field.oninput({target:field});
+    mainSection.querySelector(".talk-send")!.press();
+    await vi.waitFor(() => { expect(sent).toHaveLength(4); });
+    await vi.waitFor(() => { expect(picker.value).toBe("claude"); });
+    // Verify explicit override was genuinely cleared: a subsequent refresh with Codex main moves picker back to Codex.
+    mainState = {session:"s3",conversation:"c3",tool:"codex",runs:true};
+    view.setVisible(false);
+    view.setVisible(true);
+    await vi.waitFor(() => { expect(picker.value).toBe("codex"); });
+    view.dispose();
+});

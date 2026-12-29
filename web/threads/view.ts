@@ -48,7 +48,7 @@ interface Place { tab: Tab; thread?: string; done: boolean; tool?: Tool; /** Too
 /** A project: its main conversation, and beside it the threads. `about`: folders and settings of the project. */
 export function createProjectTalk(app: App, about: (project: Project) => HTMLElement) {
     const {store} = page(), places = new Map<string,Place>(), kept = new Map<string,Kept>(), readAt = new Map<string,string>(), copies = new Map<string,ReturnType<typeof startSession>>(), /** Sessions that are a copy. Their tool writes nothing before the first words. */ copied = new Set<string>();
-    const ownRead = new Map<string,Read>(), readingFor = new Map<string,Promise<Read | undefined>>(), ensureInflight = new Map<string,Promise<Read>>(), readSeq = new Map<string,number>();
+    const ownRead = new Map<string,Read>(), readingFor = new Map<string,Promise<Read | undefined>>(), ensureInflight = new Map<string,Promise<Read>>(), readSeq = new Map<string,number>(), readDone = new Map<string,number>();
     const nextSeq = (of: string) => { const n = (readSeq.get(of) ?? 0) + 1; readSeq.set(of,n); return n; };
     const closed = new AbortController(), activePrepares = new Set<() => void>(), pastMain = new Map<string,string>();
     const lastMain = new Map<string,{session?: string; conversation?: string; tool?: string}>();
@@ -138,7 +138,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         of:() => project?.id,place:failedPlace,waiting:"",
         read(id,signal) {
             const seq = nextSeq(id), req = app.request<Read>("threadRead",{project:id},signal);
-            const tracked = req.then(value => { if (signal.aborted || readSeq.get(id) !== seq) return undefined; ownRead.set(id,value); return value; },() => undefined);
+            const tracked = req.then(value => { if (signal.aborted || readSeq.get(id) !== seq) return undefined; ownRead.set(id,value); readDone.set(id,(readDone.get(id) ?? 0) + 1); return value; },() => undefined);
             readingFor.set(id,tracked);
             void tracked.finally(() => { if (readingFor.get(id) === tracked) readingFor.delete(id); });
             return req;
@@ -185,6 +185,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         const tracked = req.then(value => {
             if (readSeq.get(of) === seq) {
                 ownRead.set(of,value);
+                readDone.set(of,(readDone.get(of) ?? 0) + 1);
                 if (continuesMain(value.main) && places.get(of)?.tool === value.main!.tool) delete places.get(of)!.tool;
                 syncMainRoom(of,value);
                 if (project?.id === of) { read = value; draw(); }
@@ -377,12 +378,16 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
             return run(await prepared(own,of,talkKey,thread?.talk ?? goesOn?.talk ?? (refs ? {checkout:refs.cwdRef,profile:refs.profile} : {}),params.thread === undefined && !goesOn));
         });
         if (params.thread === undefined) talk.bind("main " + of,requestId,session);
+        let refreshed = false;
         try {
             if (!store.project(opened)) await store.load().catch(() => undefined);
             await store.loadSessions(opened).catch(() => undefined);
-            if (project?.id === of) await threads.refresh();
+            const doneBefore = readDone.get(of) ?? 0;
+            refreshed = project?.id === of && visible
+                ? (await threads.refresh()) && (readDone.get(of) ?? 0) > doneBefore
+                : await ensureRead(of,true).then(() => true,() => false);
         } finally {
-            if (params.thread === undefined && chosen !== undefined && places.get(of)?.tool === chosen) {
+            if (refreshed && params.thread === undefined && chosen !== undefined && places.get(of)?.tool === chosen) {
                 delete places.get(of)!.tool;
                 if (project?.id === of) draw();
             }
