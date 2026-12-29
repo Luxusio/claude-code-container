@@ -88,4 +88,9 @@ export function correctMarker(path: string, common: string) {
     truncateSync(marker,text.length);
 }
 
+/** Files with uncommitted changes that are also among `changed`. */
+export function alsoIn(all: {path: string; from?: string}[], changed: {path: string}[]) {
+    const other = new Set(changed.map(({path}) => path));
+    return [...new Set(all.flatMap(({path,from}) => [path,...(from ? [from] : [])]).filter(path => other.has(path)))];
+}
 export const names = (all: string[]) => all.slice(0,5).join(", ") + (all.length > 5 ? ` 외 ${all.length - 5}개` : "");

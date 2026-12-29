@@ -48,6 +48,8 @@ export interface Git {
     readonly undo: Undo;
     readonly review: Review;
     showTab(tab: Tab): void;
+    /** Does what may take the button away that was just pressed. Then the keys go on in the list that is in view. */
+    held(work: () => void): void;
     menu(at: HTMLElement, items: MenuItem[]): void;
     /** Shows what a request will do and runs it after the user agreed. With `quick` it asks only if there is something to read.
      *  Answers when it ran, or when the user is asked. */

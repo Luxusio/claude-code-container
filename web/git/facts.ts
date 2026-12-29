@@ -34,7 +34,8 @@ function subject(request: Request, f: Facts): Child[] {
     if (request.kind === "push") return [
         pair("보낼 브랜치",f.branch),
         pair("원격",f.target),
-        pair("원격의 현재 커밋",short(f.targetSha) || "없음 (새 브랜치)"),
+        // It was not asked yet if something has to be allowed first.
+        f.targetSha !== undefined && pair("원격의 현재 커밋",short(f.targetSha) || "없음 (새 브랜치)"),
         pair("주소",f.remoteUrl),
     ];
     if (request.kind === "commit") return [

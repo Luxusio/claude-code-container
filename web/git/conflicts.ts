@@ -1,6 +1,7 @@
 import type { Conflict, Row } from "../../src/git/domain/model";
 import { RequestError } from "../app/contract";
 import { createDrafts } from "../app/drafts";
+import { withParticle } from "../app/particle";
 import { h } from "../ui";
 import type { Choice } from "./choices";
 import { ConflictView, type Resolution } from "./conflict";
@@ -75,6 +76,7 @@ export class Conflicts {
     private async resolve(conflict: Conflict, how: Resolution): Promise<void> {
         const {app,folder,message,compare} = this.git, here = this.git.choices.now("folder");
         // What was typed is in no file yet, and a resolved conflict does not open again.
+        let after: Element | null = null;
         const key = this.key(conflict.id), shown = () => this.view.id === conflict.id, before = shown() ? this.view.edit.text : undefined;
         const typed = how.choice !== "content" && this.view.dirty ? this.view.edit.text : undefined;
         if (typed !== undefined && !how.markers) {
@@ -93,8 +95,13 @@ export class Conflicts {
             if (!here()) return;
             this.edits.forget(key);
             const now = shown() ? this.view.edit.text : aside ?? before, later = now === before ? undefined : now;
-            if (shown()) { this.clear(); compare.close(); }
-            if (later !== undefined) message.giveBack(`${conflict.path}을(를) 해결하는 동안 결과 칸에서 더 고친 내용은 파일에 들어가지 않았습니다. 필요하면 아래에서 복사하세요.`,later);
+            if (shown()) {
+                const by = this.root.contains(document.activeElement);
+                this.git.held(() => { this.clear(); compare.close(); });
+                // The work goes on in the next one, unless the user went elsewhere meanwhile.
+                if (by) after = document.activeElement;
+            }
+            if (later !== undefined) message.giveBack(`${withParticle(conflict.path,"을","를")} 해결하는 동안 결과 칸에서 더 고친 내용은 파일에 들어가지 않았습니다. 필요하면 아래에서 복사하세요.`,later);
             else if (typed !== undefined) message.giveBack(`${conflict.path}의 결과 칸에서 고친 내용은 쓰지 않았습니다. 필요하면 아래에서 복사하세요.`,typed);
         } catch (error) {
             const marked = error instanceof RequestError && error.code === "confirm";
@@ -108,6 +115,8 @@ export class Conflicts {
         // Looks that came meanwhile left this file alone.
         if (here() && folder.status) await compare.follow(folder.status,folder.status,false);
         const next = folder.status?.changes.find(r => r.layer === "conflict");
-        if (next && !compare.isOpen) compare.openRow(next);
+        if (!next || compare.isOpen) return;
+        await compare.openRow(next);
+        if (here() && after && document.activeElement === after && this.view.id === next.id) this.view.focus();
     }
 }

@@ -96,6 +96,14 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
     // The user has sent it before the preview was there. It runs then, if there is nothing to read first.
     let sent = false;
     let old = options.shown;
+    /** The look that is on its way. It can wait for a remote, so it ends when nobody wants it any more. */
+    let asking: AbortController | undefined;
+    async function ask(request: Request) {
+        asking?.abort();
+        const mine = asking = new AbortController();
+        try { return await host.preview(request,mine.signal); }
+        finally { if (asking === mine) asking = undefined; }
+    }
     /** The shown refusal that passes by itself. */
     let waiting: HTMLElement | undefined;
 
@@ -173,7 +181,12 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
             if (waiting) lookAgain();
         }
         const {untrusted} = preview;
-        if (request && untrusted) body.append(h("div",{class:"ui-actions"},button("내용 보기…",() => void host.allow(request,untrusted).then(look,tell))));
+        if (request && untrusted) body.append(h("div",{class:"ui-actions"},button("내용 보기…",() => void host.allow(request,untrusted).then(() => {
+            const looked = look();
+            // The button is gone. The keys go on where they were at the start.
+            (body.closest("dialog")?.querySelector<HTMLElement>("[autofocus]") ?? cancel).focus();
+            return looked;
+        },tell))));
         else if (confirm) body.append(h("div",{class:"git-confirm"},checkbox(confirm.message + " 확인했습니다.",{onchange(checked) {
             sure = checked;
             allow();
@@ -187,7 +200,7 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
             const request = options.request(), before = preview;
             if (!request || !before) return;
             try {
-                const result = await host.preview(request);
+                const result = await ask(request);
                 if (mine !== generation) return;
                 const isSame = contentOf(result) === contentOf(before);
                 preview = result;
@@ -207,6 +220,7 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
         clearTimeout(timer);
         // An answer to the earlier request says nothing about this one.
         generation++;
+        asking?.abort();
         preview = undefined;
         failure = "";
         sent = false;
@@ -223,7 +237,7 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
         allow();
         if (!request) return;
         try {
-            const result = await host.preview(request);
+            const result = await ask(request);
             if (mine !== generation) return;
             preview = result;
             // Nobody pressed for an address that was not on the screen yet: a session can change it, and what runs here counts as agreed.
@@ -306,6 +320,7 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
     },{draft:draftOf(host.about + " " + (options.about ?? ""))}).then(() => {
         open = false;
         generation++;
+        asking?.abort();
         clearTimeout(timer);
         void options.ended?.();
     });

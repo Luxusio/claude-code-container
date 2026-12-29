@@ -27,7 +27,7 @@ function work(height: number, width: number, leads: boolean) {
 function lanes(row: GraphRow, height: number, width: number, above: "" | "empty" | "work") {
     const own = x(row.lane), middle = height / 2, node = svg("svg",{width,height,"aria-hidden":"true"}), color = colorOf(row.lane);
     const path = (lane: number, d: string, into = false) => {
-        const waits = lane === 0 && above && (into || row.lane !== 0);
+        const waits = lane === 0 && above && into;
         if (x(lane) >= width + wide || (waits && above === "empty")) return;
         node.append(svg("path",waits ? {d,class:"work"} : {d,stroke:colorOf(lane),"stroke-width":2,fill:"none"}));
     };
@@ -251,6 +251,8 @@ export class GraphView {
             this.loading.delete(p);
             if (graph !== this.graph) return this.outdated();
             const {unplaced} = this;
+            // The former history may have had more lanes.
+            if (!this.pages.size) this.lanes = 1;
             this.pages.set(p,rows);
             rows.forEach((row,i) => this.lines.set(row.sha,p * page + i + 1));
             for (const row of rows) this.lanes = Math.max(this.lanes,row.lane + 1,...row.through.map(l => l + 1),...row.out.map(l => l + 1));
