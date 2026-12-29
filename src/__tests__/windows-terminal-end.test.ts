@@ -45,7 +45,8 @@ it.runIf(process.platform === "win32")("tells an end by Ctrl+C like other system
 it.runIf(process.platform === "win32")("tells the end of a shell although a program that it left behind goes on printing, and takes another size meanwhile", async () => {
     const ended = vi.fn(), script = join(home,"noise.cjs"), note = join(home,"pid"), batch = join(home,"noise.cmd");
     writeFileSync(script,`require("fs").writeFileSync(${JSON.stringify(note)},String(process.pid)); setInterval(() => { console.log("noise"); },100);`);
-    writeFileSync(batch,`@start "" /b "${process.execPath}" "${script}"\r\n@ping -n 3 127.0.0.1 >nul\r\n@exit 0\r\n`);
+    // The shell reads other letters in a file than a path can have here, so it finds the folder by itself. It ends once the program runs.
+    writeFileSync(batch,`@start "" /b "${process.execPath}" "%~dp0noise.cjs"\r\n:wait\r\n@ping -n 2 127.0.0.1 >nul\r\n@if not exist "%~dp0pid" goto wait\r\n@exit 0\r\n`);
     const shell = open(["/d","/c",batch],ended);
     await vi.waitFor(() => { expect(alive(shell.pid)).toBe(false); },{timeout:20000});
     expect(ended).not.toHaveBeenCalled();
