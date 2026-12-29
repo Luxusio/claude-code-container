@@ -1,4 +1,4 @@
-import { onlyWords } from "../slash-words.js";
+import { onlyWords } from "../slash/domain/index.js";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

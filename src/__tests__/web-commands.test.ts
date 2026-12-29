@@ -53,7 +53,8 @@ it("finds tools before conversations of before, also if the name of one begins w
     Object.assign(document,{querySelector:() => null});
     const command = (label: string, hint: string) => ({label,hint,run() { /* nothing */ }});
     openCommands([command("변경 사항","도구 · Git")],[command("git 정리","가게")],null);
-    const all = (document.body as unknown as StandInElement).all, field = all.find(e => e.tag === "input")!, shown = () => all.find(e => e.id === "command-list")!.children.map(e => e.textContent);
+    type Shown = StandInElement & {id: string; value: string};
+    const all = (document.body as unknown as StandInElement).all as Shown[], field = all.find(e => e.tag === "input")!, shown = () => all.find(e => e.id === "command-list")!.children.map(e => (e as StandInElement).textContent);
     expect(shown()).toHaveLength(2);
     field.value = "git";
     field.dispatchEvent(new Event("input"));

@@ -422,7 +422,7 @@ it("asks about a step by its title, and says it if the plugin of the step is gon
     let s = await serve();
     const rule = enable(s,manual([step("a","fake/write",{},{title:"주문 보내기"})]));
     execute.mockRejectedValue(Object.assign(new Error("lost"),{code:"unconfirmed"}));
-    lookup.mockResolvedValue("unknown");
+    lookup.mockResolvedValue(undefined);
     const run = await start(s,rule), asked = () => s.run(run).activities.a.wait!;
     expect(asked().question).toMatch(/선택하세요: 주문 보내기/);
     s.stop();

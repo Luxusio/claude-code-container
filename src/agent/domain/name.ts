@@ -1,4 +1,4 @@
-import { saidWords } from "../../slash-words.js";
+import { saidWords } from "../../slash/domain/index.js";
 import { looksSecret } from "../../dashboard/domain/index.js";
 
 const longest = 60;

@@ -82,7 +82,7 @@ it("tells of one moment, although the last conflict is solved while it looks", a
     const real = await vi.importActual<typeof asking>("../git/adapters/run.js"), read = vi.mocked(asking.read);
     let solved = false;
     read.mockImplementation(async (...asked) => {
-        if (!solved && asked[1].includes("--no-renames")) { solved = true; box.put("a","both\n"); box.git("add","a"); }
+        if (!solved && (asked[1] as readonly string[]).includes("--no-renames")) { solved = true; box.put("a","both\n"); box.git("add","a"); }
         return real.read(...asked);
     });
     const now = await f.status().finally(() => read.mockImplementation(real.read));

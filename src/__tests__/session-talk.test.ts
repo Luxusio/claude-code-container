@@ -14,7 +14,7 @@ import { claudeLine } from "../talk/domain/claude.js";
 import { codexLine } from "../talk/domain/codex.js";
 import { isUnanswered, talk } from "../talk/domain/entry.js";
 import { matching, mention } from "../talk/domain/find.js";
-import { asWords, isCommand, saidWords } from "../slash-words.js";
+import { asWords, isCommand, saidWords } from "../slash/domain/index.js";
 import { filesIn, plainName, spoken, withFiles } from "../talk/domain/files.js";
 import { madeBy } from "../../web/threads/model.js";
 import { beganOtherwise, cutOff, doingNow, parts, pending, summary, verbOf } from "../../web/talk/model.js";
