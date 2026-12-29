@@ -23,7 +23,8 @@ const none = {local:"컨테이너에서 실행하는 세션의 앱만 볼 수 �
     shared:"이 컨테이너는 컴퓨터의 네트워크를 함께 써서 AI가 브라우저로 연 페이지는 여기에 나오지 않습니다. 웹 앱은 그 주소를 이 컴퓨터의 브라우저에서 여세요. 리눅스 앱을 켜면 여기에서 보고 누를 수 있습니다."};
 /** Nothing tells when an app starts. Who waits for one before an empty panel sees it soon. */
 const looks = {waiting:3000,shown:15_000};
-const endings: Record<string,string> = {taken:"다른 창에서 이 화면을 열었습니다.","page-closed":"앱의 페이지가 닫혔습니다.","page-crashed":"앱의 페이지가 멈췄습니다."};
+const endings: Record<string,string> = {taken:"다른 창에서 이 화면을 열었습니다.","page-closed":"앱의 페이지가 닫혔습니다.","page-crashed":"앱의 페이지가 멈췄습니다.",
+    "page-undrawn":"페이지가 아직 아무것도 그리지 않아 보여 줄 화면이 없습니다. 열리자마자 질문 창을 띄웠을 수 있으니, AI에게 그 창에 답하라고 한 뒤 다시 여세요."};
 const nameOf = (s: Screen) => s.title || s.address || (s.kind === "x11" ? "리눅스 화면" : "이름 없는 화면");
 
 export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: Scope): Panel => {
