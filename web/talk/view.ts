@@ -26,6 +26,7 @@ import { h } from "../ui/element";
 import { loading } from "../ui/molecules/empty";
 import { details } from "../ui/molecules/layout";
 import { borrowedPicture } from "../borrow/picture";
+import { openingQuestion } from "../terminal/opening";
 import { answerAsk, askCard } from "./ask";
 import { openFile, openPictures, pinMark, type Receiver } from "./viewer";
 import { parts, beganOtherwise, cutOff, doingNow, failureOf, pending, summary, verbOf, type Answer, type Own, type Part } from "./model";
@@ -461,6 +462,22 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         if (handed?.id !== id) { handed = {id,at:Date.now()}; setTimeout(draw,5000); }
         return Date.now() - handed.at >= 5000;
     }
+    /** What its CLI asks in its terminal, while something here waits for that. */
+    interface Screen { session: string; end: AbortController; asks?: string }
+    let screen: Screen | undefined;
+    function leaveScreen() { screen?.end.abort(); screen = undefined; }
+    function askedThere(wanted: boolean) {
+        if (!wanted || !visible || !session) { leaveScreen(); return undefined; }
+        if (screen) return screen.asks;
+        const of = session, own: Screen = screen = {session:of.id,end:new AbortController()};
+        void import("../terminal/screen").then(({followScreen}) => followScreen(app.request,of,text => {
+            const asks = openingQuestion(of.refs.runtime,text)?.title;
+            if (asks === own.asks) return;
+            own.asks = asks;
+            draw();
+        },own.end.signal),app.failed);
+        return undefined;
+    }
     // The user looks at the end, and stays there while pictures get their height or the box below grows. Only scrolling up ends that.
     const end = atEnd(log,60);
     // A picture that grows leaves the size of the page as it is, so both are watched.
@@ -515,17 +532,18 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         // It had arrived before the earlier page ended.
         for (const own of arrived) mine.own.delete(own.id);
         if (arrived.length) rooms.save();
+        const there = askedThere(runs && !now.asks?.length && (waits || open.some(isHeld)));
         // Its program may end before it says a word, for example because it could not be installed. Then nothing more comes of what was said.
         const slow = begins && !waits && open.length > 0 && isSlow();
         const isDead = (own: (typeof open)[number]) => (own.state === "sending" || own.state === "unsure") && own.session !== undefined && own.session === session?.id && (session.state === "exited" || session.state === "lost");
-        for (const own of open) put("own:" + own.id,own.state + isDead(own) + isHeld(own) + canSay + begins + waits + slow + opening?.held + (own.failed ?? ""),() => {
+        for (const own of open) put("own:" + own.id,own.state + isDead(own) + isHeld(own) + canSay + begins + waits + slow + (there ?? "") + opening?.held + (own.failed ?? ""),() => {
             // Whoever sees it go and closes the page at once must not find it again.
             const drop = button("지우기",async () => { if (await takeBack(own,target(),isDead(own))) { await settled(); draw(); } },{kind:"quiet"});
             const again = canSay && button(own.state === "kept" ? "보내기" : "다시 보내기",() => repeat(own,target(),isDead(own)),{kind:"quiet"});
             const note = own.state === "failed" ? [own.failed!,!own.isCommand && nextButton(app,own.next,place()),own.isCommand ? !!session && button("터미널 열기",acts.terminal,{kind:"quiet"}) : again,drop] : isDead(own) ? ["답하기 전에 프로그램이 끝났습니다" + (session!.exitCode ? " (종료 코드 " + session!.exitCode + ")" : "") + ". 터미널에 까닭이 남아 있습니다.",button("까닭 보기",acts.terminal,{kind:"quiet"}),again,drop] : (own.state === "unsure" || own.state === "sending") && begins ? slow ? ["아직 시작하는 중입니다. 도구를 처음 설치하면 몇 분 걸릴 수 있습니다. 시작하면 전달합니다.",button("터미널 열기",acts.terminal,{kind:"quiet"})] : [waits ? "터미널에서 먼저 답하면 전달됩니다." : "시작하면 전달합니다."] : own.state === "unsure" ? ["전달됐는지 확인하지 못했습니다.",again,drop]
                 : own.state === "refused" ? ["세션이 이 말을 받지 않았습니다. 직접 만든 훅이 막았다면 터미널에 까닭이 있습니다.",button("까닭 보기",acts.terminal,{kind:"quiet"}),again,drop]
                 : own.state === "kept" ? ["앞의 일이 끊겨 보내지 않았습니다.",again,drop]
-                : isHeld(own) ? ["아직 전달되지 않았습니다. 터미널에서 하는 일이 끝나거나 거기 열려 있는 목록이나 창을 닫으면 전달됩니다.",button("터미널 열기",acts.terminal,{kind:"quiet"})]
+                : isHeld(own) ? [there ? there + ". 터미널에서 답하면 전달됩니다." : "아직 전달되지 않았습니다. 터미널에서 하는 일이 끝나거나 거기 열려 있는 목록이나 창을 닫으면 전달됩니다.",button("터미널 열기",acts.terminal,{kind:"quiet"})]
                 : own.state === "waiting" && now.busy ? ["지금 하는 일이 끝나면 전달합니다",drop] : own.state === "sending" ? [opening?.held ? "아직 보내지 않았습니다. 아래에서 고르면 보냅니다." : own.opens ? "대화를 시작하는 중입니다. 처음에는 조금 걸릴 수 있습니다." : "보내는 중"] : [];
             return h("div",{class:"talk-own"},...words(own.text),note.length > 0 && h("div",{class:"talk-note"},h("span",{class:"ui-quiet"},note[0]),...note.slice(1)));
         });
@@ -537,7 +555,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         for (const element of [...log.children]) if (!wanted.includes(element as HTMLElement)) element.remove();
         for (const [i,element] of wanted.entries()) if (log.children[i] !== element) keepPut(log,element,log.children[i] ?? null);
         if (back !== undefined) { end.stuck = false; log.scrollTop = back; back = undefined; } else end.keep();
-        setText(status,!runs ? !session || opening ? "" : sessionState(session).label : waits ? now.entries?.length || now.asks?.length ? "승인이나 답변을 기다립니다" : "시작하기 전에 답할 것이 있습니다. 로그인, 폴더 확인, 도구 설정일 수 있습니다" : (now.listens ? now.busy : session!.activity?.state === "working")
+        setText(status,!runs ? !session || opening ? "" : sessionState(session).label : waits ? there ?? (now.entries?.length || now.asks?.length ? "승인이나 답변을 기다립니다" : "시작하기 전에 답할 것이 있습니다. 로그인, 폴더 확인, 도구 설정일 수 있습니다") : (now.listens ? now.busy : session!.activity?.state === "working")
             && !open.some(isHeld) ? doingNow(now.entries?.at(-1)) : "");
         look.hidden = !waits || !runs || !!now.asks?.length;
         stop.hidden = !now.busy || waits || !runs;
@@ -595,6 +613,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     /** Reads while the session is on screen, also behind its terminal: only the answer tells whether there is a conversation. */
     function sync() {
         const wanted = visible && session ? session.id : undefined;
+        if (root.hidden || screen?.session !== wanted) leaveScreen();
         if (wanted === followed) return;
         asking?.abort();
         followed = wanted;
@@ -637,6 +656,6 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         move:(from: string, to: string) => { conversations.move(from,to); },
         /** What was written for a session that the user removed cannot be reached any more, so it is no reason to ask. */
         dirty:() => rooms.written((id,{project}) => project === undefined || id === hereId() || page().store.listed(project) !== "read" || !!page().store.session(project,id)) || drafts.written(),
-        dispose() { asking?.abort(); clearTimeout(again); conversations.views.delete(moved); if (!conversations.views.size) { conversations.end(); shared = undefined; } for (const p of pictures.values()) void p.then(url => { if (url) URL.revokeObjectURL(url); }); },
+        dispose() { asking?.abort(); leaveScreen(); clearTimeout(again); conversations.views.delete(moved); if (!conversations.views.size) { conversations.end(); shared = undefined; } for (const p of pictures.values()) void p.then(url => { if (url) URL.revokeObjectURL(url); }); },
     };
 }
