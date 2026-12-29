@@ -50,6 +50,13 @@ export function setTip(element: HTMLElement, text = "") {
     if (!listening) listen();
 }
 
+/** Where the user pressed last. What a click draws anew under the resting pointer is no other thing to explain. */
+let pressed: {x: number; y: number} | undefined;
+/** Whether the pointer has not moved since the user pressed. */
+export function resting(event: PointerEvent) {
+    if (pressed && Math.hypot(event.clientX - pressed.x,event.clientY - pressed.y) > 6) pressed = undefined;
+    return !!pressed;
+}
 let listening = false, over: HTMLElement | undefined, timer = 0, last = 0;
 const cutOff = (element: Element): boolean => element.scrollWidth > element.clientWidth + 1 || [...element.children].some(cutOff);
 /** The nearest element around `from` that has something to add. */
@@ -74,13 +81,10 @@ function turnTo(next: HTMLElement | undefined, silent = false) {
 function listen() {
     listening = true;
     const quiet = () => { clearTimeout(timer); if (over) hideTip(over); };
-    /** Where the user pressed last. What a click draws anew under the resting pointer is no other thing to explain. */
-    let pressed: {x: number; y: number} | undefined;
     document.addEventListener("pointerdown",event => { pressed = {x:event.clientX,y:event.clientY}; },{capture:true,passive:true});
     document.addEventListener("pointerover",event => {
         if (event.pointerType === "touch") return;
-        if (pressed && Math.hypot(event.clientX - pressed.x,event.clientY - pressed.y) > 6) pressed = undefined;
-        turnTo(tipped(event.target),!!pressed);
+        turnTo(tipped(event.target),resting(event));
     });
     document.addEventListener("pointerout",event => { if (!event.relatedTarget) turnTo(undefined); });
     // With the keyboard only what has no words of its own.

@@ -1,6 +1,6 @@
 import { h, mark, type Child } from "../element";
 import { icon } from "./icon";
-import { described, hideTip, renewTip, setTip, showTip } from "./tip";
+import { described, hideTip, renewTip, resting, setTip, showTip } from "./tip";
 
 type Press = (event: MouseEvent) => unknown;
 export interface ButtonState {
@@ -57,7 +57,7 @@ function build(name: string, content: Child[], onpress: Press | undefined, {subm
         const reason = reasonOf(button);
         if (reason) showTip(button,reason);
     }
-    button.addEventListener("pointerenter",explain);
+    button.addEventListener("pointerenter",event => { if (!resting(event)) explain(); });
     button.addEventListener("focus",() => { if (button.matches(":focus-visible")) explain(); });
     for (const end of ["pointerleave","blur"]) button.addEventListener(end,() => hideTip(button));
     button.addEventListener("keydown",event => { if (event.key === "Escape") hideTip(button); });
