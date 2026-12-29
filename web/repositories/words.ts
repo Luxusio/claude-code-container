@@ -28,7 +28,6 @@ register("repository",{...taken,...withTraces({
     "address-taken":"CCC가 이 주소의 저장소를 이미 따로 복제해 두었습니다. 그 저장소를 쓰려면 원격 저장소 추가를 누르고 이 주소를 입력하세요.",
     "login-required":"이 컴퓨터의 Git 로그인으로 저장소를 열 수 없습니다. 평소 쓰는 Git 또는 SSH 로그인을 확인하세요.",
     "host-unknown":"SSH가 아직 이 서버를 모릅니다. 터미널에서 한 번 접속해 서버 키를 확인하세요.",
-    "remote-unreachable":"원격 저장소를 읽을 수 없습니다. 주소와 네트워크를 확인하세요.",
     "source-missing":"CCC가 복제한 원본 폴더가 없어졌습니다. ~/.ccc/repositories에 되돌려 놓은 뒤 다시 시도하세요.",
     "git-missing":"Git을 찾을 수 없습니다. Git을 설치한 뒤 다시 시도하세요.",
     "files-changed":"시작 커밋과 내용이 다른 파일이 있습니다. 그대로 이어서 준비하면 덮어쓰게 됩니다. 파일을 옮기거나 지운 뒤 다시 시도하세요.",
@@ -56,6 +55,8 @@ register("repository",{...taken,...withTraces({
     "unknown-provider":"이 저장소 서비스는 지금 사용할 수 없습니다. 설정에서 연결을 확인하세요.",
     unconfirmed:"끝났는지 확인하지 못했습니다. 목록에서 현재 상태를 확인하세요.",
 }),
+    // `passage`: what the network on the way needs, as the server says it.
+    "remote-unreachable":details => (typeof details.passage === "string" ? details.passage : "원격 저장소를 읽을 수 없습니다. 주소와 네트워크를 확인하세요.") + traces(details),
     // `to`: where a link in the Git folder leads. The Git panel can allow it. Anything else there has to go.
     "not-permitted":{next:{label:"변경 열기",panel:"git"},text:({path,to}) => !path ? "이 저장소에서 Git이 안전하게 쓸 수 없는 항목을 찾았습니다. 바꾼 것은 없습니다. 저장소의 .git 폴더를 확인하세요."
         : to ? "이 저장소의 .git 안에 있는 링크 때문에 Git이 저장소 밖의 파일을 바꾸게 됩니다. 바꾼 것은 없습니다. 변경 화면에서 아무 작업이나 실행해 링크를 확인하고 허용하거나, 링크를 지운 뒤 다시 시도하세요.\n링크: " + path + " → " + to

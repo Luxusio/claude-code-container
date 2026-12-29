@@ -6,7 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { isHeld } from "../../git/adapters/files.js";
 import type { Args } from "../../git/adapters/process.js";
 import { aliases, entries, hiddenEdits, worktreeList, type Entry, type Read } from "../../git/adapters/reading.js";
-import { connectionProblem } from "../../git/domain/connection.js";
+import { connectionProblem, passageProblem } from "../../git/domain/connection.js";
 import { parseTodo } from "../../git/domain/porcelain.js";
 import { RepositoryError, type Base } from "../domain/index.js";
 import { drives } from "../../project/adapters/drives.js";
@@ -22,10 +22,10 @@ const change = (common: string, args: Args) => view({directory:common,common},un
 const remotes = {GIT_ALLOW_PROTOCOL:"file:http:https:ssh"};
 
 function remoteFailure(err: string) {
-    const reason = explain(err), problem = connectionProblem(err);
+    const reason = explain(err), problem = connectionProblem(err), passage = passageProblem(err);
     if (problem === "login-required") return new RepositoryError("login-required","Git has no working login for this repository. Sign in with your usual Git or SSH setup, then try again.");
     if (problem === "host-unknown") return new RepositoryError("host-unknown","SSH does not know this server yet. Connect to it once in a terminal and check its key.");
-    return new RepositoryError("remote-unreachable","The remote repository could not be read. " + reason);
+    return new RepositoryError("remote-unreachable","The remote repository could not be read. " + reason,passage ? {passage} : undefined);
 }
 
 /** Undefined only if Git says with exit code 1 that there is no such thing. With any other code it could not look, which proves nothing. */
