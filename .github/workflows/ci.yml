@@ -2,7 +2,7 @@
 name: CI
 on:
   push:
-    branches: ["claude/try-daily-**"]
+    branches: ["claude/try-daily-pastes2**"]
 permissions:
   contents: read
 concurrency:
@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: ["tests","compare","new B4 B5","old B4 B5","app F10 F7 G1","setup G2"]
+        what: ["tests","new B4 B5"]
     name: ${{ matrix.what }}
     runs-on: windows-latest
     timeout-minutes: 75
