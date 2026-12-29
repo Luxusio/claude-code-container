@@ -126,7 +126,7 @@ export const createThreadFeature: FeatureFactory = context => {
     }
     const given = (text: string) => fitsCommand(text) ? {prompt:{text,mode:"terminal" as const}} : {};
     /** Opens the main session with the words of the user: the earlier conversation where that is possible, else a new one. */
-    async function begin(project: string, tool: "claude" | "codex", words: string, requestId: string, earlier: Awaited<ReturnType<typeof threads.earlier>>, here: boolean) {
+    async function begin(project: string, tool: "claude" | "codex", words: string, requestId: string, earlier: Awaited<ReturnType<typeof threads.earlier>>, here: boolean, opener?: {from: string; client: string}) {
         const conversation = earlier?.tool !== tool ? undefined : earlier.talk?.id ?? earlier.conversation ?? services.accounts?.conversationsOf?.([earlier.session!.id]).get(earlier.session!.id);
         const goesOn = earlier && conversation !== undefined ? earlier : undefined, {environment,profile} = here ? {environment:"local",profile:"default"} : usual(project);
         const at = goesOn ? placeOf(project,goesOn) : {project,environment,profile};
@@ -138,6 +138,8 @@ export const createThreadFeature: FeatureFactory = context => {
             ({id} = await opening(project,project,() => sessions.start({project,runtime:tool,origin:"user",...size,requestId,linked:true,...more,environment,...(environment === "docker" ? {profile} : {})})));
         }
         threads.setMain(project,id,tool,conversation);
+        if (opener) openedMain.set(project,{session:id,from:opener.from,tool,client:opener.client});
+        else openedMain.delete(project);
         if (!fitsCommand(text)) await enter(at.project,id,text,requestId);
         return {session:id,project:at.project};
     }
@@ -184,6 +186,8 @@ export const createThreadFeature: FeatureFactory = context => {
     }
     /** What each request led to. A repeated request says nothing twice. */
     const done = new Map<string,Promise<{session: string; project: string}>>(), turns = new Map<string,Promise<unknown>>();
+    /** Most recent main session opened by `threadSay`, so quick back-to-back messages from the same window enter it without triggering `main-changed`. */
+    const openedMain = new Map<string,{session: string; from: string; tool: "claude" | "codex"; client: string}>();
     /** The session that a request has opened already, perhaps for a server that ended before it could answer. Its first words went with it. */
     async function openedBy(project: string, requestId: string) {
         for (const id of family(project,known())) for (const s of (await sessions.list(id)).sessions)
@@ -191,21 +195,23 @@ export const createThreadFeature: FeatureFactory = context => {
         return undefined;
     }
     /** Whether the main conversation/session the page last saw matches the current continuing main. */
-    function matchesMain(earlier: Awaited<ReturnType<typeof threads.earlier>>, seen: string) {
+    function matchesMain(earlier: Awaited<ReturnType<typeof threads.earlier>>, seen: string, seenSession?: string) {
         const has = !!earlier && !earlier.empty;
         if (seen === "") return !has;
         if (!has) return false;
+        if (seenSession !== undefined && earlier.runs && earlier.session !== undefined
+            && (earlier.session.id === seenSession || earlier.session.restored === seenSession)) return true;
         const knownIds = new Set([earlier.talk?.id,earlier.conversation,earlier.session?.id,
             earlier.session && services.accounts?.conversationsOf?.([earlier.session.id]).get(earlier.session.id),
             earlier.session?.restored].filter((id): id is string => id !== undefined));
         return knownIds.has(seen);
     }
     /** One after the other: the second message must not open a second main session. */
-    function say(project: string, thread: string | undefined, tool: "claude" | "codex" | undefined, text: string, requestId: string, here = false, expectedMain?: string) {
+    function say(project: string, thread: string | undefined, tool: "claude" | "codex" | undefined, text: string, requestId: string, here = false, expectedMain?: string, expectedSession?: string, client?: string) {
         const known = done.get(requestId);
         if (known) return known;
         const place = project + " " + (thread ?? "");
-        const own = (turns.get(place) ?? Promise.resolve()).catch(() => { /* Its sender heard of it. */ }).then(() => sayOnce(project,thread,tool,text,requestId,here,expectedMain));
+        const own = (turns.get(place) ?? Promise.resolve()).catch(() => { /* Its sender heard of it. */ }).then(() => sayOnce(project,thread,tool,text,requestId,here,expectedMain,expectedSession,client));
         turns.set(place,own);
         done.set(requestId,own);
         // It can be tried again with the same number.
@@ -214,14 +220,17 @@ export const createThreadFeature: FeatureFactory = context => {
         for (const old of [...turns.keys()].slice(0,-200)) turns.delete(old);
         return own;
     }
-    async function sayOnce(project: string, thread: string | undefined, tool: "claude" | "codex" | undefined, text: string, requestId: string, here: boolean, expectedMain?: string): Promise<{session: string; project: string}> {
+    async function sayOnce(project: string, thread: string | undefined, tool: "claude" | "codex" | undefined, text: string, requestId: string, here: boolean, expectedMain?: string, expectedSession?: string, client?: string, openerFrom = expectedMain): Promise<{session: string; project: string}> {
         const made = await openedBy(project,requestId);
         if (made) {
             const {session} = made;
             // Longer words did not fit into its command line. Under the same number the session takes them once.
             const words = await handover(project,placeOf(made.project,{session}),text);
             // It ended before it took them. Sent again, they open another session.
-            if (isOver(session) && session.mode !== "pipe" && !await threads.took(session,words)) return sayOnce(project,thread,tool,text,nextId(requestId),here,expectedMain);
+            if (isOver(session) && session.mode !== "pipe" && !await threads.took(session,words)) {
+                const nextMain = thread === undefined && threads.isMain(project,session.id) ? undefined : expectedMain;
+                return sayOnce(project,thread,tool,text,nextId(requestId),here,nextMain,expectedSession,client,openerFrom);
+            }
             const chosen: "claude" | "codex" = session.refs.runtime === "codex" ? "codex" : session.refs.runtime === "claude" ? "claude" : (tool ?? threads.toolOf(project));
             if (thread === undefined && !threads.isMain(project,session.id)) threads.setMain(project,session.id,chosen);
             if (session.state === "running" && !fitsCommand(words)) await enter(made.project,session.id,words,requestId);
@@ -229,16 +238,23 @@ export const createThreadFeature: FeatureFactory = context => {
         }
         if (thread !== undefined) return inThread(project,thread,text,requestId);
         const earlier = await threads.earlier(project), hasMain = !!earlier && !earlier.empty;
-        const chosen: "claude" | "codex" = tool ?? (hasMain && earlier.tool === "codex" ? "codex" : hasMain && earlier.tool === "claude" ? "claude" : threads.toolOf(project));
-        if (expectedMain !== undefined && hasMain && !matchesMain(earlier,expectedMain) && (tool === undefined || earlier.tool !== chosen))
-            throw new ServerError("main-changed","다른 창에서 메인 대화가 바뀌었습니다. 바뀐 대화를 확인한 뒤 다시 보내세요.");
+        const chosen: "claude" | "codex" = tool ?? (earlier?.tool === "codex" ? "codex" : earlier?.tool === "claude" ? "claude" : threads.toolOf(project));
+        if (expectedMain !== undefined) {
+            const mine = client !== undefined ? openedMain.get(project) : undefined;
+            const sameWindow = !!mine && hasMain && earlier.runs && earlier.session?.id === mine.session
+                && mine.client === client && mine.from === expectedMain && mine.tool === chosen;
+            if (!matchesMain(earlier,expectedMain,expectedSession) && !sameWindow)
+                throw new ServerError("main-changed","다른 창에서 메인 대화가 바뀌었습니다. 바뀐 대화를 확인한 뒤 다시 보내세요.");
+        } else if (hasMain && tool !== undefined && earlier.tool !== tool) {
+            throw new ServerError("main-changed","다른 창에서 메인 대화가 바뀌었거나 이전 화면입니다. 페이지를 새로고침한 뒤 다시 보내세요.");
+        }
         noCommand(chosen,text);
         if (earlier?.session && earlier.runs && earlier.tool === chosen) {
             const at = placeOf(project,earlier);
             await enter(at.project,earlier.session.id,await handover(project,at,text),requestId);
             return {session:earlier.session.id,project:at.project};
         }
-        return begin(project,chosen,text,requestId,earlier,here);
+        return begin(project,chosen,text,requestId,earlier,here,openerFrom !== undefined && client !== undefined ? {from:openerFrom,client} : undefined);
     }
     let stop: (() => void) | undefined;
     return {
@@ -248,7 +264,9 @@ export const createThreadFeature: FeatureFactory = context => {
             /** What the user writes in the main conversation. The first words open its session, so looking at a project costs nothing. */
             threadSay:action(z.strictObject({project,thread:thread.optional(),tool:z.enum(["claude","codex"]).optional(),text:words,requestId:z.uuid(),
                 /** Main conversation/session the page last saw, or "" if none, so a stale window does not silently replace a newer main. */ main:z.string().max(200).optional(),
-                /** A new main session runs on this computer, because the user chose that when its container was not ready. */ here:z.boolean().optional()}),({project,thread,tool,text,requestId,here,main}) => say(project,thread,tool,text,requestId,here,main)),
+                /** Running main session the page last saw, so `/clear` in that terminal does not trigger a false main-changed refusal. */ mainSession:z.string().max(200).optional(),
+                /** Window/tab identifier so back-to-back messages from the same window enter the main session it just opened. */ client:z.string().max(200).optional(),
+                /** A new main session runs on this computer, because the user chose that when its container was not ready. */ here:z.boolean().optional()}),({project,thread,tool,text,requestId,here,main,mainSession,client}) => say(project,thread,tool,text,requestId,here,main,mainSession,client)),
             /** What was said in a thread that is not open. */
             threadTalk:reading(z.strictObject({project,thread}),async ({project,thread}) => {
                 const talk = await threads.talk(project,thread), shown = family(project,known()).flatMap(id => services.talk?.shown(id,{conversation:thread}) ?? []).sort((a,b) => a.at - b.at);

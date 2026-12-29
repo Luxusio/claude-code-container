@@ -51,6 +51,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     const ownRead = new Map<string,Read>(), readingFor = new Map<string,Promise<Read | undefined>>(), ensureInflight = new Map<string,Promise<Read>>(), readSeq = new Map<string,number>();
     const nextSeq = (of: string) => { const n = (readSeq.get(of) ?? 0) + 1; readSeq.set(of,n); return n; };
     const closed = new AbortController(), activePrepares = new Set<() => void>(), pastMain = new Map<string,string>();
+    const lastMain = new Map<string,{session?: string; conversation?: string; tool?: string}>();
     let project: Project | undefined, visible = false, disposed = false, read: Read | undefined, drawnAbout = "", focusMain = false;
     let shownMain: Session | undefined, shownThread: Session | undefined, lastShown = "";
     const place = () => { const id = project?.id ?? "", found = places.get(id) ?? {tab:"threads",done:false,side:false}; places.set(id,found); return found; };
@@ -117,6 +118,20 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     }) : undefined;
     resizer?.observe(root);
 
+    function syncMainRoom(of: string, value: Read) {
+        const next = value.main ? {session:value.main.session,conversation:value.main.talk?.id ?? value.main.conversation,tool:value.main.tool} : undefined;
+        const prev = lastMain.get(of);
+        const nextSession = next?.session, ownSession = sessionOf(nextSession,of);
+        const sameConversation = !prev || (!!next && (
+            (prev.session !== undefined && (prev.session === nextSession || ownSession?.restored === prev.session))
+            || (prev.conversation !== undefined && prev.conversation === next.conversation)
+            || (nextSession === undefined && prev.tool === next.tool && (prev.conversation === undefined || next.conversation === undefined))
+        ));
+        if (next) lastMain.set(of,next); else lastMain.delete(of);
+        talk.prune("main " + of,own => own.session === undefined
+            || (nextSession !== undefined ? (own.session === nextSession || ownSession?.restored === own.session)
+                : !!next && sameConversation),!sameConversation);
+    }
     const reading = createReading(app), threads = reading.reader<string,Read>({
         of:() => project?.id,place:failedPlace,waiting:"",
         read(id,signal) {
@@ -131,6 +146,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
             if (value && project) {
                 ownRead.set(project.id,value);
                 if (continuesMain(value.main) && places.get(project.id)?.tool === value.main!.tool) delete places.get(project.id)!.tool;
+                syncMainRoom(project.id,value);
             }
             // A new conversation gets its own id with the first answer of its tool. What was written for it goes along.
             for (const {id,session} of value?.threads ?? []) if (session !== undefined && session !== id) {
@@ -166,7 +182,8 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
             if (readSeq.get(of) === seq) {
                 ownRead.set(of,value);
                 if (continuesMain(value.main) && places.get(of)?.tool === value.main!.tool) delete places.get(of)!.tool;
-                if (project?.id === of && !read) { read = value; draw(); }
+                syncMainRoom(of,value);
+                if (project?.id === of) { read = value; draw(); }
             }
             return value;
         });
@@ -274,14 +291,16 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         });
     }
     /** The user goes on in a conversation. The answer names the session that shows it from now on. */
-    async function say(send: Send, of: string, params: {thread?: string; tool?: Tool}, requestId: string, text: string) {
-        let chosen = params.tool, seenMain: string | undefined;
+    async function say(send: Send, of: string, params: {thread?: string}, requestId: string, text: string) {
+        let chosen: Tool | undefined, seenMain: string | undefined, seenSession: string | undefined;
         if (params.thread === undefined) {
             const known = await ensureRead(of), hasMain = continuesMain(known?.main);
             seenMain = hasMain ? mainIdOf(known!.main!) : "";
-            if (chosen === undefined && !hasMain) chosen = toolOf(of,known);
+            seenSession = hasMain ? known!.main!.session : undefined;
+            chosen = toolOf(of,known);
         }
-        const sentParams = {...params,...(chosen ? {tool:chosen} : {}),...(seenMain !== undefined ? {main:seenMain} : {})};
+        const client = page().terminal?.client;
+        const sentParams = {...params,...(chosen ? {tool:chosen} : {}),...(seenMain !== undefined ? {main:seenMain} : {}),...(seenSession ? {mainSession:seenSession} : {}),...(params.thread === undefined && client ? {client} : {})};
         const run = (here = false) => send<{session: string; project: string}>("threadSay",{project:of,...sentParams,requestId,text,...(here ? {here} : {})});
         const {session,project:opened} = await run().catch(async (error: unknown) => {
             const code = (error as {code?: string}).code;
@@ -295,7 +314,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
             ownRead.delete(of);
             await Promise.all([store.load(),project?.id === of && visible ? threads.refresh() : ensureRead(of,true).catch(() => undefined)]);
             const known = ownRead.get(of) ?? await ensureRead(of).catch(() => undefined);
-            if (params.thread === undefined && seenMain !== undefined && known && !matchesMain(known.main,seenMain))
+            if (params.thread === undefined && seenMain !== undefined && known && !matchesMain(known.main,seenMain,seenSession))
                 throw new RequestError("main-changed","다른 창에서 메인 대화가 바뀌었습니다. 바뀐 대화를 확인한 뒤 다시 보내세요.",undefined,{kind:"state",action:"threadSay"});
             const thread = params.thread === undefined ? undefined : known?.threads.find(t => t.id === params.thread);
             // With another tool a new main conversation begins, wherever the one so far works.
@@ -311,7 +330,10 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
             await store.loadSessions(opened);
             if (project?.id === of) await threads.refresh();
         } finally {
-            if (params.thread === undefined && params.tool !== undefined && places.get(of)?.tool === params.tool) delete places.get(of)!.tool;
+            if (params.thread === undefined && chosen !== undefined && places.get(of)?.tool === chosen) {
+                delete places.get(of)!.tool;
+                if (project?.id === of) draw();
+            }
         }
         return session;
     }
@@ -553,19 +575,21 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         return h("article",{class:"thread-ask"},from,ask ? askCard(ask,{terminal:() => { inTerminal(thread.session); },decide:(allow,answers) => change("물음에 답하기","talkAnswer",{project:thread.project ?? of,session:thread.session,id:ask.id,allow,...(answers ? {answers} : {})})})
             : h("div",{class:"thread-words"},h("p",{},lineOf(thread)),button("답하기",() => { show(thread); })));
     }
-    /** The tool that the next words go to: what the user chose here, that of the main conversation, or what they used last. */
+    /** The single tool shown in the picker and sent with the next message: explicit user pick, main conversation's tool (even if empty), or usual available tool. */
     function toolOf(of: string, known: Read | undefined): Tool {
+        const picked = places.get(of)?.tool;
+        if (picked) return picked;
+        const mainTool = known?.main?.tool;
+        if (mainTool === "claude" || mainTool === "codex") return mainTool;
         const options = store.options(), usual = lastChoice(of,{tool:options.defaultTool,environment:"",profile:""}).runtime;
-        const mainTool = continuesMain(known?.main) ? known!.main!.tool : undefined;
-        // A conversation that is there goes on, also if its tool is missing now. The answer of its start says what to do.
-        return toolFor(mainTool ? {...options,missing:[]} : options,[places.get(of)?.tool,mainTool,usual]);
+        return toolFor(options,[usual]);
     }
     function drawMain(focus: boolean) {
-        const of = project!, chosen = place().tool, now = read ? toolOf(of.id,read) : chosen, key = "main " + of.id;
-        if (now && tool.getAttribute("aria-expanded") !== "true") tool.value = now;
-        const other = continuesMain(read?.main) && chosen !== undefined && read!.main!.tool !== chosen;
+        const of = project!, now = read ? toolOf(of.id,read) : place().tool, key = "main " + of.id;
+        if (now && tool.value !== now) tool.value = now;
+        const other = continuesMain(read?.main) && now !== undefined && read!.main!.tool !== now;
         warning.hidden = !other;
-        if (other) warning.textContent = "보내면 " + names[chosen!] + "로 새 메인 대화가 시작됩니다. 지금 대화는 스레드로 남습니다.";
+        if (other) warning.textContent = "보내면 " + names[now!] + "로 새 메인 대화가 시작됩니다. 지금 대화는 스레드로 남습니다.";
         const talkOf = read?.main?.talk, known = talkOf && past(of.id,talkOf.id,String(talkOf.at));
         // What is said from now on is not in there.
         const prevMain = pastMain.get(of.id);
@@ -574,8 +598,8 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         shownMain = own;
         talk.show(own,true,focus,{key,held:isHeld(key),project:of.id,placeholder:of.name + "에 말하기",tools:read ? tool : undefined,
             empty:"할 일을 말하면 알맞은 스레드에 맡기고, 끝나면 여기서 알려 드립니다." + (read?.threads.length ? "\n전에 나눈 대화도 스레드 목록에서 그대로 이어갈 수 있습니다." : ""),
-            ...(read && (!read.main || read.main.empty && !sessionOf(read.main.session)) ? {entries:[]} : known ? {entries:known.entries,more:known.more,shown:known.shown} : {}),...(chosen ? {tool:chosen} : {}),
-            say:(id,text,send,by) => say(send,of.id,{...(by ? {tool:by as Tool} : {})},id,text)});
+            ...(read && (!read.main || read.main.empty && !sessionOf(read.main.session)) ? {entries:[]} : known ? {entries:known.entries,more:known.more,shown:known.shown} : {}),
+            say:(id,text,send) => say(send,of.id,{},id,text)});
     }
     function drawThread(focus: boolean) {
         const listed = current(), of = project!, at = place(), known = at.seen && [at.seen.id,at.seen.session].includes(at.thread) ? at.seen : undefined;

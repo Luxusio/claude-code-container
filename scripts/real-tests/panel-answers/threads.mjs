@@ -258,16 +258,16 @@ export const parts = {
         await t.on("threadTalk",{held:true});
         await t.answer(firstRead.number,read([],{main:{talk:{id:"m",at:1,runtime:"codex",environment:"local",profile:"default",checkout:"cp"},tool:"codex",runs:false}}));
         const sent = await t.open("threadSay");
-        assert.equal(sent.params.tool,undefined,"continuing existing main without explicit override omits tool");
+        assert.equal(sent.params.tool,"codex","sends the exact shown main tool");
         assert.equal(sent.params.main,"m");
-        // If that send fails while conversation entries are still loading (!now), retry and delete buttons appear and retry still targets main "m" without pinning a tool.
+        // If that send fails while conversation entries are still loading (!now), retry and delete buttons appear and retry still targets main "m" with the shown tool.
         await t.fail(sent.number,{code:"offline",kind:"outside",text:"연결이 끊겼습니다."});
         const retry = main.getByRole("button",{name:"다시 보내기"});
         await retry.waitFor();
         assert.equal(await main.getByRole("button",{name:"지우기"}).count(),1);
         await retry.click();
         const second = await t.open("threadSay");
-        assert.equal(second.params.tool,undefined);
+        assert.equal(second.params.tool,"codex");
         assert.equal(second.params.main,"m");
     },
     async "after a main session exits before starting a conversation, this computer can still be chosen and conversation-unknown is explained"(t) {
@@ -358,20 +358,20 @@ export const parts = {
         const {news} = await begin(t,read([],{main:{talk:claudeTalk,tool:"claude",runs:false}}));
         const main = t.page.locator(".thread-main"), field = main.getByLabel("세션에 할 말");
         await t.on("threadSay",{held:true});
-        // H4: sending on continuing main without picking a tool omits `tool` and passes `main: "c1"`.
+        // H4: sending on continuing main sends exact shown tool "claude" and passes `main: "c1"`.
         await field.fill("첫 말");
         await field.press("Enter");
         const first = await t.open("threadSay");
-        assert.deepEqual([first.params.tool,first.params.main],[undefined,"c1"]);
+        assert.deepEqual([first.params.tool,first.params.main],["claude","c1"]);
         // Server rejects with main-changed after another window switched main to Codex c2.
         await t.on("threadRead",{answer:read([],{main:{talk:codexTalk,tool:"codex",runs:false}})});
         await t.fail(first.number,{code:"main-changed",kind:"state",text:"changed"});
         await main.getByText(/다른 창에서 메인 대화가 바뀌었습니다/).waitFor();
         await t.page.waitForFunction(() => document.querySelector(".thread-main .ui-select")?.value === "codex");
-        // H3: clicking 다시 보내기 sends to updated Codex main "c2" without stale tool:"claude".
+        // H3: clicking 다시 보내기 sends to updated Codex main "c2" with shown tool:"codex" (never stale "claude").
         await main.getByRole("button",{name:"다시 보내기"}).click();
         const retried = await t.open("threadSay");
-        assert.deepEqual([retried.params.tool,retried.params.main],[undefined,"c2"]);
+        assert.deepEqual([retried.params.tool,retried.params.main],["codex","c2"]);
         await t.answer(retried.number,{session:"s-c2",project:"p"});
         // L1: explicitly pick Claude -> warning appears -> send with tool:"claude" -> choice clears once carried out!
         await main.locator(".ui-select").click();
@@ -385,7 +385,7 @@ export const parts = {
         await t.on("threadRead",{answer:read([],{main:{talk:claudeNew,tool:"claude",runs:false}})});
         await t.answer(switched.number,{session:"s-c3",project:"p"});
         await t.settle();
-        // Another window now switches main back to Codex c4 -> picker follows Codex without warning, and sending omits tool!
+        // Another window now switches main back to Codex c4 -> picker follows Codex without warning, and sending sends "codex"!
         const codexNew = {id:"c4",at:4,runtime:"codex",environment:"local",profile:"default",checkout:"cp"};
         await news(read([],{main:{talk:codexNew,tool:"codex",runs:false}}));
         assert.equal(await main.locator(".ui-select").evaluate(e => e.value),"codex");
@@ -393,7 +393,7 @@ export const parts = {
         await field.fill("다시 코덱스로");
         await field.press("Enter");
         const afterClear = await t.open("threadSay");
-        assert.deepEqual([afterClear.params.tool,afterClear.params.main],[undefined,"c4"]);
+        assert.deepEqual([afterClear.params.tool,afterClear.params.main],["codex","c4"]);
         // Cold-eyes #1 & #3: if main-changed's refresh fails offline, retry does not replay stale c4; and lacksContainer with changed main fails fast without preparing a container.
         await t.on("threadRead",{failure:{code:"offline",kind:"outside",text:"연결이 끊겼습니다."}});
         await t.fail(afterClear.number,{code:"main-changed",kind:"state",text:"changed"});
@@ -402,7 +402,7 @@ export const parts = {
         await t.on("threadRead",{answer:read([],{main:{talk:claude5,tool:"claude",runs:false}})});
         await main.getByRole("button",{name:"다시 보내기"}).click();
         const afterOffline = await t.open("threadSay");
-        assert.deepEqual([afterOffline.params.tool,afterOffline.params.main],[undefined,"c5"]);
+        assert.deepEqual([afterOffline.params.tool,afterOffline.params.main],["claude","c5"]);
         const codex6 = {id:"c6",at:6,runtime:"codex",environment:"docker",profile:"default",checkout:"cp"};
         await t.on("threadRead",{answer:read([],{main:{talk:codex6,tool:"codex",runs:false}})});
         await t.fail(afterOffline.number,{code:"environment-not-ready",kind:"outside",text:"준비되지 않았습니다."});
@@ -449,5 +449,114 @@ export const parts = {
         await t.fail(copyStart.number,{code:"environment-not-ready",kind:"outside",text:"컨테이너가 준비되지 않았습니다."});
         await t.settle();
         assert.equal(await t.page.locator("dialog[open]").count(),0,"does not open container prepare dialog over another thread");
+    },
+    async "picker and sent tool stay unified across open-picker switch, empty Codex main, missing tool, and AI switch pending cleanup (R3 H1, R4 H1-H3, M2)"(t) {
+        const claudeTalk = {id:"c1",at:1,runtime:"claude",environment:"local",profile:"default",checkout:"cp"};
+        const codexTalk = {id:"c2",at:2,runtime:"codex",environment:"local",profile:"default",checkout:"cp"};
+        await t.on("threadTalk",{answer:{entries:[entry("1","앞의 말")]}});
+        const {news} = await begin(t,read([],{main:{talk:claudeTalk,tool:"claude",runs:false}}));
+        const main = t.page.locator(".thread-main"), field = main.getByLabel("세션에 할 말"), picker = main.locator(".ui-select");
+        await t.on("threadSay",{held:true});
+
+        // R3 H1(a): picker open on Claude -> main switches to Codex -> Esc -> picker shows Codex AND sends Codex.
+        await picker.click();
+        await t.page.locator('.ui-menu[role="listbox"]:popover-open').waitFor();
+        await news(read([],{main:{talk:codexTalk,tool:"codex",runs:false}}));
+        await t.page.keyboard.press("Escape");
+        assert.equal(await picker.evaluate(e => e.value),"codex");
+        await field.fill("esc 말");
+        await field.press("Enter");
+        const r3a = await t.open("threadSay");
+        assert.deepEqual([r3a.params.tool,r3a.params.main],["codex","c2"]);
+        await t.fail(r3a.number,{code:"aborted",kind:"outside",text:""});
+        await main.getByRole("button",{name:"지우기"}).click();
+
+        // R3 H1(b): picker open on Codex -> main switches to Claude -> user clicks Codex in open list -> chooses Codex with warning and sends Codex!
+        await picker.click();
+        await t.page.locator('.ui-menu[role="listbox"]:popover-open').waitFor();
+        await news(read([],{main:{talk:claudeTalk,tool:"claude",runs:false}}));
+        await t.page.locator('.ui-menu[role="listbox"]:popover-open').getByRole("option",{name:"Codex"}).click();
+        assert.equal(await picker.evaluate(e => e.value),"codex");
+        await main.getByText(/Codex로 새 메인 대화가 시작됩니다/).waitFor();
+        await field.fill("다시 코덱스");
+        await field.press("Enter");
+        const r3b = await t.open("threadSay");
+        assert.deepEqual([r3b.params.tool,r3b.params.main],["codex","c1"]);
+        // Answer r3b with empty Codex main so explicit place().tool clears cleanly before R4 H1!
+        await t.on("threadRead",{answer:read([],{main:{session:"m-empty",tool:"codex",runs:false,empty:true}})});
+        await t.answer(r3b.number,{session:"m-empty",project:"p"});
+        await t.settle();
+
+        // R4 H1: empty Codex main on Claude-default project (with NO explicit place().tool!) keeps picker on Codex and sends tool:"codex" on new words and retry.
+        assert.equal(await picker.evaluate(e => e.value),"codex");
+        await field.fill("빈 코덱스 다음 말");
+        await field.press("Enter");
+        const r4h1 = await t.open("threadSay");
+        assert.deepEqual([r4h1.params.tool,r4h1.params.main],["codex",""]);
+        await t.fail(r4h1.number,{code:"offline",kind:"outside",text:"끊김"});
+        await main.getByRole("button",{name:"다시 보내기"}).click();
+        const r4h1Retry = await t.open("threadSay");
+        assert.deepEqual([r4h1Retry.params.tool,r4h1Retry.params.main],["codex",""]);
+        await t.fail(r4h1Retry.number,{code:"aborted",kind:"outside",text:""});
+        await main.getByRole("button",{name:"지우기"}).click();
+
+        // R4 H3: options.missing=["codex"], no main -> choose Codex -> threadRead arrives -> picker stays Codex -> offline + retry STILL sends Codex (shown === sent), then clicking Claude switches back to Claude and sends Claude!
+        await t.state({projects:[project("p")],options:{defaultTool:"claude",missing:["codex"]}});
+        await news(read([],{main:undefined}));
+        assert.equal(await picker.evaluate(e => e.value),"claude");
+        await picker.click();
+        await t.page.locator('.ui-menu[role="listbox"]:popover-open').getByRole("option",{name:"Codex"}).click();
+        await news(read([],{main:undefined}));
+        assert.equal(await picker.evaluate(e => e.value),"codex","missing chosen tool stays shown instead of jumping back to Claude");
+        await field.fill("없는 코덱스");
+        await field.press("Enter");
+        const r4h3Codex = await t.open("threadSay");
+        assert.deepEqual([r4h3Codex.params.tool,r4h3Codex.params.client],["codex","c"]);
+        await t.fail(r4h3Codex.number,{code:"offline",kind:"outside",text:"끊김"});
+        await main.getByRole("button",{name:"다시 보내기"}).click();
+        const r4h3Retry = await t.open("threadSay");
+        assert.equal(r4h3Retry.params.tool,"codex","retry keeps shown Codex after offline failure");
+        await t.fail(r4h3Retry.number,{code:"aborted",kind:"outside",text:""});
+        await main.getByRole("button",{name:"지우기"}).click();
+        await picker.click();
+        await t.page.locator('.ui-menu[role="listbox"]:popover-open').getByRole("option",{name:"Claude"}).click();
+        assert.equal(await picker.evaluate(e => e.value),"claude");
+        await field.fill("클로드로 보내기");
+        await field.press("Enter");
+        const r4h3 = await t.open("threadSay");
+        assert.equal(r4h3.params.tool,"claude");
+        await t.on("threadRead",{answer:read([],{main:undefined})});
+        await t.answer(r4h3.number,{session:"s-c",project:"p"});
+        await t.settle();
+
+        // R4 H2 + M2: send to Codex session s1 with held talkRead (so follow(s1) has NOT pruned own yet), then switch to Claude session s2 -> syncMainRoom+prune drops Codex pending message immediately!
+        const s1 = {id:"s1",project:"p",source:"ccc",title:"메인 대화",state:"running",refs:{runtime:"codex"}};
+        const s2 = {id:"s2",project:"p",source:"ccc",title:"메인 대화",state:"running",refs:{runtime:"claude"}};
+        await t.state({projects:[project("p")],sessions:[s1],options:{defaultTool:"claude",missing:[]}});
+        await t.on("talkRead",{held:true});
+        await news(read([],{main:{session:"s1",conversation:"cv1",tool:"codex",runs:true}}));
+        await field.fill("코덱스 질문");
+        await field.press("Enter");
+        const codexSend = await t.open("threadSay");
+        assert.deepEqual([codexSend.params.tool,codexSend.params.main,codexSend.params.mainSession,codexSend.params.client],["codex","cv1","s1","c"]);
+        await t.answer(codexSend.number,{session:"s1",project:"p"});
+        await t.settle();
+        // Switch main to Claude s2 while s1's talkRead is still held -> syncMainRoom + prune() must drop s1's pending message!
+        await picker.click();
+        await t.page.locator('.ui-menu[role="listbox"]:popover-open').getByRole("option",{name:"Claude"}).click();
+        await field.fill("클로드 질문");
+        await field.press("Enter");
+        const claudeSend = await t.open("threadSay");
+        assert.equal(claudeSend.params.tool,"claude");
+        await t.state({projects:[project("p")],sessions:[s1,s2],options:{defaultTool:"claude",missing:[]}});
+        await t.on("threadRead",{answer:read([],{main:{session:"s2",conversation:"cv2",tool:"claude",runs:true}})});
+        await t.answer(claudeSend.number,{session:"s2",project:"p"});
+        const s2Talk = await t.open("talkRead");
+        const nowAt = Date.now() + 1000;
+        await t.answer(s2Talk.number,{state:"2",entries:[{id:"u2",at:nowAt,kind:"user",text:"클로드 질문"},{id:"a2",at:nowAt + 1,kind:"answer",text:"클로드 답"}],listens:true,busy:false,said:[],entered:[claudeSend.params.requestId]});
+        await main.getByText("클로드 답").waitFor();
+        await t.settle();
+        assert.equal(await main.getByText("코덱스 질문").count(),0,"old Codex message must not leak into new Claude main conversation");
+        assert.equal(await main.getByText(/보내는 중|전달됐는지 확인하지 못했습니다/).count(),0);
     },
 };

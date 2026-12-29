@@ -146,10 +146,8 @@ export interface Opening {
     ways?: readonly {label: string; title?: string; run(): unknown}[];
     /** Beside the button that sends. */
     tools?: HTMLElement;
-    /** Which one a new session would use now. */
-    tool?: string;
     /** `send`: of the change that this is a part of, which also tells the end. Answers with the session that got the words. */
-    say(id: string, text: string, send: Send, tool?: string): Promise<string>;
+    say(id: string, text: string, send: Send): Promise<string>;
 }
 
 /** The conversation of one session, as its CLI keeps it, and the place to go on with it. */
@@ -265,7 +263,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                 // The conversation shows only its last part, so what arrived must not be looked for again later.
                 for (const own of mine.own.values()) if (own.opens && beganOtherwise(own,mine.answer)) delete own.opens;
                 const left = new Set(pending(mine.own.values(),mine.answer).map(o => o.id));
-                for (const own of mine.own.values()) if (own.sent && !left.has(own.id)) mine.own.delete(own.id);
+                for (const own of mine.own.values()) if ((own.sent || own.arrived) && !left.has(own.id)) mine.own.delete(own.id);
                 rooms.save();
                 pause = 1000;
                 late(redraw);
@@ -385,7 +383,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         await sayNew(withFiles(text,paths),to);
     }
     /** The same ID is the same message, so sending it again never makes two of it. */
-    async function say(id: string, text: string, {mine,of,open}: Target, tool = open?.tool, mark?: Own["mark"]): Promise<boolean> {
+    async function say(id: string, text: string, {mine,of,open}: Target, mark?: Own["mark"]): Promise<boolean> {
         clearFailed(id);
         const own: Own = {id,text,at:Date.now(),sent:false,...(open ? {opens:true} : {}),...(mark ? {mark} : {})};
         mine().own.set(id,own);
@@ -401,7 +399,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                 go:{label:of.session ? "세션 열기" : "프로젝트 열기",run:() => { failedToasts.delete(id); return app.select({project:of.project,...(of.session ? {session:of.session} : {})}); }},
                 failedKey:"talk-fail:" + id,onTold:close => { failedToasts.set(id,close); },
                 async run(send) {
-                    try { return await (open ? open.say(id,text,send,tool) : send("talkSay",{...of,requestId:id,text})); }
+                    try { return await (open ? open.say(id,text,send) : send("talkSay",{...of,requestId:id,text})); }
                     // Read here, because a failure that the page has told elsewhere has no words any more.
                     catch (error) { failure = explain(error); throw error; }
                 }});
@@ -409,6 +407,8 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             own.arrived = true;
             flushMark(own,of);
             if (open) own.session = value as string;
+            const currentAnswer = mine().answer;
+            if (currentAnswer && !pending([own],currentAnswer).length) mine().own.delete(id);
             rooms.save();
             // The next answer of the server tells where it is, so until then it counts as being sent.
             // A CLI that was opened for it needs some time until its conversation has it.
@@ -425,7 +425,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         if (!disposed) late(redraw);
         return ok;
     }
-    const sayNew = (text: string, to: Target, tool?: string, mark?: Own["mark"]) => say(crypto.randomUUID(),text,to,tool,mark);
+    const sayNew = (text: string, to: Target, mark?: Own["mark"]) => say(crypto.randomUUID(),text,to,mark);
     /** Whether nobody gets it any more. What the server never got needs nothing of it. */
     /** `ended`: the program that it was given to ended without it, so nobody can have it. */
     async function takeBack(own: ReturnType<typeof pending>[number], {mine,of}: Target, ended: boolean) {
@@ -450,9 +450,9 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         if (repeating.has(own.id)) return;
         repeating.add(own.id);
         try {
-            if (own.state === "failed") { await say(own.id,own.text,to,undefined,own.mark); return; }
+            if (own.state === "failed") { await say(own.id,own.text,to,own.mark); return; }
             const mark = own.mark;
-            if (await takeBack(own,to,ended)) await sayNew(own.text,to,to.open?.tool,mark);
+            if (await takeBack(own,to,ended)) await sayNew(own.text,to,mark);
         } finally { repeating.delete(own.id); }
     }
     const bytesOf = (data: string) => Uint8Array.from(atob(data),c => c.charCodeAt(0));
@@ -476,7 +476,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                 app.say("‘" + source.title + "’ 스레드에 보냈습니다.");
                 if (mark) await app.change({about:"그림에 단 의견",of,done:() => undefined,run:send => send("talkMark",{project:of.project,...mark})}).catch(() => undefined);
             } else {
-                void say(id,text,to,undefined,mark);
+                void say(id,text,to,mark);
             }
         }};
     }
@@ -829,6 +829,26 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         setVisible(next: boolean) { visible = next; if (!next) drop(); if (next && (session || opening)) refresh(); sync(); if (next) draw(); },
         /** The conversation has another key from now on, for example because its tool only now named it. */
         move:(from: string, to: string) => { conversations.move(from,to); },
+        /** Drops session-bound pending messages that no longer belong to the current conversation, and optionally clears stale cached transcript. */
+        prune(key: string, keep: (own: Own) => boolean, clearAnswer = false) {
+            const mine = rooms.known(key);
+            if (!mine) return;
+            let changed = false;
+            for (const [id,own] of [...mine.own]) if (!keep(own)) {
+                mine.own.delete(id);
+                clearFailed(id);
+                changed = true;
+            }
+            if (clearAnswer && (mine.answer || mine.listened)) {
+                delete mine.answer;
+                delete mine.listened;
+                changed = true;
+            }
+            if (changed) {
+                rooms.save();
+                if (key === here) late(redraw);
+            }
+        },
         /** What was written for a session that the user removed cannot be reached any more, so it is no reason to ask. */
         dirty:() => rooms.written((id,{project}) => project === undefined || id === hereId() || page().store.listed(project) !== "read" || !!page().store.session(project,id)) || drafts.written(),
         dispose() {

@@ -594,7 +594,7 @@ it("keeps empty exited non-main and delegated threads marked empty while hiding 
     // Exits before any conversation starts (e.g., trust exit).
     sessions.find(s => s.id === "new1")!.state = "exited";
     const before = await t.read(project);
-    expect(before.main?.empty).toBeUndefined();
+    expect("empty" in (before.main ?? {}) ? (before.main as {empty?: true}).empty : undefined).toBeUndefined();
     expect(before.threads.map(th => [th.id,th.empty ?? false]).sort((a,b) => String(a[0]).localeCompare(String(b[0]))))
         .toEqual([["empty-thread",true],["new1",true],["t-spoken",false]]);
     const indexed = await t.index(project,{});
@@ -695,12 +695,57 @@ it("refuses stale two-window threadSay with main-changed while allowing matching
     // Matching session ID (s2) even after s2 learned C2 -> enters s2.
     await expect(runSay({main:"s2"})).resolves.toMatchObject({session:"s2"});
     expect(saidIn).toHaveLength(1);
-    // Same-tool back-to-back send with main:"" when server main is already Codex -> enters s2.
-    await expect(runSay({main:"",tool:"codex"})).resolves.toMatchObject({session:"s2"});
+    // 4-M2: /clear in running s2 changes conversation C2 -> C3; sending main:"C2" + mainSession:"s2" still enters s2!
+    talks.set("s2","C3");
+    await expect(runSay({main:"C2",mainSession:"s2",tool:"codex",client:"winA"})).resolves.toMatchObject({session:"s2"});
     expect(saidIn).toHaveLength(2);
-    // Explicit tool switch matching current main C2 -> replaces with Claude.
-    await expect(runSay({main:"C2",tool:"claude"})).resolves.toMatchObject({session:"s3"});
+    // 4-M3: another window (different/missing client) with stale main:"" or main:"C1" even with SAME tool:"codex" -> rejected!
+    await expect(runSay({main:"",tool:"codex",client:"winB"})).rejects.toMatchObject({code:"main-changed"});
+    await expect(runSay({main:"C1",tool:"codex",client:"winB"})).rejects.toMatchObject({code:"main-changed"});
+    // 4-M4: pre-update page without main sending a different tool -> rejected with reload guidance!
+    await expect(runSay({tool:"claude"})).rejects.toMatchObject({code:"main-changed",message:expect.stringContaining("새로고침")});
+    expect(saidIn).toHaveLength(2);
+    // Explicit tool switch matching current main C3 (or running s2) from winA -> opens Claude s3, and quick 2nd message from SAME winA enters s3 while winB is rejected!
+    let liveSessions: ListedSession[] = [s2];
+    ctx.sessions.list = async () => ({sessions:liveSessions});
+    ctx.sessions.start = async (req: unknown) => {
+        started.push(req);
+        const s3 = {id:"s3",title:"메인 대화",state:"running",source:"ccc",createdAt:300,refs:{runtime:"claude",environment:"local",profile:"default",cwdRef:"c1"}} as ListedSession;
+        liveSessions = [s2,s3];
+        talks.set("s3","C4");
+        return {id:"s3"};
+    };
+    await expect(runSay({main:"C3",tool:"claude",client:"winA"})).resolves.toMatchObject({session:"s3"});
     expect(started[0]).toMatchObject({runtime:"claude"});
+    await expect(runSay({main:"C3",tool:"claude",client:"winA"})).resolves.toMatchObject({session:"s3"});
+    expect(saidIn).toHaveLength(3);
+    // Same window with a DIFFERENT expectedMain (`from` mismatch) or a different client is rejected.
+    await expect(runSay({main:"C1",tool:"claude",client:"winA"})).rejects.toMatchObject({code:"main-changed"});
+    await expect(runSay({main:"C3",tool:"claude",client:"winB"})).rejects.toMatchObject({code:"main-changed"});
+    // 4-M3(c): when shown main is gone (no main on server), sending stale expectedMain:"C4" -> rejected with main-changed!
+    liveSessions = [];
+    threadStore(pid).update(state => { delete state.main; });
+    await expect(runSay({main:"C4",tool:"claude",client:"winA"})).rejects.toMatchObject({code:"main-changed"});
+    // 4-M2 once s2 exited: mainSession no longer bypasses conversation mismatch!
+    const s2Dead = {...s2,state:"exited"} as ListedSession;
+    liveSessions = [s2Dead];
+    talks.set("s2","C3");
+    threadStore(pid).update(state => { state.main = {session:"s2",tool:"codex",conversation:"C3",since:200}; });
+    await expect(runSay({main:"C2",mainSession:"s2",tool:"codex",client:"winA"})).rejects.toMatchObject({code:"main-changed"});
+    // 4-H1 server fallback: empty Codex main with omitted tool uses "codex".
+    const sEmpty = {id:"s-empty",title:"메인 대화",state:"exited",source:"ccc",createdAt:400,refs:{runtime:"codex",environment:"local",profile:"default",cwdRef:"c1"}} as ListedSession;
+    liveSessions = [sEmpty];
+    threadStore(pid).update(state => { state.main = {session:"s-empty",tool:"codex",since:400}; });
+    await expect(runSay({main:""})).resolves.toMatchObject({session:"s3"});
+    expect(started.at(-1)).toMatchObject({runtime:"codex"});
+    // Dead-session openedBy retry keeps same-window continuity (openerFrom) when retrying the empty main session.
+    const retryReq = randomUUID();
+    const deadOwned = {id:"s-dead-own",title:"메인 대화",state:"exited",source:"ccc",requestId:retryReq,createdAt:500,refs:{runtime:"codex",environment:"local",profile:"default",cwdRef:"c1"}} as ListedSession;
+    liveSessions = [deadOwned];
+    threadStore(pid).update(state => { state.main = {session:"s-dead-own",tool:"codex",since:500}; });
+    await expect(runSay({main:"C-old",tool:"codex",client:"winC",requestId:retryReq})).resolves.toMatchObject({session:"s3"});
+    // Follow-up from winC with the same `from: "C-old"` enters s3 (sameWindow preserved across dead-session retry!).
+    await expect(runSay({main:"C-old",tool:"codex",client:"winC"})).resolves.toMatchObject({session:"s3"});
 });
 
 it("uses the existing Codex main conversation when threadSay omits tool, and allows Codex slash prompts", async () => {
@@ -720,7 +765,7 @@ it("uses the existing Codex main conversation when threadSay omits tool, and all
     expect(saidIn).toHaveLength(1);
     // Retrying with the same requestId after a session was already created preserves the session's actual runtime.
     const rid = randomUUID();
-    shared.sessions.push({...session("m2"),requestId:rid,refs:{runtime:"claude",environment:"local",profile:"default"}} as ListedSession);
+    shared.sessions.push({...session("m2"),requestId:rid,refs:{runtime:"claude",environment:"local",profile:"default"}} as typeof shared.sessions[number]);
     await made.actions!.threadSay.run({project,tool:"codex",text:"다시",requestId:rid} as never);
     expect(threadStore(project).read().main).toMatchObject({session:"m2",tool:"claude"});
 });
