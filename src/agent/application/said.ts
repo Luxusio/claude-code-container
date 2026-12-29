@@ -5,7 +5,7 @@ export type { Reach };
 export interface Said { id: string; text: string; at: number; reach: Reach }
 interface Listener { heard: number; busy: boolean; stop: boolean; said: Said[]; before: Map<string,string>; entered: string[]; /** The user took these back. */ taken: string[] }
 /** By session. `done`: what its CLI has, so that the same request is not said twice after a restart. */
-export type SavedSaid = Record<string,{said: Said[]; done: string[]; taken?: string[]}>;
+export type SavedSaid = Record<string,{said: Said[]; done: string[]}>;
 export interface SaidStore { read(): SavedSaid; keep(sessions: SavedSaid): void; /** Runs it in a few seconds. */ later?(run: () => void): void }
 /** How long a CLI may be silent although it asks again and again. */
 const silence = 45_000, longest = 50;
@@ -20,9 +20,9 @@ export function createSaid(now: () => number, wake: (session: string) => void, s
     /** What is left of these texts if their CLI is gone. */
     const left = (said: Said[]) => said.map((s): Said => ({...s,reach:s.reach === "waiting" || s.reach === "kept" ? "kept" : s.reach === "refused" ? "refused" : "unsure"}));
     // A CLI that listened before the restart asks again in a moment.
-    for (const [id,{said,done,taken = []}] of Object.entries(store?.read() ?? {})) sessions.set(id,{heard:isOpen(id) ? now() : -Infinity,busy:false,stop:false,said:isOpen(id) ? said : left(said),before:new Map(said.map(s => [s.id,s.text])),entered:done,taken});
+    for (const [id,{said,done}] of Object.entries(store?.read() ?? {})) sessions.set(id,{heard:isOpen(id) ? now() : -Infinity,busy:false,stop:false,said:isOpen(id) ? said : left(said),before:new Map(said.map(s => [s.id,s.text])),entered:done,taken:[]});
     /** Before anything is answered, so that nothing the user sent is known only to this process. */
-    const keep = () => { store?.keep(Object.fromEntries([...sessions].map(([id,one]) => [id,{said:one.said,done:one.entered,...(one.taken.length ? {taken:one.taken} : {})}]))); };
+    const keep = () => { store?.keep(Object.fromEntries([...sessions].map(([id,one]) => [id,{said:one.said,done:one.entered}]))); };
     /** For what no request waits for. The change counts already, and a file that another program holds is written a moment later. */
     let waits = false;
     const keepSoon = () => {
