@@ -85,6 +85,9 @@ it("keeps the main conversation out of the threads, also after its session was o
 it("does not keep a main conversation that ended before anything was said", async () => {
     const t = withMain(), title = "메인 대화 · Claude"; session("empty",{title,state:"exited"}); session("asks",{title}); session("spoken",{title,state:"exited"}); talks.set("spoken","talk");
     expect((await shown(t)).map(([id]) => id).sort()).toEqual(["asks","talk"]);
+    // Another one can begin anywhere in its place.
+    expect((await t.read(project)).main).not.toHaveProperty("fresh"); sessions.find(s => s.id === "main")!.state = "exited";
+    expect((await t.read(project)).main).toMatchObject({session:"main",fresh:true}); talks.set("main","said"); expect((await t.read(project)).main).not.toHaveProperty("fresh");
 });
 
 it("does not show a session of a terminal beside its conversation, or one that never had any, after no server heard of them", async () => {

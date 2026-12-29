@@ -6,6 +6,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { Registry } from "../application/registry.js";
 import { askTool, inputTool, maximumAnswer, notKnown, questionOf, reportTool, type Field, type FieldValue } from "../domain/assignment.js";
+import { maximumQuestion, maximumQuestionOnWindows } from "../domain/message.js";
 import { AgentError } from "../domain/session.js";
 import { fitsContext, senders } from "./native.js";
 
@@ -61,13 +62,21 @@ export async function agentTools(registry: Registry, caller: string, req: Incomi
             + "Each gets the same question and answers on its own. They can read this project and change nothing. Tell the user in one sentence whom you asked. "
             + "Then put the answers together for the user yourself: where they agree, where they differ and who says what, what only one of them saw, and what you recommend. Name each one that gave no answer, and why.",
         inputSchema: {agents: z.array(z.enum(["claude","codex","antigravity"])).min(1).max(3).refine(all => new Set(all).size === all.length,"Name each once.").describe("Those that the user named. If they named none, the two that you are not."),
-            question: message.describe("Everything they need, because they know nothing of this conversation: the requirements in the words of the user, what was decided, and what exactly to answer. Name long texts by their path in the project. Leave out your own view, which would lead them."),
+            question: z.string().min(1).max(process.platform === "win32" ? maximumQuestionOnWindows : maximumQuestion).describe("Everything they need, because they know nothing of this conversation: the requirements in the words of the user, what was decided, and what exactly to answer. Name long texts by their path in the project. Leave out your own view, which would lead them."),
             request_id: id.describe("A new UUID for each question. Repeat it only if the answer was lost.")},
     }, async ({agents, question, request_id}) => {
-        const asked = [];
-        for (const agent of agents) try { asked.push({agent, id: await registry.delegate(caller, {provider: agent, task: question, reads: true, request: partOf(request_id, agent)})}); }
+        const asked: {agent: string; id?: string; not_asked?: string}[] = [];
+        for (const agent of agents) try { asked.push({agent, id: await registry.delegate(caller, {provider: agent, task: question, reads: true, question: request_id, request: partOf(request_id, agent)})}); }
             catch (error) { if (!(error instanceof AgentError)) throw error; asked.push({agent, not_asked: error.message}); }
-        return text({asked, ...(asked.some(a => "id" in a) ? {next: wakes ? "End your turn. CCC wakes you once all of them have ended, and get_agent_result has each answer." : "Call get_agent_result with `wait` for each of them."} : {})});
+        const begun = asked.flatMap(a => a.id === undefined ? [] : [{a, id: a.id}]), phaseOf = (id: string) => registry.result(caller, id).phase;
+        // One whose program is missing says so at once, and the user need not wait for the others to hear it.
+        for (let looks = 0; looks < 15 && !res.destroyed && begun.some(({id}) => phaseOf(id) === "running"); looks++) await new Promise(done => setTimeout(done,100));
+        for (const {a, id} of begun) if (phaseOf(id) === "failed") {
+            a.not_asked = registry.result(caller, id).result ?? "It did not start.";
+            delete a.id;
+            res.once("finish", () => registry.knows(caller, id));
+        }
+        return text({asked, ...(asked.some(a => a.id !== undefined) ? {next: wakes ? "End your turn. CCC wakes you with their answers, which get_agent_result has. If one takes much longer than the others, you hear those first." : "Call get_agent_result with `wait` for each of them."} : {})});
     });
     const comes = expected ? "End your turn after this call: the answer comes by itself and you go on in this session."
         : "The answer comes from \"operator\" via read_agent_inbox or the next prompt hook.";
@@ -97,7 +106,7 @@ export async function agentTools(registry: Registry, caller: string, req: Incomi
         if (!["running","cancelling"].includes(result.phase)) res.once("finish", () => registry.knows(caller, id));
         return text(result);
     });
-    server.registerTool("cancel_agent", {inputSchema: {id}}, ({id}) => {
+    server.registerTool("cancel_agent", {description: "End a job that this session started, such as when the user no longer wants to wait for one of those you asked.", inputSchema: {id}}, ({id}) => {
         registry.cancel(caller, id);
         return text({state: "cancelling"});
     });

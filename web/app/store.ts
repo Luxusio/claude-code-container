@@ -44,7 +44,7 @@ export interface Session {
     /** Agents inside its program. */
     subagents?: Helper[];
     refs: {runtime: string; environment?: string; profile?: string; cwdRef?: string; checkouts?: string[]; folder?: string; parent?: string; origin?: Origin; forkOf?: string};
-    agent?: {phase: string; job?: boolean; queued: number; lost: number};
+    agent?: {phase: string; job?: boolean; /** It only answers a question, and changes nothing. */ reads?: true; queued: number; lost: number};
 }
 /** `computer`: another one, whose own page is shown. `at`: what that one shows, as its address has it, for example `p/<project>`. */
 export type View = {page: string; computer?: string; at?: string} | {project: string; session?: string};

@@ -9,7 +9,9 @@ import { failureOf, ownTool, type TalkEntry } from "../talk/model";
 export interface ShownThread extends Thread { /** Why it waits. */ why?: string; /** What its CLI wants to know now. */ asks?: Ask[] }
 export interface Read {
     /** `talk`: no session shows the main conversation now. The next words open it again. */
-    main?: {session?: string; talk?: Thread["talk"] & {id: string; at: number}; tool: string; runs: boolean};
+    main?: {session?: string; talk?: Thread["talk"] & {id: string; at: number}; tool: string; runs: boolean; /** Its program ended before anything was said, so there is nothing to go on with. */ fresh?: true};
+    /** A new main conversation begins in a container. */
+    inContainer?: true;
     turns: number;
     stopped: boolean;
     most: number;

@@ -19,7 +19,7 @@ db.prepare("insert or replace into conversation_summaries values (?,?,?,?,?,'',2
 setTimeout(() => { if (said.length === 2) { console.log(JSON.stringify({conversation_id:id,status:"ERROR",response:"",error:"Quota exceeded"},null,2)); process.exit(1); }
 console.log(JSON.stringify({conversation_id:id,status:"SUCCESS",response:"서버에 저장하고 알림도 넣으세요."},null,2)); },2500);`;
 await task("B16","다른 AI의 의견을 말로 부탁하기",async t => {
-    const project = t.folder("가게 shop",{git:true,files:{"읽어보기.md":"# 가게\n"}}), own = join(t.home,"agy-bin"), path = Object.keys(t.env).find(n => n.toUpperCase() === "PATH");
+    const project = t.folder("가게 shop",{git:true,files:{"읽어보기.md":"# 가게 shop\n"}}), own = join(t.home,"agy-bin"), path = Object.keys(t.env).find(n => n.toUpperCase() === "PATH");
     mkdirSync(own); writeFileSync(join(own,"agy.cjs"),agy);
     if (windows) writeFileSync(join(own,"agy.cmd"),`@"${process.execPath}" "%~dp0agy.cjs" %*\r\n`); else { writeFileSync(join(own,"agy"),`#!/bin/sh\nexec "${process.execPath}" "${join(own,"agy.cjs")}" "$@"\n`); chmodSync(join(own,"agy"),0o755); }
     t.env[path] = own + delimiter + t.env[path];

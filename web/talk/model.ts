@@ -4,6 +4,7 @@ import type { Next } from "../app/errors";
 import type { Ask } from "../../src/agent/application/asks.js";
 import { wakingWords } from "../../src/agent/domain/message.js";
 import type { ShownNow } from "../../src/talk/application/shown.js";
+import { toolName } from "../sessions/parts/state";
 import { finder, isUnanswered, saidIn, whyNow, type TalkEntry, type Why } from "../../src/talk/domain/entry.js";
 
 export type { Said, TalkEntry };
@@ -34,12 +35,21 @@ const verbs: [RegExp,string][] = [[/^(Read|NotebookRead|view_image)$/,"파일 �
     [/^(Task|Agent|spawn_agent)$/,"일 나누기"],[/^(TodoWrite|TaskCreate|TaskUpdate|update_plan)$/,"할 일 정리"],[/^(AskUserQuestion|request_user_input)$/,"질문"],
     [/^ToolSearch$/,"도구 찾기"],[/^EnterPlanMode$/,"계획 세우기"],[/^ExitPlanMode$/,"계획 보여 주기"],[/^Skill$/,"스킬 쓰기"]];
 const ownVerbs: [RegExp,string][] = [[/^thread_(list|read)$/,"스레드 보기"],[/^thread_(start|message)$/,"스레드에 맡기기"],[/^thread_done$/,"스레드 정리"],[/^decision_(add|list)$/,"결정 사항"],[/^task_(add|update|list)$/,"할 일 정리"],
+    [/^ask_agents$/,"다른 AI에게 묻기"],[/^get_agent_result$/,"답 읽기"],[/^cancel_agent$/,"맡긴 일 취소"],[/^spawn_agent$/,"일 나누기"],[/^list_child_agents$/,"맡긴 일 보기"],[/^(send_agent_message|get_message_states)$/,"메시지 보내기"],[/^(ask_user|notify_operator)$/,"질문"],
     [/^file_show$/,"파일 보여 주기"],[/^folder_request$/,"폴더 요청"],[/^(read_agent_inbox|report_agent_message)$/,"메시지 읽기"]];
 /** The name of a tool of CCC itself. Another server can have one that is called the same. */
 export const ownTool = (tool: string) => /^mcp__ccc_agent__(\w+)$/.exec(tool)?.[1];
 export const verbOf = (tool: string) => (ownTool(tool) === undefined ? verbs : ownVerbs).find(([names]) => names.test(ownTool(tool) ?? tool))?.[1] ?? tool.replace(/^mcp__/,"").replaceAll("__"," · ");
 /** What the agent does now. `last`: of the conversation. The number of a thread or task says nothing to the user. */
 export const doingNow = (last: TalkEntry | undefined) => last?.kind === "step" && last.state === "running" ? [verbOf(last.tool),/^[0-9a-f-]{36}$/.test(last.about) ? "" : last.about].filter(Boolean).join(" · ") : "생각하는 중";
+interface Given { id: string; parent?: string; state: string; createdAt?: number; refs: {runtime: string}; agent?: {job?: boolean; reads?: true} }
+/** The jobs that a conversation has given away and that still run. */
+export const awaited = <S extends Given>(sessions: readonly S[], id: string) => sessions.filter(s => s.parent === id && s.agent?.job === true && s.state === "running");
+/** "Codex, Antigravity의 답을 기다리는 중 · 2분" */
+export function awaitedWords(jobs: readonly Given[], now = Date.now()) {
+    const since = Math.min(...jobs.map(s => s.createdAt ?? now)), minutes = Math.floor((now - since) / 60_000);
+    return [...new Set(jobs.map(s => toolName(s.refs.runtime)))].join(", ") + "의 답을 기다리는 중" + (minutes > 0 ? " · " + minutes + "분" : "");
+}
 /** "파일 읽기 3 · 명령 실행 2", in the order in which each came first. */
 export function summary(steps: readonly Step[]) {
     const counts = new Map<string,number>();
@@ -59,6 +69,8 @@ export const failureOf = (why: Why, tool: string, runs: boolean) => ({
 /** A message that the user wrote here. `lost`: neither the server nor the conversation knows it any more. */
 export interface Own { id: string; text: string; at: number; sent: boolean; failed?: string; /** Only the terminal takes it. */ isCommand?: true; /** Where the user can do something about the failure. */ next?: Next; /** A session was opened for it, so its CLI begins with it, unless the user says something else there first. */ opens?: true;
     /** The one that the user had chosen for it, where a new session gets it. */ tool?: string;
+    /** The page was loaded anew while it was on its way, so this page goes on with it. */ goesOn?: true;
+    /** The user chose this computer for it instead of the container. */ here?: true;
     /** The server has taken it. */ arrived?: true; /** The session that was opened for it, or goes on with it. */ session?: string;
     /** An earlier page left it behind, so nobody waits for an answer to it any more. */ left?: true }
 /** Where the work of a session was cut off that was opened again at that time: before the first entry that came after it. */

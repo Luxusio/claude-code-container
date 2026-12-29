@@ -33,7 +33,7 @@ it("takes words for Antigravity only while no terminal has its conversation", ()
     expect([of({}),of({runs:true,asked:true}),of({runs:true})]).toEqual([[true,true],[true,true],[false,false]]);
 });
 
-async function projectPage(threads: ShownThread[], more: {session?: object; send?(action: string, params?: object): Promise<unknown>; /** Of its conversation. */ talk?(isFirst: boolean): unknown} = {}) {
+async function projectPage(threads: ShownThread[], more: {session?: object; send?(action: string, params: {text: string; requestId: string; here?: boolean}): Promise<unknown>; /** Of its conversation. */ talk?(isFirst: boolean): unknown} = {}) {
     standInPage();
     vi.stubGlobal("Node",StandInElement);
     vi.stubGlobal("window",Object.assign(new EventTarget(),{setTimeout,clearTimeout}));
@@ -44,10 +44,10 @@ async function projectPage(threads: ShownThread[], more: {session?: object; send
     setPage({store:{on:() => () => undefined,projects:() => [project],project:(id: string) => id === "other" ? undefined : project,session:(_project: string, id?: string) => id === undefined ? undefined : more.session,sessions:() => [],loadSessions:async () => undefined,rows:() => ({active:[],archived:[]}),options:() => ({defaultTool:"claude",missing:[]})}} as never);
     const failed = vi.fn(), asked: string[] = [], change = createChange({allow:async () => false,failed,say() {},send:more.send as never,tell() {},projectName:() => undefined});
     const app = {select,failed,change:(wanted: Change<unknown>) => change({...wanted,shown:() => view.root.isConnected && (wanted.shown?.() ?? true)}),onEvents:(_types: string[],react: typeof changed) => { changed = react; return () => undefined; },
-        request:async (action: string) => {
+        request:async (action: string, params?: {wait?: number}) => {
             asked.push(action);
             // The server answers once, and then only when something is new.
-            if (action === "talkRead") return more.talk ? more.talk(asked.filter(a => a === "talkRead").length === 1) : asked.filter(a => a === "talkRead").length > 1 ? new Promise(() => { /* nothing is new */ }) : {state:"1",entries:[],listens:true,busy:false,said:[],entered:[]};
+            if (action === "talkRead") return more.talk ? more.talk(asked.filter(a => a === "talkRead").length === 1) : params?.wait ? new Promise(() => { /* nothing is new */ }) : {state:"1",entries:[],listens:!more.send,busy:false,said:[],entered:[]};
             return action === "threadRead" ? structuredClone(answer) : {entries:[],more:false,readable:true}; }} as unknown as App;
     const view = createProjectTalk(app,() => document.createElement("div")), root = view.root as unknown as StandInElement;
     view.show(project as never,false); view.setVisible(true);
@@ -214,5 +214,35 @@ it("keeps the keyboard at a new thread that gets its own id with the first answe
         await vi.waitFor(() => { expect(line(kind + ":" + to)).toBeDefined(); });
         expect(at().dataset.key).toBe(kind + ":" + to);
     }
+    view.dispose();
+});
+
+/** Writes to the main conversation. */
+function say(root: StandInElement, text: string) {
+    const main = root.querySelector(".session-talk")!, field = main.querySelector("textarea")! as StandInElement & {value: string; oninput(event: object): void};
+    field.value = text; field.oninput({target:field}); main.querySelector(".talk-send")!.press();
+    return main;
+}
+const pressIn = (at: StandInElement, label: string) => { at.querySelectorAll("button").find(b => b.textContent.includes(label))!.press(); };
+it("keeps two messages in their order, also when the first cannot be sent and is sent again", async () => {
+    const sent: {text: string; here?: boolean; done(): void; fail(error: Error): void}[] = [];
+    const {root,view} = await projectPage([thread({talk:kept})],{send:(_action,{text,here}) => new Promise((done,fail) => { sent.push({text,here,done:() => { done({session:"s",project:"p"}); },fail}); })});
+    const main = say(root,"첫째"); say(root,"둘째"); await vi.waitFor(() => { expect(sent).toHaveLength(1); });
+    sent[0].fail(new RequestError("internal","설치하지 못했습니다.")); await vi.waitFor(() => { expect(main.textContent.match(/보내지 못했습니다/g)).toHaveLength(2); });
+    expect(sent.map(s => s.text)).toEqual(["첫째"]);
+    pressIn(main,"다시 보내기"); await vi.waitFor(() => { expect(sent).toHaveLength(2); });
+    expect(sent[1].text).toBe("첫째"); expect(main.textContent.indexOf("첫째")).toBeLessThan(main.textContent.indexOf("둘째"));
+    sent[1].done(); view.dispose();
+});
+it("offers this computer for the first words when their start in a container failed, and only then", async () => {
+    const sent: (boolean | undefined)[] = [], fails = {send:async (_action: string, {here}: {here?: boolean}) => { sent.push(here); throw new RequestError("internal","설치하지 못했습니다."); }};
+    const {root,view,answer,read} = await projectPage([thread({talk:kept})],{...fails,session:{id:"m",project:"p",source:"ccc",state:"exited",refs:{runtime:"claude",cwdRef:"c",environment:"docker"}}});
+    const main = say(root,"안녕"), offers = () => main.querySelectorAll("button").some(b => b.textContent.includes("이 컴퓨터에서 실행"));
+    await vi.waitFor(() => { expect(main.textContent).toContain("보내지 못했습니다."); }); expect(offers()).toBe(false);
+    Object.assign(answer,{inContainer:true}); read(); await vi.waitFor(() => { expect(offers()).toBe(true); });
+    // An earlier conversation goes on where it is, unless nothing was said there.
+    Object.assign(answer,{main:{session:"m",tool:"claude",runs:false}}); read(); await vi.waitFor(() => { expect(offers()).toBe(false); });
+    Object.assign(answer,{main:{session:"m",tool:"claude",runs:false,fresh:true}}); read(); await vi.waitFor(() => { expect(offers()).toBe(true); });
+    pressIn(main,"이 컴퓨터에서 실행"); await vi.waitFor(() => { expect(sent).toEqual([undefined,true]); });
     view.dispose();
 });

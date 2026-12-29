@@ -13,7 +13,7 @@ import { usedRequests } from "../../used-requests.js";
 import { endProcess } from "../application/ending.js";
 import { TerminalError, type SessionRecord } from "../domain/session.js";
 import type { Command, Shell, TerminalHost, TerminalSize } from "../ports/host.js";
-import { askedVariable, ending } from "../domain/asked.js";
+import { askedVariable, ending, errorsVariable } from "../domain/asked.js";
 import { heldVariable } from "../domain/held.js";
 import { headlessScreen } from "./screen.js";
 import { helperFile, preparePrivateDirectory } from "./state.js";
@@ -260,12 +260,16 @@ const startOf = (pid: number) => windows ? readStableProcessStartAsync(pid).then
 
 function pipe(command: Command, data: (chunk:string)=>void, exit: (code?:number)=>void): Shell {
     const {file,args} = alone(command.file,command.args), listens = windows && command.env[askedVariable] !== undefined;
-    const child = spawnProcess(file,args,{cwd:command.cwd,env:command.env,shell:false,detached:!windows,
-        windowsHide:true,stdio:["ignore","pipe","ignore",...(listens ? ["ipc" as const] : [])]});
+    const {[errorsVariable]:errors,...env} = command.env, shows = errors !== undefined;
+    const child = spawnProcess(file,args,{cwd:command.cwd,env,shell:false,detached:!windows,
+        windowsHide:true,stdio:["ignore","pipe",shows ? "pipe" : "ignore",...(listens ? ["ipc" as const] : [])]});
     let ended = false;
     const finish = (code?: number) => { if (!ended) { ended = true; exit(code); } };
     child.once("error",() => finish());
-    child.stdout!.setEncoding("utf8").on("data",data);
+    let speaks = false;
+    child.stdout!.setEncoding("utf8").on("data",(chunk: string) => { speaks = true; data(chunk); });
+    // Read to the end, so that the program is never held up by it.
+    child.stderr?.setEncoding("utf8").on("data",(chunk: string) => { if (!speaks) data(chunk); });
     child.once("close",code => finish(code ?? undefined));
     if (!child.pid) throw new TerminalError("invalid","The command could not be started.");
     const pid = child.pid;
