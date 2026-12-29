@@ -38,7 +38,8 @@ else console.log(readFileSync(${JSON.stringify(join(home,"container.json"))},"ut
 afterEach(() => {
     for (const feature of features.splice(0)) void feature.stop?.();
     vi.unstubAllEnvs();
-    rmSync(home,{recursive:true,force:true});
+    // The process of a job goes on for a moment and writes into it.
+    rmSync(home,{recursive:true,force:true,maxRetries:10,retryDelay:50});
 });
 const container = (value: object) => writeFileSync(join(home,"container.json"),JSON.stringify(value));
 const jobs = () => { try { return readFileSync(join(home,"jobs"),"utf8").trim().split("\n").map(line => JSON.parse(line)); } catch { return []; } };
