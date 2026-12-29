@@ -227,8 +227,8 @@ describe("container command asynchronous native boundary", () => {
         child.emit("close", 0, null);
         expect(await pending).toBe(0);
         expect(terminal.output()).toBe("");
-        // The settings of the terminal come back all the same.
-        expect(native.sync.mock.calls.map(call => String((call[1] as string[])[0]))).toEqual(["-g", expect.stringMatching(/^500:/)]);
+        // The settings of the terminal come back all the same. Windows has none of this kind.
+        expect(native.sync.mock.calls.map(call => String((call[1] as string[])[0]))).toEqual(process.platform === "win32" ? [] : ["-g", expect.stringMatching(/^500:/)]);
         clean();
     });
 
