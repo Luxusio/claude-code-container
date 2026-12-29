@@ -83,9 +83,16 @@ async function enter(call, linked) {
     linked();
 }
 function finish(code) { server?.kill(); process.exit(code); }
+/** The conversation is gone with its app server, which comes back nowhere. The screen would wait for it for ever, and the session would seem to go on. */
+function lost() {
+    screen.removeAllListeners("exit").once("exit",() => {
+        process.stderr.write("\r\n\x1b[JCodex가 갑자기 끝났습니다. 메시지를 다시 보내거나 세션을 다시 열면 이어집니다.\r\n",() => { finish(1); });
+    });
+    screen.kill();
+}
 // The screen is in the same terminal and gets the keys itself. Only the end of the terminal concerns both.
 process.on("SIGINT",() => undefined);
-for (const signal of ["SIGTERM","SIGHUP"]) process.on(signal,() => { screen?.kill(signal); server?.kill(); setTimeout(() => process.exit(1),2000).unref(); });
+for (const signal of ["SIGTERM","SIGHUP"]) process.on(signal,() => { server?.off("exit",lost); screen?.kill(signal); server?.kill(); setTimeout(() => process.exit(1),2000).unref(); });
 
 const ask = async (path,data,signal = AbortSignal.timeout(30_000)) => {
     const response = await fetch(url + path,{method:"POST",headers:{Authorization:"Bearer " + key},body:JSON.stringify(data),signal});
@@ -251,7 +258,7 @@ async function connect(address, linked) {
 try {
     if (!url || !key) throw new Error("no CCC");
     const address = await begin();
-    await connect(address,() => { show(["--remote",address,"--remote-auth-token-env",tokenName]); });
+    await connect(address,() => { server.once("exit",lost); show(["--remote",address,"--remote-auth-token-env",tokenName]); });
 } catch {
     // Codex as always, only without the conversation in CCC. A screen that is there already goes on.
     if (!screen) { server?.kill(); show([]); }
