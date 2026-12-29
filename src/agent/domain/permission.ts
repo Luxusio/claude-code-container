@@ -1,4 +1,4 @@
-import type { Provider } from "./session.js";
+import { providers, type Provider } from "./session.js";
 
 /** What a session may create by itself. The user can always create a child for it on the page. */
 export interface CreatePermission {
@@ -18,7 +18,7 @@ export const startWindow = 60000;
 
 /** A session starts with its own environment only: leaving a container needs the user's consent. */
 export const initialPermission = (environment?: string): CreatePermission =>
-    ({enabled:true,depth:maximumDepth,children:3,runtimes:["claude","codex","antigravity"],environments:environment ? [environment] : []});
+    ({enabled:true,depth:maximumDepth,children:3,runtimes:[...providers],environments:environment ? [environment] : []});
 
 /** What both of them allow. */
 export function common(a: CreatePermission, b: CreatePermission): CreatePermission {

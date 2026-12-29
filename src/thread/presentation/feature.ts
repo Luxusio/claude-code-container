@@ -6,6 +6,7 @@ import { ServerError } from "../../server/adapters/errors.js";
 import type { StartSession } from "../../server/composition/sessions.js";
 import { commandWords, isCommand, onlyWords } from "../../slash/domain/index.js";
 import { AgentError } from "../../agent/domain/session.js";
+import { isProvider, toolRuntimes, type Provider, type ToolProvider } from "../../agent/domain/index.js";
 import { action, reading, typed, type FeatureFactory } from "../../server/presentation/feature.js";
 import { startWork } from "../../server/presentation/start-work.js";
 import { family, homeId, homeOfFolder } from "../../project/domain/index.js";
@@ -66,7 +67,6 @@ export const createThreadFeature: FeatureFactory = context => {
         shown:(project,session,since) => services.talk?.since(project,session,since) ?? [],
         hand:(project,from,text) => handover(project,"environment" in from ? {project,...from} : placeOf(project,from),text),
         rest:async (project,session) => await services.delegation?.rest(project,session) ?? false,
-        ask:(project,from,text,requestId) => asked(project,from,text,requestId),
         asks:(project,session) => services.delegation?.asks(project)?.read(session) ?? [],
         question(project,session,ask,decided) {
             const asks = services.delegation?.asks(project);
@@ -111,19 +111,12 @@ export const createThreadFeature: FeatureFactory = context => {
     async function again(project: string, {session,talk}: {session?: ListedSession; talk?: PastTalk}, requestId: string, more: Partial<Pick<StartSession,"title" | "prompt">> = {}) {
         const {project:own} = placeOf(project,{session,talk}), at = talk ? {checkout:talk.checkout,environment:talk.environment,profile:talk.profile,conversation:talk.id}
             : {checkout:session!.refs.cwdRef,environment:session!.refs.environment as "local" | "docker",profile:session!.refs.profile,folder:session!.refs.folder,checkouts:session!.refs.checkouts?.filter(c => c !== session!.refs.cwdRef),resumeOf:session!.id};
-        const {id} = await opening(project,own,() => sessions.start({project:own,...at,...(at.checkouts?.length ? {} : {checkouts:undefined}),runtime:(talk?.runtime ?? session!.refs.runtime) as "claude" | "codex",origin:"user",...size,requestId,linked:true,...(talk?.name === undefined ? {} : {title:talk.name}),...more}));
+        const {id} = await opening(project,own,() => sessions.start({project:own,...at,...(at.checkouts?.length ? {} : {checkouts:undefined}),runtime:(talk?.runtime ?? session!.refs.runtime) as Provider,origin:"user",...size,requestId,linked:true,...(talk?.name === undefined ? {} : {title:talk.name}),...more}));
         return id;
-    }
-    /** One turn of Antigravity in its conversation. */
-    async function asked(project: string, from: {session?: ListedSession; talk?: PastTalk}, text: string, requestId: string) {
-        const at = placeOf(project,from), {session,talk} = from, id = talk?.id ?? services.accounts?.conversationsOf?.([session!.id]).get(session!.id);
-        if (id === undefined) throw new ServerError("conversation-gone","The conversation of this session is not known.");
-        const place = {project:at.project,checkout:at.checkout,environment:at.environment as "local" | "docker",...(at.environment === "docker" ? {profile:at.profile} : {})};
-        return (await sessions.start({...place,runtime:"antigravity",conversation:id,origin:"user",...size,requestId,prompt:{text,mode:"job"}})).id;
     }
     const given = (text: string) => fitsCommand(text) ? {prompt:{text,mode:"terminal" as const}} : {};
     /** Opens the main session with the words of the user: the earlier conversation where that is possible, else a new one. */
-    async function begin(project: string, tool: "claude" | "codex", words: string, requestId: string, earlier: Awaited<ReturnType<typeof threads.earlier>>, here: boolean) {
+    async function begin(project: string, tool: ToolProvider, words: string, requestId: string, earlier: Awaited<ReturnType<typeof threads.earlier>>, here: boolean) {
         const conversation = earlier?.tool !== tool ? undefined : earlier.talk?.id ?? services.accounts?.conversationsOf?.([earlier.session!.id]).get(earlier.session!.id);
         const goesOn = earlier && conversation !== undefined ? earlier : undefined, {environment,profile} = here ? {environment:"local",profile:"default"} : usual(project);
         const text = await handover(project,goesOn ? placeOf(project,goesOn) : {project,environment,profile},words), more = {title:mainTitle,...given(text)};
@@ -138,17 +131,12 @@ export const createThreadFeature: FeatureFactory = context => {
         return id;
     }
     /** Before anything is opened for it. */
-    function noCommand(tool: string, words: string) { if (tool === "claude" && isCommand(words)) throw new ServerError("is-command",commandWords); }
+    function noCommand(tool: string, words: string) { if ((tool === "claude" || tool === "antigravity") && isCommand(words)) throw new ServerError("is-command",commandWords); }
     /** The user writes in a thread. One that is not open goes on in its conversation. */
     async function inThread(project: string, id: string, words: string, requestId: string) {
         const found = await threads.thread(project,id);
-        if (!found.app && found.tool === "antigravity") {
-            if (found.runs && !found.asked) throw new ServerError("in-terminal","이 대화는 터미널에서 열려 있습니다. 그 터미널에서 이어가거나 먼저 종료하세요.");
-            if (found.runs) throw new ServerError("still-asked","Antigravity가 아직 앞의 말에 답하고 있습니다. 답이 온 뒤 다시 보내세요.");
-            const at = placeOf(project,found.from);
-            return {session:await asked(project,found.from,await handover(project,at,words),requestId),project:at.project};
-        }
-        if (found.app || found.tool !== "claude" && found.tool !== "codex") throw new ServerError("unsupported","이 스레드에는 여기서 말을 보낼 수 없습니다. 그 도구에서 이어가세요.");
+        if (found.asked) throw new ServerError("still-asked","Antigravity가 아직 앞의 말에 답하고 있습니다. 답이 온 뒤 다시 보내세요.");
+        if (found.app || !isProvider(found.tool)) throw new ServerError("unsupported","이 스레드에는 여기서 말을 보낼 수 없습니다. 그 도구에서 이어가세요.");
         noCommand(found.tool,words);
         const at = placeOf(project,found.from), text = await handover(project,at,words);
         // Two programs would write to it, and the new one would take no words.
@@ -189,7 +177,7 @@ export const createThreadFeature: FeatureFactory = context => {
         return undefined;
     }
     /** One after the other: the second message must not open a second main session. */
-    function say(project: string, thread: string | undefined, tool: "claude" | "codex", text: string, requestId: string, here = false) {
+    function say(project: string, thread: string | undefined, tool: ToolProvider, text: string, requestId: string, here = false) {
         const known = done.get(requestId);
         if (known) return known;
         const place = project + " " + (thread ?? "");
@@ -202,7 +190,7 @@ export const createThreadFeature: FeatureFactory = context => {
         for (const old of [...turns.keys()].slice(0,-200)) turns.delete(old);
         return own;
     }
-    async function sayOnce(project: string, thread: string | undefined, tool: "claude" | "codex", text: string, requestId: string, here: boolean): Promise<{session: string; project: string}> {
+    async function sayOnce(project: string, thread: string | undefined, tool: ToolProvider, text: string, requestId: string, here: boolean): Promise<{session: string; project: string}> {
         const made = await openedBy(project,requestId);
         if (made) {
             const {session} = made;
@@ -227,7 +215,7 @@ export const createThreadFeature: FeatureFactory = context => {
             /** The main session, all threads and the decisions of one project. */
             threadRead:reading(z.strictObject({project}),async ({project}) => ({...await threads.read(project),...(usual(project).environment === "docker" ? {inContainer:true} : {})})),
             /** What the user writes in the main conversation. The first words open its session, so looking at a project costs nothing. */
-            threadSay:action(z.strictObject({project,thread:thread.optional(),tool:z.enum(["claude","codex"]).default("claude"),text:words,requestId:z.uuid(),
+            threadSay:action(z.strictObject({project,thread:thread.optional(),tool:z.enum(toolRuntimes).default("claude"),text:words,requestId:z.uuid(),
                 /** A new main session runs on this computer, because the user chose that when its container was not ready. */ here:z.boolean().optional()}),({project,thread,tool,text,requestId,here}) => say(project,thread,tool,text,requestId,here)),
             /** What was said in a thread that is not open. */
             threadTalk:reading(z.strictObject({project,thread}),async ({project,thread}) => {

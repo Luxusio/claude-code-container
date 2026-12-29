@@ -2,7 +2,7 @@ import { realPath } from "../../real-path.js";
 import { randomUUID } from "node:crypto";
 import { claudeLink, codexLink, containerHooks } from "../../agent/adapters/claude-link.js";
 import { nativeArguments } from "../../agent/adapters/native.js";
-import { agentIdentity, guestUrl } from "../../agent/adapters/launch.js";
+import { agentEnvironment, guestUrl } from "../../agent/adapters/launch.js";
 import { isProvider } from "../../agent/domain/session.js";
 import { linkedCodexVariable } from "../../environment/domain/environment.js";
 import { kindOf } from "../../failure/domain/index.js";
@@ -27,7 +27,7 @@ export function typedCommand({program,before,tool,words,env,runtime,profile}: Ty
     const [,...options] = own && isProvider(runtime) ? nativeArguments(runtime,own.url,undefined,undefined,[],
         {hooks:containerHooks(runtime,profile),skills:runtime === "claude" ? [claudeLink(profile)] : []}) : [""];
     const linked: Record<string,string> = own && runtime === "codex" && !words.length ? {[linkedCodexVariable]:codexLink(profile)} : {};
-    return {file,args:[...start,...before,tool,...options,...words],cwd,mode:"pty",env:{...env,...(own ? agentIdentity(own.key,own.url) : {}),...linked}};
+    return {file,args:[...start,...before,tool,...options,...words],cwd,mode:"pty",env:{...env,...(link && isProvider(runtime) ? agentEnvironment(runtime,link.port,link.key,env,{profile}) : {}),...linked}};
 }
 export const typedReferences = (place: ReturnType<typeof resolveFolders>, {profile,runtime}: TypedSession) =>
     referencesOf(place,{environment:"docker",profile,runtime,origin:"user"});

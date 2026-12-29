@@ -76,8 +76,13 @@ export const antigravityConversations = async (folder: string, leftOut?: LeftOut
 /** `session_v2` belongs to the versions with a server that archives. A conversation can be in both tables after an update. */
 const openCodeTables: Wanted[] = ["session","session_v2"].map(table => ({table,columns:{id:"id",directory:"directory",title:"title",at:"time_updated"},
     optional:{archived:"time_archived"},where:{},whereIfThere:{parent_id:"is null"}}));
+/** Its databases in this folder. `mayChoose`: the user can have named one for this computer. */
+export async function openCodeFiles(folder: string, mayChoose = true) {
+    const own = mayChoose ? process.env.OPENCODE_DB : undefined;
+    return own ? [resolve(folder,own)] : (await names(folder)).filter(name => /^opencode(?:-[\w.-]+)?\.db$/.test(name)).map(name => join(folder,name));
+}
 export async function openCodeConversations(folder: string, leftOut?: LeftOut) {
-    const own = process.env.OPENCODE_DB, files = own ? [resolve(folder,own)] : (await names(folder)).filter(name => /^opencode(?:-[\w.-]+)?\.db$/.test(name)).map(name => join(folder,name));
+    const own = process.env.OPENCODE_DB, files = await openCodeFiles(folder);
     // The user may have chosen a file that lies anywhere.
     const rows = (await Promise.all(files.map(path => rowsOf(path,openCodeTables,own ? undefined : folder)))).flatMap(all => [...new Map(all.map(row => [row.id,row])).values()]);
     return each(rows,async row => {

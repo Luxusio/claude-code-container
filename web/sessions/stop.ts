@@ -1,4 +1,5 @@
 import type { App, Send } from "../app/contract";
+import { isProvider } from "../../src/agent/domain/session.js";
 import { explain } from "../app/errors";
 import { page } from "../app/page";
 import type { Session } from "../app/store";
@@ -28,7 +29,7 @@ function question(session: Session) {
         const text = doubt + "출력은 이미 없습니다. 하위 세션과 작업 파일은 그대로 두며, 제거는 되돌릴 수 없습니다.";
         return {title:"목록에서 제거할까요?",text,action:"제거",danger:true};
     }
-    const agent = ["claude","codex","antigravity"].includes(runtime);
+    const agent = isProvider(runtime);
     const kept = "끝난 세션으로 목록에 남아 출력을 다시 볼 수 있" + (agent ? "고, AI 도구가 대화를 알려 준 경우 이어갈 수 있습니다." : "습니다.") + " 없애려면 끝난 뒤 제거를 누르세요. " + limit;
     if (state === "running") return {title:"세션을 종료할까요?",text:"이 세션의 프로그램과 그 안에서 실행 중인 작업이 끝납니다. 이 세션이 만든 다른 세션과 작업 파일은 그대로 둡니다. " + kept,action:"종료",danger:true};
     if (state === "unknown") {

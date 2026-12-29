@@ -10,7 +10,7 @@ import { behind, inFolders, inPath as filesInPath, namesOf } from "../../server/
 import { terminalEnvironment } from "../../terminal/adapters/shell.js";
 import { createFinder, type Ports } from "../application/finder.js";
 import { officialFolder } from "./official.js";
-import { commandOf, tools, versionIn, type Program, type Search, type Tool } from "../domain/index.js";
+import { commandOf, tools, versionIn, type Found, type Program, type Search, type Tool } from "../domain/index.js";
 
 const windows = process.platform === "win32";
 /** Belongs to this computer, so it is not in the settings that the user takes to another one. */
@@ -85,9 +85,9 @@ export async function npmBy(): Promise<"path" | "mise" | null> {
 }
 
 /** What starts a tool in a folder. Refuses before a session exists, and says where CCC looked. */
-export async function startOf(tool: Tool, folder: string): Promise<Program> {
+export async function startOf(tool: Tool, folder: string): Promise<Program & Pick<Found,"version">> {
     const {found,looked} = await localTools.find(tool,folder);
     if (!found) throw notFound({tool,looked});
-    return {file:found.file,args:found.args};
+    return {file:found.file,args:found.args,...(found.version === undefined ? {} : {version:found.version})};
 }
 export const notFound = ({tool,looked}: Search) => new ServerError("runtime-missing",commandOf(tool) + (looked.some(l => l.problem === "broken") ? " does not run on this computer." : " is not installed on this computer."),{tool,looked});

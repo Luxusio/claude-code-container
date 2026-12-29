@@ -37,6 +37,8 @@ export interface OwnerReplies {
     stop: object;
     forget: object;
     seen: object;
+    say: {free: boolean};
+    interrupt: object;
     hold: {owner:string; port:number};
     complete: TerminalSummary;
 }
@@ -183,7 +185,7 @@ export function ownerClient(options: {launcher?: OwnerLauncher; directory?: stri
             if (!owner && start) owner = await (launching ??= launch().finally(() => { launching = undefined; }));
             if (!owner) throw new TerminalError("owner-absent","No terminal is open.");
             const unknown = () => new TerminalError("bad-request","This terminal owner cannot tell what became of a request.");
-            const newer = method === "opened" || method === "fence" || method === "hold", question = method + " " + owner.id;
+            const newer = method === "opened" || method === "fence" || method === "hold" || method === "say" || method === "interrupt", question = method + " " + owner.id;
             if (newer && without.has(question)) throw unknown();
             const wait = (params as {wait?:number}).wait ?? 0;
             try { return await exchange(owner,method,params,wait + 15000,closed.signal) as OwnerReplies[K]; }

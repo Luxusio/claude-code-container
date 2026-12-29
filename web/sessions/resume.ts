@@ -22,11 +22,9 @@ register("resumeLocal",{...reasons,
 register("resumeAntigravity",{...reasons,
     "conversation-open":"실행 중인 다른 Antigravity 세션이 마지막 대화를 열고 있을 수 있습니다. 그 세션을 사용하거나 먼저 종료하세요.",
 });
-/** Antigravity names no conversation, so the page must not promise the one of this session. */
-export const resumeLabel = (session: Session) => session.refs.runtime === "antigravity" ? "마지막 대화 이어가기" : "대화 이어가기";
 
 export function resumeTitle({refs:{runtime,environment}}: Session) {
-    if (runtime === "antigravity") return "새 세션에서 마지막 대화를 엽니다. 이 세션의 대화가 아닐 수 있습니다.";
+    if (runtime === "antigravity") return "새 세션에서 이 대화를 이어갑니다. 이전 버전의 CCC가 연 세션이면 어느 대화인지 몰라 마지막 대화를 엽니다.";
     if (environment === "docker") return "새 세션에서 같은 프로필과 폴더, 그 대화를 시작한 계정으로 이어갑니다.";
     return "새 세션에서 같은 폴더와 이 컴퓨터에 지금 로그인된 계정으로 이어갑니다. 대화를 시작한 계정과 다른 것이 확인되면 열지 않습니다.";
 }

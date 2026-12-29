@@ -34,6 +34,9 @@ export const requests = {
     fence:z.strictObject({...holder,lease:z.int().positive(),sequence:z.int().positive()}),
     /** `bytes`: every character of `data` stands for one byte. Owners of earlier versions refuse it. */
     input:z.strictObject({...holder,data:z.string().min(1).max(16384),lease,sequence:z.int().positive().optional(),bytes:z.literal(true).optional()}),
+    /** Owners of earlier versions do not know it. No control characters but new lines, so that it can only be a text. */
+    say:z.strictObject({...target,text:z.string().min(1).max(100_000).regex(/^[^\u0000-\u0008\u000b-\u001f\u007f-\u009f]*$/).optional(),since:z.number()}),
+    interrupt:z.strictObject(target),
     resize:z.strictObject({...holder,...size,lease}),
     stop:z.strictObject({...holder,lease}),
     forget:z.strictObject(target),

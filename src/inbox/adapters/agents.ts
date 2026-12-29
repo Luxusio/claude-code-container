@@ -6,7 +6,7 @@ import type { Inbox } from "../application/index.js";
 import type { Incoming } from "../domain/index.js";
 
 type Reported = ReturnType<AgentReports["registry"]["notifications"]>[number];
-const labels = {claude:"Claude",codex:"Codex",antigravity:"Antigravity"};
+const labels = {claude:"Claude",codex:"Codex",antigravity:"Antigravity",opencode:"OpenCode"};
 const kinds = {input:"question",conflict:"conflict",limit:"limit",failed:"failed",completed:"completed",cancelled:"completed"} as const;
 const titles = {input:"에서 답변을 기다립니다",conflict:"에서 충돌을 알렸습니다",limit:"에서 한도에 도달했습니다"};
 type Question = keyof typeof titles;

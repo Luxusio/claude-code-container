@@ -1,4 +1,5 @@
 import "./panel.css";
+import { isProvider } from "../../src/agent/domain/session.js";
 import { createIntent } from "../app/change";
 import type { App, Panel, PanelModule, Scope } from "../app/contract";
 import { createTexts } from "../app/drafts";
@@ -126,7 +127,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         drawState();
     }
     function drawState() {
-        const ready = surface.classList.contains("ready") && !!view, agent = ["claude","codex","antigravity"].includes(session()?.refs.runtime ?? "");
+        const ready = surface.classList.contains("ready") && !!view, agent = isProvider(session()?.refs.runtime ?? "");
         wait.hidden = ready || !!over;
         ended.hidden = !over;
         why.textContent = over;

@@ -7,7 +7,8 @@ import { z } from "zod";
 import type { Registry } from "../application/registry.js";
 import { askTool, inputTool, maximumAnswer, notKnown, questionOf, reportTool, type Field, type FieldValue } from "../domain/assignment.js";
 import { maximumQuestion, maximumQuestionOnWindows } from "../domain/message.js";
-import { AgentError } from "../domain/session.js";
+import { jobRuntimes } from "../domain/index.js";
+import { AgentError, providers } from "../domain/session.js";
 import { fitsContext, senders } from "./native.js";
 
 /** The request for one of several that are asked at once. The same question never reaches one twice. */
@@ -52,8 +53,8 @@ export async function agentTools(registry: Registry, caller: string, req: Incomi
     function registerSessionTools() {
     server.registerTool("spawn_agent", {
         description: "Delegate one task in this same project, within the limits the user set for this session (see list_child_agents). Child sessions share the working tree and keep running if this session ends.",
-        inputSchema: {provider: z.enum(["claude","codex","antigravity"]), task: message,
-            mode: z.enum(["job","terminal"]).optional().describe("job (default): runs the task and returns a result. terminal: stays open, the user can take part, and it answers through messages."),
+        inputSchema: {provider: z.enum(providers), task: message,
+            mode: z.enum(["job","terminal"]).optional().describe("job (default): runs the task and returns a result. opencode has none. terminal: stays open, the user can take part, and it answers through messages, antigravity only in its own conversation."),
             environment: z.enum(["local","docker"]).optional().describe("Default: where this session runs."),
             request_id: id.optional().describe("Use the same UUID when repeating a request whose answer was lost.")},
     }, async ({provider, task, mode, environment, request_id}) => text({id: await registry.delegate(caller, {provider, task, mode, environment, request: request_id})}));
@@ -61,7 +62,7 @@ export async function agentTools(registry: Registry, caller: string, req: Incomi
         description: "Ask other AIs for their view and get their answers here, such as when the user wants to hear what Codex, Antigravity (agy, of Google) or another Claude thinks of requirements, a plan or a change. "
             + "Each gets the same question and answers on its own. They can read this project and change nothing. Tell the user in one sentence whom you asked. "
             + "Then put the answers together for the user yourself: where they agree, where they differ and who says what, what only one of them saw, and what you recommend. Name each one that gave no answer, and why.",
-        inputSchema: {agents: z.array(z.enum(["claude","codex","antigravity"])).min(1).max(3).refine(all => new Set(all).size === all.length,"Name each once.").describe("Those that the user named. If they named none, the two that you are not."),
+        inputSchema: {agents: z.array(z.enum(jobRuntimes)).min(1).max(jobRuntimes.length).refine(all => new Set(all).size === all.length,"Name each once.").describe("Those that the user named. If they named none, the two that you are not."),
             question: z.string().min(1).max(process.platform === "win32" ? maximumQuestionOnWindows : maximumQuestion).describe("Everything they need, because they know nothing of this conversation: the requirements in the words of the user, what was decided, and what exactly to answer. Name long texts by their path in the project. Leave out your own view, which would lead them."),
             request_id: id.describe("A new UUID for each question. Repeat it only if the answer was lost.")},
     }, async ({agents, question, request_id}) => {

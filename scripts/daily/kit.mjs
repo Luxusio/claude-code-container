@@ -354,7 +354,7 @@ function supportOf() { process.env.PW ||= join(tools,"node_modules/playwright-co
 /** Programs of this computer, but nothing of the account that runs the tasks. */
 function clean(home) {
     const env = {};
-    for (const [name,value] of Object.entries(process.env)) if (!/^(ANTHROPIC|CLAUDE|CCR|CODEX|OPENAI|GEMINI|GOOGLE|GITHUB|GH|ACTIONS|RUNNER|CCC|DAILY|AI_AGENT|npm|NODE_OPTIONS|INIT_CWD|XDG|CI$|TERM$|SUDO|SSH|HTTPS?_PROXY|NO_PROXY|NODE_EXTRA|SSL_CERT)/i.test(name)) env[name] = value;
+    for (const [name,value] of Object.entries(process.env)) if (!/^(ANTHROPIC|AWS|AZURE|CLAUDE|CCR|CODEX|OPENAI|GEMINI|GOOGLE|GITHUB|GH|ACTIONS|RUNNER|CCC|DAILY|AI_AGENT|npm|NODE_OPTIONS|INIT_CWD|XDG|CI$|TERM$|SUDO|SSH|HTTPS?_PROXY|NO_PROXY|NODE_EXTRA|SSL_CERT)/i.test(name)) env[name] = value;
     const path = Object.keys(env).find(n => n.toUpperCase() === "PATH") ?? "PATH";
     // Git for Windows gives users its `cmd` folder only. The Unix programs beside it are there on machines of GitHub and in Git Bash.
     const others = env[path].split(delimiter).filter(f => !windows || !/\\Git\\(?:usr|mingw64)\\/i.test(f + "\\"));

@@ -1,7 +1,8 @@
 import type { AutomationStep, Contributed, Contributions, StepContext } from "@ccc/plugin-sdk";
 import { blockedBy, blockedText, type Blocked } from "../../account/domain/index.js";
 import { maximumFields, notKnown, type Field, type SkillCall } from "../../agent/domain/assignment.js";
-import { hasChannel, isProvider } from "../../agent/domain/session.js";
+import { takesTasks } from "../../agent/domain/index.js";
+import { isProvider } from "../../agent/domain/session.js";
 import { exhausted } from "../../credentials/domain/quota.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { FeatureContext } from "../../server/presentation/feature.js";
@@ -148,7 +149,7 @@ export function builtinSteps({projects,sessions,services,report}: FeatureContext
     /** The session whose conversation goes on: that of the AI block before, if it worked in the same place. `Waiting`: until its CLI has ended. */
     async function before(project: string, input: Job, previous: StepCall["previous"]): Promise<{continues?: string} | Waiting> {
         const place = ({runtime,environment,profile,account,checkout,checkouts}: Job) => JSON.stringify([runtime,environment,profile,account,checkout,checkouts]);
-        if (!previous || input.fresh || !hasChannel(input.runtime) || place(placed(project,previous.input as unknown as Job)) !== place(input)) return {};
+        if (!previous || input.fresh || !takesTasks(input.runtime) || place(placed(project,previous.input as unknown as Job)) !== place(input)) return {};
         const {session} = previous.output as {session: string}, known = (await sessions.list(project)).sessions.find(s => s.id === session);
         // Its text may speak of what was said before. A new agent would not know that.
         if (!known || known.state === "unknown") throw new ServerError("job-failed","앞 블록의 세션이 목록에 없거나 끝났는지 알 수 없어 대화를 이어 갈 수 없습니다. 자동화를 처음부터 다시 실행하세요.");
@@ -157,12 +158,12 @@ export function builtinSteps({projects,sessions,services,report}: FeatureContext
     const checked = (value: unknown) => {
         const input = {...value as Job,prompt:(value as Partial<Job>).prompt ?? ""};
         if (!input.skill && !input.prompt.trim()) throw new ServerError("invalid","맡길 작업: 값이 필요합니다.");
-        if (input.skill && !hasChannel(input.runtime)) throw new ServerError("invalid","Antigravity에는 스킬을 전달하지 않습니다. Claude나 Codex를 고르세요.");
+        if (input.skill && !takesTasks(input.runtime)) throw new ServerError("invalid","Antigravity에는 스킬을 전달하지 않습니다. Claude나 Codex를 고르세요.");
         if (input.environment === "local" && (input.profile || input.account))
             throw new ServerError("invalid","프로필과 계정은 Docker 컨테이너에서 실행할 때만 고를 수 있습니다. 이 컴퓨터에서 실행하면 이 컴퓨터의 로그인을 씁니다.");
         if (input.environment === "docker" && input.checkouts?.length) throw new ServerError("invalid","함께 쓸 폴더는 이 컴퓨터에서 실행할 때만 쓸 수 있습니다.");
         const names = (input.fields ?? []).map(f => f.name);
-        if (names.length && !hasChannel(input.runtime)) throw new ServerError("invalid","Antigravity는 답변 하나만 돌려줍니다. 정해진 값이 필요하면 Claude나 Codex를 고르세요.");
+        if (names.length && !takesTasks(input.runtime)) throw new ServerError("invalid","Antigravity는 답변 하나만 돌려줍니다. 정해진 값이 필요하면 Claude나 Codex를 고르세요.");
         if (new Set(names).size < names.length) throw new ServerError("invalid","받을 값의 이름이 겹칩니다.");
         if (input.fields?.some(f => f.type === "choice" && !f.choices?.length)) throw new ServerError("invalid","고를 수 있는 값을 하나 이상 적으세요.");
         return input;

@@ -7,7 +7,9 @@ import type { CreatePermission } from "./permission.js";
 /** Where work runs. IDs and names only. Without a checkout it uses the defaults of the project. A terminal of the user has no `checkouts`. */
 export interface Place { checkout?: string; checkouts?: string[]; folder?: string; profile?: string }
 
-export type Provider = "claude" | "codex" | "antigravity";
+export const providers = ["claude","codex","antigravity","opencode"] as const;
+/** The CLIs that CCC runs as agents. In all of them it can say something, knows whether they work, wait or are done, and reads what they answered. */
+export type Provider = typeof providers[number];
 export type Phase = "open" | "running" | "completed" | "failed" | "cancelling" | "cancelled" | "unknown";
 export interface Notice {
     id: string;
@@ -94,10 +96,10 @@ export class AgentError extends CccError {
 }
 
 export function isProvider(value: unknown): value is Provider {
-    return value === "claude" || value === "codex" || value === "antigravity";
+    return (providers as readonly unknown[]).includes(value);
 }
-/** Only these CLIs offer a prompt hook and MCP. For the others CCC has no way to hand over a message. */
-export const hasChannel = (runtime: string) => runtime === "claude" || runtime === "codex";
+/** Whether messages can reach it. A job of Antigravity takes nothing but its task. */
+export const receives = (s: Pick<Session, "provider" | "job">) => !s.job || s.provider !== "antigravity";
 export const working = (s: Pick<Session, "phase">) => s.phase === "open" || s.phase === "running";
 export const active = (s: Pick<Session, "phase">) => working(s) || s.phase === "cancelling";
 

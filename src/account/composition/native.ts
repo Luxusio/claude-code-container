@@ -1,7 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { runtimeFacts } from "../../agent/domain/index.js";
 import { earlierLogins, returnEarlierLogin } from "../../credentials/adapters/earlier-login.js";
 import { antigravityLogin, claudeLogin, claudeWithoutLogin, codexLogin, codexLoginAt, codexSettings, computerLogin, profileIdentity, shownEmail, type OwnLogin } from "../../credentials/adapters/login.js";
 import { sharedTools } from "../../credentials/adapters/tool-folders.js";
@@ -22,7 +21,7 @@ const tellsNothing: Usage = {state:"unsupported",windows:[]};
 
 export function nativeAccountPorts(changed: () => void): AccountPorts {
     function loginOf(runtime: Runtime, profile?: string): OwnLogin | undefined {
-        if (profile === undefined) return computerLogin(runtimeFacts[runtime].tool);
+        if (profile === undefined) return computerLogin(({claude:"claude",codex:"codex",antigravity:"agy"} as const)[runtime]);
         if (runtime === "claude") return claudeLogin(profile);
         if (runtime === "codex") {
             const login = codexLogin(profile);

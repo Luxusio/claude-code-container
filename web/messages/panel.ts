@@ -8,7 +8,7 @@ import type { Session } from "../app/store";
 import { badge, button, checkbox, empty, h, input, select, setButton, setOptions, textarea, timeText,
     type Child, type Tone, details } from "../ui";
 import { unsendable } from "../ui/atoms/input";
-import { helperWords, sessionWords } from "../../src/agent/domain/index.js";
+import { hasJobs, helperWords, isProvider, providers, sessionWords } from "../../src/agent/domain/index.js";
 import { isJob, runtimes, sessionState, toolName as nameOf } from "../sessions/parts/state";
 import "../ui/molecules/layout.css";
 import "./panel.css";
@@ -30,7 +30,7 @@ interface View {
     elsewhere: Distant[];
     messages: Message[];
 }
-const agents = ["claude","codex","antigravity"];
+const agents: string[] = [...providers];
 const places: Record<string,string> = {local:"이 컴퓨터",docker:"Docker 컨테이너"};
 const states: Record<State,string> = {queued:"대기 중",received:"도구가 받음",processed:"처리함",failed:"처리하지 못함",undeliverable:"전달되지 않음",unconfirmed:"읽었는지 모름"};
 const reasons: Record<string,string> = {ended:"읽기 전에 세션이 끝났습니다.",unlinked:"읽기 전에 연결이 해제되었습니다.",expired:"3일 동안 읽지 않아 지웠습니다.",lost:"서버가 바뀔 때 본문을 읽지 못했습니다. 다시 보내세요."};
@@ -154,8 +154,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         if (known?.permit) showPermit(known.permit);
     }
     function enable() {
-        const busy = working.has(key()), interactive = mode.value === "terminal" && runtime.value === "antigravity";
-        const once = interactive ? "Antigravity는 한 번 실행만 할 수 있습니다." : "", numbers = depth.control.checkValidity() && count.control.checkValidity();
+        const busy = working.has(key()), cannot = mode.value === "job" && !hasJobs(runtime.value);
+        const once = cannot ? "OpenCode는 대화형 터미널로만 시작할 수 있습니다." : "", numbers = depth.control.checkValidity() && count.control.checkValidity();
         setText(startNote,once);
         setButton(send,{busy,blocked:unsendable(message.value,8192,"보낼 메시지를 입력하세요.")});
         setButton(start,{busy,blocked:once || unsendable(task.value,8192,"자식 세션이 할 일을 입력하세요.")});
@@ -187,8 +187,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             return listed ? [{...o,listed,receives:receives(o,listed)}] : [];
         });
         showBelow(content);
-        setText(channel,!["claude","codex"].includes(tool) ? nameOf(tool) + "에는 메시지를 받을 통로가 없습니다. CCC가 터미널에 대신 입력하지 않습니다."
+        setText(channel,!isProvider(tool) ? nameOf(tool) + "에는 메시지를 받을 통로가 없습니다."
             : !s.receives ? sessionState(self).label + ". 메시지를 받을 수 없습니다."
+            : tool === "antigravity" ? "일하지 않을 때 CCC가 터미널에 대신 입력합니다. 거기에 쓰다 만 글이 있으면 보내거나 지울 때까지 기다립니다." + (s.queued ? " 지금 " + s.queued + "개가 기다립니다." : "")
             : "입력 중인 글은 건드리지 않습니다. 다음에 입력을 보내거나 세션이 메시지함을 읽을 때 전달됩니다." + (s.queued ? " 지금 " + s.queued + "개가 기다립니다." : ""));
         compose.hidden = !s.receives;
         const name = (id: string) => id === "operator" ? "나" : id === "main-agent" ? "메인 에이전트" : id === "ccc" ? "CCC" : id === s.id ? "이 세션" : store.session(scope.project,id)?.title ?? distantName(id) ?? "제거된 세션";

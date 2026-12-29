@@ -2,8 +2,10 @@ import { isApart, type Reach } from "../domain/reach.js";
 import { AgentError } from "../domain/session.js";
 
 export type { Reach };
+/** What a CLI does next. `asUser`: false for a turn that CCC begins by itself. */
+export type SaidOrder = {op: "prompt"; ids: string[]; text: string; asUser: boolean} | {op: "stop"};
 export interface Said { id: string; text: string; at: number; reach: Reach }
-interface Listener { heard: number; /** Its open question. */ held?: object; busy: boolean; stop: boolean; said: Said[]; before: Map<string,string>; entered: string[]; /** The user took these back. */ taken: string[] }
+interface Listener { heard: number; /** Its open question. */ held?: object; busy: boolean; /** The user has begun something in its terminal, so nothing can be typed there. */ drafts?: boolean; stop: boolean; said: Said[]; before: Map<string,string>; entered: string[]; /** The user took these back. */ taken: string[] }
 /** By session. `done`: what its CLI has, so that the same request is not said twice after a restart. */
 export type SavedSaid = Record<string,{said: Said[]; done: string[]}>;
 export interface SaidStore { read(): SavedSaid; keep(sessions: SavedSaid): void; /** Runs it in a few seconds. */ later?(run: () => void): void }
@@ -71,25 +73,26 @@ export function createSaid(now: () => number, wake: (session: string) => void, s
         /** `listens`: what is said here reaches the CLI. `known`: it listens, or it did before. `entered`: what its conversation has now. `taken`: what the user took back, in any window. */
         read(session: string) {
             const one = sessions.get(session);
-            return {listens:listens(one),known:!!one?.heard,busy:one?.busy ?? false,said:one?.said.map(s => ({...s})) ?? [],entered:[...one?.entered ?? []],taken:[...one?.taken ?? []]};
+            return {listens:listens(one),known:!!one?.heard,busy:one?.busy ?? false,...(one?.drafts ? {drafts:true as const} : {}),said:one?.said.map(s => ({...s})) ?? [],entered:[...one?.entered ?? []],taken:[...one?.taken ?? []]};
         },
-        /** The CLI asks. An idle one has nothing of what it took and never entered. */
-        asked(session: string, busy: boolean) {
+        /** The CLI asks. An idle one has nothing of what it took and never entered. `drafts`: nothing can be said to it before the user has sent or removed what they began. */
+        asked(session: string, busy: boolean, drafts = false): SaidOrder | undefined {
             const isNew = !sessions.has(session), one = of(session);
             one.heard = now();
             one.busy = busy;
+            one.drafts = drafts;
             const isOver = !busy && one.said.some(s => s.reach === "entered");
             if (!busy) { one.stop = false; one.said = one.said.filter(s => s.reach !== "entered"); for (const s of one.said) if (s.reach === "handed") s.reach = "unsure"; }
             // Otherwise the next server would take what was answered for something that perhaps never arrived.
             if (isNew) keep(); else if (isOver) keepSoon();
-            if (one.stop) { one.stop = false; return {op:"stop" as const}; }
-            const next = busy ? undefined : one.said.find(s => s.reach === "waiting");
+            if (one.stop) { one.stop = false; return {op:"stop"}; }
+            const next = busy || drafts ? undefined : one.said.find(s => s.reach === "waiting");
             if (!next) return undefined;
             next.reach = "handed";
             // Handed over twice would be worse than a question to the user.
             try { keep(); } catch (error) { next.reach = "waiting"; throw error; }
             one.busy = true;
-            return {op:"prompt" as const,ids:[next.id],text:next.text,asUser:true};
+            return {op:"prompt",ids:[next.id],text:next.text,asUser:true};
         },
         /** Its question stays open until the result is called. So long it listens, also if the computer slept meanwhile and the clock went on by hours. */
         holds(session: string) {
@@ -112,11 +115,18 @@ export function createSaid(now: () => number, wake: (session: string) => void, s
             for (const s of one.said) if (ids.includes(s.id)) s.reach = isUnsure ? "unsure" : "refused";
             keep();
         },
+        /** It was not said after all, and nothing of it reached the CLI. */
+        back(session: string, ids: string[]) {
+            const one = of(session);
+            for (const s of one.said) if (ids.includes(s.id) && s.reach === "handed") s.reach = "waiting";
+            one.busy = false;
+            keep();
+        },
         /** Its CLI is gone. What is not in its conversation stays for the user to see. */
         end(session: string) {
             const one = sessions.get(session);
             if (!one) return;
-            if (one.said.length) Object.assign(one,{heard:-Infinity,held:undefined,busy:false,stop:false,said:left(one.said)});
+            if (one.said.length) Object.assign(one,{heard:-Infinity,held:undefined,busy:false,drafts:false,stop:false,said:left(one.said)});
             else sessions.delete(session);
             keepSoon();
         },

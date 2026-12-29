@@ -26,7 +26,7 @@ export const unknown = {unknown:true} as const;
 /** Where a tool keeps a conversation, and what CCC can read of it. */
 export interface KeptPlace { runtime: string; environment: string; profile: string }
 /** `unanswered`: see `isUnanswered`. Only the words are in `entries`, but this counts what the agent did as well. */
-export interface KeptTalk { entries: TalkEntry[]; more: boolean; unanswered: boolean }
+export interface KeptTalk { entries: TalkEntry[]; more: boolean; missed: number; unanswered: boolean }
 export const longest = {text:32768,about:300} as const;
 export const cut = (text: string, length: number) => text.length > length ? text.slice(0,length - 1) + "…" : text;
 const isRecord = (value: unknown): value is Record<string,unknown> => typeof value === "object" && value !== null && !Array.isArray(value);

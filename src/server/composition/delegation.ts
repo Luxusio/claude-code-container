@@ -6,7 +6,7 @@ import { delegatedLine } from "../../agent/domain/name.js";
 import { AgentError } from "../../agent/domain/session.js";
 import type { AgentFact, TerminalRequest, WorkPlace } from "../../agent/ports/host.js";
 import type { Projects } from "../../project/application/projects.js";
-import type { OwnerReplies } from "../../terminal/adapters/owner-client.js";
+import type { OwnerClient, OwnerReplies } from "../../terminal/adapters/owner-client.js";
 import type { Hold } from "../../terminal/application/hold.js";
 import { ServerError } from "../adapters/errors.js";
 import type { delegatedJobs } from "../adapters/jobs.js";
@@ -23,6 +23,8 @@ interface DelegationPorts {
     projects: Projects;
     events: Events;
     entry: string;
+    /** Holds the terminals. */
+    owner?: Pick<OwnerClient,"call">;
     /** Read when work starts, because they are created later. */
     sessions(): Pick<Sessions, "list" | "start" | "reserve">;
     accounts(): AccountService | undefined;
@@ -62,6 +64,11 @@ type Launch = Parameters<typeof coordinator>[0];
 const answerRule = "\n\n(Another AI asks you this for the user, and may ask others the same. Your last message is your answer: complete, from your own judgment, in the language of the question. You may read the project, but change nothing and start no other work.)";
 /** The AI that asked says it to the user in its own words. */
 const howToInstall = " The user can install it on the page of CCC under 계정 및 설정 > AI 도구.";
+/** For a CLI that takes words only from its keyboard. */
+const terminalsOf = (project: string, owner: Pick<OwnerClient,"call">) => ({
+    type:async (id: string, text: string | undefined, since: number) => (await owner.call("say",{project,id,...(text === undefined ? {} : {text}),since})).free,
+    interrupt:async (id: string) => { await owner.call("interrupt",{project,id}); },
+});
 /** Starts and follows the work that sessions, the user and other parts of CCC delegate. */
 export function delegation(ports: DelegationPorts) {
     const {projects,events,report,names,commits} = ports;
@@ -209,6 +216,7 @@ export function delegation(ports: DelegationPorts) {
             limits:(session,windows,email) => void noteLimits(project,session,windows,email).catch(report),
             fact:fact => publish(project,fact),
             others:() => others(project),
+            ...(ports.owner ? {terminals:terminalsOf(project,ports.owner)} : {}),
             plugins:{
                 names:() => ports.plugins?.()?.names(project) ?? [],
                 answer:async (name,session,req,res,body) => await ports.plugins?.()?.answer(name,{session,project},req,res,body) ?? false,

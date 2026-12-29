@@ -1,4 +1,5 @@
 import { sessionWords } from "../../src/agent/domain/index.js";
+import { isProvider } from "../../src/agent/domain/session.js";
 import type { Ask } from "../../src/agent/application/asks.js";
 import type { Decision, Thread } from "../../src/thread/domain/index.js";
 import { talkRuntimes } from "../../src/agent/domain/conversation.js";
@@ -53,9 +54,7 @@ export function lineOf({tool,runs,state,text,why,asks,words,app,unopenable,faile
     return words?.answer ? "마지막 답: " + words.answer : words?.said ? "내 마지막 말: " + words.said : "";
 }
 /** Only these take what the user writes here. The others open in their terminal or their app. */
-export const talksHere = ({tool,app,runs,asked}: Pick<ShownThread,"tool" | "app" | "runs" | "asked">) => !app && (tool === "claude" || tool === "codex" || isAsked({tool,runs,asked}));
-/** Every message to it is a run of its own, so no session shows the conversation, unless it is open in a terminal. */
-export const isAsked = ({tool,runs,asked}: Pick<ShownThread,"tool" | "runs" | "asked">) => tool === "antigravity" && (!runs || asked === true);
+export const talksHere = ({tool,app}: Pick<ShownThread,"tool" | "app">) => !app && isProvider(tool);
 
 export interface Made { thread?: ShownThread; title: string; how: "started" | "sent" }
 /** The threads that steps of the main conversation started or wrote to. */

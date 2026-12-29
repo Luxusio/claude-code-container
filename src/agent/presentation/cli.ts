@@ -9,7 +9,7 @@ import { askLocal, type LocalAnswer } from "../../local-request.js";
 import { nativeProjects } from "../../project/composition/native.js";
 import { allowComputer, coordinatorFile, runningServer } from "../../server/adapters/state.js";
 import { AgentError, isProvider, type Provider } from "../domain/session.js";
-import { containerAgent } from "../adapters/launch.js";
+import { agentEnvironment, containerAgent } from "../adapters/launch.js";
 import { envelope } from "../adapters/rpc.js";
 import { endpoint } from "../adapters/endpoint.js";
 
@@ -17,8 +17,9 @@ import { endpoint } from "../adapters/endpoint.js";
 const refused = (message: string) => new AgentError("unavailable",message);
 
 function start(entry: string, port: number, key: string, provider: Provider, plugins?: string[]) {
-    const {file,args,env} = containerAgent(entry, provider, port, key, process.env.CCC_PROFILE || "default", undefined, undefined, {plugins});
-    return spawn(file, args, {stdio: "inherit", env: {...process.env, ...env}});
+    const profile = process.env.CCC_PROFILE || "default", {file,args} = containerAgent(entry, provider, port, profile, undefined, undefined, {plugins});
+    const env = Object.fromEntries(Object.entries(process.env).filter((e): e is [string,string] => e[1] !== undefined));
+    return spawn(file, args, {stdio: "inherit", env: {...env, ...agentEnvironment(provider, port, key, env, {profile, plugins})}});
 }
 
 export async function agentCli(args: string[], entry: string) {

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Prompt } from "../../agent/adapters/native.js";
 import type { Coordinator } from "../../agent/adapters/server.js";
-import { active, hasChannel, isProvider, type Provider } from "../../agent/domain/session.js";
+import { active, isProvider, type Provider } from "../../agent/domain/session.js";
 import { dockerTerminal } from "../../execution/adapters/docker-terminal.js";
 import type { Projects } from "../../project/application/projects.js";
 import { callAboutListed, openTerminal, removeSession, type OwnerClient, type OwnerReplies } from "../../terminal/adapters/owner-client.js";
@@ -160,9 +160,7 @@ export function createSessions(ports: SessionPorts) {
         const {runtime,environment,parent,resumeOf,forkOf,signIn,conversation,copy} = request;
         const special = [resumeOf,forkOf,signIn,conversation].filter(Boolean).length;
         // Work of a feature may go on in the conversation of its earlier work, and any earlier one with the next words of the user.
-        const says = request.prompt === undefined || resumeOf !== undefined && request.prompt.reports === true || !forkOf && !signIn && request.prompt.mode === "terminal"
-            // Antigravity takes words from outside only as a run of its own, which ends with the answer.
-            || runtime === "antigravity" && conversation !== undefined && request.prompt.mode === "job";
+        const says = request.prompt === undefined || resumeOf !== undefined && request.prompt.reports === true || !forkOf && !signIn && request.prompt.mode === "terminal";
         const possible = special === 1 && says && (isProvider(runtime) ? !forkOf || forks(runtime) : isTool(runtime) && !!conversation);
         if (special && !possible || copy && !(conversation && forks(runtime)))
             throw new ServerError("unsupported","This runtime cannot be opened this way.");
@@ -252,7 +250,7 @@ export function createSessions(ports: SessionPorts) {
     /** From here on the coordinator lists it. Callers that wait for room try again and again, so a refusal must leave nothing there. */
     function register({request,refs,hold}: Start, {coordinator,watch}: HostedProject, runtime: Provider) {
         const {parent,environment,requestId,origin,forkOf,prompt} = request, {registry} = coordinator;
-        const opened = coordinator.open(runtime,parent,environment,requestId,placeOf(refs),{origin,...(prompt && origin !== "user" ? {given:true} : {}),...(prompt && prompt.mode !== "job" && hasChannel(runtime) ? {starting:true} : {}),...(forkOf ? {forkOf} : {})}), {id} = opened;
+        const opened = coordinator.open(runtime,parent,environment,requestId,placeOf(refs),{origin,...(prompt && origin !== "user" ? {given:true} : {}),...(prompt && prompt.mode !== "job" ? {starting:true} : {}),...(forkOf ? {forkOf} : {})}), {id} = opened;
         hold.take({
             // The next server sees the end of a start that this one could not settle. Its key stays valid until then.
             unclear:() => registry.doubt(id),
@@ -269,12 +267,12 @@ export function createSessions(ports: SessionPorts) {
         return opened;
     }
     function nameAgent({request,project}: Start, id: string, resumed?: Resumed) {
-        const {title,prompt,signIn,runtime,resumeOf,forkOf} = request;
+        const {title,prompt,signIn,resumeOf,forkOf} = request;
         // A rule or an issue has named it already.
         if (title) return;
         // An earlier conversation has its name already.
         if (prompt && !resumed) names?.given(project.id,id,prompt.text);
-        else if (!signIn && runtime !== "antigravity") names?.expect(project.id,id,forkOf ?? resumeOf,resumed?.about !== undefined);
+        else if (!signIn) names?.expect(project.id,id,forkOf ?? resumeOf,resumed?.about !== undefined);
     }
     async function open(request: StartSession) {
         const place = resolveFolders(projects,request.project,request), {project,others} = place;

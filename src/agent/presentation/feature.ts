@@ -3,7 +3,8 @@ import { ServerError } from "../../server/adapters/errors.js";
 import { action, reading, typed, type FeatureFactory } from "../../server/presentation/feature.js";
 import { createPermission } from "../adapters/server.js";
 import { commandWords } from "../../slash/domain/index.js";
-import { AgentError, hasChannel, isProvider, working, type Provider } from "../domain/session.js";
+import { hasTools, providers } from "../domain/index.js";
+import { AgentError, isProvider, working, type Provider } from "../domain/session.js";
 import type { Registry } from "../application/registry.js";
 
 const project = {project:z.uuid()};
@@ -14,7 +15,7 @@ const kept = 200;
 const explained: Record<AgentError["code"],string> = {
     "unknown-session":"세션을 찾을 수 없습니다. 목록을 새로 읽으세요.",
     "is-command":commandWords,
-    "no-channel":"이 도구에는 메시지를 받을 통로가 없습니다. Claude와 Codex 세션만 메시지를 받을 수 있습니다.",
+    "no-channel":"이 세션은 메시지를 받지 못합니다. 한 번 실행하고 끝나는 Antigravity 작업이거나 터미널입니다.",
     "not-linked":"두 세션의 메시지가 허용되지 않았습니다.",
     ended:"이미 끝난 세션입니다. 메시지를 받을 수 없습니다.",
     conflict:"같은 요청 번호가 다른 내용에 이미 쓰였습니다.",
@@ -23,7 +24,7 @@ const explained: Record<AgentError["code"],string> = {
     "not-permitted":"이 세션에는 허용되지 않은 일입니다.",
     limit:"동시에 실행할 수 있는 자식 세션이 가득 찼습니다. 하나가 끝난 뒤 다시 시도하세요.",
     "not-owner":"실행 중인 작업이 아닙니다.",
-    unsupported:"Antigravity는 대화형 자식으로 작업을 받을 수 없습니다. ‘한 번 실행’을 선택하세요.",
+    unsupported:"OpenCode는 한 번 실행하고 끝나는 작업을 받지 않습니다. ‘대화형’을 선택하세요.",
     unavailable:"저장하지 못해 실행하지 않았습니다. 디스크 공간을 확인하세요.",
     "not-saved":"해제한 연결과 줄인 권한은 지금부터 적용되지만 아직 저장하지 못했습니다. 늘린 권한은 적용하지 않았습니다. "
         + "CCC가 계속 다시 저장합니다. 그 전에 CCC가 강제로 종료되면 이전 설정이 돌아올 수 있습니다. 디스크 공간을 확인하세요.",
@@ -69,7 +70,7 @@ export const createMessageFeature: FeatureFactory = ({services,sessions,agents:h
             };
             const others = all.filter(s => s.id !== id).map(s => ({...describe(s),linked:agents.connected(id,s.id),
                 ...(own.parent === s.id ? {relation:"parent"} : s.parent === id ? {relation:"child"} : {})}));
-            return {session:{...describe(own),queued:self?.queued ?? 0,delegates:hasChannel(own.refs.runtime) && !!self,...(self ? {create:self.create,environment:self.environment} : {}),
+            return {session:{...describe(own),queued:self?.queued ?? 0,delegates:hasTools(own.refs.runtime) && !!self,...(self ? {create:self.create,environment:self.environment} : {}),
                 ...(self?.subagents ? {subagents:self.subagents} : {}),parentMissing:!!own.parent && !all.some(s => s.id === own.parent)},
             others,elsewhere:self ? await elsewhere(project,self) : [],
             messages:agents.messages(id).slice(-kept).reverse().map(({id:message,from,to,state,reason,at,changed,text:body}) =>
@@ -90,7 +91,7 @@ export const createMessageFeature: FeatureFactory = ({services,sessions,agents:h
         delegatePermit:action(z.strictObject({...session,create:createPermission}),({project,session:id,create}) =>
             plain(() => ({reduced:registry(project).permit(id,create)}))),
         /** The registry recognises a repeated request, also after a server change. A refusal is not recorded: nothing was started, and the reason may be gone. */
-        delegateStart:action(z.strictObject({...session,requestId:z.uuid(),runtime:z.enum(["claude","codex","antigravity"]),mode:z.enum(["job","terminal"]),environment:z.enum(["local","docker"]).optional(),task:text}),
+        delegateStart:action(z.strictObject({...session,requestId:z.uuid(),runtime:z.enum(providers),mode:z.enum(["job","terminal"]),environment:z.enum(["local","docker"]).optional(),task:text}),
             ({project,session:parent,requestId,runtime,mode,environment,task}) => plain(async () => {
                 const agents = registry(project);
                 if (!(await sessions.list(project)).sessions.some(s => s.id === parent)) throw new ServerError("not-found","세션을 찾을 수 없습니다. 목록을 새로 읽으세요.");

@@ -8,6 +8,7 @@ import { antigravityLine } from "../domain/antigravity.js";
 import { claudeLine } from "../domain/claude.js";
 import { owesAnswer, talk, type KeptPlace, type KeptTalk, type TalkEntry, type Told } from "../domain/entry.js";
 import { codexFiles } from "./codex-files.js";
+import { openCodeKept, openCodePlaces } from "./opencode.js";
 import { boundOf, claudeFile, folderOf, isGone } from "./files.js";
 import { isPacked, mostUnpacked, pieces } from "./pieces.js";
 
@@ -59,9 +60,25 @@ export function keptTalks(now = Date.now) {
         const [newest] = found.flat().sort((a,b) => b.at - a.at);
         return newest && {paths:[newest.path],meaning:antigravityLine,root:newest.home};
     }
+    /** All steps are in it as well, so it does for a page that follows the conversation. */
+    async function openCode(place: KeptPlace, id: string): Promise<KeptTalk | undefined> {
+        const found = await openCodeKept(await openCodePlaces(place),id);
+        if (!found) return undefined;
+        const known = talk();
+        let unanswered = false;
+        for (const told of found.told) { known.take(told); if ("kind" in told) unanswered = owesAnswer(told) ?? unanswered; }
+        const {entries,more,missed} = known.read();
+        return {entries,more:more || found.more,missed,unanswered};
+    }
     return {
+        /** Says something else as soon as the conversation goes on. The database of OpenCode holds all of them, so there it also changes with another one. */
+        async stamp(place: KeptPlace, id: string) {
+            const paths = place.runtime === "opencode" ? (await openCodePlaces(place)).flatMap(({path}) => [path,path + "-wal"]) : (await filesOf(place,id))?.paths ?? [];
+            return (await Promise.all(paths.map(path => stat(path).then(s => s.size + ":" + s.mtimeMs,() => "")))).join(" ");
+        },
         /** Undefined: CCC cannot read the conversations of this tool, or the file is gone. */
         async read(place: KeptPlace, id: string): Promise<KeptTalk | undefined> {
+            if (place.runtime === "opencode") return openCode(place,id).catch((error: unknown) => { if (error instanceof UnsafeFile) return undefined; throw error; });
             for (let again = false;; again = true) {
                 const found = await filesOf(place,id);
                 if (!found?.paths.length) return undefined;
@@ -76,7 +93,7 @@ export function keptTalks(now = Date.now) {
                     continue;
                 }
                 const told = known.read();
-                return {entries:told.entries,more:more || told.more,unanswered};
+                return {entries:told.entries,more:more || told.more,missed:told.missed,unanswered};
             }
         },
     };

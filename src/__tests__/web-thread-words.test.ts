@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { createChange } from "../../web/app/change.js";
 import { RequestError, type App, type Change } from "../../web/app/contract.js";
 import { setPage } from "../../web/app/page.js";
-import { groups, isAsked, lineOf, talksHere, wordOf, type ShownThread } from "../../web/threads/model.js";
+import { groups, lineOf, talksHere, wordOf, type ShownThread } from "../../web/threads/model.js";
 import { createProjectTalk } from "../../web/threads/view.js";
 import { senderOf } from "../../web/talk/wrapped.js";
 import { standInPage, StandInElement } from "./helpers/page-elements.js";
@@ -28,9 +28,9 @@ it("does not list a session that runs among the conversations that have ended", 
     const of = (state: ShownThread["state"], runs: boolean) => groups([thread({state,runs})])[0].state;
     expect([of("resting",true),of("resting",false),of("working",true),of("waiting",true),of("done",true)]).toEqual(["running","resting","working","waiting","done"]);
 });
-it("takes words for Antigravity only while no terminal has its conversation", () => {
-    const of = (more: Partial<ShownThread>) => { const t = thread({tool:"antigravity",...more}); return [isAsked(t),talksHere(t)]; };
-    expect([of({}),of({runs:true,asked:true}),of({runs:true})]).toEqual([[true,true],[true,true],[false,false]]);
+it("talks here with every tool that CCC opens, but not with a conversation of an app", () => {
+    expect(["claude","codex","antigravity","opencode","gemini"].map(tool => talksHere(thread({tool})))).toEqual([true,true,true,true,false]);
+    expect(talksHere(thread({tool:"antigravity",app:true}))).toBe(false);
 });
 
 async function projectPage(threads: ShownThread[], more: {session?: object; send?(action: string, params: {text: string; requestId: string; here?: boolean}): Promise<unknown>; /** Of its conversation. */ talk?(isFirst: boolean): unknown} = {}) {
@@ -54,11 +54,14 @@ async function projectPage(threads: ShownThread[], more: {session?: object; send
     const row = await vi.waitFor(() => { const found = root.all.find(e => e.dataset.thread === "t" && e.className.includes("thread-main-button")); expect(found).toBeDefined(); return found!; });
     return {root,row,select,view,answer,failed,asked,project,read:() => { changed([{type:"thread.changed",project:"p"}]); }};
 }
-it("opens the terminal in which Antigravity runs", async () => {
-    const {row,select,view} = await projectPage([thread({tool:"antigravity",runs:true,session:"s"})]);
-    row.press();
-    expect(select).toHaveBeenCalledWith({project:"p",session:"s"});
-    view.dispose();
+it("opens a thread of Antigravity or OpenCode beside the main conversation, like any other", async () => {
+    for (const tool of ["antigravity","opencode"]) {
+        const {root,row,select,view} = await projectPage([thread({tool,runs:true,session:"s"})]);
+        row.press();
+        await vi.waitFor(() => { expect(root.querySelector(".thread-open")!.querySelector(".talk-compose")!.hidden).toBe(false); });
+        expect(select).not.toHaveBeenCalled();
+        view.dispose();
+    }
 });
 it("keeps a thread on screen that another window archived while the user was writing in it", async () => {
     const {root,row,view,answer,read} = await projectPage([thread({talk:{runtime:"claude",environment:"local",profile:"default",checkout:"c"}})]);
@@ -141,15 +144,6 @@ it("still says at a message why it was refused when the user looked at another p
     await vi.waitFor(() => { expect(failed).toHaveBeenCalledTimes(1); },2000);
     view.show(project as never,false);
     await vi.waitFor(() => { expect(open.textContent).toContain("보내지 못했습니다. 자리가 없습니다."); });
-    view.dispose();
-});
-it("asks nothing of the terminal to which an open Antigravity conversation moved", async () => {
-    const {root,row,view,answer,read,asked} = await projectPage([thread({tool:"antigravity",talk:{...kept,runtime:"antigravity"}})],{session:{id:"s",project:"p",source:"ccc",state:"running",refs:{runtime:"antigravity",cwdRef:"c",environment:"local"}}});
-    row.press();
-    answer.threads = [thread({tool:"antigravity",runs:true,session:"s"})]; read();
-    await vi.waitFor(() => { expect(root.querySelector(".thread-open")!.textContent).toContain("터미널에서 열려 있는 대화입니다."); });
-    expect(asked).not.toContain("talkRead");
-    expect(asked).toContain("threadTalk");
     view.dispose();
 });
 it("says only what the wrapper of a message proves", () => {

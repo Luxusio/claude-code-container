@@ -1,5 +1,6 @@
 import type { Blocked } from "../../src/account/domain/index.js";
 import { accountProblem } from "../accounts/parts/blocked";
+import { providers } from "../../src/agent/domain/session.js";
 import { createIntent } from "../app/change";
 import { withParticle } from "../app/particle";
 import { workComputer } from "../app/within";
@@ -103,7 +104,7 @@ export async function createLoose(app: App, back?: Element | null) {
 }
 
 
-const agents = ["claude","codex","antigravity"];
+const agents: readonly string[] = providers;
 export const notes = {
     get local() { return workComputer() + "의 사용자 권한 전체로 실행됩니다. CCC가 파일, 네트워크, 프로세스 접근을 제한할 수 없습니다. 도구는 " + workComputer() + "의 로그인을 사용합니다."; },
     docker:"프로젝트 폴더, 프로필, SSH 키와 지원하는 도구의 로그인 폴더가 연결되고 네트워크는 열려 있습니다. 컨테이너는 중지할 때까지 계속 실행됩니다.",

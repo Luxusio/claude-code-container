@@ -13,6 +13,10 @@ export interface Wanted {
     optional?: Record<string,string>;
     where: Record<string,string>;
     whereIfThere?: Record<string,string>;
+    /** Parts of columns that hold JSON: the name in the rows, the column and the path in it. */
+    json?: Record<string,readonly [string,string]>;
+    /** Only so many rows, those with the highest value in this column. */
+    newest?: {by: string; most: number};
 }
 const longestMs = 15_000, longestAnswer = 32 * 1024 * 1024;
 
@@ -25,14 +29,15 @@ process.stdin.setEncoding("utf8").on("data",part => { given += part; }).on("end"
     await watched;
     watch.unref();
     const {path,wanted} = JSON.parse(given), db = new DatabaseSync(path,{readOnly:true,timeout:2000}), name = n => '"' + n.replaceAll('"','""') + '"', rows = [];
-    for (const {table,must,columns,optional = {},where,whereIfThere = {}} of wanted) {
+    for (const {table,must,columns,optional = {},where,whereIfThere = {},json = {},newest} of wanted) {
         const isTable = db.prepare("select 1 from sqlite_master where type = 'table' and name = ?").get(table);
         const has = new Set(isTable ? db.prepare("select name from pragma_table_info(?)").all(table).map(c => c.name) : []);
-        const lacks = [...Object.values(columns),...Object.keys(where)].filter(c => !has.has(c));
+        const lacks = [...Object.values(columns),...Object.keys(where),...Object.values(json).map(([c]) => c)].filter(c => !has.has(c));
         if (lacks.length) { if (must) throw new Error("No table " + table + " with " + lacks.join(", ")); continue; }
-        const shown = [...Object.entries(columns).map(([as,c]) => name(c) + " as " + name(as)),...Object.entries(optional).map(([as,c]) => (has.has(c) ? name(c) : "null") + " as " + name(as))];
+        const shown = [...Object.entries(columns).map(([as,c]) => name(c) + " as " + name(as)),...Object.entries(optional).map(([as,c]) => (has.has(c) ? name(c) : "null") + " as " + name(as)),
+            ...Object.entries(json).map(([as,[c,path]]) => "case when json_valid(" + name(c) + ") then substr(json_extract(" + name(c) + ",'" + path.replaceAll("'","''") + "'),1,40000) end as " + name(as))];
         const tests = [...Object.entries(where),...Object.entries(whereIfThere).filter(([c]) => has.has(c))].map(([c,test]) => name(c) + " " + test);
-        for (const row of db.prepare("select " + shown.join(", ") + " from " + name(table) + (tests.length ? " where " + tests.join(" and ") : "")).iterate()) rows.push({...row,table});
+        for (const row of db.prepare("select " + shown.join(", ") + " from " + name(table) + (tests.length ? " where " + tests.join(" and ") : "") + (newest ? " order by " + name(newest.by) + " desc limit " + Number(newest.most) : "")).iterate()) rows.push({...row,table});
     }
     process.stdout.write(JSON.stringify(rows,(_,value) => typeof value === "bigint" ? String(value) : value));
 });`;

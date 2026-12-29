@@ -1,0 +1,8 @@
+{
+  "name": "ccc-link",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./link.mjs",
+  "exports": { ".": "./link.mjs", "./server": "./link.mjs" }
+}

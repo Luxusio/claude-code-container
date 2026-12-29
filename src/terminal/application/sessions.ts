@@ -1,3 +1,4 @@
+import { Composer } from "../domain/composer.js";
 import { ProgramStatus, reportAnswer, type ProgramState } from "../domain/program-status.js";
 import { TerminalReplay } from "../domain/replay.js";
 import { maxRunning, nobody, recovered, TerminalError, type SessionRecord, type SessionReferences } from "../domain/session.js";
@@ -12,6 +13,8 @@ const maxRecords = 2000;
 const maxOutputs = 64;
 /** A holder that was silent for longer is taken for a closed window, unless it is known to be open. */
 const silence = 20000;
+/** A program can take Enter right after a pasted text for a part of it. */
+const beforeEnter = 300;
 
 interface StartRequest {
     project: string;
@@ -34,6 +37,9 @@ interface Session {
     sequence: number;
     replay: TerminalReplay;
     status: ProgramStatus;
+    composer: Composer;
+    /** Something is being said to its program. What the user types meanwhile waits for the end of it. */
+    waiting?: (() => void)[];
     /** What its program says now, and since when. Kept in memory only: it ends with the program. */
     program?: {state: ProgramState; since: number};
     /** When the user took it out of the archive. Its end can be long ago by then. Kept in memory only, like the output. */
@@ -81,7 +87,7 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
     let disposed = false;
 
     for (const record of earlier) sessions.set(record.id,{record, owner:"", heard:0, lease:0, sequence:0,
-        replay:new TerminalReplay(), status:new ProgramStatus(), outputLost:true, readers:new Set()});
+        replay:new TerminalReplay(), status:new ProgramStatus(), composer:new Composer(), outputLost:true, readers:new Set()});
 
     function markEnded(record: SessionRecord, state: "exited" | "lost") {
         record.state = state;
@@ -197,7 +203,7 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
             if ((isFull || tooMany) && !evicted) throw new TerminalError("history-full","Remove unconfirmed or archived sessions first. CCC keeps "
                 + (isFull ? maxRetained + " per project that are not archived." : maxRecords + " in total."));
             const numbers = own.map(s => Number(s.record.title.split(" ").pop())).filter(n => n > 0);
-            const s: Session = {owner:client === nobody ? "" : client, heard:host.now(), lease:1, sequence:0, replay:new TerminalReplay(size,at => host.screen(at,command.mode === "pipe")), status:new ProgramStatus(), readers:new Set(),
+            const s: Session = {owner:client === nobody ? "" : client, heard:host.now(), lease:1, sequence:0, replay:new TerminalReplay(size,at => host.screen(at,command.mode === "pipe")), status:new ProgramStatus(), composer:new Composer(), readers:new Set(),
                 record:{id:request.id ?? host.id(), project, title:request.label + " " + (Math.max(0,...numbers) + 1), mode:command.mode, refs,
                     cwd:command.cwd, cols:size.cols, rows:size.rows, pid:0, createdAt:host.now(), state:"running", completed:false,
                     ...(request.requestId ? {requestId:request.requestId} : {}), ...(command.cleanup ? {cleanup:command.cleanup} : {})}};
@@ -293,9 +299,28 @@ export function terminalSessions(host: TerminalHost, earlier: SessionRecord[] = 
                 if (sequence !== s.sequence + 1) throw new TerminalError("input-order","Earlier input has not arrived.");
                 s.sequence = sequence;
             }
-            shell.write(data,bytes);
+            if (!bytes) s.composer.read(data,host.now());
+            if (s.waiting) s.waiting.push(() => s.shell?.write(data,bytes)); else shell.write(data,bytes);
             return {};
         },
+        /** Says something to the program as if the user had typed it, whoever has the input: at once and whole, so that nothing the user types comes between.
+         *  `since`: when its last turn began. Not free: the user has begun to write or choose something there after that, so nothing was typed. Without a text it only looks. */
+        async say(project: string, id: string, text: string | undefined, since: number): Promise<{free: boolean}> {
+            const s = get(project,id), shell = active(s);
+            if (s.waiting || s.composer.holds && s.composer.at >= since) return {free:false};
+            if (text === undefined) return {free:true};
+            s.composer.clear();
+            const waiting: (() => void)[] = s.waiting = [];
+            // Without the marks every line would be sent by itself.
+            shell.write(s.status.pastes ? "\x1b[200~" + text + "\x1b[201~" : text);
+            await new Promise<void>(done => { host.timeout(done,beforeEnter); });
+            s.shell?.write("\r");
+            s.waiting = undefined;
+            for (const write of waiting) write();
+            return {free:true};
+        },
+        /** The key with which the user ends a turn, whoever has the input. */
+        interrupt(project: string, id: string) { active(get(project,id)).write("\x03"); return {}; },
         resize(project: string, id: string, client: string, size: TerminalSize, lease?: number) {
             const s = get(project,id);
             writable(s,client,lease);

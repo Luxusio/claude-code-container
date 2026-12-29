@@ -1,4 +1,5 @@
 import type { App, PanelModule, Scope } from "../app/contract";
+import { isProvider } from "../../src/agent/domain/session.js";
 import { folderName } from "../app/dom";
 import { runtimes, sessionState } from "../app/labels";
 import { folderLabel, showFolder } from "../app/folder";
@@ -10,7 +11,7 @@ import { createSurface } from "../terminal/surface";
 import { connectFolder } from "./create";
 import { archiveProject } from "./menu";
 import { renameProject } from "./name";
-import { resumeLabel, resumeSession, resumeTitle } from "./resume";
+import { resumeSession, resumeTitle } from "./resume";
 import { relations } from "../app/tree";
 import { hasAutomation } from "../app/offered";
 import { trustMeaning } from "../automation/trust";
@@ -77,7 +78,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     const path = h("div",{hidden:true}), work = createWork(app);
     const talk = createTalk(app,{terminal:() => { const s = store.session(scope.project,scope.session); if (s) choose(s.id,"terminal"); },changed:() => draw()});
     const lent = createLent(app), terminal = h("div",{class:"term"},path,bar,work.root,lent.root,body,talk.own,talk.root,...surface.nodes);
-    const talks = (s: Session) => s.source === "ccc" && s.mode !== "pipe" && (s.refs.runtime === "claude" || s.refs.runtime === "codex");
+    const talks = (s: Session) => s.source === "ccc" && s.mode !== "pipe" && isProvider(s.refs.runtime);
     /** The conversation comes first wherever its CLI listens to it. Before that it can ask something that only its terminal shows.
      *  One that ended listens no more. After the page was opened anew its conversation is still what the user wants to see, not the last lines of its program.
      *  If the program gave up by itself, those lines say why; 130 is the Ctrl+C of the user. A conversation that was to go on has its earlier words also when that failed. */
@@ -99,7 +100,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         const quiet = (label: string, action: string, run: () => unknown, tip = "") => button(label,run,{kind:"quiet",data:{action},tip});
         bar.hidden = !ended && !reopens(s);
         about.replaceChildren(stateDot(s),h("b",{data:{state:s.state}},reopens(s) ? "닫는 중 · 곧 종료됩니다" : sessionState(s).label));
-        next.replaceChildren(...([reopens(s) && quiet("되살리기","reopen",() => reopenSession(app,s)),own && s.resumable && quiet(resumeLabel(s),"resume",() => resumeSession(app,s),resumeTitle(s)),
+        next.replaceChildren(...([reopens(s) && quiet("되살리기","reopen",() => reopenSession(app,s)),own && s.resumable && quiet("대화 이어가기","resume",() => resumeSession(app,s),resumeTitle(s)),
             own && ended && s.mode !== "pipe" && quiet("같은 설정으로 새 세션","again",() => page().newSession(s.project,s))].filter(e => !!e)));
     }
     function drawPath(s: Session) {

@@ -6,6 +6,7 @@ import { readBelow, replaceBelow } from "@ccc/safe-files";
 import { featureDirectory } from "../../server/adapters/json-store.js";
 import type { Provider } from "../domain/session.js";
 import { hookFiles, hooksIn, unixHooks } from "./hook-command.js";
+import { ownToolFolder } from "../../home-layout.js";
 import { getClaudeDir, getCodexDir } from "../../utils.js";
 
 const files = [".claude-plugin/plugin.json","hooks/hooks.json","hooks/register.ts"];
@@ -49,6 +50,13 @@ export const linkedCodex = (codex: string, args: readonly string[]) => ({file:pr
 export function codexLink(profile: string) {
     return placeForContainer("codex-link",getCodexDir(profile),"/home/ccc/.codex",["run.mjs"]) + "/run.mjs";
 }
+const pluginFiles = ["link.mjs","package.json"];
+/** The plugin with which OpenCode takes messages of CCC and says what it does. Its version 2 only takes a folder. `profile`: for a container. */
+export function opencodeLink(profile?: string) {
+    if (profile !== undefined) return placeForContainer("opencode-link",ownToolFolder(".config/opencode",profile),"/home/ccc/.config/opencode",pluginFiles);
+    const root = featureDirectory("claude-link");
+    return join(root,"opencode-link",placeVersion("opencode-link",root,"opencode-link",pluginFiles));
+}
 /** The hooks of a session on this computer. A copy, because the session outlives an update of CCC. */
 export function localHooks() {
     const root = featureDirectory("claude-link");
@@ -56,6 +64,6 @@ export function localHooks() {
 }
 /** The same for a container, which has its own Node.js. */
 export function containerHooks(provider: Provider, profile: string) {
-    const [home,inside] = provider === "codex" ? [getCodexDir(profile),"/home/ccc/.codex"] : [getClaudeDir(profile),"/home/ccc/.claude"];
+    const [home,inside] = provider === "antigravity" ? [ownToolFolder(".gemini",profile),"/home/ccc/.gemini"] : provider === "codex" ? [getCodexDir(profile),"/home/ccc/.codex"] : [getClaudeDir(profile),"/home/ccc/.claude"];
     return unixHooks(placeForContainer("agent-hooks",home,inside,hookFiles));
 }

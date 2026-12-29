@@ -5,9 +5,9 @@ export interface Settings { version: 1; defaultTool: string; inbox: {showRead: b
     problem?: string;
     /** Missing in older files. The server then uses its default. */
     sessions?: {nameFromPrompt: boolean; restore?: boolean; commit?: boolean; terminal?: boolean} }
-export const tools = [{value:"claude",label:"Claude"},{value:"codex",label:"Codex"},{value:"agy",label:"Antigravity"}];
+export const tools = [{value:"claude",label:"Claude"},{value:"codex",label:"Codex"},{value:"agy",label:"Antigravity"},{value:"opencode",label:"OpenCode"}];
 /** The ccc command starts these, the page does not. */
-export const commandOnly = [{value:"opencode",label:"OpenCode"},{value:"gemini",label:"Gemini CLI"}];
+export const commandOnly = [{value:"gemini",label:"Gemini CLI"}];
 
 /** One setting as the user sees it. */
 export type Value = string | number | boolean;

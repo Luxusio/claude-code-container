@@ -147,7 +147,7 @@ it("finds a real program in PATH, by the version manager, and by the choice of t
     expect(search.found!.path.toLowerCase()).toBe(managed.toLowerCase());
     choose("codex",own);
     expect(await localTools.find("codex",home)).toMatchObject({found:{source:"chosen",path:own,version:"3.0.0"},looked:[]});
-    expect(await startOf("codex",home)).toEqual({file:search.found!.file === managed ? own : search.found!.file,args:windows ? [join(home,"own/codex.js")] : []});
+    expect(await startOf("codex",home)).toEqual({file:search.found!.file === managed ? own : search.found!.file,args:windows ? [join(home,"own/codex.js")] : [],version:"3.0.0"});
     rmSync(own);
     await expect(startOf("codex",home)).rejects.toMatchObject({code:"runtime-missing",details:{tool:"codex",looked:[{source:"chosen",where:own,problem:"absent"}]}});
     choose("codex",undefined);

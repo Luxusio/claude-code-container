@@ -11,7 +11,7 @@ export const installs: Record<string,Install> = {
     antigravity:{name:"Antigravity",command:"agy",run:script("https://antigravity.google/cli/install")},
     gemini:{name:"Gemini CLI",command:"gemini",run:{windows:npm("@google/gemini-cli"),other:npm("@google/gemini-cli")},
         rather:{text:"개인 Google 계정이라면 Antigravity를 설치하세요. 2026년 6월부터 Gemini CLI는 회사의 Code Assist 계정이나 API 키로만 쓸 수 있습니다.",tool:"antigravity"},onlyPast:true},
-    opencode:{name:"OpenCode",command:"opencode",run:{windows:npm("@opencode/cli"),other:"curl -fsSL https://opencode.ai/v2/install | bash"},onlyPast:true},
+    opencode:{name:"OpenCode",command:"opencode",run:{windows:npm("@opencode/cli"),other:"curl -fsSL https://opencode.ai/v2/install | bash"}},
 };
 /** For the computer where CCC runs, because the command runs there. */
 export const commandOf = (tool: string, platform: string | undefined) => installs[tool].run[platform === "win32" ? "windows" : "other"];

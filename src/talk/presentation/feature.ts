@@ -5,7 +5,7 @@ import { commandWords } from "../../slash/domain/index.js";
 import { AgentError } from "../../agent/domain/session.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import { action, reading, typed, type FeatureFactory } from "../../server/presentation/feature.js";
-import { finder } from "../domain/entry.js";
+import { finder, type KeptPlace } from "../domain/entry.js";
 import { matching } from "../domain/find.js";
 import { projectFiles } from "../adapters/find.js";
 import { seenFrom } from "../adapters/seen-from.js";
@@ -18,8 +18,9 @@ import { attached, dropFile, keepFile, keptFile } from "../adapters/attachments.
 import { NotShown, readShown, shownStore, type Ground } from "../adapters/shown.js";
 import { createHandover } from "./attach.js";
 import { registerFileTools } from "./tools.js";
+import { followed } from "../adapters/followed.js";
 import { keptTalks } from "../adapters/kept.js";
-import { claudeFile, folderOf, talkFiles, type TalkPlace } from "../adapters/files.js";
+import { claudeFile, folderOf, talkFiles } from "../adapters/files.js";
 
 const session = {project:z.uuid(),session:z.uuid()};
 const text = typed(z.string().transform(spoken).pipe(z.string().min(1).max(32_000)),"1자부터 32,000자까지 보낼 수 있습니다.");
@@ -63,13 +64,15 @@ export const createTalkFeature: FeatureFactory = ({projects,sessions,services,ev
         isKept:async conversation => await claudeFile(folderOf({runtime:"claude",environment:"local",profile:"default"}),conversation) !== undefined,
     };
     const names = projectFiles();
-    const files = talkFiles(), kept = keptTalks();
+    const files = talkFiles(), kept = keptTalks(), others = followed(kept);
+    /** Claude and Codex only add to a file, so CCC reads what is new there. */
+    const readTalk = ({runtime,...place}: KeptPlace, id: string) => runtime === "claude" || runtime === "codex" ? files.read({runtime,...place},id) : others.read({runtime,...place},id);
     async function placeOf(project: string, id: string) {
         const found = (await sessions.list(project)).sessions.find(s => s.id === id);
         if (!found || found.source !== "ccc") throw new ServerError("not-found","세션을 찾을 수 없습니다. 목록을 새로 읽으세요.");
         const {runtime,environment,profile} = found.refs;
-        if (runtime !== "claude" && runtime !== "codex") throw new ServerError("unsupported","이 도구의 대화는 터미널에서만 볼 수 있습니다.");
-        return {runtime,environment,profile} satisfies TalkPlace;
+        if (runtime !== "claude" && runtime !== "codex" && runtime !== "antigravity" && runtime !== "opencode") throw new ServerError("unsupported","이 도구의 대화는 터미널에서만 볼 수 있습니다.");
+        return {runtime,environment,profile} satisfies KeptPlace;
     }
     const saidIn = (project: string) => {
         const found = services.delegation?.said(project);
@@ -83,16 +86,16 @@ export const createTalkFeature: FeatureFactory = ({projects,sessions,services,ev
             const place = await placeOf(project,id), until = Date.now() + wait;
             for (;;) {
                 const conversation = services.accounts?.conversationsOf?.([id]).get(id);
-                const talk = conversation === undefined ? undefined : await files.read(place,conversation), outbox = services.delegation?.said(project);
+                const talk = conversation === undefined ? undefined : await readTalk(place,conversation), outbox = services.delegation?.said(project);
                 if (talk && outbox?.read(id).said.some(s => s.reach !== "waiting")) outbox.settle(id,finder(talk.entries));
                 const said = outbox?.read(id);
                 services.delegation?.asks(project)?.settle(id,ask => !!ask.use && talk?.entries.some(e => e.id === ask.use && e.kind === "step" && e.state !== "running") === true);
                 const given = shown.of(project,{session:id,conversation});
-                const state = [conversation ?? "",talk?.version ?? 0,said?.listens ?? false,said?.busy ?? false,given.length,given.reduce((n,s) => n + s.files.reduce((m,f) => m + (f.pins?.length ?? 0),0),0),...asksOf(project,id).map(a => a.id.slice(0,8)),...said?.said.map(s => s.id.slice(0,8) + s.reach[0]) ?? []].join(" ").slice(0,4000);
+                const state = [conversation ?? "",talk?.version ?? 0,said?.listens ?? false,said?.busy ?? false,said?.drafts ?? false,given.length,given.reduce((n,s) => n + s.files.reduce((m,f) => m + (f.pins?.length ?? 0),0),0),...asksOf(project,id).map(a => a.id.slice(0,8)),...said?.said.map(s => s.id.slice(0,8) + s.reach[0]) ?? []].join(" ").slice(0,4000);
                 // A waiting page must not keep an ended server alive.
                 if (state === known && Date.now() < until) { await pause(lookMs,undefined,{ref:false}); continue; }
                 return {state,...(state === known ? {} : {entries:talk?.entries ?? [],more:talk?.more ?? false,missed:talk?.missed ?? 0,shown:given,asks:asksOf(project,id)}),
-                    listens:said?.listens ?? false,busy:said?.busy ?? false,said:said?.said ?? [],entered:said?.entered ?? [],taken:said?.taken ?? []};
+                    listens:said?.listens ?? false,busy:said?.busy ?? false,...(said?.drafts ? {drafts:true as const} : {}),said:said?.said ?? [],entered:said?.entered ?? [],taken:said?.taken ?? []};
             }
         }),
         /** A conversation as its tool keeps it, wherever it was held. Needs no session, no project and no sign-in. */

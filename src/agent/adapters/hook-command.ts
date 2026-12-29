@@ -3,7 +3,7 @@ import { isAbsolute, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** The hooks in `scripts/agent-hooks`, which say there what each one does. */
-export type HookName = "inbox" | "subagent" | "conversation" | "activity" | "status" | "limits" | "stopping" | "asking";
+export type HookName = "inbox" | "subagent" | "conversation" | "activity" | "status" | "limits" | "stopping" | "asking" | "state";
 /** How a CLI starts them where it runs. `line` is for the shell in which Codex, or on Unix also Claude, runs a hook. */
 export interface HookCommands {
     line: (name: HookName) => string;
@@ -13,6 +13,8 @@ export interface HookCommands {
     settingsFile: string;
     /** Claude takes a status line only as text for a shell. */
     status: string;
+    /** The status line of Antigravity, which starts it with `cmd.exe /c` or `sh -c`. */
+    state: string;
     env: Record<string,string>;
 }
 export const hookFiles = ["hook.sh","hook.mjs","status.cmd"];
@@ -23,7 +25,7 @@ const quoted = (text: string) => "'" + text.replaceAll("'","'\\''") + "'";
 export function unixHooks(folder: string, node?: string): HookCommands {
     const start = (name: HookName) => ["/bin/sh",quoted(folder + "/hook.sh"),name,...(node ? [quoted(node)] : [])].join(" ");
     const line = (name: HookName) => "/usr/bin/env -u NODE_OPTIONS " + start(name);
-    return {line,claude:name => ({command:line(name)}),status:start("status"),settingsFile:"/<session-flags>/config.toml",env:{}};
+    return {line,claude:name => ({command:line(name)}),status:start("status"),state:line("state"),settingsFile:"/<session-flags>/config.toml",env:{}};
 }
 /** On Windows, Codex 0.167 uses cmd.exe and 0.169 PowerShell. The line for it means the same in both: it has no path in it, because PowerShell takes a
  *  quoted one at the beginning for a text, and the cmd.exe inside puts in the variable. Claude uses Git Bash or else PowerShell, which agree on hardly any quoting, but both know `~`.
@@ -37,6 +39,7 @@ export function windowsHooks(folder: string, node: string, home = homedir()): Ho
         claude:name => ({command:node,args:[script,name]}),
         status:isPlain.test(status) ? (isInHome ? "~/" + inHome : status).split(sep).join("/")
             : "powershell.exe -NoProfile -Command '& $env:CCC_HOOK_STATUS'",
+        state:"%CCC_HOOK_COMMAND% state",
         env:{CCC_HOOK_NODE:node,CCC_HOOK_STATUS:status,CCC_HOOK_COMMAND:`"${node}" "${script}"`},
     };
 }

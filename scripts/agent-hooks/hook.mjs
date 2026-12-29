@@ -3,10 +3,10 @@
 // Neither message contents nor the key are arguments or shell input.
 import { execFile, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, fstatSync, openSync, readFileSync, readSync } from "node:fs";
+import { closeSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, writeFileSync } from "node:fs";
 import { Agent, request } from "node:http";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as pause } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
@@ -115,6 +115,28 @@ const all = {
         }
         await report;
     },
+    /** The status line of Antigravity, which hears at every change what the agent does. This passes only that on, no text and no address of the account.
+     *  The last state also stays in a file, for a server that is away now. Then it shows the status line that the user has set up. */
+    async state() {
+        const at = Date.now(), raw = await input();
+        let told;
+        try { told = JSON.parse(raw.toString()); } catch { /* The user's own status line may understand it. */ }
+        let report;
+        if (typeof told?.agent_state === "string") {
+            const now = {state:start(told.agent_state,100),asks:told.tool_confirmation_pending === true,waits:Number(told.pending_input_count) || 0,at,...(told.conversation_id ? {conversation:String(told.conversation_id)} : {})};
+            report = ask("/status",now).catch(() => undefined);
+            try { leave(now); } catch { /* The server heard it, if it is there. */ }
+        }
+        let line;
+        try { line = JSON.parse(readFileSync(join(homedir(),".gemini/antigravity-cli/settings.json"),"utf8")).statusLine; } catch { /* There is none. */ }
+        if (line?.command && line.enabled !== false) await new Promise(done => {
+            // It writes to the same place, and the arguments go to cmd.exe as they stand.
+            const own = spawn(isWindows ? "cmd.exe" : "/bin/sh",isWindows ? ["/d","/s","/c",`"${line.command}"`] : ["-c",line.command],{stdio:["pipe","inherit","inherit"],windowsHide:true,windowsVerbatimArguments:true});
+            own.on("error",done).on("close",done);
+            own.stdin.on("error",() => undefined).end(raw);
+        });
+        await report;
+    },
     /** Codex tells its own app server, and nothing else, what is left of its account. This asks the installed program after an answer, as its
      *  documentation describes, and only when CCC wants to know. CCC itself never sees the login. */
     async limits() {
@@ -205,6 +227,14 @@ const all = {
             : {behavior:"allow",...(asks ? {updatedInput:{...given,...(answers && Object.keys(answers).length ? {answers} : {})}} : {})}}});
     },
 };
+/** Two of these can run at once, and the older one must not have the last word. */
+function leave(now) {
+    const folder = join(dirname(import.meta.dirname),"states"), file = join(folder,createHash("sha256").update(key).digest("hex") + ".json"), fresh = file + "." + randomUUID();
+    mkdirSync(folder,{recursive:true,mode:0o700});
+    try { if (JSON.parse(readFileSync(file,"utf8")).at > now.at) return; } catch { /* It is the first one. */ }
+    writeFileSync(fresh,JSON.stringify(now),{mode:0o600});
+    renameSync(fresh,file);
+}
 /** The step of the conversation that asks, from the end of its file. The same command can have run before, so a step that has its result is another one. */
 function step({transcript_path:path,tool_name:tool,tool_input:given}) {
     const file = openSync(path,"r");

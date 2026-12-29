@@ -1,12 +1,13 @@
 import { RequestError, type App } from "./contract";
 import { load } from "./page";
+import { providers } from "../../src/agent/domain/session.js";
 import type { Store } from "./store";
 
 export const wish = "ccc-notices";
 export const supported = "Notification" in window;
 export const noticesOn = () => supported && Notification.permission === "granted" && localStorage.getItem(wish) === "on";
 /** The tools that say what they do. */
-export const reporting = new Set(["claude","codex"]);
+export const reporting = new Set<string>(providers);
 export const everySession = (store: Store) => store.projects().filter(p => !p.archived).flatMap(p => store.sessions(p.id));
 
 /** Whether an agent can want the user, or the user wants to hear of one that starts while the page is hidden. */

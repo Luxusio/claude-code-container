@@ -5,7 +5,8 @@ import { answerTo, endOf, fingerprint, isEnd, isReserved, maximumPrompt, maximum
 import {
     common, covered, initialPermission, maximumChildren, maximumDepth, maximumStarts, startWindow, within, type CreatePermission,
 } from "../domain/permission.js";
-import { active, AgentError, hasChannel, isProvider, linked, visible, working, type Beginning, type Notice, type Place, type Provider, type SavedSession, type Session, type Subagent } from "../domain/session.js";
+import { active, AgentError, isProvider, linked, receives, visible, working, type Beginning, type Notice, type Place, type Provider, type SavedSession, type Session, type Subagent } from "../domain/session.js";
+import { hasJobs, takesTasks } from "../domain/runtimes.js";
 import { createMessages, type SavedMessages } from "./messages.js";
 import { createOutside } from "./outside.js";
 
@@ -167,7 +168,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         const repeated = messages.known(messageId,from,id,text);
         if (repeated && repeated.state !== "undeliverable" && !(insist && repeated.state === "unconfirmed")) return repeated;
         const target = way();
-        if (!hasChannel(target.provider)) throw new AgentError("no-channel","This CLI has no way to receive messages. Give it a new task instead.");
+        if (!receives(target)) throw new AgentError("no-channel","This CLI has no way to receive messages. Give it a new task instead.");
         if (!working(target)) throw new AgentError("ended","That session has ended. Use notify_operator to reach the user. Your final answer is kept for the user in any case.");
         const message = messages.post(messageId,from,id,text,insist);
         if (message.state === "queued" && message !== repeated) host.notify(id);
@@ -208,7 +209,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         const far = outside.find(other);
         // Its side cannot be removed while its project is away. `reconcile` does that later.
         if (!far && (enabled || !a.peers.includes(other))) throw new AgentError("unknown-session","Unknown session. Use list_child_agents.");
-        if (enabled && ![a,far!.session].every(s => hasChannel(s.provider))) throw new AgentError("no-channel","One of these CLIs has no way to receive messages.");
+        if (enabled && ![a,far!.session].every(s => receives(s))) throw new AgentError("no-channel","One of these CLIs has no way to receive messages.");
         if (enabled && ![a,far!.session].every(working)) throw new AgentError("ended","Select two open sessions.");
         const before = outside.joined(a,other);
         const sides = enabled ? [join(a,other),far!.gate.join(other,a.id)] : [part(a,other,true),far?.gate.part(other,a.id,true) ?? true];
@@ -306,7 +307,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         // The skill itself says what to do.
         if (!task.trim() && !work?.skill || task.length > longest) throw new AgentError("invalid","Describe the task in 1 to " + longest + " characters.");
         if (work && (task.startsWith("-") || task.includes("\0"))) throw new AgentError("invalid","The text must not look like an option.");
-        if (mode === "terminal" && provider === "antigravity") throw new AgentError("unsupported","Antigravity takes a task only as a job. Use mode job.");
+        if (mode !== "terminal" && !work && !hasJobs(provider)) throw new AgentError("unsupported","OpenCode takes a task only in a terminal. Use mode terminal.");
         return provider;
     }
     const meant = ({provider,task,mode = "job",environment,work,reads}: ChildRequest) => fingerprint(provider,mode,environment ?? "",task,...(reads ? ["reads"] : []),
@@ -481,6 +482,8 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         },
         /** Whether it has its first prompt and still said nothing about it. */
         isStarting(id: string) { const s = find(id); return !!s?.starting && !s.activity && working(s); },
+        /** Where its last turn stands. `prompted`: it had one. */
+        turnOf(id: string) { const s = find(id); return {activity:s?.activity?.state,prompted:s?.prompted !== undefined,isStarting:s?.starting === true}; },
         /** A CLI that asks something before it begins, such as whether the folder is trusted, runs no hook until it has the answer. */
         held(id: string) {
             const s = find(id);
@@ -754,7 +757,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             if (!find(other)) return linkOutside(a,other,enabled);
             const b = lookup(undefined, other);
             if (a === b) throw new AgentError("invalid","Select two different sessions.");
-            if (enabled && ![a,b].every(s => hasChannel(s.provider))) throw new AgentError("no-channel","One of these CLIs has no way to receive messages.");
+            if (enabled && ![a,b].every(s => receives(s))) throw new AgentError("no-channel","One of these CLIs has no way to receive messages.");
             if (enabled && ![a,b].every(working)) throw new AgentError("ended","Select two open sessions.");
             const child = a.parent === b.id ? a : b.parent === a.id ? b : undefined;
             const before = [a,b].map(s => ({session:s,peers:s.peers,unlinked:s.unlinked}));
@@ -789,7 +792,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             return s.peers.flatMap(peer => {
                 const far = !find(peer) && outside.joined(s,peer) ? outside.find(peer) : undefined;
                 return far ? [{id:peer,project:far.name(),provider:far.session.provider,phase:far.session.phase,mode:far.session.job ? "job" as const : "terminal" as const,
-                    receives:hasChannel(far.session.provider),messages:true}] : [];
+                    receives:receives(far.session),messages:true}] : [];
             });
         },
         permit,
@@ -800,7 +803,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             return sessions.filter(s => visible(caller, s, sessions)).map(s => ({
                 id: s.id, parent: s.parent, provider: s.provider, phase: s.phase,
                 peers: !caller || caller === s.id ? s.peers.slice() : undefined, queued: messages.waiting(s.id).length, retrieved: s.retrieved,
-                mode: s.job ? "job" as const : "terminal" as const, receives: hasChannel(s.provider),
+                mode: s.job ? "job" as const : "terminal" as const, receives: receives(s),
                 create: !caller || caller === s.id ? permission(s) : undefined,
                 messages: caller && caller !== s.id ? linked(find(caller)!,s) : undefined,
                 ...(s.environment ? {environment: s.environment} : {}),
@@ -824,14 +827,14 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         /** Whether messages can go between two sessions right now. */
         connected(id: string, other: string) {
             const a = find(id), b = find(other) ?? outside.find(other)?.session;
-            return !!a && !!b && [a,b].every(s => working(s) && hasChannel(s.provider)) && (find(other) ? linked(a,find(other)!) : outside.joined(a,other));
+            return !!a && !!b && [a,b].every(s => working(s) && receives(s)) && (find(other) ? linked(a,find(other)!) : outside.joined(a,other));
         },
         async delegate(caller: string, request: ChildRequest) { return (request.mode === "terminal" ? terminal : job)(caller,caller,request,await where(caller,request)); },
         /** The user creates a child for any session, also for one that cannot do it itself, or work without a parent. */
         async adopt(parent: string | undefined, request: ChildRequest) { return (request.mode === "terminal" ? terminal : job)(undefined,parent,request,await where(parent,request)); },
         /** Work of CCC itself. It runs in an ordinary terminal and reports its result. A CLI without tools of CCC runs it as a job, which reports nothing but its answer. */
         async begin(request: ChildRequest & {work: WorkPlace}) {
-            if (hasChannel(request.provider)) return terminal(undefined,undefined,request,request.environment);
+            if (takesTasks(request.provider)) return terminal(undefined,undefined,request,request.environment);
             if (request.work.skill || request.work.continues) throw new AgentError("unsupported","This CLI gets no skills from CCC and names no conversation. Use Claude or Codex.");
             if (request.work.fields?.length) throw new AgentError("unsupported","This CLI cannot report values. Use Claude or Codex.");
             return job(undefined,undefined,request,request.environment);

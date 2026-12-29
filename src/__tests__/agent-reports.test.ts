@@ -7,7 +7,7 @@ import { coordinator, parseCoordinator, type SavedCoordinator } from "../agent/a
 import { createRegistry } from "../agent/application/registry.js";
 import { askTool } from "../agent/domain/assignment.js";
 import { commitRule } from "../agent/domain/commits.js";
-import { AgentError } from "../agent/domain/session.js";
+import { AgentError, type Provider } from "../agent/domain/session.js";
 import type { Delivered } from "../agent/domain/message.js";
 import type { AgentHost, TerminalRequest } from "../agent/ports/host.js";
 import { briefing, initial } from "../thread/domain/index.js";

@@ -6,7 +6,7 @@ import { maximumFields } from "../domain/assignment.js";
 import { activityEvents, activityStates } from "../domain/activity.js";
 import { origins } from "../../terminal/domain/index.js";
 import { CccError } from "../../failure/domain/index.js";
-import { AgentError, type Beginning, type Place, type Provider, type SavedSession } from "../domain/session.js";
+import { AgentError, providers, type Beginning, type Place, type Provider, type SavedSession } from "../domain/session.js";
 import { commitRule, firstTime, longestCommitRule } from "../domain/commits.js";
 import type { SavedMessage } from "../domain/message.js";
 import type { AgentFact, AgentHost, Finish, LaunchRequest, TerminalRequest } from "../ports/host.js";
@@ -14,20 +14,23 @@ import { createRegistry } from "../application/registry.js";
 import { createAsks } from "../application/asks.js";
 import { asWords, isCommand } from "../../slash/domain/index.js";
 import { isEnd, wakingWords } from "../domain/message.js";
-import { createSaid, type SaidStore } from "../application/said.js";
+import { createSaid, type SaidOrder, type SaidStore } from "../application/said.js";
+import { createTypist } from "../application/typist.js";
 import { isCoordinatorHost } from "./launch.js";
 import { fitsContext, promptContext } from "./native.js";
+import { doingOf, dropStatus, statusEvent, statusOf } from "./status-line.js";
 import { agentTools, send } from "./rpc.js";
 
 const secret = () => randomBytes(32).toString("hex");
 const digest = (key: string) => createHash("sha256").update(key).digest("hex");
 export type Launch = (key: string, provider: Provider, prompt: string, finish: Finish, id: string, parent?: string, environment?: string, request?: LaunchRequest) => () => void;
 
-const provider = z.enum(["claude","codex","antigravity"]);
-const permission = z.object({enabled:z.boolean(),depth:z.int().min(0).max(3),children:z.int().min(0).max(8),runtimes:z.array(provider).max(3),environments:z.array(z.string().max(64)).max(16)});
+const provider = z.enum(providers);
+const permission = z.object({enabled:z.boolean(),depth:z.int().min(0).max(3),children:z.int().min(0).max(8),runtimes:z.array(provider).max(providers.length),environments:z.array(z.string().max(64)).max(16)});
 export const createPermission = permission.strict();
 const subagentEvent = z.object({event:z.enum(["SubagentStart","SubagentStop"]),id:z.string().regex(/^[\w.-]{1,128}$/),type:z.string().max(200).transform(t => t.slice(0,60))});
-const conversationEvent = z.object({id:z.guid()});
+/** OpenCode has IDs of its own form. */
+const conversationEvent = z.object({id:z.union([z.guid(),z.string().regex(/^ses_\w{1,100}$/)])});
 /** The type of a notification is only compared, never kept. */
 const activityEvent = z.object({event:z.enum(activityEvents),type:z.string().max(200),
     /** Of a tool. The key is a SHA-256 of its name and input. */ tool:z.object({key:z.string().regex(/^[a-f0-9]{64}$/),agent:z.string().max(256).optional(),took:z.number().min(0).optional()}).optional(),
@@ -141,6 +144,12 @@ export interface Surroundings {
         /** Whether that is possible at all now. */
         goesOn(session: string): boolean;
     };
+    /** The terminals of sessions, for a CLI that takes words nowhere else. */
+    terminals?: {
+        /** Types this as the user would. Without a text it only looks. False: the user has begun something there since that time. */
+        type(session: string, text: string | undefined, since: number): Promise<boolean>;
+        interrupt(session: string): Promise<void>;
+    };
     /** With them the agent sets up automations for the user. */
     automations?: { tools(server: McpServer, session: string, main: boolean): void };
     /** Whether agents commit each finished piece of their work. Missing: they are told nothing about it. */
@@ -155,7 +164,7 @@ const isRefusal = (error: unknown) => error instanceof z.ZodError || error insta
 /** How long a linked CLI waits for an answer without one. Shorter than its own limit. */
 const linkMs = 20000;
 
-export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Continuity, {conversation,limits,naming,plugins,tasks,threads,main,automations,commits = () => false,...around}: Surroundings = {}) {
+export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Continuity, {conversation,limits,naming,plugins,tasks,threads,main,terminals,automations,commits = () => false,...around}: Surroundings = {}) {
     const admin = secret(), saving = commitRule(commits, continuity?.saved?.commitRule), told = firstTime();
     const keys = new Map<string, string>((continuity?.saved?.keys ?? []).map(k => [k.hash,k.id]));
     const external = new Map(Object.entries(continuity?.saved?.external ?? {}));
@@ -166,7 +175,9 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
     const links = new Map<string, () => void>();
     const said = createSaid(Date.now, id => links.get(id)?.(), continuity?.said, id => continuity?.saved?.sessions.some(s => s.id === id && s.phase === "open") === true,
         (id, text) => {
-            if (registry.list().find(s => s.id === id)?.provider !== "claude") return text;
+            const provider = registry.list().find(s => s.id === id)?.provider;
+            // Antigravity gets them typed, where a command begins the same way.
+            if (provider !== "claude" && provider !== "antigravity") return text;
             if (isCommand(text)) throw new AgentError("is-command","Only the terminal of this session runs commands.");
             return asWords(text);
         });
@@ -268,7 +279,54 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
     // Texts do not outlive their time, even if nobody asks.
     const housekeeping = setInterval(registry.expire, 600000);
     housekeeping.unref();
+    /** How a CLI says which conversation it shows. */
+    function shows(id: string, shown: string) {
+        saving.conversation(id, shown);
+        told.conversation(id, shown);
+        conversation?.(id, shown);
+    }
+    const keyOf = (id: string) => [...keys].find(([,owner]) => owner === id)?.[0];
+    /** For Antigravity in a terminal. It has no way in for others, but its status line says at every change what it does. */
+    const typist = createTypist({
+        now: Date.now,
+        pause: ms => new Promise(done => { setTimeout(done, ms).unref(); }),
+        next: async (id, busy, signal, free) => noted(id, await nextOf(id, busy, signal, free)) as SaidOrder | {op: "none"},
+        entered: said.entered,
+        refused: said.refused,
+        back: said.back,
+        heard(id, event, byUser) { registry.heard(id, event, "", byUser); },
+        shows,
+        before(id) {
+            const {activity, prompted} = registry.turnOf(id);
+            if (activity === "ready" || activity === "idle") return "rests";
+            return prompted ? activity === "waiting" ? "asks" : "works" : undefined;
+        },
+        isStarting: id => registry.turnOf(id).isStarting,
+        messages(id) {
+            forAnswers.delete(id);
+            const {messages} = registry.inbox(id, true, (list, provider) => fitsContext(provider, promptContext(list, 0, false)));
+            return messages.length ? {text: [saving.text(id), promptContext(messages, 0, false)].filter(Boolean).join("\n"), ids: messages.map(m => m.id)} : undefined;
+        },
+        received: registry.received,
+        last(id) { const {environment, profile} = registry.place(id) ?? {}, key = keyOf(id); return key === undefined ? undefined : statusOf(environment, profile, key); },
+        // Whatever could move the cursor or end the text stays out.
+        async type(id, text, since) {
+            const isTyped = await terminals?.type(id, text?.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, ""), since) ?? false;
+            // It tells no prompt, so only the first words of the page can name its session.
+            const line = isTyped && !text?.startsWith(wakingWords) && naming?.wanted(id) ? text?.split("\n").find(l => l.trim()) : undefined;
+            if (line) naming?.offer(id, line.trim().slice(0, 200));
+            return isTyped;
+        },
+        interrupt: async id => { await terminals?.interrupt(id); },
+        report: error => continuity?.report?.(error),
+    });
+    /** A run without a terminal has no status line, and CCC types nothing into a terminal that it does not hold. */
+    const isTyped = (id: string) => terminals !== undefined && !external.has(id) && registry.list().some(s => s.id === id && s.provider === "antigravity" && s.mode === "terminal" && s.phase === "open");
+    for (const {id} of registry.saved()) if (isTyped(id)) typist.begin(id);
     function close(id: string, end?: "closed" | "never" | "unknown") {
+        typist.end(id);
+        const {environment, profile} = registry.place(id) ?? {}, key = keyOf(id);
+        if (key !== undefined && registry.list().some(s => s.id === id && s.provider === "antigravity")) dropStatus(environment, profile, key);
         registry.close(id, end);
         askedLimits.delete(id);
         ended.delete(id);
@@ -341,17 +399,18 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
         return may;
     }
     /** Wakes an idle CLI for its messages. The hook of the prompt brings their texts, so they are confirmed as always. */
-    async function nextOf(id: string, busy: boolean, signal: AbortSignal) {
+    async function nextOf(id: string, busy: boolean, signal: AbortSignal, /** For a terminal in which the user may be typing. */ free?: () => Promise<boolean>) {
         for (let isFirst = true;; isFirst = false) {
             // The words of the user go before what other sessions sent.
             const isNew = isFirst && !signal.aborted && !said.read(id).listens;
-            const own = signal.aborted ? undefined : said.asked(id, busy);
+            const drafts = !busy && !signal.aborted && free !== undefined && (said.read(id).said.some(s => s.reach === "waiting") || registry.waiting(id).length > 0) && !await free();
+            const own = signal.aborted ? undefined : said.asked(id, busy, drafts);
             if (isNew) registry.listens(id);
             // Between two turns nothing is asked. Only just now the CLI said that it is: later it may have begun a turn by itself, whose question stays.
             if (!busy && isFirst && !signal.aborted) asks.settle(id, ask => ask.agent === undefined || !helps(id, ask.agent));
             if (own) return own;
             // A session that the user opened answers other sessions only when the user goes on with it. In a project with a main session that one and its threads work together.
-            if (!busy && !signal.aborted && mayWake(id)) return {op: "prompt", ids: [], text: wakingWords, asUser: false};
+            if (!busy && !drafts && !signal.aborted && mayWake(id)) return {op: "prompt", ids: [], text: wakingWords, asUser: false};
             if (signal.aborted) return {op: "none"};
             let woken = () => { /* set below */ };
             const release = said.holds(id);
@@ -359,6 +418,8 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
                 woken = done;
                 links.set(id, done);
                 signal.addEventListener("abort", () => done(), {once: true});
+                // Nobody says when the user has sent it.
+                if (drafts) setTimeout(done, 2000).unref();
             });
             release();
             // The CLI may have asked again already, and that question must stay awake.
@@ -477,10 +538,11 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
                 return reply({});
             }
             if (caller && req.url === "/conversation") {
-                const {id} = conversationEvent.parse(data);
-                saving.conversation(caller, id);
-                told.conversation(caller, id);
-                conversation?.(caller, id);
+                shows(caller, conversationEvent.parse(data).id);
+                return reply({});
+            }
+            if (caller && req.url === "/status") {
+                typist.hear(caller, doingOf(statusEvent.parse(data)));
                 return reply({});
             }
             if (caller && req.url === "/limits" && registry.list().find(s => s.id === caller)?.provider === "codex") {
@@ -563,6 +625,7 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
     function end() {
         clearInterval(housekeeping);
         clearTimeout(retry);
+        typist.close();
         server.close();
         server.closeAllConnections();
     }
@@ -573,7 +636,9 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
         behind(port: number) { held = port; },
         /** Identity for a terminal that this server starts itself. */
         open(provider: Provider, parent?: string, environment?: string, request?: string, place?: Place, beginning?: Beginning) {
-            return admit(registry.open(provider, parent, environment, request, place, beginning));
+            const opened = admit(registry.open(provider, parent, environment, request, place, beginning));
+            if (isTyped(opened.id)) typist.begin(opened.id);
+            return opened;
         },
         /** Ends the delegated work together with the coordinator. */
         shutdown() {

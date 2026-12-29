@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { withFiles } from "../../talk/domain/files.js";
 import { howToReport } from "../../board/domain/index.js";
+import { hasTools, providers } from "../../agent/domain/index.js";
 import { ThreadError, type Threads } from "../application/index.js";
 import { localTime } from "../adapters/local-time.js";
 import { insideRule, limits } from "../domain/index.js";
@@ -45,13 +46,13 @@ export function registerThreadTools(server: McpServer, threads: Threads, project
     server.registerTool("thread_start",{
         description:"Start a new thread with one complete task. It is a full session in this project, which the user can open. CCC wakes you when it is done, stuck or stopped.",
         inputSchema:{title:line(limits.title).describe("What it is about, short, in the language of the user."),task:line(room).describe("The whole task. The thread knows nothing of this conversation, only the decisions."),
-            tool:z.enum(["claude","codex","antigravity"]).optional().describe("Default: the tool of this session. Another one only if the user wants it. antigravity (Google) answers once and is refused whatever needs a permission, so give it questions and reviews."),files,request_id:z.uuid().describe("A new UUID for each thread. Repeat it only if the answer was lost.")},
-    },async ({title,task,tool,files,request_id}) => answer({...await threads.start(project,session,{title,task:withKept(task,files,tool !== "antigravity"),tool:tool ?? threads.toolOf(project),requestId:request_id}),state:"started"}));
+            tool:z.enum(providers).optional().describe("Default: the tool of this session. Another one only if the user wants it. antigravity (Google) cannot report a result or ask you, so CCC gives you its last answer after each turn."),files,request_id:z.uuid().describe("A new UUID for each thread. Repeat it only if the answer was lost.")},
+    },async ({title,task,tool,files,request_id}) => answer({...await threads.start(project,session,{title,task:withKept(task,files,tool === undefined || hasTools(tool)),tool:tool ?? threads.toolOf(project),requestId:request_id}),state:"started"}));
     server.registerTool("thread_message",{
         description:"Give a thread more work or an answer. One that is not open goes on in its earlier conversation, with all it knew. One with `closed_by_user` needs `reopen`. If you may not give work there, CCC asks the user on a card.",
         inputSchema:{thread:line(200),text:line(room),files,reopen:z.boolean().optional().describe("Only for a thread that the user closed, and only if the user wants it to go on."),
             message_id:z.uuid().describe("A new UUID for each message. Repeat it only if the answer was lost.")},
-    },async ({thread,text,files,reopen,message_id}) => answer(await threads.message(project,session,thread,withKept(text,files),message_id,reopen)));
+    },async ({thread,text,files,reopen,message_id}) => answer(await threads.message(project,session,thread,withKept(text,files,hasTools((await threads.thread(project,thread)).tool)),message_id,reopen)));
     server.registerTool("thread_done",{
         description:"Mark a thread as finished, or take that back. Only if nothing is left to do there. It closes nothing, and the user can go on in it.",
         inputSchema:{thread:line(200),done:z.boolean().optional().describe("Default: true.")},

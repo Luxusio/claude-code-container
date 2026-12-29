@@ -23,6 +23,7 @@ export function readReport(body: string): {id: string; state: ProgramState | "cl
 
 /** A report, the question whether the terminal knows them, the begin of a prompt (OSC 133 A) and the reset of the terminal. */
 const spoken = /\x1b(?:c|\]133;A[^\x07\x1b]*(?:\x07|\x1b\\)|\]7501;([^\x07\x1b]*)(?:\x07|\x1b\\))/g;
+const pasting = /\x1b\[\?(?:\d+;)*2004(?:;\d+)*([hl])/g;
 /** The begin of one of them at the end of the output. */
 const begun = /\x1b(?:\](?:1(?:3(?:3(?:;(?:A[^\x07\x1b]*\x1b?)?)?)?)?|7(?:5(?:0(?:1(?:;[^\x07\x1b]*\x1b?)?)?)?)?)?)?$/;
 /** The only thing a terminal may answer. It repeats nothing of what the program sent. */
@@ -32,6 +33,9 @@ export const reportAnswer = "\x1b]7501;?:states=" + programStates.join(",") + "\
 export class ProgramStatus {
     private readonly records = new Map<string,ProgramState>();
     private rest = "";
+    private mode = "";
+    /** The program takes a text with marks around it as one piece (mode 2004). */
+    pastes = false;
 
     /** Undefined: it said nothing that still holds. */
     get state(): ProgramState | undefined {
@@ -41,6 +45,9 @@ export class ProgramStatus {
     /** `asked`: the program waits for `reportAnswer`. */
     read(output: string): {asked: boolean} {
         let asked = false;
+        const modes = this.mode + output, set = [...modes.matchAll(pasting)].at(-1);
+        if (set) this.pastes = set[1] === "h";
+        this.mode = modes.slice(-32);
         if (!this.rest && !output.includes("\x1b")) return {asked};
         const text = this.rest + output;
         for (const [whole,body] of text.matchAll(spoken)) {

@@ -30,6 +30,7 @@
     "scripts/agent-hooks/",
     "scripts/claude-link/",
     "scripts/codex-link/",
+    "scripts/opencode-link/",
     "scripts/scrcpy/",
     "scripts/windows-guest/",
     "scripts/lib/clipboard-x11-sync.sh",

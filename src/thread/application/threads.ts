@@ -1,5 +1,5 @@
 import type { Ask, Decision as Answer } from "../../agent/application/index.js";
-import { answerTo, isAnswer, isEnd, mainAgent, operator, talkRuntimes } from "../../agent/domain/index.js";
+import { answerTo, hasTools, isAnswer, isEnd, isProvider, mainAgent, operator, talkRuntimes, type Provider, type ToolProvider } from "../../agent/domain/index.js";
 import { forUserOnly, meaningOf, orderIn, quiet, standingOf, startup, type Seen, type Standing } from "../../board/domain/index.js";
 import { CccError } from "../../failure/domain/index.js";
 import type { PlacedFolder } from "../../project/domain/index.js";
@@ -10,8 +10,6 @@ import { automaticTurns, briefing, catchUp, contradicted, drop, dropGone, failur
 export class ThreadError extends CccError {
     constructor(code: "not-permitted" | "invalid" | "not-found" | "limit" | "conflict" | "unsupported" | "conversation-open", message: string) { super(code,message); this.name = "ThreadError"; }
 }
-/** The tools that take a new task from outside. Antigravity does so as a run that ends with its answer. */
-export type GivenTool = "claude" | "codex" | "antigravity";
 /** Where a new thread works. */
 export interface Place { environment: string; profile: string }
 /** What this needs to know about a session of the list. */
@@ -57,14 +55,12 @@ interface Ports {
     /** Shows a question of CCC in a session. False: nobody can be asked there now. */
     question(project: string, session: string, ask: Ask, decided: (answer: Answer) => Promise<void>): boolean;
     /** Opens a session with a new task, and one that goes on with an earlier conversation. */
-    begin(request: {project: string; place: Place; title: string; text: string; tool: GivenTool; requestId: string}): Promise<string>;
+    begin(request: {project: string; place: Place; title: string; text: string; tool: Provider; requestId: string}): Promise<string>;
     resume(project: string, from: {session?: ListedSession; talk?: PastTalk}, requestId: string): Promise<string>;
     /** Puts the files that a text names where its thread can read them, and gives the text with the paths there. A `Place`: a new thread. */
     hand(project: string, from: {session?: ListedSession; talk?: PastTalk} | Place, text: string): Promise<string>;
     /** Files that a session showed the user since then, as CCC keeps them. */
     shown(project: string, session: string, since: number): string[];
-    /** The same for a tool that takes words from outside only as a run of its own, which ends with the answer. */
-    ask(project: string, from: {session?: ListedSession; talk?: PastTalk}, text: string, requestId: string): Promise<string>;
     /** Ends the program of an idle session. False if a window holds it. Its conversation stays. */
     rest(project: string, session: string): Promise<boolean>;
     later(ms: number, run: () => void): void;
@@ -81,9 +77,8 @@ interface Ports {
 const together = 3000;
 const inbox = new Set(["input","conflict","limit"]);
 const isTalk = (runtime: string) => (talkRuntimes as readonly string[]).includes(runtime);
-/** One question to a tool that ends with its answer. */
+/** One question to Antigravity without a terminal, as an earlier version of CCC asked it. */
 const isRun = (s: ListedSession) => s.mode === "pipe" && s.refs.runtime === "antigravity";
-const takesMessages = (tool: string) => tool === "claude" || tool === "codex";
 const runs = (s: ListedSession) => s.state === "running" || s.state === "unknown";
 /** The user closed it, and its program has ended. */
 const isShut = (s: ListedSession) => s.closed !== undefined && !runs(s);
@@ -133,7 +128,7 @@ export function createThreads(ports: Ports) {
             // A main conversation that ended before anything was said, for example at the sign-in. There is nothing to go on with.
             const isEmpty = !runs(best) && nameOf(best) === mainTitle && !talks.has(best.id);
             // The user typed `ccc` while no server ran, so nobody heard of a conversation. If there was one, it is among the ones of before.
-            const isUnheard = best.state === "exited" && !best.agent && takesMessages(best.refs.runtime) && !talks.has(best.id) && !given.has(best.id) && ports.registry(best.project ?? project)?.wrote(best.id) === undefined;
+            const isUnheard = best.state === "exited" && !best.agent && isProvider(best.refs.runtime) && !talks.has(best.id) && !given.has(best.id) && ports.registry(best.project ?? project)?.wrote(best.id) === undefined;
             // Closing ends the program. The conversation can go on, like the ones of before.
             return best.completed || isEmpty || isUnheard || isShut(best) && !talks.has(best.id) ? [] : [{key,best,session:best.id,keys:[...new Set([key,...all.flatMap(s => [s.id,s.restored ?? s.id])])]}];
         });
@@ -220,12 +215,13 @@ export function createThreads(ports: Ports) {
         // The user looked at it, or another session goes on with it. Its turn is over all the same.
         const isIdle = t.runs && standing.state === "doing" && order !== "queued" && t.state !== "working" && !own?.askedByUser(session);
         const since = !isIdle ? undefined : (activity?.state === "ready" || activity?.state === "idle") && activity.since > (work.moved ?? work.at) ? activity.since : work.moved;
-        if (since !== undefined && (now() - since < quiet || own?.awaits(session))) return {wait:true};
+        // A tool that has the tools of CCC can still report. For another one the end of its turn is the report.
+        if (since !== undefined && (hasTools(t.tool) && now() - since < quiet || own?.awaits(session))) return {wait:true};
         // The end of its program is no news if the main session knows how its work ended.
         if (work.rested && isOver(work)) return undefined;
         if (since !== undefined || work.rested && standing.state === "ended") {
             await fill([t]);
-            return {meaning:"quiet|" + (since ?? work.at),what:since === work.moved && since !== undefined ? "was interrupted, because its program ended. CCC opened it again, and it waits there. Its task may be unfinished. Its last words" : t.words?.failed ? "got no answer from its AI, because " + failures[whyNow(t.words.failed,t.runs)] + ". Its task is not finished" + (t.words.answer ? ". Its last words" : "") : "ended its turn without a report on its task",text:t.words?.answer};
+            return {meaning:"quiet|" + (since ?? work.at),what:since === work.moved && since !== undefined ? "was interrupted, because its program ended. CCC opened it again, and it waits there. Its task may be unfinished. Its last words" : t.words?.failed ? "got no answer from its AI, because " + failures[whyNow(t.words.failed,t.runs)] + ". Its task is not finished" + (t.words.answer ? ". Its last words" : "") : hasTools(t.tool) ? "ended its turn without a report on its task" : "answered",text:t.words?.answer};
         }
         if (standing.state === "doing") return {meaning};
         return {meaning,what:{done:"reported its task as done",attention:"needs the user" + (standing.why ? " (" + standing.why + ")" : ""),ended:"ended without a report"}[standing.state],text:standing.text};
@@ -365,7 +361,7 @@ export function createThreads(ports: Ports) {
             return {id:thread.id,title:thread.title,...page,said:page.said.map(s => ({...s,at:ports.time(s.at)})),...(page.before === undefined && talk.more ? {earlier:"There is more before this that CCC does not read."} : {})};
         },
         /** The main session gives a new thread its task. It works where the main one does. `by`: the session that asks. The same request never starts a second one. */
-        start(project: string, by: string, {title,task,tool,requestId}: {title: string; task: string; tool: GivenTool; requestId: string}): Promise<{thread: string}> {
+        start(project: string, by: string, {title,task,tool,requestId}: {title: string; task: string; tool: Provider; requestId: string}): Promise<{thread: string}> {
             const known = starting.get(requestId), noted = store(project).read().notes.find(n => n.request === requestId);
             if (known) return known;
             if (noted) return Promise.resolve({thread:noted.work?.session ?? noted.key});
@@ -453,14 +449,14 @@ export function createThreads(ports: Ports) {
             store(project).update(s => { s.main = {session,tool,since:now(),...(conversation === undefined ? {} : {conversation})}; s.turns = automaticTurns; s.filled = now(); });
             ports.changed(project);
         },
-        toolOf:(project: string) => store(project).read().main?.tool === "codex" ? "codex" as const : "claude" as const,
+        toolOf(project: string): ToolProvider { const tool = store(project).read().main?.tool ?? ""; return hasTools(tool) ? tool : "claude"; },
         /** Ends the program of the thread of the main session that is idle for the longest time, so that another session of `place` can start.
          *  Its conversation goes on with the next message. False if there is none. */
         async makeRoom(project: string, place: string) {
             const {threads} = await look(project);
             const idle = threads.filter(t => {
                 const {work} = t;
-                return t.byMain && t.runs && (t.state === "resting" || t.state === "done") && takesMessages(t.tool) && (t.project ?? project) === place
+                return t.byMain && t.runs && (t.state === "resting" || t.state === "done") && isProvider(t.tool) && (t.project ?? project) === place
                     // Between two turns that belong together it rests as well. After its report no further one belongs to it.
                     && (t.state === "done" || now() - t.at > quiet)
                     // What it did is told first, unless the user went on in it themself. Without a conversation nothing could go on.
@@ -495,17 +491,16 @@ export function createThreads(ports: Ports) {
     }
     /** Gives a thread more work. `isAllowed`: the user said yes to this message. `reopen`: the main session says that the user wants a thread back that they closed. */
     async function send(project: string, by: string, id: string, text: string, message: string, {isAllowed = false,reopen = false} = {}) {
-        const thread = await find(project,id), isAsked = thread.tool === "antigravity", {session:from} = thread.from;
+        const thread = await find(project,id), {session:from} = thread.from;
         const registryOf = () => ports.registry(from?.project ?? thread.from.talk?.project ?? project);
-        const repeated = thread.work?.order === message ? isAsked ? "received" : registryOf()?.reached(message) : undefined;
+        const repeated = thread.work?.order === message ? registryOf()?.reached(message) : undefined;
         if (repeated !== undefined && repeated !== "undeliverable") return {thread:thread.id,state:"sent before"};
         if (thread.app) throw new ThreadError("unsupported","Only the desktop app of this tool opens this conversation. Start a new thread, and give it what it needs to know from thread_read.");
         if (thread.unopenable) throw new ThreadError("unsupported","The tool in the container no longer has this conversation, so nothing can go on there. Start a new thread, and give it what it needs to know from thread_read.");
         if (thread.runs && from?.closed !== undefined) throw new ThreadError("conflict","The user is closing this thread right now, so nothing was sent. Tell the user what you wanted from it, and ask whether it should go on.");
         if (thread.closed && !reopen && !isAllowed) throw new ThreadError("conflict","The user closed this thread, so nothing was sent. If they want it to go on, or said so already, send it again with `reopen`. Otherwise tell them what you wanted from it, and ask.");
-        if (isAsked && thread.runs && !thread.asked) throw new ThreadError("conflict","The user has this conversation open in a terminal, so nothing was sent. Ask the user to go on there or to end that session first.");
-        if (isAsked && thread.runs) throw new ThreadError("conflict","It still works on the last question, and takes the next one after that. Wait until CCC reports its answer.");
-        if (!isAsked && !takesMessages(thread.tool)) throw new ThreadError("unsupported","This tool takes no messages of CCC. The user can go on there, or you start a new thread and give it what it needs to know from thread_read.");
+        if (thread.asked) throw new ThreadError("conflict","It still works on the last question, and takes the next one after that. Wait until CCC reports its answer.");
+        if (!isProvider(thread.tool)) throw new ThreadError("unsupported","This tool takes no messages of CCC. The user can go on there, or you start a new thread and give it what it needs to know from thread_read.");
         if (thread.open && !thread.runs) throw new ThreadError("conversation-open","This conversation is open in another program. Ask the user to go on there or to close it first.");
         if (!isAllowed && await isBeyond(project,by,placeOf(thread.from).environment)) {
             if (await mayAsk(project,by,{thread:thread.id,title:thread.title,text,message}))
@@ -516,13 +511,6 @@ export function createThreads(ports: Ports) {
         return thread.state === "working" ? hand() : room(project,thread.session,hand);
         async function hand(taken: (session: string) => void = () => undefined) {
             const handed = await ports.hand(project,thread.from,text);
-            if (isAsked) {
-                const session = await ports.ask(project,thread.from,handed,message);
-                store(project).update(s => { give(s,thread.keys,{session,at:now(),order:message}); });
-                taken(session);
-                ports.changed(project);
-                return {thread:thread.id,state:"asked. CCC wakes you with its answer"};
-            }
             // The folder of an earlier conversation may only be connected now.
             const registry = registryOf();
             if (!registry) throw new ThreadError("not-found","Sessions of this project cannot be reached now.");

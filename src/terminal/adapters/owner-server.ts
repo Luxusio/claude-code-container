@@ -30,6 +30,8 @@ export function ownerListener(id: string, key: string, sessions: TerminalSession
             case "claim": { const r = requests.claim.parse(input); return sessions.claim(r.project,r.id,r.client,r.open); }
             case "fence": { const r = requests.fence.parse(input); return sessions.fence(r.project,r.id,r.client,r.lease,r.sequence); }
             case "input": { const r = requests.input.parse(input); return sessions.input(r.project,r.id,r.client,r.data,r.lease,r.sequence,r.bytes); }
+            case "say": { const r = requests.say.parse(input); return sessions.say(r.project,r.id,r.text,r.since); }
+            case "interrupt": { const {project,id} = requests.interrupt.parse(input); return sessions.interrupt(project,id); }
             case "resize": { const r = requests.resize.parse(input); return sessions.resize(r.project,r.id,r.client,{cols:r.cols,rows:r.rows},r.lease); }
             case "stop": {
                 const r = requests.stop.parse(input);

@@ -550,7 +550,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         const goOn = canSay ? open.filter(o => o.goesOn && o.state === "sending") : [];
         for (const {id} of goOn) delete mine.own.get(id)?.goesOn;
         if (goOn.length) { for (const {id,text} of goOn) void say(id,text,target()); return; }
-        for (const own of open) put("own:" + own.id,own.state + isDead(own) + isHeld(own) + canSay + begins + waits + slow + opening?.held + opening?.here + isLate(own) + (own.failed ?? ""),() => {
+        for (const own of open) put("own:" + own.id,own.state + isDead(own) + isHeld(own) + now.drafts + canSay + begins + waits + slow + opening?.held + opening?.here + isLate(own) + (own.failed ?? ""),() => {
             // Whoever sees it go and closes the page at once must not find it again.
             const drop = button("지우기",async () => { if (await takeBack(own,target(),isDead(own))) { await settled(); draw(); } },{kind:"quiet"});
             const again = canSay && button(own.state === "kept" ? "보내기" : "다시 보내기",() => repeat(own,target(),isDead(own)),{kind:"quiet"});
@@ -558,6 +558,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             const note = own.state === "failed" ? [own.failed!,!own.isCommand && nextButton(app,own.next,place()),own.isCommand ? !!session && button("터미널 열기",acts.terminal,{kind:"quiet"}) : again,!own.isCommand && here,drop] : isLate(own) ? [] : isDead(own) ? ["답하기 전에 프로그램이 끝났습니다" + (session!.exitCode ? " (종료 코드 " + session!.exitCode + ")" : "") + ". 터미널에 까닭이 남아 있습니다.",button("까닭 보기",acts.terminal,{kind:"quiet"}),again,here,drop] : (own.state === "unsure" || own.state === "sending") && begins ? slow ? ["아직 시작하는 중입니다. 도구를 처음 설치하면 몇 분 걸릴 수 있습니다. 시작하면 전달합니다.",button("터미널 열기",acts.terminal,{kind:"quiet"})] : [waits ? "터미널에서 먼저 답하면 전달됩니다." : "시작하면 전달합니다."] : own.state === "unsure" ? ["전달됐는지 확인하지 못했습니다.",again,drop]
                 : own.state === "refused" ? ["세션이 이 말을 받지 않았습니다. 직접 만든 훅이 막았다면 터미널에 까닭이 있습니다.",button("까닭 보기",acts.terminal,{kind:"quiet"}),again,drop]
                 : own.state === "kept" ? ["앞의 일이 끊겨 보내지 않았습니다.",again,drop]
+                : own.state === "waiting" && now.drafts ? ["터미널에 쓰다 만 글이 있어 기다립니다. 그 글을 보내거나 지우면 전달합니다.",button("터미널 열기",acts.terminal,{kind:"quiet"}),drop]
                 : isHeld(own) ? ["아직 전달되지 않았습니다. 터미널에서 하는 일이 끝나거나 거기 열려 있는 목록이나 창을 닫으면 전달됩니다.",button("터미널 열기",acts.terminal,{kind:"quiet"})]
                 : own.state === "waiting" && now.busy ? ["지금 하는 일이 끝나면 전달합니다",drop] : own.state === "sending" ? [opening?.held ? "아직 보내지 않았습니다. 아래에서 고르면 보냅니다." : own.opens ? "대화를 시작하는 중입니다. 처음에는 조금 걸릴 수 있습니다." : "보내는 중"] : [];
             return h("div",{class:"talk-own"},...words(own.text),note.length > 0 && h("div",{class:"talk-note"},h("span",{class:"ui-quiet"},note[0]),...note.slice(1)));
@@ -589,8 +590,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         if (!session || opening) return;
         setText(why,session.refs.runtime === "claude"
             ? (mine.listened ? "Claude Code의 플러그인이" : "Claude Code가 아직 시작하는 중이거나, 플러그인이") + " 꺼져 있거나 이전 버전이라 여기서는 보낼 수 없습니다. 회사 설정이 막았을 수도 있습니다."
-            : session.refs.runtime === "codex" ? "Codex가 아직 준비 중이거나 이전 버전이라 여기서는 보낼 수 없습니다."
-            : `이 ${runtimes[session.refs.runtime] ?? "세션"} 세션에는 여기서 말을 보낼 수 없습니다.`);
+            : `${runtimes[session.refs.runtime] ?? "이 도구"}가 아직 준비 중이거나 이전 버전이라 여기서는 보낼 수 없습니다.`);
     }
     field.addEventListener("paste",event => {
         const files = [...event.clipboardData?.files ?? []];

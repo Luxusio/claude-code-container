@@ -11,8 +11,8 @@ export const connectionStore = jsonStore<Connections>({file:"account/connections
     accounts:z.array(z.object({id:z.uuid(),runtime,alias:text,identity})),
     profiles:z.array(z.object({name:text,accounts:z.array(z.uuid()),separate:z.boolean()})),
 })});
-/** IDs of conversations that CLIs reported. Never their content. */
-export const conversationStore = jsonStore<Conversation[]>({file:"account/conversations.json",version:1,initial:() => [],schema:z.array(z.object({session:z.uuid(),conversation:z.guid(),identity:identity.optional()}))});
+/** IDs of conversations that CLIs reported. Never their content. Only OpenCode has some of another form, since version 2. */
+export const conversationStore = jsonStore<Conversation[]>({file:"account/conversations.json",version:2,migrate:content => content,initial:() => [],schema:z.array(z.object({session:z.uuid(),conversation:z.union([z.guid(),z.string().regex(/^ses_\w{1,100}$/)]),identity:identity.optional()}))});
 /** Names of the MCP servers that the last start copied from the home folder into each profile. */
 export const copiedStore = jsonStore<Record<string, string[]>>({file:"account/copied-servers.json",version:1,initial:() => ({}),schema:z.record(z.string(),z.array(z.string()))});
 /** What Claude and Codex told about the limits of each login, by its hash, and the address that Codex names. */

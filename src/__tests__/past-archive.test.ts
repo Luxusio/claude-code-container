@@ -291,7 +291,7 @@ it("finds what Antigravity kept, and leaves those of its app to the app", async 
         [cli,["명령줄 일",false,false,Date.parse("2026-12-13T13:49:10.679Z")]],[app,["앱 일",true,false,expect.any(Number)]],[put,["미리 보기",true,true,expect.any(Number)]]]));
     await expect(start({runtime:"antigravity",conversation:app})).rejects.toMatchObject({code:"unsupported"});
     await start({runtime:"antigravity",conversation:cli});
-    expect(open[0].args.slice(-2)).toEqual(["--conversation",cli]);
+    expect(open[0].args.join(" ")).toContain("--conversation " + cli);
 });
 
 it("finds what OpenCode kept, and archives only with a version that has a way", async () => {
