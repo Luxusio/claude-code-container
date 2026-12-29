@@ -128,6 +128,30 @@ it("looks again as soon as a look takes long, not as what is read and drawn for 
     } finally { vi.useRealTimers(); }
 });
 
+it("lets the next change begin as soon as the state is known, while the history of it is still being read", async () => {
+    vi.stubGlobal("window",{setTimeout:() => 0});
+    const ignore = () => { /* not part of this test */ }, request = async (action: string) => action === "gitRepositories" ? {repositories:[{checkout:"c",name:"app"}]} : state("1");
+    let read = ignore, drawn = false;
+    const history = new Promise<void>(done => { read = done; });
+    const folder: Folder = new Folder({request} as unknown as App,{project:"p"},new Choices(ignore),{draw:ignore,references:ignore,readable:ignore,none:ignore,gone:ignore,
+        failed(error) { throw error; },status:() => history,same:() => history,attempt:(_about,work) => work(() => true).then(() => true)});
+    folder.checkout = "c";
+    folder.visible = true;
+    // The first look finds a new state, the second one the same again.
+    for (let i = 0; i < 2; i++) {
+        await folder.hold(() => folder.settle());
+        expect([folder.status?.stamp,folder.busy]).toEqual(["1",false]);
+    }
+    void folder.poll().then(() => { drawn = true; });
+    await new Promise(done => setImmediate(done));
+    expect(drawn,"whoever wants to see it as well still waits for it").toBe(false);
+    read();
+    await vi.waitFor(() => expect(drawn).toBe(true));
+    // Nothing is read for a hidden panel, and nobody waits for ever.
+    folder.visible = false;
+    await folder.settle();
+});
+
 const broken = (code = "git-failed") => new RequestError(code,"",undefined,{kind:"outside",action:"gitStatus"});
 
 it("reads the folders and the branches again after a failure", async () => {

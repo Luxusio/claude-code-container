@@ -135,7 +135,7 @@ export class CommitBox {
     private async save() {
         const {folder} = this.git, asked = folder.status!, paths = new Set(asked.changes.map(r => r.path)), here = this.git.choices.now("folder");
         // A file that was changed a moment ago is not in the list yet, or stands there with what it was before.
-        await folder.hold(() => folder.poll());
+        await folder.hold(() => folder.settle());
         if (!here()) return;
         const rest = folder.status!.changes.filter(r => r.layer !== "staged" && isWork(r) && paths.has(r.path));
         if (rest.length && !await this.git.runAll([{request:{kind:"stage",files:rest.map(r => r.id)},seen:Object.fromEntries(rest.map(r => [r.id,r.seen]))}])) return;

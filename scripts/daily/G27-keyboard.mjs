@@ -71,6 +71,8 @@ await task("G27","키보드로 하는 하루와 창 다루기",async t => {
     });
     const message = page.getByPlaceholder("무엇을 바꿨는지 적어 두세요"), graph = page.locator(".git-graph");
     await t.also("changes are saved and taken back with the keyboard, which is never lost",async () => {
+        // As on a slow computer: the history is there a while after the state. Nobody has to wait for it.
+        await page.route("**/api",async route => { if (route.request().postData()?.includes('"gitGraph"')) await delay(1500); await route.continue().catch(() => undefined); });
         writeFileSync(join(project,"a.txt"),"하나\n둘\n");
         await find("도구 변경"); await page.getByText("작업 중인 변경 1개").waitFor();
         await tabTo(graph,"the history"); await press("Home","Enter"); await tabTo(message,"the message");
@@ -83,7 +85,7 @@ await task("G27","키보드로 하는 하루와 창 다루기",async t => {
         await page.getByRole("button",{name:"변경 닫기",exact:true}).focus(); await press("Enter");
         // Its message is not lost with the panel, so CCC may ask first.
         if (await box.count()) await box.getByRole("button",{name:"변경을 버리고 닫기"}).click();
-        await has(field,"the message box after closing the changes");
+        await has(field,"the message box after closing the changes"); await page.unroute("**/api");
     });
 
     const overview = first.split("/").slice(0,2).join("/"), lines = page.locator(".thread-list .thread-row"), line = name => lines.filter({hasText:name}).locator("[data-thread]"), more = name => lines.filter({hasText:name}).locator("[data-action=thread-more]");

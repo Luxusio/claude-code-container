@@ -204,8 +204,12 @@ export class Folder {
         // Cut off by hiding the panel, it is read again when the panel is shown.
         else if (!signal.aborted) this.host.none(listed ? "연결된 폴더가 없습니다." : undefined);
     }
-    /** Reads the real state, and while the panel is visible it asks again. `heard`: only what the look has found that told of a change. */
-    async poll(heard = false) {
+    /** Reads the real state, for what comes next here. It does not wait for the history and the comparison that are read for that state:
+     *  they change nothing, and on a slow computer every button would say all that time that something is being changed. */
+    settle() { return new Promise<void>(done => void this.poll(false,done).then(done)); }
+    /** Reads the real state, and while the panel is visible it asks again. `heard`: only what the look has found that told of a change.
+     *  `known`: called as soon as the state is there. */
+    async poll(heard = false, known?: () => void) {
         // The own look has an answer at least as new.
         if (heard && this.looking) return;
         clearTimeout(this.timer);
@@ -227,7 +231,9 @@ export class Folder {
             // Several looks can be on their way at once. An earlier one that answers late does not bring back an old state.
             const late = turn < this.seen;
             if (!late) this.seen = turn;
-            if (!late) await ("unchanged" in next ? this.host.same() : this.apply(next));
+            const drawn = late ? undefined : "unchanged" in next ? this.host.same() : this.apply(next);
+            known?.();
+            await drawn;
         } catch (error) { if (here() && !signal.aborted) this.host.failed(error); }
         if (own && !this.working.has(checkout)) this.own.delete(checkout);
         if (!here() || !this.visible) return;
