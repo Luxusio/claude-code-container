@@ -228,9 +228,10 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
     setInterval(() => { if (!document.hidden) tellTimes(tree); },30_000);
     document.addEventListener("visibilitychange",() => tellTimes(tree));
     function attention(count: number) {
-        badge.textContent = String(count);
+        const text = String(count), tip = "확인 필요 " + count + "개";
+        if (badge.textContent !== text) badge.textContent = text;
         badge.hidden = !count;
-        setTip(badge,"확인할 알림 " + count + "개");
+        setTip(badge,tip);
     }
     function waits(projects: string[]) {
         asking = new Set(projects);

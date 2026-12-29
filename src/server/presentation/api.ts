@@ -5,7 +5,7 @@ import { browseFolders } from "../../project/adapters/browse.js";
 import { revealFolder } from "../../project/adapters/folders.js";
 import type { Projects } from "../../project/application/projects.js";
 import { ProjectError } from "../../project/domain/registry.js";
-import { callAboutListed, fenceInput, type OwnerClient } from "../../terminal/adapters/owner-client.js";
+import { callAboutListed, fenceInput, listSessions, type OwnerClient } from "../../terminal/adapters/owner-client.js";
 import { size } from "../../terminal/adapters/protocol.js";
 import { ServerError } from "../adapters/errors.js";
 import { change } from "../../git/adapters/process.js";
@@ -189,7 +189,7 @@ export function sessionApi(ports: {
             hand(made.id);
             return published(made);
         },
-        projectRename:({project,name}) => projects.rename(project,name),
+        projectRename:({project,name}) => published(projects.rename(project,name)),
         projectTrust:({project,trusted}) => published(projects.trust(project,trusted)),
         projectArchive:({project,archived}) => published(projects.archive(project,archived)),
         checkoutConnect:({project,path}) => published(projects.connect(project,path)),
@@ -205,7 +205,11 @@ export function sessionApi(ports: {
         sessionList:({project}) => sessions.list(project),
         conversationList:({project}) => { known(project); return sessions.past(project); },
         conversationFolders:() => sessions.pastFolders(),
-        conversationArchive:({runtime,environment,profile,conversation,archived}) => sessions.archiveTalk({runtime,environment,profile},conversation,archived),
+        async conversationArchive({runtime,environment,profile,conversation,archived}) {
+            const value = await sessions.archiveTalk({runtime,environment,profile},conversation,archived);
+            events.publish({type:"conversation.archived",data:{runtime,conversation,archived}});
+            return value;
+        },
         // Whoever has this page is the user. The schema refuses a request that says something else.
         sessionStart:input => sessions.start({...input,origin:"user"}),
         sessionRead:input => owner.call("read",input),
@@ -235,12 +239,13 @@ export function sessionApi(ports: {
         },
         async sessionSeen({project,session}) {
             const agents = ports.agents?.(project);
-            // A program in a shell can say by itself how it ended.
-            if (agents?.list().some(a => a.id === session)) return void agents.seen(session);
-            const shown = (await sessions.list(project)).sessions.find(s => s.id === session);
-            if (shown?.source !== "ccc" || shown.state !== "running" || !shown.activity) return;
+            const inAgents = agents?.list().some(a => a.id === session) ?? false;
+            const clearedAgent = inAgents ? agents!.seen(session) : false;
+            // A program in a shell (or an agent whose OSC state outlives a server restart) can say by itself how it ended.
+            const terminal = (await listSessions(owner,project)).find(s => s.id === session);
+            if (terminal?.state !== "running" || terminal.program?.state !== "done" && terminal.program?.state !== "error") return;
             await owner.call("seen",{project,id:session});
-            events.publish({type:"session.seen",project,session});
+            if (!clearedAgent) events.publish({type:"session.seen",project,session});
         },
         async sessionRename({project,session,title}) {
             await sessions.rename(project,session,title);

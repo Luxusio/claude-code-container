@@ -164,8 +164,8 @@ async function become(entry: string, folder?: string) {
         const ending = features.map(feature => Promise.resolve().then(() => feature.stop?.()).catch(report));
         hosts.close();
         owner.close();
-        ending.push(page.close());
-        ending.push(page.views.close());
+        ending.push(page.close().catch(report));
+        ending.push(page.views.close().catch(report));
         let limit: ReturnType<typeof setTimeout> | undefined;
         await Promise.race([Promise.all(ending),new Promise(done => { limit = setTimeout(done,5000); })]);
         clearTimeout(limit);
@@ -239,7 +239,8 @@ export async function serveUser(entry: string, folder?: string, parent?: number)
     // Whatever a feature has left open: nobody can reach this process any more, so it must not stay.
     void own.ended.then(() => { setTimeout(() => process.exit(),3000).unref(); });
     const hasParent = parentWatch(parent);
-    void own.replaced.then(async () => process.exit(await replaceServer({...own,watching},() => serverProcess(currentEntry(entry)),parent,undefined,hasParent)));
+    void own.replaced.then(async () => process.exit(await replaceServer({...own,watching},() => serverProcess(currentEntry(entry)),parent,undefined,hasParent)))
+        .catch(error => { noted("Unexpected",error); process.exit(1); });
     // The link opens a host shell. Never write it to a log file.
     if (folder === undefined && !process.stdout.isTTY) return;
     console.log("CCC Web  " + own.url + "\nPrivate local link with host shell access. Do not share it. It changes when this server is started again. "

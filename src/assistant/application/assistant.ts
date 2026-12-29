@@ -427,7 +427,10 @@ export function createAssistant(ports: Ports) {
         /** The user looked at the conversation up to this entry. */
         seen(last: string) {
             const all = log.entries(), before = all.findIndex(e => e.id === state.read().seen), at = all.findIndex(e => e.id === last);
-            if (at > before) state.update(s => { s.seen = last; });
+            if (at > before) {
+                state.update(s => { s.seen = last; });
+                changed();
+            }
         },
         async status(): Promise<Status> {
             const {engine:session,turns,stopped = false,notice} = state.read(), rest = {...(session ? {session} : {}),turns,stopped,...(notice === undefined ? {} : {notice})};

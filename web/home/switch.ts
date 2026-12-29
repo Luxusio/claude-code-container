@@ -13,9 +13,14 @@ import { readJobs, type Job } from "./work";
 /** `needs`: what waits for the user, by notice or by session. A session that asks in its own conversation has no notice. */
 interface Count { needs: string[]; doing: number }
 
-export function needsOf(notices: Pick<Notice,"id" | "session">[], jobs: Pick<Job,"id" | "asks" | "session">[]) {
-    const told = new Set(notices.map(n => n.session));
-    return [...notices.map(n => n.id),...jobs.flatMap(j => j.asks && !told.has(j.session?.session) ? [j.id] : [])];
+export function needsOf(notices: Pick<Notice,"id" | "session">[], jobs: Pick<Job,"id" | "asks" | "asking" | "session">[]) {
+    const told = new Set(notices.flatMap(n => n.session !== undefined ? [n.session] : []));
+    const extra = new Set<string>();
+    for (const j of jobs) {
+        const waiting = j.asking ?? (j.asks ? [j.session?.session ?? j.id] : []);
+        for (const id of waiting) if (!told.has(id)) extra.add(id);
+    }
+    return [...notices.map(n => n.id),...extra];
 }
 
 /** The name of the home in the header. It leads to the others and says what waits there. */

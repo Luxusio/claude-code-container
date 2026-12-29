@@ -1,4 +1,4 @@
-import { attend } from "./attend";
+import { attend, everySession } from "./attend";
 import { createChange } from "./change";
 import { tabClient } from "./client";
 import { lookForLeft } from "./written";
@@ -31,7 +31,7 @@ import { firstPlace, keepTask, remember, remembered, taskKept } from "./last";
 import { createStore, parse, type Session } from "./store";
 import type { TaskRow } from "../tasks/words";
 import { startTheme } from "./theme";
-import { relations } from "./tree";
+import { relations, unnoticedWaiting } from "./tree";
 import { workspacePanels } from "./workspace";
 import { hideTip, setTip } from "../ui/atoms/tip";
 import { dismissFloats } from "../ui/molecules/float";
@@ -270,7 +270,7 @@ events.on(["message.changed"],list => {
     drawNews();
 });
 
-let attention = 0, started = false;
+let attention = 0, attentionNotices: {session?: string; attention: boolean}[] = [], started = false;
 /** Without an address the page opens where the user was. The list of that project tells whether the session is still there. */
 function openLast() {
     const last = remembered(), state = last.project ? store.listed(last.project) : "read";
@@ -373,7 +373,8 @@ function draw() {
     drawNews();
     usage?.show(session?.project,session?.id,session && Object.hasOwn(runtimes,session.refs.runtime) ? session.refs.runtime : undefined);
 }
-store.on(draw);
+const syncAttention = () => sidebar.attention(attentionNotices.length + unnoticedWaiting(attentionNotices,everySession(store)).length);
+store.on(() => { syncAttention(); draw(); });
 for (const moved of ["popstate","hashchange"]) window.addEventListener(moved,() => {
     const view = store.view();
     // Same-hash task back/forward (store.ts did not see a hash change).
@@ -382,8 +383,9 @@ for (const moved of ["popstate","hashchange"]) window.addEventListener(moved,() 
 });
 /** Notices that wait for the user. The list itself belongs to the Inbox. */
 const readAttention = () => void app.request("inboxList").then(answer => {
-    attention = answer.attention;
-    sidebar.attention(attention);
+    attentionNotices = answer.notices.filter(n => n.attention);
+    attention = attentionNotices.length;
+    syncAttention();
     draw();
 }).catch(() => undefined);
 /** An agent that cannot go on without an answer has ended its turn, so its session alone does not show it. */

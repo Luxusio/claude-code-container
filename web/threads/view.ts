@@ -1,5 +1,6 @@
 import { family, homeId } from "../../src/project/domain/home.js";
 import { talkRuntimes } from "../../src/agent/domain/conversation.js";
+import { notifyShown, registerShown } from "../app/attend";
 import { RequestError, type App, type Send } from "../app/contract";
 import { arrange, keepFocus, keepPut, setText } from "../app/dom";
 import { placeIn, placeOfCheckout } from "../app/family";
@@ -49,6 +50,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     const ownRead = new Map<string,Read>(), readingFor = new Map<string,Promise<Read | undefined>>(), ensureInflight = new Map<string,Promise<Read>>(), readSeq = new Map<string,number>();
     const nextSeq = (of: string) => { const n = (readSeq.get(of) ?? 0) + 1; readSeq.set(of,n); return n; };
     let project: Project | undefined, visible = false, read: Read | undefined, drawnAbout = "", focusMain = false, pastMain: string | undefined;
+    let shownMain: Session | undefined, shownThread: Session | undefined, lastShown = "";
     const place = () => { const id = project?.id ?? "", found = places.get(id) ?? {tab:"threads",done:false,side:false}; places.set(id,found); return found; };
     const current = () => { const {thread} = place(); return thread === undefined ? undefined : read?.threads.find(t => t.id === thread || t.session === thread); };
     /** The project itself, and those that were made for other working trees of its repository. */
@@ -90,6 +92,22 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     const open = h("div",{class:"thread-open",hidden:true},head,beside.root);
     const side = h("aside",{class:"thread-side",ariaLabel:"스레드"},overview,open);
     const root = h("div",{class:"threads"},main,side);
+    const paneVisible = (el: HTMLElement) => typeof el.checkVisibility === "function" ? el.checkVisibility() : !el.hidden;
+    const visibleSessions = () => {
+        if (!visible || !project) return [];
+        const found: {project: string; session: string}[] = [];
+        if (shownMain && paneVisible(main)) found.push({project:shownMain.project,session:shownMain.id});
+        if (shownThread && !open.hidden && paneVisible(open)) found.push({project:shownThread.project,session:shownThread.id});
+        return found;
+    };
+    const offShown = registerShown(visibleSessions);
+    const resizer = typeof ResizeObserver === "function" ? new ResizeObserver(() => {
+        const next = JSON.stringify(visibleSessions());
+        if (next === lastShown) return;
+        lastShown = next;
+        notifyShown();
+    }) : undefined;
+    resizer?.observe(root);
 
     const reading = createReading(app), threads = reading.reader<string,Read>({
         of:() => project?.id,place:failedPlace,waiting:"",
@@ -110,7 +128,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
             }
             draw();
         },
-        events:["thread.changed","session.*","agent.*","task.*","inbox.changed","delegate.*","project.*"],about:e => !e.project || all().includes(e.project),
+        events:["thread.changed","conversation.archived","session.*","agent.*","task.*","inbox.changed","delegate.*","project.*"],about:e => !e.project || all().includes(e.project),
         // Conversations that began in another program report nothing.
         every:60_000,
     });
@@ -465,7 +483,9 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         const talkOf = read?.main?.talk, known = talkOf && past(of.id,talkOf.id,String(talkOf.at));
         // What is said from now on is not in there.
         if (read?.main?.session !== undefined && pastMain !== undefined) { readAt.delete(pastMain); pastMain = undefined; } else if (talkOf) pastMain = talkOf.id;
-        talk.show(sessionOf(read?.main?.session),true,focus,{key,held:isHeld(key),project:of.id,placeholder:of.name + "에 말하기",tools:read ? tool : undefined,
+        const own = sessionOf(read?.main?.session);
+        shownMain = own;
+        talk.show(own,true,focus,{key,held:isHeld(key),project:of.id,placeholder:of.name + "에 말하기",tools:read ? tool : undefined,
             empty:"할 일을 말하면 알맞은 스레드에 맡기고, 끝나면 여기서 알려 드립니다." + (read?.threads.length ? "\n전에 나눈 대화도 스레드 목록에서 그대로 이어갈 수 있습니다." : ""),
             ...(read && (!read.main || read.main.empty && !sessionOf(read.main.session)) ? {entries:[]} : known ? {entries:known.entries,more:known.more,shown:known.shown} : {}),...(now ? {tool:now} : {}),
             say:(id,text,send,by) => say(send,of.id,{...(by ? {tool:by as Tool} : {})},id,text)});
@@ -486,8 +506,10 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
             if (from) from.focus(); else restFocus(panel);
         }
         if (!isOpen) delete place().thread;
+        shownThread = undefined;
         if (!thread) return void beside.show(undefined,false);
         const own = isAsked(thread) || !talksHere(thread) || isGone ? undefined : sessionOf(thread.session), leave = () => { delete place().thread; draw(); };
+        shownThread = own;
         const state = isGone ? "" : wordOf(thread), words = JSON.stringify([thread.id,thread.title,state,thread.session]);
         if (head.dataset.shown !== words) {
             head.dataset.shown = words;
@@ -522,6 +544,8 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         focusMain = false;
         drawMain(focus && !intoThread);
         drawThread(intoThread);
+        lastShown = JSON.stringify(visibleSessions());
+        notifyShown();
     }
     const offArchive = onArchive(() => { if (visible) void threads.refresh(); });
     return {
@@ -531,7 +555,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
             // One that was made for another working tree has no page of its own.
             const home = next && store.project(homeId(next.id,store.projects())) || next, other = home?.id !== project?.id;
             project = home;
-            if (other) { read = undefined; if (home) { nextSeq(home.id); ownRead.delete(home.id); readingFor.delete(home.id); ensureInflight.delete(home.id); } drawnAbout = ""; reading.moved(); life.setScope({}); }
+            if (other) { read = undefined; shownMain = undefined; shownThread = undefined; if (home) { nextSeq(home.id); ownRead.delete(home.id); readingFor.delete(home.id); ensureInflight.delete(home.id); } drawnAbout = ""; reading.moved(); life.setScope({}); }
             focusMain ||= chosen;
             draw();
         },
@@ -542,8 +566,9 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
             beside.setVisible(next);
             life.setVisible(next);
             if (next) draw();
+            else { lastShown = "[]"; notifyShown(); }
         },
         dirty:() => talk.dirty() || beside.dirty(),
-        dispose() { offArchive(); talk.dispose(); beside.dispose(); life.dispose(); },
+        dispose() { offShown(); resizer?.disconnect(); offArchive(); talk.dispose(); beside.dispose(); life.dispose(); },
     };
 }

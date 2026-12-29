@@ -1,6 +1,7 @@
 import { isMainAgent } from "../../src/agent/domain/index.js";
 import type { Origin } from "../../src/terminal/domain/index.js";
 import type { Helper, Work } from "../sessions/parts/state";
+import type { Notice } from "./answers";
 
 export interface TreeSession {
     id: string;
@@ -37,6 +38,11 @@ export const put = (s: TreeSession | undefined) => s?.completed === true;
 const live = (s: TreeSession) => (s.state === "running" || s.state === "unknown") && s.closed === undefined;
 /** Archiving a session says that the user does not want to be asked. */
 export const waits = (s: TreeSession) => s.state === "running" && !archived(s) && s.activity?.state === "waiting";
+/** Waiting sessions that no attention notice already covers. Main agents are shown on their own. */
+export function unnoticedWaiting<S extends TreeSession>(notices: Pick<Notice,"session" | "attention">[], sessions: S[]): S[] {
+    const covered = new Set(notices.flatMap(n => n.attention && n.session !== undefined ? [n.session] : []));
+    return sessions.filter(s => !isMainAgent(s) && waits(s) && !covered.has(s.id));
+}
 const helpers = (s: TreeSession) => s.state === "running" ? s.subagents?.filter(a => a.state === "running").length ?? 0 : 0;
 
 /** Sessions whose list of work the user opened or closed. */

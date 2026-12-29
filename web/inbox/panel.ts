@@ -6,7 +6,7 @@ import { createTexts } from "../app/drafts";
 import { nameOf, sessionState, type ShownSession } from "../app/labels";
 import { hasAutomation } from "../app/offered";
 import { createReading } from "../app/reading";
-import { waits, type TreeSession } from "../app/tree";
+import { unnoticedWaiting, waits, type TreeSession } from "../app/tree";
 // The first view shows this panel, so it takes the parts one by one. The list of all parts brings all of them.
 import { dot } from "../ui/atoms/badge";
 import { button, setButton } from "../ui/atoms/button";
@@ -183,7 +183,7 @@ export function mountNotices(root: HTMLElement, app: App, brief?: Brief): Panel 
             wanted.push(cards.get(n.id)!.element);
         }
         // A session that also sent a notice is there already.
-        const sessions = asking.filter(s => brief!.shows({feature:"session",project:s.project,session:s.id}) && !notices.some(n => n.session === s.id && n.attention));
+        const sessions = brief ? unnoticedWaiting(notices,asking).filter(s => brief.shows({feature:"session",project:s.project,session:s.id})) : [];
         for (const s of sessions) {
             const key = JSON.stringify([s.title,s.label,s.projectName,s.activity?.state]);
             if (cards.get(s.id)?.key !== key) cards.set(s.id,{key,element:ofSession(s)});
@@ -195,7 +195,7 @@ export function mountNotices(root: HTMLElement, app: App, brief?: Brief): Panel 
         for (const element of [...list.childNodes]) if (!wanted.includes(element)) element.remove();
         for (const [i,element] of wanted.entries()) if (list.childNodes[i] !== element) list.insertBefore(element,list.childNodes[i] ?? null);
         brief?.count(rows.filter(n => n.attention).length + sessions.length,rows.flatMap(n => n.session ? [n.session] : []));
-        const text = "확인 필요 " + notices.filter(n => n.attention).length + "개";
+        const text = "확인할 알림 " + notices.filter(n => n.attention && (!project.value || n.project === project.value)).length + "개";
         if (count.textContent !== text) count.textContent = text;
         all.hidden = !rows.some(n => !n.read && !n.answerable);
         if (had && (active === all ? all.hidden : !list.contains(active))) {

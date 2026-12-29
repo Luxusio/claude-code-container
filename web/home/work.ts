@@ -30,6 +30,8 @@ export interface Job {
     steps?: {done: number; all: number};
     /** Its session, or one below it, waits for an answer of the user. */
     asks?: true;
+    /** IDs of this session and sessions below it that currently wait. */
+    asking?: string[];
     session?: {project: string; session: string}; project?: string; task?: string; run?: string; at: number;
 }
 
@@ -52,15 +54,16 @@ function ofTasks(tasks: TaskRow[]): Pick<Job,"detail" | "steps" | "tone"> {
 export function jobs(sessions: RunningSession[], tasks: TaskRow[], runs: OpenRun[], names = new Map<string,string>()): Job[] {
     const {below} = relations(sessions), known = new Map(sessions.map(s => [s.id,s])), covered = new Set<string>(), result: Job[] = [];
     for (const {session:s,below:work} of shownSessions(sessions)) {
-        const family = new Set([s,...below(s)].map(f => f.id)), own = tasks.filter(t => t.session && family.has(t.session) && t.shown.state !== "done");
+        const familySessions = [s,...below(s)], family = new Set(familySessions.map(f => f.id)), own = tasks.filter(t => t.session && family.has(t.session) && t.shown.state !== "done");
         // Its work is done and reported. That its program is still open is said by the list on the left.
         if (!own.length && tasks.some(t => t.session === s.id) && !work.running && !waits(s) && s.activity?.state !== "working") continue;
         // Only what is listed stands for its automation.
         for (const id of family) covered.add(id);
-        const {label,tone} = sessionState(s), asks = waits(s) || work.waiting > 0, told = own.length ? ofTasks(own) : undefined;
+        const asking = familySessions.filter(waits).map(f => f.id);
+        const {label,tone} = sessionState(s), asks = asking.length > 0, told = own.length ? ofTasks(own) : undefined;
         result.push({id:s.id,title:own.length === 1 ? own[0].title : nameOf(s).name,...told,tone:asks || told?.tone === "wait" ? "wait" : tone,
             state:[runtimes[s.refs.runtime] ?? "플러그인",s.projectName,label,...(work.running ? Object.values(workTexts(work)) : [])].filter(Boolean).join(" · "),
-            session:{project:s.project,session:s.id},project:s.project,...(asks ? {asks} : {}),...(own.length === 1 ? {task:own[0].id} : {}),at:s.createdAt ?? 0});
+            session:{project:s.project,session:s.id},project:s.project,...(asks ? {asks,asking} : {}),...(own.length === 1 ? {task:own[0].id} : {}),at:s.createdAt ?? 0});
     }
     for (const t of tasks) if (t.shown.state !== "done" && t.shown.state !== "todo" && !(t.session && covered.has(t.session)))
         result.push({id:t.id,title:t.title,...ofTasks([t]),state:[names.get(t.project),states[t.shown.state].label].filter(Boolean).join(" · "),task:t.id,project:t.project,at:t.changed,

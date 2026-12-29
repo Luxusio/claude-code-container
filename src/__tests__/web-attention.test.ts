@@ -4,11 +4,18 @@ import type { Session, Store } from "../../web/app/store.js";
 
 /** Notices of the system, and the other windows of the browser. */
 let notices: {title: string; body: string; open: boolean; onclick?: () => void}[], channels: {onmessage?: (event: {data: unknown}) => void; sent: unknown[]}[];
-const page = {title:"CCC",hidden:true,body:{classList:{toggle:vi.fn()}},addEventListener:vi.fn()};
+let grantAttentionLock = true;
+const page = {title:"CCC",hidden:true,visibilityState:"hidden" as string | undefined,hasFocus:() => true,body:{classList:{toggle:vi.fn()}},addEventListener:vi.fn()};
+const windowListeners = new Map<string,Set<() => void>>();
 beforeEach(() => {
     vi.resetModules();
     notices = [];
     channels = [];
+    grantAttentionLock = true;
+    page.hidden = true;
+    page.visibilityState = "hidden";
+    page.hasFocus = () => true;
+    windowListeners.clear();
     class Notice {
         static permission = "granted";
         open = true;
@@ -16,11 +23,22 @@ beforeEach(() => {
         constructor(readonly title: string, {body}: {body: string}) { this.body = body; notices.push(this); }
         close() { this.open = false; }
     }
-    vi.stubGlobal("window",{Notification:Notice,focus:vi.fn()});
+    vi.stubGlobal("window",{Notification:Notice,focus:vi.fn(),addEventListener:(type: string, fn: () => void) => { windowListeners.set(type,(windowListeners.get(type) ?? new Set()).add(fn)); }});
     vi.stubGlobal("Notification",Notice);
     vi.stubGlobal("document",page);
     vi.stubGlobal("localStorage",{getItem:() => "on"});
-    vi.stubGlobal("navigator",{platform:"",locks:{query:async () => ({held:[]}),request:async () => undefined}});
+    vi.stubGlobal("navigator",{platform:"",locks:{query:async () => ({held:[]}),
+        request:async (name: string, options: {signal?: AbortSignal} | (() => unknown), maybe?: () => unknown) => {
+            const fn = typeof options === "function" ? options : maybe;
+            const signal = typeof options === "function" ? undefined : options?.signal;
+            if (name === "ccc-attention" && !grantAttentionLock) return new Promise<void>(() => undefined);
+            if (name === "ccc-attention" && fn) {
+                const hold = new Promise<void>(done => { signal?.addEventListener("abort",() => done()); });
+                void Promise.resolve(fn()).catch(() => undefined);
+                return hold;
+            }
+            return undefined;
+        }}});
     vi.stubGlobal("BroadcastChannel",class { sent: unknown[] = []; constructor() { channels.push(this); } postMessage(data: unknown) { this.sent.push(data); } });
 });
 afterEach(() => { vi.unstubAllGlobals(); });
@@ -84,4 +102,60 @@ it("hears from the window that listens for all which notices are over", async ()
     expect(open()).toEqual(["a"]);
     channel.onmessage!({data:[]});
     expect(open()).toEqual([]);
+});
+
+it("sends sessionSeen for extraShown sessions only when focused, reacts to focus and notifyShown, and guards told retry race", async () => {
+    vi.useFakeTimers();
+    try {
+        page.hidden = false;
+        page.visibilityState = "visible";
+        let focused = false;
+        page.hasFocus = () => focused;
+        const listeners: (() => void)[] = [], all = new Map<string,Partial<Session>>();
+        const seenCalls: {project: string; session: string}[] = [];
+        let failFirst = false;
+        const app = {request:vi.fn(async (_action: string, params: {project: string; session: string}) => {
+            seenCalls.push(params);
+            if (failFirst) { failFirst = false; throw new Error("lost"); }
+            return {};
+        })} as unknown as App;
+        const store = {projects:() => [{id:"p",name:"shop",archived:false}],project:() => ({name:"shop"}),sessions:() => [...all.values()],
+            session:(_p: string, id: string) => all.get(id),view:() => ({project:"p"}),show:vi.fn(),
+            on(listener: () => void) { listeners.push(listener); return () => undefined; }};
+        const attend = await import("../../web/app/attend.js");
+        const {createAttention} = await import("../../web/app/attention.js");
+        let extra: {project: string; session: string}[] = [{project:"p",session:"m1"},{project:"p",session:"t1"}];
+        const off = attend.registerShown(() => extra);
+        all.set("m1",{id:"m1",project:"p",title:"m1",source:"ccc",state:"running",refs:{runtime:"claude"},activity:{state:"ready",since:100}});
+        all.set("t1",{id:"t1",project:"p",title:"t1",source:"ccc",state:"running",refs:{runtime:"codex"},activity:{state:"failed",since:150}});
+        createAttention(app,store as unknown as Store);
+        expect(seenCalls).toEqual([]);
+        // Window gains focus -> sends sessionSeen for both extraShown sessions.
+        focused = true;
+        for (const fn of windowListeners.get("focus") ?? []) fn();
+        expect(seenCalls).toEqual([{project:"p",session:"m1"},{project:"p",session:"t1"}]);
+        // Retry race: since 200 fails, then since 300 succeeds before retry timer fires -> timer must NOT re-send for 300.
+        seenCalls.length = 0;
+        failFirst = true;
+        all.set("m1",{id:"m1",project:"p",title:"m1",source:"ccc",state:"running",refs:{runtime:"claude"},activity:{state:"ready",since:200}});
+        attend.notifyShown();
+        await Promise.resolve();
+        await Promise.resolve();
+        all.set("m1",{id:"m1",project:"p",title:"m1",source:"ccc",state:"running",refs:{runtime:"claude"},activity:{state:"ready",since:300}});
+        for (const l of listeners) l();
+        await vi.advanceTimersByTimeAsync(3500);
+        expect(seenCalls).toEqual([{project:"p",session:"m1"},{project:"p",session:"m1"}]);
+        off();
+    } finally { vi.useRealTimers(); }
+});
+
+it("does not raise notifications before the ccc-attention Web Lock is granted", async () => {
+    grantAttentionLock = false;
+    const {is} = await hidden();
+    is("a","working");
+    is("a","waiting");
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(open()).toEqual([]);
+    expect(channels[0].sent).toEqual([]);
 });

@@ -113,8 +113,8 @@ export function createTalks(app: App, changed: () => void) {
         })();
     }
     onArchive(() => void read());
-    // After the server was away, what was read before or failed then says nothing.
-    app.onEvents([],(_events,gap) => { if (gap) void read(); });
+    // After the server was away or another tab archived a conversation, what was read before says nothing.
+    app.onEvents(["conversation.archived"],(events,gap) => { if (gap || events.length) void read(); });
     const busy = new Set<string>();
     /** Each thing once at a time, and then the list as it is now. */
     async function doing(work: () => Promise<unknown>, what: string) {

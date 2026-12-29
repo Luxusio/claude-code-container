@@ -326,3 +326,52 @@ it.skipIf(process.platform === "win32")("starts explicit sessions once, keeps pa
     expect((await call("sessionList",{project:b.id})).sessions).toEqual([]);
     expect(await call("sessionStop",{...at(child.id),project:b.id})).toMatchObject({code:"not-found"});
 });
+
+it("sessionSeen clears terminal program.state when agent activity is absent and projectRename publishes changes", async () => {
+    mkdirSync(join(home,"proj"),{recursive:true});
+    const projects = nativeProjects(), {project} = projects.open(join(home,"proj"));
+    const events = createEvents(Date.now,vi.fn());
+    const published: string[] = [];
+    const ownerCalls: {method: string; params: unknown}[] = [];
+    const fakeOwner = {
+        call:async (method: string, params: unknown) => {
+            ownerCalls.push({method,params});
+            if (method === "list") return {sessions:[
+                {id:"11111111-1111-4111-8111-111111111111",state:"running",program:{state:"done",since:1}},
+                {id:"22222222-2222-4222-8222-222222222222",state:"running",program:{state:"working",since:1}},
+            ]};
+            return {};
+        },
+        close() {},
+    } as unknown as OwnerClient;
+    let seenResult = false;
+    const fakeAgents = {list:() => [{id:"11111111-1111-4111-8111-111111111111"}],seen:vi.fn(() => seenResult),typed:vi.fn()};
+    const fakeSessions = {list:async () => ({sessions:[]})} as unknown as ReturnType<typeof createSessions>;
+    const handle = sessionApi({projects,owner:fakeOwner,sessions:fakeSessions,events,agents:() => fakeAgents as never,changed:async () => { published.push("changed"); }});
+
+    // projectRename publishes change.
+    const renamed = await handle({action:"projectRename",project:project.id,name:"새 이름"});
+    expect(renamed.status).toBe(200);
+    expect(published).toEqual(["changed"]);
+
+    // Agent exists in registry, seen() returns false (restarted without activity) + terminal program.state === "done" -> calls owner.seen & publishes session.seen.
+    const seq0 = events.since(0).sequence;
+    expect((await handle({action:"sessionSeen",project:project.id,session:"11111111-1111-4111-8111-111111111111"})).status).toBe(200);
+    expect(ownerCalls.filter(c => c.method === "seen")).toHaveLength(1);
+    expect(events.since(seq0).events.some(e => e.type === "session.seen")).toBe(true);
+
+    // Agent seen() returns true AND terminal still has stale program.state === "done" -> clears owner too without duplicate session.seen.
+    ownerCalls.length = 0;
+    seenResult = true;
+    const seqDup = events.since(0).sequence;
+    expect((await handle({action:"sessionSeen",project:project.id,session:"11111111-1111-4111-8111-111111111111"})).status).toBe(200);
+    expect(ownerCalls.filter(c => c.method === "seen")).toHaveLength(1);
+    expect(events.since(seqDup).events.some(e => e.type === "session.seen")).toBe(false);
+
+    // Shell with program.state === "working" -> does NOT call owner.seen or emit session.seen.
+    ownerCalls.length = 0;
+    const seq1 = events.since(0).sequence;
+    expect((await handle({action:"sessionSeen",project:project.id,session:"22222222-2222-4222-8222-222222222222"})).status).toBe(200);
+    expect(ownerCalls.filter(c => c.method === "seen")).toHaveLength(0);
+    expect(events.since(seq1).events.some(e => e.type === "session.seen")).toBe(false);
+});

@@ -9,6 +9,24 @@ export const noticesOn = () => supported && Notification.permission === "granted
 export const reporting = new Set(["claude","codex"]);
 export const everySession = (store: Store) => store.projects().filter(p => !p.archived).flatMap(p => store.sessions(p.id));
 
+export interface ViewedSession { project: string; session: string }
+type ShownProvider = () => ViewedSession[];
+const shownProviders = new Set<ShownProvider>();
+const shownListeners = new Set<() => void>();
+/** Registers extra sessions currently visible beside the main route (e.g. project main/thread panes). */
+export function registerShown(provider: ShownProvider): () => void {
+    shownProviders.add(provider);
+    return () => { shownProviders.delete(provider); };
+}
+export function notifyShown() {
+    for (const listener of [...shownListeners]) listener();
+}
+export function onShown(listener: () => void): () => void {
+    shownListeners.add(listener);
+    return () => { shownListeners.delete(listener); };
+}
+export const extraShown = (): ViewedSession[] => [...shownProviders].flatMap(p => p());
+
 /** Whether an agent can want the user, or the user wants to hear of one that starts while the page is hidden. */
 const needed = (store: Store) => noticesOn() || everySession(store).some(s => s.activity || reporting.has(s.refs.runtime));
 

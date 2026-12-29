@@ -1,4 +1,4 @@
-import { everySession, noticesOn, reporting, supported, wish } from "./attend";
+import { everySession, extraShown, noticesOn, onShown, reporting, supported, wish } from "./attend";
 import type { App, ServerEvent } from "./contract";
 import { iconButton } from "./dom";
 import { nameOf, sessionState } from "./labels";
@@ -45,7 +45,7 @@ export function createAttention(app: App, store: Store) {
     const known = new Map<string,string>(), told = new Map<string,number>();
     /** The notices of this window that are still shown, by session, and the state that each tells. */
     const notices = new Map<string,{notice: Notification; state: string}>();
-    let title = document.title, shown = "", leading: AbortController | undefined, visible: AbortController | undefined;
+    let title = document.title, shown = "", leading: AbortController | undefined, isLeader = false, visible: AbortController | undefined;
     /** What the one hidden tab that listens found out, for the others: how many wait, and which news it handled. A list says who still calls the user. */
     const others = new BroadcastChannel("ccc-attention");
     const handled = new Map<string,number>();
@@ -67,17 +67,27 @@ export function createAttention(app: App, store: Store) {
         else handled.set(data.session,data.since);
     };
 
+    const isViewing = () => !document.hidden
+        && (document.visibilityState === undefined || document.visibilityState === "visible")
+        && (typeof document.hasFocus !== "function" || document.hasFocus());
     /** The user sees this session, so its result is no longer news. Told once per result. */
     function look() {
+        if (!isViewing()) return;
         const view = store.view();
-        if (document.hidden || !("project" in view)) return;
-        const {project} = view, s = store.session(project,view.session);
-        if (!s?.activity || s.activity.state !== "ready" && s.activity.state !== "failed" || told.get(s.id) === s.activity.since) return;
-        told.set(s.id,s.activity.since);
-        app.request("sessionSeen",{project,session:s.id}).catch(() => setTimeout(() => {
-            told.delete(s.id);
-            look();
-        },retry));
+        const targets = [...("project" in view && view.session !== undefined ? [{project:view.project,session:view.session}] : []),...extraShown()];
+        const seen = new Set<string>();
+        for (const {project,session} of targets) {
+            if (seen.has(session)) continue;
+            seen.add(session);
+            const s = store.session(project,session);
+            if (!s || s.state !== "running" || !s.activity || s.activity.state !== "ready" && s.activity.state !== "failed" || told.get(s.id) === s.activity.since) continue;
+            const {since} = s.activity;
+            told.set(s.id,since);
+            app.request("sessionSeen",{project,session:s.id}).catch(() => setTimeout(() => {
+                if (told.get(s.id) === since) told.delete(s.id);
+                look();
+            },retry));
+        }
     }
     /** Whoever a notice may stand for now. */
     const calling = (): Calling[] => everySession(store).flatMap(s => !archived(s) && s.activity && s.activity.state !== "idle" && (s.activity.state !== "waiting" || waits(s)) ? [{id:s.id,state:s.activity.state}] : []);
@@ -101,21 +111,24 @@ export function createAttention(app: App, store: Store) {
     function compare() {
         for (const s of everySession(store)) {
             const state = s.activity?.state, before = known.get(s.id);
+            const alert = state === "waiting" || state === "ready" || state === "failed";
+            // A hidden non-leader tab must not advance `known` over an alert it cannot raise yet (in case it wins failover).
+            if (document.hidden && !isLeader && before !== undefined && alert) continue;
             known.set(s.id,state ?? "");
             // The first look at a session is no news.
-            if (before === undefined || state === before || archived(s) || state !== "waiting" && state !== "ready" && state !== "failed") continue;
+            if (before === undefined || state === before || archived(s) || !alert) continue;
             const {since} = s.activity!;
-            if (!leading || handled.get(s.id) === since) continue;
+            if (!isLeader || handled.get(s.id) === since) continue;
             others.postMessage({session:s.id,since});
             if (noticesOn()) void raise(s).catch(() => undefined);
         }
     }
     /** The page asks for nothing while it is hidden. Only if an agent could want the user, one hidden tab of the browser goes on listening. */
     async function listen(signal: AbortSignal) {
-        const {connection} = page();
         let after: number | undefined;
         const pause = (ms: number) => new Promise(done => setTimeout(done,ms));
         while (!signal.aborted) try {
+            const {connection} = page();
             const first = after === undefined;
             const from = {after:after ?? 0,...(first ? {} : {wait:25000})};
             const answer = await connection.request("eventList",from,signal);
@@ -133,10 +146,14 @@ export function createAttention(app: App, store: Store) {
         // Also one that is idle: its next prompt may not have reached this page yet, or come from another window.
         const reports = (s: Session) => s.state === "running" && !archived(s) && reporting.has(s.refs.runtime);
         const wanted = document.hidden && (noticesOn() || everySession(store).some(reports));
-        if (!wanted) { leading?.abort(); leading = undefined; }
+        if (!wanted) { leading?.abort(); leading = undefined; isLeader = false; }
         else if (!leading) {
             const own = leading = new AbortController();
-            void navigator.locks.request("ccc-attention",{signal:own.signal},() => listen(own.signal)).catch(() => { /* seen again before its turn */ });
+            void navigator.locks.request("ccc-attention",{signal:own.signal},() => {
+                if (own.signal.aborted) return;
+                isLeader = true;
+                return listen(own.signal).finally(() => { if (leading === own) isLeader = false; });
+            }).catch(() => { /* seen again before its turn */ });
         }
         if (document.hidden) { visible?.abort(); visible = undefined; }
         else if (!visible) {
@@ -158,6 +175,8 @@ export function createAttention(app: App, store: Store) {
     }
     store.on(update);
     document.addEventListener("visibilitychange",update);
+    window.addEventListener?.("focus",look);
+    onShown(look);
     update();
     return (text: string) => { title = text; draw(); };
 }

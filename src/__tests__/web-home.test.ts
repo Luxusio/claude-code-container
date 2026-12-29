@@ -8,6 +8,7 @@ import { elsewhere, hiddenTiles, mainList, movedTo, ordered, settingsOf, tilesOf
 import { fitting, partKinds, standard, widgetKind } from "../../web/home/kinds.js";
 import { needsOf } from "../../web/home/switch.js";
 import { jobs, shownSessions, type RunningSession } from "../../web/home/work.js";
+import { unnoticedWaiting } from "../../web/app/tree.js";
 
 const session = (id: string, more: Partial<RunningSession> = {}): RunningSession =>
     ({id,project:"p",source:"ccc",title:id,state:"running",refs:{runtime:"claude"},createdAt:1,...more});
@@ -60,8 +61,23 @@ it("shows one piece of work once: a session with what it and those below it repo
 it("counts for a home whatever waits there: each notice, and a session that asks in its own conversation", () => {
     const work = jobs([session("asks",{activity:{state:"waiting",since:1}}),session("told",{activity:{state:"waiting",since:1}}),session("busy",{activity:{state:"working",since:1}}),
         session("above"),session("below",{parent:"above",origin:"agent",activity:{state:"waiting",since:1}})],[],[]);
-    expect(needsOf([{id:"n1",session:"told"},{id:"n2",session:"told"},{id:"n3"}],work).sort()).toEqual(["above","asks","n1","n2","n3"]);
+    expect(needsOf([{id:"n1",session:"told"},{id:"n2",session:"told"},{id:"n3"}],work).sort()).toEqual(["asks","below","n1","n2","n3"]);
     expect(needsOf([],[])).toEqual([]);
+    // Waiting child already covered by a notice is counted once, not twice.
+    expect(needsOf([{id:"n-below",session:"below"}],work).sort()).toEqual(["asks","n-below","told"]);
+    // Multiple waiting children under one parent are all counted.
+    const multi = jobs([session("parent"),session("c1",{parent:"parent",origin:"agent",activity:{state:"waiting",since:1}}),
+        session("c2",{parent:"parent",origin:"agent",activity:{state:"waiting",since:1}})],[],[]);
+    expect(needsOf([],multi).sort()).toEqual(["c1","c2"]);
+    // unnoticedWaiting excludes main agents, exited/archived sessions, and attention-covered sessions.
+    const sessions = [
+        session("main",{origin:"agent",activity:{state:"waiting",since:1}}),
+        session("covered",{activity:{state:"waiting",since:1}}),
+        session("readNotice",{activity:{state:"waiting",since:1}}),
+        session("ended",{state:"exited",activity:{state:"waiting",since:1}}),
+        session("free",{activity:{state:"waiting",since:1}}),
+    ];
+    expect(unnoticedWaiting([{session:"covered",attention:true},{session:"readNotice",attention:false}],sessions).map(s => s.id)).toEqual(["readNotice","free"]);
 });
 
 it("keeps the parts of the page in the order of the user, and shows one that is new", () => {

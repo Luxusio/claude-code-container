@@ -60,4 +60,17 @@ export const parts = {
         assert.deepEqual((await t.opened()).at(-1),["select",{project:"p",session:"s"}]);
         await t.page.getByText("더 읽을 말").waitFor();
     },
+    async "heading says 확인할 알림 N개 and filters by the selected project"(t) {
+        await t.on("projectList",{answer:{projects:[{id:"p1",name:"가게"},{id:"p2",name:"창고"}]}});
+        await t.on("settingsRead",{answer:{}});
+        await t.on("inboxList",{answer:{notices:[
+            notice("a",{project:"p1"}),notice("b",{project:"p1"}),notice("c",{project:"p2"}),notice("d",{project:"p1",read:true,attention:false}),
+        ]}});
+        await t.panel("inbox",{});
+        await t.settle();
+        await t.page.locator(".inbox-bar").getByText("확인할 알림 3개").waitFor();
+        await t.page.locator(".inbox-bar .ui-select").nth(1).click();
+        await t.page.getByRole("option",{name:"가게"}).click();
+        await t.page.locator(".inbox-bar").getByText("확인할 알림 2개").waitFor();
+    },
 };

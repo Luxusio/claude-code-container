@@ -553,13 +553,14 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             if (!changed(s.id)) { delete s.assigned!.reported; throw new AgentError("unavailable","CCC could not store your result. Call this tool again."); }
             tell(s);
         },
-        /** The user looked at the session, so its result is no longer news. */
-        seen(id: string) {
+        /** The user looked at the session, so its result is no longer news. Returns true when an agent `ready` state was cleared. */
+        seen(id: string): boolean {
             const s = lookup(undefined,id);
-            if (s.activity?.state !== "ready") return;
+            if (s.activity?.state !== "ready") return false;
             s.activity = {state:"idle",since:host.now()};
             host.changed?.();
             tell(s);
+            return true;
         },
         saved: (): SavedSession[] => sessions.map(({result: _result,answered: _answered,subagents: _subagents,unconfirmed: _unconfirmed,...s}) => ({...s,peers:s.peers.slice()})),
         savedMessages: messages.saved,
@@ -808,18 +809,35 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             if (phase === "completed") return {state:phase,...(answered ? {answer:result} : {})};
             return {state:phase as "failed" | "cancelled" | "unknown",...(result && !answered ? {reason:result} : {})};
         },
-        /** Reported by the CLI's own hooks. An end without a known start is still a fact. */
+        /** Reported by the CLI's own hooks. An end without a known start clears its questions without adding a ghost helper. */
         subagent(caller: string, id: string, type: string, state: Subagent["state"]) {
-            const s = lookup(caller, caller), list = s.subagents ??= [];
+            const s = lookup(caller, caller), list = s.subagents ?? [];
             const known = list.find(helper => helper.id === id);
-            if (known) known.state = state; else list.push({id, type, state});
-            const ended = list.filter(helper => helper.state === "ended"), oldest = [...ended, ...list.filter(helper => helper.state !== "ended")];
-            const surplus = new Set(oldest.slice(0, Math.max(0, ended.length - 10, list.length - 64)));
-            s.subagents = list.filter(helper => !surplus.has(helper));
+            let changed = false;
+            if (known) {
+                if (known.state !== state) { known.state = state; changed = true; }
+            } else if (state === "running") {
+                list.push({id, type, state});
+                changed = true;
+            }
+            if (changed) {
+                const ended = list.filter(helper => helper.state === "ended"), oldest = [...ended, ...list.filter(helper => helper.state !== "ended")];
+                const surplus = new Set(oldest.slice(0, Math.max(0, ended.length - 10, list.length - 64)));
+                s.subagents = list.filter(helper => !surplus.has(helper));
+            }
             const open = asked.get(caller), left = open && state === "ended" ? askedWithout(open,id) : open;
-            if (left) asked.set(caller,left);
-            else if (open) { asked.delete(caller); if (s.activity?.state === "waiting") s.activity = {state:"working",since:host.now()}; }
-            host.fact?.({kind:"session",id:s.id});
+            if (left !== open) {
+                if (left) asked.set(caller,left);
+                else {
+                    asked.delete(caller);
+                    if (s.activity?.state === "waiting") {
+                        s.activity = {state:"working",since:host.now()};
+                        tell(s);
+                    }
+                }
+                changed = true;
+            }
+            if (changed) host.fact?.({kind:"session",id:s.id});
         },
         /** The user's main agent gives a session more work. */
         instruct: (id: string, text: string, messageId: string) => send(undefined,id,text,messageId,false,mainAgent).state,
