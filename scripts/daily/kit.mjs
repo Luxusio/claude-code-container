@@ -29,7 +29,7 @@ export { delay, windows };
 /** The browser of this run. */
 export const web = process.env.DAILY_WEB || "chromium";
 /** Whether the Playwright build of this browser is on this computer. */
-export const installed = name => existsSync(engines[name].executablePath());
+export const installed = name => name === "chromium" && !!process.env.DAILY_BROWSER || existsSync(engines[name].executablePath());
 /** The key for copying, pasting and saving: Cmd on a Mac. */
 export const mod = process.platform === "darwin" ? "Meta" : "Control";
 /** 0 would ask about the own group of processes. */
@@ -269,8 +269,9 @@ export async function task(id, title, run, options = {}) {
         watch(page) {
             pages.add(page);
             page.on("pageerror",error => t.problems.push(hide(error.stack)));
-            // Firefox asks for an icon by itself, which no page can see, and writes down that the rules of the page refuse it.
-            page.on("console",m => { if (m.type() === "error" && !/img-src.*\/favicon\.ico/.test(m.text()) && !/ERR_CONNECTION|ERR_INTERNET|ERR_EMPTY|ERR_SOCKET|ERR_INCOMPLETE|Failed to fetch|status of (?:400|409|502|504)/.test(m.text())) t.problems.push(hide(m.text())); });
+            // Firefox asks for an icon by itself, which no page can see, and writes down that the rules of the page refuse it. Each browser has its own words
+            // for a server that went away, and Safari has some for a file that is gone before it was read.
+            page.on("console",m => { if (m.type() === "error" && !/ERR_CONNECTION|ERR_INTERNET|ERR_EMPTY|ERR_SOCKET|ERR_INCOMPLETE|Failed to fetch|status of (?:400|409|502|504)|img-src.*\/favicon\.ico|^Failed to load resource: (?:The network connection was lost|Could not connect to|Connection terminated unexpectedly|WebKit encountered an internal error|The Internet connection appears to be offline|.*WebKitBlobResource error 1)|Cross-Origin Request Blocked.*\(null\)|NetworkError when attempting/.test(m.text())) t.problems.push(hide(m.text())); });
         },
         /** How the checks of the page get around in it. */
         moves:require("../real-tests/page-moves.cjs"),
