@@ -133,12 +133,13 @@ export function createThreads(ports: Ports) {
         if (behind.length) state = store(project).update(s => { for (const place of behind) catchUp(s,place,listedNow,now()); return structuredClone(s); });
         /** Its CLI can hold a conversation for a while after its session has ended. */
         const held = new Map(past.talks.flatMap(t => t.open ? [[t.id,t] as const] : []));
-        /** Nobody knows since when a session runs whose terminal is only being opened, or is another one of the user. Its conversation tells. */
+        /** Nobody knows since when a session runs whose terminal is only being opened, or is another one of the user. Its conversation tells,
+         *  and also what happened last before the computer went off. */
         const recorded = new Map(past.talks.map(t => [t.id,t.at]));
         const seen = await ports.work(project,chosen.map(c => c.best));
         const asked = [...new Set([project,...chosen.map(c => c.best.project ?? project)])].flatMap(p => ports.registry(p)?.notifications().filter(n => n.status === "new" && inbox.has(n.kind)) ?? []);
         const threads = chosen.map(({key,best:s,keys},i): Found => {
-            const known = noteOf(state,keys), work = known?.work?.session === s.id ? known.work : undefined, at = Math.max(s.createdAt ?? 0,s.activity?.since ?? 0,ports.registry(s.project ?? project)?.prompted(s.id) ?? 0) || recorded.get(key) || 0;
+            const known = noteOf(state,keys), work = known?.work?.session === s.id ? known.work : undefined, at = Math.max(s.createdAt ?? 0,s.activity?.since ?? 0,ports.registry(s.project ?? project)?.prompted(s.id) ?? 0,s.state === "lost" ? recorded.get(key) ?? 0 : 0) || recorded.get(key) || 0;
             // One that was opened again got no prompt, so its silence says nothing about its screen.
             const placed = standingOf({project:s.project ?? project,session:s.id,...(work && work.moved === undefined ? {at:work.at} : {})},seen[i],now()), standing = work ? sinceThen(placed,work,runs(s)) : placed;
             const activity = runs(s) ? s.activity?.state : undefined, isNew = work !== undefined && work.moved === undefined && !s.activity && now() - work.at < startup;
