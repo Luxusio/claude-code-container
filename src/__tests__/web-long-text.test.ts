@@ -162,6 +162,18 @@ it("keeps saying that the words go with the start while the program looks as if 
     expect(root.textContent).toContain("시작하면 전달합니다"); talk.dispose();
 });
 
+it("goes on sending the user to the terminal when the same wait is noticed once more", async () => {
+    const own = app(), talk = createTalk(own.app,{terminal() {},changed() {}}), root = inPage(talk.root), look = root.all.find(e => e.tag === "button" && e.textContent.includes("터미널에서 답하기"))!;
+    let read = false;
+    own.app.request = (() => read ? new Promise(() => undefined) : (read = true, Promise.resolve({state:"1",entries:[],listens:false,busy:false,said:[],entered:[]}))) as never;
+    const shows = async (state: string, since: number) => { talk.show({id:"first",project:"p",state:"running",createdAt:1,activity:{state,since},refs:{runtime:"claude"}} as never,true); await settle(20); return !look.hidden; };
+    talk.setVisible(true); expect(await shows("waiting",1)).toBe(false);
+    await settle(1600); expect(await shows("waiting",1)).toBe(true);
+    expect(await shows("waiting",2)).toBe(true);
+    // It went on meanwhile, so the next question is a new one.
+    expect(await shows("working",3)).toBe(false); expect(await shows("waiting",4)).toBe(false); talk.dispose();
+});
+
 it("shows what was written and not sent wherever the same conversation is open", async () => {
     const change = createChange({allow:async () => false,failed() {},say() {},send:(async () => { throw new RequestError("limit","자리가 없습니다."); }) as never,tell() {},projectName:() => undefined});
     const read = {state:"1",entries:[],listens:true,busy:false,said:[],entered:[]};

@@ -264,7 +264,10 @@ export async function pick({repo,now,around}: Context, {kind,commit}: Of<"cherry
     const change = async (repo: Context["repo"]) => settle(repo,await write(repo,[kind,...(back ? ["--no-edit"] : []),sha!],apart),undefined,now), run = () => change(repo);
     if (!sha || !now.head) return plan(ids,facts,run,blocked("missing","커밋이 없습니다."));
     if (second) return plan(ids,facts,run,blocked("merge-commit",`병합 커밋은 어느 부모를 기준으로 할지 정해야 합니다. 터미널에서 git ${kind} -m 1 ${sha.slice(0,8)}을 실행하세요.`));
-    if (!parent) return plan(ids,facts,run,isCutOff(repo,sha) ? blocked("root-commit",deepen + "이 커밋이 무엇을 바꿨는지 알 수 없습니다." + deepened) : blocked("root-commit",`첫 커밋은 터미널에서 git ${kind} ${sha.slice(0,8)}로 처리하세요.`));
+    if (!parent) return plan(ids,facts,run,isCutOff(repo,sha) ? blocked("root-commit",deepen + "이 커밋이 무엇을 바꿨는지 알 수 없습니다." + deepened) : blocked("root-commit",back
+        // Its opposite takes away every file that it brought. Who looks for the files of that day wants the other thing.
+        ? "첫 커밋을 되돌리면 그때 들어온 파일이 모두 지워지므로 여기서 하지 않습니다. 그때의 파일로 돌아가려면 이 커밋의 메뉴에서 ‘여기서 새 브랜치’를 고르고 ‘만든 뒤 전환’을 켜세요."
+        : `첫 커밋은 터미널에서 git ${kind} ${sha.slice(0,8)}로 처리하세요.`));
     const changes = (await compare(repo,parent,sha)).files, touched = new Set(changes.flatMap(f => f.from ? [f.path,f.from] : [f.path]));
     const overlap = [...new Set(now.all.flatMap(row => touched.has(row.path) || row.from && touched.has(row.from) ? [row.path] : []))];
     const known = unfinished(now) ?? (back && !await isAncestor(repo,sha,now.head) ? blocked("elsewhere","현재 브랜치에 없는 커밋입니다.")
