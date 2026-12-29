@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { build } from "esbuild-wasm";
 import { pageStyles } from "../lib/page-styles.mjs";
-import { trialHome } from "./trial-home.cjs";
+import { trialHome, trustFolders } from "./trial-home.cjs";
 
 const { chromium } = createRequire(import.meta.url)(process.env.PW || "playwright-core");
 export const shots = process.env.SHOTS;
@@ -63,7 +63,7 @@ const result = await build({stdin:{contents:shell,resolveDir:process.cwd(),loade
 for (const f of result.outputFiles) files.set(f.path.split("/").at(-1),Buffer.from(f.contents));
 
 export const home = realpathSync(mkdtempSync("/tmp/ccc-d-")), bin = join(home,"bin"), folder = join(home,"app");
-mkdirSync(bin); mkdirSync(folder);
+mkdirSync(bin); mkdirSync(folder); trustFolders(home,folder);
 // CCC_PROFILE keeps the usage query away from the login of this computer.
 export const env = {...trialHome(home),CCC_PROGRAM_FOLDERS:"given",PATH:bin + ":/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",CCC_AUTOMATION:process.env.CCC_AUTOMATION ?? "1",CCC_PROFILE:"default",CCC_DEVICE_BROKER_AUTO_START:"0",GIT_CONFIG_NOSYSTEM:"1",GIT_CONFIG_GLOBAL:"/dev/null"};
 execFileSync("git",["init","-q"],{cwd:folder,env});

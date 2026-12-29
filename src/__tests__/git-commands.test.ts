@@ -304,7 +304,7 @@ it.skipIf(process.platform === "win32")("rejects a question and a change with th
 it("names a Git directory from the folder when Git for Windows would find its whole path too long", () => {
     // 175 letters, and more than 220 bytes.
     const folder = join(box.home,"깊은 폴더/".repeat(25),"앱"), directory = join(folder,".git"), copy = join(directory,"worktrees/copy");
-    expect([namedFrom(folder,directory,true),namedFrom(directory,directory,true),namedFrom(join(folder,"copy"),copy,true)]).toEqual([".git",".",join("..",".git/worktrees/copy")]);
+    expect([namedFrom(folder,directory,true),namedFrom(directory,directory,true),namedFrom(join(folder,"copy"),copy,true)]).toEqual([".git",".","../.git/worktrees/copy"]);
     expect([namedFrom(folder,directory,false),namedFrom("/a","/a/.git",true)]).toEqual([directory,"/a/.git"]);
     // A hook gets the way that it knows, so it can work in another repository.
     vi.spyOn(process,"platform","get").mockReturnValue("win32");

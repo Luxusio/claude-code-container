@@ -70,7 +70,7 @@ it("shows which files Codex wants to change, and how", async () => {
     const asks = (itemId: string) => ({method:"item/fileChange/requestApproval",params:{threadId:"t",turnId:"u",itemId,startedAtMs:1}});
     const [some,long] = await askedFor([asks("some"),asks("long")],[begins("some",changes),begins("long",[{...changes[0],diff:"+a\n".repeat(5000)}])]);
     expect(some.cut ?? false).toBe(false);
-    expect(some.about.changes.replace(/[^\s]*elsewhere\//g,"")).toBe("a.md\n" + diff + "\nb.md (새 파일)\n새 글\n\nc.md (삭제)\n옛 글");
+    expect(some.about.changes.replace(/[^\s]*elsewhere[/\\]/g,"")).toBe("a.md\n" + diff + "\nb.md (새 파일)\n새 글\n\nc.md (삭제)\n옛 글");
     expect(long.cut).toBe(true);
 },30000);
 
@@ -190,7 +190,8 @@ it("ends with a reason when the app server that holds the conversation has ended
         process.kill(pid("server"),"SIGKILL");
         expect(await Promise.race([ended,new Promise(done => setTimeout(() => { done("still there"); },8000))])).toBe(1);
         expect(said).toContain("다시 보내");
-        expect(said).toContain("SIGKILL");
+        // Windows knows no signals.
+        expect(said).toContain(process.platform === "win32" ? "종료 코드 1" : "SIGKILL");
         expect(said).toContain("panicked at the disk");
         expect(() => process.kill(screen,0)).toThrow();
     } finally { child.kill(); await ended; server.closeAllConnections(); server.close(); rmSync(root,{recursive:true,force:true}); }
