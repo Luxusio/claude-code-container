@@ -14,12 +14,7 @@ export function split(path: string) {
     return {folder:path.slice(0,cut),name:path.slice(cut)};
 }
 /** `word` with "(으)로". Behind ㄹ there is no 으 either, and 일, 칠, 팔 end in it. */
-export function toward(word: string) {
-    const code = word.charCodeAt(word.length - 1) - 0xac00;
-    if (/[178]$/.test(word) || code >= 0 && code <= 11171 && code % 28 === 8) return word + "로";
-    const fitted = withParticle(word,"으로","로");
-    return fitted.endsWith(")") ? word + "(으)로" : fitted;
-}
+export const toward = (word: string) => withParticle(word,"으로","로");
 /** What a request does, for a user who looks at something else when it ends. */
 export const requests: Record<RequestKind,string> = {stage:"스테이징",unstage:"스테이징 해제","stage-lines":"스테이징","unstage-lines":"스테이징 해제",
     commit:"커밋",fetch:"가져오기",push:"Push","branch-create":"새 브랜치","branch-rename":"브랜치 이름 변경","branch-delete":"브랜치 삭제",switch:"브랜치 전환",

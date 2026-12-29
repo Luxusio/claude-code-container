@@ -1,4 +1,5 @@
 import type { App, Send } from "./contract";
+import { withParticle } from "./particle";
 
 export interface Settings { version: 1; defaultTool: string; inbox: {showRead: boolean; refreshSeconds: number}; usage: {warningPercent: number};
     /** Why the stored settings cannot be used as they are. */
@@ -42,7 +43,7 @@ export function changesOf(current: Settings, given: Given): {label: string; from
 /** Changes one setting and leaves the others as they are now, also if another window or a file changed them meanwhile. */
 export async function changeSetting(app: Pick<App,"change">, name: Name, value: Value) {
     const of: Field = fields[name];
-    return (await app.change({about:"설정 ‘" + of.label + "’",done:() => of.say(value) + "(으)로 저장했습니다.",run:send => write(send,name,value)})).value;
+    return (await app.change({about:"설정 ‘" + of.label + "’",done:() => withParticle(of.say(value),"으로","로") + " 저장했습니다.",run:send => write(send,name,value)})).value;
 }
 async function write(send: Send, name: Name, value: Value): Promise<{before: Value; saved: Settings}> {
     for (let attempt = 0; ; attempt++) {

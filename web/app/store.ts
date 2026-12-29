@@ -176,7 +176,7 @@ export function createStore(connection: Connection, events: Events, failed: (err
     }
     events.on(["session.*","project.*","message.*","delegate.*","agent.*"],(list,gap) => {
         if (gap || list.some(e => e.type.startsWith("project."))) return void load();
-        for (const id of new Set(list.map(e => e.project))) if (id) void loadSessions(id);
+        for (const id of new Set(list.map(e => e.project))) if (id && polled(id)) void loadSessions(id);
     });
     // Going back can also bring the path of an earlier server, which the connection corrects. No `hashchange` follows that.
     // Both events come for one step.

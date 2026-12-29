@@ -69,7 +69,7 @@ export async function fetched(name: string) { await claim(name); return take(nam
 /** Waits for what a tab left that is gone. `as`: the name it has from now on. */
 export function claim(name: string, as = name): Promise<void> {
     const found = others.get(name);
-    if (!found || !rows) return claims.get(name) ?? Promise.resolve();
+    if (!found || !rows) return claims.get(name) ?? claims.get(as) ?? Promise.resolve();
     others.delete(name);
     // Also if it fails, so that nothing comes twice.
     for (const {key} of found) claimed.add(key);
@@ -79,8 +79,12 @@ export function claim(name: string, as = name): Promise<void> {
         left.set(as,[...left.get(as) ?? [],...gained]);
         if (as !== name) { for (const one of gained) put(as,one); void write(); }
         tell();
-    }).catch(() => undefined).finally(() => { claims.delete(name); });
+    }).catch(() => undefined).finally(() => {
+        if (claims.get(name) === run) claims.delete(name);
+        if (as !== name && claims.get(as) === run) claims.delete(as);
+    });
     claims.set(name,run);
+    if (as !== name) claims.set(as,run);
     return run;
 }
 /** Whoever kept this is gone, but the page is not. */

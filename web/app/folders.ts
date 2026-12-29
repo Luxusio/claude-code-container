@@ -109,6 +109,7 @@ export function createFolders(app: App, changed: () => void) {
         refusal = false;
         trouble.replaceChildren();
     }
+    let stopBack: (() => void) | undefined;
     function failed(error: unknown) {
         if (!refusal) trouble.replaceChildren(folderFailure(app,error) ?? "");
         wait();
@@ -116,10 +117,13 @@ export function createFolders(app: App, changed: () => void) {
         // Without a first list there is nothing to click, so offer it again, also by itself once the server is back.
         list.replaceChildren();
         again.hidden = false;
-        const stop = page().connection.onChange(({online}) => {
+        stopBack?.();
+        const stop = stopBack = page().connection.onChange(({online}) => {
+            if (!list.isConnected) { stop(); if (stopBack === stop) stopBack = undefined; return; }
             if (!online) return;
             stop();
-            if (!shown && list.isConnected) void go(undefined);
+            if (stopBack === stop) stopBack = undefined;
+            if (!shown) void go(undefined);
         });
     }
     /** `chosen`: the user went there with the list, so the path follows and the focus stays in the list. */
@@ -138,6 +142,8 @@ export function createFolders(app: App, changed: () => void) {
             const from = shown && next.path === shown.parent ? folderName(shown.path) : undefined;
             const focused = list.contains(document.activeElement);
             shown = next;
+            stopBack?.();
+            stopBack = undefined;
             above(next);
             draw(next);
             if (chosen) choose(kept = next.path);

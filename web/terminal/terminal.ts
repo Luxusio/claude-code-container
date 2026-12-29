@@ -427,7 +427,8 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         if (waits(status)) input.awaiting();
         if (!opened) { term.open(root); opened = true; seen.observe(root.querySelector(".xterm-screen")!); }
         if (chosen) {
-            if (document.activeElement === chosen.from || document.activeElement === document.body) term.focus();
+            const now = document.activeElement;
+            if (now === chosen.from || now === document.body || now instanceof HTMLElement && now.hasAttribute("data-hold") && now.contains(root)) term.focus();
             chosen = undefined;
         }
         if (drained) settle();

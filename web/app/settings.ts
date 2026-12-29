@@ -50,13 +50,13 @@ function general(root: HTMLElement, app: App): Panel {
         inputs.set(name,control.querySelector("input")!);
         return control;
     }
-    /** `keep`: a number that is being typed is not taken away. */
-    function fill(s: Settings, keep = true) {
+    /** `keep`: a number that is being typed is not taken away (unless it is `forceName`). */
+    function fill(s: Settings, keep = true, forceName?: Name) {
         for (const [name,control] of inputs) {
             const value = fields[name].get(s);
             if (isSelect(control)) setOptions(control,[...tools,...terminalOnly.filter(o => o.value === value)],String(value));
             else if (control.type === "checkbox") control.checked = Boolean(value);
-            else if (!keep || document.activeElement !== control) {
+            else if (!keep || name === forceName || document.activeElement !== control) {
                 control.value = String(value);
                 control.dispatchEvent(new Event("input"));
             }
@@ -88,8 +88,8 @@ function general(root: HTMLElement, app: App): Panel {
             done(name,before,value,back,previous);
             void page().store.loadOptions().catch(() => undefined);
         } catch (error) {
-            // What is shown must be what is stored. Without an answer it stays, and the notice offers to look again.
-            await app.request<Settings>("pageSettings").then(stored => fill(stored,false),() => undefined);
+            // What is shown must be what is stored, without clobbering another focused input.
+            await app.request<Settings>("pageSettings").then(stored => fill(stored,true,name),() => undefined);
             // The notice says that nobody knows.
             say(mayBeDone(error) ? "" : "저장하지 못했습니다.");
             trouble.replaceChildren(failure(app,error,{check:() => queue(load)}) ?? "");
@@ -138,6 +138,7 @@ function general(root: HTMLElement, app: App): Panel {
             say(last ? changed(last) : "",!!last);
         } catch (error) {
             first.remove();
+            controls.inert = true;
             // The theme is not kept by the server, so its last change still counts.
             if (last?.name !== "theme") say("");
             trouble.replaceChildren(failure(app,error) ?? "",button("다시 읽기",() => queue(load)));

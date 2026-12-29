@@ -9,6 +9,7 @@ import { runtimes, sessionState } from "./labels";
 import { panels } from "./panels";
 import { search } from "./search";
 import type { Store } from "./store";
+import { put as isPut } from "./tree";
 
 export interface Command {
     label: string;
@@ -20,6 +21,8 @@ export interface Command {
     run(back?: Element | null): void;
     /** ID of the panel beside the session that it opens. */
     panel?: string;
+    /** Hidden from the empty query; matched only when the user searches. */
+    archived?: true;
 }
 
 /** Sessions first, because going to one is the most frequent use. The current project comes before the others. */
@@ -38,6 +41,23 @@ export function sessionCommands(store: Pick<Store,"projects" | "rows" | "view" |
     return [...sessions,{label:"새 세션",hint:"프로젝트 없이",icon:"plus",run:back => newSession(undefined,back)},
         ...named.map(p => ({label:"새 스레드",hint:p.name,icon:"plus",run:(back?: Element | null) => newSession(p.id,back)})),
         ...named.map(p => ({label:p.name,hint:"프로젝트",icon:"folder",run:() => store.show({project:p.id})}))];
+}
+
+/** Archived projects and archived sessions; surfaced when searching in the command palette. */
+export function archivedCommands(store: Pick<Store,"projects" | "rows" | "show" | "loadSessions">): Command[] {
+    const projects = store.projects();
+    const archivedProjects = projects.filter(p => p.archived && !p.loose).map((p): Command => ({
+        label:p.name,hint:"보관한 프로젝트",icon:"folder",archived:true,
+        run() { store.show({project:p.id}); void store.loadSessions(p.id); },
+    }));
+    const archivedSessions = projects.filter(p => !p.archived).flatMap(p =>
+        store.rows(p.id).archived.flatMap(({session:s}): Command[] => {
+            if (!s || !isPut(s)) return [];
+            const name = s.source === "external" ? (runtimes[s.refs.runtime] ?? s.refs.runtime) + " · 다른 터미널" : s.title;
+            const logo = Object.hasOwn(runtimes,s.refs.runtime) ? s.refs.runtime : "plugin";
+            return [{label:name,hint:(p.loose ? "최근" : p.name) + " · 보관됨",logo,archived:true,run:() => store.show({project:p.id,session:s.id})}];
+        }));
+    return [...archivedProjects,...archivedSessions];
 }
 
 /** Tools, pages and settings, after the sessions and projects. */
@@ -76,11 +96,12 @@ function enter(panel = "session") {
 /** One field that finds everything the user can go to. The keyboard is enough. */
 export function openCommands(all: Command[], back: Element | null) {
     document.querySelector("dialog.commands")?.remove();
-    let found = all, at = 0;
+    const initial = all.filter(c => !c.archived);
+    let found = initial, at = 0;
     const list = h("ul",{id:"command-list",role:"listbox",ariaLabel:"이동과 명령"}), none = h("p",{class:"none",hidden:true},"찾는 항목이 없습니다.");
     none.setAttribute("role","status");
     const field = input({bare:true,label:"이동과 명령",placeholder:"프로젝트, 스레드, 도구 찾기",oninput(words) {
-        found = search(all,words);
+        found = words.trim() ? search(all,words) : initial;
         at = 0;
         draw();
     }});

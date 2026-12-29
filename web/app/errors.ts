@@ -33,7 +33,7 @@ const ways: Record<Kind,string> = {
 };
 /** Whether a text says what to do, or that nothing is left to do. A test holds every text of the page to that. */
 export const saysWay = (text: string) => /세요(?=[.,:\s)]|$)|할 일은 없습니다/.test(text);
-const withWay = (text: string, {kind,next,output,rule}: Pick<Explained,"kind" | "next" | "output"> & {/** The text is what a field takes, which says already what to correct. */ rule?: boolean}) => next || rule || saysWay(text) ? text
+export const withWay = (text: string, {kind,next,output,rule}: Pick<Explained,"kind" | "next" | "output"> & {/** The text is what a field takes, which says already what to correct. */ rule?: boolean}) => next || rule || saysWay(text) ? text
     // The program has said what it wants, and waiting does not give it that.
     : text + (/[.!?)]$/.test(text) ? " " : /\n/.test(text) ? "\n" : ". ") + (output && kind === "outside" ? "아래에 나온 이유를 확인해 고친 뒤 다시 시도하세요." : ways[kind]);
 /** For a code that nobody wrote a text for. */
@@ -103,6 +103,18 @@ export const setBuild = (value: string) => { build = value; };
 let placeOfSession: (project: string, session: string) => Scope | undefined = () => undefined;
 /** For what helps after a failure. A request often names only its session, whose container is the one of its own folder and profile. */
 export const setPlaces = (find: typeof placeOfSession) => { placeOfSession = find; };
+let isTool: (panel: string) => boolean = () => false;
+let currentProject: () => string | undefined = () => undefined;
+export const setNextPlace = (tool: typeof isTool, here: typeof currentProject) => { isTool = tool; currentProject = here; };
+export const canOpenNext = (next: Next, error: unknown, scope?: Scope, here = currentProject()) =>
+    !isTool(next.panel) || hasPlace(next,error,scope,here);
+/** Drops a project-tool step when there is no project, restoring the fallback way sentence if needed. */
+export function usableNext(shown: Explained, error: unknown, scope?: Scope, here = currentProject(), about = ""): Explained {
+    if (!shown.next || canOpenNext(shown.next,error,scope,here)) return shown;
+    const {next:_dropped,...rest} = shown;
+    const body = about && rest.text.startsWith(about + " ") ? rest.text.slice(about.length + 1) : rest.text;
+    return {...rest,text:(about && about + " ") + withWay(body,rest)};
+}
 /** Where to look after a failed request. The session itself is no part of it: the panel shall open for this place, wherever the user is. */
 function placeOf({session,...named}: Scope): Scope {
     return {...(named.project && session ? placeOfSession(named.project,session) : {}),...named};

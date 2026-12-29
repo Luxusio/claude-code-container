@@ -65,10 +65,13 @@ export function createHost(entry: Pick<PanelEntry,"id" | "load">, root: HTMLElem
         missed.clear();
         for (const handle of late) handle([],true);
     }
+    let stopBack: (() => void) | undefined;
     /** Hidden panels wait until they are shown. */
     function whenBack() {
+        stopBack?.();
         const stop = page().connection.onChange(({online}) => { if (!online) return; remove(); if (visible) void load(); });
-        const remove = () => { stop(); removals.delete(remove); };
+        const remove = () => { stop(); removals.delete(remove); if (stopBack === remove) stopBack = undefined; };
+        stopBack = remove;
         removals.add(remove);
     }
     async function load() {

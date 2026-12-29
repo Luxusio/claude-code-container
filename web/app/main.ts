@@ -5,7 +5,7 @@ import { lookForLeft } from "./written";
 import { openRows } from "./written-rows";
 import { createConnection } from "./connection";
 import { RequestError, type App, type PanelEntry, type Scope } from "./contract";
-import { explain, hasPlace, placeOfNext, setBuild } from "./errors";
+import { explain, placeOfNext, setBuild, setNextPlace, usableNext } from "./errors";
 // One by one: the list of all parts would bring every part into the first view. The styles that all parts share come with the page.
 import "../ui/atoms/atoms.css";
 import "../ui/molecules/molecules.css";
@@ -115,24 +115,30 @@ const app: App = {
         openTool(panel,scope);
     },
     select({project,session}: Scope) { if (project) store.show({project,...(session ? {session} : {})}); },
-    failed(error,{again,check,about,why,scope} = {}) {
-        const shown = explain(error,about,why);
-        if (!shown) return;
+    failed(error,{again,check,about,why,scope,go,key,onTold} = {}) {
+        const raw = explain(error,about,why);
+        if (!raw) return;
         const view = store.view(), here = "project" in view ? view.project : undefined;
-        const next = shown.next && (!tools.some(t => t.id === shown.next!.panel) || hasPlace(shown.next,error,scope,here)) ? shown.next : undefined;
-        // The same failure does not pile up.
-        const made: HTMLElement = notice(shown,{
-            again:again && (() => { close(); return again(); }),
-            check:check && (() => { close(); return check(); }),
-            next:next && {label:next.label,run() {
+        const shown = usableNext(raw,error,scope,here,about), {next} = shown;
+        let close: () => void = () => undefined;
+        const steps = [
+            ...(go ? [{...go,run() { if (!leaveDialog(made)) return; close(); return go.run(); }}] : []),
+            ...(next ? [{label:next.label,run() {
                 // The message can lie in a dialog, and the place where the user can do something is behind it.
                 if (!leaveDialog(made)) return;
                 close();
                 app.open(next.panel,placeOfNext(next,scope));
-            }},
+            }}] : []),
+        ];
+        // The same failure does not pile up.
+        const made: HTMLElement = notice(shown,{
+            again:again && (() => { close(); return again(); }),
+            check:check && (() => { close(); return check(); }),
+            next:steps,
         });
-        const close = toast(made,{stay:true,key:shown.incident ?? shown.kind + shown.text});
+        close = toast(made,{stay:true,key:key ?? shown.incident ?? shown.kind + shown.text});
         closeLast = close;
+        onTold?.(close);
     },
     // Never moves the focus: the user may be typing or composing somewhere else.
     say(text,kind = "info") {
@@ -193,17 +199,18 @@ const sidebar = createSidebar(app,store,{newProject,newSession:(project,back) =>
 const setTitle = attend(app,store,sidebar.notices);
 const title = h("strong",{class:"clip"}), place = h("small",{class:"clip"});
 const tools: PanelEntry[] = [...panels.filter(p => p.entry === "session"),...workspacePanels];
+setNextPlace(id => tools.some(t => t.id === id),() => { const view = store.view(); return "project" in view ? view.project : undefined; });
 let toolbar: Toolbar | undefined, usage: Usage | undefined, homes: Switch | undefined, coming = false;
 let task: ReturnType<typeof import("./screen").createTaskPlace> | undefined;
 let showChanges: ((scope: Scope, visible: boolean) => void) | undefined;
 let external: PanelEntry[] = [];
 /** Plugins are on per project, so another project has other panels. */
-let externalOf: string | undefined;
+let externalOf: string | undefined, externalTurn = 0;
 async function loadExternal() {
-    const {project} = store.scope();
-    externalOf = project;
+    const {project} = store.scope(), mine = ++externalTurn;
     const found = await load(() => import("./screen")).then(m => m.pluginPanels(app,project));
-    if (project !== externalOf) return;
+    if (mine !== externalTurn || store.scope().project !== project) return;
+    externalOf = project;
     external = found;
     toolbar?.plugins(external);
     dock?.setEntries([...tools,...external]);
@@ -426,7 +433,8 @@ document.addEventListener("keydown",event => {
         if (back instanceof HTMLElement) back.blur();
         const inSession = !!toolbar && !toolbar.root.hidden, offered = tools.filter(t => toolbar?.offers(t.id));
         const open = (m: Finder) => m.openCommands([...m.sessionCommands(store,(project,back) => newSession(project,undefined,back)),
-            ...m.pageCommands(store,{...(inSession ? {tools:offered,external} : {tools:[],external:[]}),openTool,newProject})],back);
+            ...m.pageCommands(store,{...(inSession ? {tools:offered,external} : {tools:[],external:[]}),openTool,newProject}),
+            ...m.archivedCommands(store)],back);
         // At once if it can be. Then the first letters are not lost.
         if (finder) open(finder); else loadFinder().then(open).catch(failed);
     }

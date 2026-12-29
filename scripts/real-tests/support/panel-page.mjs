@@ -41,8 +41,20 @@ function send(action,params = {},signal) {
     });
 }
 const say = text => { said.push(text); };
-const fail = (error,more = {}) => { const shown = explain(error); if (shown) { failures.push(more.why ?? shown.text ?? String(error)); named.push(more.about); } };
-const app = {request:send,say,failed:fail,confirm:async question => { said.push("? " + question.title); globalThis.t.questions.push(question.text); return globalThis.t.agrees; },select:scope => opened.push(["select",scope]),
+const fail = (error,more = {}) => {
+    const shown = explain(error,more.about,more.why);
+    if (!shown) return;
+    failures.push(more.why ?? shown.text ?? String(error));
+    named.push(more.about);
+    if (more.go || more.key || more.onTold) {
+        let close = () => undefined;
+        const steps = [...(more.go ? [{...more.go,run() { if (!leaveDialog(made)) return; close(); return more.go.run(); }}] : [])];
+        const made = notice(shown,{next:steps});
+        close = toast(made,{stay:true,key:more.key ?? shown.incident ?? shown.kind + shown.text});
+        more.onTold?.(close);
+    }
+};
+const app = {request:send,say,failed:fail,sessionName:(project,id) => store.session(project,id)?.title,confirm:async question => { said.push("? " + question.title); globalThis.t.questions.push(question.text); return globalThis.t.agrees; },select:scope => opened.push(["select",scope]),
     open:(panel,scope) => opened.push([panel,scope]),onEvents(types,handle) { const one = {types,handle}; listeners.add(one); return () => listeners.delete(one); },
     change:createChange({send,allow:async () => false,failed:fail,say,projectName:id => id,tell(content,key) {
         said.push(content.text);

@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { withParticle } from "../../web/app/particle.js";
+import { changeSetting } from "../../web/app/setting.js";
+import { meansFiles } from "../../web/app/pasted.js";
 import { toward } from "../../web/git/words.js";
 import { inPage, StandInElement, standInPage } from "./helpers/page-elements.js";
 
@@ -12,7 +14,24 @@ it("takes the particle that fits the last sound, also of a number", () => {
     expect(withParticle("파일","이","가","‘파일’")).toBe("‘파일’이");
 });
 it("takes 로 behind a vowel and ㄹ, and 으로 behind the others", () => {
-    expect(["버그","파일","수정","v1","v3","main"].map(toward)).toEqual(["버그로","파일로","수정으로","v1로","v3으로","main(으)로"]);
+    expect(["버그","파일","수정","v1","v3","main","20%"].map(toward)).toEqual(["버그로","파일로","수정으로","v1로","v3으로","main(으)로","20%로"]);
+    expect(["파일","버그","수정","1","7","8","10","v1","main","20%"].map(w => withParticle(w,"으로","로"))).toEqual(["파일로","버그로","수정으로","1로","7로","8로","10으로","v1로","main(으)로","20%로"]);
+    expect(meansFiles("C:\\Users\\me\\shot.png",[{name:"shot.png"}])).toBe(true);
+});
+it("formats setting saved notices with Korean particles instead of (으)로", async () => {
+    const dones: string[] = [];
+    const base = {version:1 as const,defaultTool:"claude",inbox:{showRead:false,refreshSeconds:10},usage:{warningPercent:20},sessions:{nameFromPrompt:true}};
+    const app = {change:async ({done,run}: {done(v: unknown): unknown; run(send: (a: string) => Promise<unknown>): Promise<unknown>}) => {
+        const value = await run(async () => base);
+        dones.push(String(done(value)));
+        return {value,told:true};
+    }};
+    await changeSetting(app as never,"names",true);
+    await changeSetting(app as never,"showRead",true);
+    await changeSetting(app as never,"seconds",10);
+    await changeSetting(app as never,"warning",20);
+    await changeSetting(app as never,"tool","claude");
+    expect(dones).toEqual(["켬으로 저장했습니다.","표시로 저장했습니다.","10초로 저장했습니다.","20%로 저장했습니다.","Claude(으)로 저장했습니다."]);
 });
 it("says which version of a plugin goes on", async () => {
     const {review} = await import("../../web/plugins/review.js");

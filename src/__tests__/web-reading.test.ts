@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { RequestError, type App, type Panel, type ServerEvent } from "../../web/app/contract.js";
+import { setNextPlace } from "../../web/app/errors.js";
+import "../../web/app/messages.js";
 import { createReading, type Reader, type Source } from "../../web/app/reading.js";
 import { inPage, standInPage, StandInElement } from "./helpers/page-elements.js";
 import { one, planned, walk, type Draw, type Step, type World } from "./helpers/walk.js";
@@ -452,3 +454,16 @@ function world(): World {
     };
 }
 it("keeps its promises in every order of events",() => walk(world,planned(400)),60000);
+
+it("omits a dead project-tool next step in createBoard and falls back to 다시 읽기", async () => {
+    try {
+        setNextPlace(panel => panel === "repositories",() => undefined);
+        const p = panelOf();
+        await p.show();
+        await p.asked[0].fail(new RequestError("folder-missing","missing",undefined,{kind:"state",action:"projectList"}));
+        expect(p.place.textContent).not.toContain("저장소 열기");
+        expect(p.place.textContent).toContain("다시 읽기");
+    } finally {
+        setNextPlace(() => false,() => undefined);
+    }
+});

@@ -3,15 +3,16 @@ import { engineCauseCodes, forCauses } from "../../src/environment/domain/engine
 import { accountProblem, accountsNext } from "../accounts/parts/blocked";
 import { common, steps, titlesByCode, useless, type Next } from "./errors";
 import { installNext, lacking } from "./installs";
+import { hasAutomation } from "./offered";
 
 /** Loaded with the first refusal of the server. */
 Object.assign(common,{
-    "abort-failed":"Git이 진행 중인 작업을 중단하지 못했습니다. 터미널에서 git status를 실행해 상태를 확인하세요.",
+    "abort-failed":"터미널에서 git status를 실행해 상태를 확인하세요.",
     "activation-failed":"플러그인이 시작하다 멈췄습니다. 설정의 플러그인에서 껐다 켜고, 계속되면 새 버전이 있는지 확인하세요.",
     "activation-timeout":"플러그인이 제시간에 시작되지 않았습니다. 설정의 플러그인에서 껐다 켜고, 계속되면 새 버전이 있는지 확인하세요.",
     "branch-failed":"저장하지 않은 변경이 막았을 수 있습니다. 변경 화면을 확인한 뒤 다시 시도하세요.",
     "switch-refused":"저장하지 않은 변경이 막았을 수 있습니다. 커밋하거나 stash로 치워 둔 뒤 다시 시도하세요.",
-    "commit-failed":"Git이 커밋하지 못했습니다. 커밋 전에 실행되는 검사가 막았을 수 있으니 터미널에서 git commit을 실행해 이유를 확인하세요.",
+    "commit-failed":"커밋 전에 실행되는 검사가 막았을 수 있으니 터미널에서 git commit을 실행해 이유를 확인하세요.",
     "stage-failed":"고른 변경을 스테이징하지 못했습니다. 변경을 새로고침하고 다시 고르세요.",
     "unstage-failed":"고른 변경의 스테이징을 취소하지 못했습니다. 변경을 새로고침하고 다시 고르세요.",
     "resolve-failed":"고친 내용을 저장하지 못했습니다. 파일을 새로고침하고 다시 시도하세요.",
@@ -26,10 +27,10 @@ Object.assign(common,{
     "events-dropped":"변화가 한꺼번에 많이 와서 화면에 빠진 것이 있을 수 있습니다. 화면을 새로고침하세요.",
     "fetch-failed":"네트워크와 로그인을 확인한 뒤 다시 시도하세요.",
     "push-refused":"원격 저장소가 푸시를 거부했습니다. 먼저 가져와 합치고, 보호된 브랜치라면 다른 브랜치로 올리세요.",
-    "remote-unreachable":"원격 저장소에 연결하지 못했습니다. 주소와 네트워크를 확인하세요.",
+    "remote-unreachable":"주소와 네트워크를 확인하세요.",
     "host-unknown":"이 컴퓨터에서 처음 접속하는 서버입니다. 터미널에서 ssh로 한 번 접속해 서버 키를 확인하세요.",
     "login-required":"터미널에서 평소 쓰는 방법으로 Git에 로그인한 뒤 다시 시도하세요.",
-    login:"로그인이 필요합니다. 연결 설정에서 다시 로그인한 뒤 시도하세요.",
+    login:"연결 설정에서 다시 로그인한 뒤 시도하세요.",
     "git-missing":"이 컴퓨터에 Git이 없습니다. git-scm.com에서 Git을 설치한 뒤 다시 시도하세요.",
     "git-failed":"Git이 명령을 끝내지 못했습니다. 터미널에서 git status를 실행해 저장소 상태를 확인하세요.",
     "git-refused":"Git이 요청을 거부했습니다. 터미널에서 git status를 실행해 저장소 상태를 확인하세요.",
@@ -37,15 +38,15 @@ Object.assign(common,{
     "job-failed":"맡긴 일을 AI가 끝내지 못했습니다. 그 세션을 열어 이유를 확인한 뒤 다시 맡기세요.",
     limited:"서비스가 요청을 잠시 막았습니다. 몇 분 뒤 다시 시도하세요.",
     "not-readable":"파일을 읽지 못했습니다. 파일이나 폴더의 권한을 확인하세요.",
-    "not-saved":"저장하지 못했습니다. 남은 디스크 공간과 폴더 권한을 확인한 뒤 다시 시도하세요.",
+    "not-saved":"남은 디스크 공간과 폴더 권한을 확인한 뒤 다시 시도하세요.",
     "not-recreated":"기존 컨테이너는 지웠지만 새 컨테이너를 만들지 못했습니다. Docker가 실행 중인지 확인한 뒤 다시 준비하세요.",
-    "prepare-failed":"컨테이너를 준비하지 못했습니다. Docker가 실행 중인지 확인한 뒤 다시 준비하세요.",
+    "prepare-failed":"Docker가 실행 중인지 확인한 뒤 다시 준비하세요.",
     "permission-denied":"이 플러그인에는 그 권한이 없습니다. 설정의 플러그인에서 권한을 확인하세요.",
     "unknown-operation":"플러그인이 이 버전의 CCC에 없는 기능을 요청했습니다. CCC와 플러그인을 업데이트하세요.",
     "plugin-error":"플러그인이 오류로 요청을 끝내지 못했습니다. 다시 시도하고, 계속되면 설정의 플러그인에서 새 버전이 있는지 확인하세요.",
     protocol:"이해할 수 없는 응답을 받았습니다. CCC와 상대 프로그램을 업데이트하세요.",
     "provider-failed":"저장소 서비스에서 답을 받지 못했습니다. 잠시 뒤 다시 시도하고, 계속되면 연결 설정을 확인하세요.",
-    redirected:"서비스의 주소가 바뀌었습니다. 연결 설정에서 새 주소를 입력하세요.",
+    redirected:"연결 설정에서 새 주소를 입력하세요.",
     refused:"서비스가 요청을 거부했습니다. 연결한 계정에 그 권한이 있는지 확인하세요.",
     unreachable:"서비스에 연결하지 못했습니다. 네트워크와 연결 설정의 주소를 확인하세요.",
     "time-limit":"정한 최대 시간이 지나 멈췄습니다. 시간을 늘리거나 일을 나눠 다시 시작하세요.",
@@ -111,7 +112,7 @@ Object.assign(common,{
     unsupported:"선택한 도구, 실행 위치, 프로필, 폴더 조합은 지원하지 않습니다. 다른 조합을 고르세요. 이 컴퓨터에서 직접 실행하면 컴퓨터의 로그인을 사용하고, CCC 프로필은 Docker에서만 쓸 수 있습니다.",
     "state-unreadable":({file}: Record<string,unknown>) => "CCC가 저장한 상태를 읽을 수 없습니다. 파일은 바꾸지 않았습니다. 파일을 지우지 말고 다른 폴더로 옮긴 뒤 CCC를 다시 시작하세요. 그러면 비어 있는 상태로 시작합니다."
         + (typeof file === "string" ? "\n파일: " + file : ""),
-    "not-responding":"실행 중인 CCC 서버가 응답하지 않습니다. 잠시 뒤 다시 시도하고, 계속되면 CCC를 다시 시작하세요.",
+    "not-responding":"잠시 뒤 다시 시도하고, 계속되면 CCC를 다시 시작하세요.",
     changed:"그 사이 내용이 바뀌었습니다. 현재 상태를 확인한 뒤 다시 시도하세요.",
     invalid:"요청을 처리하지 못했습니다. 입력한 내용과 현재 상태를 확인하세요.",
     "owner-absent":"이 세션을 실행하던 터미널 프로세스가 없습니다. 세션을 제거하고 새로 여세요. 대화는 도구에 남아 있어 이어갈 수 있습니다.",
@@ -133,7 +134,7 @@ Object.assign(common,{
     "image-large":"이미지가 너무 큽니다. 20 MB 이하로 줄여 붙여넣으세요.",
     "request-large":"요청이 너무 큽니다. 한 번에 20 MB까지 보낼 수 있으니 나눠서 보내세요.",
     unavailable:"CCC가 상태를 저장하지 못해 시작하지 않았습니다. 남은 디스크 공간과 폴더 권한을 확인한 뒤 다시 시도하세요.",
-    disk:"디스크에 저장하지 못했습니다. 남은 공간과 폴더 권한을 확인하세요.",
+    disk:"남은 공간과 폴더 권한을 확인하세요.",
     busy:"다른 CCC 작업이 끝나지 않았습니다. 잠시 뒤 다시 시도하세요.",
     hooks:"여기에 들어올 커밋이 훅 파일을 미리 확인할 수 없는 내용으로 바꿉니다. 병합을 선택하거나, 터미널에서 git rebase를 실행하세요.",
     answered:"이 질문에는 이미 답했습니다. 더 할 일은 없습니다.",
@@ -160,6 +161,6 @@ for (const code of blockedReasons.map(reason => "account-" + reason)) {
 }
 const environments: Next = {label:"실행 환경 열기",panel:"environments"};
 Object.assign(steps,{"runtime-missing":({tool}: Record<string,unknown>) => installNext(tool),"environment-not-ready":environments,"environment-running":environments,
-    "replace-needed":environments,"folder-missing":{label:"저장소 열기",panel:"repositories"},...Object.fromEntries(["engine-missing","engine-unavailable",...engineCauseCodes].map(code => [code,environments])),"restart-needed":{label:"서버 설정 열기",panel:"system"},login:{label:"연동 설정 열기",panel:"integrations"},
+    "replace-needed":environments,"folder-missing":{label:"저장소 열기",panel:"repositories"},...Object.fromEntries(["engine-missing","engine-unavailable",...engineCauseCodes].map(code => [code,environments])),"restart-needed":{label:"서버 설정 열기",panel:"system"},login:() => hasAutomation() ? {label:"연동 설정 열기",panel:"integrations"} : undefined,
     "conversation-open":({project,session}: Record<string,unknown>) => typeof session === "string" ? {label:"열린 세션으로 이동",panel:"session",scope:{...(typeof project === "string" ? {project} : {}),session}} : undefined} satisfies typeof steps);
 for (const code of ["account-limit","engine-unsupported","events-dropped","folder-not-shown","permission-denied","protocol","redirected","stash-partial","state-unreadable","time-limit","unknown-operation"]) useless.add(code);

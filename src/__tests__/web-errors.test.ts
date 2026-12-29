@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { codes, kindOf } from "../failure/domain/index.js";
 import { RequestError } from "../../web/app/contract.js";
 import "../../web/files/texts.js";
-import { explain, hasPlace, hasText, placeOfNext, register, setBuild } from "../../web/app/errors.js";
+import { canOpenNext, explain, hasPlace, hasText, placeOfNext, register, saysWay, setBuild, setNextPlace, usableNext } from "../../web/app/errors.js";
 import "../../web/app/messages.js";
 // Registers its texts.
 import "../../web/repositories/panel.js";
@@ -199,4 +199,26 @@ it("keeps a Korean server reason for plugin-stopped and falls back to Korean tex
     const serverReason = "이 프로젝트에서는 쓰지 않는 플러그인입니다. 플러그인 설정에서 사용할 프로젝트에 넣으세요.";
     expect(explain(failure("plugin-stopped",{kind:"state",action:"pluginOpen",original:serverReason}))).toMatchObject({text:serverReason,next:{panel:"plugins"}});
     expect(explain(failure("plugin-stopped",{kind:"state",action:"pluginOpen",original:"stopped"}))).toMatchObject({text:"이 플러그인은 꺼져 있습니다. 설정에서 켜세요.",next:{panel:"plugins"}});
+});
+
+it("drops unusable project-tool next steps and restores fallback guidance without repeating titles", () => {
+    try {
+        setNextPlace(panel => panel === "repositories",() => undefined);
+        const err = failure("folder-missing",{kind:"state",action:"projectOpen",original:"missing"});
+        const raw = explain(err,"‘열기 하세요’:")!;
+        expect(raw.next?.panel).toBe("repositories");
+        expect(canOpenNext(raw.next!,err,undefined,undefined)).toBe(false);
+        const fixed = usableNext(raw,err,undefined,undefined,"‘열기 하세요’:");
+        expect(fixed.next).toBeUndefined();
+        expect(saysWay(fixed.text)).toBe(true);
+        const kept = usableNext(raw,err,{project:"a"},undefined,"‘열기 하세요’:");
+        expect(kept.next?.panel).toBe("repositories");
+    } finally {
+        setNextPlace(() => false,() => undefined);
+    }
+    for (const code of ["abort-failed","commit-failed","remote-unreachable","login","not-saved","prepare-failed","redirected","not-responding","disk"]) {
+        const shown = explain(failure(code,{kind:"outside",original:"failed"}))!;
+        expect(saysWay(shown.text),code).toBe(true);
+        expect(shown.text.startsWith(shown.title),code).toBe(false);
+    }
 });

@@ -588,4 +588,29 @@ export const parts = {
         await readOnly.click({force:true});
         assert.equal((await t.calls("talkAnswer")).length,1);
     },
+    async "failed talk message after switching away names the session, offers 세션 열기, and clears toast on resend"(t) {
+        await t.state({projects:[{id:project,name:"p",checkouts:[{id:"c"}]}],sessions:[{...session("a"),title:"주문 정리"},session("b")]});
+        await t.talk();
+        await t.talkOf(project,"a");
+        const hear = async more => { await t.answer((await t.open("talkRead")).number,answer(more)); await t.settle(); };
+        await hear();
+        await t.on("talkSay",{held:true});
+        await t.page.getByLabel("세션에 할 말").fill("고쳐 줘");
+        await t.page.locator(".talk-send").click();
+        const call = await t.open("talkSay");
+        await t.talkOf(project,"b");
+        await hear();
+        await t.fail(call.number,{code:"refused",text:"꺼져 있습니다."});
+        const note = t.page.locator(".ui-toast").filter({hasText:"주문 정리"});
+        await note.waitFor();
+        await note.getByRole("button",{name:"세션 열기"}).click();
+        assert.deepEqual((await t.opened()).at(-1),["select",{project,session:"a"}]);
+        // Switch back and resend -> toast closes automatically.
+        await t.talkOf(project,"a");
+        await hear();
+        await t.on("talkSay",{answer:{}});
+        await row(t,"고쳐 줘").getByRole("button",{name:"다시 보내기"}).click();
+        await t.settle();
+        assert.equal(await t.page.locator(".ui-toast").filter({hasText:"주문 정리"}).count(),0);
+    },
 };

@@ -2,7 +2,7 @@ import { loading } from "../ui/molecules/empty";
 import { restFocus } from "../ui/atoms/rest";
 import { notice } from "../ui/molecules/notice";
 import type { App, Panel, ServerEvent } from "./contract";
-import { explain, type Explained } from "./errors";
+import { explain, usableNext, type Explained } from "./errors";
 
 /** One thing a panel reads and draws. doc/ui/DESIGN__errors-and-parts.md section 7 says how to use it. */
 export interface Source<K, T> {
@@ -274,7 +274,8 @@ function createBoard(place: HTMLElement, app: App) {
         const told: Told = {again};
         all.push(told);
         return (error: unknown, waiting?: string) => {
-            told.shown = error === undefined ? undefined : explain(error);
+            const raw = error === undefined ? undefined : explain(error);
+            told.shown = raw && usableNext(raw,error);
             told.waiting = waiting;
             draw();
         };

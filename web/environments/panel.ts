@@ -133,7 +133,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const more = details("자세히",[h("div",{class:"env-body"},calm,notes)]);
     const box = h("div",{class:"env-body env-container"},h("div",{class:"env-row env-state"},h("strong",{},"컨테이너"),status.root),profileField,problem,facts,access,opened,actions,more);
     const view = h("div",{class:"environments"},
-        section("새 세션을 실행할 곳",[h("div",{class:"env-body"},choices.all.root,meaning.root,engine)]),
+        section("실행 위치",[h("div",{class:"env-body"},choices.all.root,meaning.root,engine)]),
         section("프로젝트별 설정",[h("div",{class:"env-body"},pickers,choices.own.root,ownMeaning.root,wrong,nothing,box)],
             {actions:[iconButton("refresh","새로 고침",load,{data:{key:"refresh"}})]}),
         remains);

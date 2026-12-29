@@ -47,9 +47,9 @@ export function createEvents(connection: Connection) {
     window.addEventListener("focus",() => wake?.());
     connection.onChange(({online,replaced}) => {
         if (replaced) after = undefined;
-        if (replaced || !online) missed = true;
+        if (replaced || !online) { missed = true; abort?.abort(); }
         // An answer that is still on its way would tell the panels to read before they can.
-        if (online) wake?.(); else abort?.abort();
+        if (online) wake?.();
     });
     return {
         start() {

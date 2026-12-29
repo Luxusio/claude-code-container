@@ -23,13 +23,15 @@ export interface Intent {
  *  can clear up any more. It has told the user, and would answer that for ever. `name`: words that outlive the page go with the wish, and so must
  *  its id, or they would be sent twice if the page ends before the answer. Of all wishes, only this one has that name. */
 export function createIntent(stays = (error: unknown) => mayBeDone(error) && (error as {code?: string}).code !== "uncertain", name?: string): Intent {
-    let last: {id: string; key: string} | undefined, isKnown = name === undefined;
+    let last: {id: string; key: string} | undefined, isKnown = name === undefined, looking: Promise<void> | undefined;
     const save = () => { if (name !== undefined) keep("wish " + name,last); };
-    async function look() {
-        if (isKnown) return;
-        isKnown = true;
-        last ??= (await fetched("wish " + name)).at(-1) as typeof last;
-        save();
+    function look() {
+        if (isKnown) return Promise.resolve();
+        return looking ??= (async () => {
+            last ??= (await fetched("wish " + name)).at(-1) as typeof last;
+            isKnown = true;
+            save();
+        })().finally(() => { looking = undefined; });
     }
     return {
         open:() => last !== undefined,
@@ -95,7 +97,7 @@ export function createChange({send:request,allow,failed,say,tell,projectName}: C
             return request<T>(action,params);
         }
     };
-    return async <T>({about,of,shown = () => true,visible = () => true,done,why,run}: Change<T>) => {
+    return async <T>({about,of,shown = () => true,visible = () => true,done,why,run,go,failedKey,onTold}: Change<T>) => {
         const unseen = () => !shown() || !visible();
         const named = () => {
             const project = of?.project && projectName(of.project);
@@ -105,7 +107,8 @@ export function createChange({send:request,allow,failed,say,tell,projectName}: C
         try { value = await run(send); }
         catch (error) {
             if (unseen()) {
-                failed(error,{about:named().trimEnd(),why:why?.(error),scope:of});
+                failed(error,{about:named().trimEnd(),why:why?.(error),scope:of,
+                    ...(go ? {go} : {}),...(failedKey ? {key:failedKey} : {}),...(onTold ? {onTold} : {})});
                 markTold(error);
             }
             throw error;

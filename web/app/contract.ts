@@ -83,6 +83,12 @@ export interface Change<T> {
     run(send: Send): Promise<T>;
     /** Only the page sets it: whether the panel is on screen. */
     visible?(): boolean;
+    /** Extra navigation step shown on the failure toast when the user moved away. */
+    go?: NoticeStep;
+    /** Stable toast key so a resend/retry replaces or closes the failure toast. */
+    failedKey?: string;
+    /** Called with the toast closer when a failure toast is shown. */
+    onTold?(close: () => void): void;
 }
 export type Send = <T = unknown>(action: string, params?: object) => Promise<T>;
 
@@ -107,7 +113,7 @@ export interface App {
      *  `again` repeats the same request and is offered only where that is safe. `check` reads the present state.
      *  `about` says first what failed, for something the user did not ask for. `why` replaces the text of the failure.
      *  `scope`: what the next step is about, by default what the user looks at. */
-    failed(error: unknown, actions?: {again?(): unknown; check?(): unknown; about?: string; why?: string; scope?: Scope}): void;
+    failed(error: unknown, actions?: {again?(): unknown; check?(): unknown; about?: string; why?: string; scope?: Scope; go?: NoticeStep; key?: string; onTold?(close: () => void): void}): void;
     say(text: string, kind?: "info" | "error"): void;
     /** False also if the question cannot be shown. The page says why. Never rejects. `signal` closes an open question, which then counts as declined. */
     confirm(question: {title: string; text: string; action: string; /** The other answer, where “취소” could be taken for the action. */ keep?: string; danger?: boolean; sudden?: boolean; signal?: AbortSignal}): Promise<boolean>;

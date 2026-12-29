@@ -11,7 +11,8 @@ export function worksElsewhere(root: Element, from?: Element | null) {
 export function hold(place: HTMLElement) {
     if (!place.hasAttribute("tabindex")) {
         place.tabIndex = -1;
-        place.addEventListener("blur",() => { place.removeAttribute("tabindex"); },{once:true});
+        place.dataset.hold = "";
+        place.addEventListener("blur",() => { place.removeAttribute("tabindex"); delete place.dataset.hold; },{once:true});
     }
     place.focus({preventScroll:true});
 }

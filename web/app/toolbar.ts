@@ -20,6 +20,23 @@ export function createToolbar(tools: PanelEntry[], actions: {open(id: string): v
     const buttons = new Map<string,HTMLButtonElement>();
     const menu = h("div",{id:"more",popover:"auto",ariaLabel:"다른 도구"}), external = h("div",{}), own = h("div",{}), ending = h("div",{});
     let turn = 0, stopDismiss: (() => void) | undefined;
+    let pendingRelated: boolean | undefined, pendingPlugins: PanelEntry[] | undefined;
+    function applyDeferred() {
+        if (pendingRelated !== undefined) {
+            const some = pendingRelated;
+            pendingRelated = undefined;
+            if (graph && (graph.parentElement === root) !== some) {
+                if (some) more.before(graph); else own.after(graph);
+                press();
+            }
+        }
+        if (pendingPlugins !== undefined) {
+            const entries = pendingPlugins;
+            pendingPlugins = undefined;
+            external.replaceChildren(...entries.map(p => make("plugin",p.title,pick(() => actions.open(p.id)),{plugin:p.id})));
+            press();
+        }
+    }
     function close() {
         turn++;
         stopDismiss?.();
@@ -71,6 +88,7 @@ export function createToolbar(tools: PanelEntry[], actions: {open(id: string): v
             if (menu.matches(":popover-open")) return;
             stopDismiss?.();
             stopDismiss = undefined;
+            applyDeferred();
             return;
         }
         stopDismiss?.();
@@ -103,13 +121,18 @@ export function createToolbar(tools: PanelEntry[], actions: {open(id: string): v
         },
         /** The relations stand beside the usual tools as long as there are some, else with the rarely used ones. */
         related(some: boolean) {
-            if (!graph || (graph.parentElement === root) === some) return;
+            if (!graph) return;
+            if (menu.matches(":popover-open")) { pendingRelated = some; return; }
+            pendingRelated = undefined;
+            if ((graph.parentElement === root) === some) return;
             if (some) more.before(graph); else own.after(graph);
             press();
         },
         /** Whether the tool can be opened now. The command list offers the same. */
         offers: (id: string) => buttons.get(id)?.ariaDisabled !== "true" && !buttons.get(id)?.hidden,
         plugins(entries: PanelEntry[]) {
+            if (menu.matches(":popover-open")) { pendingPlugins = entries; return; }
+            pendingPlugins = undefined;
             external.replaceChildren(...entries.map(p => make("plugin",p.title,pick(() => actions.open(p.id)),{plugin:p.id})));
             press();
         },

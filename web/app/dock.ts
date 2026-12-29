@@ -59,15 +59,21 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
         try { if (want) api.maximize(); else api.exitMaximized(); }
         finally { ownEnlarge = false; }
     }
+    const closing = new Set<string>();
     async function close(id: string) {
-        const host = parts.get(id)?.host, lost = host?.unsaved() ?? [];
-        if (host?.dirty() && !await app.confirm({title:"저장하지 않은 변경이 있습니다",text:"이 탭을 닫으면 저장하지 않은 변경을 잃습니다." + lost.map(name => "\n" + name).join(""),action:"변경을 버리고 닫기",danger:true})) return;
-        const had = document.activeElement;
-        remove(id);
-        if (narrow) edited(removePanel(desktop,id));
-        // What had the keys went with the panel, or with the group that is empty now. They go to what is in front.
-        const next = had && !had.isConnected && dock.activePanel && parts.get(dock.activePanel.id)?.root;
-        if (next) hold(next);
+        if (closing.has(id)) return;
+        closing.add(id);
+        try {
+            const host = parts.get(id)?.host, lost = host?.unsaved() ?? [];
+            if (host?.dirty() && !await app.confirm({title:"저장하지 않은 변경이 있습니다",text:"이 탭을 닫으면 저장하지 않은 변경을 잃습니다." + lost.map(name => "\n" + name).join(""),action:"변경을 버리고 닫기",danger:true})) return;
+            if (!parts.has(id) && !dock.getPanel(id)) return;
+            const had = document.activeElement;
+            remove(id);
+            if (narrow) edited(removePanel(desktop,id));
+            // What had the keys went with the panel, or with the group that is empty now. They go to what is in front.
+            const next = had && !had.isConnected && dock.activePanel && parts.get(dock.activePanel.id)?.root;
+            if (next) hold(next);
+        } finally { closing.delete(id); }
     }
     function remove(id: string) {
         if (maximized === id) maximized = undefined;
@@ -84,9 +90,10 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
         defaultRenderer:"always",
         theme:themeDark, disableFloatingGroups:true, disableAutoResizing:true, defaultTabComponent:"tab",
         createTabComponent:({id}) => {
-            const element = h("div",{class:"dv-default-tab",data:{tab:id}},known.get(id)?.title ?? "");
+            const titleText = h("span",{class:"dv-tab-title"},known.get(id)?.title ?? "");
+            const element = h("div",{class:"dv-default-tab",data:{tab:id}},titleText);
             if (id !== sessionPanel.id) {
-                const button = bare({class:"icon",ariaLabel:(known.get(id)?.title ?? "탭") + " 닫기",onclick(event) {
+                const button = bare({class:"icon",ariaLabel:(known.get(id)?.title || "탭") + " 닫기",onclick(event) {
                     // The list of the tabs that have no room closes with every click in it. This says that the click does not mean the tab.
                     event.preventDefault();
                     void close(id);
@@ -280,7 +287,7 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
     });
     look();
 
-    function resize() {
+    function resize(doSettle = true) {
         if (!active || !root.clientWidth || !root.clientHeight) return;
         const next = root.clientWidth < 680;
         // One group over the whole area hides what changed in it from the arrangement.
@@ -322,7 +329,7 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
             const front = again.group.activePanel?.id;
             if (front) parts.get(front)?.host.enlarged(true);
         }
-        settle();
+        if (doSettle) settle();
     }
     /** The tab in front stays in sight when the strip gets narrower, also through the count of hidden tabs at its end. */
     const strips = new ResizeObserver(changed => {
@@ -333,7 +340,7 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
     dock.groups.forEach(follow);
     dock.onDidAddGroup(follow);
     dock.onDidRemoveGroup(group => { const tabs = strip(group); if (tabs) strips.unobserve(tabs); });
-    const observer = new ResizeObserver(resize);
+    const observer = new ResizeObserver(() => resize());
     observer.observe(root);
     document.addEventListener("visibilitychange",sync);
     // The others have their size again. That is not a change of the user, but the window may be another one by now.
@@ -361,7 +368,10 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
                 if (title === undefined || title === panel.title) continue;
                 panel.setTitle(title);
                 const label = root.querySelector<HTMLElement>(`[data-tab="${CSS.escape(panel.id)}"]`);
-                if (label) label.firstChild!.textContent = title;
+                const titleNode = label?.querySelector<HTMLElement>(".dv-tab-title");
+                if (titleNode) titleNode.textContent = title;
+                const closeBtn = label?.querySelector<HTMLElement>("button.icon");
+                if (closeBtn) closeBtn.ariaLabel = (title || "탭") + " 닫기";
             }
             // Not a change of the user: the place of such a panel stays in the saved arrangement.
             changing = true;
@@ -377,7 +387,7 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
             scope = next;
             const first = !active;
             active = true;
-            if (first) resize();
+            if (first) resize(false);
             const session = dock.getPanel(sessionPanel.id);
             // Before the panels learn about the choice: the terminal takes the focus last.
             if (front && session) activate(session);

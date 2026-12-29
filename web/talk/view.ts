@@ -103,7 +103,9 @@ function createRooms() {
         const name = names.known(session);
         return name && name.since >= (store.known(name.key)?.since ?? 0) ? name.key : session;
     }
-    return {rooms,pins,views,keyOfSession,
+    const failedToasts = new Map<string,() => void>();
+    const clearFailed = (id: string) => { failedToasts.get(id)?.(); failedToasts.delete(id); };
+    return {rooms,pins,views,keyOfSession,failedToasts,clearFailed,
         /** This session shows the conversation with that key now, and the one before it does no longer. */
         shows(session: string, key: string) {
             if (keyOfSession(session) === key) return;
@@ -116,7 +118,7 @@ function createRooms() {
             delete rooms.known(key)?.project;
         },
         move(from: string, to: string) { laterKeys.set(from,to); names.each(name => { if (name.key === from) name.key = to; }); rooms.move(from,to); },
-        end() { rooms.each(r => { r.files.forEach(release); }); rooms.end(); pins.end(); names.end(); }};
+        end() { for (const close of failedToasts.values()) close(); failedToasts.clear(); rooms.each(r => { r.files.forEach(release); }); rooms.end(); pins.end(); names.end(); }};
 }
 let shared: ReturnType<typeof createRooms> | undefined, talks = 0;
 function release(f: Given) { f.stop.abort(); if (f.url && !f.path) URL.revokeObjectURL(f.url); }
@@ -152,7 +154,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     /** Stand above and below the place where the user writes. */ above?: HTMLElement; below?: HTMLElement;
     /** Shown below steps that did something elsewhere. `key` changes with what they say. */ cards?(steps: Extract<Part,{kind: "steps"}>["steps"]): {key: string; elements(): HTMLElement[]} | undefined;
     /** The conversation that a file shown here came from. What the user says about it goes there. */ source?(session: string): Source | undefined}) {
-    const conversations = shared ??= createRooms(), {rooms,pins:drafts,keyOfSession} = conversations;
+    const conversations = shared ??= createRooms(), {rooms,pins:drafts,keyOfSession,failedToasts,clearFailed} = conversations;
     /** The conversation that is drawn here. */
     let here = "";
     // What is on screen has only another name, so nobody is disturbed who is typing.
@@ -240,8 +242,8 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                 mine.answer = {...answer,entries:answer.entries ?? before?.entries ?? [],more:answer.more ?? before?.more,missed:answer.missed ?? before?.missed,asks:answer.asks ?? before?.asks,shown:answer.shown ?? before?.shown};
                 mine.listened ||= answer.listens;
                 // The answer to it was lost, but the server has it.
-                for (const s of answer.said) { const own = mine.own.get(s.id); if (own) { own.sent = true; delete own.failed; } }
-                for (const id of [...answer.entered,...answer.taken ?? []]) if (!answer.said.some(s => s.id === id)) mine.own.delete(id);
+                for (const s of answer.said) { clearFailed(s.id); const own = mine.own.get(s.id); if (own) { own.sent = true; delete own.failed; } }
+                for (const id of [...answer.entered,...answer.taken ?? []]) { clearFailed(id); if (!answer.said.some(s => s.id === id)) mine.own.delete(id); }
                 // The conversation shows only its last part, so what arrived must not be looked for again later.
                 for (const own of mine.own.values()) if (own.opens && beganOtherwise(own,mine.answer)) delete own.opens;
                 const left = new Set(pending(mine.own.values(),mine.answer).map(o => o.id));
@@ -366,19 +368,25 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     }
     /** The same ID is the same message, so sending it again never makes two of it. */
     async function say(id: string, text: string, {mine,of,open}: Target, tool = mine().own.get(id)?.tool ?? open?.tool): Promise<boolean> {
+        clearFailed(id);
         const own: Own = {id,text,at:Date.now(),sent:false,...(open ? {opens:true,...(tool ? {tool} : {})} : {})};
         mine().own.set(id,own);
         rooms.save();
         draw(room() === mine());
         // If the page ends now, the next one must not offer the words as if they had never been sent.
         await settled();
+        const sessionName = of.session ? app.sessionName?.(of.project,of.session) : undefined;
+        const aboutText = sessionName ? `세션 ‘${sessionName}’에 보낸 말` : "세션에 보낸 말";
         let failure: ReturnType<typeof explain>, ok = false;
         try {
-            const {value} = await app.change<unknown>({about:"세션에 보낸 말",of,shown:() => !disposed && visible && !root.hidden && room() === mine(),done:() => undefined,async run(send) {
-                try { return await (open ? open.say(id,text,send,tool) : send("talkSay",{...of,requestId:id,text})); }
-                // Read here, because a failure that the page has told elsewhere has no words any more.
-                catch (error) { failure = explain(error); throw error; }
-            }});
+            const {value} = await app.change<unknown>({about:aboutText,of,shown:() => !disposed && visible && !root.hidden && room() === mine(),done:() => undefined,
+                go:{label:of.session ? "세션 열기" : "프로젝트 열기",run:() => { failedToasts.delete(id); return app.select({project:of.project,...(of.session ? {session:of.session} : {})}); }},
+                failedKey:"talk-fail:" + id,onTold:close => { failedToasts.set(id,close); },
+                async run(send) {
+                    try { return await (open ? open.say(id,text,send,tool) : send("talkSay",{...of,requestId:id,text})); }
+                    // Read here, because a failure that the page has told elsewhere has no words any more.
+                    catch (error) { failure = explain(error); throw error; }
+                }});
             ok = true;
             own.arrived = true;
             if (open) own.session = value as string;
@@ -413,6 +421,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             }
         } catch (error) { app.failed(error,{about:"‘보낸 말 지우기’:"}); return false; }
         mine().own.delete(own.id);
+        clearFailed(own.id);
         rooms.save();
         return true;
     }
@@ -449,13 +458,46 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     interface Seen { path: string; pins: readonly Pin[] }
     /** Pictures that stand together, each a button that opens it. */
     function inRow(all: Seen[], from?: string) {
+        const ofProject = about().project;
         return all.map(({path,pins}) => {
             // What an earlier page wrote about it is there then before the picture is opened.
             drafts.known(keyOf(path));
-            const place = bare({class:"talk-picture",tip:nameOf(path) + "\n크게 보고 코멘트 남기기",ariaLabel:nameOf(path) + " 크게 보기" + (pins.length ? ", 코멘트 " + pins.length + "개" : ""),disabled:true,data:{key:"picture " + keyOf(path)},onclick:() => void open()},nameOf(path));
+            const openTip = nameOf(path) + "\n크게 보고 코멘트 남기기";
+            const openLabel = nameOf(path) + " 크게 보기" + (pins.length ? ", 코멘트 " + pins.length + "개" : "");
+            const retryLabel = nameOf(path) + " 다시 불러오기";
+            const place = bare({class:"talk-picture",tip:openTip,ariaLabel:openLabel,disabled:true,data:{key:"picture " + keyOf(path)},onclick:() => void open()},nameOf(path));
+            let failed = false, loading = false;
+            async function loadThumb(retry = false) {
+                if (loading) return;
+                loading = true;
+                failed = false;
+                if (retry) place.setAttribute("aria-busy","true"); else place.disabled = true;
+                place.replaceChildren(nameOf(path));
+                try {
+                    const url = await urlOf(path,ofProject);
+                    if (disposed) return;
+                    if (url) {
+                        place.disabled = false;
+                        place.ariaLabel = openLabel;
+                        setTip(place,openTip);
+                        place.replaceChildren(h("img",{src:url,alt:""}),...pins.map((p,i) => pinMark(p,i + 1)));
+                    } else {
+                        failed = true;
+                        place.disabled = false;
+                        place.ariaLabel = retryLabel;
+                        setTip(place,retryLabel);
+                        place.replaceChildren(nameOf(path) + " (다시 불러오기)");
+                    }
+                } finally {
+                    loading = false;
+                    place.removeAttribute("aria-busy");
+                }
+            }
             async function open() {
-                const forHere = here, ofTarget = target(), ofProject = ofTarget.of.project, to = receiver(from,ofTarget);
-                const urls = await Promise.all(all.map(p => urlOf(p.path,ofProject))), there = all.flatMap((p,i) => urls[i] ? [{...p,url:urls[i]!}] : []);
+                if (loading) return;
+                if (failed) { await loadThumb(true); return; }
+                const forHere = here, ofTarget = target(), targetProject = ofTarget.of.project, to = receiver(from,ofTarget);
+                const urls = await Promise.all(all.map(p => urlOf(p.path,targetProject))), there = all.flatMap((p,i) => urls[i] ? [{...p,url:urls[i]!}] : []);
                 const index = there.findIndex(p => p.path === path);
                 if (disposed || here !== forHere || index < 0) return;
                 openPictures(app,there.map(p => {
@@ -464,7 +506,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                 }),index,to,drafts.save,() => { if (!disposed) goOn(place,log,log); });
             }
             sizes?.observe(place);
-            void urlOf(path).then(url => { if (!disposed && url) { place.disabled = false; place.replaceChildren(h("img",{src:url,alt:""}),...pins.map((p,i) => pinMark(p,i + 1))); } });
+            void loadThumb();
             return place;
         });
     }
@@ -618,7 +660,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         const asks = runs && session?.activity?.state === "waiting", waits = asks && isPatient(!now.asks?.length), begins = runs && !now.asks?.length && (asks || session?.activity === undefined && Date.now() - (session?.createdAt ?? 0) < 300_000);
         const open = pending(mine.own.values(),now), isOpen = new Set(open.map(o => o.id)), arrived = [...mine.own.values()].filter(o => o.left && !isOpen.has(o.id));
         // It had arrived before the earlier page ended.
-        for (const own of arrived) mine.own.delete(own.id);
+        for (const own of arrived) { mine.own.delete(own.id); clearFailed(own.id); }
         if (arrived.length) rooms.save();
         for (const own of open) putOwn(own,{canSay,begins,waits,runs,listens:now.listens,busy:now.busy});
         for (const ask of now.asks ?? []) put("ask:" + ask.id,"",() => cardOf(ask));

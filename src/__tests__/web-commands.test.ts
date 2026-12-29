@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { sessionCommands } from "../../web/app/commands.js";
+import { archivedCommands, sessionCommands } from "../../web/app/commands.js";
 import { keys, search } from "../../web/app/search.js";
 
 const item = (label: string, hint = "") => ({label,hint});
@@ -43,4 +43,26 @@ it("offers the sessions of the current project first and leaves out archived pro
     list[4].run();
     expect(shown).toEqual([{project:"a",session:"a1"}]);
     expect(made).toEqual([undefined,"b"]);
+});
+
+it("offers archived projects and archived sessions via archivedCommands", () => {
+    const shown: unknown[] = [], loaded: string[] = [];
+    const store = {
+        view:() => ({project:"a"}),show:(view: unknown) => { shown.push(view); },loadSessions:async (id: string) => { loaded.push(id); },
+        projects:() => [
+            {id:"a",name:"alpha",archived:false},
+            {id:"c",name:"old-proj",archived:true},
+            {id:"d",name:"loose",archived:true,loose:true},
+        ],
+        rows:(project: string) => ({active:[],archived:project === "a" ? [{session:{id:"s-arch",title:"옛 대화",source:"ccc",state:"exited",completed:true,refs:{runtime:"claude"}},depth:0}] : []}),
+    } as unknown as Parameters<typeof archivedCommands>[0];
+    const items = archivedCommands(store);
+    expect(items.map(i => [i.label,i.hint,i.archived])).toEqual([
+        ["old-proj","보관한 프로젝트",true],
+        ["옛 대화","alpha · 보관됨",true],
+    ]);
+    items[0].run();
+    items[1].run();
+    expect(shown).toEqual([{project:"c"},{project:"a",session:"s-arch"}]);
+    expect(loaded).toEqual(["c"]);
 });
