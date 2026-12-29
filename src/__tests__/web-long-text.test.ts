@@ -103,7 +103,7 @@ it("says that a text is too long for a session instead of cutting it", async () 
     type(field,long.slice(5));
     labelled(root,"보내기").press();
     await settle();
-    expect(say).toHaveBeenCalledWith(expect.any(String),long.slice(5),expect.any(Function),undefined);
+    expect(say).toHaveBeenCalledWith(expect.any(String),long.slice(5),expect.any(Function));
     talk.dispose();
 });
 
@@ -163,7 +163,7 @@ it("keeps saying that the words go with the start while the program looks as if 
 });
 
 it("shows what was written and not sent wherever the same conversation is open", async () => {
-    const change = createChange({allow:async () => false,failed() {},say() {},send:(async () => { throw new RequestError("limit","자리가 없습니다."); }) as never,tell() {},projectName:() => undefined});
+    const change = createChange({allow:async () => false,isRead:() => false,failed() {},say() {},send:(async () => { throw new RequestError("limit","자리가 없습니다."); }) as never,tell() {},projectName:() => undefined});
     const read = {state:"1",entries:[],listens:true,busy:false,said:[],entered:[]};
     const own = {...app().app,request:(_: string, {wait}: {wait: number}) => wait ? new Promise(() => undefined) : Promise.resolve(read),change:((c: object) => change({shown:() => true,...c} as never)) as App["change"]} as App;
     const views = [0,1].map(() => createTalk(own,{terminal() {},changed() {}})), [alone,beside] = views.map(v => inPage(v.root)), field = (root: typeof alone) => labelled(root,"세션에 할 말");
@@ -276,7 +276,7 @@ it("keeps what is being written in sight when nothing can be said any more", () 
 
 it("says at the message why it was not sent, and nowhere else while the user looks at it", async () => {
     const failed = vi.fn(), refuse = async () => { throw new RequestError("limit","자리가 없습니다."); };
-    const change = createChange({allow:async () => false,failed,say() {},send:refuse as never,tell() {},projectName:() => undefined});
+    const change = createChange({allow:async () => false,isRead:() => false,failed,say() {},send:refuse as never,tell() {},projectName:() => undefined});
     // As the host of a panel that shows the project and not this session.
     const own = {...app().app,request:() => new Promise(() => undefined),change:((c: object) => change({shown:() => false,...c} as never)) as App["change"]} as App;
     const talk = createTalk(own,{terminal() {},changed() {}}), root = inPage(talk.root);

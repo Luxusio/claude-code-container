@@ -1,6 +1,7 @@
 import type { Row, Stash, Status } from "../../src/git/domain/model";
+import { explain } from "../app/errors";
 import { checkbox, field, input, type MenuItem } from "../ui";
-import { ignoredOnUnstage, maybeDone } from "./folder";
+import { ignoredOnUnstage, listFiles, maybeDone } from "./folder";
 import type { Git } from "./git";
 import { short } from "./words";
 
@@ -28,7 +29,8 @@ export class Stashes {
         // Every part of these files as the user saw it, also one that is not taken back.
         const of = (status: Status) => status.changes.filter(r => paths.has(r.path));
         const seen = new Map([...(folder.status ? of(folder.status) : []),...files].map(r => [r.id,r.seen]));
-        const restore = async (match: (row: Row) => boolean, report: boolean) => {
+        const restore = async (match: (row: Row) => boolean, report: boolean): Promise<boolean> => {
+            let ok = true;
             await folder.hold(async () => {
                 try {
                     await folder.change("스테이징 복구",restored => restored ? "다른 파일을 다시 스테이징했습니다." : undefined,async (send,at) => {
@@ -38,11 +40,12 @@ export class Stashes {
                             if (!back.length) return false;
                             await folder.runStep({request:{kind:"stage",files:back.map(r => r.id)},seen:Object.fromEntries(back.map(r => [r.id,r.seen]))},send,at);
                             return true;
-                        } catch (error) { if (report) throw error; return false; }
+                        } catch (error) { ok = false; if (report) throw error; return false; }
                     },undefined,target);
-                } catch (error) { if (report) git.failed(error,target,"스테이징 복구"); }
+                } catch (error) { ok = false; if (report) git.failed(error,target,"스테이징 복구"); }
                 await folder.poll(target);
             },target);
+            return ok;
         };
         /** What had to leave the stage only for this, as it is since then. */
         let away = new Map<string,string>(), names = new Set<string>(), unstaged = false, restored = false;
@@ -73,11 +76,20 @@ export class Stashes {
                 },undefined,target);
                 return value;
             } catch (error) {
+                let restoreFailed = false;
                 if (names.size && (unstaged || maybeDone(error))) {
                     restored = true;
-                    await restore(r => names.has(r.path) && r.layer !== "staged",false);
+                    restoreFailed = !await restore(r => names.has(r.path) && r.layer !== "staged",false);
                 }
-                git.failed(error,target,what);
+                if (restoreFailed) {
+                    const note = (unstaged ? "다음 파일의 스테이징이 해제된 상태입니다: " : "다음 파일의 스테이징이 해제됐을 수 있습니다: ")
+                        + listFiles(names) + ". 스테이징 상태를 확인하세요.";
+                    const base = explain(error)?.text;
+                    if (base) git.failed(error,target,what,base + " " + note);
+                    else git.tell(target,"스테이징 복구",note);
+                } else {
+                    git.failed(error,target,what);
+                }
                 return undefined;
             } finally {
                 if (unstaged && !restored) await folder.poll(target);

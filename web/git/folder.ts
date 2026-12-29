@@ -324,3 +324,8 @@ export async function ignoredOnUnstage(rows: Row[], send: Send, at: {project: st
 export const isCancelled = (error: unknown): error is RequestError => error instanceof RequestError && error.code === "cancelled";
 /** The request may have been carried out although nobody can say so. */
 export const maybeDone = (error: unknown) => mayBeDone(error) || error instanceof RequestError && error.code === "timeout";
+/** Formats affected file paths cleanly for staging-recovery notices. */
+export function listFiles(files: Iterable<string>) {
+    const all = [...files];
+    return all.length > 20 ? all.slice(0,20).join(", ") + ` 외 ${all.length - 20}개` : all.join(", ");
+}

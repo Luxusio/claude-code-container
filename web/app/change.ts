@@ -79,8 +79,8 @@ export function createStep<T>() {
 
 export interface ChangePorts extends Pick<App,"failed" | "say"> {
     send: Send;
-    /** Whether `action` only reads, so a lost response before any write means offline rather than unconfirmed. */
-    isRead?(action: string): boolean;
+    /** Whether `action` only reads, so a lost response after an earlier write means unconfirmed while a later unsent write stays offline. */
+    isRead(action: string): boolean;
     /** Automations may not work in a project yet. True: the user has just allowed it. */
     allow(send: Send, refusal: RequestError): Promise<boolean>;
     /** The name of a project, if it is known. */
@@ -90,7 +90,7 @@ export interface ChangePorts extends Pick<App,"failed" | "say"> {
 }
 /** Carries out what the user asked for, and tells the end wherever they are by then. Panels get there through their host,
  *  which knows whether they are still there. */
-export function createChange({send:request,isRead = () => false,allow,failed,say,tell,projectName}: ChangePorts): App["change"] {
+export function createChange({send:request,isRead,allow,failed,say,tell,projectName}: ChangePorts): App["change"] {
     /** Whatever the user started asks for this at most once, and then goes on. */
     const sendOne: Send = async <T>(action: string, params?: object) => {
         try { return await request<T>(action,params); }
@@ -106,8 +106,10 @@ export function createChange({send:request,isRead = () => false,allow,failed,say
             return about + (project ? " (프로젝트 " + project + ")" : "") + ": ";
         };
         let mutated: {action: string; about?: Scope} | undefined;
-        const asUnconfirmed = (error: unknown) => {
+        const asUnconfirmed = (error: unknown, action?: string) => {
             if (!mutated || !(error instanceof RequestError) || error.code !== "offline") return error;
+            const failedAction = action ?? error.action;
+            if (!failedAction || !isRead(failedAction)) return error;
             const text = "서버의 응답을 받지 못했습니다. 처리되었는지 확인하세요.";
             return new RequestError("unconfirmed",text,error.details,{kind:"unsure",action:mutated.action,about:error.about ?? mutated.about ?? of,original:text});
         };
@@ -117,7 +119,7 @@ export function createChange({send:request,isRead = () => false,allow,failed,say
                 if (!isRead(action)) mutated = {action,about:params ? aboutOf(params) : undefined};
                 return answer;
             } catch (error) {
-                throw asUnconfirmed(error);
+                throw asUnconfirmed(error,action);
             }
         };
         let value: T;

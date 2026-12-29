@@ -248,15 +248,15 @@ class GitPanel implements Panel, Git {
             : "확인이 필요해 완료하지 않았습니다. Git 화면에서 내용을 확인한 뒤 다시 실행하세요.";
         this.tell(target,what,text);
     }
-    failed(error: unknown, target?: Target, what?: string) {
+    failed(error: unknown, target?: Target, what?: string, why?: string) {
         if (wasTold(error)) return;
         if (target && !this.folder.isShown(target)) {
-            if (isCancelled(error)) this.tell(target,what ?? "Git",error.original,{kind:"info",open:false});
-            else this.app.failed(error,{about:what ? this.folder.about(what,target) + ":" : undefined,scope:{project:target.project,checkout:target.checkout}});
+            if (isCancelled(error)) this.tell(target,what ?? "Git",why ?? error.original,{kind:why ? "state" : "info",open:!!why});
+            else this.app.failed(error,{about:what ? this.folder.about(what,target) + ":" : undefined,why,scope:{project:target.project,checkout:target.checkout}});
             return;
         }
         // The user wanted it to end.
-        if (isCancelled(error)) this.message.say(error.original); else this.message.fail(error);
+        if (isCancelled(error)) this.message.say(why ?? error.original,why ? {kind:"state"} : undefined); else this.message.fail(error,{why});
     }
     private readonly start = {label:"변경 기록 시작",run:() => this.begin()};
     /** That nothing is recorded here is no failure of what was asked, and the way on is the same whoever learns it first. */

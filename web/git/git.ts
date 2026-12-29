@@ -61,7 +61,7 @@ export interface Git {
     runAll(steps: Step[], options?: {done?: string; missed?(left: Request[]): string; target?: Target; before?: Status}): Promise<boolean>;
     openFolder(checkout: string): void;
     /** Of a change. For what only reads there is `attempt`. Routes to page toast when the user left `target`. */
-    failed(error: unknown, target?: Target, what?: string): void;
+    failed(error: unknown, target?: Target, what?: string, why?: string): void;
     /** Tells the user something about `target`: in-panel when looking at it, or a page notice/toast when away. */
     tell(target: Target, what: string, text: string, options?: {kind?: "info" | "state"; open?: boolean; output?: string}): void;
     /** Reads something for the shown folder. A failure is shown with a way to read it again, by default the same `work`.

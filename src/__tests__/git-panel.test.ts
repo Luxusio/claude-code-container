@@ -652,3 +652,110 @@ it("uses before status fallback for undo (L11), skips duplicate wasTold errors (
     expect(msgFail).not.toHaveBeenCalled();
     panel.dispose();
 });
+
+it("reports affected files when staging restore fails during server restart in stash.takeBack and commit.save (R4 M7)", async () => {
+    const aUnstaged = {id:"u:a",path:"a.txt",layer:"unstaged",code:"M",seen:"1"} as Row;
+    const bStaged = {id:"s:b",path:"b.txt",layer:"staged",code:"M",seen:"2"} as Row;
+    const offline = (action: string) => new RequestError("offline","offline",undefined,{kind:"outside",action});
+
+    // 1) stash.takeBack: unstage b.txt succeeds, post-unstage gitStatus fails offline, restore gitStatus also fails offline.
+    for (const alreadyTold of [false,true]) {
+        let statusCalls = 0;
+        const failedCalls: unknown[][] = [], tellCalls: unknown[][] = [];
+        const initial = state("s1",{head:"1".repeat(40),changes:[aUnstaged,bStaged]});
+        const folder = {
+            status:initial,
+            target:() => ({project:"p",checkout:"c"}),
+            hold:async <T>(work: () => Promise<T>) => work(),
+            poll:async () => undefined,
+            runStep:async () => ({state:"done"}),
+            change:async <T>(_w: string, _d: unknown, run: (send: (a: string, p?: object) => Promise<unknown>, at: {project: string; checkout: string}) => Promise<T>) => {
+                const send = async (action: string) => {
+                    if (action === "gitStatus") {
+                        statusCalls++;
+                        if (statusCalls === 1) return initial;
+                        const err = offline("gitStatus");
+                        if (alreadyTold && statusCalls === 2) markTold(err);
+                        throw err;
+                    }
+                    return {};
+                };
+                return {value:await run(send,{project:"p",checkout:"c"}),told:false};
+            },
+        };
+        const git = {
+            full:true,
+            folder,
+            failed:(...args: unknown[]) => { failedCalls.push(args); },
+            tell:(...args: unknown[]) => { tellCalls.push(args); },
+            ask:vi.fn(),
+        };
+        await new Stashes(git as unknown as Git).takeBack([aUnstaged]);
+        if (!alreadyTold) {
+            expect(failedCalls).toHaveLength(1);
+            expect(String(failedCalls[0][3])).toContain("b.txt");
+            expect(String(failedCalls[0][3])).toContain("스테이징이 해제된 상태입니다");
+        } else {
+            expect(tellCalls).toHaveLength(1);
+            expect(tellCalls[0][1]).toBe("스테이징 복구");
+            expect(String(tellCalls[0][2])).toContain("b.txt");
+            expect(String(tellCalls[0][2])).toContain("스테이징이 해제된 상태입니다");
+        }
+    }
+
+    // 2) commit.save (simple view): stage a.txt succeeds, post-stage gitStatus fails offline, restore unstageMatching gitStatus also fails offline.
+    for (const alreadyTold of [false,true]) {
+        let statusCalls = 0;
+        const failedCalls: unknown[][] = [], tellCalls: unknown[][] = [];
+        const initial = state("s2",{head:"1".repeat(40),changes:[aUnstaged]});
+        const folder = {
+            checkout:"c",
+            scope:{project:"p",checkout:"c"},
+            status:initial,
+            blocked:"",
+            busy:false,
+            target:() => ({project:"p",checkout:"c"}),
+            hold:async <T>(work: () => Promise<T>) => work(),
+            poll:async () => undefined,
+            runStep:async () => ({state:"done"}),
+            change:async <T>(_w: string, _d: unknown, run: (send: (a: string, p?: object) => Promise<unknown>, at: {project: string; checkout: string}) => Promise<T>) => {
+                const send = async (action: string) => {
+                    if (action === "gitStatus") {
+                        statusCalls++;
+                        if (statusCalls === 1) return initial;
+                        const err = offline("gitStatus");
+                        if (alreadyTold && statusCalls === 2) markTold(err);
+                        throw err;
+                    }
+                    return {};
+                };
+                return {value:await run(send,{project:"p",checkout:"c"}),told:false};
+            },
+        };
+        const git = {
+            full:false,
+            folder,
+            choices:{change:() => undefined,now:() => () => true},
+            held:(work: () => void) => { work(); },
+            message:{say:vi.fn()},
+            failed:(...args: unknown[]) => { failedCalls.push(args); },
+            tell:(...args: unknown[]) => { tellCalls.push(args); },
+            ask:vi.fn(),
+        };
+        const box = new CommitBox(git as unknown as Git);
+        box.draw();
+        (box as unknown as {message: HTMLTextAreaElement}).message.value = "저장";
+        await (box as unknown as {save(): Promise<void>}).save();
+        box.end();
+        if (!alreadyTold) {
+            expect(failedCalls).toHaveLength(1);
+            expect(String(failedCalls[0][3])).toContain("a.txt");
+            expect(String(failedCalls[0][3])).toContain("스테이징된 상태로 남아 있습니다");
+        } else {
+            expect(tellCalls).toHaveLength(1);
+            expect(tellCalls[0][1]).toBe("스테이징 해제");
+            expect(String(tellCalls[0][2])).toContain("a.txt");
+            expect(String(tellCalls[0][2])).toContain("스테이징된 상태로 남아 있습니다");
+        }
+    }
+});

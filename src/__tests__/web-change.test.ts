@@ -42,7 +42,7 @@ describe("a change that outlives its panel", () => {
         };
         const ports = {failed,say} as unknown as Pick<App,"failed" | "say">;
         base = {...ports,request:send,onEvents:() => () => undefined,
-            change:createChange({allow:(...args) => allow(...args),...ports,send:send as never,tell,projectName:id => id === "p1" ? "shop" : undefined})} as unknown as App;
+            change:createChange({allow:(...args) => allow(...args),isRead:() => false,...ports,send:send as never,tell,projectName:id => id === "p1" ? "shop" : undefined})} as unknown as App;
     });
     afterEach(() => { vi.unstubAllGlobals(); });
     async function open(over = base, scope = {project:"p1"}) {
@@ -181,6 +181,22 @@ describe("a change that outlives its panel", () => {
             await send("dashboardSave");
             throw offline("dashboardList");
         }})).rejects.toMatchObject({code:"unconfirmed",kind:"unsure",action:"dashboardSave"});
+        // Post-mutation write (not a read) failing offline stays offline with its own action (R4 M8).
+        await expect(runChange({about:"자동화",done:() => undefined,async run(send) {
+            await send("dashboardSave");
+            throw offline("automationStart");
+        }})).rejects.toMatchObject({code:"offline",kind:"outside",action:"automationStart"});
+        const runChange2 = createChange({
+            send:(async (action: string) => {
+                if (action === "automationStart") throw offline("automationStart");
+                return {ok:true};
+            }) as never,
+            isRead:a => reads.has(a),allow:async () => false,failed:vi.fn(),say:vi.fn(),tell:vi.fn(),projectName:() => undefined,
+        });
+        await expect(runChange2({about:"자동화",done:() => undefined,async run(send) {
+            await send("automationActivate");
+            await send("automationStart");
+        }})).rejects.toMatchObject({code:"offline",kind:"outside",action:"automationStart"});
         // Concurrent runs do not share mutated state.
         let release!: () => void;
         const held = new Promise<void>(r => { release = r; });

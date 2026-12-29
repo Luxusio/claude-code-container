@@ -1,8 +1,9 @@
 import type { CommitDetail, Row, Status } from "../../src/git/domain/model";
 import { createTexts } from "../app/drafts";
+import { explain } from "../app/errors";
 import { button, checkbox, h, iconButton, setButton, textarea } from "../ui";
 import { isPartial, isWork } from "./facts";
-import { ignoredOnUnstage, maybeDone, type Target } from "./folder";
+import { ignoredOnUnstage, listFiles, maybeDone, type Target } from "./folder";
 import type { Git } from "./git";
 import { short } from "./words";
 
@@ -173,11 +174,20 @@ export class CommitBox {
                 },undefined,target);
                 return value;
             } catch (error) {
+                let restoreFailed = false;
                 if (fresh.size && (staged || maybeDone(error))) {
                     restored = true;
-                    await this.unstageMatching(r => r.layer === "staged" && fresh.has(r.path),target,false);
+                    restoreFailed = !await this.unstageMatching(r => r.layer === "staged" && fresh.has(r.path),target,false);
                 }
-                this.git.failed(error,target,"변경 저장");
+                if (restoreFailed) {
+                    const note = (staged ? "다음 파일이 스테이징된 상태로 남아 있습니다: " : "다음 파일이 스테이징된 상태로 남아 있을 수 있습니다: ")
+                        + listFiles(fresh) + ". Git 전체 보기에서 스테이징 상태를 확인하세요.";
+                    const base = explain(error)?.text;
+                    if (base) this.git.failed(error,target,"변경 저장",base + " " + note);
+                    else this.git.tell(target,"스테이징 해제",note);
+                } else {
+                    this.git.failed(error,target,"변경 저장");
+                }
                 return undefined;
             } finally {
                 if (staged && !restored) await folder.poll(target);
@@ -201,8 +211,9 @@ export class CommitBox {
         own.clear();
         return this.unstageMatching(r => putBack.get(r.id) === r.seen,target,true);
     }
-    private async unstageMatching(match: (row: Row) => boolean, target: Target, report: boolean) {
+    private async unstageMatching(match: (row: Row) => boolean, target: Target, report: boolean): Promise<boolean> {
         const {folder} = this.git;
+        let ok = true;
         await folder.hold(async () => {
             try {
                 await folder.change("스테이징 해제",() => undefined,async (send,at) => {
@@ -211,11 +222,12 @@ export class CommitBox {
                         const left = fresh.changes.filter(match);
                         if (!left.length) return;
                         await folder.runStep({request:{kind:"unstage",files:left.map(r => r.id)},seen:Object.fromEntries(left.map(r => [r.id,r.seen]))},send,at);
-                    } catch (error) { if (report) throw error; }
+                    } catch (error) { ok = false; if (report) throw error; }
                 },undefined,target);
-            } catch (error) { if (report) this.git.failed(error,target,"스테이징 해제"); }
+            } catch (error) { ok = false; if (report) this.git.failed(error,target,"스테이징 해제"); }
             await folder.poll(target);
         },target);
+        return ok;
     }
     /** `ctx`: captured context when `save()` already staged files before committing. */
     private commit(look = false, ctx?: {asked: Status; status: Status; target: Target; place: string; message: string; amend: boolean; full: boolean; ended: (lost?: boolean) => unknown; onDone: () => void; onLost: () => void}) {

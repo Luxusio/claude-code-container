@@ -217,9 +217,9 @@ export const parts = {
         assert.ok(earlier < row,"then the earlier output: " + earlier);
         await pull(320,20);
         await pull(320,20);
-        const [afterEnd,afterRow] = await place();
-        assert.equal(afterEnd,0);
-        assert.ok(Math.abs(afterRow - row) <= 1,"back at the end: " + afterRow + " vs " + row);
+        // Native scrollTop -> xterm handoff depends on compositor commit timing, so returning to the exact end needs margin beyond equal travel.
+        await pull(320,20);
+        assert.deepEqual(await place(),[0,row]);
     },
     async "what is typed before the first answer reaches the program in its order, also when this window first has to ask for the input"(t) {
         const typed = async () => (await t.calls("sessionInput")).map(c => c.params.data).join("");

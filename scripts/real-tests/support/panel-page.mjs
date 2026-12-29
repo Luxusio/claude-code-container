@@ -1,9 +1,44 @@
 // One panel of the page with a stand-in for the server.
+import { mkdtempSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { build } from "esbuild-wasm";
 import { pageStyles } from "../../lib/page-styles.mjs";
 
+async function serverReads() {
+    const built = await build({
+        stdin:{
+            contents:`import { features } from "./src/server/composition/features.ts";
+import { createPageFeature } from "./src/web/presentation/feature.ts";
+import { createFileFeature } from "./src/files/presentation/feature.ts";
+import { requestKinds } from "./src/server/presentation/api.ts";
+const nothing = new Proxy(() => undefined,{apply:() => nothing,get:(_t,k) => k === Symbol.toPrimitive ? () => "" : k === "then" ? undefined : nothing});
+export const reads = [...requestKinds([createPageFeature(),createFileFeature,...features].map(create => create(nothing))).entries()].filter(([,k]) => k === "reading").map(([name]) => name);`,
+            resolveDir:".",
+            loader:"ts",
+        },
+        bundle:true,write:false,platform:"node",format:"cjs",packages:"external",target:"es2022",logLevel:"error",
+        define:{"import.meta.url":JSON.stringify(pathToFileURL(join(process.cwd(),"src/server/composition/features.ts")).href)},
+    });
+    const home = mkdtempSync(join(tmpdir(),"ccc-panel-reads-"));
+    const prevHome = process.env.HOME, prevUser = process.env.USERPROFILE, prevTest = process.env.CCC_TEST_HOME;
+    process.env.HOME = process.env.USERPROFILE = process.env.CCC_TEST_HOME = home;
+    try {
+        const mod = {exports:{}};
+        new Function("require","module","exports",built.outputFiles[0].text)(createRequire(import.meta.url),mod,mod.exports);
+        return mod.exports.reads;
+    } finally {
+        if (prevHome === undefined) delete process.env.HOME; else process.env.HOME = prevHome;
+        if (prevUser === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = prevUser;
+        if (prevTest === undefined) delete process.env.CCC_TEST_HOME; else process.env.CCC_TEST_HOME = prevTest;
+        rmSync(home,{recursive:true,force:true});
+    }
+}
+
 /** Runs in the page. `held` has what the server was asked and has not answered. */
-const entry = `
+const entry = readList => `
 import { createChange } from "./web/app/change";
 import { aboutOf, RequestError } from "./web/app/contract";
 import { explain } from "./web/app/errors";
@@ -54,9 +89,10 @@ const fail = (error,more = {}) => {
         more.onTold?.(close);
     }
 };
+const reads = new Set(${JSON.stringify(readList)});
 const app = {request:send,say,failed:fail,sessionName:(project,id) => store.session(project,id)?.title,confirm:async question => { said.push("? " + question.title); globalThis.t.questions.push(question.text); return globalThis.t.agrees; },select:scope => opened.push(["select",scope]),
     open:(panel,scope,options) => opened.push(options ? [panel,scope,options] : [panel,scope]),onEvents(types,handle) { const one = {types,handle}; listeners.add(one); return () => listeners.delete(one); },
-    change:createChange({send,allow:async () => false,failed:fail,say,projectName:id => id,tell(content,key) {
+    change:createChange({send,isRead:action => reads.has(action),allow:async () => false,failed:fail,say,projectName:id => id,tell(content,key) {
         said.push(content.text);
         const {next,...rest} = content;
         let close = () => undefined;
@@ -197,7 +233,8 @@ globalThis.t = {calls,said,failures,named,opened,questions:[],agrees:true,
 
 export async function openPanels(browser) {
     const common = {bundle:true,write:false,target:"es2022",logLevel:"error"};
-    const script = await build({...common,stdin:{contents:entry,resolveDir:".",loader:"ts"},platform:"browser",format:"iife",plugins:[pageStyles]});
+    const readList = await serverReads();
+    const script = await build({...common,stdin:{contents:entry(readList),resolveDir:".",loader:"ts"},platform:"browser",format:"iife",plugins:[pageStyles]});
     const style = await build({...common,entryPoints:["web/app/app.css"]});
     const html = `<!doctype html><html lang="ko"><meta charset="utf-8"><style>${style.outputFiles[0].text}</style><div id="panel" style="position:fixed;inset:0;display:flex;flex-direction:column"></div></html>`;
     return async () => {
