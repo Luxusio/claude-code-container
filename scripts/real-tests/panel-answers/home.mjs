@@ -228,10 +228,14 @@ export const parts = {
         await begin(t,{homes:[home("one"),home("two")]});
         await t.on("dashboardSave",{answer:{}});
         await t.on("appletRemove",{answer:{}});
+        await t.on("appletList",{answer:{applets:[]}});
+        await t.on("dashboardList",{answer:{items:["one","two"].map(id => home(id,{doc:doc(id,{widgets:[]})})),selected:"one"}});
         await t.page.getByRole("button",{name:"요약 메뉴"}).click();
         await t.page.getByRole("menuitem",{name:"앱 삭제"}).click();
         await t.settle();
         assert.deepEqual((await t.calls("dashboardSave")).map(c => [c.params.id,c.params.doc.widgets.length]),[["one",0],["two",0]]);
+        assert.equal(await t.page.getByRole("button",{name:"요약 메뉴"}).count(),0);
+        assert.equal(await t.page.evaluate(() => !!document.activeElement.closest(".tile")),true);
     },
     async "an arrangement that somebody else changed meanwhile can still be saved"(t) {
         await begin(t);
@@ -276,6 +280,14 @@ export const parts = {
         await t.page.getByRole("button",{name:"취소"}).click();
         await t.settle();
         assert.equal(await label(),"할 일 추가");
+    },
+    async "an app that was opened gives the focus back to the button that opened it"(t) {
+        await begin(t);
+        await t.page.getByRole("button",{name:"요약 펼치기"}).click();
+        await t.page.locator(".tile[data-open]").waitFor();
+        await t.page.keyboard.press("Escape");
+        await t.settle();
+        assert.equal(await t.page.evaluate(() => document.activeElement.ariaLabel),"요약 펼치기");
     },
     async "the focus stays in an app that is made anew, and with the editor of the dashboards"(t) {
         await begin(t);
@@ -396,6 +408,8 @@ export const parts = {
         const inputs = t.page.locator(".applet-making .applet-inputs");
         await inputs.waitFor();
         assert.ok(await inputs.evaluate(e => e.clientHeight >= e.scrollHeight && e.clientHeight > 100));
+        // What an agent wrote for another one is read before the app is added.
+        assert.ok(await t.page.locator(".applet-work p").evaluate(e => e.getBoundingClientRect().bottom <= e.closest(".tile").querySelector(".applet-making>.applet-foot").getBoundingClientRect().top));
         assert.ok(await t.page.getByRole("button",{name:"홈에 추가"}).evaluate(e => { const r = e.getBoundingClientRect(), tile = e.closest(".tile").getBoundingClientRect(); return r.bottom <= tile.bottom; }));
     },
     async "the wish to arrange the page waits until the page is there"(t) {

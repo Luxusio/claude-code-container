@@ -111,9 +111,9 @@ export function mountMaking(root: HTMLElement, app: App, making: Making, {replac
             if (!s) return body.replaceChildren();
             // The agent that designs it says nothing about who will do the work.
             const draft = s.draft && {...s.draft,runtime:usual()};
-            if (draft) return body.replaceChildren(picture(draft),
-                // An agent wrote it, and a press on the button will do it.
-                h("div",{class:"applet-work"},h("h3",{},"맡길 일"),h("p",{},"skill" in draft.work ? "실행하는 스킬: " + skillName(draft.work.skill) : draft.work.task)),
+            if (draft) return body.replaceChildren(
+                // An agent wrote it, and a press on the button will do it. So it comes first, where it is seen without scrolling.
+                h("div",{class:"applet-work"},h("h3",{},"맡길 일"),h("p",{},"skill" in draft.work ? "실행하는 스킬: " + skillName(draft.work.skill) : draft.work.task)),picture(draft),
                 h("div",{class:"applet-foot"},button("버리기",remove,{kind:"quiet"}),
                 button("고치기",() => void editApplet(app,draft,{title:"홈에 앱 추가",about:session,action:"홈에 추가",open:true,save:add})),
                 button("홈에 추가",async () => { try { await add(draft); } catch (error) { if (!(error instanceof RequestError && error.code === "trust-needed")) app.failed(error); } },{kind:"main"})));
