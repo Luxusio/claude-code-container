@@ -122,6 +122,8 @@ globalThis.t = {calls,said,failures,opened,agrees:true,
         one.show(session);
         one.setVisible(true);
     },
+    /** What a session works on, in the heading. */
+    async taskLine(at) { const line = (await import("./web/tasks/line")).createTaskLine(app); root.append(line.root); line.show(at); line.setVisible(true); },
     newSession(id,like) { void createSession(app,id,like); },
     newProject() { void createProject(app); },
     relink(id,checkout) { void connectFolder(app,store.project(id),checkout); },
@@ -166,13 +168,24 @@ export async function openPanels(browser) {
         const t = name => (...given) => page.evaluate(([to,all]) => globalThis.t[to](...all),[name,given]);
         /** What was asked with this name, the earliest first. */
         const calls = action => page.evaluate(wanted => globalThis.t.calls.filter(c => c.action === wanted).map(({number,params,open,gone}) => ({number,params,open:!!open,gone:!!gone})),action);
-        return {page,errors,calls,...Object.fromEntries(["state","on","answer","fail","tell","panel","edit","add","put","scope","visible","close","dirty","talk","talkOf","threads","sidebar","go","toast","pluginView","terminal","newSession","relink","row","dock","dockOpen","settings","leaveMenu","bell","beside","projects","newHome","newProject","changed","surface"].map(name => [name,t(name)])),
+        return {page,errors,calls,...Object.fromEntries(["state","on","answer","fail","tell","panel","edit","add","put","scope","visible","close","dirty","talk","talkOf","threads","sidebar","go","toast","pluginView","terminal","newSession","relink","row","dock","dockOpen","settings","leaveMenu","bell","beside","projects","newHome","newProject","changed","surface","taskLine"].map(name => [name,t(name)])),
             said:() => page.evaluate(() => globalThis.t.said), failures:() => page.evaluate(() => globalThis.t.failures), opened:() => page.evaluate(() => globalThis.t.opened),
             agrees:yes => page.evaluate(value => { globalThis.t.agrees = value; },yes),
             /** The next one that waits for its answer. */
             async open(action,at = 0) {
                 await page.waitForFunction(([wanted,which]) => globalThis.t.calls.filter(c => c.action === wanted && c.open && !c.gone).length > which,[action,at]);
                 return (await calls(action)).filter(c => c.open && !c.gone)[at];
+            },
+            /** Presses with the mouse, and news of the server is drawn in the middle of it. `asked`: what is read then. */
+            async slowly(control,news,asked) {
+                const {x,y,width,height} = await control.boundingBox(), before = (await calls(asked)).length;
+                await page.mouse.move(x + width / 2,y + height / 2);
+                await page.mouse.down();
+                await news();
+                await page.waitForFunction(([wanted,count]) => { const all = globalThis.t.calls.filter(c => c.action === wanted); return all.length > count && all.every(c => !c.open); },[asked,before]);
+                await this.settle();
+                await page.mouse.up();
+                await this.settle();
             },
             /** Until everything that was answered is drawn. */
             settle:() => page.evaluate(() => new Promise(done => { setTimeout(() => requestAnimationFrame(() => done()),30); }))};

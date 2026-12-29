@@ -1,10 +1,11 @@
 import { createIntents } from "../app/change";
 import { arrange, keepPut } from "../app/dom";
 import { statusText } from "../boards/words";
-import { badge, button, details, empty, field, h, input, lateDrawing, select, setButton, textarea, toggle } from "../ui";
+import { badge, button, details, empty, field, h, input, lateDrawing, restFocus, select, setButton, textarea, toggle } from "../ui";
+import { pressing } from "../ui/organisms/late";
 import { describe, fieldsOf, isAdded, queryHelp, withValue, type Elsewhere, type Found, type Issue, type IssueRecord, type Linked, type Mapping, type MergeRequest,
     type State, type Watch } from "./model";
-import { controlOf, drawAround, keyed } from "./focus";
+import { drawAround, keyed, resting } from "./focus";
 import type { Host, View } from "./panel";
 
 type Draft = Omit<Watch,"id" | "status"> & {id?: string};
@@ -27,7 +28,7 @@ function link(text: string, address: string) {
 }
 
 export function issuesView(host: Host): View {
-    const top = h("div"), form = h("div"), list = h("div"), others = h("div");
+    const top = resting("top",h("div")), form = resting("form",h("div")), list = h("div"), others = h("div"), element = h("section",{},top,form,list,others);
     const topProblem = h("div",{class:"ig-problem"}), problem = h("div",{class:"ig-problem"});
     const merges = new Map<string,HTMLElement>();
     /** Of one issue each. They outlive the lines, which are drawn again with every change. */
@@ -91,7 +92,7 @@ export function issuesView(host: Host): View {
         if (!error) return h("p",{class:"ui-quiet"},clock(at) + " 확인 · 이슈 " + count + "개" + (complete ? "" : " 이상"));
         return h("p",{},badge("감시 오류","bad")," " + error + (nextAt ? " " + clock(nextAt) + "에 다시 확인합니다." : ""));
     }
-    const {now:drawForm,late:drawLater} = lateDrawing(form,() => drawAround(form,makeForm,() => controlOf(form,"watch")));
+    const {now:drawForm,late:drawLater} = lateDrawing(form,() => drawAround(form,makeForm));
     function makeForm() {
         if (!state || !draft)
             return form.replaceChildren(empty("연결된 이슈 서비스가 없습니다.",{action:{label:"연결 추가",run:() => host.show("connections")}}));
@@ -141,7 +142,7 @@ export function issuesView(host: Host): View {
                 d.id && h("div",{class:"ig-apart"},button("조건 삭제",() => host.act(() => removeWatch(d.id!),{place:problem,about:() => draft}),{kind:"quiet",data:{key:"remove-watch:" + d.id}}))),
             problem,status && watchStatus(status)));
     }
-    const {now:drawTop,late:drawTopLater} = lateDrawing(top,() => drawAround(top,makeTop,() => undefined));
+    const {now:drawTop,late:drawTopLater} = lateDrawing(top,() => drawAround(top,makeTop));
     function makeTop() {
         const count = (is: (r: IssueRecord) => boolean) => state!.records.filter(is).length;
         const running = count(r => r.state === "starting" || r.main === "running"), waiting = count(r => r.state === "waiting");
@@ -311,7 +312,7 @@ export function issuesView(host: Host): View {
         if (known?.key === now && [...known.element.children].includes(problemOf(id)) && (!box || box.parentNode === known.element)) return known.element;
         // It takes the focus itself when the button that had it does not fit any more.
         const element = known?.element ?? h("div",{class:"ig-item",tabIndex:-1});
-        drawAround(element,() => { arrange(element,parts(id,connection,key,r,issue)); },() => element);
+        drawAround(element,() => { arrange(element,parts(id,connection,key,r,issue)); });
         lines.set(id,{element,key:now});
         return element;
     }
@@ -324,8 +325,11 @@ export function issuesView(host: Host): View {
             actions(id,connection,key,r,issue),note && h("p",{class:"ig-wide ui-quiet"},note),
             ...(r?.checkouts ?? []).map(c => place(r!,c)),problemOf(id),r && merges.get(r.id)].filter(e => e instanceof HTMLElement);
     }
+    let isDue = false;
+    const isPressed = pressing(element,() => { if (isDue) drawList(); });
     function drawList() {
-        if (!state) return;
+        isDue = isPressed();
+        if (!state || isDue) return;
         const isInside = [list,others].some(e => e.contains(document.activeElement));
         const records = new Map(state.records.map(r => [r.id,r])), shown = new Set<string>();
         /** Its record, also one that was made after the list was read. An issue without one is known by its connection and key. */
@@ -349,12 +353,12 @@ export function issuesView(host: Host): View {
         for (const [parent,wanted] of [[list,first],[others,second]] as const) for (const [i,e] of wanted.entries()) if (e.isConnected && e.parentNode !== parent) keepPut(parent,e,parent.children[i] ?? null);
         arrange(list,first);
         arrange(others,second);
-        if (isInside && !list.contains(document.activeElement) && !others.contains(document.activeElement)) controlOf(form,"search")?.focus();
+        if (isInside && document.activeElement === document.body) restFocus(first.length ? list : others);
         const drawn = new Set<Element>([...first,...second]);
         for (const [id,{element}] of lines) if (!drawn.has(element)) lines.delete(id);
     }
     return {
-        element:h("section",{},top,form,list,others),dirty,
+        element,dirty,
         update(next) {
             const before = state;
             state = next;
