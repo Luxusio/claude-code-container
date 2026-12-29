@@ -11,7 +11,7 @@ vi.mock("../../web/terminal/pool",() => ({terminalFor:() => ({root:Object.assign
 import { createSurface } from "../../web/terminal/surface.js";
 
 const question = "Hooks need review\n› 1. Review hooks\n3. Continue without trusting", start = ">_ OpenAI Codex (v0.180.0)", list = start + "\nHooks\nLifecycle hooks from config and enabled plugins.";
-beforeEach(() => { standInPage(); vi.useFakeTimers(); vi.stubGlobal("window",globalThis); setPage({terminal:{client:"c"}} as never); });
+beforeEach(() => { standInPage(); vi.useFakeTimers(); vi.stubGlobal("window",globalThis); setPage({terminal:{client:"c"},store:{options:() => undefined}} as never); });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 /** Each screen stays for its time. Returns what the surface told: whether the user looks at the hooks. */

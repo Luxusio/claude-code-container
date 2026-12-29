@@ -71,6 +71,7 @@ it("does not go back to an older state whose answer arrives late", async () => {
 
 it("looks at the folder again as soon as the history shows another commit in use than the state, and only then", async () => {
     vi.stubGlobal("ResizeObserver",class { observe() { /* nothing has a size here */ } });
+    vi.stubGlobal("requestAnimationFrame",vi.fn());
     const poll = vi.fn(async () => undefined), choices = new Choices(() => undefined);
     let head = "one";
     const folder = {poll,signal:new AbortController().signal,status:state("s",{head:"one"}),read:async () => ({graph:"g" + head,total:0,capped:false,from:0,rows:[],head})};

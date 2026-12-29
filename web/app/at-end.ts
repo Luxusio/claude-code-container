@@ -8,7 +8,7 @@ export function atEnd(log: HTMLElement, near: number) {
         // Out of sight it has no size, and that says nothing about the place.
         if (!log.clientHeight) return;
         const now = log.scrollTop;
-        if (now < top && left() > 1) stuck = false;
+        if (now < top && left() >= 1) stuck = false;
         else if (now !== top && isNear()) stuck = true;
         top = now;
     }
