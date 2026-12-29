@@ -38,7 +38,7 @@ export const stateWords: Record<Place,string> = {elsewhere:"다른 곳에서 열
 export const isElsewhere = ({open,runs}: Pick<ShownThread,"open" | "runs">) => !!open && !runs;
 /** What the user is told about a thread, the same wherever it stands. */
 export const placeOfThread = (t: ShownThread): Place => isElsewhere(t) ? "elsewhere"
-    : t.empty && t.state !== "waiting" && t.state !== "working" ? "lost"
+    : (t.empty || t.gone) && t.state !== "waiting" && t.state !== "working" ? "lost"
     : t.state === "resting" ? t.runs ? "running" : t.unopenable ? "lost" : "resting" : t.state;
 export const wordOf = (t: ShownThread) => stateWords[placeOfThread(t)];
 /** What needs the user comes first. A group without threads is left out. */
@@ -47,7 +47,7 @@ export const groups = (threads: readonly ShownThread[]) => (["waiting","working"
     return own.length ? [{state,threads:own}] : [];
 });
 /** One line below the title. */
-export function lineOf({state,text,why,asks,words,app,unopenable,empty,failed,cut}: ShownThread) {
+export function lineOf({state,text,why,asks,words,app,unopenable,empty,gone,failed,cut}: ShownThread) {
     if (state === "waiting") return text ?? (asks?.length ? asks[0].choices?.[0]?.question ?? "허락을 기다립니다" : why === "stuck" ? "막혔습니다" : "답을 기다립니다");
     if (state === "working") return text ?? "일하는 중";
     if (text) return text;
@@ -56,6 +56,7 @@ export function lineOf({state,text,why,asks,words,app,unopenable,empty,failed,cu
     if (app) return "앱에서 나눈 대화";
     if (unopenable) return "지금 컨테이너의 도구에 없는 대화";
     if (empty) return "대화가 시작되기 전에 종료되었습니다. 터미널에서 까닭을 확인할 수 있습니다.";
+    if (gone) return "대화 기록 파일이 없어 이어갈 수 없습니다.";
     const saidLabel = words?.saidBy === "main" ? "메인 대화가 맡긴 일: " : words?.saidBy === "assistant" ? "메인 에이전트가 맡긴 일: " : "내 마지막 말: ";
     return words?.answer ? "마지막 답: " + words.answer : words?.said ? saidLabel + words.said : "";
 }

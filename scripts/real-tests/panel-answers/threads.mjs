@@ -610,12 +610,12 @@ export const parts = {
         await t.on("threadReset",{answer:null});
         await t.on("threadRead",{answer:read([thA,thB],{main:undefined})});
         await main.getByRole("button",{name:"새 대화 시작"}).click();
-        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "threadReset" && c.params.project === "p"));
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "threadReset" && c.params.project === "p" && c.params.main === "c-gone"));
         await goneBanner.waitFor({state:"hidden"});
         await field.waitFor();
         assert.equal(await picker.evaluate(e => e.value),"codex");
 
-        // R4 M9: sending in open thread a with environment-not-ready renders .thread-prepare INSIDE .thread-open (not .thread-main), visible even at 700px narrow viewport!
+        // R4 M9 + R5 M5: sending in open thread a with environment-not-ready renders .thread-prepare INSIDE .thread-open, marks row a as waiting, and relocates to .thread-main with clickable .thread-from when thread a is left!
         await t.on("threadSay",{failure:{code:"environment-not-ready",kind:"outside",text:"컨테이너가 준비되지 않았습니다."}});
         await t.on("environmentReady",{answer:{ready:false,reason:"unavailable",code:"engine-unavailable"}});
         await open("a");
@@ -623,26 +623,43 @@ export const parts = {
         await threadField.fill("스레드에서 보낸 말");
         await threadField.press("Enter");
         const cardInThread = t.page.locator(".thread-open .thread-prepare");
+        const cardInMain = t.page.locator(".thread-main .thread-prepare");
         await cardInThread.waitFor();
-        assert.equal(await t.page.locator(".thread-main .thread-prepare").count(),0,"thread container card must not appear under main");
+        assert.equal(await cardInMain.count(),0,"thread container card must stay in open thread while open");
         // Narrow viewport (700px): main is hidden, open thread card stays visible!
         await t.page.setViewportSize({width:700,height:800});
         assert.equal(await cardInThread.isVisible(),true,"thread container card stays visible on narrow window");
-        // Switching to thread b or project q hides card; returning to thread a shows it again.
+        // Wide viewport: leaving thread a to thread b moves card to .thread-main with clickable .thread-from naming 스레드 A, and row a shows waiting mark!
+        await t.page.setViewportSize({width:1200,height:800});
         await t.page.locator(".thread-head").getByRole("button",{name:"스레드 목록"}).click();
+        await t.page.locator('[data-thread="a"]').filter({hasText:"컨테이너 준비 필요"}).waitFor();
+        await cardInMain.waitFor();
+        assert.match(await cardInMain.locator(".thread-from").innerText(),/스레드 A/);
         await open("b");
-        assert.equal(await cardInThread.isVisible(),false);
-        await t.page.locator(".thread-head").getByRole("button",{name:"스레드 목록"}).click();
-        await open("a");
-        assert.equal(await cardInThread.isVisible(),true);
+        assert.equal(await cardInThread.count(),0);
+        assert.equal(await cardInMain.isVisible(),true,"card stays visible in main while viewing thread b");
+        // Clicking .thread-from reopens thread a and moves card back into .thread-open!
+        await cardInMain.locator(".thread-from").click();
+        await cardInThread.waitFor();
+        assert.equal(await cardInMain.count(),0);
+        // Switching to project q hides card everywhere; returning to p restores it inside open thread a.
         await page("q");
-        assert.equal(await cardInThread.isVisible(),false);
+        assert.equal(await t.page.locator(".thread-prepare").isVisible(),false);
         await page("p");
         assert.equal(await cardInThread.isVisible(),true);
-        // Dismissing with 보내지 않기 restores focus to .thread-open [role=log] (not main!).
+        // Dismissing with 보내지 않기 restores focus to .thread-open [role=log] when inside open thread, and to .thread-main [role=log] when relocated to main!
         await cardInThread.getByRole("button",{name:"보내지 않기"}).click();
         await cardInThread.waitFor({state:"detached"});
         assert.equal(await t.page.evaluate(() => document.activeElement?.closest(".thread-open") !== null && document.activeElement?.getAttribute("role") === "log"),true);
+        // Re-trigger card in thread a, move back to list so card is in .thread-main, then dismiss -> focus rests in .thread-main [role=log]!
+        await threadField.fill("두 번째 스레드 말");
+        await threadField.press("Enter");
+        await cardInThread.waitFor();
+        await t.page.locator(".thread-head").getByRole("button",{name:"스레드 목록"}).click();
+        await cardInMain.waitFor();
+        await cardInMain.getByRole("button",{name:"보내지 않기"}).click();
+        await cardInMain.waitFor({state:"detached"});
+        assert.equal(await t.page.evaluate(() => document.activeElement?.closest(".thread-main") !== null && document.activeElement?.getAttribute("role") === "log"),true);
     },
     async "unarrived main words stay with 다시 보내기 across same-conversation restart, AI switch, and other-window updates while arrived ones clear (R5 H1)"(t) {
         const s1 = {id:"s1",project:"p",source:"ccc",title:"메인 대화",state:"exited",refs:{runtime:"claude"}};

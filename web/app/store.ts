@@ -84,7 +84,7 @@ export function createStore(connection: Connection, events: Events, failed: (err
     /** Nobody has said yet what to look at. This is not the same as 홈, although both have its view. */
     const isFresh = () => location.hash.length < 2;
     function changed() {
-        const now = JSON.stringify([isFresh(),projects,[...sessions],[...reads],view,loaded,visits,home]);
+        const now = JSON.stringify([isFresh(),projects,[...sessions],[...reads],view,loaded,visits,home,options]);
         if (now === last) return;
         last = now;
         for (const listener of [...listeners]) listener();
@@ -197,7 +197,7 @@ export function createStore(connection: Connection, events: Events, failed: (err
     return {
         on(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
         load, loadSessions,
-        async loadOptions() { options = await connection.request("pageOptions"); poll(); return options; },
+        async loadOptions() { options = await connection.request("pageOptions"); poll(); changed(); return options; },
         options: () => options,
         home: () => home,
         setHome(next: Home) {

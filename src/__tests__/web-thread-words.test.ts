@@ -40,7 +40,7 @@ it("takes words for Antigravity only while no terminal has its conversation", ()
     expect(lineOf(thread({state:"waiting",asks:[{id:"a",tool:"AskUserQuestion",about:{},choices:[]}]}))).toBe("허락을 기다립니다");
 });
 
-async function projectPage(threads: ShownThread[], more: {session?: object; send?(action: string): Promise<unknown>; talk?(): Promise<unknown>} = {}) {
+async function projectPage(threads: ShownThread[], more: {session?: object; send?(action: string): Promise<unknown>; talk?(): Promise<unknown>; request?(action: string): Promise<unknown>} = {}) {
     standInPage();
     vi.stubGlobal("Node",StandInElement);
     vi.stubGlobal("window",Object.assign(new EventTarget(),{setTimeout,clearTimeout}));
@@ -48,10 +48,10 @@ async function projectPage(threads: ShownThread[], more: {session?: object; send
     Object.assign(document,{activeElement:null,removeEventListener() {},createElement:(tag: string) => Object.assign(create(tag),{toggleAttribute() {}})});
     const project = {id:"p",name:"p",checkouts:[{id:"c",path:"/p",state:"ready"}]}, answer = {threads,turns:1,stopped:false,most:3,decisions:[]}, select = vi.fn();
     let changed: (events: object[]) => void = () => undefined;
-    setPage({store:{on:() => () => undefined,projects:() => [project],project:(id: string) => id === "other" ? undefined : project,session:(_project: string, id?: string) => id === undefined ? undefined : more.session,sessions:() => [],rows:() => ({active:[],archived:[]}),options:() => ({defaultTool:"claude",missing:[]})},connection:{onChange:() => () => undefined}} as never);
+    setPage({store:{on:() => () => undefined,load:async () => undefined,loadSessions:async () => undefined,projects:() => [project],project:(id: string) => id === "other" ? undefined : project,session:(_project: string, id?: string) => id === undefined ? undefined : more.session,sessions:() => [],rows:() => ({active:[],archived:[]}),options:() => ({defaultTool:"claude",missing:[]})},connection:{onChange:() => () => undefined}} as never);
     const failed = vi.fn(), asked: string[] = [], change = createChange({allow:async () => false,isRead:a => a === "threadRead" || a === "talkRead" || a === "threadTalk",failed,say() {},send:more.send as never,tell() {},projectName:() => undefined});
     const app = {select,failed,change:(wanted: Change<unknown>) => change({...wanted,shown:() => view.root.isConnected && (wanted.shown?.() ?? true)}),onEvents:(_types: string[],react: typeof changed) => { changed = react; return () => undefined; },
-        request:async (action: string, _params?: object, signal?: AbortSignal) => { asked.push(action); if (action === "talkRead") return new Promise((_,reject) => { signal?.addEventListener("abort",() => reject(new RequestError("aborted","aborted"))); }); return action === "threadRead" ? structuredClone(answer) : action === "threadTalk" && more.talk ? more.talk() : {entries:[],more:false,readable:true}; }} as unknown as App;
+        request:async (action: string, _params?: object, signal?: AbortSignal) => { asked.push(action); if (action === "talkRead") return new Promise((_,reject) => { signal?.addEventListener("abort",() => reject(new RequestError("aborted","aborted"))); }); if (more.request) { const custom = await more.request(action); if (custom !== undefined) return custom; } return action === "threadRead" ? structuredClone(answer) : action === "threadTalk" && more.talk ? more.talk() : {entries:[],more:false,readable:true}; }} as unknown as App;
     const view = createProjectTalk(app,() => document.createElement("div")), root = view.root as unknown as StandInElement;
     view.show(project as never,false); view.setVisible(true);
     const row = await vi.waitFor(() => { const found = root.all.find(e => e.dataset.thread === "t" && e.className.includes("thread-main-button")); expect(found).toBeDefined(); return found!; });
@@ -228,4 +228,133 @@ it("keeps unarrived main words across session switch and reload, while dropping 
     await vi.waitFor(() => { expect(confMain.textContent).toContain("둘째 답"); });
     await vi.waitFor(() => { expect(confMain.textContent).not.toContain("중요한 부탁 하나"); });
     confirmed.view.dispose();
+});
+
+it("redraws the main AI picker when late options arrive and always sends the drawn tool (R5 M1)", async () => {
+    standInPage();
+    vi.stubGlobal("Node",StandInElement);
+    vi.stubGlobal("window",Object.assign(new EventTarget(),{setTimeout,clearTimeout}));
+    const storage = new Map<string,string>();
+    vi.stubGlobal("localStorage",{
+        getItem:(k: string) => storage.get(k) ?? null,
+        setItem:(k: string, v: string) => { storage.set(k,v); },
+        removeItem:(k: string) => { storage.delete(k); },
+    });
+    const create = document.createElement.bind(document);
+    Object.assign(document,{activeElement:null,removeEventListener() {},createElement:(tag: string) => Object.assign(create(tag),{toggleAttribute() {}})});
+    const project = {id:"p",name:"p",checkouts:[{id:"c",path:"/p",state:"ready"}]};
+    let opts = {defaultTool:"claude",missing:[] as string[]};
+    const listeners = new Set<() => void>();
+    setPage({store:{
+        on:(fn: () => void) => { listeners.add(fn); return () => listeners.delete(fn); },
+        load:async () => undefined,loadSessions:async () => undefined,
+        projects:() => [project],project:() => project,session:() => undefined,sessions:() => [],
+        rows:() => ({active:[],archived:[]}),options:() => opts,
+    },connection:{onChange:() => () => undefined}} as never);
+    const sent: {action: string; params?: Record<string,unknown>}[] = [];
+    const change = createChange({allow:async () => false,isRead:a => a === "threadRead" || a === "talkRead" || a === "threadTalk",failed:vi.fn(),say:vi.fn(),send:async (action: string, params?: Record<string,unknown>) => {
+        sent.push({action,params});
+        return {session:"s1",project:"p"};
+    },tell() {},projectName:() => undefined});
+    const app = {select:vi.fn(),failed:vi.fn(),say:vi.fn(),change:(wanted: Change<unknown>) => change({...wanted,shown:() => true}),onEvents:() => () => undefined,
+        request:async (action: string, _p?: object, signal?: AbortSignal) => {
+            if (action === "talkRead") return new Promise((_,reject) => { signal?.addEventListener("abort",() => reject(new RequestError("aborted","aborted"))); });
+            return {threads:[],turns:1,stopped:false,most:3,decisions:[]};
+        }} as unknown as App;
+    const view = createProjectTalk(app,() => document.createElement("div")), root = view.root as unknown as StandInElement;
+    view.show(project as never,false); view.setVisible(true);
+    const mainSection = root.querySelector(".thread-main")!;
+    const picker = await vi.waitFor(() => { const p = mainSection.querySelector(".ui-select") as (StandInElement & {value?: string}) | null; expect(p).not.toBeNull(); return p!; });
+    expect(picker.value).toBe("claude");
+
+    // 1) Late pageOptions arrives -> store notifies listeners -> picker redraws to codex and sends codex!
+    opts = {defaultTool:"codex",missing:[]};
+    for (const fn of listeners) fn();
+    expect(picker.value).toBe("codex");
+    const field = mainSection.querySelector("textarea")! as StandInElement & {value: string; oninput(event: object): void};
+    field.value = "첫 말"; field.oninput({target:field});
+    mainSection.querySelector(".talk-send")!.press();
+    await vi.waitFor(() => { expect(sent).toHaveLength(1); });
+    expect(sent[0].params?.tool).toBe("codex");
+
+    // 2) Options/localStorage change WITHOUT triggering a redraw -> say() still sends drawnTool ("codex"), never diverging from what picker shows!
+    opts = {defaultTool:"claude",missing:[]};
+    storage.set("ccc-main-tool","claude");
+    expect(picker.value).toBe("codex");
+    field.value = "둘째 말"; field.oninput({target:field});
+    mainSection.querySelector(".talk-send")!.press();
+    await vi.waitFor(() => { expect(sent).toHaveLength(2); });
+    expect(sent[1].params?.tool).toBe("codex");
+    view.dispose();
+});
+
+it("marks gone threads as lost and surfaces thread container preparation cards when leaving the thread (R5 M4 & M5)", async () => {
+    // M4 model checks:
+    const goneThread = thread({id:"g",session:"s-g",gone:true});
+    expect(wordOf(goneThread)).toBe("이어갈 수 없음");
+    expect(groups([goneThread]).map(g => g.state)).toEqual(["lost"]);
+    expect(lineOf(goneThread)).toBe("대화 기록 파일이 없어 이어갈 수 없습니다.");
+
+    // M4 open view check (skips threadTalk and shows gone guidance + 터미널로 보기):
+    const gonePage = await projectPage([thread({id:"t",session:"s-g",gone:true})],{session:{id:"s-g",project:"p",source:"ccc",state:"exited",refs:{runtime:"claude",cwdRef:"c",environment:"local"}}});
+    gonePage.row.press();
+    await vi.waitFor(() => { expect(gonePage.root.querySelector(".thread-open")!.textContent).toContain("이 대화의 기록 파일이 없어 여기서 이어갈 수 없습니다."); });
+    expect(gonePage.root.querySelector(".thread-open")!.textContent).toContain("터미널로 보기");
+    expect(gonePage.asked).not.toContain("threadTalk");
+    gonePage.view.dispose();
+
+    // M5: sending in thread t when container is not ready shows row indicator and moves card to main with .thread-from when leaving thread!
+    const page = await projectPage(
+        [thread({id:"t",title:"스레드 A",talk:{...kept,environment:"docker"}}),thread({id:"u",title:"스레드 B",talk:kept})],
+        {
+            send:async (action: string) => {
+                if (action === "threadSay") throw new RequestError("environment-not-ready","컨테이너가 준비되지 않았습니다.",undefined,{kind:"outside"});
+                return {};
+            },
+            request:async (action: string) => action === "environmentReady" ? {ready:false,reason:"unavailable",code:"engine-unavailable"} : undefined,
+        },
+    );
+    // Stub checkVisibility on StandInElement so paneVisible() tracks hidden ancestors.
+    const vis = (el: StandInElement): boolean => {
+        let cur: StandInElement | undefined = el;
+        while (cur) { if (cur.hidden) return false; cur = (cur as unknown as {parent?: StandInElement}).parent; }
+        return true;
+    };
+    const origProto = StandInElement.prototype as unknown as {checkVisibility?: () => boolean; append: (...nodes: (StandInElement | string)[]) => void};
+    const prevCheck = origProto.checkVisibility, prevAppend = origProto.append;
+    const prevParentDesc = Object.getOwnPropertyDescriptor(StandInElement.prototype,"parentElement");
+    origProto.checkVisibility = function(this: StandInElement) { return vis(this); };
+    origProto.append = function(this: StandInElement, ...nodes: (StandInElement | string)[]) {
+        for (const n of nodes) if (typeof n !== "string") {
+            const old = (n as unknown as {parent?: StandInElement}).parent;
+            if (old) old.children = old.children.filter(c => c !== n);
+        }
+        prevAppend.call(this,...nodes);
+    };
+    Object.defineProperty(StandInElement.prototype,"parentElement",{get() { return (this as unknown as {parent?: StandInElement}).parent ?? null; },configurable:true});
+    try {
+        const openPane = page.root.querySelector(".thread-open")!;
+        const mainPane = page.root.querySelector(".thread-main")!;
+        page.row.press();
+        write(page.root,"스레드 작업");
+        await vi.waitFor(() => { expect(openPane.querySelector(".thread-prepare")).not.toBeNull(); });
+        // Row for thread t shows container-prep waiting indicator.
+        expect(page.row.textContent).toContain("컨테이너 준비 필요");
+        // Switch to thread u -> card moves to .thread-main with clickable .thread-from naming 스레드 A!
+        const rowU = page.root.all.find(e => e.dataset.thread === "u" && e.className.includes("thread-main-button"))!;
+        rowU.press();
+        await vi.waitFor(() => { expect(mainPane.querySelector(".thread-prepare")).not.toBeNull(); });
+        const fromBtn = mainPane.querySelector(".thread-prepare")!.querySelector(".thread-from")!;
+        expect(fromBtn.textContent).toContain("스레드 A");
+        // Clicking .thread-from reopens thread t and moves card back into .thread-open!
+        fromBtn.press();
+        await vi.waitFor(() => { expect(openPane.querySelector(".thread-prepare")).not.toBeNull(); });
+        expect(mainPane.querySelector(".thread-prepare")).toBeNull();
+    } finally {
+        origProto.checkVisibility = prevCheck;
+        origProto.append = prevAppend;
+        if (prevParentDesc) Object.defineProperty(StandInElement.prototype,"parentElement",prevParentDesc);
+        else delete (StandInElement.prototype as unknown as Record<string,unknown>).parentElement;
+        page.view.dispose();
+    }
 });

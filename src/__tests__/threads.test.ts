@@ -70,7 +70,7 @@ it("keeps the main conversation out of the threads, also after its session was o
 });
 
 it("does not keep a main conversation that ended before anything was said", async () => {
-    const t = withMain(), title = "메인 대화 · Claude"; session("empty",{title,state:"exited"}); session("asks",{title}); session("spoken",{title,state:"exited"}); talks.set("spoken","talk");
+    const t = withMain(), title = "메인 대화 · Claude"; session("empty",{title,state:"exited"}); session("asks",{title}); session("spoken",{title,state:"exited"}); talks.set("spoken","talk"); past = [talk("talk")];
     expect((await shown(t)).map(([id]) => id).sort()).toEqual(["asks","talk"]);
 });
 
@@ -93,7 +93,7 @@ it("goes on with the main conversation after its session has left the list", asy
 it("ends the idle threads of the main conversation when another one needs their place, and nothing else", async () => {
     const t = withMain(); talks.set("main","talk");
     for (const title of ["a","b","c"]) { await t.start(project,"main",{title,task:title,tool:"claude",requestId:title}); now += 1000; }
-    session("mine"); talks.set("mine","mine-talk"); talks.set("new1","t1"); talks.set("new2","t2"); talks.set("new3","t3");
+    session("mine"); talks.set("mine","mine-talk"); talks.set("new1","t1"); talks.set("new2","t2"); talks.set("new3","t3"); past = [talk("t1"),talk("t2"),talk("t3")];
     now += 200_000; done("new1"); done("new2");
     sessions.find(s => s.id === "new3")!.activity = {state:"working",since:now};
     expect(await t.makeRoom(project,project)).toBe(false); // nobody has heard yet what they did
@@ -387,7 +387,7 @@ it.each([["closed",{closed:1,state:"exited"}],["archived",{completed:true}]] as 
 });
 
 it("keeps a conversation as a thread after its session was closed, and leaves out an archived one", async () => {
-    const t = withMain(); session("a",{state:"exited",closed:now}); talks.set("a","one"); session("b",{state:"exited",completed:true}); talks.set("b","two");
+    const t = withMain(); session("a",{state:"exited",closed:now}); talks.set("a","one"); session("b",{state:"exited",completed:true}); talks.set("b","two"); past = [talk("one"),talk("two")];
     expect(await shown(t)).toEqual([["one","resting"]]);
     // The main session does not bring it back by itself.
     expect((await t.index(project,{})).threads).toMatchObject([{id:"one",closed_by_user:true}]);
@@ -590,7 +590,7 @@ it("keeps empty exited non-main and delegated threads marked empty while hiding 
     const t = withMain();
     session("empty-main-abandoned",{title:"메인 대화",state:"exited"});
     session("empty-thread",{title:"신뢰 질문에서 끝남",state:"exited"});
-    session("spoken-thread",{title:"말한 스레드",state:"exited"}); talks.set("spoken-thread","t-spoken");
+    session("spoken-thread",{title:"말한 스레드",state:"exited"}); talks.set("spoken-thread","t-spoken"); past = [talk("t-spoken")];
     await t.start(project,"main",{title:"위임 스레드",task:"일",tool:"claude",requestId:"r-empty"});
     // Exits before any conversation starts (e.g., trust exit).
     sessions.find(s => s.id === "new1")!.state = "exited";
@@ -708,7 +708,7 @@ it("preserves a recorded Codex main conversation when its reopened session exits
     expect((startedD[0] as Record<string,unknown>).conversation).toBeUndefined();
     // Resetting a gone main via threadReset persists reset:true, hides it from main AND threads, then allows fresh same-AI start clearing reset.
     threadStore(project).update(state => { state.main = {session:"s2",tool:"codex",conversation:"conv-deleted",since:200}; });
-    await featD.actions!.threadReset.run({project} as never);
+    await featD.actions!.threadReset.run({project,main:"conv-deleted"} as never);
     expect(threadStore(project).read().main?.reset).toBe(true);
     const afterReset = await featD.actions!.threadRead.run({project} as never) as {main?: Record<string,unknown>; threads: {id: string}[]};
     expect(afterReset.main).toBeUndefined();
@@ -911,4 +911,159 @@ it("migrates v6 thread store files to v7 with a .v6 backup and preserves reset (
     const backup = JSON.parse(readFileSync(path + ".v6","utf8"));
     expect(backup).toEqual(v6);
     expect(store.read().main?.reset).toBe(true);
+});
+
+it("allows retrying a dead own main session after switching AI, while rejecting when another window changed main (R5 M2)", async () => {
+    const pid = randomUUID(), started: unknown[] = [];
+    const retryReq = randomUUID();
+    // Resting Claude main conversation "C-claude" resumed by s-dead (for retryReq) which exited before taking "- 목록 하나".
+    const deadOwn = {id:"s-dead",title:"메인 대화",state:"exited",source:"ccc",requestId:retryReq,createdAt:100,refs:{runtime:"claude",environment:"local",profile:"default",cwdRef:"c1"}} as ListedSession;
+    let liveSessions: ListedSession[] = [deadOwn];
+    threadStore(pid).update(state => { state.main = {session:"s-dead",tool:"claude",conversation:"C-claude",since:100}; });
+    const ctx = {
+        projects:{list:() => [{id:pid,name:"p",archived:false,checkouts:[{id:"c1",path:"/w/p",state:"ready"}]}],shown:() => ctx.projects.list()},
+        report,
+        services:{
+            accounts:{conversationsOf:() => new Map()},
+            tasks:{work:async (of: string, ids: string[]) => ids.map(id => ({session:id,project:of,runs:false,asks:false,tasks:[]}))},
+            environments:{standard:() => ({environment:"local",profile:"default"})},
+            delegation:{registry:() => ports().registry(pid),asks:() => undefined,said:() => ({read:() => ({listens:false}),say:() => undefined})},
+        },
+        events:{publish() {},subscribe:() => () => undefined},
+        sessions:{
+            list:async () => ({sessions:liveSessions}),
+            pastFolders:async () => ({incomplete:false,folders:[{path:"/w/p",project:pid,checkout:"c1",talks:[talk("C-claude",{runtime:"claude"})]}]}),
+            start:async (req: unknown) => {
+                started.push(req);
+                const next = {id:"s-codex",title:"메인 대화",state:"running",source:"ccc",createdAt:200,refs:{runtime:"codex",environment:"local",profile:"default",cwdRef:"c1"}} as ListedSession;
+                liveSessions = [deadOwn,next];
+                return {id:"s-codex"};
+            },
+        },
+    } as unknown as FeatureContext;
+    const made = createThreadFeature(ctx);
+    const runSay = (input: object) => made.actions!.threadSay.run(made.actions!.threadSay.input.parse({project:pid,text:"- 목록 하나",...input}) as never);
+
+    // Dead own main session (with active resting conversation C-claude -> hasMain === true!) retried after switching AI to Codex -> succeeds cleanly!
+    await expect(runSay({tool:"codex",main:"C-claude",client:"winA",requestId:retryReq})).resolves.toMatchObject({session:"s-codex"});
+    expect(started).toHaveLength(1);
+    expect(started[0]).toMatchObject({runtime:"codex"});
+
+    // Counter-case: another window already replaced main with a different session -> stale retry MUST be rejected with main-changed!
+    const otherReq = randomUUID();
+    const deadOld = {id:"s-old",title:"메인 대화",state:"exited",source:"ccc",requestId:otherReq,createdAt:150,refs:{runtime:"claude",environment:"local",profile:"default",cwdRef:"c1"}} as ListedSession;
+    const otherRunning = {id:"s-other",title:"메인 대화",state:"running",source:"ccc",createdAt:300,refs:{runtime:"claude",environment:"local",profile:"default",cwdRef:"c1"}} as ListedSession;
+    liveSessions = [deadOld,otherRunning];
+    threadStore(pid).update(state => { state.main = {session:"s-other",tool:"claude",conversation:"C-other",since:300}; });
+    await expect(runSay({tool:"codex",main:"s-old",client:"winB",requestId:otherReq})).rejects.toMatchObject({code:"main-changed"});
+    expect(started).toHaveLength(1);
+});
+
+it("refuses stale or live threadReset and serializes threadReset behind in-flight threadSay (R5 M3)", async () => {
+    const pid = randomUUID();
+    const sGone = {id:"s-gone",title:"메인 대화",state:"exited",source:"ccc",createdAt:100,refs:{runtime:"codex",environment:"local",profile:"default",cwdRef:"c1"}} as ListedSession;
+    const sLive = {id:"s-live",title:"메인 대화",state:"running",source:"ccc",createdAt:200,refs:{runtime:"claude",environment:"local",profile:"default",cwdRef:"c1"}} as ListedSession;
+    let liveSessions: ListedSession[] = [sGone,sLive];
+    let releaseStart: (() => void) | undefined;
+    const order: string[] = [];
+    threadStore(pid).update(state => { state.main = {session:"s-live",tool:"claude",conversation:"C-live",since:200}; });
+    const ctx = {
+        projects:{list:() => [{id:pid,name:"p",archived:false,checkouts:[{id:"c1",path:"/w/p",state:"ready"}]}],shown:() => ctx.projects.list()},
+        report,
+        services:{
+            accounts:{conversationsOf:(ids: string[]) => new Map(ids.flatMap(id => id === "s-live" ? [[id,"C-live"]] : []))},
+            tasks:{work:async (of: string, ids: string[]) => ids.map(id => ({session:id,project:of,runs:id === "s-live",asks:false,tasks:[]}))},
+            environments:{standard:() => ({environment:"local",profile:"default"})},
+            delegation:{registry:() => ports().registry(pid),asks:() => undefined,said:() => ({read:() => ({listens:true}),say:() => undefined})},
+        },
+        events:{publish() {},subscribe:() => () => undefined},
+        sessions:{
+            list:async () => ({sessions:liveSessions}),
+            pastFolders:async () => ({incomplete:false,folders:[]}),
+            start:async () => {
+                order.push("start:begin");
+                await new Promise<void>(done => { releaseStart = done; });
+                order.push("start:end");
+                liveSessions = [sGone,sLive];
+                return {id:"s-live"};
+            },
+        },
+    } as unknown as FeatureContext;
+    const made = createThreadFeature(ctx);
+
+    // Behind-window B sends threadReset with old gone main while window A already has s-live -> refused with main-changed, s-live stays intact!
+    await expect(made.actions!.threadReset.run(made.actions!.threadReset.input.parse({project:pid,main:"C-gone"}) as never)).rejects.toMatchObject({code:"main-changed"});
+    expect(threadStore(pid).read().main?.session).toBe("s-live");
+    expect(threadStore(pid).read().main?.reset).toBeUndefined();
+
+    // threadReset matching a LIVE (not gone) main -> refused with main-changed!
+    await expect(made.actions!.threadReset.run(made.actions!.threadReset.input.parse({project:pid,main:"C-live"}) as never)).rejects.toMatchObject({code:"main-changed"});
+    expect(threadStore(pid).read().main?.reset).toBeUndefined();
+
+    // Queued behind in-flight threadSay: window A switches AI from gone s-gone to Claude while window B clicks threadReset(C-gone).
+    liveSessions = [sGone];
+    threadStore(pid).update(state => { state.main = {session:"s-gone",tool:"codex",conversation:"C-gone",since:100}; });
+    const sayDone = made.actions!.threadSay.run(made.actions!.threadSay.input.parse({project:pid,tool:"claude",main:"C-gone",text:"새로",requestId:randomUUID()}) as never);
+    await vi.waitFor(() => { expect(releaseStart).toBeDefined(); });
+    const resetDone = made.actions!.threadReset.run(made.actions!.threadReset.input.parse({project:pid,main:"C-gone"}) as never).then(() => { order.push("reset:ok"); },e => { order.push("reset:" + (e as {code?: string}).code); });
+    releaseStart!();
+    await Promise.all([sayDone,resetDone]);
+    expect(order).toEqual(["start:begin","start:end","reset:main-changed"]);
+    expect(threadStore(pid).read().main).toMatchObject({session:"s-live",tool:"claude"});
+    expect(threadStore(pid).read().main?.reset).toBeUndefined();
+});
+
+it("marks threads with missing conversation files as gone and never resurrects abandoned gone mains as threads (R5 M4)", async () => {
+    const pid = randomUUID();
+    const sAbandoned = {id:"s-abandoned",title:"메인 대화",state:"exited",source:"ccc",createdAt:100,refs:{runtime:"claude",environment:"local",profile:"default",cwdRef:"c1"}} as ListedSession;
+    const sNewMain = {id:"s-new-main",title:"메인 대화",state:"running",source:"ccc",createdAt:300,refs:{runtime:"claude",environment:"local",profile:"default",cwdRef:"c1"}} as ListedSession;
+    const sGoneThread = {id:"s-gone-thread",title:"사라진 스레드",state:"exited",source:"ccc",createdAt:200,refs:{runtime:"claude",environment:"local",profile:"default",cwdRef:"c1"}} as ListedSession;
+    talks.set("s-abandoned","conv-abandoned");
+    talks.set("s-new-main","conv-new");
+    talks.set("s-gone-thread","conv-gone-thread");
+
+    let incomplete = false;
+    let keptImpl: (id: string) => Promise<{entries: TalkEntry[]; more: boolean} | undefined> = async () => undefined;
+    const t = createThreads({
+        ...ports(),
+        list:async () => [sAbandoned,sNewMain,sGoneThread],
+        past:async () => ({incomplete,talks:[talk("conv-new")]}),
+        kept:{read:async (_p,id) => keptImpl(id)},
+    });
+    t.setMain(pid,"s-new-main","claude");
+
+    // Abandoned gone main session is hidden; non-main gone thread is marked gone:true (not done), uncontinuable in index & message.
+    const r = await t.read(pid);
+    expect(r.threads.map(th => th.id)).toEqual(["conv-gone-thread"]);
+    expect(r.threads[0]).toMatchObject({id:"conv-gone-thread",gone:true,state:"resting"});
+    const idx = await t.index(pid,{});
+    expect(idx.threads).toMatchObject([{id:"conv-gone-thread",state:"conversation file missing",cannot_go_on:true}]);
+    await expect(t.message(pid,"s-new-main","conv-gone-thread","계속","m-gone")).rejects.toMatchObject({code:"unsupported"});
+
+    // threadSay on a gone non-main thread rejects with conversation-gone without spawning.
+    const started: unknown[] = [];
+    const ctx = {
+        projects:{list:() => [{id:pid,name:"p",archived:false,checkouts:[{id:"c1",path:"/w/p",state:"ready"}]}],shown:() => ctx.projects.list()},
+        report,
+        services:{
+            accounts:{conversationsOf:(ids: string[]) => new Map(ids.flatMap(id => talks.has(id) ? [[id,talks.get(id)!]] : []))},
+            tasks:{work:async (of: string, ids: string[]) => ids.map(id => ({session:id,project:of,runs:id === "s-new-main",asks:false,tasks:[]}))},
+            environments:{standard:() => ({environment:"local",profile:"default"})},
+            delegation:{registry:() => ports().registry(pid),asks:() => undefined,said:() => ({read:() => ({listens:true}),say:() => undefined})},
+        },
+        events:{publish() {},subscribe:() => () => undefined},
+        sessions:{list:async () => ({sessions:[sAbandoned,sNewMain,sGoneThread]}),pastFolders:async () => ({incomplete:false,folders:[{path:"/w/p",project:pid,checkout:"c1",talks:[talk("conv-new")]}]}),start:async (req: unknown) => { started.push(req); return {id:"s-x"}; }},
+    } as unknown as FeatureContext;
+    const made = createThreadFeature(ctx);
+    await expect(made.actions!.threadSay.run({project:pid,thread:"conv-gone-thread",text:"안녕",requestId:randomUUID()} as never)).rejects.toMatchObject({code:"conversation-gone"});
+    expect(started).toHaveLength(0);
+
+    // Counter-cases: incomplete past, readable via kept.read, or transient I/O error on kept.read MUST NOT mark thread as gone!
+    incomplete = true;
+    expect((await t.read(pid)).threads.find(th => th.id === "conv-gone-thread")?.gone).toBeUndefined();
+    incomplete = false;
+    keptImpl = async () => ({entries:[said("user","안녕")],more:false});
+    expect((await t.read(pid)).threads.find(th => th.id === "conv-gone-thread")?.gone).toBeUndefined();
+    keptImpl = async () => { throw Object.assign(new Error("EACCES"),{code:"EACCES"}); };
+    expect((await t.read(pid)).threads.find(th => th.id === "conv-gone-thread")?.gone).toBeUndefined();
 });

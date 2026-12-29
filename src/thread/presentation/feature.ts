@@ -156,6 +156,7 @@ export const createThreadFeature: FeatureFactory = context => {
         }
         if (found.app || found.tool !== "claude" && found.tool !== "codex") throw new ServerError("unsupported","이 스레드에는 여기서 말을 보낼 수 없습니다. 그 도구에서 이어가세요.");
         if (found.empty) throw new ServerError("conversation-unknown","이 세션에서 대화가 시작되기 전에 종료되어 이어갈 수 없습니다. 새 스레드를 열어 다시 말하세요.");
+        if (found.gone) throw new ServerError("conversation-gone","이 대화의 기록 파일이 없어 이어갈 수 없습니다. 새 스레드를 열어 다시 말하세요.");
         noCommand(found.tool,words);
         // Two programs would write to it, and the new one would take no words.
         if (found.open && !found.runs) throw new ServerError("conversation-open","이 대화는 다른 프로그램에서 열려 있습니다. 거기서 계속하거나 먼저 종료하세요.");
@@ -206,21 +207,37 @@ export const createThreadFeature: FeatureFactory = context => {
             earlier.session?.restored].filter((id): id is string => id !== undefined));
         return knownIds.has(seen);
     }
+    /** Runs per-place mutations sequentially so concurrent sends or resets do not race. */
+    function enqueue<T>(place: string, run: () => Promise<T>): Promise<T> {
+        const own = (turns.get(place) ?? Promise.resolve()).catch(() => { /* Its sender heard of it. */ }).then(run);
+        turns.set(place,own);
+        for (const old of [...turns.keys()].slice(0,-200)) turns.delete(old);
+        return own;
+    }
     /** One after the other: the second message must not open a second main session. */
     function say(project: string, thread: string | undefined, tool: "claude" | "codex" | undefined, text: string, requestId: string, here = false, expectedMain?: string, expectedSession?: string, client?: string) {
         const known = done.get(requestId);
         if (known) return known;
-        const place = project + " " + (thread ?? "");
-        const own = (turns.get(place) ?? Promise.resolve()).catch(() => { /* Its sender heard of it. */ }).then(() => sayOnce(project,thread,tool,text,requestId,here,expectedMain,expectedSession,client));
-        turns.set(place,own);
+        const own = enqueue(project + " " + (thread ?? ""),() => sayOnce(project,thread,tool,text,requestId,here,expectedMain,expectedSession,client));
         done.set(requestId,own);
         // It can be tried again with the same number.
         own.catch(() => done.delete(requestId));
         for (const old of [...done.keys()].slice(0,-200)) done.delete(old);
-        for (const old of [...turns.keys()].slice(0,-200)) turns.delete(old);
         return own;
     }
-    async function sayOnce(project: string, thread: string | undefined, tool: "claude" | "codex" | undefined, text: string, requestId: string, here: boolean, expectedMain?: string, expectedSession?: string, client?: string, openerFrom = expectedMain): Promise<{session: string; project: string}> {
+    /** Abandons the gone main conversation shown to the user, refusing if another window already replaced it or it is still alive. */
+    function reset(project: string, expectedMain: string) {
+        return enqueue(project + " ",async () => {
+            const earlier = await threads.earlier(project);
+            if (!earlier || !matchesMain(earlier,expectedMain))
+                throw new ServerError("main-changed","다른 창에서 메인 대화가 바뀌었습니다. 바뀐 대화를 확인한 뒤 다시 시도하세요.");
+            if (!earlier.gone)
+                throw new ServerError("main-changed","이 메인 대화는 이어갈 수 있습니다. 화면을 확인한 뒤 다시 시도하세요.");
+            threads.resetMain(project,earlier.session?.id);
+            openedMain.delete(project);
+        });
+    }
+    async function sayOnce(project: string, thread: string | undefined, tool: "claude" | "codex" | undefined, text: string, requestId: string, here: boolean, expectedMain?: string, expectedSession?: string, client?: string, openerFrom = expectedMain, checked = false): Promise<{session: string; project: string}> {
         const made = await openedBy(project,requestId);
         if (made) {
             const {session} = made;
@@ -228,8 +245,8 @@ export const createThreadFeature: FeatureFactory = context => {
             const words = await handover(project,placeOf(made.project,{session}),text);
             // It ended before it took them. Sent again, they open another session.
             if (isOver(session) && session.mode !== "pipe" && !await threads.took(session,words)) {
-                const nextMain = thread === undefined && threads.isMain(project,session.id) ? undefined : expectedMain;
-                return sayOnce(project,thread,tool,text,nextId(requestId),here,nextMain,expectedSession,client,openerFrom);
+                const ownMain = thread === undefined && threads.isMain(project,session.id);
+                return sayOnce(project,thread,tool,text,nextId(requestId),here,expectedMain,expectedSession,client,openerFrom,ownMain);
             }
             const chosen: "claude" | "codex" = session.refs.runtime === "codex" ? "codex" : session.refs.runtime === "claude" ? "claude" : (tool ?? threads.toolOf(project));
             if (thread === undefined && !threads.isMain(project,session.id)) threads.setMain(project,session.id,chosen);
@@ -239,14 +256,16 @@ export const createThreadFeature: FeatureFactory = context => {
         if (thread !== undefined) return inThread(project,thread,text,requestId);
         const earlier = await threads.earlier(project), hasMain = !!earlier && !earlier.empty;
         const chosen: "claude" | "codex" = tool ?? (earlier?.tool === "codex" ? "codex" : earlier?.tool === "claude" ? "claude" : threads.toolOf(project));
-        if (expectedMain !== undefined) {
-            const mine = client !== undefined ? openedMain.get(project) : undefined;
-            const sameWindow = !!mine && hasMain && earlier.runs && earlier.session?.id === mine.session
-                && mine.client === client && mine.from === expectedMain && mine.tool === chosen;
-            if (!matchesMain(earlier,expectedMain,expectedSession) && !sameWindow)
-                throw new ServerError("main-changed","다른 창에서 메인 대화가 바뀌었습니다. 바뀐 대화를 확인한 뒤 다시 보내세요.");
-        } else if (hasMain && tool !== undefined && earlier.tool !== tool) {
-            throw new ServerError("main-changed","다른 창에서 메인 대화가 바뀌었거나 이전 화면입니다. 페이지를 새로고침한 뒤 다시 보내세요.");
+        if (!checked) {
+            if (expectedMain !== undefined) {
+                const mine = client !== undefined ? openedMain.get(project) : undefined;
+                const sameWindow = !!mine && hasMain && earlier.runs && earlier.session?.id === mine.session
+                    && mine.client === client && mine.from === expectedMain && mine.tool === chosen;
+                if (!matchesMain(earlier,expectedMain,expectedSession) && !sameWindow)
+                    throw new ServerError("main-changed","다른 창에서 메인 대화가 바뀌었습니다. 바뀐 대화를 확인한 뒤 다시 보내세요.");
+            } else if (hasMain && tool !== undefined && earlier.tool !== tool) {
+                throw new ServerError("main-changed","다른 창에서 메인 대화가 바뀌었거나 이전 화면입니다. 페이지를 새로고침한 뒤 다시 보내세요.");
+            }
         }
         if (earlier?.gone && earlier.tool === chosen)
             throw new ServerError("conversation-gone","이 대화의 기록 파일이 없어 이어갈 수 없습니다. 새 메인 대화를 시작하세요.");
@@ -280,7 +299,7 @@ export const createThreadFeature: FeatureFactory = context => {
             threadLimit:action(z.strictObject({project,most:z.int().min(together.least).max(together.most)}),({project,most}) => { threads.allow(project,most); }),
             threadForget:action(z.strictObject({project,decision:z.string().max(200)}),({project,decision}) => { threads.drop(project,decision); }),
             /** Abandons a main conversation whose CLI file is gone so the user can start a new one. */
-            threadReset:action(z.strictObject({project}),({project}) => { threads.resetMain(project); }),
+            threadReset:action(z.strictObject({project,main:z.string().min(1).max(200)}),({project,main}) => reset(project,main)),
         },
         start() {
             stop = events.subscribe(e => {

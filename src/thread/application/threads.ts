@@ -139,6 +139,13 @@ export function createThreads(ports: Ports) {
         const held = new Map(past.talks.flatMap(t => t.open ? [[t.id,t] as const] : []));
         const seen = await ports.work(project,chosen.map(c => c.best));
         const asked = [...new Set([project,...chosen.map(c => c.best.project ?? project)])].flatMap(p => ports.registry(p)?.notifications().filter(n => n.status === "new" && inbox.has(n.kind)) ?? []);
+        const listedTalks = new Set(past.talks.map(t => t.id)), goneSessions = new Set<string>();
+        if (!past.incomplete) {
+            const checkGone = chosen.filter(({key,best:s}) => !runs(s) && talks.has(s.id) && !listedTalks.has(key));
+            await Promise.all(checkGone.map(async ({key,best:s}) => {
+                if (await ports.kept.read(placeOf({session:s}),key).catch(() => ({entries:[],more:false})) === undefined) goneSessions.add(s.id);
+            }));
+        }
         const threads = chosen.flatMap(({key,best:s,keys},i): Found[] => {
             const known = noteOf(state,keys), work = known?.work?.session === s.id ? known.work : undefined, at = Math.max(s.createdAt ?? 0,s.activity?.since ?? 0,ports.registry(s.project ?? project)?.prompted(s.id) ?? 0);
             // One that was opened again got no prompt, so its silence says nothing about its screen.
@@ -147,16 +154,16 @@ export function createThreads(ports: Ports) {
             const works = runs(s) && (isRun(s) || activity === "working" || isNew || s.subagents?.some(a => a.state === "running") === true);
             // Whoever closed it wants to answer nothing there any more. A question of its agent stays one after the session ended. The answer opens it again.
             const waits = runs(s) && s.closed === undefined && (activity === "waiting" || standing.state === "attention") || standing.state === "attention" && standing.why === "blocked";
-            const isEmpty = !runs(s) && !talks.has(s.id);
-            // An abandoned main session that ended before anything was said is not kept as a thread.
-            if (isEmpty && !waits && nameOf(s) === mainTitle && !known?.byMain) return [];
-            const done = !isEmpty && (known?.done && at <= known.done.at ? known.done.is : known?.byMain === true && standing.state === "done" || now() - at > quietMs);
+            const isEmpty = !runs(s) && !talks.has(s.id), isGone = goneSessions.has(s.id);
+            // An abandoned main session that ended before anything was said, or whose file is gone, is not kept as a thread.
+            if ((isEmpty || isGone) && !waits && nameOf(s) === mainTitle && !known?.byMain) return [];
+            const done = !isEmpty && !isGone && (known?.done && at <= known.done.at ? known.done.is : known?.byMain === true && standing.state === "done" || now() - at > quietMs);
             const stateNow: ThreadState = waits ? "waiting" : works ? "working" : done ? "done" : "resting";
             const text = waits ? asked.find(n => n.session === s.id)?.text ?? standing.text : standing.state === "done" ? standing.text : works ? standing.next : undefined;
             const said = words.get(key)?.words, isCut = (s.restored !== undefined || s.state === "lost") && said?.unanswered === true && !works && !waits;
             const by = runs(s) ? undefined : held.get(key);
             return [{id:key,title:nameOf(s),tool:s.refs.runtime,at,state:stateNow,session:s.id,runs:runs(s),keys,from:{session:s},standing,activity:s.activity,...(work ? {work} : {}),...(s.project === undefined ? {} : {project:s.project}),
-                ...(known?.byMain ? {byMain:true} : {}),...startedAs(known,nameOf(s)),...(text ? {text} : {}),...(standing.steps ? {steps:standing.steps} : {}),...(said ? {words:said} : {}),...(isCut ? {cut:true} : {}),...(isShut(s) ? {closed:true} : {}),...(isEmpty ? {empty:true as const} : {}),...(by ? {open:true,talk:{runtime:by.runtime,environment:by.environment,profile:by.profile,checkout:by.checkout},...(by.folder ? {folder:by.folder} : {})} : {}),...(isRun(s) && runs(s) ? {asked:true} : {}),...(isRun(s) && !runs(s) && s.exitCode ? {failed:true} : {})}];
+                ...(known?.byMain ? {byMain:true} : {}),...startedAs(known,nameOf(s)),...(text ? {text} : {}),...(standing.steps ? {steps:standing.steps} : {}),...(said ? {words:said} : {}),...(isCut ? {cut:true} : {}),...(isShut(s) ? {closed:true} : {}),...(isEmpty ? {empty:true as const} : {}),...(isGone ? {gone:true as const} : {}),...(by ? {open:true,talk:{runtime:by.runtime,environment:by.environment,profile:by.profile,checkout:by.checkout},...(by.folder ? {folder:by.folder} : {})} : {}),...(isRun(s) && runs(s) ? {asked:true} : {}),...(isRun(s) && !runs(s) && s.exitCode ? {failed:true} : {})}];
         });
         for (const talk of past.talks) {
             if (talk.archived || talk.id === mainTalk || open.has(talk.id)) continue;
@@ -191,7 +198,7 @@ export function createThreads(ports: Ports) {
     const stampOf = (t: Found) => t.at * 2 + Number(t.state === "working");
     /** Reads the last words of these conversations where they are not known yet. True if there was something new. */
     async function fill(threads: Found[]) {
-        const missing = threads.filter(t => !t.empty && words.get(t.id)?.at !== stampOf(t)), queue = missing.values();
+        const missing = threads.filter(t => !t.empty && !t.gone && words.get(t.id)?.at !== stampOf(t)), queue = missing.values();
         await Promise.all(Array.from({length:4},async () => {
             for (const t of queue) try {
                 const talk = await ports.kept.read(placeOf(t.from),t.id);
@@ -348,7 +355,7 @@ export function createThreads(ports: Ports) {
         async index(project: string, {search = "",skip = 0}: {search?: string; skip?: number}) {
             const {threads} = await look(project), wanted = search.toLocaleLowerCase().split(/\s+/).filter(Boolean);
             // Their last words are read first, because "not found" must be true. Each call reads some more of them.
-            const unread = wanted.length ? threads.filter(t => !t.empty && words.get(t.id)?.at !== stampOf(t)) : [];
+            const unread = wanted.length ? threads.filter(t => !t.empty && !t.gone && words.get(t.id)?.at !== stampOf(t)) : [];
             await fill(unread.slice(0,limits.search));
             const left = unread.length - limits.search;
             const found = threads.filter(t => wanted.every(w => [t.title,t.text,t.words?.said,t.words?.answer].join(" ").toLocaleLowerCase().includes(w))), page = found.slice(skip,skip + limits.index);
@@ -452,9 +459,13 @@ export function createThreads(ports: Ports) {
             ports.changed(project);
         },
         /** Abandons a main conversation whose CLI file is gone so the user can start fresh without resurrecting it as a thread. */
-        resetMain(project: string) {
-            store(project).update(s => { if (s.main) s.main = {...s.main,reset:true}; });
-            ports.changed(project);
+        resetMain(project: string, session?: string) {
+            const changed = store(project).update(s => {
+                if (!s.main || session !== undefined && s.main.session !== session) return false;
+                s.main = {...s.main,reset:true};
+                return true;
+            });
+            if (changed) ports.changed(project);
         },
         toolOf:(project: string) => store(project).read().main?.tool === "codex" ? "codex" as const : "claude" as const,
         /** Ends the program of the thread of the main session that is idle for the longest time, so that another session of `place` can start.
@@ -513,6 +524,7 @@ export function createThreads(ports: Ports) {
         if (thread.app) throw new ThreadError("unsupported","Only the desktop app of this tool opens this conversation. Start a new thread, and give it what it needs to know from thread_read.");
         if (thread.unopenable) throw new ThreadError("unsupported","The tool in the container no longer has this conversation, so nothing can go on there. Start a new thread, and give it what it needs to know from thread_read.");
         if (thread.empty) throw new ThreadError("unsupported","This session ended before any conversation began, so nothing can go on there. Start a new thread instead.");
+        if (thread.gone) throw new ThreadError("unsupported","This conversation's file is gone, so nothing can go on there. Start a new thread instead.");
         if (thread.runs && from?.closed !== undefined) throw new ThreadError("conflict","The user is closing this thread right now, so nothing was sent. Tell the user what you wanted from it, and ask whether it should go on.");
         if (thread.closed && !reopen && !isAllowed) throw new ThreadError("conflict","The user closed this thread, so nothing was sent. If they want it to go on, or said so already, send it again with `reopen`. Otherwise tell them what you wanted from it, and ask.");
         if (isAsked && thread.runs && !thread.asked) throw new ThreadError("conflict","The user has this conversation open in a terminal, so nothing was sent. Ask the user to go on there or to end that session first.");
