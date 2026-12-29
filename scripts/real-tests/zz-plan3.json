@@ -1,0 +1,422 @@
+[
+ [
+  "ai",
+  "device_borrow",
+  {
+   "device": "android",
+   "reason": "할 일 앱을 새 안드로이드에 설치해서 문제를 찾아보려고 합니다."
+  },
+  "get a new Android"
+ ],
+ [
+  "ai",
+  "wait",
+  "$last",
+  "starting may take long"
+ ],
+ [
+  "ai",
+  "wait",
+  "$last",
+  "in case it still runs"
+ ],
+ [
+  "user",
+  "look",
+  "",
+  "what the person sees of the lent Android"
+ ],
+ [
+  "ai",
+  "borrowed_install",
+  {
+   "path": "app/todo.apk"
+  },
+  "wrong file name: is the error helpful?"
+ ],
+ [
+  "ai",
+  "borrowed_install",
+  {
+   "path": "todo.apk"
+  },
+  "install and start the app"
+ ],
+ [
+  "ai",
+  "wait",
+  "$last",
+  "installing may take long"
+ ],
+ [
+  "ai",
+  "borrowed_see",
+  {},
+  "first screen"
+ ],
+ [
+  "ai",
+  "borrowed_act",
+  {
+   "reason": "한글로 할 일을 추가해 봅니다.",
+   "steps": [
+    {
+     "do": "type",
+     "ref": "@할 일",
+     "text": "우유 사기"
+    },
+    {
+     "do": "tap",
+     "ref": "@추가"
+    }
+   ]
+  },
+  "Korean entry without a date"
+ ],
+ [
+  "ai",
+  "borrowed_see",
+  {},
+  "was it added, is the field empty"
+ ],
+ [
+  "ai",
+  "borrowed_act",
+  {
+   "reason": "영어로 할 일을 적고 날짜를 고릅니다.",
+   "steps": [
+    {
+     "do": "type",
+     "ref": "@할 일",
+     "text": "Call the bank"
+    },
+    {
+     "do": "tap",
+     "ref": "@날짜 고르기"
+    }
+   ]
+  },
+  "English entry, open the date picker"
+ ],
+ [
+  "ai",
+  "borrowed_see",
+  {},
+  "date picker"
+ ],
+ [
+  "ai",
+  "borrowed_act",
+  {
+   "reason": "15일을 고르고 확인을 누릅니다.",
+   "steps": [
+    {
+     "do": "tap",
+     "ref": "@15"
+    },
+    {
+     "do": "tap",
+     "ref": "@OK"
+    }
+   ]
+  },
+  "date picker in English"
+ ],
+ [
+  "ai",
+  "borrowed_act",
+  {
+   "reason": "15일을 고르고 확인을 누릅니다.",
+   "steps": [
+    {
+     "do": "tap",
+     "ref": "@15"
+    },
+    {
+     "do": "tap",
+     "ref": "@확인"
+    }
+   ]
+  },
+  "the same if the date picker is in Korean; otherwise left out"
+ ],
+ [
+  "ai",
+  "borrowed_see",
+  {},
+  "is the date shown, is the text still there"
+ ],
+ [
+  "ai",
+  "borrowed_act",
+  {
+   "reason": "날짜가 있는 할 일을 추가하고 세 번째 할 일도 적습니다.",
+   "steps": [
+    {
+     "do": "tap",
+     "ref": "@추가"
+    },
+    {
+     "do": "type",
+     "ref": "@Call the bank",
+     "text": "엄마 선물 & cake 🎁"
+    },
+    {
+     "do": "tap",
+     "ref": "@추가"
+    }
+   ]
+  },
+  "add the second entry, then a mixed third one in one call"
+ ],
+ [
+  "ai",
+  "borrowed_see",
+  {},
+  "three entries, date only on the second?"
+ ],
+ [
+  "ai",
+  "borrowed_act",
+  {
+   "reason": "두 번째 할 일을 완료로 표시합니다.",
+   "steps": [
+    {
+     "do": "tap",
+     "ref": "@Call the bank"
+    }
+   ]
+  },
+  "tick one"
+ ],
+ [
+  "ai",
+  "borrowed_see",
+  {},
+  "is only the second ticked; order before deleting"
+ ],
+ [
+  "ai",
+  "borrowed_act",
+  {
+   "reason": "첫 번째 할 일을 삭제해 봅니다.",
+   "steps": [
+    {
+     "do": "tap",
+     "ref": "@삭제"
+    }
+   ]
+  },
+  "delete the first of three"
+ ],
+ [
+  "ai",
+  "borrowed_see",
+  {},
+  "the question"
+ ],
+ [
+  "ai",
+  "borrowed_act",
+  {
+   "reason": "삭제를 확인합니다.",
+   "steps": [
+    {
+     "do": "tap",
+     "ref": "@지우기"
+    }
+   ]
+  },
+  "confirm"
+ ],
+ [
+  "ai",
+  "borrowed_see",
+  {},
+  "compare: 우유 사기 should be gone, the other two stay"
+ ],
+ [
+  "ai",
+  "borrowed_act",
+  {
+   "reason": "삭제 창을 띄운 뒤 추가를 누릅니다.",
+   "steps": [
+    {
+     "do": "tap",
+     "ref": "@삭제"
+    },
+    {
+     "do": "tap",
+     "ref": "@추가"
+    }
+   ]
+  },
+  "mistake: the second ref is from the look before the dialog opened"
+ ],
+ [
+  "ai",
+  "borrowed_see",
+  {},
+  "what did the old ref do"
+ ],
+ [
+  "ai",
+  "borrowed_act",
+  {
+   "reason": "삭제를 취소합니다.",
+   "steps": [
+    {
+     "do": "tap",
+     "ref": "@취소"
+    }
+   ]
+  },
+  "cancel must keep the entry"
+ ],
+ [
+  "ai",
+  "borrowed_see",
+  {},
+  "nothing deleted?"
+ ],
+ [
+  "ai",
+  "borrowed_act",
+  {
+   "reason": "친구에게 보내기를 눌러 봅니다.",
+   "steps": [
+    {
+     "do": "tap",
+     "ref": "@친구에게 보내기"
+    }
+   ]
+  },
+  "leave the app through the share sheet"
+ ],
+ [
+  "ai",
+  "borrowed_see",
+  {},
+  "share sheet"
+ ],
+ [
+  "ai",
+  "borrowed_act",
+  {
+   "reason": "앱으로 돌아갑니다.",
+   "steps": [
+    {
+     "do": "back"
+    }
+   ]
+  },
+  "come back"
+ ],
+ [
+  "ai",
+  "borrowed_see",
+  {},
+  "back in the app, entries still there?"
+ ],
+ [
+  "ai",
+  "borrowed_run",
+  {
+   "command": "settings put system accelerometer_rotation 0; settings put system user_rotation 1"
+  },
+  "turn the screen"
+ ],
+ [
+  "ai",
+  "borrowed_see",
+  {},
+  "landscape: entries and layout kept?"
+ ],
+ [
+  "ai",
+  "borrowed_run",
+  {
+   "command": "settings put system user_rotation 0; am force-stop kr.todo; monkey -p kr.todo -c android.intent.category.LAUNCHER 1"
+  },
+  "upright again, stop and start the app"
+ ],
+ [
+  "ai",
+  "device_borrow",
+  {
+   "device": "windows",
+   "reason": "윈도우에서도 확인해 보려고 합니다."
+  },
+  "mistake: a second device while having one"
+ ],
+ [
+  "ai",
+  "borrowed_see",
+  {},
+  "did the entries survive the restart; do I still have the Android"
+ ],
+ [
+  "ai",
+  "borrowed_act",
+  {
+   "reason": "아무것도 적지 않고 추가를 눌러 봅니다.",
+   "steps": [
+    {
+     "do": "tap",
+     "ref": "@추가"
+    }
+   ]
+  },
+  "empty entry"
+ ],
+ [
+  "ai",
+  "borrowed_see",
+  {},
+  "crash?"
+ ],
+ [
+  "ai",
+  "borrowed_log",
+  {},
+  "stack trace of the crash"
+ ],
+ [
+  "ai",
+  "borrowed_run",
+  {
+   "command": "monkey -p kr.todo -c android.intent.category.LAUNCHER 1"
+  },
+  "start the app again after the crash"
+ ],
+ [
+  "ai",
+  "borrowed_see",
+  {},
+  "does it work again"
+ ],
+ [
+  "ai",
+  "messages",
+  "",
+  "what CCC told the AI meanwhile"
+ ],
+ [
+  "ai",
+  "borrowed_return",
+  {},
+  "give it back"
+ ],
+ [
+  "ai",
+  "borrowed_see",
+  {},
+  "after giving back: is the answer clear"
+ ],
+ [
+  "user",
+  "look",
+  "",
+  "is the device gone from the page"
+ ]
+]
