@@ -149,13 +149,48 @@ it("sends sessionSeen for extraShown sessions only when focused, reacts to focus
     } finally { vi.useRealTimers(); }
 });
 
-it("does not raise notifications before the ccc-attention Web Lock is granted", async () => {
-    grantAttentionLock = false;
-    const {is} = await hidden();
-    is("a","working");
-    is("a","waiting");
+it("does not raise notifications before the ccc-attention Web Lock is granted, then raises once the lock is granted even if store.load() sees no further diff (R2 L11)", async () => {
+    let grant!: () => void;
+    let lockFn: (() => unknown) | undefined;
+    vi.stubGlobal("navigator",{platform:"",locks:{query:async () => ({held:[]}),
+        request:async (name: string, options: {signal?: AbortSignal} | (() => unknown), maybe?: () => unknown) => {
+            const fn = typeof options === "function" ? options : maybe;
+            const signal = typeof options === "function" ? undefined : options?.signal;
+            if (name === "ccc-attention" && fn) {
+                lockFn = fn;
+                await new Promise<void>(r => { grant = r; });
+                const hold = new Promise<void>(done => { signal?.addEventListener("abort",() => done()); });
+                void Promise.resolve(fn()).catch(() => undefined);
+                return hold;
+            }
+            return undefined;
+        }}});
+    const listeners: (() => void)[] = [], all = new Map<string,Partial<Session>>();
+    const store = {projects:() => [{id:"p",name:"shop",archived:false}],project:() => ({name:"shop"}),sessions:() => [...all.values()],
+        session:(_p: string, id: string) => all.get(id),view:() => ({page:"home"}),show:vi.fn(),
+        // store.load() returns without firing store.on (list already matches!)
+        load:vi.fn(async () => undefined),loadSessions:vi.fn(async () => undefined),
+        on(listener: () => void) { listeners.push(listener); return () => undefined; }};
+    let eventCalls = 0;
+    const {setPage} = await import("../../web/app/page.js");
+    setPage({connection:{request:vi.fn(async (_action: string) => {
+        if (++eventCalls === 1) return {sequence:1,gap:false,events:[]};
+        return new Promise(() => undefined);
+    })}} as never);
+    const {createAttention} = await import("../../web/app/attention.js");
+    createAttention({} as App,store as unknown as Store);
+    const set = (id: string, state: string) => {
+        all.set(id,{id,project:"p",title:id,source:"ccc",state:"running",refs:{runtime:"claude"},activity:{state,since:12345}} as Partial<Session>);
+        for (const l of listeners) l();
+    };
+    set("a","working");
+    set("a","waiting");
     await Promise.resolve();
     await Promise.resolve();
     expect(open()).toEqual([]);
     expect(channels[0].sent).toEqual([]);
+    // Now grant the ccc-attention lock -> listen() runs load() + compare() -> notification MUST be raised!
+    expect(lockFn).toBeDefined();
+    grant();
+    await vi.waitFor(() => expect(open()).toEqual(["a"]));
 });

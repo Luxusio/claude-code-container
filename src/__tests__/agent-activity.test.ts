@@ -505,23 +505,31 @@ it("keeps Codex waiting when request_user_input closes or is answered while anot
     await vi.waitFor(() => expect(state(id)).toBe("working"));
 });
 
-it("seen() returns whether ready cleared, and SubagentStop for an unknown helper adds no ghost while still clearing asks", async () => {
-    const {host,facts} = await serve(), {id} = host.open("claude");
-    expect(host.registry.seen(id)).toBe(false);
-    host.registry.heard(id,"Stop");
-    expect(host.registry.seen(id)).toBe(true);
-    expect(host.registry.seen(id)).toBe(false);
+it("seen() returns whether ready cleared and keeps activity.since unchanged, and SubagentStop for an unknown helper adds no ghost while still clearing asks", async () => {
+    let clock = 1000;
+    const nowSpy = vi.spyOn(Date,"now").mockImplementation(() => clock);
+    try {
+        const {host,facts} = await serve(), {id} = host.open("claude");
+        expect(host.registry.seen(id)).toBe(false);
+        host.registry.heard(id,"Stop");
+        const readySince = host.registry.list().find(s => s.id === id)?.activity?.since;
+        expect(readySince).toBe(1000);
+        clock = 5000;
+        expect(host.registry.seen(id)).toBe(true);
+        expect(host.registry.list().find(s => s.id === id)?.activity).toEqual({state:"idle",since:1000});
+        expect(host.registry.seen(id)).toBe(false);
 
-    const before = facts.length;
-    host.registry.subagent(id,"ghost","","ended");
-    expect(host.registry.list().find(s => s.id === id)?.subagents).toBeUndefined();
-    expect(facts.length).toBe(before);
+        const before = facts.length;
+        host.registry.subagent(id,"ghost","","ended");
+        expect(host.registry.list().find(s => s.id === id)?.subagents).toBeUndefined();
+        expect(facts.length).toBe(before);
 
-    host.registry.heard(id,"PermissionRequest",undefined,undefined,{agent:"ghost"});
-    expect(host.registry.list().find(s => s.id === id)?.activity?.state).toBe("waiting");
-    const beforeAskClear = facts.length;
-    host.registry.subagent(id,"ghost","","ended");
-    expect(host.registry.list().find(s => s.id === id)?.subagents).toBeUndefined();
-    expect(host.registry.list().find(s => s.id === id)?.activity?.state).toBe("working");
-    expect(facts.length).toBeGreaterThan(beforeAskClear);
+        host.registry.heard(id,"PermissionRequest",undefined,undefined,{key:"g1",agent:"ghost"});
+        expect(host.registry.list().find(s => s.id === id)?.activity?.state).toBe("waiting");
+        const beforeAskClear = facts.length;
+        host.registry.subagent(id,"ghost","","ended");
+        expect(host.registry.list().find(s => s.id === id)?.subagents).toBeUndefined();
+        expect(host.registry.list().find(s => s.id === id)?.activity?.state).toBe("working");
+        expect(facts.length).toBeGreaterThan(beforeAskClear);
+    } finally { nowSpy.mockRestore(); }
 });

@@ -557,7 +557,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         seen(id: string): boolean {
             const s = lookup(undefined,id);
             if (s.activity?.state !== "ready") return false;
-            s.activity = {state:"idle",since:host.now()};
+            s.activity = {state:"idle",since:s.activity.since};
             host.changed?.();
             tell(s);
             return true;

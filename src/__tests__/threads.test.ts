@@ -435,9 +435,17 @@ it("does not take the report on earlier work for one on new work", async () => {
     done("new1","둘 다 했습니다"); await news(t); expect(lastNews()).toContain("둘 다 했습니다");
 });
 
-it("hears of a silent end also if the user looked at the thread", async () => {
-    const t = withMain(); await work1(t); Object.assign(sessions[1],{activity:{state:"idle",since:now}}); now += 61_000; await news(t);
+it("hears of a silent end also if the user looked at the thread, and does not wake main twice when seen() preserves since (R2 M2)", async () => {
+    const t = withMain(); await work1(t);
+    const turnEnded = now;
+    Object.assign(sessions[1],{activity:{state:"ready",since:turnEnded}});
+    now += 61_000; await news(t);
+    expect(told).toHaveBeenCalledTimes(1);
     expect(lastNews()).toMatch(/without a report/);
+    // Looking at the finished thread transitions ready -> idle while keeping the turn-end timestamp `since`.
+    Object.assign(sessions[1],{activity:{state:"idle",since:turnEnded}});
+    now += 61_000; await news(t);
+    expect(told).toHaveBeenCalledTimes(1);
 });
 
 it("tells news again that the main conversation never took", async () => {

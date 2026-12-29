@@ -136,6 +136,8 @@ export function createAttention(app: App, store: Store) {
             const changed = new Set(answer.events.flatMap(e => e.project && /^(agent|session)\./.test(e.type) ? [e.project] : []));
             if (first || answer.gap) await store.load();
             else await Promise.all([...changed].map(id => store.loadSessions(id)));
+            if (signal.aborted) return;
+            compare();
             const count = everySession(store).filter(waits).length;
             others.postMessage(count);
             others.postMessage(calling());
