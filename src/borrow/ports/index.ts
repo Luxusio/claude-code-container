@@ -39,7 +39,7 @@ export interface Kind {
 /** The agent can do something about it. */
 export class Unfit extends Error {}
 /** The device shows a place that the user has not agreed to. Only its name may be told. */
-export class Elsewhere extends Unfit { constructor(readonly place: string, readonly tabs?: string[]) { super("It is now at " + place + ", which the user has not agreed to. Nothing of it is shown."); } }
+export class Elsewhere extends Unfit { constructor(readonly place: string, readonly tabs?: string[], first = "") { super(first + "It is now at " + place + ", which the user has not agreed to. Nothing of it is shown."); } }
 
 /** Something of the user that can be lent. */
 export type Lendable = Pick<Browser,"id" | "name" | "agreed"> & {address?: string};

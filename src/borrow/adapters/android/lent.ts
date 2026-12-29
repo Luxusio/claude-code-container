@@ -3,7 +3,7 @@ import type { Planned, Step } from "../../domain/index.js";
 import { Elsewhere, Unfit, type May, type Plan, type Running, type View } from "../../ports/index.js";
 import { isLooking, testPlace } from "../../domain/index.js";
 import { quoted, type Link } from "./link.js";
-import { cut, keys, launch, nodesOf } from "./phone.js";
+import { cut, keys, launch, nodesOf, watchCrashes } from "./phone.js";
 import { looksOf, pictureOf, readCapture } from "./picture.js";
 import { fieldIn, readScreen, sortOf, type Place } from "./screen.js";
 import { follow, type } from "./typing.js";
@@ -21,6 +21,8 @@ const pause = (ms: number) => new Promise<void>(done => { setTimeout(done,ms); }
 
 type Look = ReturnType<typeof lookOf> & {id: string; sum: string; places: Map<string,Place>; text: string | undefined};
 const isKeyboard = (w: Window) => w.kind === "INPUT_METHOD", away = "input keyevent 111";
+/** An app of the agent lies over it. */
+const isBehind = (o: Window, {all,seen}: ReturnType<typeof lookOf>) => seen.some(w => all.indexOf(w) < all.indexOf(o) && meet(w,o));
 const isIn = (x: number, y: number, box: Box) => x >= box.left && x < box.right && y >= box.top && y < box.bottom;
 const middle = (p: Box): [number,number] => [Math.round((p.left + p.right) / 2),Math.round((p.top + p.bottom) / 2)];
 /** Where a step goes. `body`: all of what is there, because `ref` can be one point of it. `looks`: what the user saw there on the card, if no name tells all of what is at that place. */
@@ -44,13 +46,15 @@ export async function leadPhone(link: Link, may: May, owns: Owns): Promise<Runni
     const endMine = async () => { if (mine.size) await shell([...mine].map(app => "am force-stop " + quoted(app)).join("; "),endMs).catch(() => undefined); };
     await endMine();
     let isOver = false;
+    const watch = watchCrashes(link), crashes = (isPeek = false) => watch([...mine].filter(isMine),since,isPeek);
     // An agent thinks longer than a phone stays on.
     const awake = await link.keep("while input keyevent 0; do sleep 10; done");
 
     const windows = async () => {
         for (let tries = 0; tries < 5; tries++) {
             const said = await shell(askWindows,dumpMs), found = readWindows(said);
-            if (found) return {...found,sum:sumOf(said)};
+            // Between two windows none is in front.
+            if (found && (found.front || tries === 4)) return {...found,sum:sumOf(said)};
             await pause(pauseMs);
         }
         throw new Unfit("CCC cannot tell which app the phone shows.");
@@ -127,11 +131,11 @@ export async function leadPhone(link: Link, may: May, owns: Owns): Promise<Runni
             /** Where the finger touches the screen first. */
             const at: [number,number] | undefined = way ? [way.x,way.from] : place && middle(place);
             // What counts by its looks has to be seen as a whole.
-            const over = now.over.filter(o => at && isIn(...at,o) || looks !== undefined && isKeyboard(o) && meet(o,place!.body));
+            const over = now.over.filter(o => at && now.all.find(w => isIn(...at,w)) === o || looks !== undefined && isKeyboard(o) && meet(o,place!.body));
             if (over.length) {
                 if (Date.now() > until) throw new Unfit("Something lies over that place.");
                 // The keyboard lies over the lower half, and over all of it as long as it moves. A short message goes by itself.
-                if (!isHidden && over.some(isKeyboard)) isHidden = await into(now,away);
+                if (!isHidden && over.some(o => isKeyboard(o) && !isBehind(o,now))) isHidden = await into(now,away);
                 continue;
             }
             // The topmost window gets it, whichever app has the keys.
@@ -194,6 +198,7 @@ export async function leadPhone(link: Link, may: May, owns: Owns): Promise<Runni
                     return {done,stopped:"Step " + (done + 1) + " was not done: " + (error instanceof Elsewhere ? "Another app is in front now." : error.message)};
                 }
                 await pause(pauseMs);
+                if (isFree && done < steps.length - 1 && await crashes(true)) return {done:done + 1,stopped:"The app crashed."};
             }
             return {done:steps.length};
         }};
@@ -209,9 +214,15 @@ export async function leadPhone(link: Link, may: May, owns: Owns): Promise<Runni
         shows:app => app === front || app === testPlace && mine.size > 0 ? "front" : undefined,
         async see() {
             if (may(testPlace) && !mine.size && !mayApp((await windows()).front?.app ?? "")) return nothingYet;
-            const now = await read(), picture = await (await capture()).picture();
+            let now: Look, picture: Buffer;
+            try { now = await read(); picture = await (await capture()).picture(); }
+            catch (error) {
+                const crash = error instanceof Elsewhere ? await crashes() : undefined;
+                throw crash ? new Elsewhere((error as Elsewhere).place,undefined,crash + "\n") : error;
+            }
             places = now.places;
-            return {address:now.app,title:"",text:now.text ?? "The phone cannot name what is on the screen while it moves. Tap by the place in the picture, such as ref \"360,800\".",picture,pictureType:"image/png"};
+            const crash = await crashes();
+            return {address:now.app,title:"",text:(crash ? crash + "\n\n" : "") + (now.text ?? "The phone cannot name what is on the screen while it moves. Tap by the place in the picture, such as ref \"360,800\"."),picture,pictureType:"image/png"};
         },
         plan,
         async install(path) {

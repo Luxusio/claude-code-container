@@ -31,6 +31,9 @@ it("shows windows only of agreed apps, and nothing through them", () => {
     expect(() => look([bar,bank])).toThrow(new Elsewhere("kr.bank"));
     expect(look([{id:"k1",app:"kr.keys",kind:"INPUT_METHOD",keys:5},shop]).over).toMatchObject([{top:5,bottom:8}]);
     expect(look([{id:"k1",app:"kr.keys",kind:"INPUT_METHOD"},shop]).over).toMatchObject([{top:0,bottom:8}]);
+    // A dialog that was opened while somebody typed.
+    expect(look([{...shop,id:"d1",box:"[0,2][4,7]"},{id:"k1",app:"kr.keys",kind:"INPUT_METHOD",keys:5},shop],"d1")).toMatchObject({app:"kr.shop",over:[{id:"k1"}]});
+    expect(() => lookOf(readWindows(said([shop]).replace(/mCurrentFocus=.*/,"mCurrentFocus=null"))!,may)).toThrow(/which window/);
     // An app that lets the one behind it shine through.
     expect(() => look([bar,shop,bank])).toThrow(new Elsewhere("kr.bank"));
     expect(() => look([{...bar,kind:"NOTIFICATION_SHADE",box:whole},shop],"c1")).toThrow(/locked/);
@@ -63,7 +66,7 @@ afterEach(async () => { for (const close of open.splice(0)) await close(); });
 /** A phone with a shop and a bank of the user. `asked`: the commands that change something. */
 function phone() {
     const asked: string[] = [], own: Own[] = [], put: string[] = [];
-    const state = {all:[bar,bank] as Stand[],front:undefined as string | undefined,apps:new Map([["kr.shop","2020"],["kr.bank","2020"]]),nodes:"",onCapture:() => undefined as void,apk:"t.app",alongside:[] as string[],letter:"s",beforeAct:() => undefined as void,isMoving:false};
+    const state = {all:[bar,bank] as Stand[],front:undefined as string | undefined,apps:new Map([["kr.shop","2020"],["kr.bank","2020"]]),nodes:"",onCapture:() => undefined as void,apk:"t.app",alongside:[] as string[],letter:"s",crash:"",beforeAct:() => undefined as void,isMoving:false};
     const front = () => state.all.find(w => !w.kind)!;
     const answer = (command: string): string => {
         if (command === askWindows) return said(state.all,state.front);
@@ -84,6 +87,7 @@ function phone() {
         if (command.startsWith("am force-stop")) { asked.push(command); return ""; }
         if (command.startsWith("cmd package")) return command.split("'")[1] + "/.Main\n";
         if (command.startsWith("am start")) { const app = command.split("'")[1].split("/")[0]; state.all = [bar,{id:"f" + app.length,app}]; return "Status: ok\n"; }
+        if (command.startsWith("logcat -d -b crash")) return state.crash;
         if (command.startsWith("logcat")) return "log of " + command.split("--uid=")[1].split(" ")[0];
         return command.startsWith("date") ? "12-29 01:00:00.000\n" : "";
     };
@@ -123,6 +127,18 @@ it("an app of the agent is installed after one yes, and is free from then on", a
     expect(await p.loans.act("s",[{do:"tap",ref:"a1"}],"r",p.never)).toMatchObject({state:"elsewhere",place:"kr.bank"});
     await p.loans.giveBack("s");
     expect(p.asked).toEqual(["pm install -R","input tap 2 5","am force-stop 't.app'","may sleep","closed"]);
+});
+it("says that the app of the agent crashed, once, also if another app is in front then", async () => {
+    const p = phone(), crash = (app: string, pid: number) => "FATAL EXCEPTION: main\nProcess: " + app + ", PID: " + pid + "\njava.lang.IllegalStateException: empty title\n\tat t.Main\n";
+    p.state.nodes = node("Button","Add","[0,4][4,6]");
+    await p.borrow("test");
+    await p.loans.install("s","/tmp/copy.apk");
+    p.state.beforeAct = () => { p.state.crash = crash("kr.bank",7) + crash("t.app",8); };
+    const said = await p.loans.act("s",[{do:"tap",ref:"a1"},{do:"tap",ref:"a1"}],"r",p.never);
+    expect(said).toMatchObject({state:"stopped",done:1,text:expect.stringMatching(/^The app t\.app crashed: java\.lang\.IllegalStateException: empty title\n/)});
+    expect((await p.loans.see("s")).text).not.toContain("crashed");
+    p.state.beforeAct = () => { p.state.crash += crash("t.app",9); p.state.all = [bar,bank]; };
+    expect(await p.loans.act("s",[{do:"tap",ref:"a1"}],"r",p.never)).toMatchObject({state:"stopped",place:"kr.bank",why:expect.stringContaining("The app t.app crashed")});
 });
 it("never replaces an app of the user, nor takes one of the same name for that of the agent", async () => {
     const p = phone();

@@ -180,8 +180,8 @@ export function createLoans(ports: LoanPorts, kind: Kind) {
         const {running} = loan;
         /** What the page shows afterwards. The steps are done, also if nobody can look. */
         const carry = (plan: Awaited<ReturnType<Running["plan"]>>) => inTurn(loan,async () => {
-            const {done,stopped} = await plan.run(), {picture:_picture,...view} = await look(loan,"done").catch((): Answer => ({state:"done",text:"The page cannot be read now. Use borrowed_see."}));
-            return {...view,state:stopped ? "stopped" : "done",done,...(stopped ? {why:stopped} : {})};
+            const {done,stopped} = await plan.run(), {picture:_picture,...view} = await look(loan,"done").catch((error: unknown): Answer => ({state:"done",text:"What it shows now cannot be read: " + words(error) + " Use borrowed_see."}));
+            return {...view,state:stopped ? "stopped" : "done",done,...(stopped ? {why:stopped + (view.why ? " " + view.why : "")} : {})};
         });
         try {
             const plan = await inTurn(loan,() => running.plan(steps));
