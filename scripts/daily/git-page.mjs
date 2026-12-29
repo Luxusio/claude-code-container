@@ -1,7 +1,7 @@
 // What the tasks with the Git panel share.
 
-/** The same word in both spellings of its syllables: a Mac may answer with either. */
-const spelled = text => "(?:" + ["NFC","NFD"].map(form => text.normalize(form)).join("|") + ")";
+/** Every syllable in both spellings: a Mac may answer with either, and with both in one name. */
+const spelled = text => Array.from(text.normalize("NFC"),one => one.normalize("NFD") === one ? one : "(?:" + one + "|" + one.normalize("NFD") + ")").join("");
 /** Opens a project and all of Git with the mouse. */
 export async function gitOf(page, name) {
     const panel = page.locator('[data-panel="git"]'), sheet = page.locator(".git-sheet");
