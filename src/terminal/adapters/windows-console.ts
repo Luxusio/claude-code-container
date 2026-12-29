@@ -112,12 +112,30 @@ export function endLikeOtherTerminals() {
 const opening = "\x1b[1t\x1b[c";
 /** A terminal like the one in the page. */
 const terminalKind = "\x1b[?1;2c";
-/** Answers that question of the console. A window must not see it: its answer would come second and reach the program as keys. */
+// Two questions that the console of Windows answers itself and the newer one passes on: whether the program has turned on marks around a
+// paste (2004), and whether it gets keys as records of Windows (9001), which every console of Windows can do. Codex asks both. Without a
+// yes to them within a tenth of a second it guesses from the pace of the keys what a paste is, and sends its lines one by one.
+const modes = /\x1b\[\?(?:(2004|9001)\$p|([\d;]+)([hl]))/g, unfinished = /\x1b(?:\[(?:\?[\d;]*\$?)?)?$/;
+/** Answers what a program or its console asks of a terminal on Windows and the page cannot know or would say too late.
+ *  A window must not see these questions: its answer would come second and reach the program as keys. */
 export function answerConsole(write: (text: string) => void, data: (chunk: string) => void) {
-    let begin: string | undefined = "";
+    let begin: string | undefined = "", held = "", marksPastes = false;
+    const answerModes = (chunk: string) => {
+        const text = held + chunk;
+        // A question can come in two parts.
+        held = unfinished.exec(text)?.[0] ?? "";
+        const shown = text.slice(0,text.length - held.length).replace(modes,(all,asked: string | undefined,set: string | undefined,to) => {
+            if (set?.split(";").includes("2004")) marksPastes = to === "h";
+            if (!asked) return all;
+            // Records of Windows are off until a program wants them. What the console itself told the terminal about them is not meant here.
+            write(`\x1b[?${asked};${asked === "2004" && marksPastes ? 1 : 2}$y`);
+            return "";
+        });
+        if (shown) data(shown);
+    };
     return (chunk: string) => {
         if (begin === undefined) {
-            data(chunk);
+            answerModes(chunk);
             return;
         }
         begin += chunk;
@@ -125,6 +143,6 @@ export function answerConsole(write: (text: string) => void, data: (chunk: strin
         const asks = begin.startsWith(opening), rest = asks ? begin.slice(opening.length) : begin;
         begin = undefined;
         if (asks) write(terminalKind);
-        if (rest) data(rest);
+        answerModes(rest);
     };
 }
