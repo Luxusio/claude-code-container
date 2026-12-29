@@ -10,8 +10,8 @@ const module = new URL("./helpers/workspace-commands.ts",import.meta.url);
 
 /** Commands of Git that change nothing, and the private copies of settings. To be killed after them is the same as after the step before. */
 const idle = /^spawnSync git .* (rev-parse|worktree list|config --(list|get|file \S+ --get)\S*|ls-files|status|cat-file|show-ref|for-each-ref|check-ignore|diff\S*|symbolic-ref (-q|--quiet|--short)) ?|ccc-git-view-/;
-/** Processes start much slower on Windows. */
-const share = process.platform === "win32" ? 15 : 5;
+/** Processes start much slower on Windows, and on the Macs that run the tests. */
+const share = process.platform === "linux" ? 5 : 15;
 /** Kills the operation after steps that change something, each time in a place of its own. An ordinary run takes only a share. EVERY_STEP=1 takes all. */
 async function killed(prepare: () => Promise<string>, operation: (place: string) => Operation, check: (place: string) => Promise<void>) {
     const {steps,error} = await killedAfter(0,operation(await prepare()));
