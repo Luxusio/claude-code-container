@@ -1,5 +1,5 @@
 "use strict";
-const { mkdirSync } = require("node:fs");
+const { mkdirSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 
 /** The environment of a trial user whose home is this folder. HOME alone does not do it: Windows reads USERPROFILE, and programs there keep
@@ -10,4 +10,8 @@ function trialHome(folder) {
     if (process.platform === "win32") for (const place of [env.APPDATA, env.LOCALAPPDATA]) mkdirSync(place, { recursive: true });
     return env;
 }
-module.exports = { trialHome };
+/** What Claude Code notes when its user answers that they trust these folders. CCC starts a job of Claude on the computer only in such a folder. */
+function trustFolders(home, ...folders) {
+    writeFileSync(join(home, ".claude.json"), JSON.stringify({ projects: Object.fromEntries(folders.map(folder => [folder.replaceAll("\\", "/"), { hasTrustDialogAccepted: true }])) }));
+}
+module.exports = { trialHome, trustFolders };

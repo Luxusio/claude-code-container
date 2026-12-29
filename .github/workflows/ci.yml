@@ -220,6 +220,10 @@ jobs:
           echo "PW=$RUNNER_TEMP/pw/node_modules/playwright-core" >> "$GITHUB_ENV"
           echo "BIN=$(node -p "require('playwright-core').chromium.executablePath()")" >> "$GITHUB_ENV"
 
+      # Ubuntu lets only installed browsers set up their own sandbox. CCC never starts one without it, and the Chromium above is not installed.
+      - name: Let this Chromium use its sandbox
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
       - name: Look at the pages
         run: node scripts/page-checks.mjs --part ${{ matrix.part }}/6
 
