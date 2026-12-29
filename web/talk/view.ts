@@ -26,7 +26,7 @@ import { loading } from "../ui/molecules/empty";
 import { details } from "../ui/molecules/layout";
 import { answerAsk, askCard } from "./ask";
 import { openFile, openPictures, pinMark, type Receiver } from "./viewer";
-import { answerIsMissing, parts, isUnwritten, writesMs, beganOtherwise, cutOff, doingNow, pending, summary, verbOf, type Answer, type Own, type Part } from "./model";
+import { missesAnswerIn, parts, isUnwritten, writesMs, beganOtherwise, cutOff, doingNow, pending, summary, verbOf, type Answer, type Own, type Part } from "./model";
 import { wrapped } from "./wrapped";
 import "../assistant/panel.css";
 import "./view.css";
@@ -460,7 +460,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         return Date.now() - handed.at >= 5000;
     }
     /** The user looks at the end, and stays there while pictures get their height or the box below grows. Only scrolling up ends that. */
-    let stuck = true, top = 0;
+    let stuck = true, top = 0, looksAgain = 0;
     function toLast() {
         if (stuck) log.scrollTop = log.scrollHeight;
         // With less in it the page moves up by itself. Its event comes later, perhaps when a picture is there again, and must not look like the user.
@@ -532,8 +532,11 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                 : own.state === "waiting" && now.busy ? ["지금 하는 일이 끝나면 전달합니다",drop] : own.state === "sending" ? [opening?.held ? "아직 보내지 않았습니다. 아래에서 고르면 보냅니다." : own.opens ? "대화를 시작하는 중입니다. 처음에는 조금 걸릴 수 있습니다." : "보내는 중"] : [];
             return h("div",{class:"talk-own"},...words(own.text),note.length > 0 && h("div",{class:"talk-note"},h("span",{class:"ui-quiet"},note[0]),...note.slice(1)));
         });
-        if (!isCut && !open.length && !now.asks?.length && !asks && answerIsMissing(all,runs && now.listens && !now.busy && session?.activity?.state !== "working"))
-            put("missing","",() => h("div",{class:"talk-mark"},"답이 대화 기록에 없습니다. 디스크가 가득 차면 답을 적지 못합니다. ",button("터미널에서 보기",acts.terminal,{kind:"quiet"})));
+        const missingIn = missesAnswerIn(all,!isCut && !open.length && !now.asks?.length && !asks && runs && now.listens && !now.busy && session?.activity?.state !== "working");
+        clearTimeout(looksAgain);
+        // Nothing else may happen until then, so nothing else would show it.
+        if (missingIn > 0 && missingIn < Infinity) looksAgain = window.setTimeout(draw,missingIn);
+        if (missingIn === 0) put("missing","",() => h("div",{class:"talk-mark"},"답이 대화 기록에 없습니다. 디스크가 가득 차면 답을 적지 못합니다. ",button("터미널에서 보기",acts.terminal,{kind:"quiet"})));
         for (const ask of now.asks ?? []) put("ask:" + ask.id,"",() => cardOf(ask));
         if (!wanted.length) put("empty","",() => h("div",{class:"talk-mark" + (opening ? " talk-first" : "")},opening?.empty ?? "아직 나눈 대화가 없습니다"));
         stuck ||= toEnd || !log.childElementCount;
