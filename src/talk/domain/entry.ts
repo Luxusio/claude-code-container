@@ -38,11 +38,13 @@ export function isUnanswered(entries: readonly TalkEntry[]) {
 }
 /** Whether an answer is still to come if this is the last entry. Undefined: this entry says nothing about it. */
 export const owesAnswer = (e: TalkEntry) => e.kind === "answer" || e.kind === "failed" || e.kind === "note" && e.what === "stopped" ? false : e.kind === "step" || saidIn(e) !== undefined ? true : undefined;
-/** Finds messages of the user by their text. Each entry stands for one message. `at`: when it was sent, by the clock of the same computer. */
+/** Finds messages of the user by their text. Each entry stands for one message. `at`: when it was sent, by the clock of the same computer.
+ *  `after`: the last entry that was known then. What stands behind it came later, also if the clock was set back meanwhile. */
 export function finder(entries: readonly TalkEntry[]) {
-    const there = entries.flatMap(e => { const text = saidIn(e); return text === undefined ? [] : [{at:e.at,text}]; });
-    return (text: string, at: number) => {
-        const i = there.findIndex(e => e.at >= at - 1000 && sameWords(e.text) === sameWords(cut(text.trim(),longest.text)));
+    const there = entries.flatMap((e,place) => { const text = saidIn(e); return text === undefined ? [] : [{at:e.at,text,place}]; });
+    return (text: string, at: number, after?: string) => {
+        const known = after === undefined ? -1 : entries.findIndex(e => e.id === after);
+        const i = there.findIndex(e => (e.at >= at - 1000 || known >= 0 && e.place > known) && sameWords(e.text) === sameWords(cut(text.trim(),longest.text)));
         return i >= 0 && there.splice(i,1).length > 0;
     };
 }
