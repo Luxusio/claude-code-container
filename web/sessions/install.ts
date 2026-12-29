@@ -11,11 +11,12 @@ import { startSession } from "./start";
 const nodePage = "https://nodejs.org/en/download";
 
 /** Installs the command of a tool, after the user has seen what runs. It runs in a session, so the user watches it and can stop it. */
-export async function askInstall(app: App, tool: string) {
+export async function askInstall(app: App, tool: string, back?: Element | null) {
     if (!Object.hasOwn(installs,tool)) return;
+    const origin = back === undefined ? document.activeElement : back;
     const {store} = page(), {name,rather,onlyPast,command:started} = installs[tool], view = store.view();
     /** Stands first: whoever needs the other tool should not install anything before. */
-    const instead = (close: () => void) => !rather ? [] : [h("p",{},rather.text),h("div",{class:"ui-actions"},button(installs[rather.tool].name + " 설치",() => { close(); void askInstall(app,rather.tool); }))];
+    const instead = (close: () => void) => !rather ? [] : [h("p",{},rather.text),h("div",{class:"ui-actions"},button(installs[rather.tool].name + " 설치",() => { close(); void askInstall(app,rather.tool,origin); }))];
     let npmKind: "path" | "mise" | null | undefined, closed = false, turn = 0;
 
     const readyNodes = (command: string, close: (value?: string) => void) => {
@@ -78,7 +79,7 @@ export async function askInstall(app: App, tool: string) {
         }
         void check(false);
         return [...instead(close),content];
-    });
+    },{back:origin});
     closed = true;
     turn++;
     if (!command) return;

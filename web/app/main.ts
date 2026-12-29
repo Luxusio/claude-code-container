@@ -29,6 +29,7 @@ import { ask, prepare } from "./questions";
 import { createSidebar } from "./sidebar";
 import { firstPlace, lastSessions, remember, remembered } from "./last";
 import { createPageScope } from "./page-scope";
+import { createPendingTools } from "./pending-tools";
 import { createStore, type Session } from "./store";
 import type { TaskRow } from "../tasks/words";
 import { startTheme } from "./theme";
@@ -52,7 +53,9 @@ const connection = createConnection({key,build});
 const events = createEvents(connection);
 
 /** What the page reads by itself fails again with every poll. That is told once, and taken back when all of it can be read. */
-let closeLast: (() => void) | undefined, closeUnread: (() => void) | undefined;
+let closeLast: (() => void) | undefined, closeUnread: (() => void) | undefined, onPopState: (() => void) | undefined;
+// Before createStore so popstate marks pageScope before store's popstate listener triggers draw().
+window.addEventListener("popstate",() => { onPopState?.(); });
 const store = createStore(connection,events,error => {
     if (closeUnread || !connection.online()) return;
     closeLast = undefined;
@@ -60,7 +63,7 @@ const store = createStore(connection,events,error => {
     closeUnread = closeLast;
 });
 const pageScope = createPageScope(store,id => isSetting(id));
-window.addEventListener("popstate",() => { pageScope.onPopState(); });
+onPopState = () => pageScope.onPopState();
 store.on(() => {
     if (store.failing()) return;
     closeUnread?.();
@@ -219,13 +222,17 @@ document.body.append(sidebar.root,h("main",{},header,
 
 const pages = new Map<string,{root: HTMLElement; host: Host}>();
 const settings: Pick<PanelEntry,"id" | "load"> = {id:"settings",load:() => import("./settings")};
-let chosen = "", dock: Dock | undefined, loadingDock: Promise<void> | undefined, pending: [id: string, scope?: Scope][] = [], visits = 0;
+let chosen = "", dock: Dock | undefined, loadingDock: Promise<void> | undefined, visits = 0;
+const pending = createPendingTools();
 /** In a narrow window the side bar covers what the user has just chosen. */
 const uncover = () => { document.body.classList.remove("menu"); };
 function openTool(id: string, scope?: Scope) {
     if ("page" in store.view()) return;
     uncover();
-    if (dock) dock.open(id,scope && {...store.scope(),...scope}); else pending.push([id,scope]);
+    const here = store.scope();
+    if (scope?.project && here.project && scope.project !== here.project) return;
+    if (dock) dock.open(id,scope && {...here,...scope});
+    else pending.queue(id,scope,store.visits());
 }
 function loadDock() {
     // Known before the saved arrangement is read. Without them the page works as usual.
@@ -301,6 +308,7 @@ function draw() {
         uncover();
     }
     chosen = choice;
+    pending.prune(store.visits());
     drawStart(starting);
     if (opening && known) openLast();
     const project = "project" in view ? store.project(view.project) : undefined, session = "project" in view ? store.session(view.project,view.session) : undefined;
@@ -358,7 +366,7 @@ function draw() {
         visits = store.visits();
         dock.show(store.scope(),front);
         if (store.scope().project !== externalOf) void loadExternal().catch(() => undefined);
-        for (const [id,scope] of pending.splice(0)) dock.open(id,scope && {...store.scope(),...scope});
+        for (const {id,scope} of pending.drain(visits,store.scope())) dock.open(id,scope);
     }
     showChanges?.(store.scope(),usable && !document.hidden);
     drawNews();

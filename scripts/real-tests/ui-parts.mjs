@@ -428,8 +428,39 @@ try {
     assert.notEqual(await ground(checks.nth(0)),await ground(checks.nth(1))); assert.notEqual(await ground(checks.nth(1)),await ground(checks.nth(1),"::after"));
     assert.notEqual(await ground(part("meter").locator("i").first()),await ground(part("meter").locator(".ui-meter").first()));
     assert.notEqual(await ground(part("tabs").getByRole("tab",{selected:true})),await ground(part("tabs").getByRole("tab",{selected:false}).first()));
+    // P2B-12: forced-colors :focus-visible outline on forced-color-adjust:none selected tab uses HighlightText (not raw --focus).
+    const activeTab = part("tabs").getByRole("tab",{selected:true});
+    const tabOutline = await activeTab.evaluate(tab => {
+        tab.focus({focusVisible:true});
+        const probe = document.createElement("span");
+        probe.style.cssText = "forced-color-adjust:none;color:HighlightText;position:fixed;left:-9999px";
+        document.body.append(probe);
+        const expected = getComputedStyle(probe).color;
+        probe.remove();
+        const st = getComputedStyle(tab);
+        return {style:st.outlineStyle,color:st.outlineColor,expected};
+    });
+    assert.notEqual(tabOutline.style,"none","selected tab must keep visible focus outline in forced-colors");
+    assert.equal(tabOutline.color,tabOutline.expected,"selected tab focus outline must use HighlightText in forced-colors");
     pass("with the contrast colors of Windows a switch, a box, a bar and a choice still say what they are");
     await page.emulateMedia({forcedColors:"none"});
+
+    // P2B-9: toast keepClear() in short viewport with high textarea never clips top/close button above y=0.
+    await page.setViewportSize({width:390,height:280});
+    await page.evaluate(() => {
+        const ta = document.createElement("textarea");
+        ta.id = "p2b9-ta";
+        ta.style.cssText = "position:fixed;left:8px;top:30px;width:300px;height:210px;z-index:1";
+        document.body.append(ta);
+    });
+    await part("toast").getByRole("button",{name:"state"}).click();
+    const toastRegion = page.locator(".ui-toasts:popover-open");
+    await toastRegion.waitFor();
+    const toastBox = await toastRegion.boundingBox();
+    assert.ok(toastBox && toastBox.y >= 0,"short viewport toast must never clip above y=0: " + JSON.stringify(toastBox));
+    await toastRegion.getByRole("button",{name:"닫기"}).first().click();
+    await page.evaluate(() => { document.getElementById("p2b9-ta")?.remove(); });
+    await page.setViewportSize({width:1440,height:900});
 
     // Reused tooltip and floating menu reset inline left/top before measuring so right-edge openings never cramp left-edge openings (Step 4 B#15 & B#16).
     const tipTarget = part("button").getByRole("button",{name:"막힘"}).first();

@@ -28,7 +28,11 @@ function mountList(root: HTMLElement, app: App, tell: (tasks: ReadonlySet<string
     const {now:drawNow,late:drawLater} = lateDrawing(list,draw);
 
     async function create() {
-        const projects = (found.value()?.projects ?? []).filter(p => !p.loose), adding = createIntent();
+        const now = found.value();
+        if (!now) return app.say(found.failure()
+            ? "프로젝트 목록을 불러오지 못했습니다. 다시 읽은 뒤 시도하세요."
+            : "프로젝트 목록을 불러오는 중입니다.",found.failure() ? "error" : "info");
+        const projects = now.projects.filter(p => !p.loose), adding = createIntent();
         if (!projects.length) return app.say("먼저 프로젝트를 추가하세요.");
         const title = input({max:200}), shownTitle = titleField(title), steps = stepsField(textarea({rows:4}),"한 줄에 하나씩 적습니다. 비워 두어도 됩니다."), project = select(projects.map(p => ({value:p.id,label:p.name})),{label:"프로젝트"});
         await form({title:"작업 추가",about:"",action:"추가",failed:error => steps.failed(app,error),
@@ -75,7 +79,7 @@ export const mount: PanelModule["mount"] = (root,app,scope) => {
     function draw() {
         places[0].hidden = !!task;
         places[1].hidden = !task;
-        if (task) item.show(task);
+        item.show(task);
         list.setVisible(visible && !task);
         item.setVisible(visible && !!task);
     }

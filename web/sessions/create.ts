@@ -1,6 +1,6 @@
 import type { Blocked } from "../../src/account/domain/index.js";
 import { accountProblem } from "../accounts/parts/blocked";
-import { createIntent } from "../app/change";
+import { createStep } from "../app/change";
 import type { Answers } from "../app/answers";
 import type { App } from "../app/contract";
 import { folderName, setText } from "../app/dom";
@@ -40,7 +40,7 @@ async function chooseFolder(app: App, options: {title: string; about: string; no
 
 /** One dialog for every new project: a name, and the folder with its files if there is one. Without a folder it gets a new one. */
 export async function createProject(app: App, back?: Element | null) {
-    let made: Project | undefined, isKnown = false, making = createIntent(), main: (state: Main) => void = () => { /* until the dialog is there */ };
+    let made: Project | undefined, isKnown = false, making = createStep<Project>(), main: (state: Main) => void = () => { /* until the dialog is there */ };
     const source = createSource(app,changed), name = input({max:100,placeholder:"프로젝트 이름",label:"프로젝트 이름",oninput:changed});
     /** The name that came with the folder. It goes with it, unless the user has written another one. */
     let given = "";
@@ -70,7 +70,7 @@ export async function createProject(app: App, back?: Element | null) {
             // Pressed again after a lost answer, the project can be there because of the first time.
             else if (asked?.folder !== path) asked = {folder:path,before:new Set(page().store.projects().map(p => p.id))};
             made = (await app.change({about:called + " 프로젝트",done:() => "만들었습니다.",
-                run:send => path ? send<Project>("projectOpen",{path,name:called}) : making.run(called,requestId => send<Project>("projectCreate",{name:called,requestId}))})).value;
+                run:send => path ? send<Project>("projectOpen",{path,name:called}) : making(called,requestId => send<Project>("projectCreate",{name:called,requestId}))})).value;
             isKnown = asked?.before.has(made.id) ?? false;
             page().store.put(made);
             await page().store.load();

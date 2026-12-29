@@ -135,9 +135,11 @@ export function createAttention(app: App, store: Store) {
             const from = {after:after ?? 0,...(first ? {} : {wait:25000})};
             const answer = await connection.request("eventList",from,signal);
             after = answer.sequence;
-            const changed = new Set(answer.events.flatMap(e => e.project && /^(agent|session)\./.test(e.type) ? [e.project] : []));
-            if (first || answer.gap) await store.load();
-            else await Promise.all([...changed].map(id => store.loadSessions(id)));
+            if (first || answer.gap || answer.events.some(e => e.type.startsWith("project."))) await store.load();
+            else {
+                const changed = new Set(answer.events.flatMap(e => e.project && /^(agent|session)\./.test(e.type) ? [e.project] : []));
+                await Promise.all([...changed].map(id => store.loadSessions(id)));
+            }
             if (signal.aborted) return;
             compare();
             const count = everySession(store).filter(waits).length;
@@ -150,7 +152,18 @@ export function createAttention(app: App, store: Store) {
         // Also one that is idle: its next prompt may not have reached this page yet, or come from another window.
         const reports = (s: Session) => s.state === "running" && !archived(s) && reporting.has(s.refs.runtime);
         const wanted = document.hidden && (noticesOn() || everySession(store).some(reports));
-        if (!wanted) { leading?.abort(); leading = undefined; isLeader = false; }
+        if (!wanted) {
+            const wasLeader = isLeader;
+            leading?.abort();
+            leading = undefined;
+            isLeader = false;
+            if (wasLeader && document.hidden) {
+                const count = everySession(store).filter(waits).length;
+                others.postMessage(count);
+                others.postMessage(calling());
+                hear(count);
+            }
+        }
         else if (!leading) {
             const own = leading = new AbortController();
             void navigator.locks.request("ccc-attention",{signal:own.signal},() => {

@@ -304,3 +304,130 @@ it("refreshes an open blocked iconButton tooltip when setButton updates label", 
     expect(hideSpy).toHaveBeenCalled();
     expect(open).toBe(false);
 });
+
+it("clamps toast bottom and maxHeight so short viewports never clip above y=0 (Step 4 P2B-9)", async () => {
+    vi.resetModules();
+    standInPage();
+    vi.stubGlobal("HTMLElement",StandInElement);
+    vi.stubGlobal("innerHeight",300);
+    vi.stubGlobal("addEventListener",vi.fn());
+    vi.stubGlobal("MutationObserver",class { observe() {} disconnect() {} });
+    vi.stubGlobal("window",{innerHeight:300,addEventListener:vi.fn()});
+    const baseCreate = document.createElement;
+    vi.spyOn(document,"createElement").mockImplementation(((tag: string) => {
+        const node = baseCreate(tag) as unknown as StandInElement;
+        if (tag === "div") {
+            let open = false;
+            node.showPopover = () => { open = true; };
+            node.hidePopover = () => { open = false; };
+            node.matches = (sel?: string) => sel === ":popover-open" && open;
+            node.getBoundingClientRect = () => ({left:0,top:240,right:320,bottom:284,width:320,height:44});
+        }
+        return node as unknown as HTMLElement;
+    }) as typeof document.createElement);
+    const origAppend = document.body.append.bind(document.body);
+    document.body.append = (...nodes: (Node | string)[]) => {
+        for (const n of nodes) if (typeof n !== "string") Object.defineProperty(n,"parentNode",{value:document.body,configurable:true});
+        return origAppend(...nodes);
+    };
+    const area = new StandInElement("textarea");
+    (area as unknown as {checkVisibility: () => boolean}).checkVisibility = () => true;
+    area.getBoundingClientRect = () => ({left:0,top:20,right:320,bottom:250,width:320,height:230});
+    document.body.append(area as unknown as Node);
+    (document as unknown as {querySelectorAll: (sel: string) => unknown[]}).querySelectorAll = (sel: string) =>
+        sel === "textarea,[data-clear]" ? [area] : [];
+    const {toast} = await import("../../web/ui/organisms/toast.js");
+    const close = toast("짧은 창 메시지",{stay:true});
+    const region = inPage(document.body).all.find(e => e.className === "ui-toasts")!;
+    expect(region).toBeDefined();
+    const bottom = parseInt(region.style.bottom,10);
+    const maxHeight = parseInt(region.style.maxHeight,10);
+    expect(bottom + maxHeight).toBeLessThanOrEqual(300 - 16);
+    expect(maxHeight).toBeGreaterThanOrEqual(80);
+    close();
+});
+
+it("movingMenu closes when scrollable ancestor (or watched list) scrolls, even after row redraw (Step 4 P2B-10)", async () => {
+    vi.resetModules();
+    standInPage();
+    vi.stubGlobal("HTMLElement",StandInElement);
+    vi.stubGlobal("innerWidth",1000);
+    vi.stubGlobal("innerHeight",800);
+    vi.stubGlobal("addEventListener",vi.fn());
+    vi.stubGlobal("requestAnimationFrame",(cb: () => void) => { cb(); return 1; });
+    const docBus = new EventTarget();
+    Object.assign(document,{
+        addEventListener:docBus.addEventListener.bind(docBus),
+        removeEventListener:docBus.removeEventListener.bind(docBus),
+        dispatchEvent:docBus.dispatchEvent.bind(docBus),
+    });
+    const baseCreate = document.createElement;
+    vi.spyOn(document,"createElement").mockImplementation(((tag: string) => {
+        const node = baseCreate(tag) as unknown as StandInElement;
+        Object.defineProperty(node,"isConnected",{get:() => inPage(document.body).contains(node),set() {},configurable:true});
+        let open = false;
+        node.showPopover = () => {
+            open = true;
+            node.dispatchEvent(Object.assign(new Event("beforetoggle"),{newState:"open"}));
+            node.dispatchEvent(Object.assign(new Event("toggle"),{newState:"open"}));
+        };
+        node.hidePopover = () => {
+            if (!open) return;
+            open = false;
+            node.dispatchEvent(Object.assign(new Event("toggle"),{newState:"closed"}));
+        };
+        node.matches = (sel?: string) => sel === ":popover-open" && open;
+        return node as unknown as HTMLElement;
+    }) as typeof document.createElement);
+    const {movingMenu} = await import("../../web/ui/molecules/menu.js");
+    const scroller = document.createElement("div") as unknown as StandInElement;
+    const rowEl = document.createElement("div") as unknown as StandInElement;
+    scroller.append(rowEl);
+    document.body.append(scroller as unknown as Node);
+    Object.defineProperty(rowEl,"parentNode",{value:scroller,configurable:true});
+    Object.defineProperty(scroller,"parentNode",{value:document.body,configurable:true});
+    const menuCtrl = movingMenu();
+    menuCtrl.open({left:10,top:10,width:100,height:24},[{label:"열기",run:() => undefined}],() => rowEl as unknown as HTMLElement,rowEl as unknown as HTMLElement);
+    const listEl = inPage(document.body).all.find(e => e.className === "ui-menu")!;
+    expect(listEl.matches(":popover-open")).toBe(true);
+    // Scrolling the menu itself keeps it open.
+    const selfScroll = new Event("scroll");
+    Object.defineProperty(selfScroll,"target",{value:listEl});
+    document.dispatchEvent(selfScroll);
+    expect(listEl.matches(":popover-open")).toBe(true);
+    // Detaching the row (redraw) while scroller stays connected still closes when scroller scrolls.
+    rowEl.remove();
+    const outerScroll = new Event("scroll");
+    Object.defineProperty(outerScroll,"target",{value:scroller});
+    document.dispatchEvent(outerScroll);
+    expect(listEl.matches(":popover-open")).toBe(false);
+
+    // 3-arg compat (like web/git/menu.ts): scrolling the watched container itself closes.
+    menuCtrl.open({left:10,top:10,width:100,height:24},[{label:"열기",run:() => undefined}],() => scroller as unknown as HTMLElement);
+    expect(listEl.matches(":popover-open")).toBe(true);
+    const listScroll = new Event("scroll");
+    Object.defineProperty(listScroll,"target",{value:scroller});
+    document.dispatchEvent(listScroll);
+    expect(listEl.matches(":popover-open")).toBe(false);
+});
+
+it("clock does not emit premature oninput for mid-typing Korean minutes (Step 4 P2B-11)", () => {
+    const emitted: string[] = [];
+    const el = clock({value:"09:00",oninput:v => emitted.push(v)});
+    const box = inPage(el) as unknown as StandInElement & {value: string; oninput?: (ev: Event) => void};
+    box.value = "오후 3시 2";
+    box.oninput?.({target:box} as unknown as Event);
+    expect(emitted).toEqual([]);
+    box.value = "오후 3시 20";
+    box.oninput?.({target:box} as unknown as Event);
+    expect(emitted).toEqual(["15:20"]);
+    box.value = "오후 3시 2분";
+    box.oninput?.({target:box} as unknown as Event);
+    expect(emitted).toEqual(["15:20","15:02"]);
+    // Mid-typing single digit still commits on change/blur.
+    box.value = "오전 9시 3";
+    box.oninput?.({target:box} as unknown as Event);
+    expect(emitted).toEqual(["15:20","15:02"]);
+    box.dispatchEvent(new Event("change"));
+    expect(emitted).toEqual(["15:20","15:02","09:03"]);
+});

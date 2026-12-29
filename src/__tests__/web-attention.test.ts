@@ -226,3 +226,77 @@ it("keeps noticeSwitch working in memory without failing when localStorage is bl
     expect(noticesOn()).toBe(false);
     expect(failed).not.toHaveBeenCalled();
 });
+
+it("hidden attention leader reloads projects on project.* events so archived projects clear waiting counts (Step 4 P2B-2)", async () => {
+    let archived = false;
+    let releaseSecond!: (v: unknown) => void;
+    let eventCalls = 0;
+    const listeners: (() => void)[] = [];
+    const sess = {id:"a",project:"p",title:"a",source:"ccc",state:"running",refs:{runtime:"claude"},activity:{state:"waiting",since:10}};
+    const load = vi.fn(async () => { for (const l of listeners) l(); });
+    const store = {
+        projects:() => [{id:"p",name:"shop",archived}],
+        project:() => ({name:"shop",archived}),
+        sessions:() => [sess],
+        session:(_p: string, id: string) => id === "a" ? sess : undefined,
+        view:() => ({page:"home"}),
+        show:vi.fn(),
+        load,
+        loadSessions:vi.fn(async () => undefined),
+        on(listener: () => void) { listeners.push(listener); return () => undefined; },
+    };
+    const {setPage} = await import("../../web/app/page.js");
+    setPage({connection:{request:vi.fn((_action: string) => {
+        if (++eventCalls === 1) return Promise.resolve({sequence:1,gap:false,events:[]});
+        if (eventCalls === 2) return new Promise(ok => { releaseSecond = ok; });
+        return new Promise(() => undefined);
+    })}} as never);
+    const {createAttention} = await import("../../web/app/attention.js");
+    createAttention({} as App,store as unknown as Store);
+    await vi.waitFor(() => expect(releaseSecond).toBeTypeOf("function"));
+    expect(channels[0].sent).toContain(1);
+    const loadsBefore = load.mock.calls.length;
+    archived = true;
+    releaseSecond({sequence:2,gap:false,events:[{type:"project.archived",project:"p"}]});
+    await vi.waitFor(() => expect(load.mock.calls.length).toBeGreaterThan(loadsBefore));
+    await vi.waitFor(() => expect(channels[0].sent.at(-1)).toEqual([]));
+    expect(channels[0].sent.at(-2)).toBe(0);
+});
+
+it("hidden attention leader with notices off clears waiting count and broadcasts 0/[] when archiving the last waiting project drops leadership (Step 4 P2B-2)", async () => {
+    document.title = "CCC";
+    vi.stubGlobal("localStorage",{getItem:() => "off",setItem:vi.fn(),removeItem:vi.fn()});
+    let archived = false;
+    let releaseSecond!: (v: unknown) => void;
+    let eventCalls = 0;
+    const listeners: (() => void)[] = [];
+    const sess = {id:"a",project:"p",title:"a",source:"ccc",state:"running",refs:{runtime:"claude"},activity:{state:"waiting",since:10}};
+    const load = vi.fn(async () => { for (const l of listeners) l(); });
+    const store = {
+        projects:() => [{id:"p",name:"shop",archived}],
+        project:() => ({name:"shop",archived}),
+        sessions:() => [sess],
+        session:(_p: string, id: string) => id === "a" ? sess : undefined,
+        view:() => ({page:"home"}),
+        show:vi.fn(),
+        load,
+        loadSessions:vi.fn(async () => undefined),
+        on(listener: () => void) { listeners.push(listener); return () => undefined; },
+    };
+    const {setPage} = await import("../../web/app/page.js");
+    setPage({connection:{request:vi.fn((_action: string) => {
+        if (++eventCalls === 1) return Promise.resolve({sequence:1,gap:false,events:[]});
+        if (eventCalls === 2) return new Promise(ok => { releaseSecond = ok; });
+        return new Promise(() => undefined);
+    })}} as never);
+    const {createAttention} = await import("../../web/app/attention.js");
+    createAttention({} as App,store as unknown as Store);
+    await vi.waitFor(() => expect(releaseSecond).toBeTypeOf("function"));
+    expect(channels[0].sent).toContain(1);
+    expect(document.title).toContain("(1)");
+    archived = true;
+    releaseSecond({sequence:2,gap:false,events:[{type:"project.archived",project:"p"}]});
+    await vi.waitFor(() => expect(channels[0].sent.at(-1)).toEqual([]));
+    expect(channels[0].sent.at(-2)).toBe(0);
+    expect(document.title).not.toContain("(1)");
+});

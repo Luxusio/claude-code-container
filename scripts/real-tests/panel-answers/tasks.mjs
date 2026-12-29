@@ -484,4 +484,42 @@ export const parts = {
         await t.settle();
         assert.equal(await step2.getAttribute("aria-busy"),null,"aria-busy clears once step 2 finishes");
     },
+    async "tasks forced-colors keeps item-write outline and chart bar contrast, and returning to list clears stale item id (Step 4 P2B-6, P2B-8, P2B-13)"(t) {
+        const running = {id:"s1",project:"p",title:"s1",source:"ccc",state:"running",refs:{runtime:"claude",environment:"docker",cwdRef:"c"}};
+        const chartPiece = {id:"ch1",type:"chart",title:"진행률",bars:[{label:"A",value:60}]};
+        const t1 = task(1,{session:"s1",pieces:[chartPiece]});
+        await t.state({projects:[{id:"p",name:"가게",checkouts:[{id:"c",path:"/p",state:"ready"}]}],sessions:[running]});
+        await begin(t,[t1]);
+        await t.on("sessionList",{answer:{sessions:[running]}});
+        await t.on("gitStatus",{answer:{changes:[]}});
+        await t.on("liveList",{answer:{screens:[]}});
+        await t.on("taskRead",{answer:{task:t1}});
+        await t.panel("tasks",{task:id(1)});
+        await t.page.getByRole("heading",{name:"작업 1"}).waitFor();
+        // P2B-8 & P2B-13 under forced-colors: active:
+        await t.page.emulateMedia({forcedColors:"active"});
+        const writeField = t.page.locator(".item-write textarea");
+        await writeField.focus();
+        const writeOutline = await t.page.locator(".item-write > div").evaluate(el => getComputedStyle(el).outlineStyle);
+        assert.notEqual(writeOutline,"none",".item-write>div:focus-within must have visible outline in forced-colors");
+        const barColors = await t.page.evaluate(() => {
+            const bar = document.querySelector(".piece-chart > i");
+            return {has:!!bar,barBg:bar ? getComputedStyle(bar).backgroundColor : "",canvasBg:getComputedStyle(document.body).backgroundColor};
+        });
+        assert.equal(barColors.has,true,"chart bar must render");
+        assert.notEqual(barColors.barBg,barColors.canvasBg,".piece-chart>i must contrast against Canvas in forced-colors");
+        await t.page.emulateMedia({forcedColors:"none"});
+
+        // P2B-6: navigating back to task list during in-flight taskRemove clears item id so back(true) is NOT called!
+        await t.on("taskRemove",{held:true});
+        await t.page.getByRole("button",{name:"작업 메뉴"}).click();
+        await t.page.getByRole("menuitem",{name:"삭제"}).click();
+        const delCall = await t.open("taskRemove");
+        const openedBefore = (await t.opened()).length;
+        await t.scope({});
+        await t.settle();
+        await t.answer(delCall.number,{});
+        await t.settle();
+        assert.equal((await t.opened()).length,openedBefore,"returning to list must clear item id so resolved taskRemove does not call back(true)");
+    },
 };

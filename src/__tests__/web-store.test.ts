@@ -209,4 +209,44 @@ describe("web/app/store & last", () => {
         const otherSession = lastSessions(last,"failed",id => id === "l2" ? [{id:"s2"}] : []);
         expect(firstPlace(last,onlyEmptyLoose,otherSession)).toEqual({project:"l2",session:"s2"});
     });
+
+    it("draws once on cross-hash popstate when pageScope.onPopState is registered before createStore (Step 4 P2B-1)", async () => {
+        const {readFileSync} = await import("node:fs");
+        const {join} = await import("node:path");
+        const mainSrc = readFileSync(join(import.meta.dirname,"../../web/app/main.ts"),"utf8");
+        expect(mainSrc.indexOf('addEventListener("popstate"')).toBeLessThan(mainSrc.indexOf("createStore("));
+
+        const target = new EventTarget();
+        let currentHash = "#p/p1";
+        vi.stubGlobal("location",{get hash() { return currentHash; },set hash(v: string) { currentHash = v; }});
+        vi.stubGlobal("window",{
+            addEventListener:(type: string, fn: EventListenerOrEventListenerObject) => target.addEventListener(type,fn),
+            setTimeout:() => 1,
+        });
+        let onPopState: (() => void) | undefined;
+        target.addEventListener("popstate",() => onPopState?.());
+        const store = createStore({online:() => true,request:vi.fn()} as never,{on:() => () => undefined} as never,() => undefined);
+        const pageScope = createPageScope(store,id => id === "environments" || id === "general");
+        onPopState = () => pageScope.onPopState();
+
+        const draws: {scope: unknown; ask: boolean}[] = [];
+        const draw = () => {
+            const view = store.view(), shownPage = "page" in view ? view.page : undefined;
+            draws.push(pageScope.take(shownPage));
+        };
+        store.on(draw);
+        target.addEventListener("popstate",() => { if (pageScope.needsPopDraw()) draw(); });
+
+        // Cross-hash popstate (#p/p1 -> #v/tasks with history.state) draws ONCE with ask: true.
+        currentHash = "#v/tasks";
+        historyState = {scope:{task:"t1"}};
+        target.dispatchEvent(new Event("popstate"));
+        expect(draws).toEqual([{scope:{task:"t1"},ask:true}]);
+
+        // Same-hash popstate (#v/tasks -> #v/tasks with new history.state) still draws ONCE via needsPopDraw().
+        draws.length = 0;
+        historyState = {scope:{}};
+        target.dispatchEvent(new Event("popstate"));
+        expect(draws).toEqual([{scope:{},ask:true}]);
+    });
 });

@@ -23,11 +23,24 @@ export function dismissFloats(): void {
 }
 
 /** Closes an open list when its place moves away below it: the window gets another size, or something around `opener` is scrolled. Returns the end of that. */
-export function whenMoved(opener: Element, close: () => void) {
+export function whenMoved(opener: Element, close: () => void, {self = false}: {self?: boolean} = {}) {
     const end = new AbortController(), {signal} = end;
-    const moved = () => { if (!opener.isConnected) end.abort(); else close(); };
+    const chain: Node[] = [];
+    for (let node: Node | null = opener; node; node = node.parentNode ?? null) chain.push(node);
+    const live = () => chain.some(node => node !== document && node !== document.documentElement && node !== document.body && node.isConnected);
+    const moved = () => { if (!opener.isConnected && !live()) end.abort(); else close(); };
     addEventListener("resize",moved,{signal});
-    document.addEventListener("scroll",event => { if (!opener.isConnected) end.abort(); else if (event.target !== opener && (event.target as Node).contains(opener)) close(); },{capture:true,passive:true,signal});
+    document.addEventListener("scroll",event => {
+        const target = event.target as Node | null;
+        if (!target) return;
+        if (opener.isConnected) {
+            if ((self || target !== opener) && target.contains(opener)) close();
+        } else if (live()) {
+            if (chain.some(node => node.isConnected && target.contains(node))) close();
+        } else {
+            end.abort();
+        }
+    },{capture:true,passive:true,signal});
     return () => end.abort();
 }
 /** Puts an open list below `opener`, or above it where there is more room, and keeps it inside of the window. */

@@ -64,10 +64,13 @@ function collisions(areas: Map<string,string>) {
 
 it("no two areas of the page style the same class", () => {
     const areas = new Map(readdirSync(web,{withFileTypes:true}).filter(d => d.isDirectory()).map(d => [d.name,
-        readdirSync(join(web,d.name),{recursive:true,encoding:"utf8"}).filter(f => /\.(css|ts)$/.test(f)).flatMap(f => sheets(f,readFileSync(join(web,d.name,f),"utf8"))).join("\n")]));
+        readdirSync(join(web,d.name),{recursive:true,encoding:"utf8"}).filter(f => /\.(css|ts)$/.test(f) && !(d.name === "ui" && f === "contrast.css")).flatMap(f => sheets(f,readFileSync(join(web,d.name,f),"utf8"))).join("\n")]));
     // The check is worth nothing if it does not find the style sheets.
     for (const [area,name] of [["app","brand"],["dashboard","dash-bar"],["git","git-panel2"],["terminal","term"],["plugins","plugin-card"]]) expect(reached(areas.get(area)!),area).toContain(name);
     expect(collisions(areas).filter(c => !accepted.includes(c))).toEqual([]);
+    // Ensure ui/contrast.css stays strictly scoped inside @media(forced-colors:active) so it cannot leak normal-mode overrides.
+    const contrast = readFileSync(join(web,"ui","contrast.css"),"utf8").replace(/\/\*[\s\S]*?\*\//g,"").trim();
+    expect(contrast.replace(/@media\s*\(\s*forced-colors\s*:\s*active\s*\)\s*\{[\s\S]*\}$/,"").trim()).toBe("");
 });
 
 /** A name is either a part, and has rules of its own, or a state that is added to parts (`.dot.waiting`, `body.waiting`).

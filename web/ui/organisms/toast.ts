@@ -41,9 +41,11 @@ function keepClear() {
     let end = bottom;
     // From the bottom up, because what is above one line may lie over the next.
     for (const r of lines) if (r.top < end && r.bottom > end - 60) end = r.top - 20;
-    if (end !== bottom) {
-        region.style.bottom = String(Math.round(innerHeight - end)) + "px";
-        region.style.maxHeight = Math.max(80,Math.round(end - 16)) + "px";
+    const safeEnd = Math.max(end,Math.min(bottom,96));
+    if (safeEnd < bottom) {
+        const offset = Math.max(0,Math.round(innerHeight - safeEnd));
+        region.style.bottom = String(offset) + "px";
+        region.style.maxHeight = Math.max(0,Math.floor(innerHeight - offset - 16)) + "px";
     }
 }
 let drawing = false;

@@ -4,12 +4,17 @@
 :root:root .ui-toggle input{outline:1px solid ButtonText;background:Canvas;transition:none}:root:root .ui-toggle input:after{background:ButtonText}
 :root:root :is(.ui-toggle,.ui-check) input:is(:checked,:indeterminate){background:Highlight}:root:root :is(.ui-toggle,.ui-check) input:is(:checked,:indeterminate):after{background:HighlightText}
 :root:root .ui-toggle input:focus-visible{outline:3px solid Highlight;outline-offset:2px}
-:root:root .ui-meter{outline:1px solid CanvasText}:root:root .ui-meter>i{background:Highlight}
+:root:root .ui-meter{outline:1px solid CanvasText}:root:root .ui-meter>i,:root:root .piece-chart>i{forced-color-adjust:none;background:Highlight}
 :root:root .ui-dot{border:1px solid CanvasText;background:CanvasText}:root:root .ui-dot.off{background:Canvas}
 :root:root .ui-button[aria-busy=true]:after,:root:root .ui-spinner{border-right-color:Canvas}
 :root:root .ui-button[aria-disabled=true]{border-color:GrayText;color:GrayText}
 :root:root .ui-skeleton i:before,:root:root .ui-skeleton i:after{background:GrayText}
 /* What is chosen, and where the arrows are in a list. */
-:root:root :is(.ui-tab[aria-selected=true],:is(button,a,.ui-row-main)[aria-current],.ui-button[aria-pressed=true],.ui-choice label:has(:checked),.ui-menu button:is(:hover,:focus),.ui-suggest li:is(:hover,[aria-selected=true])){forced-color-adjust:none;background:Highlight;color:HighlightText}
-:root:root :is(.ui-tab[aria-selected=true],:is(button,a,.ui-row-main)[aria-current],.ui-button[aria-pressed=true],.ui-choice label:has(:checked),.ui-menu button:is(:hover,:focus),.ui-suggest li:is(:hover,[aria-selected=true])) *{color:HighlightText}
+:root:root :is(.ui-tab[aria-selected=true],:is(button,a,.ui-row-main)[aria-current],.ui-button[aria-pressed=true],.ui-choice label:has(:checked),.ui-menu button:is(:hover,:focus),.ui-suggest li:is(:hover,[aria-selected=true]),.talk-names [aria-selected=true]){forced-color-adjust:none;background:Highlight;color:HighlightText}
+:root:root :is(.ui-tab[aria-selected=true],:is(button,a,.ui-row-main)[aria-current],.ui-button[aria-pressed=true],.ui-choice label:has(:checked),.ui-menu button:is(:hover,:focus),.ui-suggest li:is(:hover,[aria-selected=true]),.talk-names [aria-selected=true]) *{color:HighlightText}
+:root:root :is(.ui-tab[aria-selected=true],:is(button,a,.ui-row-main)[aria-current],.ui-button[aria-pressed=true],.ui-choice label:has(:checked),.ui-menu button:is(:hover,:focus),.talk-names [aria-selected=true]):is(:focus-visible,:has(:focus-visible)){outline:2px solid HighlightText;outline-offset:-2px}
+/* Git lists, diff selection/remarks, and talk overlays/drop target. */
+:root:root .git-row[aria-selected=true]{forced-color-adjust:none;background:Highlight;color:HighlightText}:root:root .git-row[aria-selected=true] *{color:HighlightText}:root:root .git-row[aria-selected=true] :is(button,.ref){forced-color-adjust:auto;background:Canvas;color:ButtonText}:root:root .git-row[aria-selected=true] :is(button,.ref) *{color:ButtonText}:root:root .git-list:focus-visible .git-row.current[aria-selected=true]{outline:2px solid HighlightText;outline-offset:-2px}
+:root:root .git-code .chosen{outline:2px solid Highlight;outline-offset:-2px}:root:root .git-code .said .gutter{border-left:3px solid Highlight}:root:root .git-code .chosen .gutter{forced-color-adjust:none;background:Highlight;color:HighlightText;border-left-color:HighlightText}:root:root .git-code .chosen .gutter *{color:HighlightText}
+:root:root .talk-names{border:1px solid CanvasText}:root:root .session-talk[data-drop] .talk-write{outline:2px solid Highlight;outline-offset:-2px}
 }

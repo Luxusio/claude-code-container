@@ -27,12 +27,16 @@ export interface MenuItem {
 export function menu(
     opener: HTMLButtonElement,
     items: () => MenuItem[],
-    {choice = false, onDismiss: beforeDismiss, returnTarget}: {
+    {choice = false, onDismiss: beforeDismiss, returnTarget, watch, watchSelf}: {
         choice?: boolean;
         /** Called right before silent dismissal (e.g. movingMenu clearing `back`). */
         onDismiss?(): void;
         /** Synchronous focus target for Tab handling (defaults to `opener` when focusable). */
         returnTarget?(): HTMLElement | null;
+        /** Element whose scrollable containers should close this menu (defaults to `opener`). */
+        watch?(): Element | null;
+        /** Also close when the watched element itself scrolls. */
+        watchSelf?: boolean;
     } = {}
 ) {
     const list = h("div",{id:newId(),class:"ui-menu",popover:"auto",attrs:{role:choice ? "listbox" : "menu"}});
@@ -76,7 +80,7 @@ export function menu(
         }
         still?.(); still = undefined;
         stopDismiss?.(); stopDismiss = undefined;
-        still = whenMoved(opener,() => list.hidePopover());
+        still = whenMoved(watch?.() ?? opener,() => list.hidePopover(),{self:watchSelf});
         stopDismiss = onDismiss(() => {
             beforeDismiss?.();
             still?.(); still = undefined;
@@ -122,7 +126,7 @@ export function menu(
 
 /** One list of actions for many places. It hangs on a button of its own that nobody sees, because a line can be drawn again while its menu is open. */
 export function movingMenu() {
-    let items: MenuItem[] = [], back: (() => HTMLElement | null) | undefined, layer: HTMLElement = document.body;
+    let items: MenuItem[] = [], back: (() => HTMLElement | null) | undefined, track: Element | undefined, layer: HTMLElement = document.body;
     const anchor = h("button",{type:"button",class:"ui-menu-anchor",tabIndex:-1,attrs:{"aria-hidden":"true"}});
     function validBack(): HTMLElement | null {
         const restore = back;
@@ -134,28 +138,35 @@ export function movingMenu() {
         if (layer !== document.body && !layer.contains(target)) return null;
         return target;
     }
-    const list = menu(anchor,() => items,{onDismiss:() => { back = undefined; },returnTarget:validBack});
+    const list = menu(anchor,() => items,{
+        onDismiss:() => { back = undefined; track = undefined; },
+        returnTarget:validBack,
+        watch:() => { const t = track?.isConnected ? track : back?.(); return t && t.isConnected ? t : anchor; },
+        watchSelf:true,
+    });
     list.addEventListener("toggle",event => {
         if ((event as ToggleEvent).newState === "open" || list.matches(":popover-open")) return;
+        track = undefined;
         const active = document.activeElement;
         const lost = !active || active === document.body || active === anchor || active === layer;
         const target = lost ? validBack() : (back = undefined, null);
         target?.focus({preventScroll:true});
     });
     return {
-        /** `back`: what gets the focus when the menu closes. */
-        open(place: {left: number; top: number; width: number; height: number}, wanted: MenuItem[], to: () => HTMLElement | null) {
+        /** `back`: what gets the focus when the menu closes. `around`: element whose scrollable ancestors close this menu on scroll. */
+        open(place: {left: number; top: number; width: number; height: number}, wanted: MenuItem[], to: () => HTMLElement | null, around?: Element | null) {
             if (!wanted.length) return;
-            if (list.matches(":popover-open")) { back = undefined; closePopoverSilently(list); }
+            if (list.matches(":popover-open")) { back = undefined; track = undefined; closePopoverSilently(list); }
             // A dialog keeps everything outside of it from being used.
             layer = [...document.querySelectorAll?.<HTMLElement>("dialog:modal") ?? []].at(-1) ?? document.body;
             if (anchor.parentElement !== layer) layer.append(anchor,list);
-            [items,back] = [wanted,to];
+            [items,back,track] = [wanted,to,around ?? undefined];
             for (const side of ["left","top","width","height"] as const) anchor.style[side] = place[side] + "px";
             list.showPopover();
         },
         close() {
             back = undefined;
+            track = undefined;
             if (list.isConnected) closePopoverSilently(list);
         },
     };

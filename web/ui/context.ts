@@ -38,7 +38,7 @@ export function contextMenu<T extends HTMLElement>(element: T, items: Items): T 
             const live = element.isConnected ? (shown(element) ? element : null) : findReplacement();
             if (!live) return;
             const anchor = at ? place : (shown(held) ? held : findReplacement() ?? live).getBoundingClientRect();
-            rowMenu().open(anchor,all,() => shown(held) ? held : findReplacement());
+            rowMenu().open(anchor,all,() => shown(held) ? held : findReplacement(),live);
         } finally {
             if (--pending === 0) { stopDismiss?.(); stopDismiss = undefined; }
         }

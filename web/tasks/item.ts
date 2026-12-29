@@ -111,7 +111,7 @@ export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean)
         part();
         const now = document.activeElement;
         const lost = !now || now === document.body || (now === at && (!now.isConnected || !!now.closest("[hidden]") || !!(now as {disabled?: boolean}).disabled));
-        if (isInside && lost) {
+        if (id && isInside && lost) {
             const back = key && root.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`);
             restFocus((back && !back.closest("[hidden]") && !(back as {disabled?: boolean}).disabled && back) || title);
         }

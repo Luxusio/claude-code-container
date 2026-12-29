@@ -458,3 +458,8 @@ it("follows the choice, the system and another tab, and tells who draws by itsel
     chooseTheme("light");
     expect(told).toHaveBeenCalledTimes(before);
 });
+
+it("uses outline instead of box-shadow on .item-write>div:focus-within for forced-colors visibility (Step 4 P2B-8)", () => {
+    const css = files.get("tasks/item.css")!;
+    expect(css).toContain(".item-write>div:focus-within{outline:2px solid var(--focus)");
+});

@@ -537,4 +537,138 @@ export const parts = {
         await t.settle();
         assert.notEqual(await themeSelect.textContent(),"밝게");
     },
+    async "contextMenu (rowMenu) inside a scrollable container closes when that container scrolls (Step 4 P2B-10)"(t) {
+        await t.row();
+        await t.page.evaluate(() => {
+            const panel = document.getElementById("panel");
+            const rowWrap = panel.firstElementChild;
+            const scroller = document.createElement("div");
+            scroller.id = "p2b10-scroller";
+            scroller.style.cssText = "height:120px;overflow:auto";
+            const tall = document.createElement("div");
+            tall.style.height = "600px";
+            tall.append(rowWrap);
+            scroller.append(tall);
+            panel.append(scroller);
+        });
+        await t.page.getByRole("button",{name:"줄"}).click({button:"right"});
+        const menuEl = t.page.locator(".ui-menu:popover-open");
+        await menuEl.waitFor();
+        await t.page.evaluate(() => { document.getElementById("p2b10-scroller").scrollTop = 100; });
+        await menuEl.waitFor({state:"hidden"});
+    },
+    async "forced-colors preserves contrast on git rows/diff remarks and talk mentions/drop target (Step 4 P2B-14 & P2B-15)"(t) {
+        await t.page.emulateMedia({forcedColors:"active"});
+        // P2B-14: Mount real Git panel and verify selected row, nested controls, focus-visible outline, and diff chosen/said gutter contrast.
+        const project = "p", fileRow = {id:"stageda.txt",seen:"1",path:"a.txt",code:"M",layer:"staged"};
+        await t.state({projects:[{id:project,name:"p",checkouts:[{id:"one"}]}]});
+        await t.on("gitStatus",{answer:{repository:"one",common:"one",branch:"main",detached:false,head:"1".repeat(40),index:"i",changes:[fileRow],conflicts:0,truncated:false,refs:"r",stamp:"s1"}});
+        await t.on("gitRepositories",{answer:{repositories:[{checkout:"one",name:"one",path:"/one",common:"one",sessions:0}]}});
+        await t.on("gitReferences",{answer:{branches:[{name:"main",ref:"refs/heads/main",sha:"1".repeat(40),current:true}],remotes:[],tags:[],stashes:[],worktrees:[],remoteNames:[],truncated:false}});
+        await t.on("pluginContributed",{answer:{contributions:{}}});
+        await t.on("gitGraph",{answer:{graph:"g",total:0,capped:true,from:0,rows:[]}});
+        await t.on("gitPointList",{answer:{points:[]}});
+        await t.on("gitDiff",{answer:{lines:["@@ -1 +1 @@","-one","+two"],binary:false,truncated:false,patch:"x",partial:false}});
+        await t.on("gitPreview",{answer:{ids:{},warnings:[],facts:{files:[fileRow]}}});
+        await t.page.evaluate(() => { localStorage.setItem("ccc-git-full","1"); });
+        await t.panel("git",{project,checkout:"one"});
+        const full = t.page.getByRole("button",{name:"Git 전체 보기",exact:true});
+        if (await full.isVisible()) await full.click();
+        await t.settle();
+        await t.page.getByRole("option",{name:/a\.txt/}).click();
+        await t.page.locator(".git-code .gutter").first().waitFor();
+        await t.settle();
+        // Enter keyboard modality (Tab) then focus the exact .git-list owning the selected row so :focus-visible matches!
+        await t.page.keyboard.press("Tab");
+        await t.page.evaluate(() => {
+            const rows = [...document.querySelectorAll(".git-list .git-row")];
+            const row = rows.find(r => r.getAttribute("aria-selected") === "true" && r.querySelector(".ref, button"))
+                ?? rows.find(r => r.getAttribute("aria-selected") === "true")
+                ?? rows[0];
+            row?.closest(".git-list")?.focus();
+        });
+        await t.settle();
+        const gitStyles = await t.page.evaluate(() => {
+            const canvasBg = getComputedStyle(document.body).backgroundColor;
+            const canvasText = getComputedStyle(document.body).color;
+            // Inspect real selected row in .git-list (preferably one with .ref or button) and real .git-code lines.
+            const rows = [...document.querySelectorAll(".git-list .git-row")];
+            const row = rows.find(r => r.getAttribute("aria-selected") === "true" && r.querySelector(".ref, button"))
+                ?? rows.find(r => r.getAttribute("aria-selected") === "true")
+                ?? rows[0];
+            if (row) {
+                row.setAttribute("aria-selected","true");
+                row.classList.add("current");
+            }
+            const ref = row?.querySelector(".ref, button");
+            const code = document.querySelector(".git-code");
+            const gutter = code?.querySelector(".gutter");
+            const line = gutter?.parentElement;
+            let chosenOutline = "none", chosenGutterBg = "", saidBorder = "";
+            if (line && gutter) {
+                line.classList.add("chosen");
+                chosenOutline = getComputedStyle(line).outlineStyle;
+                chosenGutterBg = getComputedStyle(gutter).backgroundColor;
+                line.classList.remove("chosen");
+                line.classList.add("said");
+                saidBorder = getComputedStyle(gutter).borderLeftWidth;
+            }
+            return {
+                canvasBg,canvasText,
+                hasRow:!!row,
+                rowBg:row ? getComputedStyle(row).backgroundColor : "",
+                rowColor:row ? getComputedStyle(row).color : "",
+                rowOutline:row ? getComputedStyle(row).outlineStyle : "none",
+                hasRef:!!ref,
+                refBg:ref ? getComputedStyle(ref).backgroundColor : "",
+                hasLine:!!(line && gutter),
+                chosenOutline,chosenGutterBg,saidBorder,
+            };
+        });
+        assert.equal(gitStyles.hasRow,true,"git row must render");
+        assert.notEqual(gitStyles.rowBg,gitStyles.canvasBg,".git-row[aria-selected=true] must use Highlight background");
+        assert.notEqual(gitStyles.rowColor,gitStyles.canvasText,".git-row[aria-selected=true] must use HighlightText color");
+        assert.notEqual(gitStyles.rowOutline,"none",".git-list:focus-visible .git-row.current[aria-selected=true] must show HighlightText outline");
+        if (gitStyles.hasRef) assert.equal(gitStyles.refBg,gitStyles.canvasBg,"nested button/.ref inside selected git-row must reset to Canvas");
+        assert.equal(gitStyles.hasLine,true,"git diff line and gutter must render");
+        assert.notEqual(gitStyles.chosenOutline,"none",".git-code .chosen must have visible outline in forced-colors");
+        assert.notEqual(gitStyles.chosenGutterBg,gitStyles.canvasBg,".git-code .chosen .gutter must contrast against Canvas");
+        assert.equal(gitStyles.saidBorder,"3px",".git-code .said .gutter must keep 3px Highlight left border");
+
+        // P2B-15: Mount real Talk view and verify .talk-names border, [aria-selected=true] Highlight/HighlightText, and [data-drop] .talk-write outline.
+        await t.close();
+        const sess = {id:"s1",project,source:"ccc",title:"s1",state:"running",activity:{state:"idle"},createdAt:1,refs:{runtime:"claude",cwdRef:"one"}};
+        await t.state({projects:[{id:project,name:"p",checkouts:[{id:"one"}]}],sessions:[sess]});
+        await t.on("talkRead",{held:true});
+        await t.on("talkFind",{answer:{files:["src/app.ts","src/index.ts"]}});
+        await t.talk();
+        await t.talkOf(project,"s1");
+        await t.answer((await t.open("talkRead")).number,{state:"s1",entries:[],listens:true,busy:false,said:[],entered:[]});
+        await t.settle();
+        const talkField = t.page.getByLabel("세션에 할 말");
+        await talkField.fill("@src");
+        await t.page.locator(".talk-names [aria-selected=true]").waitFor();
+        const talkStyles = await t.page.evaluate(() => {
+            const canvasBg = getComputedStyle(document.body).backgroundColor;
+            const canvasText = getComputedStyle(document.body).color;
+            const names = document.querySelector(".talk-names");
+            const selected = names?.querySelector("[aria-selected=true]");
+            const talkRoot = document.querySelector(".session-talk");
+            const write = talkRoot?.querySelector(".talk-write");
+            talkRoot?.setAttribute("data-drop","");
+            const dropOutline = write ? getComputedStyle(write).outlineStyle : "none";
+            return {
+                canvasBg,canvasText,
+                namesBorder:names ? getComputedStyle(names).borderTopStyle : "none",
+                selectedBg:selected ? getComputedStyle(selected).backgroundColor : "",
+                selectedColor:selected ? getComputedStyle(selected).color : "",
+                dropOutline,
+            };
+        });
+        assert.notEqual(talkStyles.namesBorder,"none",".talk-names must have visible border in forced-colors");
+        assert.notEqual(talkStyles.selectedBg,talkStyles.canvasBg,".talk-names [aria-selected=true] must use Highlight background");
+        assert.notEqual(talkStyles.selectedColor,talkStyles.canvasText,".talk-names [aria-selected=true] must use HighlightText color");
+        assert.notEqual(talkStyles.dropOutline,"none",".session-talk[data-drop] .talk-write must have visible outline in forced-colors");
+        await t.page.emulateMedia({forcedColors:"none"});
+    },
 };

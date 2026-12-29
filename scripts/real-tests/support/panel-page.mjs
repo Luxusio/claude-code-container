@@ -43,6 +43,7 @@ import { createChange } from "./web/app/change";
 import { aboutOf, RequestError } from "./web/app/contract";
 import { explain } from "./web/app/errors";
 import "./web/app/messages";
+import "./web/ui/contrast.css";
 import { createHost } from "./web/app/host";
 import { setPage } from "./web/app/page";
 import { mountPluginView } from "./web/plugins/view";
