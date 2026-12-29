@@ -1,7 +1,7 @@
 import type { App } from "../app/contract";
 import { folderName } from "../app/dom";
 import { createFolders } from "../app/folders";
-import { button, h, icon, iconButton, setButton } from "../ui";
+import { button, h, icon, iconButton, restFocus, setButton } from "../ui";
 
 /** The place of a new project's files: empty, a list to choose from, or the chosen folder. Everything happens in this one place,
  *  so no second dialog lies above the first. `changed` is called whenever the user goes from one to another. */
@@ -43,9 +43,10 @@ export function createSource(app: App, changed: () => void) {
         if (!choice || !("path" in choice)) return;
         chosen = choice.path;
         folders = undefined;
-        const off = iconButton("close","폴더 빼기",clear);
-        place.replaceChildren(h("div",{class:"source-folder"},icon("folder"),h("div",{},h("strong",{},folderName(chosen)),h("small",{class:"ui-quiet"},chosen)),off));
-        off.focus();
+        const row = h("div",{class:"source-folder"},icon("folder"),h("div",{},h("strong",{},folderName(chosen)),h("small",{class:"ui-quiet"},chosen)),iconButton("close","폴더 빼기",clear));
+        place.replaceChildren(row);
+        // Not the button that takes the folder out again: a second Enter would press it.
+        restFocus(row);
         changed();
     }
     draw();

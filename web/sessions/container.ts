@@ -6,7 +6,7 @@ import { repairable, repairLabel, repairs } from "../environments/repair";
 import type { Review } from "../environments/end";
 import { phases, problems, whyFailed } from "../environments/words";
 import { checking, containerOf, startButton, unusable, type Container, type Place, type Ready } from "./place";
-import { button, details, h, leaveDialog } from "../ui";
+import { button, details, h, leaveDialog, restFocus } from "../ui";
 import { undecided } from "./start";
 import "./create.css";
 
@@ -18,7 +18,7 @@ export const said = new Error("The state of the container says why.");
 /** Tells whether a session could start in Docker now, and prepares the container on the way to a start.
  *  `name` is the project, `target` the container, `place` leads to it with only what the user chose.
  *  `local` chooses the way that needs nothing, where there is one. The start itself checks again. */
-export function createContainer(app: App, name: string, target: () => {project: string; checkout: string; profile: string}, place: () => Scope,
+export function createContainer(app: App, name: string, target: () => {project: string; checkout?: string; profile: string}, place: () => Scope,
     tell: {changed(state: Container): void; local?(): void; /** What follows on the preparation, for a place that is no dialog. */ after?: string}) {
     const text = h("span",{tabIndex:-1,attrs:{role:"status"}}), trouble = h("div",{class:"ui-stack"}), actions = h("div",{class:"ui-actions"});
     const root = h("div",{class:"container-state",hidden:true},text,trouble,actions);
@@ -38,11 +38,11 @@ export function createContainer(app: App, name: string, target: () => {project: 
         if (text.textContent !== next.text) text.textContent = next.text;
         trouble.replaceChildren(next.trouble ?? "");
         // While the progress is read again, a button stays the same one under the pointer.
-        const labels = offers.map(o => o.textContent).join(), held = actions.contains(document.activeElement);
+        const labels = offers.map(o => o.textContent).join(), at = document.activeElement, held = actions.contains(at) ? (at as HTMLElement).dataset.action : undefined;
         if (labels !== offered) {
             offered = labels;
             actions.replaceChildren(...offers);
-            if (held) (offers[0] ?? text).focus();
+            if (held !== undefined) restFocus(offers.find(o => o.dataset.action === held) ?? text);
         }
         if (next.state !== "checking" && next.state !== "working") {
             waiting?.done();
@@ -178,7 +178,7 @@ export function createContainer(app: App, name: string, target: () => {project: 
 }
 
 /** The container of a start whose place is settled already, for a dialog that asks for nothing else about it. */
-export function containerFor(app: App, {project,checkout = "",profile = "default"}: Place, changed: (main: {blocked: string}) => void) {
+export function containerFor(app: App, {project,checkout,profile = "default"}: Place, changed: (main: {blocked: string}) => void) {
     const at = {project,checkout,profile};
     const container = createContainer(app,page().store.project(project)?.name ?? "",() => at,() => at,
         {changed:state => { changed({blocked:startButton("docker",state,true).blocked}); }});

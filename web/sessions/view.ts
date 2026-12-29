@@ -13,7 +13,7 @@ import { resumeLabel, resumeSession, resumeTitle } from "./resume";
 import { relations } from "../app/tree";
 import { hasAutomation } from "../app/offered";
 import { trustMeaning } from "../automation/trust";
-import { button, empty, h, loading, setTip } from "../ui";
+import { button, empty, h, loading, restFocus, setTip } from "../ui";
 import { toggle } from "../ui/atoms/toggle";
 import { stateDot } from "./parts/session";
 import { pathBack } from "./parts/work";
@@ -28,7 +28,7 @@ const states = {ready:"",missing:"폴더를 찾을 수 없음",replaced:"다른 
 
 /** Why a session is not in the list. Only a list that was read can tell that it is gone. */
 const absent = {
-    read:"이 세션은 목록에 없습니다. 종료 후 제거되었습니다.",
+    read:"이 세션은 종료된 뒤 목록에서 제거되었습니다. 나눈 대화가 남아 있으면 프로젝트의 스레드 목록에서 이어갈 수 있습니다.",
     failed:"세션 목록을 읽지 못했습니다. 세션은 아직 실행 중일 수 있습니다. 목록을 자동으로 다시 읽습니다.",
 };
 
@@ -67,7 +67,7 @@ function overview(app: App, project: Project, shown: () => boolean) {
 
 /** The middle of the session screen: the terminal of a session, or the main conversation of a project. */
 export const mount: PanelModule["mount"] = (root,app,first) => {
-    let scope: Scope = first, visible = false, drawn = "", shown: string | undefined, visit = -1, from: Element | null = null, talked: string | undefined;
+    let scope: Scope = first, visible = false, drawn = "", barred = "", told = "", shown: string | undefined, visit = -1, from: Element | null = null, talked: string | undefined;
     const {store} = page();
     const surface = createSurface(app,() => draw(),(id,reviews) => { if (reviews) choose(id,"terminal"); else draw(); });
     const about = h("div",{class:"about"}), next = h("div",{class:"next"});
@@ -94,11 +94,17 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     /** While a session runs there is nothing to say about it here: the list on the left has its state and the heading its place. */
     function sessionBar(s: Session) {
         const own = s.source === "ccc", ended = s.state !== "running";
-        const quiet = (label: string, action: string, run: () => unknown, tip = "") => button(label,run,{kind:"quiet",data:{action},tip});
         bar.hidden = !ended && !reopens(s);
+        const now = JSON.stringify(s), at = document.activeElement;
+        // What is drawn anew under the pointer never gets the click.
+        if (barred === now) return;
+        barred = now;
+        const held = next.contains(at) ? (at as HTMLElement).dataset.action : undefined;
+        const quiet = (label: string, action: string, run: () => unknown, tip = "") => button(label,run,{kind:"quiet",data:{action},tip});
         about.replaceChildren(stateDot(s),h("b",{data:{state:s.state}},reopens(s) ? "닫는 중 · 곧 종료됩니다" : sessionState(s).label));
         next.replaceChildren(...([reopens(s) && quiet("되살리기","reopen",() => reopenSession(app,s)),own && s.resumable && quiet(resumeLabel(s),"resume",() => resumeSession(app,s),resumeTitle(s)),
             own && ended && s.mode !== "pipe" && quiet("같은 설정으로 새 세션","again",() => page().newSession(s.project,s))].filter(e => !!e)));
+        if (held !== undefined && !bar.hidden) restFocus(next.querySelector<HTMLElement>(`[data-action="${held}"]`) ?? about);
     }
     function drawPath(s: Session) {
         const above = relations(store.sessions(s.project)).above(s), now = JSON.stringify([s.id,s.title,above.map(a => [a.id,a.title])]);
@@ -134,15 +140,25 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         }
         threads.setVisible(false);
         if (!s) {
+            // The keyboard is in what goes away now.
+            const at = document.activeElement, held = terminal.contains(at) && !body.contains(at);
             surface.show(undefined);
             path.hidden = true;
             work.show();
             bar.hidden = true;
             body.hidden = false;
-            const listed = store.listed(scope.project);
-            body.replaceChildren(listed === "loading" ? loading("세션 목록을 불러오는 중") : empty(absent[listed]));
+            const listed = store.listed(scope.project), now = [scope.project,listed,!p].join();
+            if (told !== now || changed) {
+                const again = body.contains(document.activeElement);
+                body.replaceChildren(listed === "loading" ? loading("세션 목록을 불러오는 중")
+                    : empty(absent[listed],listed === "read" && p ? {action:{label:"프로젝트 열기",run:() => { app.select({project:p.id}); }}} : {}));
+                if (again) restFocus(body.querySelector("button") ?? body);
+            }
+            told = now;
+            if (held) restFocus(body);
             return;
         }
+        told = "";
         if (changed) sessionBar(s);
         drawPath(s);
         work.show(s);

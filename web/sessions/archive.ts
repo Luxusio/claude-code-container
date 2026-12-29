@@ -2,13 +2,13 @@ import "./archive.css";
 import type { Answers } from "../app/answers";
 import { createReading } from "../app/reading";
 import type { PanelModule } from "../app/contract";
-import { folderName, keepFocus } from "../app/dom";
+import { folderName } from "../app/dom";
 import { homeOf, homeOfFolder, placeIn, placeOfCheckout, type Home } from "../app/family";
 import { page } from "../app/page";
 import { holds } from "../app/search";
 import type { Project, Session } from "../app/store";
 import { put } from "../app/tree";
-import { button, empty, h, input, row, section, select, setOptions, time } from "../ui";
+import { button, empty, h, input, restFocus, row, section, select, setOptions, time } from "../ui";
 import { icon, toolIcon } from "../ui/atoms/icon";
 import { archiveProject, complete } from "./menu";
 import type { FoundTalk } from "./past";
@@ -94,17 +94,17 @@ export const mount: PanelModule["mount"] = (root,app) => {
             .map(g => ({...g,items:!query || holds(g.name,query) ? g.items : g.items.filter(({name}) => holds(name,query))})).filter(g => g.items.length);
         const projects = chosen.value ? [] : store.projects().filter(p => p.archived && !p.loose && holds(p.name,query));
         tools.hidden = !groups.length && !store.projects().some(p => p.archived && !p.loose);
-        // All of a project are shown: the first one that was not there before.
-        const became = (key: string) => {
-            const item = key.startsWith("o:") ? groups.find(g => g.id === key.slice(2))?.items[first] : undefined;
-            return item && "a:" + ("session" in item ? item.session.id : item.talk.id);
-        };
-        keepFocus(list,tools.hidden ? own : search,() => { list.replaceChildren(...(incomplete ? [h("p",{class:"ui-quiet"},"일부 기록을 읽지 못해 빠진 대화가 있을 수 있습니다.")] : []),
+        const at = list.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.key : undefined;
+        list.replaceChildren(...(incomplete ? [h("p",{class:"ui-quiet"},"일부 기록을 읽지 못해 빠진 대화가 있을 수 있습니다.")] : []),
             ...(answer?.folders.some(f => f.older) ? [h("p",{class:"ui-quiet"},olderWords)] : []),
             ...(projects.length ? [section("보관한 프로젝트",projects.map(p => row({lead:icon("folder"),title:p.name,tip:p.checkouts.map(c => c.path).join("\n"),
                 open() { app.select({project:p.id}); void store.loadSessions(p.id); },actions:[button("복원",() => doing(p.id,() => archiveProject(app,p)),{data:{key:"r:" + p.id}})]})))] : []),
             ...wanted.map(g => groupOf(g,!!query)),
-            ...(wanted.length || projects.length ? [] : [empty(tools.hidden ? "보관한 대화가 없습니다." : "찾는 대화가 없습니다.")])); },{became});
+            ...(wanted.length || projects.length ? [] : [empty(tools.hidden ? "보관한 대화가 없습니다." : "찾는 대화가 없습니다.")]));
+        if (at === undefined) return;
+        // The next conversation is not the one that was meant by a second Enter. All of a project are shown: the focus stays there.
+        const same = list.querySelector<HTMLElement>(`[data-key="${CSS.escape(at)}"]`), group = at.startsWith("o:") ? list.querySelector<HTMLElement>(`[data-group="${CSS.escape(at.slice(2))}"]`) : null;
+        restFocus(same ?? group ?? list);
     }
     const stops = [onArchive(() => void talks.refresh()),store.on(() => { if (answer && known() !== drawn) draw(); })];
     return reading.panel({dispose() {

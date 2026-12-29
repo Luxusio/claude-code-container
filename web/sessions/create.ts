@@ -167,6 +167,7 @@ export async function createSession(app: App, projectId: string, like?: Session,
     });
 }
 
+const noFolder = "프로젝트의 폴더를 찾을 수 없습니다. 프로젝트의 ‘정보’에서 새 위치를 연결하세요.";
 /** Everything that is chosen for a new session, and its start. */
 function sessionChoice(app: App, project: Project, offered: Offers, like: Session | undefined, update: () => void) {
     const {profiles,defaultTool,usual,extended} = offered;
@@ -197,7 +198,10 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
     const checkout = select([...offeredFolders,...(before === undefined || project.checkouts.some(c => c.id === before) ? [] : [{value:before,label:"이전 폴더",blocked:"연결이 해제됨"}])]);
     // Another folder in its place would be a surprise, so it stays chosen although nothing can start there.
     if (before !== undefined) checkout.value = before;
-    const goneFolder = () => !!checkout.offered.find(o => o.value === checkout.value)?.blocked;
+    // Without any that can be used, the first one says what is wrong with it.
+    else if (!ready.length && project.checkouts.length) checkout.value = project.checkouts[0].id;
+    /** Also if there is none to choose: every folder of the project is missing, or it has none. */
+    const goneFolder = () => !checkout.offered.some(o => o.value === checkout.value && !o.blocked);
     const usualCheckout = ready[0]?.id;
     const others = new Map(ready.map(c => {
         const row = checkbox(c.path,{checked:!!like && c.id !== like.refs.cwdRef && !!like.refs.checkouts?.includes(c.id)});
@@ -310,7 +314,7 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
         // Nothing can start with it, so the choice of another one is in sight at once.
         if (docker && !profiles.some(p => p.id === profile.value)) further.open = true;
         if (goneFolder()) further.open = true;
-        checkoutRow.hidden = checkout.offered.length < 2;
+        checkoutRow.hidden = checkout.offered.length < (goneFolder() ? 1 : 2);
         folders.hidden = !local || !agent() || others.size < 2;
         for (const [id,{box,row}] of others) {
             row.hidden = id === checkout.value;
@@ -343,7 +347,7 @@ function sessionChoice(app: App, project: Project, offered: Offers, like: Sessio
         focus() { runtime.focus(); },
         main() {
             if (!runtime.value) return {label:"시작",blocked:"도구를 고르세요."};
-            if (goneFolder()) return {label:"시작",blocked:project.checkouts.some(c => c.state === "ready") ? "이전 폴더를 쓸 수 없습니다. 다른 작업 사본을 고르세요." : "사용할 수 있는 폴더가 없습니다."};
+            if (goneFolder()) return {label:"시작",blocked:project.checkouts.some(c => c.state === "ready") ? "이전 폴더를 쓸 수 없습니다. 다른 작업 사본을 고르세요." : project.checkouts.some(c => c.state === "away") ? "프로젝트의 드라이브가 응답하지 않습니다. 드라이브를 확인한 뒤 이 창을 다시 여세요." : noFolder};
             return startButton(environment.value,container.state(),!!checkout.value,lacks(runtime.value) ? absent() : "");
         },
         /** Whoever closes the dialog meanwhile does not want a session any more. */

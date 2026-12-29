@@ -249,18 +249,30 @@ it("reads again when the server is back", async () => {
     await vi.waitFor(() => { expect(keys(projects())).toEqual(["f:/w/b"]); });
 });
 
-it("opens a conversation that was pressed while another one was still being opened, after that one", async () => {
-    const a = talk("a","하나"), b = talk("b","둘");
-    answer = {folders:[{...folder("/scratch",a,b),loose:true}],unplaced:0,incomplete:false};
-    const {list,press} = await shown(), change = app.change;
-    let goOn!: () => void, begun = 0;
-    const slow = new Promise<void>(done => { goOn = done; });
-    app.change = (async (what: never) => { if (!begun++) await slow; return change(what); }) as App["change"];
-    press(list.loose(""),"t:a"); press(list.loose(""),"t:a"); press(list.loose(""),"t:b");
-    await vi.waitFor(() => expect(begun).toBe(1));
-    goOn();
+it("starts only the conversation that was pressed last, and none beside one that is starting already", async () => {
+    const [a,b,c] = [talk("a","하나"),talk("b","둘"),talk("c","셋")], said: string[] = [];
+    answer = {folders:[{...folder("/scratch",a,b,c),loose:true}],unplaced:0,incomplete:false};
+    const {list,press} = await shown(), change = app.change, held: (() => void)[] = [];
+    Object.assign(app,{say:(text: string) => said.push(text),change:(async what => { await new Promise<void>(done => { held.push(done); }); return change(what); }) as App["change"]});
     const opened = () => sent.filter(([action]) => action === "sessionStart").map(([,params]) => params.conversation);
-    await vi.waitFor(() => expect(opened()).toEqual(["a","b"]));
+    for (const key of ["t:a","t:b","t:c","t:a","t:b"]) press(list.loose(""),key);
+    // Each connects its folder first. The answers come in any order.
+    await vi.waitFor(() => expect(held.length).toBeGreaterThan(0),5000);
+    await new Promise(done => setTimeout(done,20));
+    for (const go of held.splice(0).reverse()) go();
+    await vi.waitFor(() => expect(held).toHaveLength(1),5000);
+    press(list.loose(""),"t:c");
+    await new Promise(done => setTimeout(done,20));
+    expect([said,held.length]).toEqual([["‘둘’ 대화를 여는 중입니다. 열린 뒤에 ‘셋’ 대화를 다시 누르세요."],1]);
+    held.splice(0)[0]();
+    await vi.waitFor(() => expect(selected).toEqual([{project:"p",session:"s"}]));
+    expect([opened(),failed]).toEqual([["b"],[]]);
+    press(list.loose(""),"t:c");
+    await vi.waitFor(() => expect(held).toHaveLength(1));
+    held.splice(0)[0]();
+    await vi.waitFor(() => expect(held).toHaveLength(1));
+    held[0]();
+    await vi.waitFor(() => expect(opened()).toEqual(["b","c"]));
 });
 
 it("says which conversation could not be archived or opened", async () => {
