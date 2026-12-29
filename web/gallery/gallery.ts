@@ -68,7 +68,7 @@ const atoms = [
     part("time",line(time(Date.UTC(2026,11,22,3,4)))),
 ];
 const failures: NoticeContent[] = [
-    {kind:"input",title:"입력을 확인하세요",text:"브랜치 이름으로 쓸 수 없습니다. 글자, 숫자, /, -를 사용하세요."},
+    {kind:"input",title:"입력을 확인하세요",text:"브랜치 이름으로 쓸 수 없습니다. 글자, 숫자, /, -를 사용하고, 한글은 80자 안으로 줄이세요."},
     {kind:"state",title:"지금은 할 수 없습니다",text:"그 사이 내용이 바뀌었습니다. 현재 상태를 확인한 뒤 다시 시도하세요."},
     {kind:"outside",title:"Docker를 사용할 수 없습니다",text:"Docker가 꺼져 있거나 응답하지 않습니다. Docker를 실행한 뒤 다시 시도하세요."},
     {kind:"unsure",title:"처리됐는지 확인하지 못했습니다",text:"이미 처리됐을 수 있습니다. 다시 하기 전에 현재 상태를 확인하세요."},

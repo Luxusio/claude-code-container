@@ -40,7 +40,8 @@ export function mountNotices(root: HTMLElement, app: App, brief?: Brief): Panel 
     /** Written but not sent. Kept while the list is redrawn. */
     const drafts = createTexts("inbox",(_,id) => { cards.delete(id); draw(); }), answers = createIntents("inbox"), sending = new Set<string>();
     const written = (n: Notice) => drafts.known(n.id) !== undefined;
-    const cards = new Map<string,{key: string; element: HTMLElement}>();
+    /** `lead`: its first answer, which is the main button of the page while the card is the first one. */
+    const cards = new Map<string,{key: string; element: HTMLElement; lead?: HTMLButtonElement}>();
     let touched = false;
     const show = select([{value:"attention",label:"확인 필요"},{value:"all",label:"전체"},...Object.entries(noticeKinds).map(([value,label]) => ({value,label}))],
         {value:"attention",label:"표시할 알림",onchange() { touched = true; draw(); }});
@@ -128,7 +129,7 @@ export function mountNotices(root: HTMLElement, app: App, brief?: Brief): Panel 
         ];
     }
     /** On 홈 a notice is its question and the answers. Everything else comes when the user wants to say something of their own. */
-    function short(n: Notice, first: boolean) {
+    function short(n: Notice) {
         const busy = sending.has(n.id), known = brief!.names?.(n), choices = n.answerable ? n.choices ?? [] : [], blocked = () => unsendable(drafts.known(n.id) ?? "",8192,missing);
         const send = button("답변 보내기",() => answer(n),{blocked:blocked(),busy}), text = textarea({rows:2,label:n.title + " 답변",placeholder:"답변",value:drafts.known(n.id),oninput(value) {
             if (value.trim()) drafts.set(n.id,value); else drafts.forget(n.id);
@@ -138,11 +139,11 @@ export function mountNotices(root: HTMLElement, app: App, brief?: Brief): Panel 
         const other = free && choices.length > 0 && button("다르게",() => { own.hidden = false; (other as HTMLElement).hidden = true; text.focus(); });
         if (other) other.hidden = !own.hidden;
         const session = n.session && ((n.project && app.sessionName?.(n.project,n.session)) || undefined), detail = known?.detail ?? [n.project && projects.get(n.project),session].filter(Boolean).join(" · ");
-        const answers = choices.map((c,i) => button(c.label,() => answer(n,c.id),{busy,kind:first && !i ? "main" : "plain"}));
-        return h("article",{class:"ui-group inbox-card",data:{id:n.id}},h("header",{class:"notice-head"},dot(noticeTone(n.kind,n.state)),h("h3",{},known?.title ?? kindText(n)),detail && h("span",{class:"ui-quiet ui-clip"},detail)),
+        const answers = choices.map(c => button(c.label,() => answer(n,c.id),{busy}));
+        return {lead:answers[0],element:h("article",{class:"ui-group inbox-card",data:{id:n.id}},h("header",{class:"notice-head"},dot(noticeTone(n.kind,n.state)),h("h3",{},known?.title ?? kindText(n)),detail && h("span",{class:"ui-quiet ui-clip"},detail)),
             // With a name of its own above, the question itself is enough.
             h("p",{class:"inbox-text"},known && n.text || n.title),!known && n.text && n.text !== n.title && h("p",{class:"inbox-text ui-quiet"},n.text),noticeProgress(n.state),
-            h("div",{class:"ui-actions"},...answers,other,...actions({...n,choices:undefined},undefined,h("pre"),true)),own);
+            h("div",{class:"ui-actions"},...answers,other,...actions({...n,choices:undefined},undefined,h("pre"),true)),own)};
     }
     /** The question itself stands in the conversation, with everything that belongs to it. */
     const ofSession = (s: Asking) => h("article",{class:"ui-group inbox-card",data:{id:s.id}},
@@ -169,9 +170,12 @@ export function mountNotices(root: HTMLElement, app: App, brief?: Brief): Panel 
         if (!found.value()) return;
         const rows = shown(), wanted: Node[] = [];
         for (const [i,n] of rows.entries()) {
-            const first = !i && !!brief?.lead, key = JSON.stringify([n,first,brief?.names?.(n),sending.has(n.id),n.project && projects.get(n.project)]), old = cards.get(n.id);
-            if (old?.key !== key) cards.set(n.id,{key,element:brief ? short(n,first) : card(n)});
-            wanted.push(cards.get(n.id)!.element);
+            const key = JSON.stringify([n,brief?.names?.(n),sending.has(n.id),n.project && projects.get(n.project)]), old = cards.get(n.id);
+            if (old?.key !== key) cards.set(n.id,{key,...(brief ? short(n) : {element:card(n)})});
+            // Another one can come before the card in which the user is writing.
+            const {element,lead} = cards.get(n.id)!;
+            if (lead && brief?.lead) setButton(lead,{kind:i ? "plain" : "main"});
+            wanted.push(element);
         }
         // A session that also sent a notice is there already.
         const sessions = asking.filter(s => brief!.shows({feature:"session",project:s.project,session:s.id}) && !notices.some(n => n.session === s.id && n.attention));
