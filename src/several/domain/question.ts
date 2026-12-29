@@ -26,9 +26,11 @@ export interface Question {
     rounds: Round[];
     /** The conversation of each AI, once it is known. */
     talks: Partial<Record<Asked,string>>;
-    /** The user goes on with these alone, so they are threads. */
-    opened: Asked[];
 }
+/** A conversation that the user goes on with alone, so it is a thread. `title` and `at`: of its question. */
+export interface Opened { id: string; tool: Asked; title: string; at: number; place: Place }
+/** What is kept of a project. */
+export interface State { questions: Question[]; opened: Opened[] }
 export type PartState = "working" | "answered" | "failed" | "left";
 export const stateOf = ({answer,failure,left}: Part): PartState => left ? "left" : answer !== undefined ? "answered" : failure ? "failed" : "working";
 export const roundOf = (q: Question) => q.rounds.at(-1)!;

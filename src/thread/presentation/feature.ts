@@ -46,12 +46,15 @@ export const createThreadFeature: FeatureFactory = context => {
         changed:project => { events.publish({type:"thread.changed",project}); },
         list:async project => (await Promise.all(family(project,known()).map(async id => ((await sessions.list(id)).sessions as ListedSession[]).map(s => id === project ? s : {...s,project:id})))).flat(),
         async past(project) {
-            const {folders,incomplete} = await sessions.pastFolders(), all = known();
+            // What the user asked several AIs is no reason to lose the other threads.
+            const opened = (() => { try { return services.several?.opened(project) ?? []; } catch (error) { report(error); return []; } })();
+            const {folders,incomplete} = await sessions.pastFolders(new Set(opened.map(o => o.id))), all = known();
             const own = folders.filter(f => { const at = f.loose ? undefined : homeOfFolder(f,all); return f.loose ? f.project === project : at && "project" in at && at.project.id === project; });
-            // Its run ended with the answer, and the user has opened it as a thread.
-            const opened = (services.several?.opened(project) ?? []).map((talk): PastTalk => ({...talk,checkout:projects.resolve(project).checkout.id}));
-            return {incomplete,older:own.some(f => f.older),talks:[...opened,...own.flatMap(({talks,loose:_loose,older:_older,checkout,...folder}) => talks.map((talk): PastTalk => ({...talk,...(checkout === undefined ? {} : {checkout}),
-                ...(folder.project === undefined || folder.project === project ? {} : {project:folder.project}),...(folder.origin === undefined ? {} : {folder})})))].filter((t,i,all) => all.findIndex(o => o.id === t.id) === i)};
+            const checkout = all.find(p => p.id === project)?.checkouts[0]?.id;
+            return {incomplete,older:own.some(f => f.older),talks:[...own.flatMap(({talks,loose:_loose,older:_older,checkout,...folder}) => talks.map((talk): PastTalk => ({...talk,...(checkout === undefined ? {} : {checkout}),
+                ...(folder.project === undefined || folder.project === project ? {} : {project:folder.project}),...(folder.origin === undefined ? {} : {folder})}))),
+                // Its CLI does not list it, or not yet.
+                ...opened.map((talk): PastTalk => ({...talk,...(checkout === undefined ? {} : {checkout})}))].filter((t,i,all) => all.findIndex(o => o.id === t.id) === i)};
         },
         conversations:ids => services.accounts?.conversationsOf?.(ids) ?? new Map<string,string>(),
         async work(project,all) {

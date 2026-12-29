@@ -140,6 +140,8 @@ export interface Opening {
     tools?: HTMLElement;
     /** Which one a new session would use now. */
     tool?: string;
+    /** What is written in the box goes to these instead. `taken`: it has left the box. */
+    asks?: {tool: string; taken(): void};
     /** What stands between the words at its time, for example a question to several AIs. `key` changes with what it says. */
     asides?: readonly {id: string; at: number; key: string; build(): HTMLElement}[];
     /** `send`: of the change that this is a part of, which also tells the end. Answers with the session that got the words, or "" if they went somewhere else, which shows them. */
@@ -311,7 +313,9 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         drop();
         mine.files = [];
         drawFiles();
-        await sayNew(withFiles(text,paths),to);
+        const {asks} = to.open ?? {};
+        asks?.taken();
+        await sayNew(withFiles(text,paths),to,asks?.tool);
     }
     /** The same ID is the same message, so sending it again never makes two of it. */
     async function say(id: string, text: string, {mine,of,open}: Target, tool = mine().own.get(id)?.tool ?? open?.tool) {

@@ -390,10 +390,10 @@ export function createSessions(ports: SessionPorts) {
         if (!before || runs.every(s => named.has(s.id))) before = new Set(own);
         else for (const id of own) if (!before.has(id)) shown.add(id);
     }
-    /** Those that no session shows, by folder. */
-    async function pastFolders() {
+    /** Those that no session shows, by folder. `opened`: also these, which began as a run whose session nobody sees. */
+    async function pastFolders(opened?: ReadonlySet<string>) {
         if (!ports.past) return {folders:[],unplaced:0,incomplete:false};
-        const all = await ports.past.everywhere(), shown = new Set<string>(), every: Shown[] = [];
+        const all = await ports.past.everywhere(opened), shown = new Set<string>(), every: Shown[] = [];
         for (const {id} of projects.list()) {
             await follow(id,all.kept);
             const {sessions} = await list(id);
@@ -401,6 +401,7 @@ export function createSessions(ports: SessionPorts) {
             for (const talk of talks.of(sessions).values()) shown.add(talk);
         }
         withhold(all.kept,every,shown);
+        for (const id of opened ?? []) shown.delete(id);
         return ports.past.folders(all,shown);
     }
     /** The user archived a session, or took it back, or one that was archived has ended. Its CLI hears of the conversation.

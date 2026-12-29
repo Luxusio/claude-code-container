@@ -11038,23 +11038,65 @@
  "several/<id>.json": {
   "1": {
    "properties": {
+    "opened": {
+     "items": {
+      "properties": {
+       "at": {
+        "type": "number"
+       },
+       "id": {
+        "maxLength": 200,
+        "type": "string"
+       },
+       "place": {
+        "properties": {
+         "environment": {
+          "enum": [
+           "local",
+           "docker"
+          ],
+          "type": "string"
+         },
+         "profile": {
+          "maxLength": 64,
+          "type": "string"
+         }
+        },
+        "required": [
+         "environment",
+         "profile"
+        ],
+        "type": "object"
+       },
+       "title": {
+        "type": "string"
+       },
+       "tool": {
+        "enum": [
+         "claude",
+         "codex",
+         "antigravity"
+        ],
+        "type": "string"
+       }
+      },
+      "required": [
+       "id",
+       "tool",
+       "title",
+       "at",
+       "place"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    },
     "questions": {
      "items": {
       "properties": {
        "id": {
         "maxLength": 200,
         "type": "string"
-       },
-       "opened": {
-        "items": {
-         "enum": [
-          "claude",
-          "codex",
-          "antigravity"
-         ],
-         "type": "string"
-        },
-        "type": "array"
        },
        "place": {
         "properties": {
@@ -11307,7 +11349,6 @@
        "title",
        "place",
        "talks",
-       "opened",
        "rounds"
       ],
       "type": "object"
@@ -11316,7 +11357,8 @@
     }
    },
    "required": [
-    "questions"
+    "questions",
+    "opened"
    ],
    "type": "object"
   }

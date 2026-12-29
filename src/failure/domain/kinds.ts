@@ -18,7 +18,7 @@ export const codes = {
         "container","container-restart","container-unverified","conversation-account","conversation-gone","conversation-open","conversation-unknown","dirty","disabled","diverged","elsewhere","ended",
         "environment-not-ready","environment-running","exists","exited","plugin-missing","plugin-replaced","plugin-stopped",
         "fetch-first","file-missing","file-readonly","file-shared","file-unreadable","files-changed","filter-local","folder-in-use","folder-in-way",
-        "folder-missing","folder-readonly","folder-replaced","gone","held","here","hidden","history-full","hooks","in-use","inbox-full","input-order",
+        "folder-missing","folder-readonly","folder-replaced","folder-untrusted","gone","held","here","hidden","history-full","home-untrusted","hooks","in-use","inbox-full","input-order",
         "integrity","last-folder","limit","files-open","links-broken","locked","lost-commits","main","merge-commit","missing","moved","nested","no-amend",
             "no-author",
         "no-agent","no-branch","no-channel","no-commit","no-match","no-operation","no-shared","no-target","not-a-repository","not-configured","not-connected",

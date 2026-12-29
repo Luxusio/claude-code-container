@@ -41,6 +41,13 @@ export const advised = ({different,only}: Merged): Picks => ({
     stances:new Map(different.flatMap(({stances},i) => { const at = stances.findIndex(s => s.advised); return at < 0 ? [] : [[i,at] as const]; })),
     only:new Set(only.flatMap(({advised},i) => advised ? [i] : [])),
 });
+/** For the record that outlives the page. */
+export const picksOut = ({stances,only}: Picks) => ({stances:[...stances],only:[...only]});
+export function picksIn(value: unknown): Picks | undefined {
+    const {stances,only} = (value ?? {}) as {stances?: unknown; only?: unknown};
+    if (!Array.isArray(stances) || !Array.isArray(only)) return undefined;
+    return {stances:new Map(stances.filter((s): s is [number,number | string] => Array.isArray(s) && typeof s[0] === "number" && ["number","string"].includes(typeof s[1]))),only:new Set(only.filter(i => typeof i === "number"))};
+}
 /** `say`: what a failure means for the user. */
 export function shownOf(q: Kept, say: (failure: {code: string; text: string}, tool: string) => string): Question {
     const {merging,merged,at,text,parts} = roundOf(q), before = q.rounds.slice(0,-1);

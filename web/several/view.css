@@ -10,7 +10,7 @@
 .several-body[data-view=answers] .several-text{width:100%}
 .several-columns{display:grid;grid-auto-columns:minmax(0,1fr);grid-auto-flow:column;gap:0}.several-column{min-width:0;padding:0 24px}.several-column:first-child{padding-left:0}.several-column:last-child{padding-right:0}.several-column+.several-column{border-left:1px solid var(--border-faint)}
 .several-column>header{position:sticky;top:-4px;display:flex;align-items:center;gap:8px;min-height:40px;margin-bottom:6px;background:var(--bg)}.several-column h3{flex:1;margin:0;font-size:var(--size);font-weight:600}.several-column small{color:var(--muted)}
-.several-stuck{display:grid;gap:10px;justify-items:start}.several-stuck p{margin:0;line-height:1.6}
+.several-stuck{display:grid;gap:10px;justify-items:start}.several-stuck p{margin:0;line-height:1.6}.several-stuck .ui-skeleton{width:100%}
 .several-result{display:grid;gap:28px;width:min(100%,820px);margin:0 auto}.several-result h3{margin:0 0 10px;color:var(--muted);font-size:var(--size-small);font-weight:600}
 .several-advice{margin:0;color:var(--text-strong);font-size:var(--size-title);line-height:1.65}
 .several-split+.several-split{margin-top:20px}.several-split h4{margin:0 0 8px;font-size:var(--size);font-weight:600}.several-split>div{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:8px}

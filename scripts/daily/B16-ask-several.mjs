@@ -1,6 +1,6 @@
 // B16: one question to three AIs at once, their comparison, more words to all of them, and on with one of them alone.
 import { strict as assert } from "node:assert";
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { leaveNone } from "./containers.mjs";
 import { task, until, windows } from "./kit.mjs";
@@ -16,7 +16,7 @@ const {DatabaseSync} = require("node:sqlite"), folder = join(require("node:os").
 const db = new DatabaseSync(join(folder,"conversation_summaries.db")); db.exec("create table if not exists conversation_summaries (conversation_id text primary key, title text, preview text, last_modified_time text, workspace_uris text, parent_conversation_id text, step_count integer)");
 db.prepare("insert or replace into conversation_summaries values (?,?,?,?,?,'',2)").run(id,"",text,new Date().toISOString(),JSON.stringify([require("node:url").pathToFileURL(process.cwd()).href])); db.close();
 setTimeout(() => { if (said.length === 1) { console.log(JSON.stringify({conversation_id:id,status:"ERROR",response:"",error:"Quota exceeded"},null,2)); process.exit(1); }
-console.log(JSON.stringify({conversation_id:id,status:"SUCCESS",response:known ? "더: 알림은 하루 한 번이면 됩니다." : "## 저장\\n서버에 저장합니다.\\n\\n- 알림도 넣습니다."},null,2)); },1500);`;
+console.log(JSON.stringify({conversation_id:id,status:"SUCCESS",response:known ? "더: 알림은 하루 한 번이면 됩니다." : "## 저장\\n서버에 저장합니다.\\n\\n- 알림도 넣습니다."},null,2)); },2500);`;
 const compare = text => {
     if (!text.includes("Several AIs answered the same question")) return undefined;
     const by = word => [...text.matchAll(/=== Answer (\w) ===\n([\s\S]*?)(?=\n\n=== Answer|$)/g)].filter(([,,said]) => said.includes(word)).map(([,letter]) => letter);
@@ -38,6 +38,8 @@ await task("B16","여러 AI에게 함께 묻기",async t => {
     if (windows) writeFileSync(join(own,"agy.cmd"),`@"${process.execPath}" "%~dp0agy.cjs" %*\r\n`); else { writeFileSync(join(own,"agy"),`#!/bin/sh\nexec "${process.execPath}" "${join(own,"agy.cjs")}" "$@"\n`); chmodSync(join(own,"agy"),0o755); }
     t.env[path] = own + delimiter + t.env[path];
     t.settleClaude(project); t.settleCodex(project);
+    // Claude asks about a folder that it does not know, and only a terminal shows that.
+    const record = join(t.home,".claude.json"), answered = readFileSync(record,"utf8"); writeFileSync(record,JSON.stringify({...JSON.parse(answered),projects:{}}));
     let server = await t.serve(project);
     const {open} = await t.browser(), page = await open(server.url), main = page.getByLabel("메인 대화",{exact:true}).first(), log = main.getByRole("log",{name:"대화"}), field = main.getByRole("textbox").first(), view = page.locator(".several");
     const write = async (box, text) => { await box.click(); await page.keyboard.insertText(text); await page.keyboard.press("Enter"); };
@@ -51,8 +53,12 @@ await task("B16","여러 AI에게 함께 묻기",async t => {
     await page.evaluate(() => { globalThis.listed = false; new MutationObserver(() => { globalThis.listed ||= document.body.innerText.includes("이어갈 수 있음"); }).observe(document.body,{subtree:true,childList:true,characterData:true}); });
     await t.step("the question goes to all three, once",async () => {
         await write(field,"장바구니를 어디에 저장할까?");
+        // The next words are for the main conversation again, also while these are still on their way.
+        assert.equal(await main.getByRole("group",{name:"함께 물어볼 AI"}).count(),0);
         await page.getByRole("button",{name:"이 컴퓨터에서 실행"}).click();
         await log.locator(".several-card").waitFor(); await t.picture(page,"2-asked");
+        await log.locator(".several-card").click(); await view.locator(".several-column[data-state=working]").getByRole("button",{name:"빼고 계속"}).first().waitFor(); await t.picture(page,"2-working");
+        await view.getByRole("button",{name:"메인 대화로",exact:true}).click();
         assert.equal(await log.getByText("장바구니를 어디에 저장할까?").count(),2, "the bubble and the title of the card");
         assert.equal(await main.getByRole("group",{name:"함께 물어볼 AI"}).count(),0);
     });
@@ -60,6 +66,8 @@ await task("B16","여러 AI에게 함께 묻기",async t => {
         await log.locator(".several-card .thread-waits").waitFor(); await log.locator(".several-card").click();
         await view.getByText("Quota exceeded").waitFor(); await t.picture(page,"3-failed");
         assert.equal(compared.length,0);
+        const claude = view.locator(".several-column",{hasText:"Claude가 이 폴더를 믿어도 되는지"}); await claude.getByRole("button",{name:"터미널에서 열기"}).waitFor();
+        writeFileSync(record,answered); await claude.getByRole("button",{name:"다시 묻기"}).click(); await view.getByText("브라우저에 저장하는 편이").waitFor();
         await view.getByRole("button",{name:"다시 묻기"}).click();
         await view.getByText("알림도 넣습니다.").waitFor(); await t.picture(page,"4-answers");
     });
@@ -68,16 +76,25 @@ await task("B16","여러 AI에게 함께 묻기",async t => {
         assert.equal(await page.evaluate(() => globalThis.listed),false,"no run is listed as a conversation");
         assert.equal(compared.length,1); assert.ok(!/claude|codex|antigravity/i.test(compared[0].slice(compared[0].indexOf("=== Answer"))),"nobody is named");
     });
+    await t.step("an own decision is there after a reload",async () => {
+        const mine = view.getByRole("textbox",{name:"어디에 저장할까요? 직접 쓰기"}); await mine.fill("우리 창고에"); await page.waitForTimeout(700);
+        await page.reload(); await log.locator(".several-card").click(); await mine.waitFor(); await until(async () => await mine.inputValue() === "우리 창고에","the own words");
+    });
     await t.step("more words reach each in its own conversation",async () => {
-        await write(view.getByRole("textbox",{name:"함께 더 묻기"}),"알림은 얼마나 자주?");
+        const box = view.getByRole("textbox",{name:"함께 더 묻기"}); let go; const held = new Promise(done => { go = done; });
+        await page.route("**/*",async route => { if (route.request().postData()?.includes("severalMore")) await held; await route.continue(); });
+        await write(box,"알림은 얼마나 자주?"); await box.pressSequentially("그리고"); go();
+        await until(async () => await box.isDisabled(),"the words on their way"); assert.equal(await box.inputValue(),"그리고","what was written meanwhile stays"); await page.unroute("**/*");
         await view.getByText("더: 알림은 하루 한 번이면 됩니다.").waitFor(); await t.picture(page,"6-more");
         await until(() => compared.length === 2,"the second comparison");
         for (const [who,said] of [["claude",t.said.claude],["codex",t.said.codex]]) assert.equal(said.filter(s => { const words = typeof s === "string" ? s : JSON.stringify(s); return words.includes("알림은 얼마나 자주?") && !words.includes("Several AIs"); }).length,1,who);
         assert.ok(kept.claude,"Claude knows what came before"); assert.ok(kept.codex,"Codex knows what came before");
     });
     await t.step("the result goes to the main conversation",async () => {
-        await view.getByRole("tab",{name:"한눈에 비교"}).click(); await view.getByText("서버에 저장하세요.").waitFor();
-        await view.getByRole("button",{name:"메인 대화로 보내기"}).click();
+        // Although the next words that they type would go to several.
+        await view.getByRole("button",{name:"메인 대화로",exact:true}).click(); await main.getByLabel("메인 대화의 AI").click(); await page.getByRole("option",{name:"여러 AI에게 함께 묻기"}).click();
+        await log.locator(".several-card").click(); await view.getByRole("tab",{name:"한눈에 비교"}).click(); await view.getByText("서버에 저장하세요.").waitFor();
+        await view.getByRole("button",{name:"메인 대화로 보내기"}).click(); await main.getByRole("button",{name:"함께 묻기 취소"}).click();
         // It may change files, so where it works is asked once more.
         await page.getByRole("button",{name:"이 컴퓨터에서 실행"}).click();
         await log.getByText("잘 받았습니다.").waitFor(); await t.picture(page,"7-main");

@@ -102,13 +102,33 @@ export async function outputOf(owner: OwnerClient, session: {project: string; id
         }
     }
 }
+/** What `find` makes of the first output of a session without a terminal. Asks until then, or until nobody needs it any more. */
+async function beginningOf<T>(owner: OwnerClient, session: {project: string; id: string; client: string}, find: (text: string) => T | undefined, isOver: () => boolean, again: number) {
+    let text = "", after = 0;
+    while (!isOver() && text.length < 65536) {
+        try {
+            const part = await owner.call("read",{...session,after,wait:0});
+            after = part.cursor;
+            text += part.data;
+            const found = find(text);
+            if (found !== undefined || part.exited) return found;
+        } catch (error) { if (["closing","owner-absent"].includes(String(code(error)))) return undefined; }
+        await pause(again);
+    }
+    return undefined;
+}
 /** Runs delegated work in the terminal owner, so it outlives the server that asked for it. */
 export function delegatedJobs(owner: OwnerClient, project: string, client: string, report?: (error: unknown) => void, again = 1000) {
     /** Undefined: still open, or this server is closing. */
     interface Handle { cancelled(): Promise<boolean | undefined> | undefined; cancel(): void }
     async function follow(id: string, provider: Provider, finish: Finish, job: Handle) {
+        let hasEnded = false;
+        // Codex names it only in its first line, and of a long output the owner forgets the beginning.
+        const begun = provider === "codex" ? beginningOf(owner,{project,id,client},text => conversationIn(provider,text),() => hasEnded,again) : Promise.resolve(undefined);
         const end = await sessionEnd(owner,project,id);
+        hasEnded = true;
         if (!end) return;
+        const named = async (said: string) => conversationIn(provider,said) ?? await begun;
         const cancelled = job.cancelled();
         if (cancelled) {
             const confirmed = await cancelled;
@@ -120,7 +140,7 @@ export function delegatedJobs(owner: OwnerClient, project: string, client: strin
         if (!end.known) return finish(undefined,"CCC lost track of this job. Check its changes before running it again.");
         if (end.exitCode !== 0) {
             const said = await outputOf(owner,{project,id,client},again).catch(() => "");
-            return finish(false,failureIn(provider,said) ?? missing,conversationIn(provider,said));
+            return finish(false,failureIn(provider,said) ?? missing,await named(said));
         }
         let text: string;
         try { text = await outputOf(owner,{project,id,client},again); }
@@ -131,7 +151,7 @@ export function delegatedJobs(owner: OwnerClient, project: string, client: strin
         }
         let result: string | undefined;
         try { result = finalText(provider,text); } catch { /* it is no answer */ }
-        finish(result !== undefined,result ?? failureIn(provider,text) ?? missing,conversationIn(provider,text));
+        finish(result !== undefined,result ?? failureIn(provider,text) ?? missing,await named(text));
     }
     /** Ends the process. Throws if its end is not confirmed. */
     async function stop(id: string) {

@@ -330,3 +330,9 @@ it("reads a long prompt in one go, whatever it repeats", () => {
     expect(performance.now() - began).toBeLessThan(5000);
     expect(firstName(["고쳐 줘 " + many("그리고 ")])).toMatch(/^고쳐 줘 그리고 .*…$/);
 });
+
+it("lists a run without a terminal only if the user has opened it", async () => {
+    const run = claude(6,"함께 물은 것",{entrypoint:"sdk-cli"});
+    expect((await sessions.pastFolders()).folders.flatMap(f => f.talks)).toEqual([]);
+    expect((await sessions.pastFolders(new Set([run]))).folders.flatMap(f => f.talks)).toMatchObject([{id:run,title:"함께 물은 것",at:6000}]);
+});

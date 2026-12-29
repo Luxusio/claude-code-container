@@ -122,7 +122,7 @@ export function delegation(ports: DelegationPorts) {
                 // Work for an agent of the user's own terminal starts there as before, through the ordinary command.
                 const joins = inherited || work !== undefined;
                 const prompt = work ? {text:task,mode:"job" as const,...(work.answers ? {reads:true as const} : {})} : undefined, earlier = work?.answers?.conversation;
-                const prepared = await prepareAgent(ports,{project,provider,...at,parent,origin:request?.origin ?? "agent",account:work?.account,prompt,joins});
+                const prepared = await prepareAgent(ports,{project,provider,...at,parent,origin:request?.origin ?? "agent",account:work?.account,prompt,runs:true,joins});
                 const {refs} = prepared;
                 if (!work?.title) names?.given(project,session,task);
                 coordinated().registry.placed(session,placeOf(refs));

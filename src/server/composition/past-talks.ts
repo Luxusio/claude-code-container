@@ -145,8 +145,8 @@ export function pastTalks({projects,profiles,report,container,archive = archiveI
         const look = ++clock, [found,opened] = await Promise.all([files[runtime](folder,environment === "docker"),open[runtime](folder)]);
         return kept(look,found,() => ({runtime,environment,profile}),opened);
     }
-    /** `incomplete`: some files could not be read. */
-    async function everywhere() {
+    /** `incomplete`: some files could not be read. `opened`: these count although a run without a terminal began them. */
+    async function everywhere(opened: ReadonlySet<string> = new Set()) {
         const looks = talkRuntimes.flatMap(runtime => isShared(runtime) ? [() => shared(runtime)] : [{runtime,environment:"local" as const,profile:"default"},
             ...profiles().map(profile => ({runtime,environment:"docker" as const,profile}))].map(place => () => at(place)));
         const before = leftOut;
@@ -157,7 +157,7 @@ export function pastTalks({projects,profiles,report,container,archive = archiveI
             return [];
         })));
         // A copy that nobody went on with says the same as its original, which is in the list.
-        const found = all.flat().filter(k => !k.run), originals = new Set(found.map(k => k.talk.runtime === "claude" ? k.talk.id : undefined));
+        const found = all.flat().filter(k => !k.run || opened.has(k.talk.id)), originals = new Set(found.map(k => k.talk.runtime === "claude" ? k.talk.id : undefined));
         return {kept:found.filter(k => k.copyOf === undefined || !originals.has(k.copyOf)),incomplete:incomplete || leftOut !== before};
     }
     /** Real paths of the folders on this computer in which conversations began. Those that are gone have none. */

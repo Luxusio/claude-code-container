@@ -18,7 +18,7 @@ const project = z.uuid(), question = z.uuid(), tool = z.enum(askable);
 const words = typed(z.string().transform(spoken).pipe(z.string().min(1).max(limits.text)),"1자부터 32,000자까지 보낼 수 있습니다.");
 
 /** One file for each project, with the questions and the answers: the run that gave an answer is forgotten sooner than the user needs it. */
-export const severalStore = (project: string) => jsonStore({file:"several/" + project + ".json",version:1,schema:severalState,initial:() => ({questions:[]})});
+export const severalStore = (project: string) => jsonStore({file:"several/" + project + ".json",version:1,schema:severalState,initial:() => ({questions:[],opened:[]})});
 /** One question to several AIs at once, and the comparison of what they answered. */
 export const createSeveralFeature: FeatureFactory = ({projects,services,events,report}) => {
     const stores = new Map<string,ReturnType<typeof severalStore>>(), handover = createHandover(projects);
@@ -50,7 +50,7 @@ export const createSeveralFeature: FeatureFactory = ({projects,services,events,r
         prefers:() => portableSettings().defaultTool === "codex" ? ["codex","claude","antigravity"] : ["claude","codex","antigravity"],
         changed:id => { events.publish({type:"several.changed",project:id}); },
     });
-    services.several = {opened:id => several.read(id).flatMap(q => q.opened.flatMap(runtime => { const talk = q.talks[runtime]; return talk === undefined ? [] : [{id:talk,at:roundOf(q).at,title:q.title,runtime,...q.place}]; }))};
+    services.several = {opened:id => several.opened(id).map(({tool:runtime,place,...talk}) => ({...talk,runtime,...place}))};
     async function placeOf(id: string, here?: boolean): Promise<Place> {
         const {environment,profile} = here ? {environment:"local",profile:"default"} : await services.threads?.place(id) ?? {environment:"local",profile:"default"};
         if (environment !== "docker" && environment !== "local") throw new ServerError("unsupported","이 프로젝트의 실행 환경에서는 여러 AI에게 물을 수 없습니다. 실행 환경을 이 컴퓨터나 Docker로 바꾸세요.");

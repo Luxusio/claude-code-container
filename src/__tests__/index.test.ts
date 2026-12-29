@@ -866,6 +866,8 @@ describe('buildToolInvocation', () => {
 
   it('omits defaultFlags for codex subcommands that reject them (login)', () => {
     const codex = getToolByName('codex')!
+    expect(buildToolInvocation(codex, ['exec', '--json', '--sandbox=read-only', 'x'])).toEqual(['codex', 'exec', '--json', '--sandbox=read-only', 'x'])
+    expect(buildToolInvocation(codex, ['exec', '--', '--sandbox'])).toEqual(['codex', 'exec', ...codex.defaultFlags, '--', '--sandbox'])
     expect(buildToolInvocation(codex, ['login'])).toEqual(['codex', 'login'])
   })
 

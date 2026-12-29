@@ -119,10 +119,11 @@ export function nativeArguments(provider: Provider, url: string, task?: string, 
         const settings = main === undefined ? claudeSettings(hooks,reports,!job,readable) : {...claudeSettings(hooks,reports), permissions: {allow: ["mcp__ccc_agent"]}};
         const limits = main === undefined ? [] : ["--tools=", "--strict-mcp-config", "--no-chrome", "--append-system-prompt=" + main];
         return ["claude", ...more, ...limits, ...skills.map(folder => "--plugin-dir=" + folder), "--mcp-config", JSON.stringify({mcpServers}),
-            "--settings", JSON.stringify(settings), ...conversation, ...(job ? [...(given?.reads ? ["--disallowedTools=Edit,Write,NotebookEdit"] : []), "-p", "--output-format", "json", prompt] : opening)];
+            "--settings", JSON.stringify(settings), ...conversation, ...(job ? [...(given?.reads ? ["--permission-mode=dontAsk","--disallowedTools=Edit,Write,NotebookEdit"] : []), "-p", "--output-format", "json", prompt] : opening)];
     }
     if (provider === "codex") {
-        return ["codex", ...(job ? ["exec", "--json", ...(given?.reads ? ["--sandbox=read-only"] : [])] : []), ...more,
+        return ["codex", ...(job ? ["exec", "--json", // Without the last one it refuses to start in a folder without Git, which is there to protect files from changes.
+            ...(given?.reads ? ["--sandbox=read-only","--skip-git-repo-check"] : [])] : []), ...more,
             // Its offer would stand before the conversation, and Enter would install another version for all of the user's terminals.
             "-c", "check_for_update_on_startup=false",
             "-c", 'mcp_servers.ccc_agent.url="' + url + '/mcp"',

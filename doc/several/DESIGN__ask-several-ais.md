@@ -20,9 +20,10 @@ Google 쪽은 Antigravity(`agy`)만 지원한다(사용자, 2026-12-29).
 이 기능을 위해 `answers`가 늘었다. 답만 필요한 일이라는 뜻이다.
 
 - 어느 CLI든 터미널 없이 실행되고 답으로 끝난다. Antigravity는 메시지를 받을 통로가 없어서 셋을 같게 다룰 수 있는 길이 이것뿐이다.
-- 파일을 바꾸지 못하게 시작한다. Claude는 `--disallowedTools=Edit,Write,NotebookEdit`, Codex는 `--sandbox=read-only`다. Antigravity에는 그런 옵션이 없지만, 허락이 필요한 일은 스스로 건너뛴다.
+- 파일을 바꾸지 못하게 시작한다. Claude는 `--permission-mode=dontAsk`와 `--disallowedTools=Edit,Write,NotebookEdit`, Codex는 `--sandbox=read-only`다. 컨테이너에서도 같다. Antigravity에는 그런 옵션이 없지만, 허락이 필요한 일은 스스로 건너뛴다.
   Claude의 `Bash`는 막지 않는다. 사용자가 미리 허락한 명령은 실행될 수 있다.
 - `conversation`을 주면 CLI의 그 대화에서 이어진다. 기록이 없으면 `conversation-gone`이고, 그때는 앞의 물음과 답을 새 대화에 함께 준다.
+- 이 컴퓨터의 Claude는 터미널에서 이미 답한 폴더에서만 이렇게 실행된다. 아니면 "터미널에서 열기"를 보여 준다. 터미널 없이 맡기는 다른 일도 같다.
 - 목록과 알림함에는 나오지 않는다. 물은 쪽이 보여 준다.
 - 끝난 실행의 까닭은 CLI가 쓴 말로 전한다(`failureIn`).
 
@@ -37,11 +38,12 @@ Claude의 확장 `ccc-link`는 이런 실행에 넣지 않는다. CCC의 말을 
 
 ## 저장
 
-`~/.ccc/server/several/<project>.json`에 물음, 답, 비교, CLI의 대화 ID가 있다. 프로젝트마다 최근 40개를 둔다.
+`~/.ccc/server/several/<project>.json`에 물음, 답, 비교, CLI의 대화 ID가 있다. 프로젝트마다 물음은 최근 40개를 둔다. "따로 대화하기"로 연 대화는 따로 적어 두어서 물음이 지워져도 남는다.
 모든 단계는 실행하기 전에 적으므로, 서버가 바뀌어도 다음 서버가 이어서 한다. 요청 ID가 같으면 두 번 묻지 않는다.
 
 ## 확인한 것과 못 한 것
 
 - `scripts/daily/B16-ask-several.mjs`가 실제 Claude Code와 Codex로 처음부터 끝까지 해 본다. 모델은 대역이다.
+- 컨테이너에서는 해 보지 않았다.
 - `agy`는 문서대로 만든 대역이다. 실제 `agy`로는 해 보지 않았다.
 - 로그인한 `agy -p`를 다른 프로그램이 부르는 것이 Google 약관에 맞는지는 공식 답이 없다([질문](https://discuss.ai.google.dev/t/is-a-local-single-user-orchestrator-allowed-to-invoke-the-official-agy-p-cli/179013)).

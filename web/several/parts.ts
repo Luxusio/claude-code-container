@@ -32,7 +32,7 @@ function column(part: Part, acts?: Acts) {
     const {tool,state,answer,note} = part;
     return h("section",{class:"several-column",ariaLabel:nameOf(tool),data:{tool,state}},h("header",{},toolIcon(tool),h("h3",{},nameOf(tool)),
         state === "working" ? h("small",{class:"clip"},note ?? "답을 쓰는 중") : state === "answered" ? acts && button("따로 대화하기",() => { acts.onthread(part); },{kind:"quiet"}) : h("small",{class:"thread-waits"},"답하지 못함")),
-        answer ? h("div",{class:"talk-answer"},...markdown(answer)) : state === "working" ? h("div",{class:"ui-skeleton",data:{shape:"text"},attrs:{"aria-hidden":"true"}},h("i"),h("i"),h("i"))
+        answer ? h("div",{class:"talk-answer"},...markdown(answer)) : state === "working" ? h("div",{class:"several-stuck"},h("div",{class:"ui-skeleton",data:{shape:"text"},attrs:{"aria-hidden":"true"}},h("i"),h("i"),h("i")),acts && h("div",{class:"ui-row several-ways"},...acts.next(part)))
             : h("div",{class:"several-stuck"},h("p",{},note ?? ""),acts && h("div",{class:"ui-row several-ways"},...acts.next(part))));
 }
 /** One difference: the stances, one of them chosen, or the user's own words. */

@@ -369,6 +369,20 @@ it("shows the conversations of a folder at once when it has just become a projec
     expect(await threads("b")).toEqual(["two"]);
 });
 
+it("shows a conversation with one of several AIs as its CLI keeps it, and loses no thread if those cannot be read", async () => {
+    // Its folder was moved, so nothing resolves there any more.
+    const all = [{id:"a",name:"a",archived:false,checkouts:[{id:"c-a",path:"/w/a",state:"missing"}]}], wanted: unknown[] = [];
+    const opened = vi.fn(() => ["kept","shelved","unlisted"].map(id => ({id,at:1,title:"물음",runtime:"claude",environment:"local",profile:"default"})));
+    const folders = [{path:"/w/a",project:"a",checkout:"c-a",talks:[talk("one"),talk("kept",{title:"진짜 제목"}),talk("shelved",{archived:true})]}];
+    const feature = createThreadFeature({projects:{list:() => all,shown:() => [...all],resolve() { throw new Error("moved"); }},services:{several:{opened}},report,events:{publish() {},subscribe:() => () => undefined,since:() => ({events:[]})},
+        sessions:{list:async () => ({sessions:[]}),pastFolders:async (ids?: ReadonlySet<string>) => { wanted.push([...ids ?? []]); return {incomplete:false,folders}; }}} as unknown as FeatureContext);
+    const threads = async () => ((await feature.actions!.threadRead.run({project:"a"} as never) as {threads: {id: string; title: string}[]}).threads).map(t => t.id + " " + t.title).sort();
+    expect((await threads()).filter(t => !t.startsWith("one"))).toEqual(["kept 진짜 제목","unlisted 물음"]);
+    expect(wanted).toEqual([["kept","shelved","unlisted"]]);
+    opened.mockImplementation(() => { throw new Error("newer"); });
+    expect((await threads()).some(t => t.startsWith("one"))).toBe(true); expect(report).toHaveBeenCalledOnce(); report.mockClear();
+});
+
 /** What was given away and what became of it. */
 const work1 = async (t: Threads) => { await t.start(project,"main",{title:"조회",task:"고쳐 줘",tool:"claude",requestId:"r1"}); talks.set("new1","talk1"); await t.read(project); now += 60_000; };
 const replace = (id: string, by: string, more: Partial<ListedSession> = {}) => { sessions = sessions.filter(s => s.id !== id); return session(by,{createdAt:now,restored:id,...more}); };

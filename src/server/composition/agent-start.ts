@@ -22,6 +22,7 @@ import { ServerError } from "../adapters/errors.js";
 import { startOf } from "../../tool/adapters/local.js";
 import type { Program } from "../../tool/domain/index.js";
 import type { AccountAssignment, AccountService, PluginService } from "../presentation/services.js";
+import { checkTrustedByClaude } from "./claude-trust.js";
 import { referencesOf, type Folders } from "./session-place.js";
 
 export type FindContainer = (root: string, cwd: string, profile?: string) => PreparedDocker | Promise<PreparedDocker>;
@@ -184,6 +185,8 @@ interface AgentWork extends Folders {
     /** A connected account. Docker only. */
     account?: string;
     prompt?: Prompt;
+    /** Has no terminal, so its CLI can ask nothing. */
+    runs?: boolean;
     /** What the main agent is told. */
     main?: string;
     /** CCC can wake its CLI for a message, and hears how its turns end. Claude on this computer only. */
@@ -211,10 +214,11 @@ interface PreparedAgent {
 
 /** The common way to every agent, in a terminal or as a job. Refuses before anything is registered or reserved. The caller opens the process. */
 export async function prepareAgent(ports: AgentStartPorts, work: AgentWork): Promise<PreparedAgent> {
-    const {provider,environment,profile,checkout,cwd,others,forkOf,prompt,main,joins = true} = work;
+    const {provider,environment,profile,checkout,cwd,others,forkOf,prompt,runs = prompt?.mode === "job",main,joins = true} = work;
     const docker = environment === "docker";
     if (work.account && !docker) throw new ServerError("unsupported","Agents on this computer use its own login. Select Docker to choose an account.");
     if (prompt) firstInput(provider,prompt);
+    if (runs && !docker && provider === "claude" && main === undefined) checkTrustedByClaude(cwd);
     if (provider !== "antigravity") await requireHelper("link");
     if (docker) {
         checkAgentFolder(checkout.path,cwd);

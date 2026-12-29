@@ -309,6 +309,17 @@ local("offers automations only where the user speaks, and knows whose words bega
     await s.service.wait(project,own.session);
 });
 
+local("knows the conversation of Codex after more output than is kept", async () => {
+    const owner = ownerClient({launcher}), client = randomUUID(), jobs = delegatedJobs(owner,project,client,undefined,20), finish = vi.fn();
+    servers.push({stop:() => owner.close()});
+    const script = `const say = e => console.log(JSON.stringify(e)); say({type:"thread.started",thread_id:"talk-2"});
+        setTimeout(() => { say({type:"item.completed",item:{type:"command_execution",aggregated_output:"x".repeat(400000)}}); say({type:"item.completed",item:{type:"agent_message",text:"ok"}}); },1500);`;
+    jobs.launch(randomUUID(),"codex",finish,async () => ({label:"Job",size:{cols:80,rows:24},
+        command:{file:process.execPath,args:["-e",script],cwd:home,env:{PATH:process.env.PATH!,...trialHome(home)},mode:"pipe"},
+        refs:{checkouts:[client],cwdRef:client,environment:"local",profile:"default",runtime:"codex"}}));
+    await vi.waitFor(() => expect(finish.mock.calls).toEqual([[true,"ok","talk-2"]]),{timeout:10000});
+});
+
 local("keeps the answer of a job that was cancelled just as it ended", async () => {
     const owner = ownerClient({launcher}), client = randomUUID(), jobs = delegatedJobs(owner,project,client,undefined,20);
     servers.push({stop:() => owner.close()});

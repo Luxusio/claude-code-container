@@ -99,6 +99,7 @@ function runProjectToolDetection(miseConfigPath: string, scannedFiles: Map<strin
  * Build the in-container command line for a tool. defaultFlags are placed:
  *   - AFTER the subcommand when args[0] is a known subcommand that accepts them
  *   - dropped entirely when args[0] is a known subcommand that rejects them
+ *   - dropped as well when the caller names an option that takes their place
  *   - BEFORE all args otherwise (default-chat mode or unrecognized leading arg)
  *
  * Per-subcommand placement is required for tools whose top-level flags are
@@ -107,16 +108,18 @@ function runProjectToolDetection(miseConfigPath: string, scannedFiles: Map<strin
  * subcommand silently neutralizes them on the subcommand path.
  */
 export function buildToolInvocation(tool: ToolDefinition, args: string[]): string[] {
-    const first = args[0];
+    const first = args[0], end = args.indexOf("--");
+    const isChosen = (end < 0 ? args : args.slice(0, end)).some(arg => tool.defaultFlagsYieldTo?.some(name => arg === name || arg.startsWith(name + "=")));
+    const defaultFlags = isChosen ? [] : tool.defaultFlags;
     if (first && tool.subcommands?.includes(first)) {
         const rest = args.slice(1);
         const accepts = tool.subcommandsAcceptingDefaultFlags?.includes(first) ?? false;
         if (accepts) {
-            return [tool.binary, first, ...tool.defaultFlags, ...rest];
+            return [tool.binary, first, ...defaultFlags, ...rest];
         }
         return [tool.binary, first, ...rest];
     }
-    return [tool.binary, ...tool.defaultFlags, ...args];
+    return [tool.binary, ...defaultFlags, ...args];
 }
 
 const miseConfigSetup = createMiseConfigSetup({

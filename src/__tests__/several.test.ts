@@ -12,9 +12,11 @@ import { temporaryHome } from "./helpers/terminal-owner.js";
 /** The real rules and the real file. Stand-ins: the runs of the AIs. */
 const project = "p1", place = {environment:"local",profile:"default"} as const, all = ["claude","codex","antigravity"] as const;
 interface Run { tool: Asked; text: string; request: string; talk?: string }
+/** Runs that take as long to start as the test wants. */
+let starting: Map<Asked,Promise<unknown>>;
 let home: string, runs: (Run & {id: string})[], outcomes: Map<string,Outcome>, refused: Map<Asked,string>, isGone = false;
 const report = vi.fn(), end = vi.fn(async () => true);
-beforeEach(() => { home = temporaryHome(); vi.stubEnv("HOME",home); runs = []; outcomes = new Map(); refused = new Map(); isGone = false; report.mockReset(); end.mockClear(); });
+beforeEach(() => { home = temporaryHome(); vi.stubEnv("HOME",home); runs = []; outcomes = new Map(); refused = new Map(); starting = new Map(); isGone = false; report.mockReset(); end.mockClear(); });
 afterEach(() => { vi.unstubAllEnvs(); rmSync(home,{recursive:true,force:true}); expect(report).not.toHaveBeenCalled(); });
 const make = () => createSeveral({store:severalStore,report,end,now:Date.now,id:randomUUID,changed() {},prefers:() => ["claude","codex","antigravity"],
     comparison:comparisonIn,hand:async (_,_place,text) => text,pack:async (_,_place,task) => Object.values(task).join("\n\n"),outcome:async (_,session) => outcomes.get(session),
@@ -22,6 +24,7 @@ const make = () => createSeveral({store:severalStore,report,end,now:Date.now,id:
         const code = refused.get(tool);
         if (code) throw new CccError(code,"refused");
         if (talk === "talk-codex" && isGone) throw new CccError("conversation-gone","refused");
+        await starting.get(tool);
         const known = runs.find(r => r.request === request);
         if (known) return known.id;
         runs.push({id:"s" + (runs.length + 1),tool,text,request,talk});
@@ -125,7 +128,11 @@ it("gives a thread for the conversation with one of them", async () => {
     const s = make(); await ask(s);
     expect(() => s.open(project,"q1","claude")).toThrow("not known");
     answer("claude","하나"); await s.look(project);
-    expect([s.open(project,"q1","claude"),s.open(project,"q1","claude"),s.read(project)[0].opened]).toEqual(["talk-claude","talk-claude",["claude"]]);
+    expect([s.open(project,"q1","claude"),s.open(project,"q1","claude")]).toEqual(["talk-claude","talk-claude"]);
+    // It stays one after the question has made room for others, or was removed.
+    for (let i = 0; i < limits.questions; i++) await ask(s,["claude","codex"],"n" + i);
+    expect(s.read(project).some(q => q.id === "q1")).toBe(false);
+    expect(s.opened(project)).toMatchObject([{id:"talk-claude",tool:"claude",title:"알림 기능 기획",place}]);
 });
 
 it("reads the answer, the conversation and the reason of a failure from what each CLI writes", () => {
@@ -140,8 +147,9 @@ it("reads the answer, the conversation and the reason of a failure from what eac
 
 it("lets a run that is only asked change no files", () => {
     const given = {text:"묻기",mode:"job",reads:true} as const;
-    expect(nativeArguments("codex","http://x",undefined,given)).toContain("--sandbox=read-only");
-    expect(nativeArguments("claude","http://x",undefined,given)).toContain("--disallowedTools=Edit,Write,NotebookEdit");
+    expect(nativeArguments("codex","http://x",undefined,given)).toEqual(expect.arrayContaining(["--sandbox=read-only","--skip-git-repo-check"]));
+    expect(nativeArguments("codex","http://x",undefined,{text:"일",mode:"job"})).not.toContain("--skip-git-repo-check");
+    expect(nativeArguments("claude","http://x",undefined,given)).toEqual(expect.arrayContaining(["--permission-mode=dontAsk","--disallowedTools=Edit,Write,NotebookEdit"]));
     expect(nativeArguments("claude","http://x",undefined,{text:"일",mode:"job"}).join(" ")).not.toContain("--disallowedTools");
 });
 
@@ -163,4 +171,42 @@ it("asks one that broke off again in a new conversation", async () => {
     outcomes.set(runs[2].id,{failure:{code:"no-answer",text:"Quota exceeded"},talk:"talk-broken"}); await s.look(project);
     await s.again(project,"q1","antigravity");
     expect(runs.at(-1)).toMatchObject({tool:"antigravity",talk:undefined});
+});
+
+it("ends a run that only started after the user had left it out, or had removed the question", async () => {
+    const s = make(); let go!: () => void;
+    starting.set("antigravity",new Promise<void>(done => { go = done; }));
+    const asking = ask(s); await vi.waitFor(() => expect(runs).toHaveLength(2));
+    await s.leave(project,"q1","antigravity"); expect(end).not.toHaveBeenCalled();
+    go(); await asking;
+    expect(end).toHaveBeenCalledWith(project,runs.find(r => r.tool === "antigravity")!.id);
+    expect(round(s).parts[2]).toMatchObject({left:true}); expect(round(s).parts[2].session).toBeUndefined();
+});
+
+it("sees at once that a run has ended which the server before it had started", async () => {
+    const s = make(), task = await answered(s);
+    outcomes.set(task.id,{answer:compared(task.text)});
+    // It ended before it noted any of them, and nothing will tell of their ends any more.
+    severalStore(project).update(({questions}) => { const last = questions[0].rounds[0]; for (const p of last.parts) { delete p.session; delete p.answer; } delete last.merging; });
+    const next = make(); await next.look(project);
+    expect(round(next).parts.map(p => p.answer)).toEqual(["하나","매번","셋"]);
+    severalStore(project).update(({questions}) => { delete questions[0].rounds[0].merging!.session; });
+    outcomes.set(runs.at(-1)!.id,{answer:compared(runs.at(-1)!.text)}); await make().look(project);
+    expect(round(next).merged?.advice).toBe("세 번만"); expect(runs).toHaveLength(5);
+});
+
+it("leaves a start to the next server when this one ends", async () => {
+    const s = make(); for (const t of all) refused.set(t,"closing"); await ask(s);
+    expect(round(s).parts.every(p => p.failure === undefined && p.session === undefined)).toBe(true);
+    refused.clear(); await make().look(project);
+    expect(runs.map(r => r.tool)).toEqual([...all]);
+});
+
+it("tells what was said to one whose conversation is not known", async () => {
+    const s = make(); await ask(s,["claude","codex"]); answer("claude","하나"); outcomes.set(runs[1].id,{answer:"둘"}); await s.look(project);
+    outcomes.set(runs.at(-1)!.id,{failure:{code:"no-answer",text:""}}); await s.look(project);
+    await s.more(project,"q1","더 짧게");
+    const codex = runs.findLast(r => r.tool === "codex")!;
+    expect(codex.talk).toBeUndefined(); for (const words of ["알림 기능 기획","둘","더 짧게"]) expect(codex.text).toContain(words);
+    expect(runs.findLast(r => r.tool === "claude")!.text).toBe("더 짧게");
 });
