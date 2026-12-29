@@ -34,8 +34,12 @@ await task("G59","Claude가 먼저 묻는 것에 답하기",async t => {
         await explains(page,"Claude가 시작하기 전에 주의할 점을 알립니다"); await t.picture(page,"4-notes"); await press(page,"Enter");
     });
     await t.step("Enter would end Claude: the page says so, and follows the arrow",async () => {
-        await explains(page,"Claude가 이 폴더를 믿어도 되는지 묻습니다","지금 Enter · ‘No, exit’: Claude를 끝냅니다.","↓ 키로 고르고 Enter · ‘Yes, I trust’"); await t.picture(page,"5-trust");
-        const size = page.viewportSize(); await page.setViewportSize({width:390,height:640}); await delay(1500); await explains(page,"Claude가 이 폴더를 믿어도 되는지 묻습니다","지금 Enter · ‘No, exit’: Claude를 끝냅니다."); await t.picture(page,"5-trust-small"); await page.setViewportSize(size); await delay(1000);
+        // Where the folder of all trials lies in a repository itself, Claude asks about that.
+        const shown = () => page.evaluate(() => /Trust this (folder|repository)/.exec(document.querySelector(".term-screen:not([hidden]) .xterm-rows").textContent.replaceAll("\u00a0"," "))?.[1]);
+        const trust = await until(shown,"Claude asks about the folder",10000) === "repository"
+            ? "Claude가 이 저장소 전체를 믿어도 되는지 묻습니다" : "Claude가 이 폴더를 믿어도 되는지 묻습니다";
+        await explains(page,trust,"지금 Enter · ‘No, exit’: Claude를 끝냅니다.","↓ 키로 고르고 Enter · ‘Yes, I trust’"); await t.picture(page,"5-trust");
+        const size = page.viewportSize(); await page.setViewportSize({width:390,height:640}); await delay(1500); await explains(page,trust,"지금 Enter · ‘No, exit’: Claude를 끝냅니다."); await t.picture(page,"5-trust-small"); await page.setViewportSize(size); await delay(1000);
         await press(page,"ArrowDown"); await card(page).getByText("지금 Enter · ‘Yes, I trust’").waitFor({timeout:3000}); await press(page,"Enter"); await card(page).waitFor({state:"hidden",timeout:10000});
         if (await t.sees(page,"Make auto mode",undefined,3000).then(() => true,() => false)) await press(page,"Escape");
         await arrived(page,"첫날","안녕 반가워");
@@ -49,10 +53,12 @@ await task("G59","Claude가 먼저 묻는 것에 답하기",async t => {
     }
     await t.also("the automatic mode: what it does, and how to stay with the present one",() => inFolder(auto,"자동","default",{},async at => {
         // With first words Claude starts without this question, so this is a thread that nothing was said to yet.
-        await t.session(at,"자동","claude");
+        // Claude takes words all the same, so the conversation comes to the front. It names the question and leads back to it.
+        await t.session(at,"자동","claude"); await at.locator(".term").getByLabel("세션에 할 말").waitFor({timeout:15000}); await delay(8000); await t.picture(at,"6-auto-conversation");
+        await asks(at,"Claude가 앞으로 자동 모드로 시작할지 묻습니다"); await at.getByRole("button",{name:"터미널에서 답하기"}).filter({visible:true}).click();
         await explains(at,"Claude가 앞으로 자동 모드로 시작할지 묻습니다","지금 Enter · ‘Yes, set auto mode’","↓ 키로 고르고 Enter · ‘No, keep’"); await t.picture(at,"6-auto"); await at.locator(".term-screen:not([hidden])").click();
         await press(at,"ArrowDown"); await card(at).getByText("지금 Enter · ‘No, keep’").waitFor({timeout:3000}); await press(at,"Enter"); await card(at).waitFor({state:"hidden",timeout:10000});
-        const field = at.locator(".term").getByLabel("세션에 할 말"); await field.click({timeout:10000}); await at.keyboard.insertText("가격 확인"); await at.keyboard.press("Enter"); await at.locator(".term").getByText("답: 가격 확인").waitFor({timeout:15000});
+        await at.getByRole("button",{name:"대화로 보기"}).click(); const field = at.locator(".term").getByLabel("세션에 할 말"); await field.click({timeout:10000}); await at.keyboard.insertText("가격 확인"); await at.keyboard.press("Enter"); await at.locator(".term").getByText("답: 가격 확인").waitFor({timeout:15000});
     }));
     await t.also("the mode without questions: Enter would end Claude there too",() => inFolder(bypass,"묻지 않기","bypassPermissions",{},async at => {
         await say(at,"묻지 않기","재고 확인"); await asks(at,"Claude가 허락을 묻지 않고 일해도 되는지 묻습니다"); await answer(at);

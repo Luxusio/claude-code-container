@@ -87,6 +87,21 @@ Welcome to Claude Code v2.1.358
    Yes, I trust this folder
 
  enter to confirm · esc to cancel
+## repository
+────────────────────
+ Trust this repository and your home folder?
+
+ /tmp
+ Opened from /tmp/u/work
+
+ Files here can run code without asking.
+ Learn more
+
+ ❯ No, exit
+   Yes, I trust this repository and my home
+   folder
+
+ enter to confirm · esc to cancel
 ## bypass
 ────────────────────
   WARNING: Claude Code running in Bypass Permissions mode

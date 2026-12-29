@@ -18,6 +18,10 @@ it("says that Enter ends Claude while it asks about the folder, and follows the 
     expect(keys("trustMoved")).toEqual(["지금 Enter · ‘Yes, I trust’: 이 폴더를 믿고 시작합니다.","↑ 키로 고르고 Enter · ‘No, exit’: Claude를 끝냅니다."]);
     expect(keys("trustNarrow")).toEqual(keys("trust"));
 });
+it("says that the answer is about more than the folder if Claude asks about its repository", () => {
+    expect(asked("repository")?.name).toBe("repository");
+    expect(keys("repository")).toEqual(["지금 Enter · ‘No, exit’: Claude를 끝냅니다.","↓ 키로 고르고 Enter · ‘Yes, I trust’: 저장소 전체를 믿고 시작합니다."]);
+});
 it("says that Enter ends Claude while it asks about the mode without questions", () => {
     expect(asked("bypass")?.name).toBe("bypass");
     expect(keys("bypass")).toEqual(["지금 Enter · ‘No, exit’: Claude를 끝냅니다.","↓ 키로 고르고 Enter · ‘Yes, I accept’: 묻지 않는 방식으로 시작합니다."]);

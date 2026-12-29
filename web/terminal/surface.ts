@@ -130,8 +130,8 @@ export function createSurface(app: App, sent: () => void = () => undefined, open
         },
         /** Whether the user is in the middle of a line in this session. */
         typing:(id: string) => session?.id === id && held() && view!.typing(),
-        /** Whether the CLI asks something that has to be answered before it takes words. */
-        asks:(id: string) => session?.id === id && held() && question !== undefined && view!.status().state === "running",
+        /** Whether the CLI asks something that has to be answered before its conversation begins. Claude tells by itself when it takes words, and may do so while it still asks. */
+        asks:(id: string) => session?.id === id && session.refs.runtime === "codex" && held() && question !== undefined && view!.status().state === "running",
         setVisible(next: boolean) {
             visible = next;
             if (next && session) attach(session);
