@@ -32,10 +32,13 @@ const focused = (...inside: string[]) => {
     Object.assign(document,{activeElement:element});
     return element;
 };
+const running = (runtime: string) => ({id:"s",project:"p",source:"ccc",title:"s",label:"s",state:"running",mode:"pty",origin:"user",refs:{runtime}}) as Session;
+let listedFirst = false;
+afterEach(() => { listedFirst = false; });
 /** A session that the user has chosen and that is not in the list yet. */
-function chosen() {
-    let listed: Session | undefined, visits = 1, heard = () => undefined as void;
-    const store = {project:() => undefined,session:() => listed,sessions:() => listed ? [listed] : [],listed:() => "read",visits:() => visits,
+function chosen(from: unknown = null) {
+    let listed: Session | undefined = listedFirst ? running("shell") : undefined, visits = 1, heard = () => undefined as void;
+    const store = {project:() => undefined,session:() => listed,sessions:() => listed ? [listed] : [],listed:() => "read",visits:() => visits,visitedFrom:() => from,
         on(run: () => void) { heard = run; return () => undefined; },loadSessions:async () => undefined};
     setPage({store,terminal:{},connection:{reachable:() => new Promise(() => undefined)}} as never);
     const root = Object.assign(document.createElement("div"),{closest:() => null});
@@ -43,7 +46,7 @@ function chosen() {
     const panel = mount(root,app as unknown as App,{project:"p",session:"s"});
     panel.setVisible(true);
     return {choose() { visits++; heard(); },appears(runtime = "shell") {
-        listed = {id:"s",project:"p",source:"ccc",title:"s",label:"s",state:"running",mode:"pty",origin:"user",refs:{runtime}} as Session;
+        listed = running(runtime);
         heard();
         return surface.shown.at(-1);
     }};
@@ -84,4 +87,15 @@ it.each([["to the conversation that takes the place of its terminal",[],true],["
     // Only once: afterwards the user may be anywhere.
     talk.changed!();
     expect(talk.shown.at(-1)).toEqual([true,false]);
+});
+
+it.each([["stays with a button that the user went to",false],["goes to a panel that was loaded late",true]])("the keyboard %s",(_title,given) => {
+    const button = focused();
+    Object.assign(button,{isConnected:true});
+    // The panel itself was still loading when the user chose, here with the button or before they went there.
+    const before = given ? button : Object.assign(focused(),{isConnected:true});
+    Object.assign(document,{activeElement:button});
+    listedFirst = true;
+    chosen(before);
+    expect(surface.shown.at(-1)).toEqual(["s",given]);
 });

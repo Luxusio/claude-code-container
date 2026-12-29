@@ -545,7 +545,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         }
         if (!session || opening) return;
         setText(why,session.refs.runtime === "claude"
-            ? "Claude Code의 플러그인이 꺼져 있거나 이전 버전이라 여기서는 보낼 수 없습니다. 회사 설정이 막았을 수도 있습니다."
+            ? (mine.listened ? "Claude Code의 플러그인이" : "Claude Code가 아직 시작하는 중이거나, 플러그인이") + " 꺼져 있거나 이전 버전이라 여기서는 보낼 수 없습니다. 회사 설정이 막았을 수도 있습니다."
             : session.refs.runtime === "codex" ? "Codex가 아직 준비 중이거나 이전 버전이라 여기서는 보낼 수 없습니다."
             : `이 ${runtimes[session.refs.runtime] ?? "세션"} 세션에는 여기서 말을 보낼 수 없습니다.`);
     }

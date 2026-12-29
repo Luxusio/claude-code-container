@@ -2,7 +2,7 @@ import type { App, PanelModule, Scope } from "../app/contract";
 import { folderName } from "../app/dom";
 import { runtimes, sessionState } from "../app/labels";
 import { folderLabel, showFolder } from "../app/folder";
-import { worksElsewhere } from "../app/keyboard";
+import { wentElsewhere, worksElsewhere } from "../app/keyboard";
 import { page } from "../app/page";
 import type { Project, Session } from "../app/store";
 import { createSurface } from "../terminal/surface";
@@ -115,10 +115,10 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         drawn = state;
         // While it starts, a session is listed without its terminal. It takes the focus once that is there.
         const id = s ? s.source + " " + s.id : scope.session ? "missing" : "";
-        // The user may have gone on to another panel by then. The first time this panel itself was loaded meanwhile.
-        const now = visit !== -1 && visit !== store.visits();
-        if (now) from = document.activeElement;
-        const chosen = now || id !== shown && !worksElsewhere(root,from);
+        // The user may have gone on to another place by then. The first time this panel itself was loaded meanwhile.
+        const late = visit === -1, now = !late && visit !== store.visits();
+        if (now) from = document.activeElement; else if (late) from = store.visitedFrom();
+        const chosen = now || id !== shown && !(late ? wentElsewhere : worksElsewhere)(root,from);
         shown = id;
         visit = store.visits();
         terminal.hidden = !scope.session;

@@ -286,6 +286,7 @@ it("pastes the text of copied cells and the picture of a copied image", () => {
 });
 
 it("says that a session is gone only after its list was read", async () => {
+    vi.stubGlobal("document",{activeElement:null});
     vi.stubGlobal("location",{hash:"#p/one/s"});
     vi.stubGlobal("window",{addEventListener() {},setTimeout:() => 0});
     try {
@@ -306,6 +307,7 @@ it("says that a session is gone only after its list was read", async () => {
 
 it("knows whether anything is unread, and forgets the failure of a project that it no longer reads", async () => {
     vi.stubGlobal("window",{addEventListener() {},setTimeout() {}});
+    vi.stubGlobal("document",{activeElement:null});
     vi.stubGlobal("location",{hash:"#p/one"});
     try {
         let archived = false, broken = true;
@@ -332,6 +334,7 @@ it("knows whether anything is unread, and forgets the failure of a project that 
 
 it("shows the terminal of a new session although its agent was listed before", async () => {
     vi.stubGlobal("window",{addEventListener() {},setTimeout() {}});
+    vi.stubGlobal("document",{activeElement:null});
     vi.stubGlobal("location",{hash:"#p/one"});
     try {
         const early = {id:"a",project:"one",source:"external",title:"claude",state:"running",refs:{runtime:"claude"}}, other = {...early,id:"b"};
@@ -348,6 +351,7 @@ it("shows the terminal of a new session although its agent was listed before", a
 it("counts an address that the user opens as a visit, but not a session that came back under a new ID", async () => {
     const page = Object.assign(new EventTarget(),{setTimeout() {}}), place = {hash:"#p/one/a"};
     vi.stubGlobal("window",page);
+    vi.stubGlobal("document",{activeElement:null});
     vi.stubGlobal("location",place);
     vi.stubGlobal("history",{replaceState(_state: unknown, _title: string, hash: string) { place.hash = hash; }});
     try {
@@ -417,6 +421,7 @@ it("takes only text for a line that is being written", () => {
 
 it("shows a project that was opened elsewhere while the sessions of another one do not answer", async () => {
     vi.stubGlobal("window",{addEventListener() {},setTimeout() {}});
+    vi.stubGlobal("document",{activeElement:null});
     vi.stubGlobal("location",{hash:""});
     try {
         const ids = ["one"], limits: (AbortSignal | undefined)[] = [];
@@ -441,6 +446,7 @@ it("shows a project that was opened elsewhere while the sessions of another one 
 it("leads from the old ID of a session to the one under which it was opened again", async () => {
     const moved: string[] = [], location = {hash:""}, went: Record<string,() => void> = {};
     vi.stubGlobal("window",{addEventListener(name: string, run: () => void) { went[name] = run; },setTimeout() {}});
+    vi.stubGlobal("document",{activeElement:null});
     vi.stubGlobal("location",location);
     vi.stubGlobal("history",Object.fromEntries(["pushState","replaceState"].map(name => [name,(_: unknown, __: unknown, to: string) => { moved.push(to); location.hash = to; }])));
     try {
