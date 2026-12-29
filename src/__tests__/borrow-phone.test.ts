@@ -178,6 +178,9 @@ it("looking around never presses anything, whatever it is told to move", async (
     for (const ref of ["a1","2,5","2,3"]) expect(await p.loans.act("s",[{do:"scroll",text:"down",ref}],"r",p.never)).toMatchObject({state:"done"});
     expect(p.asked).toEqual(["input swipe 2 6 2 5 400","input swipe 2 6 2 5 400","input swipe 2 6 2 2 400"]);
     expect(p.cards).toEqual([]);
+    // The list has moved since the last look. To look further, that does not matter.
+    p.state.nodes = node("Button","Sell","[0,5][4,6]",undefined,"kr.shop");
+    expect(await p.loans.act("s",[{do:"scroll",text:"down",ref:"2,5"}],"r",p.never)).toMatchObject({state:"done"});
     // On a larger screen the same way is a press, and here the window has no room for more.
     p.state.all = [{...bar,box:"[3,0][4,900]"},{...shop,box:small}];
     expect(await p.loans.act("s",[{do:"scroll",text:"down"}],"r",p.never)).toMatchObject({state:"stopped",why:expect.stringContaining("too small")});

@@ -89,7 +89,7 @@ export async function leadPhone(link: Link, may: May, owns: Owns): Promise<Runni
         const hit = [...all.values()].filter(p => isIn(x,y,p)).sort((a,b) => size(a) - size(b))[0];
         return {...(hit ? {...hit,body:hit} : wholeOf(now)),ref,left:x - 1,top:y - 1,right:x + 1,bottom:y + 1};
     };
-    /** Where that place is now. In an app with the account of the user also what stands beside it must be the same. */
+    /** Where that place is now. A point stays one, if whatever is there will do. In an app with the account of the user also what stands beside it must be the same. */
     const again = (was: Place, now: Look, isFree: boolean): Target | undefined => {
         if (/,/.test(was.ref)) {
             const is = placeOf(was.ref,now);
@@ -110,7 +110,7 @@ export async function leadPhone(link: Link, may: May, owns: Owns): Promise<Runni
         let now = await read();
         const check = () => { if (isFree ? !isFreeAt(now) : now.app !== app) throw new Unfit("Another app is on the screen now."); };
         check();
-        const find = () => { const found = was && again(was,now,isFree); if (was && !found) throw new Unfit(changed); return found; };
+        const find = () => { const found = was && again(was,now,isFree || action === "scroll"); if (was && !found) throw new Unfit(changed); return found; };
         const way = () => {
             const own = wholeOf(now), isUp = text === "up", screen = Math.max(...now.seen.concat(now.over).map(w => w.bottom));
             // What is too small to move in, like a button or a point, moves with the window.
@@ -153,9 +153,9 @@ export async function leadPhone(link: Link, may: May, owns: Owns): Promise<Runni
             if (action === "key" && !allowed.has(nameOf(text))) throw new Unfit("Keys are: " + [...allowed].join(", ") + ".");
         }
         const now = await read(), isFree = isFreeAt(now), app = now.app, last = {...now,places};
-        const targets = steps.map(({ref}): Target | undefined => {
+        const targets = steps.map(({do:action,ref}): Target | undefined => {
             if (ref === undefined) return undefined;
-            const was = placeOf(ref,last), is = again(was,now,isFree);
+            const was = placeOf(ref,last), is = again(was,now,isFree || action === "scroll");
             if (!is) throw new Unfit("The screen changed. Look again with borrowed_see.");
             return {...is,ref};
         });
