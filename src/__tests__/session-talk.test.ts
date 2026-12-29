@@ -402,6 +402,15 @@ describe("what the user said to a session whose CLI is gone", () => {
         said.unsay("next","3"); said.say("next","5","text 3");
         expect(said.asked("next",false)).toMatchObject({ids:["5"]});
     });
+    it("is taken back from the session that goes on with it, also by a page that still shows the ended one", () => {
+        const {said} = cut();
+        said.end("s"); said.asked("next",false); said.carry("s","next");
+        expect(said.unsay("s","3")).toBe(true);
+        expect(said.read("next").said).toMatchObject([{id:"2"}]);
+        said.end("next"); said.asked("last",false); said.carry("next","last");
+        expect(said.unsay("s","2")).toBe(true);
+        expect([said.read("last").said,said.unsay("s","9")]).toEqual([[],false]);
+    });
     it("is kept by the next server, until no list has the session", () => {
         const {kept} = cut(), after = createSaid(() => 101_000,() => {},kept,() => false);
         expect(after.read("s")).toMatchObject({listens:false,said:there});

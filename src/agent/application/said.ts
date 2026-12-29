@@ -15,6 +15,8 @@ const silence = 45_000, longest = 50;
 export function createSaid(now: () => number, wake: (session: string) => void, store?: SaidStore, isOpen: (session: string) => boolean = () => true,
     /** What a CLI gets for these words. It throws if they are nothing that can be said to it. */ wordsFor: (session: string, text: string) => string = (_session,text) => text) {
     const sessions = new Map<string,Listener>();
+    /** The session that goes on with the words of an ended one. A page can ask for them under the earlier one until it has heard of that. */
+    const carried = new Map<string,string>();
     const of = (id: string) => { const found = sessions.get(id) ?? {heard:0,busy:false,stop:false,said:[],before:new Map<string,string>(),entered:[]}; sessions.set(id,found); return found; };
     const listens = (one: Listener | undefined) => !!one && (one.held !== undefined || now() - one.heard < silence);
     /** What is left of these texts if their CLI is gone. */
@@ -53,6 +55,7 @@ export function createSaid(now: () => number, wake: (session: string) => void, s
         },
         /** Takes back what its CLI does not have yet. False: too late. */
         unsay(session: string, id: string) {
+            for (let next: string | undefined = session; next !== undefined && !sessions.get(session)?.said.some(s => s.id === id); next = carried.get(next)) session = next;
             const one = of(session), at = one.said.findIndex(s => s.id === id && s.reach !== "handed" && s.reach !== "entered");
             if (at < 0) return false;
             one.said.splice(at,1);
@@ -127,6 +130,7 @@ export function createSaid(now: () => number, wake: (session: string) => void, s
             one.before = new Map([...old.before,...one.before]);
             one.entered = [...old.entered,...one.entered].slice(-longest);
             sessions.delete(from);
+            carried.set(from,to);
             keep();
         },
         /** Sessions that the user removed, or that no list has any more. */
