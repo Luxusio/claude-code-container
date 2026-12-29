@@ -6,8 +6,8 @@ import { homedir } from "node:os";
 import { connect } from "node:net";
 import { dirname, join } from "node:path";
 import { Readable } from "node:stream";
-import { Adb, AdbDaemonTransport, AdbPacket, AdbPacketSerializeStream, type AdbCredentialStore, type AdbDaemonConnection, type AdbSocket } from "@yume-chan/adb";
-import { MaybeConsumable, PushReadableStream, StructDeserializeStream, type ReadableStream } from "@yume-chan/stream-extra";
+import type { Adb, AdbCredentialStore, AdbDaemonConnection, AdbSocket } from "@yume-chan/adb";
+import type { ReadableStream } from "@yume-chan/stream-extra";
 import { ServerError } from "../../../server/adapters/errors.js";
 import { Unfit } from "../../ports/index.js";
 
@@ -36,8 +36,11 @@ function within<T>(work: Promise<T>, limit: number, late?: () => void): Promise<
 }
 /** How the packets get to one Android. */
 export type Way = () => Promise<{connection: AdbDaemonConnection; close(): void}>;
+/** Read with the first Android and not with every start of CCC. */
+const language = async () => ({...await import("@yume-chan/adb"),...await import("@yume-chan/stream-extra")});
 /** An emulator listens on a port of this computer. */
 export const byPort = (port: number): Way => async () => {
+    const {AdbPacket,AdbPacketSerializeStream,MaybeConsumable,PushReadableStream,StructDeserializeStream} = await language();
     const socket = connect(port,"127.0.0.1");
     // It ends with the connection. What was asked last gets the reason there.
     socket.on("error",() => undefined);
@@ -78,7 +81,7 @@ const emulatorKey = keyAt(join(homedir(),".android","adbkey"));
 export async function linkTo(way: Way, {limit = 10_000,keys:credentialStore = emulatorKey,gone}: {limit?: number; keys?: AdbCredentialStore; gone?: () => void} = {}): Promise<Link> {
     let live: Promise<{adb: Adb; close(): void}> | undefined, over = false;
     const start = async () => {
-        const {connection,close} = await way();
+        const {Adb,AdbDaemonTransport} = await language(), {connection,close} = await way();
         try {
             const adb = new Adb(await within(AdbDaemonTransport.authenticate({serial:"ccc",connection,credentialStore}),limit,close));
             void adb.disconnected.catch(() => undefined).then(() => { live = undefined; close(); if (!over) gone?.(); });

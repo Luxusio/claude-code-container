@@ -49,7 +49,19 @@ export interface Emulator { port: number; link: Link; close(): Promise<void> }
 /** The emulator tells an adb server about itself. Nobody listens here. */
 const nobody = "15037";
 
-async function run(sdk: Sdk, args: string[], limit: number, gone: () => void): Promise<Emulator> {
+const notWanted = () => new Unfit("Nobody wants this Android any more.");
+/** What was left goes on by itself. */
+function unlessLeft<T>(work: Promise<T>, left?: AbortSignal): Promise<T> {
+    if (!left) return work;
+    work.catch(() => undefined);
+    return new Promise((done,failed) => {
+        const leave = () => { failed(notWanted()); };
+        if (left.aborted) leave(); else left.addEventListener("abort",leave,{once:true});
+        work.then(done,failed);
+    });
+}
+async function run(sdk: Sdk, args: string[], limit: number, gone: () => void, left?: AbortSignal): Promise<Emulator> {
+    if (left?.aborted) throw notWanted();
     if (freemem() < needed) throw new Unfit("The computer has too little free memory for an Android now. Ask the user to close something, or try again later.");
     const port = await freePort();
     let said = "", over = false, link: Link | undefined;
@@ -75,9 +87,10 @@ async function run(sdk: Sdk, args: string[], limit: number, gone: () => void): P
     };
     try {
         // It counts as started only when its own first screen can be asked.
-        while (!await isBooted()) {
+        while (!await unlessLeft(isBooted(),left)) {
             if (over && /requires hardware acceleration|acceleration status|hypervisor/i.test(said)) throw new ServerError("android-acceleration","The processor does not help the emulator on this computer.");
             if (over) throw new Unfit("The emulator ended: " + (said.split("\n").filter(l => /error|fatal|panic|require|fail/i.test(l)).at(-1) ?? "it did not say why.").trim().slice(0,500));
+            if (left?.aborted) throw notWanted();
             if (Date.now() > until) throw new Unfit("Android did not start in " + limit / 60_000 + " minutes.");
             await wait(500);
         }
@@ -115,9 +128,10 @@ export const emulator = {
     /** Whether there ever was one. */
     wasUsed:() => existsSync(folder()),
     /** A new Android as after its first start. Several can run at once. */
-    async start(sdk: Sdk, gone: () => void) {
-        if (preparing || !isPrepared(sdk)) await prepare(sdk);
-        return run(sdk,["-read-only","-snapshot",saved(sdk),"-no-snapshot-save"],bootMs,gone);
+    async start(sdk: Sdk, gone: () => void, left?: AbortSignal) {
+        // The first state is for everybody and goes on without the one who asked for it.
+        if (preparing || !isPrepared(sdk)) await unlessLeft(prepare(sdk),left);
+        return run(sdk,["-read-only","-snapshot",saved(sdk),"-no-snapshot-save"],bootMs,gone,left);
     },
     /** Those that a server left behind which ended suddenly. They are known by their folder. */
     async sweep() {

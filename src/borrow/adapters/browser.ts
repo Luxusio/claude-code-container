@@ -1,5 +1,5 @@
-import type { BrowserContext, Dialog, ElementHandle, Page } from "playwright-core";
-import { bare, isClipboard, type Planned, type Step } from "../domain/index.js";
+import type { BrowserContext, Dialog, ElementHandle, Frame, Page } from "playwright-core";
+import { bare, isClipboard, keyOf, type Planned, type Step } from "../domain/index.js";
 import { Elsewhere, Unfit, type May, type Plan, type Running, type View } from "../ports/index.js";
 import { createBorder, placeOf } from "./border.js";
 
@@ -43,6 +43,17 @@ function met(element: Element): Element {
     const button = way.find(e => e.matches(press));
     return button ?? (element.matches(press) ? element : way.find(e => (e as HTMLElement).innerText?.trim() || e.getAttribute("aria-label") || e.getAttribute("alt")) ?? element);
 }
+/** Runs in the page. All parts of other pages in it, wherever they are. */
+function framesIn(element: Element): Element[] {
+    const found: Element[] = [], look = (root: Element | ShadowRoot) => {
+        for (const one of [...root instanceof Element ? [root] : [],...root.querySelectorAll("*")]) {
+            if (/^(?:iframe|frame|object|embed|fencedframe)$/i.test(one.localName)) found.push(one);
+            if (one.shadowRoot) look(one.shadowRoot);
+        }
+    };
+    look(element);
+    return found;
+}
 const isSame = (a: Place, b: Place, around: boolean) => a.name === b.name && a.kind === b.kind && a.row === b.row && (!around || a.around === b.around);
 const within = <T>(work: Promise<T>, milliseconds: number, why: string) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -61,7 +72,7 @@ export function lead(context: BrowserContext, may: May, close: () => Promise<voi
         border.watch(page);
         const note = (line: string) => { border.note(placeOf(page.mainFrame()),line); };
         page.on("dialog",d => { questions.set(page,d); if (page === current) asked?.(); });
-        page.on("console",m => { border.words(page,m.location().url,m.type() + ": " + m.text()); });
+        page.on("console",m => { void border.said(page,m); });
         page.on("pageerror",error => { border.words(page,/\bhttps?:\/\/[^\s)]+/.exec(error.stack ?? "")?.[0],"exception: " + error.message); });
         page.on("requestfailed",r => { border.request(page,r,"no answer: " + r.method() + " " + r.url() + " " + (r.failure()?.errorText ?? "")); });
         page.on("response",r => { if (r.status() >= 400) border.request(page,r.request(),r.status() + ": " + r.request().method() + " " + r.url()); });
@@ -109,6 +120,19 @@ export function lead(context: BrowserContext, may: May, close: () => Promise<voi
             throw error instanceof Elsewhere ? new Elsewhere(error.place,tabs.tabs) : error;
         }
     }
+    /** A press on something can meet a part of another site in it. */
+    async function strangerIn(element: Spot): Promise<string | undefined> {
+        const all = await element.evaluateHandle(framesIn), closed = (frame: Frame): Frame | undefined => border.isOpen(frame) ? frame.childFrames().map(closed).find(Boolean) : frame;
+        try {
+            for (const one of (await all.getProperties()).values()) {
+                const inner = await one.asElement()?.contentFrame(), found = inner && closed(inner);
+                if (found) return placeOf(found) ?? "another site";
+            }
+        } finally { await all.dispose(); }
+        return undefined;
+    }
+    /** What a page asks, as far as the agent may know it. */
+    const askedBy = (page: Page, asks: string) => border.isOpen(page.mainFrame()) ? "The page asks: " + asks : "A page of a site that the user has not agreed to asks something.";
     /** What a key would go to. */
     async function focused(): Promise<Spot | null> {
         for (let frame = current.mainFrame();;) {
@@ -158,12 +182,14 @@ export function lead(context: BrowserContext, may: May, close: () => Promise<voi
         const page = current;
         border.check(page);
         const address = page.url(), asks = questions.get(page)?.message();
-        if (asks !== undefined && steps[0].do !== "answer") throw new Unfit("The page asks: " + asks + " Answer it first, with an answer step.");
+        if (asks !== undefined && steps[0].do !== "answer") throw new Unfit(askedBy(page,asks) + " Answer it first, with an answer step.");
         if (asks === undefined && steps[0].do === "answer") throw new Unfit("The page asks nothing.");
         const fixed: Fixed[] = [];
-        for (const [i,step] of steps.entries()) {
+        for (const [i,given] of steps.entries()) {
+            const key = given.do === "key" ? keyOf(given.text!) : undefined, step = key === undefined ? given : {...given,text:key};
             if (step.do === "key") {
-                if (isClipboard(step.text!)) throw new Unfit("Step " + (i + 1) + ": CCC does not touch what the user copied. Write text with a type step.");
+                if (key === undefined) throw new Unfit("Step " + (i + 1) + ": there is no such key. Keys are letters, digits, signs, Enter, Escape, Tab, Backspace, Delete, Space, ArrowDown and the like, Home, End, PageUp, PageDown and F1 to F12, also with Control, Meta, Shift or Alt, such as Control+A.");
+                if (isClipboard(key)) throw new Unfit("Step " + (i + 1) + ": CCC does not touch what the user copied. Write text with a type step.");
                 const after = fixed.filter(f => f.step.do !== "scroll").at(-1);
                 if (after && !after.element) throw new Unfit("Step " + (i + 1) + ": look first, then press the key, because nobody knows where it goes after a step like that.");
                 if (after) { fixed.push({step,after}); continue; }
@@ -176,6 +202,8 @@ export function lead(context: BrowserContext, may: May, close: () => Promise<voi
             const element = await page.locator("aria-ref=" + step.ref).elementHandle({timeout:1000}).catch(() => null);
             const frame = await element?.ownerFrame();
             if (!element || !frame || !border.isOpen(frame)) throw new Unfit("Step " + (i + 1) + ": the page has no place " + step.ref + " any more. Look again with borrowed_see.");
+            const stranger = await strangerIn(element);
+            if (stranger) throw new Unfit("Step " + (i + 1) + ": this place has a part of " + stranger + " in it, which the user has not agreed to. Take a smaller place" + (stranger.includes("//") ? ", or ask for it with device_borrow." : "."));
             fixed.push({step,element,place:await element.evaluate(describe)});
         }
         const {pictures,at,size} = await picture(fixed);
@@ -191,9 +219,11 @@ export function lead(context: BrowserContext, may: May, close: () => Promise<voi
             if (current !== page || page.url() !== address || questions.get(page)?.message() !== asks) return {done:0,stopped:changed};
             if (!questions.has(page)) for (const one of fixed) if (!await still(one,true) || !one.after && !await isThere(one)) return {done:0,stopped:changed};
             for (const [done,one] of fixed.entries()) {
-                if (done && question()) return {done,stopped:"The page asks: " + question()!.message()};
+                if (done && question()) return {done,stopped:askedBy(current,question()!.message())};
                 if (done && (current !== page || !border.isOpen(page.mainFrame()) || !await still(one,false))) return {done,stopped:changed};
                 if (done && !await isThere(one)) return {done,stopped:"Step " + (done + 1) + ": the focus is somewhere else now, so the key was not pressed. Look again with borrowed_see."};
+                // It could have come meanwhile.
+                if (one.element && await strangerIn(one.element).catch(() => "")) return {done,stopped:changed};
                 try { await unlessAsked(carryOut(one).catch((error: unknown) => { throw new Unfit((error as Error).message.split("\n")[0]); })); }
                 catch (error) { return {done,stopped:"Step " + (done + 1) + " did not work: " + (error as Error).message}; }
                 await settle();

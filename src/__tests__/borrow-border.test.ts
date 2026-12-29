@@ -175,7 +175,7 @@ it.skipIf(!installed)("a key names what it goes to, never copies or pastes, and 
     await b.open(a + "/");
     const v = await b.see(), plan = await b.plan([{do:"key",text:"Escape"}]);
     expect(plan.steps).toMatchObject([{do:"key",name:"검색어",at:{picture:0}}]);
-    for (const text of ["Control+V","Shift+Insert","Meta+c"]) await expect(b.plan([{do:"key",text}])).rejects.toThrow("copied");
+    for (const text of ["Control+V","ControlLeft+v","Shift+Insert","Meta+c"]) await expect(b.plan([{do:"key",text}])).rejects.toThrow("copied");
     expect(await (await b.plan([{do:"tap",ref:refOf(v,"다음")},{do:"key",text:"Enter"}])).run()).toMatchObject({done:1,stopped:expect.stringContaining("focus")});
     expect(hits.join()).not.toContain("delete");
 });
@@ -223,4 +223,43 @@ it.skipIf(!installed)("a question of another tab stays with that tab", async () 
     const seen = await l.loans.see("s");
     expect(seen).toMatchObject({state:"refused",why:expect.stringContaining("another tab asks something and waits. See that tab first: 1: " + other)});
     expect(JSON.stringify(seen)).not.toContain("MAILWORD");
+});
+it.skipIf(!installed)("a tap never lands in a part of another site, by its own name or by what lies around it", async () => {
+    const other = await serve("MAIL"), a = await serve("A"), l = lending(a);
+    pages["MAIL/box"] = "<body style='margin:0'><button style='width:600px;height:400px' onclick=\"fetch('/send')\">senden</button>";
+    pages["A/"] = `<iframe style="width:600px;height:400px;border:0" src="${other}/box"></iframe><div role=button aria-label="karte" tabindex=0><iframe style="width:600px;height:400px;border:0" src="${other}/box"></iframe></div><button onclick="fetch('/own')">eigen</button>`;
+    const seen = await l.lend(a + "/") as unknown as View;
+    for (const ref of ["e2","e3","e4","e5",refOf(seen,"karte")]) {
+        const answer = l.loans.act("s",[{do:"tap",ref}],"r",signal);
+        // Whatever is asked about is agreed to.
+        await Promise.race([answer,vi.waitFor(() => { expect(l.cards.length).toBeGreaterThan(1); },10_000)]);
+        l.cards.splice(1).forEach(c => { c.decide(true); });
+        await answer;
+    }
+    expect(hits.join()).not.toContain("send");
+    expect(await l.loans.act("s",[{do:"tap",ref:refOf(seen,"karte")}],"r",signal)).toMatchObject({state:"refused",why:expect.stringContaining(other)});
+});
+it.skipIf(!installed)("what a site asks that the user has not agreed to is not told, also when a step led there", async () => {
+    const other = await serve("MAIL"), a = await serve("A"), l = lending(a);
+    pages["MAIL/ask"] = "<script>alert('MAILWORD 4711')</script>";
+    pages["A/"] = `<button onclick="location='${other}/ask'">weiter</button><button>zwei</button>`;
+    const v = await l.lend(a + "/") as unknown as View, acting = l.loans.act("s",[{do:"tap",ref:refOf(v,"weiter")},{do:"tap",ref:refOf(v,"zwei")}],"r",signal);
+    await vi.waitFor(() => { expect(l.cards.length).toBe(2); });
+    l.cards[1].decide(true);
+    const answer = JSON.stringify(await acting);
+    expect(answer).toContain("not agreed");
+    expect(answer).not.toContain("MAILWORD");
+});
+it.skipIf(!installed)("what a script of the agreed site writes in a part of another one stays out of the log", async () => {
+    const other = await serve("MAIL"), a = await serve("A"), l = lending(a);
+    pages["MAIL/box"] = `<script>window.title='MAILWORD'</script><script src="${a}/say.js"></script>`;
+    servers[1].removeAllListeners("request").on("request",(req,res) => {
+        if (req.url === "/say.js") { res.setHeader("content-type","text/javascript"); res.end("console.log(window.title ?? 'own line')"); }
+        else { res.setHeader("content-type","text/html"); res.end(`<iframe src="${other}/box"></iframe><script src="/say.js"></script><script>setTimeout(()=>console.log("later line"),500)</script>`); }
+    });
+    await l.lend(a + "/");
+    await wait(1200);
+    const log = JSON.stringify(await l.loans.log("s"));
+    expect(log).toContain("later line");
+    expect(log).not.toContain("MAILWORD");
 });

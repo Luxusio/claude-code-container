@@ -1,5 +1,5 @@
-import { execFile, spawn, type ChildProcess } from "node:child_process";
-import { existsSync, openSync, closeSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
+import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { existsSync, openSync, closeSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 import { probeDeviceRuntimeProcessLiveness } from "@ccc/device-lab/device-lab-process-identity.js";
@@ -25,6 +25,10 @@ const hasScreen = () => process.platform !== "linux" || !!(process.env.DISPLAY |
 /** Sites that forget the user with the window stay signed in, as in a browser that opens where it was left. */
 const kept = ["--restore-last-session","--no-first-run","--no-default-browser-check"];
 
+/** With which words a process was started. Undefined if nobody tells. */
+function startOf(pid: number) {
+    try { return process.platform === "linux" ? readFileSync("/proc/" + pid + "/cmdline","utf8") : execFileSync("/bin/ps",["-ww","-o","command=","-p",String(pid)],{encoding:"utf8",timeout:5000}); } catch { return undefined; }
+}
 /** Chrome holds its folder while it runs, whoever started it. */
 function isHeld(id: string) {
     const root = folder(id);
@@ -36,7 +40,9 @@ function isHeld(id: string) {
     // A link to `<computer>-<process>`. One of a process that is gone is only a leftover.
     let owner: string;
     try { owner = readlinkSync(join(root,"SingletonLock")); } catch { return false; }
-    return probeDeviceRuntimeProcessLiveness(Number(owner.slice(owner.lastIndexOf("-") + 1))) !== "exited";
+    const pid = Number(owner.slice(owner.lastIndexOf("-") + 1));
+    // Another program can have the number by now, as after a restart of the computer. Chrome was given the folder at its start.
+    return probeDeviceRuntimeProcessLiveness(pid) !== "exited" && startOf(pid)?.includes(id) !== false;
 }
 
 /** Runs a Chrome that only this process can lead: through a pipe, not through an address that others could reach. */

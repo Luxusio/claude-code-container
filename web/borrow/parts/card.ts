@@ -7,7 +7,8 @@ import "./card.css";
 
 interface Ask { id: string; about: Record<string,string> }
 interface Acts { decide(allow: boolean, answers?: Record<string,string>): Promise<boolean>; picture(card: string, index: number): Promise<string | undefined> }
-const keys: Record<string,string> = {Enter:"Enter 키",Escape:"Esc 키",Tab:"Tab 키"};
+/** Phones and browsers write them differently. */
+const keys: Record<string,string> = {enter:"Enter 키",escape:"Esc 키",tab:"Tab 키",space:"스페이스 키",backspace:"지우기(Backspace) 키",delete:"Delete 키",back:"뒤로 가기 키",up:"위쪽 화살표 키",down:"아래쪽 화살표 키",left:"왼쪽 화살표 키",right:"오른쪽 화살표 키"};
 const quoted = (name = "") => name ? "‘" + (name.length > 60 ? name.slice(0,60) + "…" : name) + "’" : "표시한 곳";
 /** What a step does, in the order in which it is read. */
 function wordsOf({do:action,name,text = ""}: Planned, isPhone: boolean): {line: string; typed?: string} {
@@ -15,7 +16,7 @@ function wordsOf({do:action,name,text = ""}: Planned, isPhone: boolean): {line: 
         case "tap": return {line:quoted(name) + " 누르기"};
         case "type": return text ? {line:quoted(name) + "에 쓰기",typed:text} : {line:quoted(name) + " 비우기"};
         case "choose": return {line:quoted(name) + "에서 " + quoted(text) + " 고르기"};
-        case "key": return {line:(name ? quoted(name) + "에서 " : "") + (keys[text] ?? text + " 키") + " 누르기"};
+        case "key": return {line:(name ? quoted(name) + "에서 " : "") + (keys[text.toLowerCase()] ?? text + " 키") + " 누르기"};
         case "scroll": return {line:text === "up" ? "위로 넘기기" : "아래로 넘기기"};
         case "back": return {line:isPhone ? "뒤로 가기" : "이전 페이지로 가기"};
         case "answer": return {line:"사이트가 묻는 " + quoted(name) + "에 " + (text === "yes" ? "‘확인’" : "‘취소’") + " 누르기"};

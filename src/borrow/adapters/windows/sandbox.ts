@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { freemem } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,58 +23,73 @@ const wsb = (...args: string[]) => new Promise<string>((done,failed) => {
 /** Every name of a Sandbox in what it says. */
 const idsIn = (said: string) => [...new Set(said.toLowerCase().match(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g) ?? [])];
 const escaped = (text: string) => text.replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;");
-/** Nothing of the computer reaches it but these folders, and of them it can only change `take`. */
+/** Of the files of the computer it has only these folders, and can only change `take`. It has the network, as a new Android does, because most programs need it. */
 export function describe(folder: string) {
     const shared = (host: string, there: string, isFixed: boolean) => `<MappedFolder><HostFolder>${escaped(host)}</HostFolder><SandboxFolder>${there}</SandboxFolder><ReadOnly>${isFixed}</ReadOnly></MappedFolder>`;
-    return "<Configuration><ClipboardRedirection>Disable</ClipboardRedirection><AudioInput>Disable</AudioInput><VideoInput>Disable</VideoInput><PrinterRedirection>Disable</PrinterRedirection><MemoryInMB>4096</MemoryInMB><MappedFolders>"
+    return "<Configuration><VGpu>Disable</VGpu><Networking>Enable</Networking><ClipboardRedirection>Disable</ClipboardRedirection><AudioInput>Disable</AudioInput><VideoInput>Disable</VideoInput><PrinterRedirection>Disable</PrinterRedirection><MemoryInMB>4096</MemoryInMB><MappedFolders>"
         + shared(tools,inside.tools,true) + shared(join(folder,"give"),inside.give,true) + shared(join(folder,"take"),inside.take,false)
         + `</MappedFolders><LogonCommand><Command>powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ${inside.tools}\\guest.ps1 -Requests ${inside.give} -Answers ${inside.take}</Command></LogonCommand></Configuration>`;
 }
-const leave = (folder: string) => { rmSync(folder,{recursive:true,force:true,maxRetries:10,retryDelay:300}); };
+/** It can still be held for a moment. The server goes on meanwhile. */
+const leave = (folder: string) => rm(folder,{recursive:true,force:true,maxRetries:10,retryDelay:300});
+/** Its folder with the id in it stays until it is gone for sure, so that whoever comes next can still turn it off. */
+async function end(folder: string, id: string | undefined) {
+    if (id) try { await wsb("stop","--id",id); } catch (error) { if (idsIn(await wsb("list")).includes(id)) throw error; }
+    await leave(folder);
+}
+/** Of the one that CCC has now, from before its start to after its end. There can be only one on a computer. */
+let own: string | undefined;
 
 /** A Windows that begins new each time, from the Sandbox that belongs to Windows. */
 export const windows = {
-    async start(gone: () => void): Promise<Device> {
+    async start(gone: () => void, left?: AbortSignal): Promise<Device> {
         if (!isThere()) throw new ServerError("windows-missing",process.platform === "win32" ? "This computer has no Windows Sandbox yet." : "Only a computer with Windows can start a new Windows.");
-        // There can be only one, and it could be the user's.
-        if (idsIn(await wsb("list")).length) throw new Unfit("A Windows Sandbox is open on this computer already. Ask the user to close it.");
-        if (freemem() < needed) throw new Unfit("The computer has too little free memory for a Windows now. Ask the user to close something, or try again later.");
-        const folder = join(home(),randomUUID());
-        for (const name of ["give","take"]) mkdirSync(join(folder,name),{recursive:true,mode:0o700});
-        let id: string | undefined, over = false;
-        const stop = async () => {
-            over = true;
-            if (id) await wsb("stop","--id",id).catch(() => undefined);
-            leave(folder);
-        };
+        if (own) throw new Unfit("CCC has a new Windows for another session, or one that is just ending. There can be only one on a computer. Try again when it is gone.");
+        const folder = own = join(home(),randomUUID());
+        let id: string | undefined, over = false, stopped: Promise<void> | undefined;
+        const stop = () => stopped ??= (async () => { over = true; try { await end(folder,id); } finally { own = undefined; } })();
+        const goOn = () => { if (left?.aborted) throw new Unfit("Nobody wants this Windows any more."); };
+        const leaves = new Promise<never>((_done,failed) => { left?.addEventListener("abort",() => { failed(new Unfit("Nobody wants this Windows any more.")); },{once:true}); });
+        leaves.catch(() => undefined);
         try {
+            if (idsIn(await wsb("list")).length) {
+                // It could be one of ours that did not end.
+                await windows.sweep();
+                if (idsIn(await wsb("list")).length) throw new Unfit("A Windows Sandbox is open on this computer already. Ask the user to close it.");
+            }
+            if (freemem() < needed) throw new Unfit("The computer has too little free memory for a Windows now. Ask the user to close something, or try again later.");
+            goOn();
+            for (const name of ["give","take"]) mkdirSync(join(folder,name),{recursive:true,mode:0o700});
             [id] = idsIn(await wsb("start","--config",describe(folder)));
             if (!id) throw new Unfit("Windows Sandbox did not say that it started.");
             writeFileSync(join(folder,"id"),id);
+            goOn();
             // Somebody has to be signed in there. That is what this window does.
             await wsb("connect","--id",id);
+            goOn();
             const {device,ready} = leadWindows({give:join(folder,"give"),take:join(folder,"take")},stop);
-            await ready(startMs);
-            const own = id;
+            await Promise.race([ready(startMs),leaves]);
+            const started = id;
             const watch = setInterval(() => {
                 if (over) { clearInterval(watch); return; }
-                void wsb("list").then(said => { if (!over && !idsIn(said).includes(own)) { clearInterval(watch); gone(); } },() => undefined);
+                void wsb("list").then(said => { if (!over && !idsIn(said).includes(started)) { clearInterval(watch); gone(); } },() => undefined);
             },15_000);
             watch.unref();
             return device;
-        } catch (error) { await stop(); throw error; }
+        } catch (error) { await stop().catch(() => undefined); throw error; }
     },
     state(): {missing?: string} { return isThere() ? {} : {missing:"windows-missing"}; },
     /** Whether this computer could have one at all. */
     canBe:process.platform === "win32",
-    /** Turns off what a server left that ended suddenly. */
+    /** Turns off what did not end, also what a server left that ended suddenly. One that cannot be turned off keeps no other. */
     async sweep() {
         if (!existsSync(home())) return;
+        const failed: unknown[] = [];
         for (const name of readdirSync(home())) {
             const folder = join(home(),name), at = join(folder,"id");
-            if (existsSync(at)) await wsb("stop","--id",readFileSync(at,"utf8")).catch(() => undefined);
-            leave(folder);
+            if (folder !== own) await end(folder,existsSync(at) ? readFileSync(at,"utf8") : undefined).catch((error: unknown) => { failed.push(error); });
         }
+        if (failed.length) throw new AggregateError(failed,"A Windows Sandbox of CCC could not be turned off.");
     },
 };
 export type Windows = typeof windows;

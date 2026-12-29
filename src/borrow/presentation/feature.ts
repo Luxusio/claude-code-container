@@ -10,7 +10,7 @@ import { browserStore, noteStore, phoneStore } from "../adapters/store.js";
 import { createClean } from "../application/clean.js";
 import { browserKind, phoneKind } from "../application/kinds.js";
 import { createLoans } from "../application/loans.js";
-import { complete, nameFor, siteOf, type Browser, type Note, type Phone } from "../domain/index.js";
+import { complete, drop, nameFor, siteOf, type Browser, type Note, type Phone } from "../domain/index.js";
 import { Unfit, type CleanPorts, type Holder, type LoanPorts } from "../ports/index.js";
 import { withCopy } from "../adapters/files.js";
 import { registerBorrowTools } from "./tools.js";
@@ -84,7 +84,7 @@ export const borrowFeature = (device: Chrome = chrome, patience = patienceMs, ph
         note:remember,forget,changed,patience:wait,report,
         rest(over) { const timer = setTimeout(over,restMs); timer.unref(); return () => { clearTimeout(timer); }; },
     };
-    const clean = createClean({...cleanPorts,start:gone => phones.start(gone)}), cleanWindows = createClean({...cleanPorts,start:gone => sandbox.start(gone)},"Windows");
+    const clean = createClean({...cleanPorts,start:(gone,left) => phones.start(gone,left)}), cleanWindows = createClean({...cleanPorts,start:(gone,left) => sandbox.start(gone,left)},"Windows");
     services.borrow = {tools(server,project,session) {
         const own = async () => (await sessions.list(project)).sessions.find(s => s.id === session);
         registerBorrowTools(server,{loans,phones:phoneLoans,clean,windows:cleanWindows,async holder(): Promise<Holder | undefined> {
@@ -93,7 +93,7 @@ export const borrowFeature = (device: Chrome = chrome, patience = patienceMs, ph
         },async file(path,use) {
             const found = await own();
             if (found?.source !== "ccc") return {state:"refused",why:"CCC does not know this session."};
-            return withCopy(projects.resolve(project,found.refs.cwdRef).checkout.path,path,use);
+            return withCopy(projects.resolve(project,found.refs.cwdRef).checkout.path,found.refs.folder ?? "",path,use);
         }},session);
     }};
     const signIn = async ({id,address}: Browser) => {
@@ -112,7 +112,7 @@ export const borrowFeature = (device: Chrome = chrome, patience = patienceMs, ph
             borrowAdd:action(z.strictObject({address}),async ({address}) => {
                 const made = store.update(all => { const made: Browser = {id:randomUUID(),name:nameFor(new URL(address).host,all.map(b => b.name)),address,at:Date.now(),agreed:[]}; all.push(made); return made; });
                 try { await signIn(made); }
-                catch (error) { store.update(all => { all.splice(all.findIndex(b => b.id === made.id),1); }); throw error; }
+                catch (error) { store.update(all => { drop(all,made.id); }); throw error; }
                 return {id:made.id};
             }),
             borrowSignIn:action(z.strictObject({browser}),async ({browser}) => { await signIn(find(browser)); return {}; }),
@@ -132,7 +132,7 @@ export const borrowFeature = (device: Chrome = chrome, patience = patienceMs, ph
             borrowRemovePhone:action(z.strictObject({phone:z.uuid()}),async ({phone}) => {
                 const {id} = findPhone(phone);
                 await phoneLoans.takeBack(id);
-                handy.update(all => { all.splice(all.findIndex(p => p.id === id),1); });
+                handy.update(all => { drop(all,id); });
                 changed();
                 return {};
             }),
@@ -144,7 +144,7 @@ export const borrowFeature = (device: Chrome = chrome, patience = patienceMs, ph
                 await loans.takeBack(id);
                 await device.finish(id);
                 device.remove(id);
-                store.update(all => { all.splice(all.findIndex(b => b.id === id),1); });
+                store.update(all => { drop(all,id); });
                 changed();
                 return {};
             }),

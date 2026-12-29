@@ -22,10 +22,10 @@ it("shows the full name of a tool of another program on the card", async () => {
 
 it("names every step in the signed-in browser and shows typed text word for word", async () => {
     const {askCard} = await import("../../web/talk/ask.js"), decide = vi.fn(() => Promise.resolve(true));
-    const act = (...steps: object[]) => inPage(askCard({id:"a",tool:"borrowed_act",about:{address:"https://shop.example/orders",reason:"확인합니다.",steps:JSON.stringify(steps),pictures:"0",size:"1280/720"}},{terminal() {},picture,decide})).textContent;
+    const act = (...steps: object[]) => inPage(askCard({id:"a",own:true,tool:"borrowed_act",about:{address:"https://shop.example/orders",reason:"확인합니다.",steps:JSON.stringify(steps),pictures:"0",size:"1280/720"}},{terminal() {},picture,decide})).textContent;
     const all = act({do:"tap",name:"주문"},{do:"type",name:"메모",text:"가 나"},{do:"type",name:"메모",text:""},{do:"choose",name:"크기",text:"크게"},{do:"key",text:"Enter"},{do:"back"},{do:"answer",name:"지울까요?",text:"yes"});
     for (const line of ["‘주문’ 누르기","‘메모’에 쓰기","가 나","‘메모’ 비우기","‘크기’에서 ‘크게’ 고르기","Enter 키 누르기","이전 페이지로 가기","‘지울까요?’에 ‘확인’ 누르기","AI가 shop.example에서 내 계정으로","AI의 설명: 확인합니다."]) expect(all).toContain(line);
-    const lend = (about: Record<string,string>) => inPage(askCard({id:"b",tool:"device_borrow",about:{browser:"shop.example",address:"https://shop.example/",reason:"확인합니다.",...about}},{terminal() {},picture,decide}));
+    const lend = (about: Record<string,string>) => inPage(askCard({id:"b",own:true,tool:"device_borrow",about:{browser:"shop.example",address:"https://shop.example/",reason:"확인합니다.",...about}},{terminal() {},picture,decide}));
     expect(lend({}).textContent).not.toContain("컨테이너 없이");
     expect(act({do:"key",name:"메모",text:"Enter"})).toContain("‘메모’에서 Enter 키 누르기");
     expect(lend({more:"page"}).textContent).toContain("이 페이지를 열어도 될까요?");
@@ -36,7 +36,7 @@ it("names every step in the signed-in browser and shows typed text word for word
 
 it("asks about work outside of the container once, for this conversation, or not", async () => {
     const {askCard} = await import("../../web/talk/ask.js"), decide = vi.fn(() => Promise.resolve(false));
-    const card = inPage(askCard({id:"a",tool:"thread_message",about:{thread:"영수증",text:"영수증 고치기"}},{terminal() {},picture,decide}));
+    const card = inPage(askCard({id:"a",own:true,tool:"thread_message",about:{thread:"영수증",text:"영수증 고치기"}},{terminal() {},picture,decide}));
     expect(card.textContent).toContain("‘영수증’ 스레드에 이 일을 맡길까요?"); expect(card.textContent).toContain("영수증 고치기");
     for (const [label,...given] of [["이번만 허락",true],["이 대화에서 계속 허락",true,{for:"always"}],["거절",false]] as const) {
         card.all.find(e => e.tag === "button" && e.textContent === label)!.press(); await new Promise(done => setTimeout(done)); expect(decide).toHaveBeenLastCalledWith(...given);
@@ -56,4 +56,12 @@ it("says that an answer in own words is too long instead of cutting it", async (
     paste("가".repeat(8000));
     send.press();
     expect(decide).toHaveBeenCalledWith(true,{[question]:"가".repeat(8000)});
+});
+
+it("only CCC itself can ask with a card of CCC", async () => {
+    const {askCard} = await import("../../web/talk/ask.js");
+    for (const tool of ["borrowed_act","device_borrow","folder_request","thread_message"]) {
+        const card = inPage(askCard({id:"x",tool,about:{address:"https://shop.example/"}},{terminal:() => undefined,picture:() => Promise.resolve(undefined),decide:() => Promise.resolve(true)}));
+        expect(card.querySelector("strong")!.textContent).toBe("허락할까요?");
+    }
 });

@@ -1,10 +1,11 @@
 // A phone of the user: what of it reaches an agent, what is asked, and that apps of the agent are free. The phone is a stand-in that answers as Android does.
 // scripts/real-tests/borrow-phone.mjs has a real Android. The cable needs a real phone.
 import { inflateSync } from "node:zlib";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { leadPhone, type Own } from "../borrow/adapters/android/lent.js";
 import type { Link } from "../borrow/adapters/android/link.js";
 import { pictureOf, readCapture } from "../borrow/adapters/android/picture.js";
+import { phones } from "../borrow/adapters/android/usb.js";
 import { askWindows, lookOf, readWindows } from "../borrow/adapters/android/windows.js";
 import { phoneKind } from "../borrow/application/kinds.js";
 import { createLoans } from "../borrow/application/loans.js";
@@ -56,7 +57,7 @@ afterEach(async () => { for (const close of open.splice(0)) await close(); });
 /** A phone with a shop and a bank of the user. `asked`: the commands that change something. */
 function phone() {
     const asked: string[] = [], own: Own[] = [], put: string[] = [];
-    const state = {all:[bar,bank] as Stand[],front:undefined as string | undefined,apps:new Map([["kr.shop","2020"],["kr.bank","2020"]]),nodes:"",onCapture:() => undefined as void,apk:"t.app",letter:"s"};
+    const state = {all:[bar,bank] as Stand[],front:undefined as string | undefined,apps:new Map([["kr.shop","2020"],["kr.bank","2020"]]),nodes:"",onCapture:() => undefined as void,apk:"t.app",alongside:[] as string[],letter:"s"};
     const front = () => state.all.find(w => !w.kind)!;
     const answer = (command: string): string => {
         if (command === askWindows) return said(state.all,state.front);
@@ -65,13 +66,16 @@ function phone() {
         if (command.startsWith("uiautomator")) return `<hierarchy rotation="0"><node class="android.widget.FrameLayout" package="${front().app}" bounds="${whole}">${state.nodes}</node></hierarchy>`;
         if (command.startsWith("dumpsys package ")) { const first = state.apps.get(command.split("'")[1]); return first ? "    userId=10123\n    firstInstallTime=" + first + "\n" : ""; }
         if (command.startsWith("pm path ")) return state.apps.has(command.split("'")[1]) ? "package:/data/app/x\n" : "";
-        if (command.startsWith("pm list")) return [...state.apps.keys()].map(a => "package:/data/app/x/base.apk=" + a).join("\n");
+        if (command.startsWith("pm list")) return [...state.apps.keys()].map(a => "package:/data/app/" + a + "/base.apk=" + a).join("\n");
         if (command.startsWith("pm install")) {
             asked.push(command.split(" -t")[0]);
             if (command.includes("-R") && state.apps.has(state.apk)) return "Failure [INSTALL_FAILED_ALREADY_EXISTS: Attempt to re-install " + state.apk + " without first uninstalling.]";
+            for (const app of state.alongside) state.apps.set(app,"2026");
             if (!state.apps.has(state.apk)) state.apps.set(state.apk,"2026");
             return "Success\n";
         }
+        if (command.startsWith("cmp ")) return command.includes("/" + state.apk + "/") ? "ccc-same\n" : "";
+        if (command.startsWith("am force-stop")) { asked.push(command); return ""; }
         if (command.startsWith("cmd package")) return command.split("'")[1] + "/.Main\n";
         if (command.startsWith("am start")) { const app = command.split("'")[1].split("/")[0]; state.all = [bar,{id:"f" + app.length,app}]; return "Status: ok\n"; }
         if (command.startsWith("logcat")) return "log of " + command.split("--uid=")[1].split(" ")[0];
@@ -112,7 +116,7 @@ it("an app of the agent is installed after one yes, and is free from then on", a
     p.state.all = [bar,bank];
     expect(await p.loans.act("s",[{do:"tap",ref:"a1"}],"r",p.never)).toMatchObject({state:"elsewhere",place:"kr.bank"});
     await p.loans.giveBack("s");
-    expect(p.asked).toEqual(["pm install -R","input tap 2 5","may sleep","closed"]);
+    expect(p.asked).toEqual(["pm install -R","input tap 2 5","am force-stop 't.app'","may sleep","closed"]);
 });
 it("never replaces an app of the user, nor takes one of the same name for that of the agent", async () => {
     const p = phone();
@@ -154,4 +158,105 @@ it("a picture is not taken while another app comes in front", async () => {
     p.state.all = [bar,{id:"f7",app:"kr.shop"}]; p.state.onCapture = () => undefined;
     const seen = await p.loans.see("s");
     expect(pointsOf(seen.picture!)).toEqual(["....",...Array.from({length:7},() => "ssss")]);
+});
+const small = "[0,0][4,3]";
+/** The agent's app is there, and that of the user is agreed to as well. */
+async function both(own?: string) {
+    const p = phone();
+    await p.borrow("test");
+    await p.loans.install("s","/tmp/copy.apk");
+    await p.borrow("kr.shop");
+    p.state.all = own ? [bar,{id:"f5",app:"t.app",box:own},shop] : [bar,shop];
+    p.asked.length = p.cards.length = 0;
+    return p;
+}
+it("looking around never presses anything, whatever it is told to move", async () => {
+    const p = await both();
+    p.state.nodes = node("Button","Buy","[0,5][4,6]",undefined,"kr.shop");
+    await p.loans.see("s");
+    for (const ref of ["a1","2,5","2,3"]) expect(await p.loans.act("s",[{do:"scroll",text:"down",ref}],"r",p.never)).toMatchObject({state:"done"});
+    expect(p.asked).toEqual(["input swipe 2 6 2 5 400","input swipe 2 6 2 5 400","input swipe 2 6 2 2 400"]);
+    expect(p.cards).toEqual([]);
+    // On a larger screen the same way is a press, and here the window has no room for more.
+    p.state.all = [{...bar,box:"[3,0][4,900]"},{...shop,box:small}];
+    expect(await p.loans.act("s",[{do:"scroll",text:"down"}],"r",p.never)).toMatchObject({state:"stopped",why:expect.stringContaining("too small")});
+});
+it("beside a small window of the agent the app of the user is not free, and nothing lands in it", async () => {
+    const p = await both(small);
+    p.state.nodes = node("Button","Mine","[0,1][4,3]");
+    await p.loans.see("s");
+    for (const ref of ["2,6","a1"]) {
+        const answer = p.loans.act("s",[{do:"tap",ref}],"r",p.never);
+        await expect.poll(() => p.cards.length).toBe(1);
+        p.cards.pop()!.decided(true,false);
+        expect(await answer).toMatchObject(ref === "a1" ? {state:"done"} : {state:"stopped",why:expect.stringContaining("not in the app in front")});
+    }
+    expect(p.asked).toEqual(["input tap 2 2"]);
+    // It comes there only after the look.
+    p.state.all = [bar,{id:"f5",app:"t.app"}];
+    await p.loans.see("s");
+    const plan = await p.running().plan([{do:"tap",ref:"2,6"}]);
+    expect(plan.isFree).toBe(true);
+    p.state.all = [bar,{id:"f5",app:"t.app",box:small},shop];
+    expect(await plan.run()).toMatchObject({done:0,stopped:expect.stringContaining("Another app")});
+});
+it("a yes for what has no name counts only as long as it looks the same", async () => {
+    const p = await both(), agree = async (step: {do: "tap" | "key"; ref?: string; text?: string}, letter: string) => {
+        p.state.letter = "s";
+        const answer = p.loans.act("s",[step],"r",p.never);
+        await expect.poll(() => p.cards.length).toBe(1);
+        p.state.letter = letter;
+        p.cards.pop()!.decided(true,false);
+        return answer;
+    };
+    p.state.nodes = "";
+    for (const step of [{do:"tap" as const,ref:"2,5"},{do:"key" as const,text:"Enter"}]) {
+        expect(await agree(step,"z")).toMatchObject({state:"stopped",done:0});
+        expect(await agree(step,"s")).toMatchObject({state:"done"});
+    }
+    p.state.nodes = node("ImageView","","[0,4][4,6]",undefined,"kr.shop");
+    await p.loans.see("s");
+    expect(await agree({do:"tap",ref:"a1"},"z")).toMatchObject({state:"stopped",done:0});
+    expect(await agree({do:"tap",ref:"a1"},"s")).toMatchObject({state:"done"});
+    expect(p.asked).toEqual(["input tap 2 5","input keyevent 66","input tap 2 5"]);
+});
+it("the card names the key that is really pressed", async () => {
+    const p = await both();
+    void p.loans.act("s",[{do:"key",text:"E-n-t-e-r"}],"r",p.never);
+    await expect.poll(() => p.cards.length).toBe(1);
+    expect(JSON.parse(p.cards[0].about.steps)).toMatchObject([{do:"key",text:"enter"}]);
+});
+it("an app that somebody else installs in the same moment is not that of the agent", async () => {
+    const p = phone();
+    p.state.alongside = ["kr.game"];
+    await p.borrow("test");
+    expect(await p.loans.install("s","/tmp/copy.apk")).toMatchObject({installed:"t.app"});
+    expect(p.own.map(o => o.app)).toEqual(["t.app"]);
+});
+
+/** One thing on USB, as the package `usb` hands it out. */
+const onCable = (serialNumber: string, connect: () => Promise<void> = () => Promise.resolve()) => {
+    const alternate = {alternateSetting:0,interfaceClass:255,interfaceSubclass:66,interfaceProtocol:1,endpoints:[]}, one = {interfaceNumber:0,claimed:false,alternate,alternates:[alternate]}, configuration = {configurationValue:1,interfaces:[one]};
+    return {serialNumber,vendorId:1,productId:2,opened:false,open:connect,close:() => Promise.resolve(),configuration,configurations:[configuration]};
+};
+const usb = vi.hoisted(() => ({there:[] as unknown[]}));
+vi.mock("usb",() => {
+    const listed = (all: () => unknown[]) => ({getDevices:() => Promise.resolve(all()),addEventListener:() => undefined,removeEventListener:() => undefined});
+    return {usb:listed(() => usb.there),webusb:listed(() => [])};
+});
+it("finds a phone on the cable without a choice before, also beside things that cannot be opened", async () => {
+    const closed = {get configurations(): never { throw new Error("open error: Permission denied (os error 13)"); }};
+    usb.there = [closed,onCable("ABC"),closed];
+    expect(await phones.serials()).toEqual(["ABC"]);
+    usb.there = [];
+    expect(await phones.serials()).toEqual([]);
+    await expect(phones.meet("ABC")).rejects.toMatchObject({code:"phone-missing"});
+    usb.there = [closed];
+    await expect(phones.serials()).rejects.toMatchObject({code:"phone-barred"});
+});
+it("says whether another program holds the phone or this computer does not let CCC open it", async () => {
+    for (const [why,code] of [["open error: Resource busy (os error 16)","phone-busy"],["open error: Permission denied (os error 13)","phone-barred"]]) {
+        usb.there = [onCable("ABC",() => Promise.reject(new Error(why)))];
+        await expect(phones.meet("ABC")).rejects.toMatchObject({code});
+    }
 });

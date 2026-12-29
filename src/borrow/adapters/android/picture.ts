@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { promisify } from "node:util";
 import { crc32, deflate } from "node:zlib";
 import { Unfit } from "../../ports/index.js";
@@ -14,6 +15,16 @@ function chunk(name: string, data: Buffer) {
     const all = Buffer.alloc(data.length + 12);
     all.writeUInt32BE(data.length,0); all.write(name,4,"latin1"); data.copy(all,8); all.writeUInt32BE(crc32(all.subarray(4,data.length + 8)),data.length + 8);
     return all;
+}
+/** The same for the same look of this part of the screen. What lies over it does not count, like the clock. */
+export function looksOf({width,height,points}: ReturnType<typeof readCapture>, {left,top,right,bottom}: Box, over: Box[]): string {
+    const hash = createHash("sha256"), column = (x: number) => Math.min(width,Math.max(0,x)), from = column(left), to = column(right);
+    for (let y = Math.max(0,top); y < Math.min(height,bottom); y++) {
+        const row = Buffer.from(points.subarray((y * width + from) * 4,(y * width + to) * 4));
+        for (const b of over) if (y >= b.top && y < b.bottom && b.right > from && b.left < to) row.fill(0,(Math.max(from,column(b.left)) - from) * 4,(Math.min(to,column(b.right)) - from) * 4);
+        hash.update(row);
+    }
+    return hash.digest("hex");
 }
 /** A PNG that holds only what lies in `seen` and not in `over`. The rest never gets into it. */
 export async function pictureOf({width,height,points}: ReturnType<typeof readCapture>, seen: Box[], over: Box[]) {

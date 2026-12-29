@@ -19,6 +19,8 @@ export function createLoans(ports: LoanPorts, kind: Kind) {
     const loans = new Map<string,Loan>();
     const of = (session: string) => [...loans.values()].find(l => l.session === session);
 
+    /** An agent that has too many messages already gets no further one. What happened has happened all the same. */
+    const tell = (loan: Loan, text: string, id: string) => { try { ports.tell(loan,text,id); } catch (error) { ports.report(error); } };
     async function end(loan: Loan, said?: string) {
         if (loan.over) return;
         loan.over = true;
@@ -27,8 +29,8 @@ export function createLoans(ports: LoanPorts, kind: Kind) {
         try { await loan.running?.close(); } catch (error) { ports.report(error); }
         if (loans.get(loan.browser) === loan) loans.delete(loan.browser);
         ports.forget(loan.session);
-        if (said) ports.tell(loan,said,ports.id());
         ports.changed(loan.project);
+        if (said) tell(loan,said,ports.id());
     }
     /** Shows a card, and carries out `yes` once the user agrees. The answer comes at once if they are quick, else later as a message. */
     async function ask(loan: Loan, tool: string, about: Record<string,string>, yes: (keep: boolean) => Promise<Answer>, no: () => Answer, signal: AbortSignal): Promise<Answer> {
@@ -40,7 +42,7 @@ export function createLoans(ports: LoanPorts, kind: Kind) {
             if (give) return give(answer);
             // A message counts as words of CCC. What a page says is never in it, also not what went wrong there.
             const {state,done} = answer;
-            ports.tell(loan,!agreed ? "The user said no. Do not ask for the same again. Go on without it, or say what you cannot do."
+            tell(loan,!agreed ? "The user said no. Do not ask for the same again. Go on without it, or say what you cannot do."
                 : loan.over ? "The user agreed, but the " + kind.name + " did not start. You can ask for it again later."
                 : state === "stopped" ? "The user agreed, but CCC stopped after " + String(done) + " of the steps. Look at the page with borrowed_see."
                 : state === "refused" ? "The user agreed, but it did not work. Look at the page with borrowed_see." : "The user agreed, and it is done. Look at the page with borrowed_see.",id);
@@ -98,14 +100,17 @@ export function createLoans(ports: LoanPorts, kind: Kind) {
         if (browser !== undefined && !named) return {...refused("There is no " + kind.name + " of this name."),browsers:all.map(b => b.name)};
         if (own && named && named.id !== own.browser) return refused("You have " + own.name + ". Give it back first with borrowed_return.");
         if (!own && !named && all.length > 1) return {state:"choose",why:"Say which " + kind.name + ".",browsers:all.map(({name,address}) => ({name,address}))};
-        if (own?.card) return asked;
+        // Also while the first call still waits, for the user or for the start.
+        if (own && (own.card || !own.running)) return asked;
         const chosen = all.find(b => b.id === (own?.browser ?? named?.id ?? all[0].id))!;
         if (!own && loans.has(chosen.id)) return {state:"in use",why:"Another session has it. Try again when it is done, or ask the user."};
         // Taken before anything is waited for, so that no second one gets it meanwhile.
         const loan: Loan = own ?? {...holder,browser:chosen.id,name:chosen.name,opened:new Set(),pictures:[],turn:Promise.resolve()};
         if (!own) {
             loans.set(chosen.id,loan);
-            if (await ports.inUse(chosen.id).catch(() => false)) {
+            const isInUse = await ports.inUse(chosen.id).catch(() => false);
+            if (loan.over as unknown) return refused("It was given back.");
+            if (isInUse) {
                 loans.delete(chosen.id);
                 return {state:"in use",why:kind.inUse};
             }

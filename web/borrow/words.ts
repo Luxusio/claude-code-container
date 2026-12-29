@@ -9,6 +9,7 @@ export const texts = register("borrow",{
     "android-image-missing":"안드로이드 스튜디오의 Virtual Device Manager에서 가상 기기를 하나 만들어 두세요. 그 뒤에는 CCC가 알아서 찾습니다.",
     "android-acceleration":"이 컴퓨터의 가상화 기능을 켜세요. 윈도우에서는 ‘Windows 기능 켜기/끄기’의 ‘Windows 하이퍼바이저 플랫폼’입니다.",
     "phone-missing":"연결된 휴대폰을 찾지 못했습니다. 케이블과 ‘USB 디버깅’을 확인한 뒤 ‘추가’를 다시 누르세요. 충전만 되는 케이블로는 연결되지 않습니다.",
+    "phone-barred":"CCC가 열 수 있는 휴대폰을 찾지 못했습니다. 케이블과 ‘USB 디버깅’을 확인하고, 안드로이드 스튜디오가 켜져 있으면 닫으세요. 그래도 안 되면 윈도우에서는 휴대폰 제조사의 USB 드라이버를, 리눅스에서는 android-sdk-platform-tools-common 패키지를 설치한 뒤 다시 연결하세요.",
     "phone-known":"연결된 휴대폰은 이미 목록에 있습니다. 다른 휴대폰을 추가하려면 그 휴대폰을 케이블로 연결하세요.",
     "phone-busy":"다른 프로그램이 휴대폰을 쓰고 있습니다. 안드로이드 스튜디오를 닫고 케이블을 뺐다 꽂은 뒤 다시 누르세요.",
     "phone-refused":"휴대폰에서 허용하지 않았습니다. 다시 누른 뒤, 휴대폰 화면의 ‘USB 디버깅을 허용하시겠습니까?’에서 ‘허용’을 누르세요.",

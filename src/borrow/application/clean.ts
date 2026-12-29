@@ -2,7 +2,7 @@ import type { Step } from "../domain/index.js";
 import { Unfit, type CleanPorts, type Device, type Holder } from "../ports/index.js";
 import type { Answer } from "./loans.js";
 
-interface Own extends Holder { device?: Device; over?: true; turn: Promise<unknown>; rest?: () => void }
+interface Own extends Holder { /** Ends the start if nobody waits for it any more. */ left: AbortController; /** From the first moment on, because it can be there before anybody knows. */ start?: Promise<Device>; device?: Device; over?: true; turn: Promise<unknown>; rest?: () => void }
 const refused = (why: string): Answer => ({state:"refused",why});
 const words = (error: unknown) => (error instanceof Error ? error.message : String(error)).slice(0,4000);
 
@@ -10,16 +10,24 @@ const words = (error: unknown) => (error instanceof Error ? error.message : Stri
 export function createClean(ports: CleanPorts, name: "Android" | "Windows" = "Android") {
     const starting: Answer = {state:"starting",next:(name === "Android" ? "The first Android of this computer takes some minutes." : "A new Windows takes a minute or two.") + " Go on with something else, or end your turn. CCC tells you when it runs."};
     const all = new Map<string,Own>();
+    /** Also one that is still starting has to be gone afterwards, or nobody could get another one. */
+    async function close(own: Own) {
+        own.left.abort();
+        const device = await own.start?.catch(() => undefined);
+        try { await device?.close(); } catch (error) { ports.report(error); }
+    }
     async function end(own: Own, said?: string) {
         if (own.over) return;
         own.over = true;
         own.rest?.();
         if (all.get(own.session) === own) all.delete(own.session);
         ports.forget(own.session);
-        try { await own.device?.close(); } catch (error) { ports.report(error); }
-        if (said) ports.tell(own,said);
+        // The page shows at once that it is taken back. A start can take a moment to end.
         ports.changed(own.project);
+        await close(own);
+        if (said) tell(own,said);
     }
+    const tell = (own: Own, text: string) => { try { ports.tell(own,text); } catch (error) { ports.report(error); } };
     /** It takes gigabytes of the computer, so nobody keeps one that they do not use. */
     function used(own: Own) {
         own.rest?.();
@@ -45,20 +53,22 @@ export function createClean(ports: CleanPorts, name: "Android" | "Windows" = "An
         has:(session: string) => all.has(session),
         async borrow(holder: Holder, signal: AbortSignal): Promise<Answer> {
             if (all.has(holder.session)) return use(holder.session,device => see(device,"open"));
-            const own: Own = {...holder,turn:Promise.resolve()};
+            const own: Own = {...holder,left:new AbortController(),turn:Promise.resolve()};
             all.set(holder.session,own);
             ports.note({session:holder.session,project:holder.project,browser:name.toLowerCase()});
             ports.changed(holder.project);
             const left = new AbortController();
             let late = false;
-            const started = ports.start(() => { void end(own,"Your " + name + " ended by itself. Start a new one with device_borrow if you need it."); }).then(async device => {
-                if (own.over) { await device.close(); return refused("It was given back."); }
+            own.start = ports.start(() => { void end(own,"Your " + name + " ended by itself. Start a new one with device_borrow if you need it."); },own.left.signal);
+            const started = own.start.then(async device => {
+                if (own.over) return refused("It was given back.");
                 own.device = device;
                 used(own);
                 ports.changed(own.project);
-                if (late) ports.tell(own,"Your " + name + " runs now. Look at it with borrowed_see.");
+                if (late) tell(own,"Your " + name + " runs now. Look at it with borrowed_see.");
                 return use(own.session,d => see(d,"open"));
             },async (error: unknown) => {
+                if (own.over) return refused("It was given back.");
                 const {why,next} = ports.explain(error);
                 await end(own,late ? "Your " + name + " did not start: " + why + (next ? " " + next : "") : undefined);
                 return {...refused(why),...(next ? {next} : {})};
@@ -80,6 +90,6 @@ export function createClean(ports: CleanPorts, name: "Android" | "Windows" = "An
         async giveBack(session: string): Promise<Answer> { const own = all.get(session); if (own) await end(own); return {state:"returned"}; },
         async takeBack(session: string) { const own = all.get(session); if (own) await end(own,"The user turned your " + name + " off. Do not start another one unless they want it."); },
         list:() => [...all.values()].map(({project,session,device}) => ({project,session,...(device ? {} : {waits:true as const})})),
-        async stop() { await Promise.all([...all.values()].map(async own => { own.over = true; own.rest?.(); await own.device?.close().catch(ports.report); })); all.clear(); },
+        async stop() { await Promise.all([...all.values()].map(async own => { own.over = true; own.rest?.(); await close(own); })); all.clear(); },
     };
 }

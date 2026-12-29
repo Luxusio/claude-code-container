@@ -1,4 +1,4 @@
-import type { Frame, Page, Request } from "playwright-core";
+import type { ConsoleMessage, Frame, Page, Request } from "playwright-core";
 import { bare, siteOf } from "../domain/index.js";
 import { Elsewhere, Unfit, type May } from "../ports/index.js";
 
@@ -79,13 +79,20 @@ export function createBorder(may: May) {
     /** Pages that held a part of another site since they were opened. */
     const mixed = new WeakSet<Page>();
     const note = (site: string | undefined, line: string) => { lines.push({site,line:line.replace(/\bhttps?:\/\/[^\s"'<>]+/g,bare).slice(0,1000)}); if (lines.length > longestLog) lines.shift(); };
+    /** `script`: whose words these are. A page with parts of other sites in it does not say which part wrote a line, so only those of agreed scripts count then. */
+    function words(page: Page, script: string | undefined, line: string) {
+        const from = script === undefined ? undefined : siteOf(script);
+        if (mixed.has(page) && (from === undefined || !may(from))) { if (lines.at(-1)?.line !== unclear) note(placeOf(page.mainFrame()),unclear); return; }
+        note(placeOf(page.mainFrame()),line);
+    }
     return {
-        check,looking,text,picture,isOpen,note,
-        /** `script`: whose words these are. A page with parts of other sites in it does not say which part wrote a line, so only those of agreed scripts count then. */
-        words(page: Page, script: string | undefined, line: string) {
-            const from = script === undefined ? undefined : siteOf(script);
-            if (mixed.has(page) && (from === undefined || !may(from))) { if (lines.at(-1)?.line !== unclear) note(placeOf(page.mainFrame()),unclear); return; }
-            note(placeOf(page.mainFrame()),line);
+        check,looking,text,picture,isOpen,note,words,
+        /** A part of another site can run a script of the agreed one. What it wrote knows in which part that was. */
+        async said(page: Page, message: ConsoleMessage) {
+            const {url} = message.location(), line = message.type() + ": " + message.text();
+            if (!mixed.has(page)) { words(page,url,line); return; }
+            const part = await message.args()[0]?.evaluate(() => origin).catch(() => undefined);
+            words(page,part === undefined || !may(part) ? undefined : url,line);
         },
         request(page: Page, request: Request, line: string) {
             let site: string | undefined;

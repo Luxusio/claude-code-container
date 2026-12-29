@@ -19,6 +19,12 @@ const places = program => ({name:"places",setup(b) {
 /** Stay packages beside the programs: they look for their own files there, and are read only when a session borrows a browser or a phone. */
 const external = ["playwright-core","usb"];
 
+/** The part of `usb` that is a program for one system. npm installs only that of the computer that builds, so the others come from the place and with the sum that the lock file names. */
+export function usbPart(lock, target) {
+    const name = "node_modules/@node-usb/usb-" + target + (target.startsWith("win32") ? "-msvc" : ""), {resolved,integrity} = lock.packages[name] ?? {};
+    if (!resolved || !/^sha512-/.test(integrity ?? "")) throw new Error("package-lock.json has no " + name);
+    return {name,url:resolved,sum:integrity};
+}
 /** Puts each program of an installation of CCC into one file, at the same place. The other files stay, because some are started or read by their path. */
 export async function pack(folder) {
     const root = resolve(folder), dist = join(root,"dist"), made = [];

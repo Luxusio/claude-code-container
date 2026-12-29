@@ -32,13 +32,13 @@ it("reads a screen as lines with a ref for every place, without passwords", () =
 });
 
 const holder = (session: string) => ({project:"p1",session,local:false}), never = new AbortController().signal;
-function setUp(start: () => Promise<void> = async () => undefined) {
+function setUp(start: (left: AbortSignal) => Promise<void> = async () => undefined, faults: unknown[] = []) {
     const told: string[] = [], notes: string[] = [], ran: string[] = [];
     let closed = 0, gone: (() => void) | undefined, waited: (() => void) | undefined, rested: (() => void) | undefined;
     const device: Device = {see:async () => ({app:"home",text:"- Button",picture:Buffer.from("p")}),act:async steps => { if (steps[0].ref === "a9") return {done:0,stopped:"no place"}; return {done:steps.length}; },
         install:async path => { ran.push(path); return {app:"kr.shop",started:true}; },log:async () => ["crash"],run:async c => { if (c === "bad") throw new Unfit("Android did not do it."); ran.push(c); return "ok"; },close:async () => { closed++; }};
-    const ports: CleanPorts = {start:async ended => { gone = ended; await start(); return device; },explain:error => ({why:(error as Error).message,next:"Tell the user"}),tell:(_of,text) => { told.push(text); },
-        note:n => { notes.push(n.session); },forget:s => { notes.splice(0,notes.length,...notes.filter(n => n !== s)); },changed:vi.fn(),report:error => { throw error; },
+    const ports: CleanPorts = {start:async (ended,left) => { gone = ended; await start(left); return device; },explain:error => ({why:(error as Error).message,next:"Tell the user"}),tell:(_of,text) => { if (text.includes("ended") && faults.length) throw faults[0]; told.push(text); },
+        note:n => { notes.push(n.session); },forget:s => { notes.splice(0,notes.length,...notes.filter(n => n !== s)); },changed:vi.fn(),report:error => { if (!faults.includes(error)) throw error; },
         patience:signal => new Promise(done => { waited = done; signal.addEventListener("abort",() => { done(); }); }),rest:over => { rested = over; return () => { rested = undefined; }; }};
     return {clean:createClean(ports),told,notes,ran,closed:() => closed,leave:() => { gone!(); },wait:() => { waited!(); },rest:() => { rested?.(); }};
 }
@@ -75,8 +75,14 @@ it("tells a slow start later, and also that it failed", async () => {
 it("throws away one that was given back while it started, that nobody uses, or that ended by itself", async () => {
     let done: (() => void) | undefined;
     const early = setUp(() => new Promise(yes => { done = yes; })), first = early.clean.borrow(holder("s1"),never);
-    await early.clean.giveBack("s1");
+    let isBack = false;
+    const back = early.clean.giveBack("s1").then(() => { isBack = true; });
+    expect(early.clean.has("s1")).toBe(false);
+    await new Promise(next => { setTimeout(next,20); });
+    // It could not be had again before that one is gone.
+    expect(isBack).toBe(false);
     done!();
+    await back;
     expect(await first).toMatchObject({state:"refused"});
     expect(early.closed()).toBe(1);
     const idle = setUp();
@@ -89,6 +95,24 @@ it("throws away one that was given back while it started, that nobody uses, or t
     await vi.waitFor(() => { expect(idle.told).toHaveLength(2); });
     expect(idle.clean.has("s1")).toBe(false);
 });
+it("leaves nothing running that was still starting, neither when it is taken back nor when the server ends", async () => {
+    for (const end of ["takeBack","stop"] as const) {
+        const own = setUp(left => new Promise((_yes,no) => { left.addEventListener("abort",() => { no(new Error("left")); }); })), first = own.clean.borrow(holder("s1"),never);
+        await own.clean[end]("s1");
+        expect(await first).toMatchObject({state:"refused",why:"It was given back."});
+        const late = setUp(() => new Promise(yes => { setTimeout(yes,30); })), second = late.clean.borrow(holder("s1"),never);
+        await late.clean[end]("s1");
+        expect(late.closed()).toBe(1);
+        await second;
+    }
+});
+it("is gone also if its agent takes no more messages", async () => {
+    const own = setUp(undefined,[new Error("inbox full")]);
+    await own.clean.borrow(holder("s1"),never);
+    own.leave();
+    await vi.waitFor(() => { expect(own.closed()).toBe(1); });
+    expect([own.clean.has("s1"),own.told]).toEqual([false,[]]);
+});
 
 let home: string;
 beforeEach(() => { home = temporaryHome(); });
@@ -100,10 +124,13 @@ it("hands over a copy of a file of the project only, under the path that the age
     writeFileSync(join(home,"other.apk"),"secret");
     let copy = "";
     const read = async (path: string) => { copy = path; return {state:readFileSync(path,"utf8")}; };
-    for (const path of ["build/a.apk",join(root,"build","a.apk"),placeInContainer(root) + "/build/a.apk"]) expect(await withCopy(root,path,read)).toEqual({state:"app"});
+    for (const path of ["build/a.apk",join(root,"build","a.apk"),placeInContainer(root) + "/build/a.apk"]) expect(await withCopy(root,"",path,read)).toEqual({state:"app"});
     expect([copy.startsWith(root),existsSync(copy)]).toEqual([false,false]);
-    for (const path of ["../other.apk",join(home,"other.apk"),"build","no.apk"]) expect(await withCopy(root,path,read),path).toMatchObject({state:"refused"});
+    for (const path of ["../other.apk",join(home,"other.apk"),"build","no.apk"]) expect(await withCopy(root,"",path,read),path).toMatchObject({state:"refused"});
+    // A session in a folder of the project names files from there.
+    expect(await withCopy(root,"build","a.apk",read)).toEqual({state:"app"});
+    expect(await withCopy(root,"build","../../other.apk",read)).toMatchObject({state:"refused"});
     if (process.platform === "win32") return;
     symlinkSync(join(home,"other.apk"),join(root,"link.apk"));
-    expect(await withCopy(root,"link.apk",read)).toMatchObject({state:"refused"});
+    expect(await withCopy(root,"","link.apk",read)).toMatchObject({state:"refused"});
 });

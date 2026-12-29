@@ -6,8 +6,8 @@ import { findSdk } from "./sdk.js";
 
 /** Androids that begin new each time, from the emulator that Android Studio installs. */
 export const android = {
-    async start(gone: () => void): Promise<Device> {
-        const sdk = findSdk(), own = await emulator.start(sdk,gone);
+    async start(gone: () => void, left?: AbortSignal): Promise<Device> {
+        const sdk = findSdk(), own = await emulator.start(sdk,gone,left);
         return leadAndroid(own.link,own.close);
     },
     /** `missing`: what the user has to do first. */

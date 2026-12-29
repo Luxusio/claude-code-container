@@ -48,11 +48,14 @@ function threadCard(ask: Ask, {decide}: Acts) {
         h("p",{class:"ui-quiet"},"계속 허락하면 이 대화의 AI가 다시 묻지 않고 이 컴퓨터에서 일을 시키고 새 세션도 열 수 있습니다. ⋯ > 메시지 > 만들기 권한에서 거둘 수 있습니다."),h("div",{class:"ui-row"},...all));
 }
 /** What the CLI wants to know. Its terminal shows the same, and the first answer counts. */
-export function askCard(ask: Ask, acts: Acts) {
-    if (ask.tool === "folder_request") return folderCard(ask,acts);
-    if (ask.tool === "device_borrow") return lendCard(ask,acts);
-    if (ask.tool === "borrowed_act") return actCard(ask,acts);
-    if (ask.tool === "thread_message") return threadCard(ask,acts);
+export function askCard(ask: Ask & {own?: true}, acts: Acts) {
+    // Only CCC fills these in. A program in the container could ask with the same name and other words.
+    if (ask.own) switch (ask.tool) {
+        case "folder_request": return folderCard(ask,acts);
+        case "device_borrow": return lendCard(ask,acts);
+        case "borrowed_act": return actCard(ask,acts);
+        case "thread_message": return threadCard(ask,acts);
+    }
     const more = button("터미널에서 답하기",acts.terminal,{kind:"quiet"}), deciding: HTMLButtonElement[] = [];
     /** Only the first answer counts. The card stays locked until the session has gone on and the card goes away. */
     async function decide(allow: boolean, answers?: Record<string,string>) {

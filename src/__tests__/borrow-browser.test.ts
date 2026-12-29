@@ -1,6 +1,7 @@
 // A real browser and a real page. Skipped where no Chrome is installed.
-import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, rmSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, mkdirSync, readdirSync, rmSync, symlinkSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -119,6 +120,19 @@ it.skipIf(!installed)("keeps the sign-in for the next time, opens no port, and n
     await again.close();
     chrome.remove("one");
     expect(readdirSync(join(folder,".."))).toEqual([]);
+});
+it.skipIf(process.platform === "win32")("a folder is free if another program has the number that its Chrome had", async () => {
+    const folder = join(home,".ccc","server","borrow","browsers","one"), lock = join(folder,"SingletonLock");
+    mkdirSync(folder,{recursive:true});
+    symlinkSync("computer-" + process.pid,lock);
+    expect(await chrome.inUse("one")).toBe(false);
+    const holder = spawn(process.execPath,["-e","setInterval(() => {},1000)","--","--user-data-dir=" + folder],{stdio:"ignore"});
+    try {
+        await once(holder,"spawn");
+        rmSync(lock);
+        symlinkSync("computer-" + holder.pid,lock);
+        await vi.waitFor(async () => { expect(await chrome.inUse("one")).toBe(true); });
+    } finally { holder.kill("SIGKILL"); }
 });
 
 // The window needs a screen. On Linux the page check borrow-page.mjs has one.

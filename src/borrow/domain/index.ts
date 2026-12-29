@@ -26,8 +26,18 @@ export const testPlace = "test";
 
 /** Addresses can carry what signs somebody in, so only the names of what they carry are left. */
 export const bare = (address: string) => address.replace(/\/\/[^/?#]*@/,"//").replace(/([?&#;][^=&#?;]*)=[^&#;]*/g,"$1=…");
-/** These would hand over or replace what the user copied, and the card cannot show that. */
-export const isClipboard = (key: string) => /^(?:(?:Control|Meta|ControlOrMeta|Shift|Alt)\+)*(?:Control|Meta|ControlOrMeta)\+(?:Shift\+|Alt\+)*(?:[cxv]|Key[CXV]|Insert)$|Shift\+(?:Insert|Delete)$|^(?:Copy|Cut|Paste)$/i.test(key);
+const modifiers: Record<string,string> = Object.fromEntries(["Control","Meta","Shift","Alt"].flatMap(name => ["","Left","Right"].map(side => [name + side,name])).concat([["ControlOrMeta","ControlOrMeta"]]));
+const mainKey = /^(?:[!-~]|Key[A-Z]|Digit\d|F(?:[1-9]|1[0-2])|Arrow(?:Up|Down|Left|Right)|Enter|Escape|Tab|Backspace|Delete|Insert|Home|End|PageUp|PageDown|Space)$/;
+/** One key of a browser with what is held meanwhile, always written in the same way. Undefined for all others: many a key has a second name that would get past a rule about the first one, as on the number block. */
+export function keyOf(text: string): string | undefined {
+    const [,before,main] = /^((?:\w+\+)*)(\+|[^+]+)$/.exec(text) ?? [], held = before?.split("+").slice(0,-1).map(name => Object.hasOwn(modifiers,name) ? modifiers[name] : undefined);
+    return main && mainKey.test(main) && held?.every(name => name !== undefined) ? [...new Set(held),main].join("+") : undefined;
+}
+/** Of a key as `keyOf` writes it. These would hand over or replace what the user copied, and the card cannot show that. The last one opens the menu that has them all. */
+export function isClipboard(key: string) {
+    const parts = key.split("+"), main = parts.at(-1)!, holds = (name: string) => parts.slice(0,-1).includes(name);
+    return main === "Insert" && parts.length > 1 || /^(?:Key)?[cxv]$/i.test(main) && (holds("Control") || holds("Meta") || holds("ControlOrMeta")) || holds("Shift") && (main === "Delete" || main === "F10");
+}
 
 /** Looking around changes nothing, so nobody is asked. */
 export const isLooking = (steps: Step[]) => steps.every(s => s.do === "scroll");
@@ -47,3 +57,5 @@ export function wrongIn(steps: Step[]): string | undefined {
 export function nameFor(base: string, taken: string[]) {
     for (let i = 1;; i++) { const name = i === 1 ? base : base + " " + i; if (!taken.includes(name)) return name; }
 }
+/** Takes this one off a list. One that is gone already, as when it is removed twice at once, takes no other with it. */
+export function drop(all: {id: string}[], id: string) { const at = all.findIndex(one => one.id === id); if (at >= 0) all.splice(at,1); }

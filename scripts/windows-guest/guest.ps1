@@ -34,10 +34,12 @@ public static class Guest {
     }
     // As signs and not as keys, so that every language can be written.
     public static void Write(string text) {
+        // The shortest sleep of Windows can take 16 ms, so not after every sign.
+        int sent = 0;
         foreach (var sign in text.Replace("\r\n", "\n")) {
             if (sign == '\n' || sign == '\t') Keys(new ushort[] { (ushort)(sign == '\n' ? 13 : 9) });
             else Send(Press(0, sign, 4), Press(0, sign, 6));
-            System.Threading.Thread.Sleep(2);
+            if (++sent % 8 == 0) System.Threading.Thread.Sleep(2);
         }
     }
     public static string Title(IntPtr window) { var text = new StringBuilder(500); GetWindowText(window, text, 500); return text.ToString(); }
@@ -58,8 +60,9 @@ $wanted = [Windows.Automation.CacheRequest]::new()
 foreach ($one in $ui::NameProperty,$ui::ControlTypeProperty,$ui::AutomationIdProperty,$ui::BoundingRectangleProperty,$ui::IsEnabledProperty,$ui::IsOffscreenProperty,$ui::HasKeyboardFocusProperty,$ui::IsPasswordProperty,[Windows.Automation.ValuePattern]::ValueProperty) { $wanted.Add($one) }
 $wanted.TreeScope = [Windows.Automation.TreeScope]::Element -bor [Windows.Automation.TreeScope]::Children
 # Everything of one window as flat lines with their depth. The host decides what an agent reads.
-function Read-Window($element,[int]$depth,$lines) {
-    if ($lines.Count -ge 1500 -or $depth -gt 40) { return }
+# A long list has thousands that nobody sees. Each has to be asked, and that takes time, so the time ends it too.
+function Read-Window($element,[int]$depth,$lines,$time) {
+    if ($lines.Count -ge 1500 -or $depth -gt 40 -or $time.ElapsedMilliseconds -gt 8000) { return }
     try { $own = $element.GetUpdatedCache($wanted) } catch { return }
     $at = $own.Cached; $box = $at.BoundingRectangle
     if (-not $box.IsEmpty -and -not $at.IsOffscreen) {
@@ -70,7 +73,7 @@ function Read-Window($element,[int]$depth,$lines) {
             left=[int]$box.Left;top=[int]$box.Top;right=[int]$box.Right;bottom=[int]$box.Bottom;isFocused=[bool]$at.HasKeyboardFocus;isOff=(-not $at.IsEnabled);isPassword=[bool]$at.IsPassword}
         $lines.Add($line)
     }
-    foreach ($child in $own.CachedChildren) { Read-Window $child ($depth + 1) $lines }
+    foreach ($child in $own.CachedChildren) { Read-Window $child ($depth + 1) $lines $time }
 }
 function Get-Picture {
     $width = [Guest]::GetSystemMetrics(0); $height = [Guest]::GetSystemMetrics(1)
@@ -83,7 +86,7 @@ function Invoke-One($ask) {
         'see' {
             $front = [Guest]::GetForegroundWindow(); $lines = [Collections.Generic.List[object]]::new(); $process = [uint32]0
             [void][Guest]::GetWindowThreadProcessId($front,[ref]$process)
-            if ($front -ne [IntPtr]::Zero) { try { Read-Window ($ui::FromHandle($front)) 0 $lines } catch { } }
+            if ($front -ne [IntPtr]::Zero) { try { Read-Window ($ui::FromHandle($front)) 0 $lines ([Diagnostics.Stopwatch]::StartNew()) } catch { } }
             $others = @(Get-Process | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero -and $_.MainWindowHandle -ne $front -and $_.MainWindowTitle } | ForEach-Object { $_.MainWindowTitle })
             $name = if ($process) { (Get-Process -Id $process -ErrorAction SilentlyContinue).ProcessName } else { '' }
             return [ordered]@{app=[string]$name;title=[Guest]::Title($front);lines=$lines.ToArray();others=$others;picture=(Get-Picture)}

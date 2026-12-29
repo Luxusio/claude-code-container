@@ -2,7 +2,7 @@
 import { expect, it, vi } from "vitest";
 import { browserKind } from "../borrow/application/kinds.js";
 import { createLoans } from "../borrow/application/loans.js";
-import { complete, isLooking, nameFor, siteOf, wrongIn, type Browser, type Note, type Step } from "../borrow/domain/index.js";
+import { complete, drop, isClipboard, isLooking, keyOf, nameFor, siteOf, wrongIn, type Browser, type Note, type Step } from "../borrow/domain/index.js";
 import type { LoanPorts, Running } from "../borrow/ports/index.js";
 
 const one: Browser = {id:"b1",name:"shop.example",address:"https://shop.example/",at:1,agreed:[]};
@@ -10,8 +10,8 @@ const holder = (session: string, project = "p1") => ({project,session,local:fals
 const wish = {address:"https://shop.example/orders",reason:"보려고"};
 const never = new AbortController().signal;
 
-function setUp({browsers = [structuredClone(one)],inUse = false,startFails = false}: {browsers?: Browser[]; inUse?: boolean; startFails?: boolean} = {}) {
-    const cards: {id: string; session: string; tool: string; about: Record<string,string>; decided(allow: boolean, keep: boolean): void}[] = [], told: {session: string; text: string}[] = [], notes: Note[] = [], opened: string[] = [], done: Step[][] = [];
+function setUp({browsers = [structuredClone(one)],inUse = false,startFails = false,full}: {browsers?: Browser[]; inUse?: boolean; startFails?: boolean; full?: Error} = {}) {
+    const cards: {id: string; session: string; tool: string; about: Record<string,string>; decided(allow: boolean, keep: boolean): void}[] = [], told: {session: string; text: string}[] = [], reported: unknown[] = [], changed = vi.fn(), notes: Note[] = [], opened: string[] = [], done: Step[][] = [];
     let gone: (() => void) | undefined, over: (() => void) | undefined, ids = 0, closed = 0;
     const running: Running = {
         open:async address => { opened.push(address); },
@@ -26,15 +26,15 @@ function setUp({browsers = [structuredClone(one)],inUse = false,startFails = fal
         start:async (_browser,_may,ended) => { gone = ended; if (startFails) throw new Error("no window"); return running; },
         ask(of,id,tool,about,decided) { cards.push({id,session:of.session,tool,about,decided}); return true; },
         withdraw(_of,id) { const at = cards.findIndex(c => c.id === id); if (at >= 0) cards.splice(at,1); },
-        tell({session},text) { told.push({session,text}); },
+        tell({session},text) { if (full) throw full; told.push({session,text}); },
         note:note => { notes.push(note); },forget:session => { notes.splice(0,notes.length,...notes.filter(n => n.session !== session)); },
-        changed:vi.fn(),id:() => "id" + ++ids,
+        changed,id:() => "id" + ++ids,
         patience:signal => new Promise(end => { over = end; signal.addEventListener("abort",() => { end(); }); }),
-        report:error => { throw error; },
+        report:error => { if (error !== full) throw error; reported.push(error); },
     };
     const loans = createLoans(ports,browserKind);
     const card = async () => { await vi.waitFor(() => { expect(cards.length).toBeGreaterThan(0); }); return cards.shift()!; };
-    return {loans,cards,told,notes,opened,done,card,browsers,wait:() => { over!(); },leave:() => { gone!(); },closed:() => closed,
+    return {loans,cards,told,changed,reported,notes,opened,done,card,browsers,wait:() => { over!(); },leave:() => { gone!(); },closed:() => closed,
         async lent(session = "s1") { const got = loans.borrow(holder(session),wish,never); (await card()).decided(true,false); return got; }};
 }
 const tap: Step[] = [{do:"tap",ref:"e1"}];
@@ -156,4 +156,40 @@ it("knows which steps change nothing and which make no sense", () => {
     for (const step of [{do:"tap",ref:"e1"},{do:"back"},{do:"key",text:"Enter"},{do:"answer",text:"no"}] as Step[]) expect(isLooking([{do:"scroll",text:"up"},step])).toBe(false);
     for (const step of [{do:"tap"},{do:"type",ref:"e1"},{do:"scroll",text:"left"},{do:"answer",text:"maybe"}] as Step[]) expect(wrongIn([step])).toContain("Step 1");
     expect(wrongIn([{do:"back"},{do:"type",ref:"e1",text:""}])).toBeUndefined();
+});
+
+it("knows a key by all of its names, and lets none of them copy or paste", () => {
+    for (const key of ["Control+v","ControlLeft+v","MetaRight+KeyC","Control+Shift+V","Shift+Control+x","ShiftLeft+Insert","ControlOrMeta+C","Shift+Delete","Shift+F10","Alt+Control+KeyV"]) expect([key,isClipboard(keyOf(key)!)]).toEqual([key,true]);
+    for (const [key,written] of [["ControlLeft+a","Control+a"],["Control+ControlRight+KeyA","Control+KeyA"],["Enter","Enter"],["Control++","Control++"],["+","+"],["v","v"],["Shift+Tab","Shift+Tab"],["Delete","Delete"]]) expect([keyOf(key),isClipboard(keyOf(key)!)]).toEqual([written,false]);
+    for (const key of ["Numpad0","Control+Numpad0","Shift+NumpadDecimal","Paste","Copy","ContextMenu","a+v","constructor+v","Control+Enter+v","","Control+","ㅍ"]) expect([key,keyOf(key)]).toEqual([key,undefined]);
+});
+it("lends once when an agent asks twice in the same moment, and nothing is left if it is over by then", async () => {
+    const {loans,card,cards,opened,closed} = setUp(), both = [loans.borrow(holder("s1"),wish,never),loans.borrow(holder("s1"),{...wish,address:"https://bank.example/"},never)];
+    expect(await both[1]).toMatchObject({state:"asked"});
+    (await card()).decided(true,false);
+    expect(await both[0]).toMatchObject({state:"open"});
+    expect([cards.length,opened]).toEqual([0,[wish.address]]);
+    await loans.stop();
+    expect(closed()).toBe(1);
+    // A window for signing in is open: no card stays.
+    const used = setUp({inUse:true});
+    expect((await Promise.all([1,2].map(() => used.loans.borrow(holder("s1"),wish,never)))).map(a => a.state).sort()).toEqual(["asked","in use"]);
+    expect([used.cards.length,used.loans.has("s1")]).toEqual([0,false]);
+    // The session ends in between.
+    const gone = setUp(), late = gone.loans.borrow(holder("s1"),wish,never);
+    await gone.loans.sessionEnded("s1");
+    expect(await late).toMatchObject({state:"refused"});
+    expect([gone.cards.length,gone.notes,gone.loans.has("s1")]).toEqual([0,[],false]);
+});
+it("is back also if its agent takes no more messages", async () => {
+    const full = new Error("inbox full"), {loans,lent,closed,changed,reported} = setUp({full});
+    await lent();
+    const before = changed.mock.calls.length;
+    await loans.takeBack("b1");
+    expect([closed(),loans.has("s1"),changed.mock.calls.length,reported]).toEqual([1,false,before + 1,[full]]);
+});
+it("takes only this one off a list, also when it is removed twice at once", () => {
+    const all = [{id:"a"},{id:"b"},{id:"c"}];
+    drop(all,"a"); drop(all,"a");
+    expect(all).toEqual([{id:"b"},{id:"c"}]);
 });

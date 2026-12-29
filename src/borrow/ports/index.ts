@@ -78,8 +78,8 @@ export interface Device {
     close(): Promise<void>;
 }
 export interface CleanPorts {
-    /** `gone`: it ended by itself. */
-    start(gone: () => void): Promise<Device>;
+    /** `gone`: it ended by itself. `left`: nobody wants it any more. A start that fails or was left has nothing running afterwards. */
+    start(gone: () => void, left: AbortSignal): Promise<Device>;
     /** What went wrong, and what the agent can tell the user to do about it. */
     explain(error: unknown): {why: string; next?: string};
     tell(of: Holder, text: string): void;
