@@ -21,7 +21,7 @@ const facts: Record<string,[text: (v: string) => string, tone: Tone]> = {
     "folder-created":[() => "빈 프로필을 만듭니다. 플러그인, Skill, MCP는 처음부터 다른 프로필과 나뉩니다. 첫 세션에서 로그인하세요.","good"],
 };
 export interface Fact { fact: string; values?: string[] }
-export const effectOf = ({fact,values}: Fact) => ({text:facts[fact]?.[0](values?.join(", ") ?? "") ?? fact,tone:facts[fact]?.[1] ?? "off"});
+export const effectOf = ({fact,values}: Fact) => ({text:facts[fact]?.[0](values?.join(", ") ?? "") ?? "계정 설정을 변경합니다.",tone:facts[fact]?.[1] ?? "off"});
 
 register("account",{
     changed:"미리 본 뒤 상태가 바뀌었습니다. 바뀐 내용을 다시 확인하세요.",

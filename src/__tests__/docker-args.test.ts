@@ -10,6 +10,7 @@ import {
 } from "../docker.js";
 
 import { getIdentityLabels, getIdentityMiseVolumeName, getIdentityCodexPackagesVolumeName } from "../container-identity.js";
+import { dockerNote } from "../docker-access.js";
 import { _resetRuntimeCacheForTest, _setRuntimeInfoForTest } from "../container-runtime.js";
 
 beforeEach(() => {
@@ -873,5 +874,10 @@ describe("identity-scoped persistent tool volumes", () => {
         expect(mounts).not.toContain("ccc-codex-packages:/home/ccc/.codex/packages");
         expect(extractLabels(args)).toMatchObject(getIdentityLabels(identity));
         expect(args).toContain(`sha256:${"1".repeat(64)}`);
+    });
+
+    it("points dockerNote at the exact nested Docker access settings path (Batch 10A)", () => {
+        expect(dockerNote).toContain("계정 및 설정 > 고급 > 실행 환경 > 컨테이너에서 Docker 사용");
+        expect(dockerNote).not.toContain("계정 및 설정 > 실행 환경 > Docker 사용");
     });
 });

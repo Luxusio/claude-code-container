@@ -19,7 +19,7 @@ export const named = (place: string, profile = "default") => place + " · 프로
 /** What stopping or replacing ends. Names and paths come from outside and are only ever set as text. */
 function reviewed(purpose: Ending, {container,sessions,files}: Review): HTMLElement[] {
     const lines = (items: string[]) => h("ul",{},...items.map(text => h("li",{},text)));
-    const ends = sessions.map(s => [s.title ?? tools[s.tool ?? ""] ?? s.tool ?? "알 수 없는 세션",s.from === "page" ? "웹" : "터미널",
+    const ends = sessions.map(s => [s.title ?? tools[s.tool ?? ""] ?? (s.tool ? "플러그인" : "알 수 없는 세션"),s.from === "page" ? "웹" : "터미널",
         conversations[s.conversation]].join(" · "));
     const about = purpose === "stop" ? [h("p",{},"컨테이너 안의 파일은 남습니다. 다시 시작하면 그대로 쓸 수 있습니다.")] : [
         ...(!files ? [notice({kind:"state",text:"사라질 파일을 확인하지 못했습니다. 프로젝트 폴더와 프로필 밖에 둔 파일은 모두 사라집니다."})]

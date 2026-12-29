@@ -46,7 +46,7 @@ if [ "$code" -ne 0 ]; then cat >&2 <<'NOTE'
 
 [ccc] Docker is turned off in this container. With it, everything in here could reach all files of the computer.
 Only the user can turn it on, outside of this container, for projects they trust:
-  - in CCC: 계정 및 설정 > 실행 환경 > Docker 사용
+  - in CCC: 계정 및 설정 > 고급 > 실행 환경 > 컨테이너에서 Docker 사용
   - or in a terminal of the computer, in the folder of the project: ccc docker-access on
 The container has to be replaced after that. Files outside of the project are lost with it.
 NOTE

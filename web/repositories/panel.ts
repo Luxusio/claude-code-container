@@ -1,4 +1,5 @@
 import "./panel.css";
+import { questions } from "../accounts/parts/question";
 import { createIntents } from "../app/change";
 import { RequestError, type App, type PanelModule, type Scope, type Send } from "../app/contract";
 import { explain, explainLine } from "../app/errors";
@@ -35,6 +36,7 @@ interface Remote { id: string; name: string; cloneUrl: string }
 
 const short = (ref: string) => /^[0-9a-f]{40,64}$/.test(ref) ? ref.slice(0,8) : ref.replace(/^refs\/(heads|remotes|tags)\//,"");
 const waiting = "앞선 작업이 끝나면 누를 수 있습니다.";
+const operationNames: Record<string,string> = {merge:"병합",rebase:"리베이스","cherry-pick":"체리픽",revert:"되돌리기",bisect:"이진 탐색",am:"패치 적용"};
 
 /** Why nothing was done, and where the user can do something about it. */
 interface Refusal { content: NoticeContent; next?: NoticeStep }
@@ -57,6 +59,7 @@ interface Form { root: HTMLElement; first: HTMLElement; inputs: HTMLInputElement
 
 export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
     let scope = first, working = false, turn = 0, visible = false, disposed = false;
+    const question = questions();
     let pressed: HTMLButtonElement | undefined, opened: Form | undefined, opener: HTMLElement | undefined;
     let connected = new Set<string>();
     /** What is said while something runs, for a user who comes back to its project meanwhile. */
@@ -199,7 +202,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
             try { await send(); }
             finally {
                 setButton(accept,{busy:false});
-                pressed = undefined;
+                if (pressed === accept) pressed = undefined;
             }
         }},...content,h("div",{class:"ui-actions"},accept,cancel && act("취소",close)),...after);
     }
@@ -241,7 +244,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
     function offer(error: unknown, asked: string) {
         const {candidates = [],known} = ((error instanceof RequestError ? error.details : undefined) ?? {}) as {candidates?: Candidate[]; known?: Candidate};
         choices.replaceChildren(...known ? [act("마지막으로 받은 " + short(known.ref) + " " + known.sha.slice(0,8) + "에서 만들기",() => makeFork(asked))] : [],
-            ...candidates.map(({ref,sha}) => act(short(ref) + " " + sha.slice(0,8) + (ref.startsWith("refs/remotes/") ? " 원격" : " 로컬"),() => {
+            ...candidates.map(({ref,sha}) => act(short(ref) + " " + sha.slice(0,8) + (ref.startsWith("refs/remotes/") ? " 원격" : ref.startsWith("refs/tags/") ? " 태그" : " 로컬"),() => {
                 base.control.value = ref;
                 base.field.error();
                 clearChoices();
@@ -360,9 +363,23 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
             const {name} = await write<{name: string}>(send,"repositoryAdd",{project,url:address});
             if (asks()) close();
             return name + " 저장소를 추가했습니다.";
-        },{repeat:typed ? {form:addForm,asks} : true,at:() => asks() ? url.field : undefined});
+        },{repeat:typed ? {form:addForm,asks} : true,at:() => typed && asks() ? url.field : undefined});
     }
+    let pendingProviders: Provider[] | undefined;
+    search.addEventListener("focusout",() => setTimeout(() => {
+        const at = document.activeElement;
+        if (disposed || !pendingProviders || service.getAttribute("aria-expanded") === "true" || at && search.contains(at)) return;
+        const next = pendingProviders;
+        pendingProviders = undefined;
+        offerProviders(next);
+    }));
     function offerProviders(providers: Provider[]) {
+        const at = document.activeElement;
+        if (service.getAttribute("aria-expanded") === "true" || !providers.length && at && search.contains(at)) {
+            pendingProviders = providers;
+            return;
+        }
+        pendingProviders = undefined;
         setOptions(service,providers.map(({id,title}) => ({value:id,label:title})));
         search.hidden = !providers.length;
     }
@@ -406,7 +423,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
             if (facts.objections.length) return refused(facts,project,folder);
             // A question about it never opens over something else.
             if (left(project)) return "정리하지 않았습니다. 정리하려면 저장소 화면에서 다시 누르고 지워지는 내용을 확인하세요.";
-            if (!await confirm({title:"작업 사본을 정리할까요?",effects:losses(facts),action:"정리",danger:true})) return undefined;
+            if (!await confirm({signal:question.next(),title:"작업 사본을 정리할까요?",effects:losses(facts),action:"정리",danger:true}) || left(project)) return undefined;
             says(project,"정리하는 중입니다.");
             const seen = {...(facts.head ? {head:facts.head} : {}),contents:facts.contents,missing:facts.missing,deletesBranch:facts.branchEnd === "deleted"};
             const {branch,left:rest} = await write<{branch?: BranchEnd; left?: string}>(send,"repositoryClean",{project,copy,...seen});
@@ -428,7 +445,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
             const present = state === "removing" ? rest : whole;
             const effects = [missing ? "폴더는 이미 없습니다." : present,
                 "Git에 있는 " + branch + " 브랜치와 작업 폴더 등록은 지우지 않습니다. 필요 없으면 Git에서 직접 지우세요."];
-            if (!await app.confirm({title:"목록에서만 뺄까요?",text:effects.join(" "),action:"목록에서 빼기"})) return undefined;
+            if (!await app.confirm({signal:question.next(),title:"목록에서만 뺄까요?",text:effects.join(" "),action:"목록에서 빼기"}) || left(project)) return undefined;
             says(project,"목록에서 빼는 중입니다.");
             const {left:remaining} = await send<{left?: "folder" | "rest" | "nothing"}>("repositoryForget",{project,copy});
             if (!remaining) return "이미 목록에 없는 작업 사본입니다.";
@@ -439,7 +456,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
     function disconnect({checkout,path}: Folder) {
         const {project} = scope;
         return change(path + " 폴더","",async send => {
-            if (!await app.confirm({title:"연결을 해제할까요?",text:path + " 폴더와 변경은 그대로 남습니다.",action:"연결 해제"})) return undefined;
+            if (!await app.confirm({signal:question.next(),title:"연결을 해제할까요?",text:path + " 폴더와 변경은 그대로 남습니다.",action:"연결 해제"}) || left(project)) return undefined;
             says(project,"연결을 해제하는 중입니다.");
             await send("checkoutDisconnect",{project,checkout});
             return "연결을 해제했습니다. 폴더는 그대로 있습니다.";
@@ -460,7 +477,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
                 const {branch,path} = error.details as {branch: string; path: string};
                 const text = branch + " 브랜치를 쓰는 폴더가 없습니다. 합칠 폴더를 새로 만듭니다: " + path + ". 이 폴더를 정리할 때까지 다른 폴더에서는 "
                     + branch + " 브랜치로 전환할 수 없습니다.";
-                return await app.confirm({title:"합칠 폴더를 만들까요?",text,action:"만들기"}) ? find(true) : undefined;
+                return await app.confirm({signal:question.next(),title:"합칠 폴더를 만들까요?",text,action:"만들기"}) && !left(project) ? find(true) : undefined;
             });
             if (unasked) return "합칠 폴더가 없어 새로 만들지 먼저 정해야 합니다. 저장소 화면에서 로컬에서 합치기를 다시 누르세요.";
             return found && found.branch + " 폴더를 찾았습니다. Git에서 이 폴더를 열고 " + found.source + " 브랜치를 합친 뒤 작업 사본을 정리하세요.";
@@ -484,7 +501,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
     function gitMarks({changes,ahead,behind,operation}: Folder): Child[] {
         if (changes === undefined) return [];
         const distance = [ahead ? "앞섬 " + ahead : "",behind ? "뒤처짐 " + behind : ""].filter(Boolean).join(" · ");
-        return [changes ? badge("변경 " + changes,"wait") : quiet("변경 없음"),operation && badge(operation + " 진행 중","wait"),distance && quiet(distance)];
+        return [changes ? badge("변경 " + changes,"wait") : quiet("변경 없음"),operation && badge((operationNames[operation] ?? operation) + " 진행 중","wait"),distance && quiet(distance)];
     }
     function folderRow(folder: Folder, alone: boolean) {
         const {checkout,copy,inside,base:from,sessions,emptySubmodules} = folder, make = inRow(checkout), ready = !folderProblem(folder);
@@ -528,33 +545,43 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
         if (key !== undefined) restFocus(inList(key) ?? list);
     }
     /** What came while a button of the list was held down. It would never get its click if it were drawn anew then. */
-    let due: Overview | undefined;
+    let due: Overview | null | undefined;
     const isHeld = pressing(list,() => {
-        if (due) draw(due);
+        if (disposed || due === undefined) return;
+        const next = due;
         due = undefined;
+        if (next === null) list.replaceChildren(...scope.project ? [] : [empty("왼쪽 목록에서 프로젝트를 선택하세요.")]);
+        else draw(next);
     });
     const reading = createReading(app), overview = reading.reader({of:() => scope.project,place:outdated,
         events:["repository.changed","project.changed","git.changed","session.started","session.ended"],
         about:event => !event.project || event.project === scope.project,
         async read(project,signal) {
             // Searching is an extra. The address can always be typed.
-            const extra = app.request<{providers: Provider[]}>("repositoryProviders",{},signal).catch(() => ({providers:[]}));
+            const extra = app.request<{providers: Provider[]}>("repositoryProviders",{},signal).then(r => r.providers,() => undefined);
             const found = await app.request<Overview>("repositoryList",{project},signal);
-            return {found,providers:(await extra).providers};
+            return {found,providers:await extra};
         },
         draw(now) {
             bar.hidden = !scope.project || !!opened;
+            if (isHeld()) {
+                if (now?.providers !== undefined) offerProviders(now.providers);
+                due = now ? now.found : null;
+                return;
+            }
             due = undefined;
             if (!now) return list.replaceChildren(...scope.project ? [] : [empty("왼쪽 목록에서 프로젝트를 선택하세요.")]);
-            offerProviders(now.providers);
-            if (isHeld()) due = now.found; else draw(now.found);
+            if (now.providers !== undefined) offerProviders(now.providers);
+            draw(now.found);
         }});
     return reading.panel({
-        setVisible(next) { visible = next; },
+        setVisible(next) { visible = next; question.setVisible(next); },
         setScope(next) {
             const changed = next.project !== scope.project;
             scope = next;
             if (!changed) return;
+            question.end();
+            due = undefined;
             forking = moved = undefined;
             moving = undefined;
             close();
@@ -564,6 +591,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
         dirty:() => !!opened?.inputs.some(i => i.value.trim() !== ""),
         dispose() {
             disposed = true;
+            question.dispose();
             box.remove();
         },
     });

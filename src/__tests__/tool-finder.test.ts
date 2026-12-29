@@ -162,3 +162,16 @@ it("finds a real program in PATH, by the version manager, and by the choice of t
     choose("codex",undefined);
     expect((await localTools.find("codex",home)).found?.source).toBe("manager");
 });
+
+it("reports directories as tool-file-broken instead of tool-file-missing and strips CRLF in stderr (Batch 10A)", async () => {
+    const {actions} = createToolFeature({events:{publish:vi.fn()}} as unknown as FeatureContext), {input,run} = actions!.toolChoose;
+    await expect(run(input.parse({tool:"codex",file:home}) as never)).rejects.toMatchObject({
+        code:"tool-file-broken",
+        details:{why:"파일이 아니라 폴더입니다. 실행할 프로그램 파일을 고르세요."},
+    });
+    const crlfBroken = program("crlf","codex","process.stderr.write('first line\\r\\nsecond line\\r\\n'); process.exit(1)");
+    await expect(run(input.parse({tool:"codex",file:crlfBroken}) as never)).rejects.toMatchObject({
+        code:"tool-file-broken",
+        details:{why:"first line"},
+    });
+});

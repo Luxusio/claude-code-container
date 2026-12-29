@@ -1,4 +1,5 @@
 import type { Search } from "../../src/tool/domain/index.js";
+import { questions } from "../accounts/parts/question";
 import type { PanelModule } from "../app/contract";
 import { failure } from "../app/failure";
 import { mac, windows } from "../app/keys";
@@ -22,6 +23,7 @@ const pathHint = windows ? "탐색기에서 파일을 오른쪽 클릭해 ‘경
 
 /** The AI tools of this computer: which program CCC starts, and what to do if it finds none. */
 export const mount: PanelModule["mount"] = (root,app) => {
+    const question = questions();
     const problem = h("div",{class:"ui-stack"}), list = h("div",{class:"ui-stack"});
     let drawn = "";
     root.append(h("p",{class:"ui-quiet"},"이 컴퓨터에서 세션을 열 때 쓰는 프로그램입니다. Docker 세션은 컨테이너 안의 도구를 씁니다."),problem,list);
@@ -45,7 +47,7 @@ export const mount: PanelModule["mount"] = (root,app) => {
     const change = (tool: string, file: string | null) => tools.during(() => app.request("toolChoose",{tool,file}));
     async function pick({tool,found,looked}: Search) {
         const own = looked.find(l => l.source === "chosen")?.where, path = input({label:"파일 경로",value:own ?? found?.path ?? ""});
-        await form({title:toolName(tool) + " 파일 고르기",about:tool,action:"이 파일 쓰기",wide:true,failed:error => failure(app,error),
+        await form({signal:question.next(),title:toolName(tool) + " 파일 고르기",about:tool,action:"이 파일 쓰기",wide:true,failed:error => failure(app,error),
             body:[h("p",{},"CCC가 이 파일을 한 번 실행해 확인한 뒤 저장합니다. 고른 뒤에는 이 파일만 씁니다."),field("파일 경로",path,{hint:pathHint}).root],
             submit:() => change(tool,path.value)});
     }
@@ -58,5 +60,5 @@ export const mount: PanelModule["mount"] = (root,app) => {
                 !found && !chosen && Object.hasOwn(installs,tool) && button("설치",() => app.open("install",{tool}),{data:{tool,key:"install:" + tool}}),
                 iconButton("edit",name + " 파일 고르기",() => pick(search),{data:{tool,key:"pick:" + tool}})]});
     }
-    return reading.panel({});
+    return reading.panel({setVisible:question.setVisible,dispose() { question.dispose(); root.replaceChildren(); }});
 };

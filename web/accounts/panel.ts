@@ -32,8 +32,9 @@ const usualLimit = 20;
 const all: Runtime[] = ["claude","codex","antigravity"];
 
 export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: Scope): Panel => {
-    let scope = first ?? {}, editing = 0;
+    let scope = first ?? {}, editing = 0, visible = false;
     const question = questions();
+    const goneEl = (el: HTMLElement) => !el.isConnected || el.style.visibility === "hidden";
     const problem = h("div",{class:"ui-stack"}), people = h("div",{class:"acct-list"}), profiles = h("div"), cards = new Map<string,{key: string; element: HTMLElement}>();
     const advanced = details("고급",[h("div",{class:"acct-top"},
         h("p",{class:"ui-quiet"},"프로필은 로그인과 설정을 나누어 쓰는 묶음입니다. 새 세션을 만들 때 고를 수 있습니다."),button("프로필 만들기",() => void create())),profiles]);
@@ -82,18 +83,20 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             editing--;
             // The browser takes the focus out of a closed dialog only with its next picture.
             const now = document.activeElement, free = now === document.body || !!now?.closest("dialog:not([open])");
-            if (opener instanceof HTMLElement && !opener.isConnected && free) refocus(opener);
+            if (opener instanceof HTMLElement && goneEl(opener) && free) refocus(opener);
         }
     }
     /** Carries out what the user agreed to. After a lost answer nobody knows whether it happened, so nothing here repeats it. */
-    async function apply(change: Change, preview: Preview, about: string) {
+    async function apply(change: Change, preview: Preview, about: string): Promise<boolean> {
         try {
             const {told} = await app.change({about,done:() => "적용했습니다.",
                 run:send => accounts.during(() => createIntent().run("",requestId => send("accountApply",{change,stamp:preview.stamp,requestId})))});
             if (!told) app.say("적용했습니다.");
+            return true;
         } catch (error) {
             if (!(error instanceof RequestError) || !["unsure","defect"].includes(error.kind)) throw error;
             app.failed(error,{check:again(reload)});
+            return false;
         }
     }
     /** Shows what a change does and carries it out. If something changed meanwhile, the user sees the new effects and decides again. */
@@ -183,7 +186,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             const project = known ?? (await app.change({about:names[runtime] + " 로그인",done:() => "로그인에 쓸 폴더를 만들었습니다.",run:send => folder("",() => looseFolder(send))})).value;
             if (!here) await prepared.ready(project,profile);
             const params = {project:project.id,...(here ? {environment:"local"} : {environment:"docker",profile,signIn:true}),runtime,client:screen().terminal.client,cols:100,rows:30};
-            const {value:{id},told} = await app.change({about:names[runtime] + " 로그인",
+            const {value:{id},told} = await app.change({about:names[runtime] + " 로그인",shown:() => visible,
                 done:() => "로그인할 세션을 열었습니다. 프로젝트의 스레드 목록에서 고르세요.",run:send => starting.run(params,requestId => send<{id: string}>("sessionStart",{...params,requestId}))});
             // The user signs in in the terminal. The conversation would show nothing of it.
             choose(id,"terminal");
@@ -207,7 +210,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             const prepared = preparer(), openLogin = opener(prepared);
             void ask({signal,title:names[runtime] + " 로그인",about:profile + " " + runtime,action:"열기",body:[h("p",{class:"ui-quiet"},steps(runtime,false)),prepared.root],failed:shownIn(),
                 submit:() => openLogin(profile,runtime,false,project)}).finally(prepared.end);
-        } catch (error) { app.failed(error,{scope:at}); }
+        } catch (error) { if (!signal.aborted) app.failed(error,{scope:at,again:again(() => signIn(profile,runtime))}); }
     }
     /** A profile holds one login of each service, so another account of the same service gets a profile of its own. */
     function placeFor(data: List, runtime: Runtime): {profile: string; made: boolean} {
@@ -255,7 +258,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             const runtime = chosen(), {profile,made} = placeFor(accounts.value()?.data ?? data,runtime);
             if (!here && made && profile !== "default") {
                 const change = {kind:"create",profile};
-                await apply(change,await look(change),profile + " 프로필 만들기");
+                if (!await apply(change,await look(change),profile + " 프로필 만들기")) return;
             }
             await openLogin(profile,runtime,here,project);
         }}).finally(prepared.end);
@@ -316,7 +319,10 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     }
     function profileCard(data: List, profile: Profile) {
         const accounts = profile.accounts.map(id => data.accounts.find(a => a.id === id)).filter(a => a !== undefined);
-        const blocked = offered(data,profile).length ? "" : "이 프로필에 이름을 붙일 새 로그인이 없습니다. 먼저 이 프로필의 메뉴에서 로그인하세요.";
+        const unstable = data.logins.some(l => l.source === profile.name && !l.stable && !l.connected);
+        const blocked = offered(data,profile).length ? "" : unstable
+            ? "이 프로필의 로그인이 아직 확인되지 않았습니다. 이 프로필로 세션을 한 번 실행한 뒤 연결할 수 있습니다."
+            : "이 프로필에 이름을 붙일 새 로그인이 없습니다. 먼저 이 프로필의 메뉴에서 로그인하세요.";
         const separate = () => review({kind:"separate",profile:profile.name,separate:!profile.separate},
             profile.name + (profile.separate ? " 설정을 홈 폴더와 공유" : " 설정 분리"));
         const open = all.filter(runtime => !data.logins.some(l => l.runtime === runtime && l.source === profile.name));
@@ -330,7 +336,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     }
     /** Finds the button that was drawn again. If what it was about is gone, its card gets the focus, or without it the list. */
     function refocus(gone: HTMLElement) {
-        const again = [...page.querySelectorAll<HTMLElement>("[data-key]")].find(e => e.dataset.key === gone.dataset.key);
+        const again = [...page.querySelectorAll<HTMLElement>("[data-key]")].find(e => e.dataset.key === gone.dataset.key && e.style.visibility !== "hidden");
         const card = gone.closest<HTMLElement>("[data-card]")?.dataset.card ?? "";
         if (again) again.focus({preventScroll:true}); else restFocus(cards.get(card)?.element ?? (card.startsWith("p:") ? profiles : people));
     }
@@ -360,17 +366,18 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         fill(people,rows);
         fill(profiles,inside);
         for (const [id,{element}] of cards) if (!element.isConnected) cards.delete(id);
-        if (held && !held.isConnected) refocus(held);
+        if (held && goneEl(held)) refocus(held);
     }
     function fill(host: HTMLElement, wanted: HTMLElement[]) {
         for (const [i,element] of wanted.entries()) if (host.childNodes[i] !== element) host.insertBefore(element,host.childNodes[i] ?? null);
         while (host.childNodes.length > wanted.length) host.lastChild!.remove();
     }
     return reading.panel({
-        setVisible:question.setVisible,
+        setVisible(next) { visible = next; question.setVisible(next); },
         setScope(next) { scope = next; },
         dirty:() => editing > 0,
         dispose() {
+            visible = false;
             question.dispose();
             page.remove();
         },

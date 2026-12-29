@@ -24,6 +24,7 @@ export function openView(app: App, of: {project: string; session: string}, scree
 
     async function draw({x,y,width,height,screen,mime,data}: Picture) {
         const image = await createImageBitmap(new Blob([bytes(data)],{type:mime}));
+        if (life.signal.aborted) { image.close(); return; }
         if (canvas.width !== screen.width || canvas.height !== screen.height) {
             canvas.width = screen.width;
             canvas.height = screen.height;
@@ -47,8 +48,10 @@ export function openView(app: App, of: {project: string; session: string}, scree
             for (let after = 0; !life.signal.aborted;) {
                 const {items} = await app.request<Answer>("liveRead",{view:id,after,wait:10_000},life.signal);
                 for (const item of items) {
+                    if (life.signal.aborted) break;
                     if (item.picture) await draw(item.picture); else handle(item.event);
                     after = item.number;
+                    if (life.signal.aborted) break;
                 }
             }
         } catch (error) {

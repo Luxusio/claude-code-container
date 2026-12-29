@@ -156,4 +156,62 @@ export const parts = {
         await t.page.getByRole("button",{name:"다시 열기"}).waitFor();
         assert.equal(await t.page.getByLabel("고칠 점 말하기").getAttribute("placeholder"),"AI에게 고칠 점 말하기");
     },
+    async "session switch while pending keeps focus in panel, ended clears overlays and inert, offline auto-recovers, and Ctrl+V / pointercancel / 0x0 rect stay safe (Batch 10A)"(t) {
+        await begin(t);
+        await open(t);
+        // 1) Ctrl+V releases Control before text; stray mouse pointercancel sends no release; 0x0 rect returns {0,0}.
+        await t.on("liveInput",{answer:{}});
+        await t.page.locator(".live-keys").evaluate(e => {
+            e.focus();
+            e.dispatchEvent(new KeyboardEvent("keydown",{key:"Control",code:"ControlLeft",ctrlKey:true,bubbles:true,cancelable:true}));
+            e.dispatchEvent(new KeyboardEvent("keydown",{key:"v",code:"KeyV",ctrlKey:true,bubbles:true,cancelable:true}));
+        });
+        await t.settle();
+        const inputs1 = (await t.calls("liveInput")).flatMap(c => c.params.requests);
+        assert.deepEqual(inputs1.at(-1),{type:"key",down:false,key:"Control"},"Ctrl+V releases held Control");
+        const beforeCancel = inputs1.length;
+        await t.page.locator(".live-screen").evaluate(e => {
+            e.dispatchEvent(new PointerEvent("pointercancel",{pointerType:"mouse",pointerId:99,button:0,bubbles:true}));
+        });
+        await t.settle();
+        const inputs2 = (await t.calls("liveInput")).flatMap(c => c.params.requests);
+        assert.equal(inputs2.length,beforeCancel,"stray mouse pointercancel without capture sends nothing");
+        // Zero-sized canvas rect clamps to {0,0} (never NaN).
+        await t.page.locator(".live-screen").evaluate(e => {
+            const c = e.querySelector("canvas");
+            const orig = c.getBoundingClientRect.bind(c);
+            c.getBoundingClientRect = () => ({left:0,top:0,right:0,bottom:0,width:0,height:0,x:0,y:0,toJSON(){return {};}});
+            e.dispatchEvent(new PointerEvent("pointermove",{pointerType:"mouse",pointerId:1,clientX:10,clientY:10,bubbles:true}));
+            c.getBoundingClientRect = orig;
+        });
+        await t.settle();
+        const lastMove = (await t.calls("liveInput")).flatMap(c => c.params.requests).at(-1);
+        assert.deepEqual(lastMove,{type:"move",x:0,y:0});
+
+        // 2) Screen ended while question dialog is open moves focus to "다시 열기", clears mark/chip/ready, keeps surface.inert=true.
+        await t.answer((await t.open("liveRead")).number,{items:[{number:2,event:{type:"question",question:{kind:"confirm",message:"계속?",value:""}}}]});
+        await t.page.getByRole("button",{name:"확인"}).waitFor();
+        await t.answer((await t.open("liveRead")).number,{items:[{number:3,event:{type:"ended",reason:"page-closed"}}]});
+        await t.page.getByRole("button",{name:"다시 열기"}).waitFor();
+        assert.equal(await t.page.evaluate(() => document.activeElement?.textContent),"다시 열기");
+        assert.equal(await t.page.locator(".live-screen").evaluate(e => e.inert),true);
+
+        // 3) Offline failure overlay auto-recovers when connection comes back online.
+        await t.online(false);
+        await t.on("liveOpen",{failure:{code:"offline",kind:"outside",text:"연결 끊김"}});
+        await t.page.getByRole("button",{name:"다시 열기"}).click();
+        await t.page.getByText("앱 화면을 열지 못했습니다.").waitFor();
+        await t.on("liveOpen",{held:true});
+        await t.on("liveRead",{held:true});
+        await t.online(true);
+        await open(t);
+        await t.page.locator(".live-screen.ready").waitFor({timeout:6000});
+
+        // 4) Switching session while liveList is pending moves focus inside panel (not BODY).
+        await t.page.getByLabel("고칠 점 말하기").focus();
+        await t.on("liveList",{held:true});
+        await t.scope(at("b"));
+        await t.settle();
+        assert.equal(await t.page.evaluate(() => document.activeElement !== document.body && document.querySelector(".panel-body")?.contains(document.activeElement) !== false),true);
+    },
 };

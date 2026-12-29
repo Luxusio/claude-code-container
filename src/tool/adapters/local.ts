@@ -21,15 +21,16 @@ export function choose(tool: Tool, file: string | undefined) {
 }
 
 /** Why the system did not even start it. */
-const notStarted: Partial<Record<string,string>> = {EACCES:"실행 권한이 없습니다.",ENOENT:"이 파일을 실행하는 데 필요한 프로그램이 없습니다.",ENOEXEC:"이 컴퓨터에서 실행할 수 있는 파일이 아닙니다."};
+const notStarted: Partial<Record<string,string>> = {EACCES:"실행 권한이 없습니다.",EPERM:"실행 권한이 없습니다.",ENOENT:"이 파일을 실행하는 데 필요한 프로그램이 없습니다.",ENOEXEC:"이 컴퓨터에서 실행할 수 있는 파일이 아닙니다.",EISDIR:"파일이 아니라 폴더입니다. 실행할 프로그램 파일을 고르세요."};
+class OutputError extends Error {}
 /** Runs to its end and gives what it wrote. */
 function output({file,args}: Program, more: string[], folder: string, patience: number) {
     return new Promise<string>((done,failed) => {
         const cwd = existsSync(folder) ? folder : homedir();
         const child = execFile(file,[...args,...more],{cwd,env:terminalEnvironment(cwd),timeout:patience,killSignal:"SIGKILL",windowsHide:true,maxBuffer:1024 * 1024},(error,out,wrong) => {
             if (!error) return void done(out);
-            const said = wrong.trim().split("\n")[0].slice(0,300);
-            failed(new Error(error.killed ? patience / 1000 + "초 안에 답하지 않았습니다." : said || (typeof error.code === "number" ? "종료 코드 " + error.code + "번으로 끝났습니다." : notStarted[error.code ?? ""] ?? error.message.split("\n")[0].slice(0,300))));
+            const said = wrong.trim().split(/\r?\n/)[0].slice(0,300);
+            failed(new OutputError(error.killed ? patience / 1000 + "초 안에 답하지 않았습니다." : said || (typeof error.code === "number" ? "종료 코드 " + error.code + "번으로 끝났습니다." : notStarted[error.code ?? ""] ?? (error.code ? "실행하지 못했습니다 (" + error.code + ")." : "실행하지 못했습니다."))));
         });
         // Whoever waits for an input gets none.
         child.stdin?.end();
@@ -63,7 +64,7 @@ async function askManager({command,ask}: typeof managers[number], wanted: string
         const said = (await output(program,ask(wanted),folder,10_000)).trim().split(/\r?\n/)[0], named = said && normalize(said);
         // On Windows it names the file without its ending.
         return {where,files:named ? extname(named) || !windows ? [named] : namesOf(named,env,true).filter(f => existsSync(f)) : []};
-    } catch (error) { return {where,files:[],why:(error as Error).message}; }
+    } catch (error) { return {where,files:[],why:error instanceof OutputError ? error.message : "버전 관리자에 묻지 못했습니다."}; }
 }
 const places: Ports["places"] = [
     {source:"path",ask:async (tool,folder) => ({where:"PATH",files:inPath(commandOf(tool),terminalEnvironment(folder))})},
@@ -77,6 +78,7 @@ const places: Ports["places"] = [
 export const localTools = createFinder({places,behind:withNode,home:homedir(),
     chosen(tool) { try { return choices.read().files[tool]; } catch { return undefined; } },
     identity(file) { try { const s = statSync(file,{bigint:true}); return s.isFile() ? s.dev + "." + fileStamp(s) : undefined; } catch { return undefined; } },
+    isDirectory(file) { try { return statSync(file).isDirectory(); } catch { return false; } },
     // The stand-ins of tests are no real tools, and note every start.
     version:async (program,folder) => process.env.CCC_PROGRAM_FOLDERS === "given" ? undefined : versionIn(await output(program,["--version"],folder,15_000))});
 

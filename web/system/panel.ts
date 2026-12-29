@@ -1,5 +1,6 @@
 import "./panel.css";
 import { sessionWords } from "../../src/agent/domain/index.js";
+import { questions } from "../accounts/parts/question";
 import { createIntent } from "../app/change";
 import { RequestError, type PanelModule, type Send } from "../app/contract";
 import { explain } from "../app/errors";
@@ -48,7 +49,8 @@ function terminalText({owner,release,update}: State) {
 }
 
 export const mount: PanelModule["mount"] = (root, app) => {
-    let visible = false, busy = false;
+    let visible = false, busy = false, disposed = false;
+    const question = questions();
     /** `told`: the server that the messages are about. */
     let told = "", active: HTMLButtonElement | undefined;
 
@@ -136,14 +138,18 @@ export const mount: PanelModule["mount"] = (root, app) => {
         read:(_it,signal) => app.request<State>("systemState",{},signal),
         draw(state) {
             if (!state) return;
-            // What was said before is about an earlier server.
-            if (state.id !== told) clear();
-            told = state.id;
             draw();
         }});
     const draw = () => kept(() => {
         const state = server.value();
         if (!state || pressed()) return;
+        // What was said before is about an earlier server.
+        if (state.id !== told) {
+            put(status,"");
+            wrong.replaceChildren();
+            blocked.show([]);
+            told = state.id;
+        }
         details.hidden = false;
         update.hidden = !state.update;
         if (state.update) put(news,state.update.version === state.release ? "CCC가 다시 설치되었습니다" : "CCC " + state.update.version + " 설치됨");
@@ -156,6 +162,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
         const unknown = state.owner.state === "silent" || state.owner.state === "incompatible";
         put(count,unknown ? "확인할 수 없음" : state.sessions.length + "개");
         running.show(state.sessions);
+        box.disabled = busy;
         if (!busy) box.checked = !["off","unknown","unsupported"].includes(state.login);
         // Where it cannot be changed, the text alone says why.
         start.hidden = state.login === "unsupported" || state.login === "unknown";
@@ -187,7 +194,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
         busy = true;
         draw();
         const text = "실행 중인 세션은 계속되지만 이 화면은 쓸 수 없습니다. 다시 열려면 " + startAgain;
-        if (await app.confirm({title:"서버를 끌까요?",text,action:"서버 끄기"})) {
+        if (await app.confirm({signal:question.next(),title:"서버를 끌까요?",text,action:"서버 끄기"}) && !disposed && visible) {
             try {
                 // Without a server the footer says so wherever the user is.
                 await app.change({about:"서버 끄기",done:() => undefined,run:send => send("systemStop")});
@@ -211,7 +218,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
         const text = (sessions.length ? "실행 중인 세션 " + sessions.length + "개는 계속됩니다. " : "")
             + "이 화면은 잠시 끊겼다가 다시 연결됩니다."
             + (update && !sessions.length && ended ? " 끝난 세션의 화면 기록은 지워질 수 있습니다." : "");
-        if (!await app.confirm({title:"서버를 다시 시작할까요?",text,action:"다시 시작"})) return;
+        if (!await app.confirm({signal:question.next(),title:"서버를 다시 시작할까요?",text,action:"다시 시작"}) || disposed || !visible) return;
         say("다시 시작하는 중입니다.");
         // The footer tells wherever the user is that the server is gone, and that it is back.
         const run = (send: Send) => createIntent().run(id,requestId => send("systemRestart",{requestId}));
@@ -226,13 +233,15 @@ export const mount: PanelModule["mount"] = (root, app) => {
         if (next) told = next.id;
         const newer = next && next.release !== release ? " 새 버전의 화면을 쓰려면 이 페이지를 새로고침하세요." : "";
         if (next && next.id !== id) return say("서버를 다시 시작했습니다." + newer);
-        if (next) return tell({kind:"state",title:"서버가 바뀌지 않았습니다",text:"지금 서버는 계속 실행 중입니다."});
+        if (next) return tell({kind:"state",title:"서버가 바뀌지 않았습니다",text:"지금 서버는 계속 실행 중입니다. 잠시 뒤 다시 시도하거나 터미널에서 서버를 직접 다시 시작하세요."},() => restart());
         tell({kind:"unsure",title:"서버가 다시 연결되지 않습니다",text:startAgain + " 그리고 출력된 링크를 여세요. 세션은 계속 실행 중입니다."});
     }
     return reading.panel({
-        setVisible(next) { visible = next; },
+        setVisible(next) { visible = next; question.setVisible(next); },
         dispose() {
+            disposed = true;
             visible = false;
+            question.dispose();
             root.replaceChildren();
         },
     });

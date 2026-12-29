@@ -11,20 +11,22 @@ export interface Ports {
     behind(file: string): Program | undefined;
     /** Changes whenever the file does. Undefined: it is gone. */
     identity(file: string): string | undefined;
+    /** Whether the path exists as a directory rather than an executable file. */
+    isDirectory?(file: string): boolean;
     /** Starts it once and waits for the end. Throws with the reason if it does not run. */
     version(program: Program, folder: string): Promise<string | undefined>;
     home: string;
 }
 
 /** The one way in which CCC finds an AI tool of this computer. Whoever starts one, says that one is missing or shows where it is asks here. */
-export function createFinder({chosen,places,behind,identity,version,home}: Ports) {
+export function createFinder({chosen,places,behind,identity,isDirectory,version,home}: Ports) {
     /** Programs that ran, until their file changes. A failure is never kept: the next look may find it repaired. */
     const ran = new Map<string,{identity: string; found: Omit<Found,"source">}>(), looking = new Map<string,Promise<Search>>();
     let last: Search[] | undefined;
 
     async function tried(file: string, folder: string): Promise<{found: Omit<Found,"source">} | {why?: string}> {
         const now = identity(file), key = file + "\0" + folder, known = ran.get(key);
-        if (now === undefined) return {};
+        if (now === undefined) return isDirectory?.(file) ? {why:"파일이 아니라 폴더입니다. 실행할 프로그램 파일을 고르세요."} : {};
         if (known?.identity === now) return known;
         try {
             const program = behind(file);

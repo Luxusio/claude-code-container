@@ -35,7 +35,10 @@ export const nativePlaces: Places = {
     digest,
     canonical:path => nativeFolders.canonical(path).path,
     identity:path => nativeFolders.observe(path),
-    below:(folder, path) => path.startsWith(folder.endsWith(sep) ? folder : folder + sep),
+    below:(folder, path) => {
+        const prefix = folder.endsWith(sep) ? folder : folder + sep;
+        return process.platform === "win32" ? path.toLowerCase().startsWith(prefix.toLowerCase()) : path.startsWith(prefix);
+    },
     // The same neighbour folder that `ccc @branch` uses. A bare or submodule Git directory is no place for files,
     // and beside a nested repository they would show up as new files of the outer one.
     beside(common, branch) {
@@ -49,7 +52,7 @@ export const nativePlaces: Places = {
     },
     branchName(name) {
         try {
-            if (name === "HEAD" || name.split("/").some(p => p.startsWith(".") || p.endsWith(".lock"))) throw new Error();
+            if (name === "HEAD" || name.split("/").some(p => p.startsWith(".") || p.toLowerCase().endsWith(".lock"))) throw new Error();
             // Git on macOS stores names in composed form. The plan must hold the name that Git will answer with.
             return validateBranchName(name.normalize("NFC"));
         } catch {

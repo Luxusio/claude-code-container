@@ -62,13 +62,19 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const chosen = () => projects.find(p => p.id === project);
     const question = questions();
     /** The project that the open question is about. None for a container that has no project any more. */
-    let asked: string | undefined, visible = false;
+    let asked: string | undefined, askedLeft: string | undefined, askedEnd: Ending | undefined, visible = false, disposed = false;
     const syncScope = () => {
         if (!visible) return;
         keepScope({...(project ? {project} : {}),...(checkout ? {checkout} : {}),...(profile ? {profile} : {})},false);
     };
-    const nextQuestion = (about?: string) => {
+    const endQuestion = () => {
+        asked = askedLeft = askedEnd = undefined;
+        question.end();
+    };
+    const nextQuestion = (about?: string, left?: string, end?: Ending) => {
         asked = about;
+        askedLeft = left;
+        askedEnd = end;
         return question.next();
     };
     function turnTo(scope: Scope) {
@@ -89,9 +95,11 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
 
     // Controls stay the same elements for the whole life of the panel, so an update never takes the focus or an open list away.
     const move = (change: () => void) => {
-        question.end();
+        endQuestion();
         change();
+        due = false;
         reading.moved();
+        steady(drawAll);
     };
     const showProject = (id?: string) => {
         if (id !== project) { move(() => { project = id; checkout = undefined; profile = undefined; }); syncScope(); }
@@ -120,20 +128,31 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const at = target(), name = path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
         return h("div",{class:"env-left"},h("span",{},path),leaving ? h("span",{class:"ui-quiet"},"컨테이너에서 아직 쓰고 있을 수 있습니다. 컨테이너를 중지하면 끝납니다.") : !!readonly && h("span",{class:"ui-quiet"},"읽기만"),button(leaving ? "다시 거두기" : "거두기",async () => {
             try { await app.change({about:name + " 폴더 거두기",of:at,shown:() => shows(at),done:() => "폴더를 거뒀습니다.",run:request => request("environmentFolderClose",{...at,path})}); }
+            catch (error) { app.failed(error,{check:here(load,at)}); }
             finally { await load(); }
-        },{data:{key:"folder-" + path}}),!!leaving && states.value()?.container.state === "running" && button("컨테이너 중지",() => ask("stop"),{data:{key:"folder-stop-" + path}}));
+        },{data:{key:"folder-" + path}}),!!leaving && states.value()?.container.state === "running" && button("컨테이너 중지",() => ask("stop",at),{data:{key:"folder-stop-" + path}}));
     }
     async function allowSocket(allowed: boolean) {
         const at = target(), send = () => app.change({about:"컨테이너의 Docker 사용",of:at,shown:() => shows(at),done:() => allowed ? "Docker 사용을 켰습니다." : "Docker 사용을 껐습니다.",
             run:request => request("environmentSocket",{...at,allowed})});
-        if (!allowed) { await send(); return load(); }
-        const agreed = await form({signal:nextQuestion(project),title:"컨테이너에서 Docker를 쓰게 할까요?",about:"",action:"켜기",danger:true,
+        if (!allowed) {
+            let ok = false;
+            try { await send(); ok = true; }
+            catch (error) { app.failed(error,{check:here(load,at)}); }
+            finally { await load(); }
+            if (!ok && shows(at)) return false;
+            if (!shows(at)) setTimeout(() => { if (!disposed) draw(); });
+            return;
+        }
+        const signal = nextQuestion(project);
+        const agreed = await form({signal,title:"컨테이너에서 Docker를 쓰게 할까요?",about:"",action:"켜기",danger:true,
             body:[h("p",{},"컨테이너 안의 AI와 프로그램이 이 컴퓨터의 Docker 전체를 제어할 수 있습니다. 그러면 프로젝트 밖의 파일도 허락 없이 읽고 고칠 수 있습니다."),
                 h("p",{},"믿을 수 있는 프로젝트에서 docker 명령이 꼭 필요할 때만 켜세요."),
                 h("p",{class:"ui-quiet"},"새로 만드는 컨테이너부터 적용됩니다. 이미 있는 컨테이너는 교체해야 합니다.")],
             failed(error) { const about = explain(error); return about && notice(about); },submit:send});
-        if (!agreed) docker.querySelector("input")!.checked = false;
+        if (!agreed && !signal.aborted && shows(at)) docker.querySelector("input")!.checked = false;
         await load();
+        if (!shows(at)) setTimeout(() => { if (!disposed) draw(); });
     }
     const more = details("자세히",[h("div",{class:"env-body"},calm,notes)]);
     const box = h("div",{class:"env-body env-container"},h("div",{class:"env-row env-state"},h("strong",{},"컨테이너"),status.root),profileField,problem,facts,access,opened,actions,more);
@@ -179,7 +198,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             if (own) options.unshift({value:"",label:"모든 프로젝트와 같게"});
             update(place,[options,choice],() => setOptions(place,options,choice?.environment ?? "","사용할 수 없음"));
             // With one profile there is nothing to choose.
-            profileField.hidden = !choice || choice.environment === "local" || only(list,choice.profile);
+            if (picker.getAttribute("aria-expanded") !== "true") profileField.hidden = !choice || choice.environment === "local" || only(list,choice.profile);
             const profiles = list.profiles.map(name => ({name})), all = list.standard.profile ?? "default";
             // Its own entry for a profile that nobody picked: picking the one that applies now is a choice too, and stays when all projects change.
             const open = own ? "모든 프로젝트와 같게 (" + all + (list.profiles.includes(all) ? "" : ", 사용할 수 없음") + ")" : undefined;
@@ -199,6 +218,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     function update(element: HTMLElement, about: unknown, fill: () => void) {
         const next = JSON.stringify(about);
         if (renew.get(element) === next) return;
+        if (element.getAttribute("aria-expanded") === "true") { due = true; return; }
         renew.set(element,next);
         const held = element.contains(document.activeElement) ? document.activeElement as HTMLElement : undefined, key = held?.dataset.key;
         fill();
@@ -219,11 +239,17 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     /** A button that is held down would never get its click if it were drawn anew meanwhile. */
     let due = false;
     const isHeld = pressing(view,() => {
-        if (!due) return;
+        if (disposed || !due) return;
         due = false;
         draw();
         drawLeft(remaining.value() ?? []);
     });
+    view.addEventListener("focusout",() => setTimeout(() => {
+        if (disposed || !due || isHeld() || view.querySelector('[aria-expanded="true"]')) return;
+        due = false;
+        draw();
+        drawLeft(remaining.value() ?? []);
+    }));
     function draw() { if (isHeld()) due = true; else steady(drawAll); }
     function drawAll() {
         const state = states.value(), now = state?.container, folders = chosen()?.checkouts ?? [];
@@ -235,7 +261,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         update(pickCheckout,[folders,checkout],() => setOptions(pickCheckout,folders.map(c => ({value:c.id,label:labelOf(c.path)})),checkout ?? folders[0]?.id));
         const profiles = (offered?.profiles ?? []).map(name => ({name})), shown = shownProfile() ?? "default";
         if (offered) update(pickProfile,[profiles,shown],() => setProfiles(pickProfile,profiles,shown));
-        profileField.hidden = !offered || only(offered,shown);
+        if (pickProfile.getAttribute("aria-expanded") !== "true") profileField.hidden = !offered || only(offered,shown);
         drawStatus();
         const all = offered?.standard.environment, here = offered?.effective.environment, trouble = now?.state === "unavailable";
         meaning.show(all);
@@ -322,7 +348,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         if (isHeld()) { due = true; return; }
         steady(() => update(remains,left,() => {
             remains.replaceChildren(...left.length ? [section("목록에 없는 폴더의 컨테이너",[h("div",{class:"env-body"},...left.map(leftRow))],
-            {hint:"폴더의 연결을 해제했거나, 폴더가 이동 또는 삭제됐거나, 프로젝트를 보관했지만 컨테이너는 계속 실행 중이거나 실행 중일 수 있습니다."})] : []);
+            {hint:"폴더의 연결을 해제했거나, 폴더가 이동 또는 삭제됐거나, 프로젝트를 보관했지만 컨테이너는 계속 실행 중이거나 아직 남아 있을 수 있습니다."})] : []);
         }));
     }
     function leftRow(item: Left) {
@@ -334,9 +360,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             return remaining.value()?.find(l => l.name === item.name && l.container.state === "running");
         };
         const {state} = item.container, isKnown = state === "running";
-        const stop = () => button("중지",() => void askEnd(nextQuestion(),"stop",named(item.path,item.profile),item,send,look,remaining),
-            {data:{key:"left-" + item.name},blocked:stopping ? "이미 중지하는 중입니다." : ""});
-        const again = () => button("다시 확인",() => remaining.refresh(),{data:{key:"left-" + item.name}});
+        const stop = () => button("중지",() => void askEnd(nextQuestion(undefined,item.name),"stop",named(item.path,item.profile),item,send,look,remaining),
+            {data:{key:"left-stop-" + item.name},blocked:stopping ? "이미 중지하는 중입니다." : ""});
+        const again = () => button("다시 확인",() => remaining.refresh(),{data:{key:"left-check-" + item.name}});
         return h("div",{class:"env-left"},h("span",{},item.path + (item.profile === "default" ? "" : " · " + item.profile)),
             stopping && h("span",{class:"ui-quiet"},"중지하는 중"),
             !isKnown && !stopping && h("span",{class:"ui-quiet"},containerStates[state][0] + " · 아직 실행 중일 수 있습니다"),
@@ -355,7 +381,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             if (now) {
                 const turned = project !== now.project, moved = !profile && offered && usual(offered) !== usual(now.list);
                 // It was about a container that is not shown any more. One without a project stays.
-                if (asked && (turned || moved)) question.end();
+                if (asked && (turned || moved)) endQuestion();
                 if (turned) {
                     project = now.project;
                     checkout = profile = undefined;
@@ -364,7 +390,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                 offered = now.list;
                 // Disconnected meanwhile. With one folder left there would be no list to choose another one from.
                 if (checkout && !chosen()?.checkouts.some(c => c.id === checkout)) {
-                    if (asked) question.end();
+                    if (asked) endQuestion();
                     checkout = undefined;
                 }
             }
@@ -373,7 +399,10 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const states: Reader<State> = reading.reader({of:() => lists.value() && project ? target() : undefined,place:wrong,waiting:"",
         events:["environment.changed","session.started","session.ended","project.changed"],about:own,
         read:(at,signal) => app.request<State>("environmentState",at,signal),
-        draw:() => draw(),
+        draw(state) {
+            if (askedEnd && asked === project && state && (askedEnd === "stop" ? state.container.state !== "running" : !state.container.id)) endQuestion();
+            draw();
+        },
         // After its last session a container stops within seconds, and nothing reports that.
         every() {
             const state = states.value(), ending = !running() && state?.container.state === "running" && !state.container.kept && !state.sessions.length;
@@ -391,15 +420,18 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         }});
     const remaining = reading.reader({of:() => "all",place:wrong,waiting:"",events:["environment.changed","project.changed"],
         read:async (_all,signal) => (await app.request<{containers: Left[]}>("environmentLeft",{},signal)).containers,
-        draw:(left = []) => drawLeft(left)});
+        draw(left = []) {
+            if (askedLeft && !left.some(l => l.name === askedLeft && l.container.state === "running")) endQuestion();
+            drawLeft(left);
+        }});
 
     const askEnd = (signal: AbortSignal, purpose: Ending, name: string, shown: Review, send: (consent: Consent) => Promise<unknown>,
         look: () => Promise<Review | undefined>, reader: Reader<unknown>, at?: Scope) =>
-        reader.during(() => confirmEnd(app,{signal,purpose,name,shown,send,look,check:here(async () => { await reader.refresh(); },at)}));
+        confirmEnd(app,{signal,purpose,name,shown,send:consent => reader.during(() => send(consent)),look,check:here(async () => { await reader.refresh(); },at)});
     async function ask(purpose: Ending, at = target()): Promise<void> {
         const look = () => app.request<Review>("environmentReview",{...at,purpose});
         // Docker can take a moment. The question must not open over another container or another page.
-        const signal = nextQuestion(at.project);
+        const signal = nextQuestion(at.project,undefined,purpose);
         let shown: Review;
         try { shown = await look(); }
         catch (error) {
@@ -430,7 +462,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         setVisible(next) { visible = next; question.setVisible(next); },
         setScope:turnTo,
         dispose() {
+            disposed = true;
             visible = false;
+            asked = askedLeft = askedEnd = undefined;
             question.dispose();
             root.replaceChildren();
         },

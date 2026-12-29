@@ -189,4 +189,54 @@ export const parts = {
         await t.answer(asked.number,{name:"a"});
         await t.page.getByText("a 저장소를 추가했습니다.").waitFor();
     },
+    async "renders Korean Git operation badges, tag labels, provider-row error notice, and keeps search visible on provider refresh failure (Batch 10A)"(t) {
+        const folders = [
+            {checkout:"c1",path:"/w/r1",state:"ready",sessions:0,repository:"r",branch:"main",changes:1,operation:"merge"},
+            {checkout:"c2",path:"/w/r2",state:"ready",sessions:0,repository:"r",branch:"feat",changes:0,operation:"cherry-pick"},
+        ];
+        await t.on("repositoryList",{answer:{folders,repositories:[{id:"r",kind:"managed",name:"shop",url:"https://host/a.git"}],others:[]}});
+        await t.on("repositoryProviders",{answer:{providers:[{id:"gh",title:"GitHub"}]}});
+        await t.panel("repositories",{project:"p"});
+        await t.settle();
+        await t.page.getByText("병합 진행 중").waitFor();
+        await t.page.getByText("체리픽 진행 중").waitFor();
+
+        // Tag candidate in base-ambiguous shows "태그" (not "로컬").
+        await t.page.getByRole("button",{name:"작업 사본 만들기"}).click();
+        await t.on("repositoryFork",{failure:{code:"base-ambiguous",kind:"input",details:{candidates:[{ref:"refs/tags/v1.0",sha:"3".repeat(40)}]}}});
+        await t.page.getByRole("button",{name:"만들기",exact:true}).click();
+        await t.page.getByRole("button",{name:/v1\.0 33333333 태그/}).waitFor();
+        await t.page.getByRole("button",{name:"취소"}).click();
+
+        // Provider search failure in background while typing does not hide .repos-search; failed provider-row addRepository shows notice instead of URL field error.
+        await t.page.getByRole("button",{name:"원격 저장소 추가"}).click();
+        const searchBox = t.page.locator(".repos-search");
+        await searchBox.waitFor();
+        const nameInput = t.page.getByLabel("이름");
+        await nameInput.focus();
+        await nameInput.fill("shop");
+        await t.on("repositoryProviders",{failure:{code:"offline",kind:"outside"}});
+        await t.tell("repository.changed",{project:"p"});
+        await t.settle();
+        assert.equal(await searchBox.isVisible(),true,"background provider failure must not hide active search");
+
+        await t.on("repositorySearch",{answer:{repositories:[{id:"1",name:"shop-api",cloneUrl:"https://host/shop-api.git"}]}});
+        await t.page.getByRole("button",{name:"찾기",exact:true}).click();
+        await t.on("repositoryAdd",{failure:{code:"url-invalid",kind:"input",text:"잘못된 주소"}});
+        await t.page.getByRole("button",{name:/shop-api/}).click();
+        await t.page.locator(".repos-status .ui-notice").waitFor();
+        assert.equal(await t.page.locator(".ui-field").filter({has:t.page.getByLabel("저장소 주소")}).locator(".ui-error").count(),0);
+
+        // Switching projects aborts an open confirm dialog (question AbortController).
+        await t.page.getByRole("button",{name:"취소"}).click();
+        await t.on("repositoryList",{answer:{folders:[{checkout:"c1",path:"/w/r1",state:"ready",sessions:0,repository:"r",copy:"cp1",branch:"main",changes:0}],repositories:[{id:"r",kind:"managed",name:"shop",url:"https://host/a.git"}],others:[]}});
+        await t.tell("repository.changed",{project:"p"});
+        await t.on("repositoryInspect",{answer:{path:"/w/r1",branch:"main",contents:"h",missing:false,objections:[],commits:[],unpushed:0,files:[],submoduleWork:[],users:[],unreadable:[],nested:[],ignored:[],ignoredCount:0,tags:[],unlocated:[]}});
+        await t.page.getByRole("button",{name:"정리",exact:true}).click();
+        await t.page.locator("dialog[open]").waitFor();
+        await t.scope({project:"q"});
+        await t.settle();
+        assert.equal(await t.page.locator("dialog[open]").count(),0,"switching project must abort open confirm dialog");
+        assert.equal((await t.calls("repositoryClean")).length,0,"aborted confirm must not send repositoryClean");
+    },
 };

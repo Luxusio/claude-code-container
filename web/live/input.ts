@@ -49,7 +49,10 @@ export function takeInput(surface: HTMLElement, field: HTMLTextAreaElement, {sen
         if (touch?.id === event.pointerId && !touch.moved) for (const type of ["press","release"] as const) send({type,...at(event),button:"left"});
         touch = undefined;
     });
-    surface.addEventListener("pointercancel",event => { if (event.pointerType === "touch") touch = undefined; else press(event,"release"); });
+    surface.addEventListener("pointercancel",event => {
+        if (event.pointerType === "touch") { if (touch?.id === event.pointerId) touch = undefined; }
+        else if (surface.hasPointerCapture(event.pointerId)) press(event,"release");
+    });
     surface.addEventListener("wheel",event => {
         event.preventDefault();
         const scale = event.deltaMode === 1 ? 33 : event.deltaMode === 2 ? 800 : 1;
@@ -85,7 +88,7 @@ export function takeInput(surface: HTMLElement, field: HTMLTextAreaElement, {sen
         }
         if (event.isComposing || event.keyCode === 229 || ["Unidentified","Dead","Process","Meta"].includes(event.key)) return;
         const command = mac ? event.metaKey : event.ctrlKey, key = command ? shortcutKey(event) : event.key;
-        if (command && key.toLowerCase() === "v") return;
+        if (command && key.toLowerCase() === "v") { letGo(); return; }
         if (event.metaKey) {
             if (!mac || !commands.has(key.length === 1 ? key.toLowerCase() : key)) return;
             event.preventDefault();

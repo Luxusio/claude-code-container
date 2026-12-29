@@ -69,4 +69,30 @@ export const parts = {
         await list(child("c","completed"));
         assert.equal(await t.page.evaluate(() => document.activeElement.className),"msgs-list");
     },
+    async "keeps open peer dropdown intact on background updates and respects declined child cancel confirm (Batch 10A)"(t) {
+        const {turn} = await begin(t);
+        const child = {id:"c",project:"p",title:"자식",state:"running",source:"ccc",mode:"terminal",refs:{runtime:"claude"},agent:{phase:"running",job:true}};
+        await t.state({sessions:[session("a"),session("b"),child]});
+        await t.on("messageList",{answer:{...view("a"),others:[{id:"b",receives:true,linked:false},{id:"c",receives:true,linked:false,relation:"child"}]}});
+        await turn("b");
+        await turn("a");
+
+        // 1) Open peer dropdown stays intact when message.changed arrives.
+        await t.page.locator("summary",{hasText:"메시지 연결"}).click();
+        const peer = t.page.getByRole("combobox",{name:"연결할 세션"});
+        await peer.click();
+        await t.page.getByRole("option",{name:"b"}).waitFor();
+        await t.on("messageList",{answer:{...view("a"),others:[{id:"c",receives:true,linked:false,relation:"child"}]}});
+        await t.tell("message.changed",{project:"p"});
+        await t.settle();
+        assert.equal(await t.page.getByRole("option",{name:"b"}).isVisible(),true,"open peer dropdown must stay intact");
+        await t.page.keyboard.press("Escape");
+
+        // 2) Declining child cancel confirm never sends delegateCancel.
+        await t.agrees(false);
+        await t.page.locator("summary",{hasText:"자식 세션"}).click();
+        await t.page.getByRole("button",{name:"취소",exact:true}).click();
+        await t.settle();
+        assert.equal((await t.calls("delegateCancel")).length,0);
+    },
 };

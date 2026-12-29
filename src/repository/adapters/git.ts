@@ -165,7 +165,7 @@ function staying(common: string, removed: string[]) {
 /** Every object folder that Git also reads for this one, as `git clone --reference` notes them. */
 function sources(objects: string, found = new Set<string>()) {
     const list = join(objects,"info/alternates");
-    for (const row of existsSync(list) ? text(list).split("\n") : []) if (row && !row.startsWith("#")) {
+    for (const row of existsSync(list) ? text(list).split(/\r?\n/) : []) if (row && !row.startsWith("#")) {
         if (row.startsWith("\"")) throw new RepositoryError("not-readable","CCC cannot read this list of object folders: " + list);
         const place = real(resolve(objects,row));
         if (!place || found.has(place)) continue;
@@ -238,7 +238,11 @@ function folderOf(registration: string) {
 /** Work that is lost with the registration of a worktree whose folder is gone. The Git directories of its submodules are in there. */
 async function registeredWork(common: string, path: string) {
     const root = join(common,"worktrees");
-    const registrations = (existsSync(root) ? readdirSync(root) : []).map(name => join(root,name)).filter(place => folderOf(place) === path);
+    const sameFolder = (place: string) => {
+        const found = folderOf(place);
+        return found !== undefined && (process.platform === "win32" ? found.toLowerCase() === path.toLowerCase() : found === path);
+    };
+    const registrations = (existsSync(root) ? readdirSync(root) : []).map(name => join(root,name)).filter(sameFolder);
     if (!registrations.length) throw new RepositoryError("links-broken","The Git registration of this folder could not be found.");
     const stays = staying(common,registrations), all = borrowers(stays,registrations);
     for (const registration of registrations) include(all,await submoduleWork(path,registration,[],stays));
@@ -250,7 +254,7 @@ async function repositoriesBelow(folder: string): Promise<string[]> {
     for (let next; (next = open.pop()) !== undefined;) {
         const place = next;
         for (const entry of await readdir(place,{withFileTypes:true}).catch(() => []))
-            if (entry.name === ".git") found.push(place); else if (entry.isDirectory()) open.push(join(place,entry.name));
+            if (process.platform === "win32" ? entry.name.toLowerCase() === ".git" : entry.name === ".git") found.push(place); else if (entry.isDirectory()) open.push(join(place,entry.name));
     }
     return found;
 }
@@ -463,7 +467,9 @@ export const nativeGit: Git = {
     },
     async obstacle(common, name) {
         const all = (await inside(common,["for-each-ref","--format=%(refname)","refs/heads"])).split("\n").map(ref => ref.replace(/^refs\/heads\//,"")).filter(Boolean);
-        return all.find(other => name.startsWith(other + "/") || other.startsWith(name + "/"));
+        const fold = process.platform === "win32" || process.platform === "darwin" ? (v: string) => v.toLowerCase() : (v: string) => v;
+        const target = fold(name);
+        return all.find(other => { const existing = fold(other); return target.startsWith(existing + "/") || existing.startsWith(target + "/"); });
     },
     async branch(common, name) {
         const ref = `refs/heads/${name}` as const, found = await query(common,["for-each-ref","--format=%(refname) %(objectname)",ref]);
@@ -483,7 +489,8 @@ export const nativeGit: Git = {
         if (result.code !== 0 && (await query(common,["rev-parse","--verify","--quiet","refs/remotes/" + upstream])).code !== 1) output(result);
     },
     async deleteBranch(common, name, at) {
-        if ((await nativeGit.worktrees(common)).some(w => w.branch === name)) return false;
+        const fold = process.platform === "win32" || process.platform === "darwin" ? (v: string) => v.toLowerCase() : (v: string) => v;
+        if ((await nativeGit.worktrees(common)).some(w => fold(w.branch ?? "") === fold(name))) return false;
         if ((await change(common,["update-ref","-d","refs/heads/" + name,at])).code !== 0) return false;
         await query(common,["config","--remove-section","branch." + name]); // absent without an upstream
         return true;
@@ -531,7 +538,7 @@ export const nativeGit: Git = {
         const answer = await lasting(["worktree","remove",...(force ? ["--force"] : []),slashes(path)],10 * 60000,path).catch((error: unknown) => { putBack?.(); throw error; });
         if (answer.code !== 0) putBack?.();
         // Git for Windows leaves long paths and links to folders behind, some without an error, and forgets the copy all the same.
-        if (windows && existsSync(path) && !existsSync(join(path,".git")) && !(await worktrees(args => inside(common,args as Args<"safe">))).some(w => w.path === path)) {
+        if (windows && existsSync(path) && !existsSync(join(path,".git")) && !(await worktrees(args => inside(common,args as Args<"safe">))).some(w => w.path.toLowerCase() === path.toLowerCase())) {
             try { rmSync(path,{recursive:true,force:true,maxRetries:5,retryDelay:200}); }
             catch (error) { throw new RepositoryError("git-failed","Git removed the copy, but its folder could not be deleted: " + (error as Error).message,{left:[path]}); }
             return;

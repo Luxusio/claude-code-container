@@ -25,11 +25,12 @@ export function createEnvironments(ports: EnvironmentPorts) {
     const place = (target: Target, fresh?: boolean) => ports.place(target.project,target.checkout,profile(target.profile),fresh);
     /** Several panels asking at once start one reader. */
     function observe(at: Place) {
-        const running = reading.get(at.container) ?? ports.observe(at).then(seen => {
+        const key = at.container + "\0" + (at.left ? "left" : "own");
+        const running = reading.get(key) ?? ports.observe(at).then(seen => {
             if (seen.id) known.set(at.container,seen.id); else known.delete(at.container);
             return seen;
-        }).finally(() => reading.delete(at.container));
-        reading.set(at.container,running);
+        }).finally(() => reading.delete(key));
+        reading.set(key,running);
         return running;
     }
     /** Undefined if the look itself failed. */

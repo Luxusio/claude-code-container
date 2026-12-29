@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { untilEnded } from "../environment/application/keeper.js";
 import { operationStore } from "../environment/adapters/state.js";
 import { affected, changedFiles, record, unseen, type Operation } from "../environment/domain/environment.js";
+import { createEnvironments } from "../environment/application/environments.js";
 import { environmentFeature } from "../environment/presentation/feature.js";
 import { drives } from "../project/adapters/drives.js";
 import { nativeProjects } from "../project/composition/native.js";
@@ -426,4 +427,47 @@ it("only looks where nothing changes", () => {
     const looks = Object.entries(features.at(-1)!.actions!).filter(([,action]) => action.reads).map(([name]) => name);
     // `environmentLeft` forgets containers that no longer run.
     expect(looks).toEqual(["environmentList","environmentReady","environmentState","environmentOperation","environmentReview"]);
+});
+
+it("does not coalesce concurrent environmentState and environmentLeft observations for the same container (Batch 10A)", async () => {
+    const calls: (boolean | undefined)[] = [];
+    let resolveLeft!: (v: {state: "running"; id: string; claims: []}) => void;
+    let resolveOwn!: (v: {state: "running"; id: string; kept: boolean; claims: []}) => void;
+    const ports = {
+        profiles:() => ["default"],
+        place:(_p: string, _c?: string, profile = "default") => ({project:"p",checkout:"c",profile,root:"/p",identity:"id",container:"ccc-same"}),
+        observe:(at: {left?: true}) => {
+            calls.push(at.left);
+            return new Promise<any>(ok => { if (at.left) resolveLeft = ok; else resolveOwn = ok; });
+        },
+        files:async () => null,
+        sessions:async () => [],
+        roots:() => [],
+        operations:{
+            read:() => [{id:"op1",container:"ccc-same",project:"p",checkout:"c",profile:"default",root:"/gone",identity:"id",action:"prepare" as const,state:"done" as const,phase:"ready" as const,at:1,updated:1}],
+            update:<T>(fn: (all: any[]) => T) => fn([]),
+        },
+        now:() => 1000,
+        later:() => () => undefined,
+        ended:async () => true,
+        changed:vi.fn(),
+        report:vi.fn(),
+        once:async <T>(_id: string, _m: string, fn: () => Promise<T>) => fn(),
+        refuse:(code: string, message: string) => Object.assign(new Error(message),{code}),
+        choice:() => ({standard:{environment:"docker"},project:null}),
+        choose:vi.fn(),
+        mise:() => null,
+        socket:() => ({newSocket:false,socketAlways:false}),
+        folders:() => [],
+        start:vi.fn(),
+    };
+    const env = createEnvironments(ports as never);
+    const leftP = env.left();
+    const stateP = env.state({project:"p"});
+    await vi.waitFor(() => expect(calls).toEqual([true,undefined]));
+    resolveLeft({state:"running",id:"cid",claims:[]});
+    resolveOwn({state:"running",id:"cid",kept:true,claims:[]});
+    const [leftRes,stateRes] = await Promise.all([leftP,stateP]);
+    expect(leftRes.containers).toHaveLength(1);
+    expect(stateRes.container.kept).toBe(true);
 });

@@ -51,6 +51,7 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
                 }
                 if (copy && !records.members[checkout.id]) records.members[checkout.id] = {repository:copy.repository};
                 const repository = assign(records,checkout.id,links[i],clock.id,places.exists);
+                if (copy && repository && copy.repository !== repository.id) copy.repository = repository.id;
                 return {checkout,link:links[i],repository:repository && {...repository},copy:copy && {...copy}};
             });
         });
@@ -583,7 +584,8 @@ export function createRepositories(ports: OtherPorts, folders: WorkingCopies) {
                 for (const commit of known) if (await git.contains(folder,commit)) return true;
                 return !known.length;
             };
-            if (member.repository && (link.kind === "none" || !await isKnown() || (member.copy && link.common !== member.repository.common)))
+            const movedFolderCopy = !!member.copy && member.repository?.kind === "folder" && !places.exists(member.repository.common) && isCopy(member.copy,folder,link);
+            if (member.repository && (link.kind === "none" || !await isKnown() || (member.copy && link.common !== member.repository.common && !movedFolderCopy)))
                 throw new RepositoryError("different-repository","This folder does not belong to the same repository. Disconnect the old one and connect this one instead.");
             projects.relink(project,checkout,folder);
             observe(project);

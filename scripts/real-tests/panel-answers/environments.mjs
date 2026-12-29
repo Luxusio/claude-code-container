@@ -117,4 +117,71 @@ export const parts = {
         await t.settle();
         assert.deepEqual(await t.page.evaluate(() => history.state),{scope:{project:"q"}});
     },
+    async "scope change mid-press redraws immediately, socket/folder failures are handled, switching projects preserves new Docker switch, left-check/stop keys differ, and stop dialog closes when container gone (Batch 10A)"(t) {
+        const two = [{id:"p",name:"가게",checkouts:[{id:"c",path:"/p",state:"ready"}]},{id:"q",name:"창고",checkouts:[{id:"d",path:"/q",state:"ready"}]}];
+        const running = {state:"running",id:"c".repeat(64),kept:true};
+        await t.on("projectList",{answer:{projects:two}});
+        await t.on("environmentList",{answer:list});
+        await t.on("environmentLeft",{answer:{containers:[{name:"left-1",path:"/gone",profile:"default",container:{state:"unverified"},sessions:[],operation:null}]}});
+        await t.on("environmentState",{answer:"=>asked.project==='p'?{container:" + JSON.stringify(running) + ",sessions:[],mise:null,newSocket:true,socketAlways:false,folders:[{path:'/extra'}],operation:null}:{container:{state:'none'},sessions:[],mise:null,newSocket:true,socketAlways:false,folders:[],operation:null}"});
+        await t.panel("environments",{project:"p"});
+        await t.settle();
+
+        // 1) Folder close error & allowSocket(false) error are caught cleanly (zero unhandled rejection).
+        await t.on("environmentFolderClose",{failure:{code:"busy",kind:"state"}});
+        await t.page.getByRole("button",{name:"거두기",exact:true}).click();
+        await t.settle();
+        assert.equal((await t.failures()).length,1);
+        await t.on("environmentSocket",{failure:{code:"busy",kind:"state"}});
+        const sock = t.page.getByRole("switch");
+        await sock.click();
+        await t.settle();
+        assert.equal((await t.failures()).length,2);
+        assert.equal(await sock.isChecked(),true);
+
+        // 2) Left-over container transitioning unverified -> running must not transfer focus from "다시 확인" to "중지".
+        const checkBtn = t.page.locator('[data-key="left-check-left-1"]');
+        await checkBtn.focus();
+        await t.on("environmentLeft",{answer:{containers:[{name:"left-1",path:"/gone",profile:"default",container:running,sessions:[],operation:null}]}});
+        await t.tell("environment.changed",{project:"p"});
+        await t.page.locator('[data-key="left-stop-left-1"]').waitFor();
+        assert.notEqual(await t.page.evaluate(() => document.activeElement?.dataset.key),"left-stop-left-1");
+
+        // 3) Open stop dialog closes when environment.changed reports container gone.
+        await t.on("environmentReview",{answer:{container:running,sessions:[{key:"s1",tool:"my-plugin/tool",from:"page",conversation:"kept"}]}});
+        await t.page.locator('[data-key="stop"]').click();
+        const dlg = t.page.locator("dialog[open]");
+        await dlg.waitFor();
+        assert.match(await dlg.innerText(),/플러그인/);
+        assert.doesNotMatch(await dlg.innerText(),/my-plugin\/tool/);
+        await t.on("environmentState",{answer:state(null,{state:"none"})});
+        await t.tell("environment.changed",{project:"p"});
+        await dlg.waitFor({state:"detached"});
+
+        // 4) Switching projects while allowSocket(true) confirm dialog is open does NOT flip new project's Docker switch OFF.
+        await t.on("environmentState",{answer:"=>asked.project==='p'?{container:" + JSON.stringify(running) + ",sessions:[],mise:null,newSocket:false,socketAlways:false,folders:[],operation:null}:{container:{state:'none'},sessions:[],mise:null,newSocket:true,socketAlways:false,folders:[],operation:null}"});
+        await t.tell("environment.changed",{project:"p"});
+        await t.settle();
+        assert.equal(await sock.isChecked(),false);
+        await sock.click();
+        await dlg.waitFor();
+        await t.scope({project:"q"});
+        await dlg.waitFor({state:"detached"});
+        await t.settle();
+        assert.equal(await sock.isChecked(),true,"aborted dialog for p must not turn off q's Docker switch");
+
+        // 5) Scope change while "중지" is held down redraws immediately so stale button cannot stop wrong project.
+        await t.scope({project:"p"});
+        await t.settle();
+        const stopBtn = t.page.locator('[data-key="stop"]');
+        const box = await stopBtn.boundingBox();
+        await t.page.mouse.move(box.x + box.width / 2,box.y + box.height / 2);
+        await t.page.mouse.down();
+        await t.scope({project:"q"});
+        await t.settle();
+        await t.page.mouse.up();
+        await t.settle();
+        assert.equal(await stopBtn.isVisible(),false);
+        assert.equal((await t.calls("environmentReview")).filter(c => c.params.project === "q").length,0);
+    },
 };

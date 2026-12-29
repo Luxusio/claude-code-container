@@ -1,3 +1,4 @@
+import { questions } from "../accounts/parts/question";
 import { createIntents } from "../app/change";
 import type { App, Panel, PanelModule, Scope, Send } from "../app/contract";
 import { setText } from "../app/dom";
@@ -53,7 +54,8 @@ interface Choice { runtime: string; mode: string; environment?: string }
 
 export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: Scope): Panel => {
     /** `scope`: the page of a project shows its main conversation, so the messages there are those of that session. */
-    let given = first, scope = first, visible = false;
+    let given = first, scope = first, visible = false, disposed = false;
+    const question = questions();
     const {store} = page();
     /** Unsent text of every session. The fields themselves are never drawn again, so an open composition is safe. */
     const drafts = createDrafts<{message: string; task: string; permit?: Permit; /** With what the user started the child, whose answer never came. */ choice?: Choice}>({
@@ -246,7 +248,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             return found && sessionState(found.listed).life === "running" ? [found] : [];
         }).sort((a,b) => place(a).localeCompare(place(b))).map(({listed,at}) => ({value:listed.id,label:listed.title,group:at.loose ? "프로젝트 없이 연 세션" : at.name}));
         const offered = [nobody,...candidates.map(o => ({value:o.id,label:titled(o)})),...farther];
-        if (document.activeElement !== peer && drawn.get(peer) !== JSON.stringify(offered)) {
+        if (peer.getAttribute("aria-expanded") !== "true" && document.activeElement !== peer && drawn.get(peer) !== JSON.stringify(offered)) {
             drawn.set(peer,JSON.stringify(offered));
             setOptions(peer,offered);
         }
@@ -348,19 +350,24 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         } catch (error) { if (asked.get(id) === question) app.failed(error,{again:() => result(id)}); }
     }
     async function cancel(child: Other) {
-        if (await app.confirm({title:"작업을 취소할까요?",text:child.listed.title + "의 프로세스를 끝냅니다. 이미 바꾼 파일은 되돌리지 않습니다.",action:"작업 취소",danger:true}))
-            await act("작업 " + child.listed.title,"취소했습니다.",(send,{project}) => send("delegateCancel",{project,session:child.id}));
+        const id = key();
+        if (working.has(id) || disposed) return;
+        if (!await app.confirm({signal:question.next(),title:"작업을 취소할까요?",text:child.listed.title + "의 프로세스를 끝냅니다. 이미 바꾼 파일은 되돌리지 않습니다.",action:"작업 취소",danger:true})) return;
+        if (disposed || id !== key()) return;
+        await act("작업 " + child.listed.title,"취소했습니다.",(send,{project}) => send("delegateCancel",{project,session:child.id}));
     }
     async function permit() {
-        const own = drafts.hold(key()), meant = own().permit;
+        const id = key();
+        if (working.has(id) || disposed) return;
+        const own = drafts.hold(id), meant = own().permit;
         const create: Create = {enabled:boxOf(allowed).checked,depth:Number(depth.control.value),children:Number(count.control.value),
             runtimes:chosen(tools),environments:chosen(spots)};
         const view = conversation.value();
-        const local = (list?: string[]) => !!list?.includes("local"), id = key();
+        const local = (list?: string[]) => !!list?.includes("local");
         const outside = create.enabled && local(create.environments) && !local(view?.session.create?.environments);
         const escapes = !!view && view.session.environment !== "local" && outside;
-        if (escapes && !await app.confirm({title:"컨테이너 밖에서도 실행하게 할까요?",text:"이 세션이 만드는 자식은 컨테이너의 보호 없이 이 컴퓨터에서 바로 실행됩니다.",action:"허용",danger:true})) return;
-        if (id !== key()) return;
+        if (escapes && !await app.confirm({signal:question.next(),title:"컨테이너 밖에서도 실행하게 할까요?",text:"이 세션이 만드는 자식은 컨테이너의 보호 없이 이 컴퓨터에서 바로 실행됩니다.",action:"허용",danger:true})) return;
+        if (disposed || id !== key()) return;
         const done = ({reduced}: {reduced: boolean}) => reduced ? lessSaved : "저장했습니다.";
         const saved = await act("위임 권한",done,(send,target) => send<{reduced: boolean}>("delegatePermit",{...target,create}));
         if (!saved) return;
@@ -376,21 +383,28 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             for (const id of [...asked.keys()]) if (gap || events.some(e => e.session === id)) void result(id);
         }),
     ];
+    peer.addEventListener("focusout",() => setTimeout(() => { if (!disposed && visible && peer.getAttribute("aria-expanded") !== "true") draw(); }));
     enable();
     return reading.panel({
         setVisible(next) {
             visible = next;
+            question.setVisible(next);
             // The list may have changed meanwhile, also if the next answer is the same.
             if (next) draw();
         },
         setScope(next) {
-            const same = next.project === given.project && !next.session && !given.session;
+            const same = next.project === given.project && next.session === given.session;
             given = next;
-            if (!same) scope = next;
+            if (!same) {
+                question.end();
+                scope = next;
+            }
         },
         dirty:() => drafts.written(),
         dispose() {
+            disposed = true;
             visible = false;
+            question.dispose();
             drafts.end();
             for (const stop of unwatch) stop();
             root.replaceChildren();

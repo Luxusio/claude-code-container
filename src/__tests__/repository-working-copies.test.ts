@@ -1,11 +1,13 @@
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { getWorktreeGitMounts } from "../worktree.js";
 import type { FeatureContext } from "../server/presentation/feature.js";
 import { nativeOperations } from "../server/composition/operations.js";
 import { createRepositoryFeature } from "../repository/presentation/feature.js";
+import { nativeGit } from "../repository/adapters/git.js";
+import { nativePlaces } from "../repository/adapters/places.js";
 import { nativeWorkingCopies } from "../repository/composition/working-copies.js";
 import { fileSymlinkIfAllowed } from "./helpers/file-symlink-fixture.js";
 import { client } from "./helpers/repository-client.js";
@@ -325,4 +327,49 @@ it("offers repositories of a service, passes on its settings and drops addresses
     const project = projects.open(repository("w")).project.id;
     await expect(run("repositoryAdd",{project,requestId:id(),url:"ext::sh"})).rejects.toMatchObject({name:"ServerError",code:"url-invalid"});
     expect(services).toHaveProperty("repositories");
+});
+
+it("handles case-insensitive obstacle/below/.LOCK, CRLF alternates, and relinking moved folder+copy pairs (Batch 10A)", async () => {
+    const folder = repository("case-repo"), common = join(folder,".git");
+    git(folder,"branch","feature/a");
+    if (process.platform === "win32" || process.platform === "darwin") {
+        expect(await nativeGit.obstacle(common,"Main/x")).toBe("main");
+        expect(await nativeGit.obstacle(common,"FEATURE")).toBe("feature/a");
+    }
+    expect(() => nativePlaces.branchName("feat.LOCK")).toThrow();
+    expect(() => nativePlaces.branchName("dir.Lock/sub")).toThrow();
+    if (process.platform === "win32") {
+        expect(nativePlaces.below("C:\\Work\\Repo","c:\\work\\repo\\sub")).toBe(true);
+    }
+
+    // CRLF objects/info/alternates is parsed without trailing \r so borrowers() detects staying repo referencing copy's gitdir.
+    const {projects,repositories} = client();
+    const project = projects.open(folder).project.id, own = repositories.list(project)[0].id;
+    const copy = (await repositories.prepare({requestId:id(),project,repositories:[{repository:own,mode:"fork",branch:"move-me"}]})).checkouts[0];
+    const copyLink = nativeGit.link(copy.path);
+    expect(copyLink.kind).toBe("worktree");
+    const borrowedObjects = join(copyLink.kind === "worktree" ? copyLink.directory : "", "modules", "sub", "objects");
+    mkdirSync(borrowedObjects,{recursive:true});
+    writeFileSync(join(common,"objects/info/alternates"),borrowedObjects + "\r\n");
+    const copyId = (await repositories.overview(project)).folders.find(f => f.checkout === copy.checkout)!.copy!;
+    const inspected = await repositories.inspect(project,copyId);
+    expect(inspected.users.length).toBeGreaterThan(0);
+    rmSync(join(common,"objects/info/alternates"));
+    rmSync(join(copyLink.kind === "worktree" ? copyLink.directory : "", "modules"),{recursive:true,force:true});
+
+    // Relinking a moved CCC working copy whose parent `folder` repo ALSO moved AND was already registered as another Repository:
+    // succeeds, syncs copy.repository to the new Repository ID (no split-brain), and inspect() works against the new common dir!
+    const movedRepo = at("moved-parent-repo"), movedCopy = at("moved-child-copy");
+    renameSync(folder,movedRepo);
+    renameSync(copy.path,movedCopy);
+    git(movedRepo,"worktree","repair",movedCopy);
+    git(movedCopy,"worktree","repair",movedRepo);
+    const otherProject = projects.open(movedRepo).project.id;
+    expect(repositories.list(otherProject).length).toBe(1);
+    await repositories.relink(project,copy.checkout,movedCopy);
+    const after = (await repositories.overview(project)).folders.find(f => f.checkout === copy.checkout)!;
+    expect(after.state).toBe("ready");
+    expect(after.path.toLowerCase()).toBe(realpathSync(movedCopy).toLowerCase());
+    const afterInspect = await repositories.inspect(project,copyId);
+    expect(afterInspect.unreadable).toEqual([]);
 });

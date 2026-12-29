@@ -287,4 +287,61 @@ export const parts = {
         await t.page.getByRole("button",{name:"단독 계정 메뉴"}).click();
         assert.equal(await t.page.getByRole("menuitem",{name:"다시 로그인"}).count(),0);
     },
+    async "add() stops on unsure accountApply, unstable login shows accurate blocked text, removing last account restores focus off hidden adding, checkedAt renders, system defers state.id clear while held, and tools aborts form on dispose (Batch 10A)"(t) {
+        // 1) add() stops before sessionStart when accountApply fails with unsure.
+        const list1 = {real:[{key:"k",runtime:"claude",email:"me@example.com",places:["default"],identified:true,usage:{state:"ready",windows:[{label:"5시간",remaining:80}],checkedAt:Date.now() - 60_000}}],
+            accounts:[],logins:[login("default",{stable:false,connected:false})],profiles:[profile("default")]};
+        await begin(t,list1,"docker");
+        // checkedAt renders in account row.
+        await t.page.locator(".account-left").getByText(/확인/).waitFor();
+        // Unstable login gives accurate blocked reason on "계정 연결".
+        await t.page.getByText("고급",{exact:true}).click();
+        assert.match(await t.page.locator('[data-key="connect:default"]').getAttribute("aria-description") ?? "",/아직 확인되지 않았습니다/);
+
+        await t.on("accountApply",{failure:{code:"unconfirmed",kind:"unsure"}});
+        await t.page.getByRole("button",{name:"계정 추가"}).click();
+        await t.page.getByRole("button",{name:"로그인 화면 열기"}).click();
+        await t.settle();
+        assert.equal((await t.calls("sessionStart")).length,0,"must not call sessionStart after unsure accountApply");
+
+        // 2) Removing last account while adding button has focus moves focus to .acct-list (not BODY).
+        const addBtn = t.page.locator('[data-key="add"]');
+        await addBtn.focus();
+        await t.on("accountList",{answer:{real:[],accounts:[],logins:[],profiles:[profile("default")]}});
+        await t.tell("account.changed");
+        await t.page.getByText("아직 로그인한 계정이 없습니다.").waitFor();
+        assert.equal(await t.page.evaluate(() => document.activeElement?.className),"acct-list");
+
+        // 3) System: new state.id while .sys-wrong button is held waits until mouse.up(); login switch disabled while busy.
+        const now = Date.now();
+        const sysState = (id,more = {}) => ({answer:{id,release:"1.0.0",startedAt:now,now,pid:1,node:"24",system:"linux",owner:{state:"running",release:"1.0.0",protocol:1},sessions:[],ended:0,login:"off",...more}});
+        await t.on("systemState",sysState("s1"));
+        await t.panel("system",{});
+        await t.on("systemLogin",{held:true});
+        const loginSwitch = t.page.getByRole("switch");
+        await loginSwitch.click();
+        assert.equal(await loginSwitch.isDisabled(),true,"login switch must be disabled while busy");
+        const loginCall = await t.open("systemLogin");
+        await t.fail(loginCall.number,{code:"busy",kind:"state",text:"바쁨"});
+        const closeNotice = t.page.locator(".sys-wrong").getByRole("button",{name:"닫기"});
+        await closeNotice.waitFor();
+        const box = await closeNotice.boundingBox();
+        await t.page.mouse.move(box.x + box.width / 2,box.y + box.height / 2);
+        await t.page.mouse.down();
+        await t.on("systemState",sysState("s2"));
+        await t.tell("system.update");
+        await t.settle();
+        assert.equal(await closeNotice.count(),1,"notice must not vanish while held down");
+        await t.page.mouse.up();
+        await t.settle();
+        assert.equal(await t.page.locator(".sys-wrong .ui-notice").count(),0,"notice clears after press ends");
+
+        // 4) Tools: hiding panel aborts open "파일 고르기" form dialog.
+        await t.on("toolList",{answer:{tools:[{tool:"claude",looked:[],found:{file:"/bin/claude",args:[],path:"/bin/claude",source:"path",version:"1.0.0"}}]}});
+        await t.panel("tools",{});
+        await t.page.getByRole("button",{name:"Claude 파일 고르기"}).click();
+        await t.page.locator("dialog[open]").waitFor();
+        await t.visible(false);
+        await t.page.locator("dialog[open]").waitFor({state:"detached"});
+    },
 };

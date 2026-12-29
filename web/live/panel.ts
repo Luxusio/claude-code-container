@@ -1,11 +1,12 @@
 import "./panel.css";
 import { createIntent } from "../app/change";
-import type { App, Panel, PanelModule, Scope } from "../app/contract";
+import { RequestError, type App, type Panel, type PanelModule, type Scope } from "../app/contract";
 import { createTexts } from "../app/drafts";
 import { page } from "../app/page";
 import { scopeOf } from "../app/where";
 import { createReading } from "../app/reading";
 import { button, empty, h, iconButton, input, loading, restFocus, select, setButton, setOptions, textarea, setTip } from "../ui";
+import { pressing } from "../ui/organisms/late";
 import { unsendable } from "../ui/atoms/input";
 import { addIcons } from "../ui/atoms/icon";
 import { takeInput } from "./input";
@@ -21,7 +22,7 @@ const sizes = {computer:{width:1280,height:800},phone:{width:390,height:844}};
 const none = {ended:"세션이 끝났습니다. 앱 화면은 실행 중인 세션에서만 볼 수 있습니다.",
     local:"컨테이너에서 실행하는 세션의 앱만 볼 수 있습니다. 이 세션은 이 컴퓨터에서 직접 실행됩니다.",
     older:"이 세션의 컨테이너는 화면을 보여 줄 수 없는 이전 버전입니다. 실행 환경에서 새로 만들면 볼 수 있습니다.",
-    "older-image":"이 컴퓨터의 이미지 ccc:latest가 오래되어 화면을 보여 줄 수 없습니다. 컨테이너만 교체하면 그대로이니, 먼저 CCC 소스 폴더에서 docker build -t ccc . 로 이미지를 새로 만들고 컨테이너를 교체하세요.",
+    "older-image":"이 컴퓨터의 이미지 ccc:latest가 오래되어 화면을 보여 줄 수 없습니다. 컨테이너만 교체하면 그대로이니, 먼저 CCC를 최신 버전으로 업데이트하거나 이미지를 새로 만든 뒤(소스 설치: docker build -t ccc .) 컨테이너를 교체하세요.",
     shared:"이 컨테이너는 컴퓨터의 네트워크를 함께 써서 AI가 브라우저로 연 페이지는 여기에 나오지 않습니다. 웹 앱은 그 주소를 이 컴퓨터의 브라우저에서 여세요. 리눅스 앱을 켜면 여기에서 보고 누를 수 있습니다."};
 /** Nothing tells when an app starts. Who waits for one before an empty panel sees it soon. */
 const looks = {waiting:3000,shown:15_000};
@@ -30,22 +31,37 @@ const endings: Record<string,string> = {taken:"다른 창에서 이 화면을 �
 const nameOf = (s: Screen) => s.title || s.address || (s.kind === "x11" ? "리눅스 화면" : "이름 없는 화면");
 
 export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: Scope): Panel => {
-    let scope = first, visible = false, chosen = "", view: View | undefined, shown = "", over = "";
+    let scope = first, visible = false, disposed = false, chosen = "", view: View | undefined, shown = "", over = "";
     let pointing = false, canInspect = false, spot: {at: Place; found: Spot | null} | undefined, sending = false;
-    const reading = createReading(app), {store} = page();
+    let failedOffline = false, closeFailed: (() => void) | undefined, dueList: {value: List | undefined} | undefined;
+    const clearFailed = () => { failedOffline = false; closeFailed?.(); closeFailed = undefined; };
+    const reading = createReading(app), {store,connection} = page();
+    const offOnline = connection.onChange(({online}) => {
+        if (online && failedOffline && !disposed) {
+            clearFailed();
+            over = "";
+            look();
+        }
+    });
     /** What to change in the app, by session. */
     const drafts = createTexts("live",(_,to) => { if (to === scope.session) words.value = drafts.known(to) ?? ""; });
     const problem = h("div"), nothing = h("div",{class:"live-nothing",hidden:true});
+    const nothingHeld = pressing(nothing,() => {
+        if (disposed || !dueList) return;
+        const next = dueList;
+        dueList = undefined;
+        draw(next.value);
+    });
     const canvas = h("canvas",{width:1280,height:800}), mark = h("i",{class:"live-mark",hidden:true});
     const field = textarea({bare:true,code:true,label:"앱 화면. 키보드 입력이 앱으로 갑니다. Shift와 Escape를 함께 누르면 나옵니다."});
     field.classList.add("live-keys");
     field.autocomplete = "off";
     const surface = h("div",{class:"live-screen"},canvas,mark,field), wait = h("div",{class:"live-wait"},loading("화면을 여는 중","fill")), ground = h("div",{class:"live-ground"},surface,wait);
-    const screens = select([],{label:"앱 화면 선택",onchange(id) { chosen = id; over = ""; look(); }});
+    const screens = select([],{label:"앱 화면 선택",onchange(id) { clearFailed(); chosen = id; over = ""; look(); }});
     const only = h("strong",{class:"live-name ui-clip"}), computer = sizeButton("computer","컴퓨터"), phone = sizeButton("phone","휴대폰");
     const size = h("span",{class:"live-sizes",hidden:true,attrs:{role:"group","aria-label":"화면 크기"}},computer,phone);
     const point = iconButton("aim","화면에서 고칠 곳 고르기",() => turn(!pointing));
-    const again = button("다시 열기",() => { over = ""; look(); restFocus(ground); },{kind:"main"}), why = h("p"), ended = h("div",{class:"live-ended",hidden:true},why,again);
+    const again = button("다시 열기",() => { clearFailed(); over = ""; look(); restFocus(ground); },{kind:"main"}), why = h("p"), ended = h("div",{class:"live-ended",hidden:true},why,again);
     const question = h("div",{class:"live-question",hidden:true,attrs:{role:"alertdialog","aria-label":"앱의 질문"}});
     const chip = h("span",{class:"live-chip",hidden:true}), chipText = h("span",{class:"ui-clip"});
     chip.append(chipText,iconButton("close","고른 곳 지우기",() => { pick(undefined); restFocus(write); }));
@@ -67,6 +83,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         // An open screen stays, also while its page moves on to another address.
         // Another one that takes its place opens by itself.
         if (!known.some(s => s.id === chosen)) { chosen = known[0]?.id ?? ""; over = ""; }
+        if (!chosen && nothingHeld()) { dueList = {value}; return; }
+        dueList = undefined;
         setOptions(screens,known.map(s => ({value:s.id,label:nameOf(s)})),chosen);
         screens.hidden = known.length < 2;
         only.hidden = known.length !== 1;
@@ -78,7 +96,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         if (!scope.session) nothing.replaceChildren(empty("세션을 선택하세요."));
         else if (value && !chosen) nothing.replaceChildren(value.reason === "older" ? empty(none.older,{action:{label:"실행 환경 열기",run:toContainer}})
             : empty(value.reason ? none[value.reason] : "AI가 브라우저나 리눅스 앱을 켜면 여기에서 같은 화면을 보고 직접 누를 수 있습니다.",!awaited(value) ? {} : {title:"켜져 있는 앱이 없습니다"}));
-        if (wasInside && !chosen) restFocus(nothing);
+        if (wasInside && !chosen) restFocus(nothing.hidden ? root : nothing);
         look();
     }
     /** The container of this session, which need not be the one of new sessions. */
@@ -86,6 +104,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const own = session();
         app.open("environments",own ? scopeOf(own) : {project:scope.project});
     }
+    const syncInert = () => { surface.inert = !question.hidden || !!over || !surface.classList.contains("ready") || !view; };
     /** Shows what is chosen, or nothing while nobody looks. */
     function look() {
         const wanted = visible && !over ? chosen : "";
@@ -93,8 +112,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         view?.stop();
         view = undefined;
         shown = wanted;
+        canvas.getContext("2d")?.clearRect(0,0,canvas.width,canvas.height);
         pick(undefined);
-        ask(null);
+        const droppedQuestion = ask(null);
         canInspect = false;
         size.hidden = true;
         surface.classList.remove("ready");
@@ -102,6 +122,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             const of = {project:scope.project!,session:scope.session!}, opened: View = openView(app,of,wanted,canvas,{
                 ready({resize,inspect,width,height}) {
                     if (view !== opened) return;
+                    clearFailed();
                     canInspect = inspect;
                     size.hidden = !resize;
                     drawSize(width < 600 && height > width ? "phone" : "computer");
@@ -110,11 +131,19 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                 },
                 question:q => { if (view === opened) ask(q); },
                 ended:reason => { if (view === opened) finish(endings[reason] ?? "앱 화면과 연결이 끊겼습니다."); },
-                failed(error) { if (view === opened) { finish("앱 화면을 열지 못했습니다."); app.failed(error); } },
+                failed(error) {
+                    if (view !== opened) return;
+                    failedOffline = error instanceof RequestError && error.code === "offline";
+                    finish("앱 화면을 열지 못했습니다.");
+                    closeFailed?.();
+                    closeFailed = undefined;
+                    app.failed(error,{onTold:close => { closeFailed = close; }});
+                },
             });
             view = opened;
         }
         drawState();
+        if (droppedQuestion && !wanted && visible) restFocus(nothing.hidden ? (body.hidden ? root : ground) : nothing);
     }
     function finish(text: string) {
         view = undefined;
@@ -122,9 +151,14 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         over = text;
         // Nothing can be pointed at any more, and the button for that is blocked.
         pointing = false;
-        ask(null);
+        pick(undefined);
+        size.hidden = true;
+        surface.classList.remove("ready");
+        canInspect = false;
+        const droppedQuestion = ask(null);
         void reading.refresh();
         drawState();
+        if (droppedQuestion) restFocus(ended.hidden ? ground : again);
     }
     function drawState() {
         const ready = surface.classList.contains("ready") && !!view, agent = ["claude","codex","antigravity"].includes(session()?.refs.runtime ?? "");
@@ -132,6 +166,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         ended.hidden = !over;
         why.textContent = over;
         write.hidden = !agent;
+        syncInert();
         setButton(point,{pressed:pointing,blocked:ready ? "" : "화면이 열리면 고를 수 있습니다."});
         surface.classList.toggle("pointing",pointing);
         words.placeholder = pointing ? "화면에서 고칠 곳을 누르세요" : "AI에게 고칠 점 말하기";
@@ -157,15 +192,15 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     }
     function drawWrite() { setButton(send,{busy:sending,blocked:unsendable(words.value,6000,"고칠 점을 입력하세요.")}); }
 
-    function ask(q: Question | null) {
+    function ask(q: Question | null): boolean {
         const answered = !q && question.contains(document.activeElement);
         question.hidden = !q;
-        surface.inert = !!q;
+        syncInert();
         if (!q) {
             question.replaceChildren();
             // The keyboard belongs to the app again.
-            if (answered && view) field.focus({preventScroll:true});
-            return;
+            if (answered && view) { field.focus({preventScroll:true}); return false; }
+            return answered;
         }
         const text = q.kind === "prompt" ? input({label:"답",value:q.value,max:4096}) : undefined;
         // Once: the app can ask the next question before a second press arrives, and nobody has read that one.
@@ -180,10 +215,12 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         question.replaceChildren(h("div",{},h("strong",{},q.kind === "beforeunload" ? "앱이 이 페이지에서 나갈지 묻습니다" : "앱이 묻습니다"),q.message && h("p",{},q.message),text),
             h("div",{class:"ui-actions"},q.kind !== "alert" && button("취소",() => answer(false)),yes));
         (text ?? yes).focus();
+        return false;
     }
     takeInput(surface,field,{send:(...inputs) => view?.send(...inputs),
         at(event) {
             const {left,top,width,height} = canvas.getBoundingClientRect(), inside = (n: number, end: number) => Math.max(0,Math.min(end - 1,Math.floor(n)));
+            if (!width || !height || !canvas.width || !canvas.height) return {x:0,y:0};
             return {x:inside((event.clientX - left) / width * canvas.width,canvas.width),y:inside((event.clientY - top) / height * canvas.height,canvas.height)};
         },
         picks(at) {
@@ -228,6 +265,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     return {...panel,dirty:() => drafts.written(),
         setScope(next) {
             if (next.session === scope.session && next.project === scope.project) return;
+            clearFailed();
+            dueList = undefined;
             scope = next;
             chosen = over = "";
             pointing = false;
@@ -236,5 +275,5 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             reading.moved();
         },
         setVisible(next) { visible = next; panel.setVisible(next); look(); },
-        dispose() { visible = false; drafts.end(); look(); panel.dispose(); root.replaceChildren(); }};
+        dispose() { disposed = true; visible = false; offOnline(); clearFailed(); dueList = undefined; drafts.end(); look(); panel.dispose(); root.replaceChildren(); }};
 };
