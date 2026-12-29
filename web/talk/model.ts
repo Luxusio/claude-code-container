@@ -57,7 +57,7 @@ export const failureOf = (why: Why, tool: string, runs: boolean) => ({
     other:tool + "가 답하지 못했습니다. 다시 보내고, 계속되면 까닭을 확인하세요."})[whyNow(why,runs)];
 
 /** A message that the user wrote here. `lost`: neither the server nor the conversation knows it any more. */
-export interface Own { id: string; text: string; at: number; sent: boolean; failed?: string; /** Only the terminal takes it. */ isCommand?: true; /** Where the user can do something about the failure. */ next?: Next; /** A session was opened for it, so its CLI begins with it, unless the user says something else there first. */ opens?: true;
+export interface Own { id: string; text: string; at: number; /** The last entry of the conversation that the page knew then. */ after?: string; sent: boolean; failed?: string; /** Only the terminal takes it. */ isCommand?: true; /** Where the user can do something about the failure. */ next?: Next; /** A session was opened for it, so its CLI begins with it, unless the user says something else there first. */ opens?: true;
     /** The one that the user had chosen for it, where a new session gets it. */ tool?: string;
     /** The server has taken it. */ arrived?: true; /** The session that was opened for it, or goes on with it. */ session?: string;
     /** An earlier page left it behind, so nobody waits for an answer to it any more. */ left?: true }
@@ -92,7 +92,7 @@ export function pending(own: Iterable<Own>, now: Pick<Answer,"said" | "entered" 
     for (const o of all) {
         const reach = now.said.find(s => s.id === o.id)?.reach;
         // One that waits or was refused is not in the conversation. An equal one is another message.
-        const isThere = !isApart(reach) && (has(o.text,o.at) || !reach && o.opens && o.sent && begins(o.at));
+        const isThere = !isApart(reach) && (has(o.text,o.at,o.after) || !reach && o.opens && o.sent && begins(o.at));
         if (!isThere && !reach && now.busy === false && isUnwritten(o,now) && Date.now() - o.at >= writesMs) { out.push({...o,state:"unwritten"}); continue; }
         if (isThere || !reach && now.entered.includes(o.id)) continue;
         out.push({...o,state:reach ?? (o.failed !== undefined ? "failed" : o.sent ? "unsure" : "sending")});
