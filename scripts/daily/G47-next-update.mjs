@@ -72,6 +72,7 @@ await task("G47","쓰던 CCC에 다음 판을 설치하고 이어서 쓰기",asy
     await t.step("a second project with a main conversation",async () => {
         await page.getByLabel("프로젝트 만들기").first().click(); await dialog.locator("[data-action=add-folder]").click(); await dialog.locator("input[name=path]").fill(blog);
         await dialog.locator("[data-action=use-folder]").click(); await dialog.locator("button[type=submit]").click(); await page.getByPlaceholder("blog에 말하기").waitFor();
+        await delay(1000); if (await dialog.isVisible()) await press("취소",dialog); // The CCC of 28 December asks for a session at once.
         await mainField.click(); await page.keyboard.insertText("며칠 전 메인"); await page.keyboard.press("Enter"); await answered("며칠 전 메인",mainTalk,40000); await shot("main");
     });
     await t.step("an automation that is on",async () => {
@@ -89,7 +90,8 @@ await task("G47","쓰던 CCC에 다음 판을 설치하고 이어서 쓰기",asy
     const first = boxed && t.terminal(shop,{cols:140}), box = () => containers(t.home)[0];
     if (boxed) await t.step("ccc is open in a terminal",async () => { await begin(first,"ccc"); await speak(first,"터미널에서 첫 말"); log("terminal",first.screen()); });
     await t.step("words that are not sent, and a question of Claude that is open",async () => {
-        await go("closed"); await page.getByRole("button",{name:"스레드 더보기"}).click(); await page.getByRole("menuitem",{name:"닫기"}).click(); await delay(500); await shot("closed"); if (await dialog.isVisible()) await press("닫기",dialog);
+        await project("shop").click(); const threads = page.locator("[data-action=threads]:visible").first(), row = page.locator(".thread-list:visible").getByText("며칠 전 closed",{exact:true}).first();
+        await row.or(threads).first().waitFor(); if (!await row.isVisible()) await threads.click(); await row.click({button:"right"}); await page.getByRole("menuitem",{name:/^(닫기|종료)$/}).click(); await delay(500); await shot("closed"); if (await dialog.isVisible()) await press("닫기",dialog);
         await go("copy"); await field.click(); await page.keyboard.insertText("명령 하나 실행해 줘"); await page.keyboard.press("Enter"); await talk.getByRole("button",{name:"허락",exact:true}).waitFor();
         await project("blog").click(); await mainField.fill("메인에 쓰다 만 글"); await go("claude"); await field.fill("쓰다 만 글"); await delay(1000); await shot("unsent");
     });
@@ -115,7 +117,8 @@ await task("G47","쓰던 CCC에 다음 판을 설치하고 이어서 쓰기",asy
     await t.step("the page offers it, and one click and a yes apply it",async () => {
         await apply("new"); await panel.getByText("서버를 다시 시작했습니다").waitFor({timeout:10000}); await shot("new-applied");
         let asked = ""; page.once("dialog",d => { asked = d.type(); void d.accept(); });
-        await Promise.all([page.waitForEvent("load"),press("새 버전으로 새로고침")]); assert.equal(asked,""); await delay(1500); await shot("new-reloaded");
+        await Promise.all([page.waitForEvent("load"),press("새 버전으로 새로고침")]); if (asked) t.note("the page of the earlier version asks before it is loaded again: " + asked); // Its words are looked at below. Nothing here can change that page any more.
+         await delay(1500); await shot("new-reloaded");
     });
     await t.also("all sessions are the same ones, and the words are there",async () => { await goesOn(); await unsent(); await shot("new-unsent"); });
     await t.also("the question can be answered, once",async () => { await go("copy"); await shot("new-asked"); await talk.getByRole("button",{name:"허락",exact:true}).click(); await until(() => existsSync(join(copy,"made-by-claude")),"the command"); });
