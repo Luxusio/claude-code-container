@@ -92,6 +92,8 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     /** Stands only until the server has answered or the session is known to be over. */
     const early = notNow("아직 연결하는 중이라 입력을 받지 않았습니다. 화면이 나온 뒤 다시 입력하세요.");
     const earlyPaste = notNow("아직 연결하는 중이라 붙여넣거나 파일을 넣을 수 없습니다. 화면이 나온 뒤 다시 시도하세요.");
+    const pipeOnly = notNow("위임 작업의 출력입니다. 입력할 수 없습니다.");
+    const pipePaste = notNow("입력할 수 없는 출력 전용 세션에는 붙여넣을 수 없습니다.");
     const awaited = ({state,answered}: TerminalStatus) => !answered && ["connecting","running"].includes(state);
     /** Keys wait for the first answer and go to the program then, or what follows would arrive there without its beginning. Without a server nothing waits. */
     const waits = (s: TerminalStatus) => interactive && s.connected && awaited(s);
@@ -100,7 +102,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     function tell(change: Partial<TerminalStatus>) {
         if (disposed) return;
         const next = {...status,...change};
-        if ((next.note === early || next.note === earlyPaste) && !awaited(next)) next.note = undefined;
+        if ((next.note === early || next.note === earlyPaste || next.note === pipeOnly) && !awaited(next)) next.note = undefined;
         if (JSON.stringify(next) === JSON.stringify(status)) return;
         status = next;
         // Switching this off would drop a syllable that is still being composed, so change it only when needed.
@@ -146,7 +148,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     });
     const rowHeight = () => (root.querySelector(".xterm-screen")?.clientHeight ?? 0) / term.rows;
     const takes = () => status.owner && status.state === "running";
-    const refused = () => { tell({note:awaited(status) ? earlyPaste : notNow("실행 중이고 이 창에서 입력하는 세션에만 붙여넣을 수 있습니다.")}); };
+    const refused = () => { tell({note:!interactive ? pipePaste : awaited(status) ? earlyPaste : notNow("실행 중이고 이 창에서 입력하는 세션에만 붙여넣을 수 있습니다.")}); };
     /** Pictures reach the program as a path, in the order of the user. Other files have no such way here. */
     function give(files: readonly Blob[]) {
         const images = files.filter(isImage);
@@ -225,8 +227,8 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     },{passive:false});
     // Every other state in which keys are not taken has its own note.
     root.addEventListener("keydown",event => {
-        const writes = event.key.length === 1 || event.key === "Enter";
-        if (writes && awaited(status) && !types(status)) tell({note:early});
+        const writes = (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) || event.key === "Enter";
+        if (writes && awaited(status) && !types(status)) tell({note:interactive ? early : pipeOnly});
     },true);
 
     // xterm puts selected text into its input field, for the menu of the right mouse button. What an input method writes there replaces that text,

@@ -513,4 +513,42 @@ export const parts = {
         await t.page.keyboard.type("a");
         await undelivered.waitFor({state:"detached"});
     },
+    async "non-interactive pipe session reports read-only on early keys/paste without duplicating banner (Step 4 A#20)"(t) {
+        // A#20: Pipe session with held sessionRead -> typing and pasting report read-only (never "아직 연결하는 중이라"), and answering leaves single read-only banner.
+        await t.on("sessionRead",{held:true});
+        await t.surface(shell("pipe1",{mode:"pipe",origin:"agent"}));
+        const pipeRead = await t.open("sessionRead");
+        await field(t).focus();
+        await t.page.keyboard.type("a");
+        await t.page.getByText("위임 작업의 출력입니다. 입력할 수 없습니다.").waitFor();
+        assert.equal(await t.page.getByText(/아직 연결하는 중이라/).count(),0,"pipe session must never say still connecting on keydown");
+        await t.page.evaluate(() => {
+            const screen = document.querySelector(".term-screen");
+            const clipboardData = new DataTransfer();
+            clipboardData.setData("text/plain","hello");
+            screen.dispatchEvent(new ClipboardEvent("paste",{clipboardData,bubbles:true,cancelable:true}));
+        });
+        await t.page.getByText("입력할 수 없는 출력 전용 세션에는 붙여넣을 수 없습니다.").waitFor();
+        assert.equal(await t.page.getByText(/아직 연결하는 중이라/).count(),0,"pipe session must never say still connecting on paste");
+        // Type again so pipeOnly is active right before sessionRead answers, then verify no duplicate "위임 작업의 출력입니다." banner!
+        await t.page.keyboard.type("b");
+        await t.answer(pipeRead.number,output("작업 출력\r\n",{owner:false}));
+        await t.settle();
+        assert.equal(await t.page.getByText("위임 작업의 출력입니다. 입력할 수 없습니다.").count(),1,"pipeOnly note clears on answer so standing banner is not duplicated");
+    },
+    async "Codex trust prompt clears .opening after clear-screen-only output (Step 4 A#21)"(t) {
+        // A#21: Codex trust prompt followed ONLY by clear-screen (no subsequent text) clears .opening after grace window.
+        await t.on("sessionResize",{answer:{}});
+        const prompt = ["Trust this folder?","","1. Trust and continue","2. Back"].join("\r\n");
+        await t.on("sessionRead",{held:true});
+        await t.surface(shell("codex-clear",{refs:{runtime:"codex",environment:"local",cwdRef:"c"}}));
+        await t.answer((await t.open("sessionRead")).number,output(prompt,{cursor:prompt.length,end:prompt.length}));
+        await t.page.getByText("Codex가 이 폴더를 믿어도 되는지 묻습니다").waitFor();
+        const r2 = await t.open("sessionRead");
+        const clearOnly = "\x1b[2J\x1b[H";
+        await t.answer(r2.number,output(clearOnly,{cursor:prompt.length + clearOnly.length,end:prompt.length + clearOnly.length}));
+        await t.page.waitForTimeout(1600);
+        assert.equal(await t.page.locator(".opening").isVisible(),false,".opening must hide after clear-screen-only answer");
+        assert.equal(await t.page.locator(".opening").innerText(),"",".opening must be cleared");
+    },
 };

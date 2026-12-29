@@ -307,7 +307,7 @@ export function createAssistant(ports: Ports) {
         const request = entry.request === undefined ? undefined : log.find(entry.request);
         return request?.kind === "user" ? {id:entry.id,session:entry.session,request:request.id,text:said(request.text),at:entry.at} : undefined;
     }
-    const isTime = () => mayOffer(log.entries().flatMap(e => e.kind === "offer" ? [e] : []).at(-1),now());
+    const isTime = () => !link?.offer && mayOffer(log.entries().flatMap(e => e.kind === "offer" ? [e] : []).at(-1),now());
 
     return {
         cli,

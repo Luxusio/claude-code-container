@@ -192,18 +192,20 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         void app.change({about:"그림에 단 의견",of,done:() => undefined,run:send => send("talkMark",{project:of.project,file:mark.file,pins:mark.pins})}).catch(() => undefined);
     }
     /** The conversation that is drawn here. */
-    let here = "";
+    let here = "", showing = false, mergedWhileShowing = false;
     // What is on screen has only another name, so nobody is disturbed who is typing.
     const moved: Moved = (from,to) => {
         if (opening?.key === from) opening = {...opening,key:to};
         if (here === from) here = to;
         if (here !== to) return;
-        if (field.value !== room().draft) field.value = room().draft;
-        if (from === to) { late(drawFiles); late(redraw); }
+        if (showing) { mergedWhileShowing = true; return; }
+        if (field.value !== room().draft) { field.value = room().draft; ready(); }
+        late(drawFiles);
+        late(redraw);
     };
     conversations.views.add(moved);
     const cards = new Map<string,{key: string; element: HTMLElement}>(), pictures = new Map<string,Promise<string | undefined>>();
-    let session: Session | undefined, opening: Opening | undefined, visible = false, takesWords = false, shut = false, asking: AbortController | undefined;
+    let session: Session | undefined, opening: Opening | undefined, visible = false, takesWords = false, shut = false, openingPicture = false, asking: AbortController | undefined;
     const log = h("div",{class:"talk-log",tabIndex:0,attrs:{role:"log","aria-label":"대화"}}), status = h("span",{class:"talk-status",attrs:{role:"status"}});
     const stop = button("멈추기",() => act("멈추기","talkStop",{}),{kind:"quiet"}), look = button("터미널에서 답하기",acts.terminal);
     const files = h("div",{class:"talk-files",hidden:true,attrs:{role:"group","aria-label":"함께 보낼 파일"}});
@@ -282,7 +284,8 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         for (let first = true, pause = 1000; !signal.aborted; first = false) {
             try {
                 // The answer leaves out what has not changed since then.
-                const before = held().answer, answer = await app.request<Answer>("talkRead",{project:of.project,session:of.id,...(before ? {known:before.state} : {}),wait:first ? 0 : waitMs},signal);
+                const before = held().answerSession === of.id ? held().answer : undefined;
+                const answer = await app.request<Answer>("talkRead",{project:of.project,session:of.id,...(before ? {known:before.state} : {}),wait:first ? 0 : waitMs},signal);
                 if (signal.aborted) return;
                 const mine = held();
                 mine.answer = {...answer,entries:answer.entries ?? before?.entries ?? [],more:answer.more ?? before?.more,missed:answer.missed ?? before?.missed,asks:answer.asks ?? before?.asks,shown:answer.shown ?? before?.shown};
@@ -534,14 +537,14 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     }
     /** What did not arrive. With an id that the server may have, the same is asked for once more, and nothing has to be taken back.
      *  Otherwise it is a new message, and the old one goes first: if it cannot be taken back, nothing is said. */
-    async function repeat(own: ReturnType<typeof pending>[number], to: Target, ended: boolean) {
+    function repeat(own: ReturnType<typeof pending>[number], to: Target, ended: boolean) {
         if (repeating.has(own.id)) return;
         repeating.add(own.id);
-        try {
+        return (async () => {
             if (own.state === "failed") { await say(own.id,own.text,to,own.mark); return; }
             const mark = own.mark;
             if (await takeBack(own,to,ended)) await sayNew(own.text,to,mark);
-        } finally { repeating.delete(own.id); }
+        })().finally(() => { repeating.delete(own.id); });
     }
     const bytesOf = (data: string) => Uint8Array.from(atob(data),c => c.charCodeAt(0));
     const urlOf = (path: string, project = about().project) => {
@@ -621,23 +624,32 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             async function open() {
                 if (loading) return;
                 if (failed) { await loadThumb(true); return; }
-                const forHere = here, ofTarget = target(), targetProject = ofTarget.of.project, to = receiver(from,ofTarget);
-                const urls = await Promise.all(all.map(p => urlOf(p.path,targetProject))), there = all.flatMap((p,i) => urls[i] ? [{...p,url:urls[i]!}] : []);
-                const index = there.findIndex(p => p.path === path);
-                if (disposed || here !== forHere || index < 0) return;
-                const shown = typeof isShown === "function" ? isShown() : isShown;
-                openPictures(app,there.map(p => {
-                    const key = keyOf(p.path), draft = drafts.of(key);
-                    return {key,name:nameOf(p.path),url:p.url,pins:p.pins,draft,shown};
-                }),index,to,drafts.save,() => { if (!disposed) goOn(place,log,log); });
+                if (openingPicture) return;
+                openingPicture = true;
+                try {
+                    const forHere = here, ofTarget = target(), targetProject = ofTarget.of.project, to = receiver(from,ofTarget);
+                    const urls = await Promise.all(all.map(p => urlOf(p.path,targetProject))), there = all.flatMap((p,i) => urls[i] ? [{...p,url:urls[i]!}] : []);
+                    const index = there.findIndex(p => p.path === path);
+                    if (disposed || here !== forHere || index < 0 || document.querySelector?.("dialog.talk-viewer[open]")) return;
+                    const shown = typeof isShown === "function" ? isShown() : isShown;
+                    openPictures(app,there.map(p => {
+                        const key = keyOf(p.path), draft = drafts.of(key);
+                        return {key,name:nameOf(p.path),url:p.url,pins:p.pins,draft,shown};
+                    }),index,to,drafts.save,() => { if (!disposed) goOn(place,log,log); });
+                } finally { openingPicture = false; }
             }
             sizes?.observe(place);
             void loadThumb();
             return place;
         });
     }
-    const file = (path: string, size?: number) => bare({class:"talk-file",tip:nameOf(path),onclick:() => { openFile(app,nameOf(path),async () => { const {data} = await app.request<{data?: string}>("talkFile",{project:about().project,path}); return data === undefined ? undefined : bytesOf(data); }); }},
-        icon("file"),h("span",{class:"clip"},nameOf(path)),size !== undefined && h("small",{},sizeOf(size)));
+    const file = (path: string, size?: number) => {
+        const place = bare({class:"talk-file",tip:nameOf(path),data:{key:"file " + keyOf(path)},onclick:() => {
+            const ofProject = about().project;
+            openFile(app,nameOf(path),async () => { const {data} = await app.request<{data?: string}>("talkFile",{project:ofProject,path}); return data === undefined ? undefined : bytesOf(data); },() => { if (!disposed) goOn(place,log,log); });
+        }},icon("file"),h("span",{class:"clip"},nameOf(path)),size !== undefined && h("small",{},sizeOf(size)));
+        return place;
+    };
     function given({files,caption,by}: ShownNow) {
         const seen = files.filter(f => isPicture(f.name)).map(f => ({path:pathOf(f),pins:f.pins ?? []})), others = files.filter(f => !isPicture(f.name)), source = by === undefined ? undefined : acts.source?.(by);
         return h("figure",{class:"talk-shown"},seen.length > 0 && h("div",{class:"talk-row"},...inRow(seen,by,true)),others.length > 0 && h("div",{class:"talk-row"},...others.map(f => file(pathOf(f),f.size))),
@@ -752,7 +764,11 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                 ? (ownSession ? () => { choose(ownSession.id,"terminal"); app.select({project:ownSession.project,session:ownSession.id}); } : undefined)
                 : acts.terminal;
             put("own:" + own.id,own.state + dead + other + checking + (ownSession?.id ?? "") + (ownSession?.state ?? "") + canSay + effectiveBegins + waits + (runs && listens) + effectiveLoaded + starting + opening?.held + (own.failed ?? "") + busy + runtime + hasSession,() => {
-                const drop = button("지우기",async () => { if (await takeBack(own,target(),dead)) draw(); },{kind:"quiet",data:{key:"drop " + own.id}});
+                const drop = button("지우기",() => {
+                    if (repeating.has(own.id)) return;
+                    repeating.add(own.id);
+                    return takeBack(own,target(),dead).then(ok => { if (ok) draw(); }).finally(() => { repeating.delete(own.id); });
+                },{kind:"quiet",data:{key:"drop " + own.id}});
                 const again = canSay && button(own.state === "kept" ? "보내기" : "다시 보내기",() => repeat(own,target(),dead),{kind:"quiet",data:{key:"again " + own.id}});
                 const note = own.state === "failed" ? [own.failed!,!own.isCommand && nextButton(app,own.next,place()),own.isCommand ? hasSession && button("터미널 열기",acts.terminal,{kind:"quiet",data:{key:"terminal " + own.id}}) : again,drop] : dead ? ["답하기 전에 프로그램이 끝났습니다. 터미널에 까닭이 남아 있습니다.",openDead && button("까닭 보기",openDead,{kind:"quiet",data:{key:"terminal " + own.id}}),again,drop] : (own.state === "unsure" || own.state === "sending") && effectiveBegins ? [waits ? "터미널에서 먼저 답하면 전달됩니다." : "시작하면 전달합니다."] : own.state === "unsure" ? (effectiveLoaded ? ["전달됐는지 확인하지 못했습니다.",again,drop] : ["보내는 중"])
                     : own.state === "refused" ? [refusedText,hasSession && button("터미널 열기",acts.terminal,{kind:"quiet",data:{key:"terminal " + own.id}}),again,drop]
@@ -931,16 +947,12 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         written(id: string) { const mine = rooms.known(keyOfSession(id)); return !!mine && isLeft(mine); },
         known:(id: string) => !!rooms.known(keyOfSession(id))?.answer?.entries?.length,
         show(next: Session | undefined, shown: boolean, focus = false, as?: Opening) {
-            if (next && as) conversations.shows(next.id,as.key);
             const key = as?.key ?? (next ? keyOfSession(next.id) : ""), other = key !== here, appears = root.hidden && shown;
             if ((other || !shown) && here && !root.hidden) rooms.of(here).at = back ?? reading();
             if (other || !shown) drop();
             session = next;
             opening = as;
             here = key;
-            // The user may have written or sent something at another place since.
-            if (!other && appears) refresh();
-            if (next && key === next.id) room().project = next.project;
             field.placeholder = as?.placeholder ?? "무엇을 할까요?";
             if (tools.firstElementChild !== (as?.tools ?? null)) tools.replaceChildren(...(as?.tools ? [as.tools] : []));
             tools.hidden = !as?.tools;
@@ -951,13 +963,19 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                 shownIds.clear();
                 cards.clear();
                 log.replaceChildren();
-                refresh();
             }
+            showing = true;
+            mergedWhileShowing = false;
+            try { if (next && as) conversations.shows(next.id,as.key); }
+            finally { showing = false; }
+            // The user may have written or sent something at another place since.
+            if (other || appears || mergedWhileShowing) refresh();
+            if (next && key === next.id) room().project = next.project;
             sync();
             drawOwn();
             if (other || appears) { back = room().at; gestured = false; }
             if (other || appears) draw(back === undefined); else if (next || as) late(redraw);
-            if (focus && shown && !compose.hidden) field.focus();
+            if (focus && !root.hidden) { if (!compose.hidden) field.focus(); else restFocus(log); }
         },
         setVisible(next: boolean) { visible = next; if (!next) drop(); if (next && (session || opening)) refresh(); sync(); if (next) draw(); },
         /** The conversation has another key from now on, for example because its tool only now named it. */

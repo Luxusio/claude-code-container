@@ -23,13 +23,18 @@ export type ShownNow = Omit<Shown,"files"> & {files: (ShownFile & {pins?: Pin[]}
 export function createShown(ports: Ports) {
     /** Only this server writes the file, and a page that waits asks for it again and again. */
     const known = new Map<string,ShownState>(), inflight = new Map<string,Promise<Shown>>();
+    let rev = 0;
+    const versions = new Map<string,number>();
     function stateOf(project: string) {
         const state = known.get(project) ?? ports.store(project).read();
         known.set(project,state);
         return state;
     }
     function update(project: string, change: (state: ShownState) => void) {
-        try { ports.store(project).update(change); } finally { known.delete(project); }
+        try {
+            ports.store(project).update(change);
+            versions.set(project,++rev);
+        } finally { known.delete(project); }
     }
     return {
         async show(project: string, session: string, paths: string[], caption: string | undefined, id = ports.id()) {
@@ -79,6 +84,7 @@ export function createShown(ports: Ports) {
             for (const project of ports.family(from)) if (stateOf(project).shown.some(s => s.files.some(f => f.id === file))) { found = true; markIn(project,file,pins); }
             return found;
         },
+        version:(project: string) => versions.get(project) ?? 0,
     };
     function markIn(project: string, file: string, pins: Pin[]) {
         update(project,s => { s.pins[file] = [...s.pins[file] ?? [],...pins].slice(-100); });

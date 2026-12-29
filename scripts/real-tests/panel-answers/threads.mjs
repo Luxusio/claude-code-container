@@ -891,4 +891,74 @@ export const parts = {
         const unsays = await t.calls("talkUnsay");
         assert.equal(unsays.at(-1).params.session,"s2","must unsay carried message from s2, not s1");
     },
+    async "threads keeps focus on hidden-compose open, preserves AskUserQuestion typing across updates, keeps prepare focus on resize, and wraps long decision topics (Step 4 A#12, A#13, A#17, A#19)"(t) {
+        // A#12: Opening an elsewhere or gone thread (hidden compose) lands focus on .thread-open [role="log"], NOT BODY.
+        const elsewhere = thread("e1",{open:true,runs:false,title:"외부 스레드"});
+        const gone = thread("g1",{gone:true,title:"기록 없는 스레드"});
+        const ask = {id:"ask-1",tool:"AskUserQuestion",about:{},choices:[{question:"어느 방식?",options:[{label:"직접",description:"직접 입력"}],many:false}]};
+        const waitingThread = thread("w1",{state:"waiting",title:"질문 스레드",session:"sw1",text:"원래 문구",asks:[ask]});
+        const decision = {id:"d1",topic:"A".repeat(120),text:"결정 본문",at:1};
+        const {news,beside} = await begin(t,read([elsewhere,gone,waitingThread],{decisions:[decision]}));
+        await t.on("threadTalk",{answer:{entries:[entry("1","기존 대화")]}});
+        const rowE = t.page.locator('.thread-list [data-thread="e1"]');
+        await rowE.focus();
+        await t.page.keyboard.press("Enter");
+        await beside.waitFor();
+        await t.settle();
+        assert.equal(await t.page.evaluate(() => document.activeElement?.getAttribute("role")),"log","elsewhere thread must focus log, not BODY");
+        await beside.getByRole("button",{name:"스레드 목록"}).click();
+        const rowG = t.page.locator('.thread-list [data-thread="g1"]');
+        await rowG.focus();
+        await t.page.keyboard.press("Enter");
+        await beside.waitFor();
+        await t.settle();
+        assert.equal(await t.page.evaluate(() => document.activeElement?.getAttribute("role")),"log","gone thread must focus log, not BODY");
+        await beside.getByRole("button",{name:"스레드 목록"}).click();
+
+        // A#13: Typing in AskUserQuestion input inside .thread-asks survives text/why & title updates on the same ask.id; blur applies title; removing ask moves focus to main log.
+        const askInput = t.page.locator(".thread-asks input").first();
+        await askInput.waitFor();
+        await askInput.focus();
+        await askInput.fill("답변 입력 중");
+        await t.page.evaluate(() => { window.__askInputBefore = document.activeElement; });
+        await news(read([elsewhere,gone,{...waitingThread,title:"바뀐 제목",text:"바뀐 문구"}],{decisions:[decision]}));
+        const keptInput = await t.page.evaluate(() => window.__askInputBefore === document.activeElement && document.activeElement?.value === "답변 입력 중");
+        assert.equal(keptInput,true,"AskUserQuestion input must keep exact DOM node and value across updates on same ask.id");
+        // Blur -> deferred title update flushes!
+        await t.page.getByRole("tab",{name:"스레드"}).focus();
+        await t.settle();
+        await t.page.locator(".thread-asks").getByText("바뀐 제목").waitFor();
+        // Focus back into askInput, then remove ask -> card detaches and focus lands on main log (not BODY).
+        await t.page.locator(".thread-asks input").first().focus();
+        await news(read([elsewhere,gone,{...waitingThread,state:"working",asks:[]}],{decisions:[decision]}));
+        assert.equal(await t.page.locator(".thread-asks input").count(),0);
+        assert.equal(await t.page.evaluate(() => document.activeElement?.closest(".thread-main") !== null),true,"removing active ask moves focus to main log");
+
+        // A#19: Long unbroken decision topic wraps inside 360px side column without horizontal overflow.
+        await t.page.getByRole("tab",{name:"결정 사항"}).click();
+        const topicEl = t.page.locator(".thread-decision b").first();
+        await topicEl.waitFor();
+        const topicOverflow = await topicEl.evaluate(b => ({
+            parent:b.parentElement.scrollWidth > b.parentElement.clientWidth + 1,
+            rect:b.getBoundingClientRect().right > b.parentElement.getBoundingClientRect().right + 1,
+        }));
+        assert.deepEqual(topicOverflow,{parent:false,rect:false},"long unbroken decision topic must wrap inside container");
+
+        // A#17: Thread prepare card keeps focus on "보내지 않기" when viewport resizes across 840px container breakpoint.
+        await t.page.getByRole("tab",{name:"스레드"}).click();
+        await t.page.locator('.thread-list [data-thread="w1"]').click();
+        await t.on("threadSay",{failure:{code:"environment-not-ready",text:"준비되지 않았습니다."}});
+        const besideField = beside.getByLabel("세션에 할 말");
+        await besideField.fill("작업 시작");
+        await besideField.press("Enter");
+        const cancelPrep = t.page.getByRole("button",{name:"보내지 않기"}).first();
+        await cancelPrep.waitFor();
+        await cancelPrep.focus();
+        await t.page.setViewportSize({width:700,height:800});
+        await t.settle();
+        assert.equal(await cancelPrep.evaluate(e => e === document.activeElement),true,"prepare button keeps focus when resizing below 840px");
+        await t.page.setViewportSize({width:1200,height:800});
+        await t.settle();
+        assert.equal(await cancelPrep.evaluate(e => e === document.activeElement),true,"prepare button keeps focus when resizing back above 840px");
+    },
 };

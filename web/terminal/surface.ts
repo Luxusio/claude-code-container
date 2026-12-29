@@ -73,10 +73,7 @@ export function createSurface(app: App, sent: () => void = () => undefined, open
             if (!session || !held()) return;
             const {text,end} = view!.screen(), next = openingQuestion(session.refs.runtime,text), reviews = listsHooks(text);
             // Between two screens there can be nothing for a moment.
-            if (question && !text.trim()) {
-                if (again && !blank) { look(true,true); return; }
-                if (!again) return;
-            }
+            if (question && !text.trim() && !blank) { look(again,true); return; }
             const answered = question && !next;
             // Codex shows its start for a moment before its list of hooks as well. Only what stays tells that the conversation begins.
             if (answered && !reviews && !again) { explained.hidden = true; look(true); return; }

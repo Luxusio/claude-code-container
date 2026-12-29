@@ -320,16 +320,21 @@ it("marks gone threads as lost and surfaces thread container preparation cards w
         while (cur) { if (cur.hidden) return false; cur = (cur as unknown as {parent?: StandInElement}).parent; }
         return true;
     };
-    const origProto = StandInElement.prototype as unknown as {checkVisibility?: () => boolean; append: (...nodes: (StandInElement | string)[]) => void};
-    const prevCheck = origProto.checkVisibility, prevAppend = origProto.append;
+    const origProto = StandInElement.prototype as unknown as {checkVisibility?: () => boolean; append: (...nodes: (StandInElement | string)[]) => void; insertBefore: (node: StandInElement, next: StandInElement | null) => StandInElement};
+    const prevCheck = origProto.checkVisibility, prevAppend = origProto.append, prevInsert = origProto.insertBefore;
     const prevParentDesc = Object.getOwnPropertyDescriptor(StandInElement.prototype,"parentElement");
     origProto.checkVisibility = function(this: StandInElement) { return vis(this); };
+    const detach = (n: StandInElement) => {
+        const old = (n as unknown as {parent?: StandInElement}).parent;
+        if (old) old.children = old.children.filter(c => c !== n);
+    };
     origProto.append = function(this: StandInElement, ...nodes: (StandInElement | string)[]) {
-        for (const n of nodes) if (typeof n !== "string") {
-            const old = (n as unknown as {parent?: StandInElement}).parent;
-            if (old) old.children = old.children.filter(c => c !== n);
-        }
+        for (const n of nodes) if (typeof n !== "string") detach(n);
         prevAppend.call(this,...nodes);
+    };
+    origProto.insertBefore = function(this: StandInElement, node: StandInElement, next: StandInElement | null) {
+        detach(node);
+        return prevInsert.call(this,node,next);
     };
     Object.defineProperty(StandInElement.prototype,"parentElement",{get() { return (this as unknown as {parent?: StandInElement}).parent ?? null; },configurable:true});
     try {
@@ -353,6 +358,7 @@ it("marks gone threads as lost and surfaces thread container preparation cards w
     } finally {
         origProto.checkVisibility = prevCheck;
         origProto.append = prevAppend;
+        origProto.insertBefore = prevInsert;
         if (prevParentDesc) Object.defineProperty(StandInElement.prototype,"parentElement",prevParentDesc);
         else delete (StandInElement.prototype as unknown as Record<string,unknown>).parentElement;
         page.view.dispose();
@@ -438,4 +444,148 @@ it("keeps explicit AI choice if threadRead fails after switching AI, and clears 
     view.setVisible(true);
     await vi.waitFor(() => { expect(picker.value).toBe("codex"); });
     view.dispose();
+});
+
+it("guards out-of-order threadRead, migrates thread id in ensureRead, stops threadTalk failure loop, and avoids spinner on gone main (Step 4 A#10, A#11, A#15, A#16)", async () => {
+    standInPage();
+    vi.stubGlobal("Node",StandInElement);
+    vi.stubGlobal("HTMLElement",StandInElement);
+    vi.stubGlobal("window",Object.assign(new EventTarget(),{setTimeout,clearTimeout}));
+    const storage = new Map<string,string>();
+    vi.stubGlobal("localStorage",{
+        getItem:(k: string) => storage.get(k) ?? null,
+        setItem:(k: string, v: string) => { storage.set(k,v); },
+        removeItem:(k: string) => { storage.delete(k); },
+    });
+    const create = document.createElement.bind(document);
+    Object.assign(document,{activeElement:null,removeEventListener() {},createElement:(tag: string) => Object.assign(create(tag),{toggleAttribute() {}})});
+    const project = {id:"p-step4-a",name:"p-step4-a",checkouts:[{id:"c",path:"/p-step4-a",state:"ready"}]};
+    const listeners = new Set<() => void>();
+    setPage({store:{
+        on:(fn: () => void) => { listeners.add(fn); return () => listeners.delete(fn); },
+        load:async () => undefined,loadSessions:async () => undefined,
+        projects:() => [project],project:() => project,session:() => undefined,sessions:() => [],
+        rows:() => ({active:[],archived:[]}),options:() => ({defaultTool:"claude",missing:[]}),
+    },connection:{onChange:() => () => undefined}} as never);
+
+    // A#10 + A#11: Hold first threadRead (seq 1); send a message triggering ensureRead (seq 2) with newer tool "codex" and thread migration s1 -> conv1;
+    // then resolve seq 1 with stale "claude" -> UI & cache MUST keep seq 2 ("codex") and migrate thread draft/open id!
+    let resolveRead1!: (v: unknown) => void;
+    let threadReadCount = 0;
+    const sent: Record<string,unknown>[] = [];
+    const failed = vi.fn();
+    let threadTalkCount = 0, failTalk = true;
+    const change = createChange({allow:async () => false,isRead:a => a === "threadRead" || a === "talkRead" || a === "threadTalk",failed:vi.fn(),say:vi.fn(),send:(async (_a: string, params?: Record<string,unknown>) => {
+        sent.push(params ?? {});
+        return {session:"s-new",project:"p-step4-a"};
+    }) as Send,tell() {},projectName:() => undefined});
+    const app = {
+        select:vi.fn(),failed,say:vi.fn(),
+        change:(wanted: Change<unknown>) => change({...wanted,shown:() => true}),
+        onEvents:() => () => undefined,
+        request:async (action: string, params?: {thread?: string}, signal?: AbortSignal) => {
+            if (action === "talkRead") return new Promise((_,reject) => { signal?.addEventListener("abort",() => reject(new RequestError("aborted","aborted"))); });
+            if (action === "threadRead") {
+                threadReadCount++;
+                if (threadReadCount === 1) return new Promise(done => { resolveRead1 = done; });
+                return {
+                    main:{session:"s-codex",conversation:"c-codex",tool:"codex",runs:true},
+                    threads:[{id:"conv1",session:"s1",tool:"claude",title:"이동 스레드",state:"resting",at:10,text:"완료"}],
+                    turns:1,stopped:false,most:3,decisions:[],
+                };
+            }
+            if (action === "threadTalk") {
+                threadTalkCount++;
+                if (failTalk) throw new RequestError("offline","offline",undefined,{kind:"outside"});
+                return {entries:[{id:"e1",at:1,kind:"answer",text:"복구된 내용"}],more:false,readable:true};
+            }
+            return {entries:[],more:false,readable:true};
+        },
+    } as unknown as App;
+    const view = createProjectTalk(app,() => document.createElement("div")), root = view.root as unknown as StandInElement;
+    try {
+        view.show(project as never,false);
+        view.setVisible(true);
+        await vi.waitFor(() => expect(threadReadCount).toBe(1));
+        const mainSection = root.querySelector(".thread-main")!;
+        const field = mainSection.querySelector("textarea")! as StandInElement & {value: string; oninput(event: object): void};
+        field.value = "빠른 말"; field.oninput({target:field});
+        resolveRead1({main:{session:"s-old",conversation:"c-old",tool:"claude",runs:true},threads:[{id:"s1",session:"s1",tool:"claude",title:"초기",state:"resting",at:5,text:"전"}],turns:1,stopped:false,most:3,decisions:[]});
+        await vi.waitFor(() => expect(root.textContent).toContain("초기"));
+        // Open thread "s1" and type draft into beside box.
+        const rowBtn = root.querySelectorAll("button").find(b => b.textContent.includes("초기"))!;
+        rowBtn.press();
+        const openSection = root.querySelector(".thread-open")!;
+        const besideField = openSection.querySelector("textarea")! as StandInElement & {value: string; oninput(event: object): void};
+        besideField.value = "초안 유지"; besideField.oninput({target:besideField});
+        // Now force read #2 (from threads reader) to hang, and fire say() which calls ensureRead(of, true) -> read #3 resolves with codex + conv1!
+        let resolveStale!: (v: unknown) => void;
+        let holdNext = true;
+        const origReq = app.request;
+        app.request = (async (action: string, params?: {thread?: string}, signal?: AbortSignal) => {
+            if (action === "threadRead" && holdNext) {
+                holdNext = false;
+                return new Promise(done => { resolveStale = done; });
+            }
+            return origReq(action as never,params as never,signal);
+        }) as App["request"];
+        view.setVisible(false);
+        view.setVisible(true);
+        await new Promise(r => setTimeout(r,20));
+        mainSection.querySelector(".talk-send")!.press();
+        await vi.waitFor(() => expect(sent.length).toBe(1));
+        await vi.waitFor(() => expect(root.textContent).toContain("이동 스레드"));
+        // Now resolve the older stale read with "claude" -> MUST NOT overwrite "codex" or drop migrated "conv1" draft!
+        resolveStale({main:{session:"s-stale",conversation:"c-stale",tool:"claude",runs:true},threads:[{id:"s1",session:"s1",tool:"claude",title:"옛 스레드",state:"resting",at:1,text:"옛"}],turns:1,stopped:false,most:3,decisions:[]});
+        await new Promise(r => setTimeout(r,30));
+        const picker = mainSection.querySelector(".ui-select") as unknown as {value: string};
+        expect(picker.value).toBe("codex");
+        expect(root.textContent).toContain("이동 스레드");
+        expect(besideField.value).toBe("초안 유지");
+    } finally { view.dispose(); }
+
+    // A#15: threadTalk failure must NOT loop on unrelated store redraws; explicit again() retries once!
+    threadTalkCount = 0; failTalk = true; failed.mockClear();
+    const app15 = {
+        select:vi.fn(),failed,say:vi.fn(),change:vi.fn(),onEvents:() => () => undefined,
+        request:async (action: string) => {
+            if (action === "threadRead") return {main:{conversation:"m1",tool:"claude",runs:false,talk:{id:"m1",at:1}},threads:[],turns:1,stopped:false,most:3,decisions:[]};
+            if (action === "threadTalk") {
+                threadTalkCount++;
+                if (failTalk) throw new RequestError("offline","offline",undefined,{kind:"outside"});
+                return {entries:[{id:"e1",at:1,kind:"answer",text:"복구된 내용"}],more:false,readable:true};
+            }
+            return {entries:[],more:false,readable:true};
+        },
+    } as unknown as App;
+    const view15 = createProjectTalk(app15,() => document.createElement("div"));
+    view15.show(project as never,false); view15.setVisible(true);
+    await vi.waitFor(() => expect(failed).toHaveBeenCalledTimes(1));
+    expect(threadTalkCount).toBe(1);
+    for (let i = 0; i < 4; i++) for (const fn of listeners) fn();
+    await new Promise(r => setTimeout(r,30));
+    expect(threadTalkCount).toBe(1);
+    expect(failed).toHaveBeenCalledTimes(1);
+    failTalk = false;
+    const againFn = (failed.mock.calls[0][1] as {again?: () => void})?.again;
+    expect(againFn).toBeTypeOf("function");
+    againFn!();
+    await vi.waitFor(() => expect(threadTalkCount).toBe(2));
+    await vi.waitFor(() => expect((view15.root as unknown as StandInElement).textContent).toContain("복구된 내용"));
+    view15.dispose();
+
+    // A#16: gone main conversation without a store session must NOT show loading spinner forever and must show gone banner + 새 대화 시작.
+    const app16 = {
+        select:vi.fn(),failed:vi.fn(),say:vi.fn(),change:vi.fn(),onEvents:() => () => undefined,
+        request:async (action: string) => {
+            if (action === "threadRead") return {main:{conversation:"c-gone",tool:"codex",runs:false,gone:true,talk:{id:"c-gone",at:1}},threads:[],turns:1,stopped:false,most:3,decisions:[]};
+            throw new Error("should not call " + action);
+        },
+    } as unknown as App;
+    const view16 = createProjectTalk(app16,() => document.createElement("div")), root16 = view16.root as unknown as StandInElement;
+    view16.show(project as never,false); view16.setVisible(true);
+    await vi.waitFor(() => expect(root16.textContent).toContain("새 대화 시작"));
+    expect(root16.textContent).not.toContain("대화를 불러오는 중");
+    expect(root16.textContent).toContain("기록 파일이 없어 이어갈 수 없습니다");
+    view16.dispose();
 });

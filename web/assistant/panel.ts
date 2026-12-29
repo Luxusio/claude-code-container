@@ -32,7 +32,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
     let behind = false;
 
     let known: Entry[] = [], more = false, work: Record<string,Going> = {}, rules: Record<string,boolean> = {}, names = new Map<string,string>();
-    let visible = false, disposed = false, busy = false, writing = false, agreedLocal = false, loading = false, calm = true, told = "";
+    let visible = false, disposed = false, busy = false, writing = false, agreedLocal = false, loading = false, calm = true, readFailed = false, told = "";
     let deferredCard: HTMLElement | undefined;
     const closed = new AbortController();
     /** How far the user had read when they came. It stays while they look, although CCC knows by then that they saw the rest. */
@@ -65,15 +65,22 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
     const reader = reading.reader({of:() => "all",place:problem,every:() => calm ? 30000 : 5000,
         events:["assistant.changed","task.changed","session.*","agent.*","inbox.changed","project.*","automation.rules"],
         async read(_all,signal) {
-            const [now,{projects}] = await Promise.all([app.request<Conversation>("assistantRead",{},signal),
-                app.request("projectList",{archived:true},signal)]);
-            came ??= {...(now.seen === undefined ? {} : {seen:now.seen}),text:missedText(now.missed)};
-            // Which of them the user saw last changes nothing that is drawn.
-            const {seen:_seen,missed:_missed,...shown} = now;
-            return {...shown,came,projects:projects.map(p => [p.id,p.name] as const)};
+            if (readFailed) { readFailed = false; syncSubmit(); }
+            try {
+                const [now,{projects}] = await Promise.all([app.request<Conversation>("assistantRead",{},signal),
+                    app.request("projectList",{archived:true},signal)]);
+                came ??= {...(now.seen === undefined ? {} : {seen:now.seen}),text:missedText(now.missed)};
+                // Which of them the user saw last changes nothing that is drawn.
+                const {seen:_seen,missed:_missed,...shown} = now;
+                return {...shown,came,projects:projects.map(p => [p.id,p.name] as const)};
+            } catch (error) {
+                if (!signal.aborted && !disposed) { readFailed = true; syncSubmit(); }
+                throw error;
+            }
         },
         draw(now) {
-            if (!now) return;
+            if (!now) { syncSubmit(); return; }
+            readFailed = false;
             calm = now.status.state === "idle" || now.status.state === "off";
             const next = joined(known,now.entries);
             if (!next.kept) more = now.more;
@@ -86,6 +93,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
             // It stands farther up than the page reads.
             for (const [id,{arrived}] of sending) if (arrived) sending.delete(id);
             save();
+            syncSubmit();
             draw();
         }});
 
@@ -131,16 +139,19 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         }
         changed();
     }
-    function changed() {
-        save();
+    function syncSubmit() {
         const why = tooLong(field.value.trim(),8192);
-        setButton(submit,{blocked:why || (field.value.trim() ? "" : "부탁할 일을 입력하세요.")});
+        const notReady = reader.value() ? "" : readFailed ? "대화 상태를 불러오지 못했습니다. 다시 읽은 뒤 보내세요." : "대화 상태를 불러오는 중입니다.";
+        setButton(submit,{blocked:why || (!field.value.trim() ? "부탁할 일을 입력하세요." : notReady)});
         setText(over,why);
         over.hidden = !why;
     }
+    function changed() { save(); syncSubmit(); }
     async function write() {
         const text = field.value.trim();
-        if (writing || disposed || !text || !over.hidden || !reader.value()) return;
+        if (writing || disposed || !text) return;
+        if (submit.getAttribute("aria-disabled") === "true") { submit.click(); return; }
+        if (!reader.value()) return;
         writing = true;
         try {
             if (!reader.value()!.agreed && !agreedLocal) {

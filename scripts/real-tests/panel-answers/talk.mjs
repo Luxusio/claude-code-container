@@ -860,4 +860,152 @@ export const parts = {
         await t.settle();
         await talk.getByText("터미널 전환 후 실패").waitFor();
     },
+    async "talk guards duplicate viewer stacking, room merge files/send, known state across session switch, openFile focus & extension, IME draft node, original summary height, and repeat/drop lock (Step 4 A#1-A#5, A#7-A#9)"(t) {
+        const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII=","base64").toString("base64");
+        const txt = Buffer.from("hello").toString("base64");
+        await t.on("talkFile",{answer:{data:txt}});
+        await t.on("talkMark",{answer:{}});
+        await t.on("talkSay",{answer:{}});
+        await t.on("talkUnsay",{held:true});
+
+        // A#1: Rapid double-click on loaded thumbnail while sibling image talkPicture is held opens ONLY 1 viewer dialog.
+        await t.on("talkPicture",{answer:"=>asked.path.includes('one.png')?{data:" + JSON.stringify(png) + "}:null"});
+        const {hear} = await begin(t);
+        await t.on("talkPicture",{held:true});
+        await hear({entries:[{kind:"answer",id:"e1",at:1,text:"사진 둘"}],shown:[{id:"g1",at:2,files:[{id:"f1",name:"one.png"},{id:"f2",name:"two.png"}]}]});
+        const pic1Call = await t.open("talkPicture",0);
+        const pic2Call = await t.open("talkPicture",1);
+        const [firstCall,secondCall] = pic1Call.params.path.includes("one.png") ? [pic1Call,pic2Call] : [pic2Call,pic1Call];
+        await t.answer(firstCall.number,{data:png});
+        const thumb1 = t.page.locator(".talk-shown .talk-picture").first();
+        await t.page.waitForFunction(() => !document.querySelector(".talk-shown .talk-picture")?.disabled);
+        await thumb1.click();
+        await thumb1.click();
+        await t.answer(secondCall.number,{data:png});
+        await t.page.locator("dialog.talk-viewer[open]").waitFor();
+        await t.settle();
+        assert.equal(await t.page.locator("dialog.talk-viewer").count(),1,"rapid double-click must open only one picture viewer");
+
+        // A#5: Submitting pin 1 while typing in pin 2 preserves exact same textarea DOM node across draw().
+        const viewer = t.page.locator("dialog.talk-viewer");
+        const area = viewer.locator(".talk-area");
+        await area.press("Enter");
+        await t.page.getByLabel("1번 코멘트").fill("첫째 핀");
+        await area.press("Enter");
+        await t.on("file",{held:true});
+        await viewer.getByRole("button",{name:"보내기",exact:true}).click();
+        const up = await t.open("file");
+        const pin2Field = t.page.getByLabel("2번 코멘트");
+        await pin2Field.focus();
+        await pin2Field.fill("둘째 핀");
+        await t.page.evaluate(() => { window.__pin2Before = document.activeElement; });
+        await t.answer(up.number,{path:"/files/1/marked.png"});
+        await t.settle();
+        const sameNode = await t.page.evaluate(() => window.__pin2Before === document.activeElement && document.activeElement?.tagName === "TEXTAREA");
+        assert.equal(sameNode,true,"surviving draft textarea must stay the exact same DOM node");
+        await viewer.getByRole("button",{name:"닫기"}).click();
+        await viewer.waitFor({state:"detached"});
+
+        // A#4 & A#9: Extensionless media names & Object.prototype keys ("mp4", "wav", "ogg", "foo.constructor") do NOT render <video>/<audio>, and openFile restores focus when opener is replaced.
+        await hear({
+            entries:[{kind:"answer",id:"e2",at:1,text:"파일들"}],
+            shown:[{id:"g2",at:2,files:[{id:"x1",name:"mp4"},{id:"x2",name:"wav"},{id:"x3",name:"ogg"},{id:"x4",name:"foo.constructor"}]}],
+        });
+        for (const fname of ["mp4","wav","ogg","foo.constructor"]) {
+            await t.page.locator(".talk-file",{hasText:fname}).first().click();
+            const reader = t.page.locator("dialog.talk-reader[open]");
+            await reader.waitFor();
+            await reader.getByText("여기서는 미리 볼 수 없는 파일입니다. 저장해서 여세요.").waitFor();
+            assert.equal(await reader.locator("video, audio").count(),0,fname + " must not render video/audio");
+            if (fname === "mp4") {
+                // Force redraw replacing the opener while openFile is open -> closing restores focus to redrawn file button (not body).
+                await hear({
+                    entries:[{kind:"answer",id:"e2",at:1,text:"파일들 바뀜"}],
+                    shown:[{id:"g2",at:2,caption:"갱신",files:[{id:"x1",name:"mp4"},{id:"x2",name:"wav"},{id:"x3",name:"ogg"},{id:"x4",name:"foo.constructor"}]}],
+                });
+            }
+            await t.page.keyboard.press("Escape");
+            await reader.waitFor({state:"detached"});
+            if (fname === "mp4") {
+                const tag = await t.page.evaluate(() => document.activeElement?.tagName);
+                assert.notEqual(tag,"BODY","closing openFile after opener redraw must not drop focus to BODY");
+            }
+        }
+
+        // A#7: Collapsed .talk-original>summary height fits inside 16px gap without overhanging the next turn.
+        await hear({
+            entries:[
+                {kind:"wrapped",id:"w1",at:1,raw:"<task-notification><status>completed</status><summary>작업 내용</summary></task-notification>",proof:"given"},
+                {kind:"answer",id:"w2",at:2,text:"알겠습니다"},
+            ],
+        });
+        const summary = t.page.locator(".talk-original:not([open]) > summary").first();
+        await summary.waitFor();
+        const {nextExists,overhang} = await t.page.evaluate(() => {
+            const s = document.querySelector(".talk-original:not([open]) > summary");
+            const turn = s.closest(".talk-turn");
+            const next = turn.nextElementSibling;
+            return {nextExists:!!next,overhang:next ? s.getBoundingClientRect().bottom - next.getBoundingClientRect().top : 0};
+        });
+        assert.equal(nextExists,true,"next turn must exist after wrapped entry");
+        assert.ok(overhang <= 0.5,"collapsed .talk-original summary must not overhang next turn: " + overhang);
+
+        // A#8: Clicking 지우기 while 다시 보내기 has talkUnsay in flight must not send a second talkUnsay.
+        await hear({
+            entries:[],
+            said:[{id:"11111111-1111-4111-8111-111111111111",text:"거절된 말",at:5,reach:"refused"}],
+        });
+        const unsayBefore = (await t.calls("talkUnsay")).length;
+        await row(t,"거절된 말").getByRole("button",{name:"다시 보내기"}).click();
+        const unsay1 = await t.open("talkUnsay");
+        await row(t,"거절된 말").getByRole("button",{name:"지우기"}).click();
+        await t.settle();
+        assert.equal((await t.calls("talkUnsay")).length,unsayBefore + 1,"drop must share in-flight lock with repeat");
+        await t.answer(unsay1.number,{taken:true});
+        await t.settle();
+    },
+    async "talk room merge refreshes ready/files and switching session drops predecessor known state (Step 4 A#2 & A#3)"(t) {
+        // A#2: Merging a room with draft+file into the currently viewed room (here === to) calls ready() and drawFiles().
+        // A#3: Switching session inside the same room ("main p") drops predecessor known state.
+        const th = (id,more = {}) => ({id,title:"스레드 " + id,tool:"claude",at:1,state:"resting",runs:false,talk:{runtime:"claude",environment:"docker",profile:"default",checkout:"c"},...more});
+        await t.state({projects:[{id:project,name:"p",checkouts:[{id:"c",path:"/p",name:"p"}]}],sessions:[session("a"),session("b")]});
+        await t.on("file",{answer:{path:"/files/1/note.txt"}});
+        await t.on("environmentList",{answer:{effective:{profile:"default"}}});
+        await t.on("talkRead",{held:true});
+        await t.on("threadTalk",{answer:{entries:[]}});
+        await t.on("threadRead",{answer:{main:{session:"a",conversation:"cv1",tool:"claude",runs:true},threads:[th("s1",{session:"s1",talk:undefined}),th("own")],turns:1,stopped:false,most:3,decisions:[]}});
+        await t.threads(project);
+        await t.settle();
+        // Open s1, write draft and attach a file under room "thread s1".
+        await t.page.locator('.thread-list [data-thread="s1"]').click();
+        const beside = t.page.locator(".thread-open");
+        await beside.getByLabel("세션에 할 말").fill("병합할 초안");
+        await beside.locator('input[type="file"]').setInputFiles({name:"note.txt",mimeType:"text/plain",buffer:Buffer.from("hi")});
+        await beside.locator(".talk-files .talk-file").waitFor();
+        // Switch to empty room "thread own" (here === "thread own", send button disabled, 0 files).
+        await beside.getByRole("button",{name:"스레드 목록"}).click();
+        await t.page.locator('.thread-list [data-thread="own"]').click();
+        await t.settle();
+        assert.equal(await beside.locator(".talk-send").getAttribute("aria-disabled"),"true");
+        assert.equal(await beside.locator(".talk-files .talk-file").count(),0);
+        // Server identifies s1 as own -> beside.move("thread s1", "thread own") merges into currently shown room!
+        await t.on("threadRead",{answer:{main:{session:"a",conversation:"cv1",tool:"claude",runs:true},threads:[th("own",{session:"s1"})],turns:1,stopped:false,most:3,decisions:[]}});
+        await t.tell("thread.changed",{project});
+        await t.page.waitForTimeout(300);
+        await t.settle();
+        assert.equal(await beside.getByLabel("세션에 할 말").inputValue(),"병합할 초안");
+        assert.equal(await beside.locator(".talk-send").getAttribute("aria-disabled"),null,"merged room send button must be enabled");
+        assert.equal(await beside.locator(".talk-files .talk-file").count(),1,"merged room must show attached file");
+        // A#3: Answer a's talkRead with state "st-main-a", then switch main session to "b" -> b's first talkRead must NOT send known: "st-main-a"!
+        const aReads = (await t.calls("talkRead")).filter(c => c.open && !c.gone && c.params.session === "a");
+        assert.ok(aReads.length > 0,"a must have an open talkRead");
+        for (const r of aReads) await t.answer(r.number,answer({state:"st-main-a"}));
+        await t.settle();
+        await t.on("threadRead",{answer:{main:{session:"b",conversation:"cv1",tool:"claude",runs:true},threads:[th("own",{session:"s1"})],turns:1,stopped:false,most:3,decisions:[]}});
+        await t.tell("thread.changed",{project});
+        await t.page.waitForTimeout(300);
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "talkRead" && c.params.session === "b"));
+        const firstB = (await t.calls("talkRead")).find(c => c.params.session === "b");
+        assert.equal(firstB.params.known,undefined,"resumed/switched session must not send predecessor known state");
+    },
 };

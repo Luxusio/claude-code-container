@@ -984,4 +984,32 @@ export const parts = {
         assert.equal(barCheck.overflow,false,".home-bar must not overflow horizontally at 380px");
         assert.deepEqual(barCheck.out,[],"all .home-bar buttons stay within 380px viewport");
     },
+    async "assistant submit blocks with clear tooltip while assistantRead is loading or failed, then unblocks and sends on recovery (Step 4 A#14)"(t) {
+        const answers = {dashboardList:{items:[home("one")],selected:"one"},appletList:{applets:[]},dashboardCatalog:catalog([]),
+            projectList:{projects:[]},inboxList:{notices:[]},dashboardQuery:{rows:[]},automationRuns:{runs:[]},taskList:{tasks:[]},automationList:{rules:[]},boardReviews:{services:[]}};
+        for (const [action,answer] of Object.entries(answers)) await t.on(action,{answer});
+        await t.on("assistantRead",{held:true});
+        void t.panel("home",{});
+        const firstRead = await t.open("assistantRead");
+        const field = t.page.getByLabel("메인 에이전트에게 부탁하기");
+        const send = t.page.locator(".assistant .talk-send");
+        await field.waitFor();
+        await field.fill("안녕");
+        assert.equal(await send.getAttribute("aria-disabled"),"true","submit must be disabled while assistantRead is in flight");
+        await field.press("Enter");
+        await t.page.locator(".ui-tip:popover-open").getByText(/대화 상태를 불러오는 중입니다/).waitFor();
+        // Fail initial assistantRead -> tooltip updates to failure guidance!
+        await t.fail(firstRead.number,{code:"offline",kind:"outside",text:"연결 끊김"});
+        await t.settle();
+        assert.equal(await send.getAttribute("aria-disabled"),"true","submit stays disabled after assistantRead failure");
+        await field.press("Enter");
+        await t.page.locator(".ui-tip:popover-open").getByText(/대화 상태를 불러오지 못했습니다/).waitFor();
+        // Recover assistantRead -> submit unblocks and sends!
+        await t.on("assistantRead",{answer:{agreed:true,status:{state:"idle"},working:0,missed:{done:0,attention:0,questions:0,answers:0},entries:[],more:false,work:{},rules:{}}});
+        await t.on("assistantSay",{answer:{}});
+        await t.tell("assistant.changed");
+        await t.page.waitForFunction(() => document.querySelector(".assistant .talk-send")?.getAttribute("aria-disabled") === null);
+        await field.press("Enter");
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "assistantSay"));
+    },
 };

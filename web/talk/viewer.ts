@@ -1,6 +1,7 @@
 import type { Pin } from "../../src/talk/domain/shown.js";
 import { shownLimits } from "../../src/talk/domain/shown.js";
 import type { App } from "../app/contract";
+import { arrange, setText } from "../app/dom";
 import { button, iconButton, setButton } from "../ui/atoms/button";
 import { textarea } from "../ui/atoms/input";
 import { restFocus } from "../ui/atoms/rest";
@@ -79,29 +80,17 @@ export function openPictures(app: App, all: Picture[], at: number, to: Receiver 
         h("div",{class:"talk-stage"},area),h("aside",{},list,hint,h("footer",{},to && h("small",{class:"ui-quiet"},to.label),to && send)));
     const written = (of = picture) => of.draft.filter(p => p.text.trim());
     const ready = () => { const busy = isSending(); setButton(send,{busy,blocked:busy ? "" : written().length ? "" : "사진에서 고칠 곳을 누르고 코멘트를 쓰세요."}); };
+    const draftRows = new WeakMap<Pin,{li: HTMLElement; num: HTMLElement; field: HTMLTextAreaElement; remove: HTMLButtonElement}>();
     const syncSending = (draft: Pin[], sent?: readonly Pin[]) => {
         if (!box.open) return;
         if (sent?.length) for (const p of all) if (p.draft === draft) p.pins = [...p.pins,...sent];
         if (picture.draft !== draft) return;
-        const active = document.activeElement instanceof HTMLTextAreaElement && list.contains(document.activeElement) ? document.activeElement : undefined;
-        const activeIndex = active ? [...list.querySelectorAll("textarea")].indexOf(active) : -1;
-        const activePin = activeIndex >= 0 ? picture.draft[activeIndex] : undefined;
-        const sel = active ? [active.selectionStart,active.selectionEnd] as const : undefined;
         if (sent?.length) draw();
         else {
             ready();
-            // Update remove-button disabled states for in-flight pins without rebuilding textareas.
-            for (const [i,p] of picture.draft.entries()) {
-                const remove = list.querySelectorAll<HTMLButtonElement>("li:not(.told) button")[i];
-                if (remove) setButton(remove,{blocked:sendingPins.has(p) ? "보내는 중인 코멘트는 뺄 수 없습니다." : ""});
-            }
-        }
-        if (sent?.length && activePin) {
-            const nextIndex = picture.draft.indexOf(activePin);
-            const nextField = nextIndex >= 0 ? list.querySelectorAll<HTMLTextAreaElement>("textarea")[nextIndex] : undefined;
-            if (nextField) {
-                nextField.focus({preventScroll:true});
-                if (sel) nextField.setSelectionRange(sel[0],sel[1]);
+            for (const p of picture.draft) {
+                const row = draftRows.get(p);
+                if (row) setButton(row.remove,{blocked:sendingPins.has(p) ? "보내는 중인 코멘트는 뺄 수 없습니다." : ""});
             }
         }
     };
@@ -120,18 +109,34 @@ export function openPictures(app: App, all: Picture[], at: number, to: Receiver 
         save.download = picture.name;
         count.textContent = all.length > 1 ? at + 1 + "/" + all.length : "";
         marks.replaceChildren(...pins.map((p,i) => pinMark(p,i + 1,"told")),...draft.map((p,i) => pinMark(p,pins.length + i + 1)));
-        list.replaceChildren(...pins.map((p,i) => h("li",{class:"told"},h("b",{},String(i + 1)),h("p",{},p.text))),...draft.map((p,i) => {
-            const number = pins.length + i + 1;
-            const field = textarea({rows:2,max:shownLimits.words,value:p.text,label:number + "번 코멘트",placeholder:"무엇을 고칠까요?",oninput() { p.text = field.value; keep(); ready(); }});
-            field.addEventListener("keydown",event => {
-                if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
-                event.preventDefault();
-                void submit();
-            });
-            const remove = iconButton("close",number + "번 빼기",() => { if (sendingPins.has(p)) return; draft.splice(i,1); keep(); draw(); restFocus(draft.length ? list : name); });
-            if (sendingPins.has(p)) setButton(remove,{blocked:"보내는 중인 코멘트는 뺄 수 없습니다."});
-            return h("li",{},h("b",{},String(number)),field,remove);
-        }));
+        const toldItems = pins.map((p,i) => h("li",{class:"told"},h("b",{},String(i + 1)),h("p",{},p.text)));
+        const draftItems = draft.map((p,i) => {
+            const number = pins.length + i + 1, label = number + "번 코멘트";
+            let row = draftRows.get(p);
+            if (!row) {
+                const num = h("b",{},String(number));
+                const field = textarea({rows:2,max:shownLimits.words,value:p.text,label,placeholder:"무엇을 고칠까요?",oninput() { p.text = field.value; keep(); ready(); }});
+                field.addEventListener("keydown",event => {
+                    if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
+                    event.preventDefault();
+                    void submit();
+                });
+                const remove = iconButton("close",number + "번 빼기",() => {
+                    if (sendingPins.has(p)) return;
+                    const idx = picture.draft.indexOf(p);
+                    if (idx >= 0) picture.draft.splice(idx,1);
+                    keep(); draw(); restFocus(picture.draft.length ? list : name);
+                });
+                row = {li:h("li",{},num,field,remove),num,field,remove};
+                draftRows.set(p,row);
+            }
+            setText(row.num,String(number));
+            if (row.field.getAttribute("aria-label") !== label) row.field.setAttribute("aria-label",label);
+            if (row.field.value !== p.text) row.field.value = p.text;
+            setButton(row.remove,{label:number + "번 빼기",blocked:sendingPins.has(p) ? "보내는 중인 코멘트는 뺄 수 없습니다." : ""});
+            return row.li;
+        });
+        arrange(list,[...toldItems,...draftItems]);
         hint.hidden = draft.length > 0;
         hint.textContent = to ? pins.length ? "다른 곳을 누르면 코멘트를 더 남길 수 있습니다." : "사진에서 고칠 곳을 누르면 코멘트를 남길 수 있습니다. 여러 곳을 눌러 한 번에 보낼 수도 있습니다."
             : "지금은 이 대화에 말을 보낼 수 없어 코멘트를 남길 수 없습니다.";
@@ -199,15 +204,16 @@ export function openPictures(app: App, all: Picture[], at: number, to: Receiver 
 }
 
 const played: Record<string,string> = {mp4:"video/mp4",webm:"video/webm",mov:"video/quicktime",mp3:"audio/mpeg",wav:"audio/wav",ogg:"audio/ogg"};
+const mediaType = (name: string) => { const dot = name.lastIndexOf("."); const ext = dot > 0 ? name.slice(dot + 1).toLowerCase() : ""; return Object.hasOwn(played,ext) ? played[ext] : undefined; };
 const readable = /\.(txt|md|log|csv|tsv|json|jsonl|ya?ml|toml|ini|xml|html?|css|scss|svg|[cm]?[jt]sx?|py|rb|go|rs|java|kt|swift|c|h|cpp|cs|php|sh|ps1|sql|diff|patch)$/i;
 const longest = 400_000;
 /** Any other file: what the browser can play or show as text, and a way to save it. Nothing of it runs here. */
-export function openFile(app: App, name: string, read: () => Promise<Uint8Array<ArrayBuffer> | undefined>) {
-    const place = h("div",{class:"talk-stage"},loading("파일을 여는 중","talk")), save = h("a",{class:"talk-save",hidden:true},"저장"), type = played[name.split(".").at(-1)?.toLowerCase() ?? ""];
+export function openFile(app: App, name: string, read: () => Promise<Uint8Array<ArrayBuffer> | undefined>, rest?: () => void) {
+    const place = h("div",{class:"talk-stage"},loading("파일을 여는 중","talk")), save = h("a",{class:"talk-save",hidden:true},"저장"), type = mediaType(name);
     const box = sheet("talk-viewer talk-reader",name,h("header",{},h("strong",{class:"clip"},name),save,iconButton("close","닫기",() => { box.close(); })),place);
     const back = document.activeElement;
     let url: string | undefined;
-    openBox(box,() => { box.remove(); if (url) URL.revokeObjectURL(url); if (back instanceof HTMLElement && back.isConnected) back.focus(); });
+    openBox(box,() => { box.remove(); if (url) URL.revokeObjectURL(url); if (back instanceof HTMLElement && back.isConnected) back.focus(); else rest?.(); });
     void read().then(bytes => {
         if (!box.open) return;
         if (!bytes) return place.replaceChildren(h("p",{class:"ui-quiet"},"이 파일은 더 이상 없습니다."));

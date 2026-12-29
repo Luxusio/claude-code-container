@@ -139,3 +139,45 @@ it("tells an agent the places in words and finds them there again", () => {
     expect(pinsIn(said)).toEqual({picture:"/shown/a/b.png",pins:[{x:28,y:44,text:"간격을 줄여 줘"},{x:0,y:100,text:"[여기]도"}]});
     expect(pinsIn(withFiles("그냥 말",["/shown/a/b.png"]))).toBeUndefined();
 });
+
+it("bumps shown.version monotonically past the 100-pin and kept-entry caps and across worktree family (Step 4 A#6)", async () => {
+    const familyProject = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    let n = 0;
+    const shown = createShown({
+        store:shownStore,now:() => ++n,id:() => "id" + n,
+        family:id => id === project ? [project,familyProject] : [id],
+        conversation:() => undefined,changed() {},
+        kept:(p,path) => { const f = keptFile(p,path); return f && {id:f.own,name:f.name,size:f.size}; },
+        take:async (p,_,path) => { const {bytes,name} = await readShown({folders:[{root:folder}]},path,temporary), {own} = keepFile(p,name,bytes); return {id:own,name,size:bytes.length}; },
+        drop:(p,f) => { dropFile(p,f.id); },
+    });
+    file(join(folder,"a.png"),"A");
+    const first = await shown.show(project,"s1",["a.png"],undefined);
+    const v1 = shown.version(project);
+    expect(v1).toBeGreaterThan(0);
+    // Add 100 pins to hit the 100-pin cap on the file, then add pin #101 -> version MUST still advance!
+    const hundred = Array.from({length:100},(_,i) => ({x:1,y:2,text:"p" + i}));
+    shown.mark(project,first.files[0].id,hundred);
+    const vAtCap = shown.version(project);
+    expect(vAtCap).toBeGreaterThan(v1);
+    shown.mark(project,first.files[0].id,[{x:3,y:4,text:"p101"}]);
+    const vPastCap = shown.version(project);
+    expect(vPastCap).toBeGreaterThan(vAtCap);
+    expect(shown.of(project,{session:"s1"})[0].files[0].pins?.at(-1)?.text).toBe("p101");
+    // Also verify family project version bumps when mark() propagates to a worktree sibling containing the same shown file id.
+    const famBefore = shown.version(familyProject);
+    const copy = await shown.show(familyProject,"s2",["a.png"],undefined);
+    shownStore(familyProject).update(s => { s.shown[0].files[0].id = first.files[0].id; });
+    const famAfterShow = shown.version(familyProject);
+    expect(famAfterShow).toBeGreaterThan(famBefore);
+    expect(copy.files).toHaveLength(1);
+    shown.mark(project,first.files[0].id,[{x:5,y:6,text:"p102"}]);
+    expect(shown.version(familyProject)).toBeGreaterThan(famAfterShow);
+    // Also verify version advances when shown entries are at the 2000 kept-entry cap (length stays 2000).
+    shownStore(project).update(s => {
+        while (s.shown.length < 2000) s.shown.push({id:"seed-" + s.shown.length,at:1,session:"s1",files:[]});
+    });
+    const vBeforeKeptCap = shown.version(project);
+    await shown.show(project,"s1",["a.png"],"cap");
+    expect(shown.version(project)).toBeGreaterThan(vBeforeKeptCap);
+});

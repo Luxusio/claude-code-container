@@ -597,3 +597,41 @@ it("keeps one answer of a turn whose end is reported again, also to the next ser
         expect(await ask(next)).toEqual({op:"none"}); expect(stored.read().turn).toBeUndefined();
     }
 });
+
+it("refuses a second automation offer in the same turn and preserves the second repeat for after cooldown (Step 4 A#18)", async () => {
+    const a = await begin(); await turn(a,"네");
+    // Build 2 days of history for two distinct repeated tasks: dep check ("d1","d2") and log summary ("l1","l2").
+    for (const i of [1,2]) {
+        const d = await askedFor(a,"의존성 점검해 줘 " + i,"d" + i,i > 1 ? ["d" + (i - 1)] : []);
+        expect(d.due).toBeUndefined(); d.end();
+        const l = await askedFor(a,"로그 요약해 줘 " + i,"l" + i,i > 1 ? ["l" + (i - 1)] : []);
+        expect(l.due).toBeUndefined(); l.end();
+        now += dayMs;
+    }
+    // Day 3: user asks for BOTH in one turn so both repeats become due inside the same turn.
+    a.say(randomUUID(),"의존성 점검하고 로그도 요약해 줘");
+    const order = await handed(a);
+    a.cli.entered(order.ids);
+    a.noted({project:"p1",session:"d3"},"started","일","work:d3");
+    const due1 = a.repeated("work:d3",["d2"],[]);
+    a.noted({project:"p1",session:"l3"},"started","일","work:l3");
+    const due2 = a.repeated("work:l3",["l2"],[]);
+    expect(due1).toBeDefined();
+    expect(due2).toBeDefined();
+    // First offer succeeds; second offer in the same turn MUST be refused without clobbering the first or consuming due2!
+    a.offer(due1!.id,"첫째 제안");
+    expect(() => a.offer(due2!.id,"둘째 제안")).toThrow(expect.objectContaining({code:"invalid"}));
+    a.cli.ended("맡겼습니다","answer");
+    const offers = talk(a).filter(e => e.kind === "offer");
+    expect(offers).toHaveLength(1);
+    expect(offers[0]).toMatchObject({text:"첫째 제안"});
+    // Accept first offer and advance past 1-day cooldown -> second repeat MUST still be eligible!
+    expect(a.decide(offers[0].id,true,undefined)).toBe(true);
+    const acceptOrder = await handed(a);
+    a.cli.entered(acceptOrder.ids);
+    a.cli.ended("만들었습니다","answer");
+    now += 2 * dayMs;
+    const afterCooldown = await askedFor(a,"로그 요약해 줘 4","l4",["l3"]);
+    expect(afterCooldown.due).toBeDefined();
+    afterCooldown.end();
+});
