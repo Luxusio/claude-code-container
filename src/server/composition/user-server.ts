@@ -56,8 +56,8 @@ function buildOf(entry: string): {build?: string} {
     } catch { return {}; } // it is no copy of the app
 }
 
-/** Without a folder it serves the projects that are already connected. */
-async function become(entry: string, folder?: string) {
+/** Without a folder it serves the projects that are already connected. `findable`: from now on others can find it, so it must end in order. */
+async function become(entry: string, folder: string | undefined, findable: (end: () => void) => void) {
     const startedAt = Date.now();
     const id = randomUUID(), client = randomUUID(), key = randomBytes(32).toString("hex");
     const projects = nativeProjects();
@@ -192,6 +192,7 @@ async function become(entry: string, folder?: string) {
         // A feature that cannot recover its own state must not keep the terminals unreachable.
         for (const feature of features) try { await feature.start?.(); } catch (error) { report(error); }
         saveAddress(page.address);
+        findable(end);
         publishServer(descriptor);
         // The page asks for them as soon as it opens, and the first look goes through all files.
         void past.everywhere();
@@ -215,9 +216,18 @@ export async function serveUser(entry: string, folder?: string, parent?: number)
     const project = folder === realPath(homedir()) ? undefined : folder;
     preparePrivateDirectory(agentsDirectory());
     preparePrivateDirectory(serverDirectory());
+    // Not once: a terminal window that closes can send the same signal twice, and the second one would end this process at once.
+    const signals = ["SIGINT","SIGTERM","SIGHUP"] as const;
+    let watching = () => {};
     const result = await withSharedMutationLockAsync(serverLock(),async () => {
         const running = await runningServer();
-        if (!running) return {own:await become(entry,project)};
+        if (!running) {
+            // Not earlier: a start that hangs ends at once, for example with Ctrl+C.
+            return {own:await become(entry,project,end => {
+                for (const signal of signals) process.on(signal,end);
+                watching = () => { for (const signal of signals) process.off(signal,end); };
+            })};
+        }
         if (project !== undefined) await openFolder(running,project);
         return {running};
     },{waitMs:60000});
@@ -231,15 +241,12 @@ export async function serveUser(entry: string, folder?: string, parent?: number)
     // One fault must not end the page, the hooks and the messages of every project.
     process.on("uncaughtException",error => noted("Unexpected",error));
     process.on("unhandledRejection",error => noted("Unexpected",error));
-    const signals = ["SIGINT","SIGTERM","SIGHUP"] as const;
-    // Not once: a terminal window that closes can send the same signal twice, and the second one would end this process at once.
-    for (const signal of signals) process.on(signal,own.end);
-    // It ends as soon as its successor has, not some seconds after a signal.
-    const watching = () => { for (const signal of signals) process.off(signal,own.end); };
     // Whatever a feature has left open: nobody can reach this process any more, so it must not stay.
     void own.ended.then(() => { setTimeout(() => process.exit(),3000).unref(); });
     const hasParent = parentWatch(parent);
-    void own.replaced.then(async () => process.exit(await replaceServer({...own,watching},() => serverProcess(currentEntry(entry)),parent,undefined,hasParent)));
+    void own.replaced.then(async () => process.exit(await replaceServer({...own,
+        // It ends as soon as its successor has, not some seconds after a signal.
+        watching},() => serverProcess(currentEntry(entry)),parent,undefined,hasParent)));
     // The link opens a host shell. Never write it to a log file.
     if (folder === undefined && !process.stdout.isTTY) return;
     console.log("CCC Web  " + own.url + "\nPrivate local link with host shell access. Do not share it. It changes when this server is started again. "
