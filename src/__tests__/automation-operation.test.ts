@@ -418,6 +418,21 @@ it("looks once more when the plugin ended during the look, before it asks the us
     report.mockReset();
 });
 
+it("asks about a step by its title, and says it if the plugin of the step is gone",async () => {
+    let s = await serve();
+    const rule = enable(s,manual([step("a","fake/write",{},{title:"주문 보내기"})]));
+    execute.mockRejectedValue(Object.assign(new Error("lost"),{code:"unconfirmed"}));
+    lookup.mockResolvedValue("unknown");
+    const run = await start(s,rule), asked = () => s.run(run).activities.a.wait!;
+    expect(asked().question).toMatch(/선택하세요: 주문 보내기/);
+    s.stop();
+    context.services.contributions = localRegistry() as never;
+    s = await serve();
+    s.engine.answer(run,asked().id,{choice:"recheck"});
+    await s.engine.idle();
+    expect(asked().question).toMatch(/선택하세요: 주문 보내기\. .*플러그인이 켜져 있는지 확인하세요: fake\/write/);
+});
+
 it("does not start a rule again through a commit of its own step, and shows that commit to other rules",async () => {
     let head = 1;
     context.services.git = {summary:async (_p,c) => ({head:c === checkout ? String(head) : "other",branch:"main",dirty:false})};
@@ -535,6 +550,24 @@ it("does not repeat a scheduled run after a restart, although a start by hand ca
     const next = await serve(options);
     next.round(); await next.engine.idle();
     expect([runsOf(next,daily).length,execute.mock.calls.length]).toEqual([2,2]);
+});
+
+it.each(["while it runs","before it starts"])("starts by the clock and for new events after the clock was set back %s",async when => {
+    let s = await serve();
+    const right = clock;
+    clock += 9 * 3600000; // as after another system that keeps local time in the clock of the computer
+    const timed = enable(s,{trigger:{type:"schedule",settings:{zone:"UTC",every:5}},limit:1,steps:[step("t","transform",{})]});
+    const issues = enable(s,{trigger:{type:"fake/issues",settings:{}},limit:1,steps:[step("t","transform",{})]});
+    const [{since}] = s.rules.list();
+    clock = right;
+    if (when === "before it starts") { s.stop(); await s.engine.idle(); s = await serve(); } else s.round();
+    expect(s.rules.list().map(r => [r.since,r.on])).toEqual([[right,right],[right,right]]);
+    expect(since).toBeGreaterThan(right);
+    clock += 300000;
+    s.round();
+    emit({id:"1",data:{},at:clock - 1000});
+    await settled(s);
+    expect([runsOf(s,timed).length,runsOf(s,issues).length]).toEqual([1,1]);
 });
 
 it("keeps a run that waited for days after its end, before runs that ended earlier",async () => {

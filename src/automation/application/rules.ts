@@ -162,11 +162,13 @@ export function createRules(ports: RulePorts) {
         stop(id: string, why: string) { change(id,() => [{type:"stopped",why}]); },
         /** Its project is archived now, so only the user starts it. */
         resting: (rule: Rule) => isResting(rule,ports.archived),
-        /** Notes which rules have their project archived. True if that changed for one that is on. */
+        /** Notes which rules have their project archived, and which count from a time that is still to come. True if that changed something for one that is on. */
         rest() {
-            const archived = once(), differs = (r: Rule) => !r.deleted && !!r.resting !== isResting(r,archived);
-            const found = store.read().filter(differs);
-            if (found.length) store.update(rules => rules.forEach((r,i) => { if (differs(r)) rules[i] = nextRule(r,{type:"rested",on:!r.resting},now()); }));
+            const archived = once(), at = now();
+            const follow = (r: Rule): RuleEvent[] => r.deleted ? [] : [...(!!r.resting !== isResting(r,archived) ? [{type:"rested" as const,on:!r.resting}] : []),
+                ...(Math.max(r.since,r.on ?? 0) > at ? [{type:"recounted" as const}] : [])];
+            const found = store.read().filter(r => follow(r).length);
+            if (found.length) store.update(rules => rules.forEach((r,i) => { rules[i] = follow(r).reduce((rule,event) => nextRule(rule,event,at),r); }));
             return found.some(r => r.enabled);
         },
         /** Open runs keep going. Only new events are affected. */

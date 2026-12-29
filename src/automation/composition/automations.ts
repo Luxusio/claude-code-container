@@ -352,7 +352,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
             const values = valuesFor(trigger,given.settings);
             // The settings of the plugin changed since the user turned the rule on.
             if (values.secret && values.sent.some(s => s.kept) && rules.unread(rule,active).some(r => r.sent)) values.problems.push(unconfirmed);
-            const key = JSON.stringify([rule.active,trigger.plugin.revision ?? trigger.plugin.version,values]);
+            const key = JSON.stringify([rule.active,rule.on,trigger.plugin.revision ?? trigger.plugin.version,values]);
             wanted.set(rule.id,{key,rule,trigger,type:given.type,values});
         }
         for (const [id,{key,abort}] of watchers) if (wanted.get(id)?.key !== key) {
@@ -574,7 +574,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         if (!places) return;
         // Nobody noted what happened while no rule followed a folder.
         for (const id of states.keys()) if (!places.some(f => f.checkout === id)) states.delete(id);
-        if (!places.length || now() - lookedAt < gitEvery) return;
+        if (!places.length || Math.abs(now() - lookedAt) < gitEvery) return;
         looking = true;
         await lookAt(places);
         looking = false; lookedAt = now();
@@ -656,8 +656,8 @@ export function createAutomations(context: FeatureContext, now: () => number = D
             if (watchers.delete(id)) watch();
         }
         for (const trouble of troubles.values()) tell(trouble);
-        if (refusedAt !== undefined && now() - refusedAt >= starts) watch();
-        if (unsure && now() - sessionsAt >= gitEvery) void missedSessions().catch(report);
+        if (refusedAt !== undefined && Math.abs(now() - refusedAt) >= starts) watch();
+        if (unsure && Math.abs(now() - sessionsAt) >= gitEvery) void missedSessions().catch(report);
         void engine.tick();
         const running = new Set(open.read().map(s => s.id));
         runs.trim(r => Object.values(r.activities).some(a => running.has(String((a.output as {session?: unknown} | null | undefined)?.session))));
