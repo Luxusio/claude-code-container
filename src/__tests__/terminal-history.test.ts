@@ -2,7 +2,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, it, vi } from "vitest";
 import { terminalSessions } from "../terminal/application/sessions.js";
-import { maxRunning, type SessionRecord } from "../terminal/domain/session.js";
+import { maxRunning, recovered, type SessionRecord } from "../terminal/domain/session.js";
 import type { TerminalHost } from "../terminal/ports/host.js";
 
 const project = "p", client = "me";
@@ -59,6 +59,17 @@ it("lets the start stand in for an end that an earlier version did not record, a
     expect(later.ids()).toHaveLength(17);
     const next = later.start();
     expect(later.ids()).toEqual([first.id,...rest.map(r => r.id),last,next]);
+});
+
+it("keeps what was lost with the computer, also after others ended while the clock was ahead", async () => {
+    const {sessions,start} = manager();
+    const talk = start("claude");
+    for (let i = 0; i < 15; i++) await sessions.stop(project,start(),client);
+    const [lost,...ended] = sessions.records();
+    // The clock was set back since they ended. Then everything ended at once.
+    const journal = [lost,...ended.map(r => ({...r,endedAt:9000}))].map(r => recovered(r,"gone",1000));
+    const later = manager(journal,1000), next = later.start("claude");
+    expect(later.ids()).toEqual([talk,...ended.slice(1).map(r => r.id),next]);
 });
 
 it("opens new sessions however many are archived, and keeps the output of the latest ones", async () => {

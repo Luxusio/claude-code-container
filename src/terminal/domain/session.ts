@@ -88,7 +88,8 @@ export const mayHaveHappened = (error: unknown) => error instanceof CccError && 
 
 /** State of a journaled session once the owner that wrote it is gone. `now` dates an end that nobody saw before. */
 export function recovered(record: SessionRecord, survivor: "alive" | "gone" | "unverifiable", now?: number): SessionRecord {
-    if (record.state === "exited" || record.state === "lost") return record;
+    // It was noted while the clock was ahead. Left so, it would pass for the latest end until the clock is there again.
+    if (record.state === "exited" || record.state === "lost") return now !== undefined && record.endedAt !== undefined && record.endedAt > now ? {...record,endedAt:now} : record;
     // Losing a container client says nothing about the process inside.
     if (survivor !== "gone" || record.cleanup) return {...record, state:"unknown"};
     return {...record, state:"lost", ...(now === undefined ? {} : {endedAt:now})};
