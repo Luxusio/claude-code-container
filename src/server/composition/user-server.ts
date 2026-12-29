@@ -17,7 +17,7 @@ import { parentWatch, replaceServer } from "../../system/adapters/supervisor.js"
 import { preparePrivateDirectory } from "../../terminal/adapters/state.js";
 import { CLI_VERSION } from "../../utils.js";
 import { withSharedMutationLockAsync } from "@ccc/device-lab/device-lab-shared-state.js";
-import { agentsDirectory, openFolder, publishServer, republishServer, runningServer, serverDirectory, serverLock, withdrawServer } from "../adapters/state.js";
+import { agentsDirectory, hasRoom, openFolder, publishServer, republishServer, runningServer, serverDirectory, serverLock, withdrawServer } from "../adapters/state.js";
 import { removeOldBackups } from "../adapters/json-store.js";
 import { endKey } from "../../inbox/adapters/agents.js";
 import { closedSessions, laterArchives, restoredSessions } from "../adapters/closed.js";
@@ -198,7 +198,7 @@ async function become(entry: string, folder: string | undefined, findable: (end:
         try { ends.resume(); } catch (error) { report(error); }
         void sessions.archiveLeft().catch(report);
         // The page is there meanwhile and shows them one by one.
-        void restoreSessions({projects:() => projects.list().map(p => p.id),sessions,restored,names,enabled:restoresSessions,closing:() => closing,report,goesOn:id => { services.inbox?.close(endKey(id)); },finished:found => { losses.begin(found); stays = setInterval(losses.look,60000); stays.unref(); }}).catch(report);
+        void restoreSessions({projects:() => projects.list().map(p => p.id),sessions,restored,names,enabled:restoresSessions,closing:() => closing,report,hasRoom,goesOn:id => { services.inbox?.close(endKey(id)); },finished:found => { losses.begin(found); stays = setInterval(losses.look,60000); stays.unref(); }}).catch(report);
     } catch (error) { await stop(); throw error; }
     return {url:page.url,stop,end,ended,stopped:() => unwanted,agents:!first || hosted(first.project.id) !== undefined,replaced,
         /** Another program has the usual port, so the pages of the server before may not find this one. */
