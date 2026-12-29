@@ -40,7 +40,8 @@ export interface SheetOptions {
 export interface SheetHost {
     /** The folder. */
     about: string;
-    preview(request: Request, signal?: AbortSignal): Promise<Preview>;
+    /** `direct`: `run` follows at once if nothing is in the way. */
+    preview(request: Request, signal?: AbortSignal, direct?: boolean): Promise<Preview>;
     run(request: Request, seen: Record<string,string>): Promise<Outcome>;
     /** Shows what this request would start or change on this computer, and allows it if the user wants that. */
     allow(request: Request, wanted: NonNullable<Preview["untrusted"]>): Promise<unknown>;
@@ -71,7 +72,7 @@ export async function runDirectly(host: SheetHost, options: SheetOptions, known:
     const {shown} = options, request = options.request();
     if (!request) return {shown};
     // The dialog looks again and tells why it could not be read.
-    const preview = await host.preview(request,options.signal).catch(() => undefined);
+    const preview = await host.preview(request,options.signal,true).catch(() => undefined);
     if (options.signal?.aborted) return undefined;
     if (!preview || !plain(preview) || !known(preview) || options.over?.(preview) || (shown && newsOf(shown,preview))) return {shown};
     try {

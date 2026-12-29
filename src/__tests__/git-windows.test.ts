@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync
 import { createServer, type Server } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { References } from "../git/domain/model.js";
+import type { Preview, References } from "../git/domain/model.js";
 import { closed } from "../git/adapters/links.js";
 import { ask, change } from "../git/adapters/process.js";
 import { code, gitSandbox, type GitSandbox } from "./helpers/git-repository.js";
@@ -67,6 +67,9 @@ windows("refuses to switch, merge and rebase while another program holds a file 
         const {blocked} = await f.preview(request);
         expect([request.kind,blocked?.code,blocked?.message.includes("report.xlsx")]).toEqual([request.kind,"files-open",true]);
     }
+    // Without a dialog the change itself asks, right before Git begins.
+    const there = {kind:"switch" as const,branch:"refs/heads/other"}, {blocked,ids} = await f.api<Preview>("gitPreview",{request:there,direct:true});
+    expect([blocked,await code(f.run(there,ids)),box.git("branch","--show-current")]).toEqual([undefined,"files-open","main"]);
     await release();
     expect((await f.go({kind:"switch",branch:"refs/heads/other"})).state).toBe("done");
     expect([box.get("report.xlsx"),box.git("status","--porcelain")]).toEqual(["v2\n",""]);

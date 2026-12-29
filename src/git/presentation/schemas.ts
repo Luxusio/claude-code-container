@@ -68,7 +68,7 @@ export const schemas = {
     gitKeptForget:z.strictObject({...checkout,id:z.string().max(100)}),
     gitCancel:z.strictObject({...checkout,requestId:z.uuid()}),
     gitConflict:z.strictObject({...checkout,id:row}),
-    gitPreview:z.strictObject({...checkout,request,/** For `gitCancel`. */ requestId:z.uuid().optional()}),
+    gitPreview:z.strictObject({...checkout,request,/** For `gitCancel`. */ requestId:z.uuid().optional(),/** `gitRun` follows at once if nothing is in the way. */ direct:z.boolean().optional()}),
     gitRun:z.strictObject({...checkout,requestId:z.uuid(),request,seen:z.record(z.string().max(100),z.string().max(4200))}),
     gitPointAdd:z.strictObject({project:z.uuid(),session:z.uuid(),requestId:z.uuid(),note:typed(z.string().trim().max(500),"메모는 500자까지 쓸 수 있습니다.")}),
     gitPointList:z.strictObject({project:z.uuid(),session:z.uuid().optional()}),
