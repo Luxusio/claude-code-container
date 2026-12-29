@@ -249,11 +249,13 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         listed = now;
         if (!read) return void list.replaceChildren(threads.failure() ? "" : h("div",{class:"ui-loading",attrs:{role:"status"}},h("div",{class:"ui-skeleton",data:{shape:"rows"},attrs:{"aria-hidden":"true"}},...Array.from({length:4},() => h("i"))),h("p",{},"스레드를 불러오는 중")));
         const {threads:rows,incomplete,older} = read;
+        // The first answer of its tool gives a new thread its own id.
+        const became = (key: string) => { const [kind,id] = key.split(":"), thread = rows.find(t => t.session === id); return thread && kind + ":" + thread.id; };
         keepFocus(list,choice.root.querySelector<HTMLElement>("[aria-selected=true]") ?? undefined,() => { list.replaceChildren(...(rows.length ? groups(rows).flatMap(({state,threads:own}) => {
             const isFolded = state === "done" && !done;
             const heading = state === "done" ? Object.assign(button(stateWords.done + " " + own.length,() => { place().done = !done; draw(); },{kind:"quiet",data:{action:"done-threads",key:"done"}}),{ariaExpanded:String(!isFolded)}) : h("h2",{},stateWords[state]);
             return [heading,...(isFolded ? [] : own.map(threadRow))];
-        }) : [empty("아직 스레드가 없습니다. 메인 대화에서 할 일을 말하거나 새 스레드를 시작하세요.")]),...(others.length ? [h("h2",{},"터미널"),...others.map(terminalRow)] : []),...(incomplete ? [h("p",{class:"ui-quiet thread-missing"},"일부 기록을 읽지 못해 빠진 대화가 있을 수 있습니다.")] : []),...(older ? [h("p",{class:"ui-quiet thread-missing"},olderWords)] : [])); });
+        }) : [empty("아직 스레드가 없습니다. 메인 대화에서 할 일을 말하거나 새 스레드를 시작하세요.")]),...(others.length ? [h("h2",{},"터미널"),...others.map(terminalRow)] : []),...(incomplete ? [h("p",{class:"ui-quiet thread-missing"},"일부 기록을 읽지 못해 빠진 대화가 있을 수 있습니다.")] : []),...(older ? [h("p",{class:"ui-quiet thread-missing"},olderWords)] : [])); },{became});
     }
     function drawDecisions() {
         decisions.replaceChildren(...(read?.decisions.length ? read.decisions.map(d => h("article",{class:"thread-decision"},h("div",{},h("b",{},d.topic),h("p",{},d.text),

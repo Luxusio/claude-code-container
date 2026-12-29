@@ -29,6 +29,8 @@ export function createInput(ports: InputPorts) {
     let ready = true;
     /** The last text was put together from several keys, and when it was delivered. */
     let together = false, burst = -apart;
+    /** The owner of this terminal is of an earlier version and refuses bytes. It stays the owner as long as the terminal lives. */
+    let refusesBytes = false;
     /** The newest claim that this window knows of. */
     let newest = 0;
 
@@ -36,9 +38,9 @@ export function createInput(ports: InputPorts) {
     function next(): Item {
         if (typeof items[0].data !== "string") return items.shift()!;
         together = false;
-        if (items[0].bytes) return items.shift()!;
+        const {bytes} = items[0];
         let text = "", typed = false;
-        while (typeof items[0]?.data === "string" && !items[0].bytes && text.length < chunk) {
+        while (typeof items[0]?.data === "string" && items[0].bytes === bytes && text.length < chunk) {
             // Programs take keys that arrive together for a paste, and an Enter among them for a new line of it.
             if (text === "\r" || text && items[0].data === "\r") break;
             const item = items.shift()!;
@@ -49,12 +51,13 @@ export function createInput(ports: InputPorts) {
         if (text.length > chunk) {
             // Never cut a character in half.
             const end = /[\uD800-\uDBFF]/.test(text.charAt(chunk - 1)) ? chunk - 1 : chunk;
-            items.unshift({data:text.slice(end),typed});
+            items.unshift({data:text.slice(end),typed,bytes});
             text = text.slice(0,end);
         }
-        return {data:text,typed};
+        return {data:text,typed,bytes};
     }
     function add(item: Item) {
+        if (item.bytes && refusesBytes) return;
         items.push(item);
         void flush();
     }
@@ -72,6 +75,14 @@ export function createInput(ports: InputPorts) {
             if (typed || typedWaits()) ports.problem("undelivered");
         } catch (error) {
             const {code = "",uncertain} = error as {code?: string; uncertain?: boolean};
+            // It was refused before it was counted. What was typed after such a report of the mouse does not depend on it.
+            if (bytes && code === "bad-request") {
+                refusesBytes = true;
+                // A claim meanwhile counts from its own beginning.
+                if (lease === now.lease) sequence = now.sequence - 1;
+                items = items.filter(item => !item.bytes);
+                return true;
+            }
             const dropped = typedWaits(), concerned = typed || dropped;
             if (uncertain || kindOf(code) === "unsure") {
                 doubt = {...now,typed,dropped};

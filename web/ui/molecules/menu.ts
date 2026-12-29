@@ -81,7 +81,7 @@ export function menu(opener: HTMLButtonElement, items: () => MenuItem[], {choice
 
 /** One list of actions for many places. It hangs on a button of its own that nobody sees, because a line can be drawn again while its menu is open. */
 export function movingMenu() {
-    let items: MenuItem[] = [], back: () => HTMLElement | null = () => null;
+    let items: MenuItem[] = [], back: () => HTMLElement | null = () => null, openedBy: string | undefined;
     const anchor = h("button",{type:"button",class:"ui-menu-anchor",tabIndex:-1,attrs:{"aria-hidden":"true"}}), list = menu(anchor,() => items);
     list.addEventListener("toggle",event => {
         const now = document.activeElement;
@@ -89,19 +89,19 @@ export function movingMenu() {
         if ((event as ToggleEvent).newState !== "open" && (now === document.body || list.contains(now))) back()?.focus({preventScroll:true});
     });
     return {
-        /** `back`: what gets the focus when the menu closes. */
-        open(place: {left: number; top: number; width: number; height: number}, wanted: MenuItem[], to: () => HTMLElement | null) {
+        /** `to`: what gets the focus when the menu closes. `by`: the `data-key` of the button that opens it. */
+        open(place: {left: number; top: number; width: number; height: number}, wanted: MenuItem[], to: () => HTMLElement | null, by?: string) {
             if (!wanted.length) return;
             // A dialog keeps everything outside of it from being used.
             const layer = [...document.querySelectorAll<HTMLElement>("dialog[open]")].at(-1) ?? document.body;
             if (anchor.parentElement !== layer) layer.append(anchor,list);
-            [items,back] = [wanted,to];
+            [items,back,openedBy] = [wanted,to,by];
             for (const side of ["left","top","width","height"] as const) anchor.style[side] = place[side] + "px";
             list.hidePopover();
             list.showPopover();
         },
         close() { if (list.isConnected) list.hidePopover(); },
-        isOpen:() => list.isConnected && list.matches(":popover-open"),
+        isOpenBy:(key: string) => key === openedBy && list.isConnected && list.matches(":popover-open"),
     };
 }
 let shared: ReturnType<typeof movingMenu> | undefined;
@@ -112,11 +112,10 @@ export const rowMenu = () => shared ??= movingMenu();
 export function listMenu(opener: HTMLButtonElement, items: () => MenuItem[]) {
     const {key = ""} = opener.dataset, now = () => opener.isConnected ? opener : document.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`);
     let closes = false;
-    const open = () => { shownFor = key; rowMenu().open(opener.getBoundingClientRect(),items(),now); };
+    const open = () => { rowMenu().open(opener.getBoundingClientRect(),items(),now,key); };
     mark(opener,"aria-haspopup","menu");
     // The press closes an open menu before the click comes.
-    opener.addEventListener("pointerdown",() => { closes = shownFor === key && rowMenu().isOpen(); });
+    opener.addEventListener("pointerdown",() => { closes = rowMenu().isOpenBy(key); });
     opener.addEventListener("click",() => { if (!closes) open(); closes = false; });
     opener.addEventListener("keydown",event => { if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); open(); } });
 }
-let shownFor: string | undefined;
