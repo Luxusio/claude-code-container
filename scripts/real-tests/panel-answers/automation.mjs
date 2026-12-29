@@ -215,10 +215,22 @@ export const parts = {
         await t.page.getByRole("button",{name:"← 자동화 목록"}).click();
         const {number,params} = await t.open("automationSave");
         assert.equal(params.name,"저녁 정리");
-        assert.equal(await t.page.getByRole("dialog").count(),0);
         await t.answer(number,rule({revision:4,name:"저녁 정리",draft:definition}));
         await t.page.getByText("전체 실행 기록").waitFor();
-        assert.equal(await t.page.getByRole("dialog").count(),0);
+        assert.deepEqual((await t.said()).filter(s => s.startsWith("?")),[]);
+    },
+    async "a rule that was deleted elsewhere says so, and another name is not sent to it any more"(t) {
+        await begin(t);
+        await t.on("automationRead",{failure:{code:"not-found"}});
+        await t.on("automationList",{answer:{rules:[]}});
+        await changed(t);
+        await t.page.getByText("다른 곳에서 이 자동화를 삭제했습니다").waitFor();
+        await name(t).fill("저녁 정리");
+        await name(t).press("Tab");
+        await t.settle();
+        assert.equal((await t.calls("automationSave")).length,0);
+        await t.page.getByRole("button",{name:"자동화 목록 보기"}).click();
+        await t.page.getByText("아직 자동화가 없습니다.").first().waitFor();
     },
     async "the keyboard goes along into an automation and back to its line in the list"(t) {
         await begin(t,{scope:{}});

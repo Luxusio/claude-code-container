@@ -1,7 +1,7 @@
 import "./panel.css";
 import { questions } from "../accounts/parts/question";
 import { createIntent } from "../app/change";
-import type { App, PanelModule, Scope, Send } from "../app/contract";
+import { RequestError, type App, type PanelModule, type Scope, type Send } from "../app/contract";
 import { explain } from "../app/errors";
 import { h, lateDrawing, loading, notice, toast } from "../ui";
 import { ruleActions } from "./actions";
@@ -77,6 +77,8 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
 
     function drawOrigin() {
         const w = work, rule = w?.rule;
+        if (w?.gone) return origin.replaceChildren(notice({kind:"state",title:"다른 곳에서 이 자동화를 삭제했습니다",text:"여기서 바꾼 내용은 더 이상 저장할 수 없습니다."},
+            {next:{label:"자동화 목록 보기",run:toList}}));
         origin.replaceChildren(w?.theirs ? notice({kind:"state",title:"다른 곳에서 이 자동화를 바꿨습니다",text:"아직 저장하지 않은 내 변경이 있습니다. 어느 내용을 쓸지 고르세요."},
             {next:[{label:"저장된 내용으로 바꾸기",run:() => leave(() => { if (w.theirs && onScreen(w)) replace(w.theirs); })},{label:"내 내용으로 저장",run() {
                 if (!w.theirs) return;
@@ -94,7 +96,12 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         if (!w || !id || opening) return;
         await actions.settled(id);
         if (!onScreen(w)) return;
-        const rule = await app.request<RuleDetail>("automationRead",{rule:id}).catch(() => undefined);
+        const rule = await app.request<RuleDetail>("automationRead",{rule:id}).catch((error: unknown) => {
+            if (!(error instanceof RequestError) || error.code !== "not-found" || !onScreen(w)) return;
+            w.gone = true;
+            w.theirs = undefined;
+            drawHead(true);
+        });
         // Without an answer everything stays. Newer than this is what the user has done meanwhile.
         if (!rule || !onScreen(w) || rule.revision < w.rule!.revision) return;
         await actions.settled(id);

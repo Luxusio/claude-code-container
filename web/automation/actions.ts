@@ -227,7 +227,7 @@ export function ruleActions(ports: ActionPorts) {
     /** Saves by itself what the user did. Nobody pressed anything, so nobody is told to press again. */
     const keep = (w: Work) => {
         // While somebody else's version waits, the user says first whose is kept.
-        if (w.theirs) return undefined;
+        if (w.theirs || w.gone) return undefined;
         return running.has(w) ? void later.add(w) : keeping(w);
     };
     /** Ends with what CCC saves by itself for this Work now. */

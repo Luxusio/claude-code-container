@@ -34,6 +34,8 @@ export interface Work {
     sent?: string;
     /** The rule as somebody else changed it, while the user has changes of their own. Whose is kept, the user decides. */
     theirs?: RuleDetail;
+    /** Somebody deleted the rule elsewhere, so nothing can be saved into it. */
+    gone?: boolean;
     /** Of the webhook. The server says it only once, so it stays until the rule is left. */
     secret?: {text: string; shown: boolean};
 }
