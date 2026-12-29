@@ -452,7 +452,8 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     /** The user looks at the end, and stays there while pictures get their height or the box below grows. Only scrolling up ends that. */
     let stuck = true, top = 0;
     function toLast() {
-        if (stuck) log.scrollTop = log.scrollHeight;
+        // At the end already it is left alone: in Safari that would stop the movement which the user has just begun.
+        if (stuck && log.scrollHeight - log.scrollTop - log.clientHeight >= 1) log.scrollTop = log.scrollHeight;
         // With less in it the page moves up by itself. Its event comes later, perhaps when a picture is there again, and must not look like the user.
         top = log.scrollTop;
     }
