@@ -141,10 +141,7 @@ export async function leadPhone(link: Link, may: May, owns: Owns): Promise<Runni
                 await into(now.id,tap);
                 const field = async () => { const all = await read(), own = focused(all.places); return all.app === now.app && own && sort(own) === sort(place!) ? own : undefined; };
                 for (const until = Date.now() + settleMs / 2; !await field();) if (Date.now() > until) throw new Unfit("That place takes no text.");
-                await type(link,text,true);
-                // The app takes the text a moment later, and the next step must find it there. Some fields write it in another way, so this does not wait for ever.
-                for (const until = Date.now() + settleMs / 2; Date.now() < until;) if ((await field())?.holds === text) break;
-                return;
+                await type(link,text,async () => (await field())?.holds,true); return;
             }
             default: throw new Unfit("A phone knows tap, type, key, scroll and back.");
         }

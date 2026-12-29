@@ -4,7 +4,9 @@ import { Unfit } from "../../ports/index.js";
 import type { Link } from "./link.js";
 
 const program = fileURLToPath(new URL("../../../../scripts/scrcpy/scrcpy-server",import.meta.url)), release = "3.3.4", there = "/data/local/tmp/ccc-scrcpy-" + release + ".jar";
-const startMs = 20_000, answerMs = 10_000;
+const startMs = 20_000, answerMs = 10_000, arriveMs = 5000, slowMs = 20_000;
+/** What the field that has the focus holds, as `Place` has it. Undefined if none has it or the screen moves. */
+export type Holds = () => Promise<string | number | undefined>;
 const control = 0x1000, keyA = 29;
 function key(code: number, meta: number, down: boolean) {
     const message = Buffer.alloc(14);
@@ -18,9 +20,25 @@ function copied(text: string, isPaste: boolean) {
     return Buffer.concat([head,words]);
 }
 const whatIsCopied = Buffer.from([8,0]);
+/** Until the field has the text. An app that is busy takes it only later. Fails if the field stays as it was. */
+async function arrived(text: string, before: string | number | undefined, holds: Holds) {
+    const began = Date.now(), had = (now: typeof before) => now === (typeof now === "number" ? text.length : text);
+    // One password looks like another of the same length.
+    const isBlind = typeof before === "number" && had(before);
+    for (let now = before;;) {
+        now = await holds() ?? now;
+        if (!isBlind && had(now)) return;
+        const took = Date.now() - began, isUntouched = !!text && typeof before === "string" && now === before;
+        // Some fields write it in another way, such as with dashes, so this does not wait for ever.
+        if (took > (isUntouched ? slowMs : arriveMs)) { if (isUntouched) throw new Unfit("The field did not take the text."); return; }
+        await new Promise(done => { setTimeout(done,100); });
+    }
+}
 /** Writes into the field that has the focus, over what is there. Android itself types only plain letters.
  *  `isTheirs`: what the user had copied on the phone comes back afterwards. */
-export async function type(link: Link, text: string, isTheirs = false) {
+export async function type(link: Link, text: string, holds: Holds, isTheirs = false) {
+    const first = await holds();
+    if (isTheirs && first === text) return;
     if (!(await link.shell("ls " + there + " 2>/dev/null",undefined,true)).trim()) await link.put(program,there);
     const id = randomInt(0x7fffffff).toString(16).padStart(8,"0"), no = () => new Unfit("Android does not take the text.");
     const server = await link.keep("CLASSPATH=" + there + " app_process / com.genymobile.scrcpy.Server " + release + " scid=" + id + " tunnel_forward=true video=false audio=false control=true cleanup=false send_device_meta=false clipboard_autosync=false");
@@ -48,18 +66,18 @@ export async function type(link: Link, text: string, isTheirs = false) {
             if (!way) await new Promise(done => { setTimeout(done,100); });
         }
         // Its first byte says that it is there.
-        const first = await way.read(startMs);
-        if (!first) throw no();
-        got = Buffer.from(first.subarray(1));
+        const hello = await way.read(startMs);
+        if (!hello) throw no();
+        got = Buffer.from(hello.subarray(1));
         for (const down of [true,false]) await way.write(key(keyA,control,down));
         if (text) {
             if (isTheirs) await way.write(whatIsCopied);
             await way.write(copied(text,true));
             await taken();
         } else for (const down of [true,false]) await way.write(key(67,0,down));
-        // The field gets it from the queue of Android.
-        await new Promise(done => { setTimeout(done,isTheirs ? 1000 : 300); });
-        if (text && isTheirs) { await way.write(copied(before ?? "",false)); await taken(); }
+        // The field asks for what is copied only when its app comes to it. Before that nothing else may be there, or the field would get what the user had copied.
+        try { await arrived(text,first,holds); }
+        finally { if (text && isTheirs) { await way.write(copied(before ?? "",false)); await taken(); } }
     } finally {
         way?.close();
         server.end();

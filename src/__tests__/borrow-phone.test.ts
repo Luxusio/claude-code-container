@@ -6,6 +6,7 @@ import { leadPhone, type Own } from "../borrow/adapters/android/lent.js";
 import type { Link } from "../borrow/adapters/android/link.js";
 import { pictureOf, readCapture } from "../borrow/adapters/android/picture.js";
 import { phones } from "../borrow/adapters/android/usb.js";
+import { type } from "../borrow/adapters/android/typing.js";
 import { askWindows, lookOf, readWindows } from "../borrow/adapters/android/windows.js";
 import { phoneKind } from "../borrow/application/kinds.js";
 import { createLoans } from "../borrow/application/loans.js";
@@ -259,4 +260,34 @@ it("says whether another program holds the phone or this computer does not let C
         usb.there = [onCable("ABC",() => Promise.reject(new Error(why)))];
         await expect(phones.meet("ABC")).rejects.toMatchObject({code});
     }
+});
+
+/** A phone whose app comes to a paste only after `late` ms, and then takes what is copied at that moment. */
+function slowField(late: number, {holds = "old",isDeaf = false} = {}) {
+    const state = {holds,copied:"SECRET of the user"}, answers: Buffer[] = [Buffer.from([0])];
+    const link = {shell:async () => "there",keep:async () => ({ended:new Promise(() => undefined),end() {}}),open:async () => ({
+        read:async () => answers.shift(),close() {},
+        async write(data: Uint8Array) {
+            const message = Buffer.from(data);
+            if (message[0] === 8) { const words = Buffer.from(state.copied), head = Buffer.alloc(5); head.writeUInt32BE(words.length,1); answers.push(Buffer.concat([head,words])); }
+            if (message[0] !== 9) return;
+            state.copied = message.toString("utf8",14);
+            answers.push(Buffer.concat([Buffer.from([1]),Buffer.alloc(8)]));
+            if (message[9] && !isDeaf) setTimeout(() => { state.holds = state.copied; },late);
+        }})} as unknown as Link;
+    return {state,link};
+}
+it("a busy app gets the text and never what the user had copied, which is back afterwards", async () => {
+    const {state,link} = slowField(1500);
+    await type(link,"hello",async () => state.holds,true);
+    expect(state).toEqual({holds:"hello",copied:"SECRET of the user"});
+});
+it("says so if a field takes no text", async () => {
+    vi.useFakeTimers();
+    try {
+        const {state,link} = slowField(0,{isDeaf:true}), typed = expect(type(link,"hello",async () => state.holds,true)).rejects.toThrow("did not take");
+        await vi.advanceTimersByTimeAsync(30_000);
+        await typed;
+        expect(state).toEqual({holds:"old",copied:"SECRET of the user"});
+    } finally { vi.useRealTimers(); }
 });
