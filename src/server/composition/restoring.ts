@@ -1,3 +1,4 @@
+import { setTimeout as pause } from "node:timers/promises";
 import { ProjectError } from "../../project/domain/registry.js";
 import { bootedAt } from "../../system/adapters/booted.js";
 import type { RestoredSessions } from "../adapters/closed.js";
@@ -24,12 +25,20 @@ interface Ports {
     now?(): number;
     /** When the computer started. */
     booted?(): Promise<number>;
+    /** Until the next look whether a full disk has room again. */
+    roomMs?: number;
 }
 const reported = ["claude","codex"];
 /** A terminal of the user on this computer whose place is known, or whose CLI told its conversation. Work that an agent gave away
  *  is not repeated, and nothing is started in a container. */
 const canReturn = (s: Listed) => s.state === "lost" && s.mode === "pty" && s.refs.environment === "local" && !s.completed && !s.closed && s.origin !== "agent"
     && (s.refs.runtime === "shell" || reported.includes(s.refs.runtime) && "resumable" in s && s.resumable === true);
+
+/** The disk is full. That passes, so whatever failed for it is tried again. */
+function isFull(error: unknown) {
+    for (let e = error; e instanceof Error; e = e.cause) if (["ENOSPC","EDQUOT"].includes((e as NodeJS.ErrnoException).code ?? "")) return true;
+    return false;
+}
 
 /** So long the next server still opens what this one could not read at its start. */
 const waiting = 24 * 60 * 60000;
@@ -73,12 +82,14 @@ export function lossesWhileRunning({sessions,restored,report,now = Date.now}: Pi
 
 /** Opens again what ran when the computer, or the process that holds the terminals, stopped: a CLI with its conversation, a shell in its
  *  folder. Called once when a server starts, so a process that dies later repeats nothing. */
-export async function restoreSessions({projects,sessions,restored,names,enabled,closing,report,finished,goesOn,now = Date.now,booted = bootedAt}: Ports) {
+export async function restoreSessions({projects,sessions,restored,names,enabled,closing,report,finished,goesOn,now = Date.now,booted = bootedAt,roomMs = 5000}: Ports) {
     const started = await booted(), unread = new Set<string>(), over = (first = false) => finished?.({booted:started,unread,first});
+    /** Those whose attempt had no room on the disk. */
+    const owed = new Set<string>();
     async function lostOf(project: string) {
         const own = (await sessions.list(project)).sessions, listed = new Set(own.map(s => s.id)), known = restored.settled(started);
         restored.prune(project,listed,now());
-        return {listed,lost:own.filter((s): s is Listed => s.source === "ccc" && s.state === "lost" && !known.has(s.id))};
+        return {listed,lost:own.filter((s): s is Listed => s.source === "ccc" && s.state === "lost" && (!known.has(s.id) || owed.has(s.id)))};
     }
     const note = (project: string, some: Listed[]) => restored.note(some.map(({id}) => ({id,project})),now());
     if (restored.fresh()) {
@@ -91,15 +102,16 @@ export async function restoreSessions({projects,sessions,restored,names,enabled,
         return over(true);
     }
     const wanted = enabled();
-    for (const project of projects()) try {
+    /** Whether this server goes on. */
+    async function openAgain(project: string) {
         const {listed,lost} = await lostOf(project);
         // The others get their one attempt below, each noted right before it. This server can end in between, and the next one goes on.
         note(project,wanted ? lost.filter(s => !canReturn(s)) : lost);
-        if (!wanted) continue;
+        if (!wanted) return true;
         const next = new Map(restored.followed(project));
         // Whoever started another one comes first.
         for (const s of lost.filter(canReturn).sort((a,b) => a.createdAt - b.createdAt)) {
-            if (closing()) return;
+            if (closing()) return false;
             note(project,[s]);
             const {refs} = s, others = refs.checkouts.filter(c => c !== refs.cwdRef), above = s.parent && (next.get(s.parent) ?? s.parent);
             try {
@@ -116,7 +128,8 @@ export async function restoreSessions({projects,sessions,restored,names,enabled,
                 goesOn?.(s.id);
             } catch (error) {
                 // This server ends, which can fail any step. The start has the ID of the session, so the next server finds it if it took place after all.
-                if (closing() || error instanceof TerminalError && error.code === "closing") return restored.untried(s.id);
+                if (closing() || error instanceof TerminalError && error.code === "closing") { restored.untried(s.id); return false; }
+                if (isFull(error)) { owed.add(s.id); throw error; }
                 report(error);
                 // Its drive may come back, and then the next server opens it.
                 if (error instanceof ProjectError && error.code === "folder-away") {
@@ -125,6 +138,17 @@ export async function restoreSessions({projects,sessions,restored,names,enabled,
                 }
             }
         }
-    } catch (error) { unread.add(project); report(error); }
+        return true;
+    }
+    for (const project of projects()) for (let isTold = false;;) try {
+        if (!await openAgain(project)) return;
+        break;
+    } catch (error) {
+        if (!isTold) report(error);
+        if (!isFull(error)) { unread.add(project); break; }
+        isTold = true;
+        await pause(roomMs,undefined,{ref:false});
+        if (closing()) return;
+    }
     over();
 }
