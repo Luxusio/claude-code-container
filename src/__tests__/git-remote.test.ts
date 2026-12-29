@@ -46,6 +46,20 @@ it("pushes, fetches and names what a forced push would remove", async () => {
     box.git("reset","-q","--hard","HEAD^"); await f.go({...push,rewrite:true}); expect(inBare("rev-parse","main")).toBe(theirs);
 });
 
+it("names Pull as the way to the commits of others only if Pull brings them", async () => {
+    save("1"); await f.go({...push,upstream:true});
+    const other = join(box.home,"other"); execFileSync("git",["clone","-q",bare,other]);
+    const mate = (...args: string[]) => execFileSync("git",args,{cwd:other,stdio:"ignore"});
+    mate("push","-q","origin","HEAD:refs/heads/shared"); mate("commit","--allow-empty","-m","동료"); mate("push","-q","origin","HEAD:main","HEAD:shared");
+    const words = async (target: string) => (await f.preview({...push,target})).blocked?.message;
+    save("2");
+    expect(await words("main")).toContain("Pull로 받아");
+    // It follows main, so Pull would bring something else.
+    expect(await words("shared")).toContain("origin/shared을(를) main에 병합");
+    box.git("branch","--unset-upstream");
+    expect(await words("main")).toContain("origin/main을(를) main에 병합");
+});
+
 it("shows refusals of both sides and an unreachable remote as failures that changed nothing", async () => {
     save("1"); script(join(bare,"hooks/pre-receive"),"echo 보호된 브랜치; exit 1\n");
     // The other side is a folder of this computer, so the user has to allow its hook first.
