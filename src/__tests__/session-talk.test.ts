@@ -310,6 +310,13 @@ describe("what was said, over a restart of the server", () => {
         after.settle("s",text => text === "text 2");
         expect(after.read("s")).toMatchObject({entered:["1","2"],said:[{id:"3"}]});
     });
+    it("is no longer kept once its turn is over, so a sudden end of the server makes no doubt of it", () => {
+        const kept = store(), said = createSaid(() => 100_000,() => {},kept);
+        said.asked("s",false); said.say("s","1","text 1"); said.asked("s",false); said.entered("s",["1"]); said.asked("s",false);
+        const after = createSaid(() => 101_000,() => {},kept,() => false);
+        after.carry("s","next");
+        expect(after.read("next")).toMatchObject({said:[],entered:["1"]});
+    });
     it("is refused if it cannot be stored", () => {
         const said = createSaid(() => 100_000,() => {},{read:() => ({}),keep(next) { if (next.s?.said.length) throw new Error("disk"); }});
         said.asked("s",false);
