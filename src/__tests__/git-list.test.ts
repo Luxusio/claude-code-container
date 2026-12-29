@@ -114,7 +114,7 @@ it.each([true,false])("stages all files, also those that the list had no room fo
     const waiting = Array.from({length:2300},(_,i) => file(String(i).padStart(4,"0"))), sent: string[][] = [];
     let now = {changes:waiting.slice(0,1000),truncated:true,unlisted:0};
     // A hidden panel does not read by itself, so its list stays as it was.
-    const folder = {visible,status:now,now:async () => now,changes:1000,blocked:"",locked:() => false};
+    const folder = {visible,status:now,now:async () => now,changes:1000,blocked:"",locked:() => false,hold:(work: () => unknown) => work()};
     const runAll = async ([{request}]: {request: {files: string[]}}[]) => {
         sent.push(request.files);
         waiting.splice(0,1000);

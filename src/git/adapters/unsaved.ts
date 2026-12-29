@@ -97,11 +97,11 @@ export const held = (repo: Repository, all: Target[]) => those(repo,all.filter(t
 const inUse = (busy: string[], what: string) => busy.length ? blocked("files-open",`다른 프로그램이 열고 있어 ${what} 수 없는 파일이 있습니다. 그 프로그램에서 닫은 뒤 다시 시도하세요: ` + names(busy)) : undefined;
 /** Why Git could not take in these files, if other programs let nobody read them. Git itself only speaks of a missing permission. */
 export const shut = async (repo: Repository, paths: string[]) => inUse(await those(repo,paths,isShut),"읽을");
-/** Stops a change that would destroy the only copy of a file. `kept`: this change stores that file itself. */
-export async function protect(repo: Repository, all: Target[], kept?: (path: string) => boolean) {
+/** Stops a change that would destroy the only copy of a file. `kept`: this change stores that file itself. `direct`: see `Context`. */
+export async function protect(repo: Repository, all: Target[], kept?: (path: string) => boolean, direct = false) {
     const files = (await replaced(repo,all)).filter(path => !kept?.(path));
     if (files.length) return blocked("overwrites","Git에 저장되지 않은 파일을 덮어쓰게 됩니다. 먼저 다른 곳으로 옮기거나 이름을 바꾸세요: " + names(files));
-    return inUse(await held(repo,all),"바꿀");
+    return inUse(direct ? [] : await held(repo,all),"바꿀");
 }
 
 export async function hidden(repo: Repository, by?: "all" | "reset") {

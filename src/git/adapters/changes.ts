@@ -12,7 +12,7 @@ import { aftermath, blocked, headOf, late, listed, literal, must, names, plan, r
 import {
     commitOf, identify, indexHash, noteSettled, published, series, snapshot, type Snapshot, upcoming, staged as stagedFiles, type Item, type Repository,
 } from "./repository.js";
-import { maybe, read, text, write } from "./run.js";
+import { counting, maybe, read, text, write } from "./run.js";
 import { absent, brought, displaced, hidden, protect, shut, written as files } from "./unsaved.js";
 
 const unstaged = "스테이징을 바꾸지 못했습니다.";
@@ -26,10 +26,11 @@ export async function stage({repo,now}: Context, {files}: Of<"stage" | "unstage"
     return plan(tokens(files,rows),{},async () => {
         // Exact paths, not patterns: a file that became a folder must not take the content of the folder along.
         const paths = rows.flatMap(row => row!.from ? [row!.from,row!.path] : [row!.path]);
-        const written = await write(repo,["update-index","--add","--remove","-z","--stdin"],{input:paths.join("\0") + "\0"});
+        const written = await write(repo,["update-index","--add","--remove","--verbose","-z","--stdin"],{input:paths.join("\0") + "\0",...counting(paths.length)});
         if (written.code !== 0) {
             const reason = await shut(repo,paths);
-            throw reason ? late(reason) : refused("stage-failed",unstaged,written);
+            // The files that went well are not what the user has to read.
+            throw reason ? late(reason) : refused("stage-failed",unstaged,{...written,output:written.output.replace(/^(add|remove) '.*'\n?/gm,"")});
         }
         return {state:"done"};
     });

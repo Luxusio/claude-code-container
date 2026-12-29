@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { mountMarker } from "../mount-marker.js";
@@ -161,4 +161,56 @@ it("looks for renamed files between two commits once, not in the preview of a sw
     expect(searches() - before).toBe(1);
     // Of other commits it is another question.
     expect((await f.preview({kind:"switch",branch:"refs/heads/main"})).facts.files).toEqual([{code:"R",from:"b",path:"a"}]);
+});
+
+it("looks at the folder once when a switch runs, right before it", async () => {
+    save("a","1\n"); box.git("branch","side");
+    const there = {kind:"switch" as const,branch:"refs/heads/side"}, {ids} = await f.preview(there);
+    vi.mocked(looking.snapshot).mockClear();
+    expect(await f.run(there,ids)).toMatchObject({state:"done",branch:"side"});
+    // On Windows once more, for files that a program kept from being written.
+    expect(vi.mocked(looking.snapshot)).toHaveBeenCalledTimes(process.platform === "win32" ? 2 : 1);
+});
+
+it("lists the index for submodules once, although several questions come at the same time, and asks for remotes only if a setting names one", async () => {
+    save("a","1\n");
+    const told = join(box.home,"told"); mkdirSync(told);
+    appendFileSync(join(box.home,"gitconfig"),"[trace2]\n\teventTarget = " + told.replaceAll("\\","/") + "\n");
+    await Promise.all([f.status(),f.status(),f.api("gitReferences"),f.api("gitGraph",{from:0,count:10})]);
+    const asked = (command: RegExp) => readdirSync(told).filter(name => command.test(readFileSync(join(told,name),"utf8"))).length;
+    expect(asked(/"event":"start".*"ls-files","--stage"/)).toBe(1);
+    const remotes = () => asked(/"event":"start".*"remote"\]/), before = remotes();
+    await f.status();
+    expect(remotes()).toBe(before);
+    box.git("remote","add","mine",box.home); box.git("config","remote.pushDefault","mine");
+    expect(await f.status()).toMatchObject({pushRemote:"mine"});
+    expect(remotes()).toBe(before + 1);
+});
+
+it("tells how many files are staged while Git still works", async () => {
+    box.put(".gitattributes","*.txt filter=slow\n"); box.git("add","-A"); box.git("commit","-qm","x");
+    appendFileSync(join(box.home,"gitconfig"),"[filter \"slow\"]\n\tclean = \"sleep 0.12; cat\"\n");
+    // Git writes its lines in blocks of 4 KB.
+    for (let i = 0; i < 40; i++) box.put("a".repeat(180) + i + ".txt",i + "\n");
+    const {changes} = await f.status();
+    expect((await f.stage(changes)).state).toBe("done");
+    const told = box.seen.filter(e => e.type === "git.progress").map(e => e.data!);
+    expect(told.length).toBeGreaterThan(0);
+    for (const {kind,done,total} of told) expect([kind,total,Number(done) > 0 && Number(done) < 40]).toEqual(["stage",40,true]);
+},30000);
+
+it("foresees a merge once for its preview and the merge itself, and anew once a hook is another one", async () => {
+    save("a","1\n"); box.git("switch","-qc","side"); save("b","1\n"); box.git("switch","-q","main"); save("c","1\n");
+    box.hook("pre-merge-commit","exit 0\n");
+    const told = join(box.home,"told"); mkdirSync(told);
+    appendFileSync(join(box.home,"gitconfig"),"[trace2]\n\teventTarget = " + told.replaceAll("\\","/") + "\n");
+    const forecasts = () => readdirSync(told).filter(name => /"event":"start".*"merge-tree"/.test(readFileSync(join(told,name),"utf8"))).length;
+    const wanted = {kind:"merge" as const,source:"refs/heads/side",mode:"ff" as const};
+    await f.preview(wanted);
+    expect(forecasts()).toBe(1);
+    box.hook("pre-merge-commit","exit 0 # other\n");
+    const {ids} = await f.preview(wanted);
+    expect(forecasts()).toBe(2);
+    expect((await f.run(wanted,ids)).state).toBe("done");
+    expect([forecasts(),box.get("b")]).toEqual([2,"1\n"]);
 });
