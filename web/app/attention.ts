@@ -23,7 +23,7 @@ export function noticeSwitch(app: App, store: Store) {
         else if (await Notification.requestPermission() === "granted") {
             localStorage.setItem(wish,"on");
             app.say("이 창이 보이지 않을 때 답변이 필요하거나 작업이 끝난 세션을 알립니다.");
-        } else app.say("브라우저가 알림을 막고 있어 켜지 못했습니다. 주소 왼쪽의 아이콘을 눌러 알림을 허용한 뒤 다시 누르세요. 지난 알림은 홈에 있습니다.");
+        } else app.say("브라우저가 알림을 막고 있어 켜지 못했습니다. 주소 왼쪽의 아이콘을 눌러 알림을 허용한 뒤 다시 누르세요. 지난 알림은 홈에 있습니다.","error");
         for (const listener of listeners) listener();
     }
     function draw() {

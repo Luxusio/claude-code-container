@@ -7,3 +7,13 @@ export function worksElsewhere(root: Element, from?: Element | null) {
     const panel = now.closest(".dock-panel");
     return panel !== null && panel !== root.closest(".dock-panel") || now.closest("dialog,[popover],input,textarea,select,iframe,[contenteditable=true]") !== null;
 }
+/** Gives the focus to a part of the page that is no control. It can have it only until it goes on. */
+export function hold(place: HTMLElement) {
+    if (!place.hasAttribute("tabindex")) {
+        place.tabIndex = -1;
+        place.addEventListener("blur",() => { place.removeAttribute("tabindex"); },{once:true});
+    }
+    place.focus({preventScroll:true});
+}
+/** Closes the menu that has the keyboard, which returns to where the menu was opened. A dialog would close it too, and leave nothing to return to. */
+export const leaveMenu = () => { document.activeElement?.closest<HTMLElement>("[popover=auto]:popover-open")?.hidePopover(); };

@@ -20,3 +20,6 @@
     --dv-activegroup-hiddenpanel-tab-color:var(--muted);--dv-inactivegroup-hiddenpanel-tab-color:var(--muted);
     --dv-inactivegroup-visiblepanel-tab-background-color:var(--tab-shown);--dv-inactivegroup-hiddenpanel-tab-background-color:var(--tab);
     --dv-tab-divider-color:transparent;--dv-icon-hover-background-color:var(--active)}
+/* The tabs that have no room, as a menu. */
+#docks .dv-tabs-overflow-container{height:auto;min-width:140px;padding:5px;border:1px solid var(--border-faint);border-radius:var(--radius-card);background:var(--bg-raised);box-shadow:var(--shadow-small)}
+#docks .dv-tabs-overflow-container .dv-tab{padding:0}#docks .dv-tabs-overflow-container .dv-default-tab{justify-content:space-between;width:100%}
