@@ -14,7 +14,7 @@ import { join } from "./join.js";
 export interface Seen { page: string; views: string; around: string[] }
 /** Names of the headers that say so. A guest sends every request of its page through the door. */
 export const headers = {kind:"ccc-for",page:"ccc-page",views:"ccc-views",around:"ccc-around"} as const;
-const local = z.string().regex(/^http:\/\/127\.0\.0\.1:\d{1,5}$/);
+const local = z.string().regex(/^http:\/\/(127\.0\.0\.1|ccc-page-[a-f0-9]{16}\.localhost):\d{1,5}$/);
 const seen = z.object({page:local,views:local,around:z.array(local).min(1).max(8)});
 const asked = z.looseObject({name:z.string().trim().min(1).max(100),proof:z.string().max(100)});
 const waitMs = 25_000;

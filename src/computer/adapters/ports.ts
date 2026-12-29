@@ -1,8 +1,8 @@
-import { once } from "node:events";
 import { connect, createServer, type Server } from "node:net";
 import type { Duplex } from "node:stream";
 import { askedName } from "./asked-name.js";
 import { join } from "./join.js";
+import { onLoopback } from "./loopback.js";
 
 /** Whether a program answers there. Windows and macOS let two programs have the same port, one for all addresses and one for loopback, and then only
  *  one of them is seen. A program on this computer answers at once, but Windows takes seconds to say that there is none. */
@@ -61,24 +61,8 @@ export async function openPort(name: string, wanted: number, through: () => Prom
         socket.setTimeout(waitMs,over);
         socket.on("data",hear).once("end",over);
     });
-    async function listen(host: string, port: number) {
-        const server = serve(), ready = once(server,"listening");
-        server.listen(port,host);
-        await ready;
-        return server;
-    }
-    /** A browser may take `localhost` for either address. If another program had one of them, the user would see that one. */
-    async function both(port: number): Promise<{port: number; servers: Server[]}> {
-        const four = await listen("127.0.0.1",port), at = (four.address() as {port: number}).port;
-        try { return {port:at,servers:[four,await listen("::1",at)]}; }
-        catch (error) {
-            if (["EADDRNOTAVAIL","EAFNOSUPPORT"].includes((error as NodeJS.ErrnoException).code ?? "")) return {port:at,servers:[four]};
-            four.close();
-            throw error;
-        }
-    }
     const taken = (await Promise.all(["127.0.0.1","::1"].map(host => answers(host,wanted)))).includes(true);
-    const made = await (taken ? both(0) : both(wanted).catch(() => both(0)));
+    const made = await (taken ? onLoopback(serve,0) : onLoopback(serve,wanted).catch(() => onLoopback(serve,0)));
     servers = made.servers;
     rest();
     return {port:made.port,close};

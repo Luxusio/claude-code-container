@@ -59,7 +59,8 @@ export const maxRequest = 20 * 1024 * 1024;
 /** Views of plugins, and the pages of other computers. Those come and go while a page is open, each at a port of its own, and the page itself names them. */
 /** Every program at 127.0.0.1 gets the cookies of all of them, and a page can set many. A smaller limit would refuse every request from then on. */
 export const maxHeaderSize = 1024 * 1024;
-const allFrames = "http://127.0.0.1:*";
+/** Views of plugins, and the pages of other computers under names of their own. */
+const allFrames = "http://127.0.0.1:* http://*.localhost:*";
 /** One loopback address with a private path that is new at every start. Serves the page, its files and its requests, nothing else. */
 export async function startPage(options: {address?: PageAddress; assets?: Assets; automation?: boolean} = {}) {
     const assets = options.assets ?? builtAssets();

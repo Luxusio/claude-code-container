@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { lookup } from "node:dns/promises";
-import { createServer, get } from "node:http";
+import { createServer, request } from "node:http";
 import { createRequire } from "node:module";
 import { homedir, platform, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
@@ -19,6 +19,12 @@ async function until(check, what, limit = 40000) {
 }
 const ccc = (args, options = {}) => run(process.execPath,[entry,...args],{timeout:60000,windowsHide:true,...options});
 
+/** Browsers know the names below `localhost` by themselves. Not every system does. */
+async function visit(url, {method = "GET",headers = {},body} = {}) {
+    const {host,port,pathname} = new URL(url);
+    const answer = await new Promise((done,fail) => { request({host:"127.0.0.1",port,path:pathname,method,headers:{Host:host,...headers},agent:false},done).on("error",fail).end(body); });
+    return {ok:answer.statusCode === 200,text:Buffer.concat(await answer.toArray()).toString()};
+}
 async function computer(name) {
     const home = realpathSync(mkdtempSync(join(isWindows ? tmpdir() : "/tmp","ccc-c-"))), folder = join(home,name), env = {...process.env,...trialHome(home),CCC_AUTOMATION:"0",CCC_PROFILE:"default"};
     mkdirSync(folder);
@@ -27,7 +33,7 @@ async function computer(name) {
     for (const stream of [child.stdout,child.stderr]) stream.on("data",chunk => { text += chunk; });
     const url = await until(() => { assert.equal(child.exitCode,null,text); return /http:\/\/127\.0\.0\.1:\d+\/[a-f0-9]{48}/.exec(text)?.[0]; },name + " starts");
     async function api(action, params = {}, at = url) {
-        const answer = await fetch(at + "/api",{method:"POST",headers:{"Content-Type":"application/json",Origin:new URL(at).origin,Connection:"close"},body:JSON.stringify({action,...params})}), value = await answer.json();
+        const answer = await visit(at + "/api",{method:"POST",headers:{"Content-Type":"application/json",Origin:new URL(at).origin,Connection:"close"},body:JSON.stringify({action,...params})}), value = JSON.parse(answer.text);
         if (!answer.ok) throw Object.assign(new Error(action + " " + value.code + " " + value.message),{code:value.code});
         return value;
     }
@@ -56,7 +62,7 @@ async function together() {
         console.log("found on the network: " + (await weak.api("computerSearch")).found.length + ", own address: " + (address ? "known" : "none"));
         const {id} = await weak.api("computerConnect",{address:address ?? "127.0.0.1:" + port,code});
         await until(async () => (await weak.api("computerList")).computers[0].projects.some(p => p.name === "strong"),"the project of the strong one is listed");
-        const {url} = await weak.api("computerOpen",{id}), page = await (await fetch(url)).text();
+        const {url} = await weak.api("computerOpen",{id}), page = (await visit(url)).text;
         assert.match(page,/data-within="http:\/\/127/);
         const far = (action, params) => strong.api(action,params,url), [{id:project}] = (await far("projectList")).projects, client = crypto.randomUUID();
         await assert.rejects(far("computerState"),{code:"only-there"});
@@ -67,10 +73,8 @@ async function together() {
         const app = createServer((_,res) => { res.end("made there"); });
         await new Promise(done => app.listen(0,"127.0.0.1",done));
         const local = await weak.api("computerPort",{id,url:"http://localhost:" + app.address().port + "/"});
-        // Browsers know the name by themselves. Not every system does.
-        const {host,port:here} = new URL(local.url), answer = await new Promise((done,fail) => { get({host:"127.0.0.1",port:here,headers:{Host:host},agent:false},done).on("error",fail); });
-        assert.equal(String(Buffer.concat(await answer.toArray())),"made there");
-        const known = await lookup(host.replace(/:\d+$/,"")).then(() => true,() => false);
+        assert.equal((await visit(local.url)).text,"made there");
+        const known = await lookup(new URL(local.url).hostname).then(() => true,() => false);
         console.log("the system knows the name of the programs there: " + known);
         if (system === "darwin") assert.equal(local.unknown === true,!known);
         app.closeAllConnections();

@@ -315,8 +315,8 @@ else {
                 detail:why === "sessions" ? "실행 중인 세션은 새 버전에서 이어갈 수 없습니다. 세션을 모두 끝내고 CCC를 종료한 뒤 다시 여세요."
                     : "새 버전이 시작할 수 있는지 확인하지 못했습니다. 세션을 끝내고 CCC를 종료한 뒤 다시 여세요.",buttons:["확인"]}))});
         const allowed = new Set(["notifications","clipboard-read","clipboard-sanitized-write"]);
-        // The page of another computer stands in a frame of ours, at a port of this computer. It may write to the clipboard and not read it: what the user copies elsewhere is not its business. Pasting needs no permission.
-        const inPage = (around: string, url: string) => isPage(around) && /^http:\/\/127\.0\.0\.1:\d+$/.test(originOf(url));
+        // The page of another computer stands in a frame of ours, under a name of its own. It may write to the clipboard and not read it: what the user copies elsewhere is not its business. Pasting needs no permission.
+        const inPage = (around: string, url: string) => isPage(around) && /^http:\/\/ccc-page-[a-f0-9]{16}\.localhost:\d+$/.test(originOf(url));
         const may = (permission: string, url: string, around: string) => allowed.has(permission) && (isPage(url) || permission === "clipboard-sanitized-write" && inPage(around,url));
         session.defaultSession.setPermissionRequestHandler((page,permission,answer,{requestingUrl}) => answer(may(permission,requestingUrl,page.getURL())));
         session.defaultSession.setPermissionCheckHandler((_page,permission,origin,{embeddingOrigin = ""}) => may(permission,origin,embeddingOrigin));

@@ -297,8 +297,8 @@ describe("public Docker destructive facade through actual application and compos
         const selectedName = getContainerName(resolve(root));
         expect(native.order).toEqual([
             `lock:${prefix}`, `claims:${prefix}`, "native:info", "native:ps", "native:inspect", "cleanup",
-            `log:Stopping container ${JSON.stringify(selectedName)} for workspace ${JSON.stringify(resolve(root))}...`, "native:stop", "log:Container stopped",
-            ...(operation === "remove" ? [`log:Removing container ${JSON.stringify(selectedName)} for workspace ${JSON.stringify(resolve(root))}...`, "native:rm", "log:Container removed"] : []), "unlock",
+            `log:Stopping container ${JSON.stringify(selectedName)} for workspace "${resolve(root)}"...`, "native:stop", "log:Container stopped",
+            ...(operation === "remove" ? [`log:Removing container ${JSON.stringify(selectedName)} for workspace "${resolve(root)}"...`, "native:rm", "log:Container removed"] : []), "unlock",
         ]);
         expect(native.cleanup).toHaveBeenCalledExactlyOnceWith(resolve(root), 5000, undefined);
         expect(native.spawn.mock.calls.filter(call => ["stop", "rm"].includes(call[1][0]))).toEqual([
@@ -310,7 +310,7 @@ describe("public Docker destructive facade through actual application and compos
     it.each(["stop", "remove"] as const)("%s preserves raw-claim refusal and explicit force under profile lock", operation => {
         provider(); native.claims.mockReturnValue(["raw-claim"]);
         const execute = operation === "stop" ? stopProjectContainer : removeProjectContainer;
-        expect(() => execute(root, "work")).toThrow(`A session of ${JSON.stringify(resolve(root))} is still open in another terminal or on the CCC page, so the container was left as it is.`);
+        expect(() => execute(root, "work")).toThrow(`A session of "${resolve(root)}" is still open in another terminal or on the CCC page, so the container was left as it is.`);
         expect(native.spawn).not.toHaveBeenCalled(); expect(native.cleanup).not.toHaveBeenCalled();
         expect(native.lock).toHaveBeenCalledWith(`${getProjectId(root)}--p--work`, expect.any(Function));
         expect(execute(root, "work", { force: true })).toBeUndefined();

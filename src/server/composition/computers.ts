@@ -14,7 +14,7 @@ import { openPort, type OpenPort } from "../../computer/adapters/ports.js";
 import { machineName, usualName, type SavedHost } from "../../computer/adapters/records.js";
 import { openTunnel, type Tunnel } from "../../computer/adapters/tunnel.js";
 import { createLink, createPairing, type Link } from "../../computer/application/index.js";
-import { localPage, nameOfPrograms, readAddress, readCode, showAddress, shownCode, type Overview } from "../../computer/domain/index.js";
+import { localPage, nameOfPage, nameOfPrograms, readAddress, readCode, showAddress, shownCode, type Overview } from "../../computer/domain/index.js";
 import { ServerError } from "../adapters/errors.js";
 import { action, here, reading, typed, type FeatureFactory } from "../presentation/feature.js";
 import { computerOverview } from "./computer-overview.js";
@@ -27,6 +27,8 @@ export interface ComputerOptions { page: {path: string; address: {ports: number[
 const away = () => new ServerError("computer-away","The other computer does not answer.");
 const wrongCode = () => new ServerError("pair-code","The code is wrong or no longer valid.",{field:"code"});
 const unknown = () => new ServerError("not-found","연결된 컴퓨터가 아닙니다. 목록을 새로고침하세요.");
+/** Browsers know what a name below `localhost` means. Only Safari asks the system, and an earlier macOS does not know it. */
+const unknownName = async (name: string) => process.platform === "darwin" && !await lookup(name).then(() => true,() => false) ? {unknown:true} : {};
 /** How many ports are tried if another program has the one that was used last. */
 const portTries = 10;
 const id = z.string().regex(/^[a-f0-9]{64}$/);
@@ -144,7 +146,7 @@ export const createComputerFeature = ({page,look = lookAround,nearby,awake = cre
     }
     const tunnelOf = (host: string, one: Shown) => one.tunnel ??= (async () => {
         if (one.ended) throw unknown();
-        const saved = savedHost(host), tunnel = await openTunnel({ports:{page:saved?.page,views:saved?.views},around:() => context.origins?.() ?? [context.origin()],send:one.host.send});
+        const saved = savedHost(host), tunnel = await openTunnel({name:nameOfPage(host),ports:{page:saved?.page,views:saved?.views},around:() => context.origins?.() ?? [context.origin()],send:one.host.send});
         if (tunnel.ports.page !== saved?.page || tunnel.ports.views !== saved?.views) change(host,found => { found.page = tunnel.ports.page; found.views = tunnel.ports.views; });
         return tunnel;
     })().catch((error: unknown) => { one.tunnel = undefined; throw error; });
@@ -263,7 +265,7 @@ export const createComputerFeature = ({page,look = lookAround,nearby,awake = cre
             /** Where its page can be opened now. */
             computerOpen:here(reading(z.strictObject({id}),async ({id}) => {
                 const found = one(id), tunnel = await tunnelOf(id,found);
-                try { return {origin:tunnel.origin,url:tunnel.origin + await found.host.path()}; }
+                try { return {origin:tunnel.origin,url:tunnel.origin + await found.host.path(),...await unknownName(nameOfPage(id))}; }
                 catch (error) { found.link.again(); if (error instanceof SyntaxError) throw error; throw away(); }
             })),
             /** Where a page can be opened that only that computer reaches. */
@@ -273,9 +275,7 @@ export const createComputerFeature = ({page,look = lookAround,nearby,awake = cre
                 const at = nameOfPrograms(id);
                 try {
                     const port = await portOf(id,found,local.port);
-                    // Browsers know what such a name means. Only Safari asks the system, and an earlier macOS does not know it.
-                    const known = process.platform !== "darwin" || await lookup(at).then(() => true,() => false);
-                    return {url:local.at(at,port),...(known ? {} : {unknown:true})};
+                    return {url:local.at(at,port),...await unknownName(at)};
                 }
                 catch (error) { throw error instanceof NotReached ? away() : error; }
             })),
