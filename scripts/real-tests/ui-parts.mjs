@@ -23,7 +23,7 @@ try {
     const part = name => page.locator('[data-part="' + name + '"]'),
         focused = () => page.evaluate(() => document.activeElement.textContent || document.activeElement.ariaLabel);
     // The dialog gives the focus back when it is taken off the page, a moment after Escape.
-    const closed = () => page.locator("dialog").waitFor({state:"detached"});
+    const closed = () => page.waitForFunction(() => !document.querySelector("dialog"));
     await part("inbox/notice").waitFor();
     await shot(page,"gallery-1440");
 
@@ -232,6 +232,9 @@ try {
     await page.keyboard.press("ArrowDown"); await page.keyboard.press("ArrowDown"); assert.match(await focused(),/이름 바꾸기/);
     await page.keyboard.press("Escape");
     assert.equal(await focused(),"프로젝트 메뉴");
+    await more.focus(); await page.keyboard.down("Enter"); await page.waitForFunction(() => document.activeElement?.closest("[role=menu]"));
+    await page.keyboard.down("Enter"); assert.equal(await page.getByRole("menu").count(),1,"the key that opened it, still held down, chooses nothing");
+    await page.keyboard.up("Enter"); await page.keyboard.press("Escape"); await page.getByRole("menu").waitFor({state:"hidden"});
     await more.click(); await page.getByRole("menu").waitFor(); await more.click(); await page.getByRole("menu").waitFor({state:"hidden"});
     pass("a menu works with arrows, explains a blocked entry and closes with its button");
 
