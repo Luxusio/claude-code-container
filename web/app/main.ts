@@ -12,6 +12,7 @@ import "../ui/molecules/molecules.css";
 import { button } from "../ui/atoms/button";
 import { loading } from "../ui/molecules/empty";
 import { icon } from "../ui/atoms/icon";
+import { isTyping } from "../ui/organisms/draft";
 import { leaveBoxes, leaveDialog } from "../ui/organisms/held";
 import { notice } from "../ui/molecules/notice";
 import { toast } from "../ui/organisms/toast";
@@ -402,7 +403,7 @@ document.addEventListener("dragover",event => {
     event.dataTransfer.dropEffect = "none";
 });
 document.addEventListener("drop",event => { if (event.dataTransfer?.types.includes("Files")) event.preventDefault(); });
-window.addEventListener("beforeunload",event => { if (dock?.dirty() || [...pages.values()].some(p => p.host.dirty())) event.preventDefault(); });
+window.addEventListener("beforeunload",event => { if (isTyping() || dock?.dirty() || [...pages.values()].some(p => p.host.dirty())) event.preventDefault(); });
 
 draw();
 await connection.start();

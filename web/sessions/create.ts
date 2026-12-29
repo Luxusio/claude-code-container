@@ -49,7 +49,8 @@ export async function createProject(app: App, back?: Element | null) {
     function changed() {
         const folder = source.folder(), next = folder ? folderName(folder).slice(0,100) : "";
         if (next !== given) {
-            if (name.value.trim() === given) name.value = next;
+            // It is the value of the dialog and no word of the user, so it is not kept for the next one, which has another folder.
+            if (name.value.trim() === given) name.value = name.defaultValue = next;
             given = next;
         }
         main({label:"프로젝트 만들기",blocked:source.choosing() ? "소스 폴더를 먼저 고르세요." : name.value.trim() ? "" : "프로젝트 이름을 입력하세요."});

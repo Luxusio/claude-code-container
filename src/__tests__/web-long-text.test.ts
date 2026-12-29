@@ -13,6 +13,9 @@ import { createTalk } from "../../web/talk/view.js";
 import { mountItem } from "../../web/tasks/item.js";
 import { inPage, standInPage, StandInElement } from "./helpers/page-elements.js";
 
+const told = vi.hoisted(() => [] as unknown[]);
+vi.mock("../../web/ui/organisms/toast.js",() => ({toast:(content: unknown) => { told.push(content); return () => { /* gone */ }; }}));
+
 // What the user writes for an agent stays, however long it is and whatever is drawn meanwhile.
 type Field = StandInElement & {value: string; maxLength?: number; oninput(event: object): void};
 beforeEach(() => {
@@ -130,6 +133,17 @@ it.each([["다시 보내기",2,true],["지우기",1,false]])("lets the user do s
     // Sent again it has a number of its own: the first one is done for the server.
     expect(new Set(say.mock.calls.map(c => c[0])).size).toBe(times); expect(say.mock.calls.every(c => c[1] === "안녕")).toBe(true);
     expect(root.textContent.includes("안녕")).toBe(stays); talk.dispose();
+});
+
+it("gives words that the user deleted before they were sent back into the field, above what is there by now", async () => {
+    const talk = createTalk(app().app,{terminal() {},changed() {}}), root = inPage(talk.root);
+    talk.setVisible(true); talk.show(undefined,true,false,opened({key:"early",say:async () => { throw new RequestError("busy","바쁩니다"); }}));
+    const field = labelled(root,"세션에 할 말"), press = (where: StandInElement, name: string) => [...where.querySelectorAll("button")].find(b => b.textContent.includes(name))!.press();
+    type(field,"너무 일찍 보낸 긴 글"); labelled(root,"보내기").press(); await settle();
+    press(root,"지우기"); await settle();
+    expect(root.textContent).not.toContain("너무 일찍 보낸 긴 글");
+    type(field,"새로 쓰는 글"); press(inPage(told.at(-1)),"입력란에 되살리기");
+    expect(field.value).toBe("너무 일찍 보낸 긴 글\n\n새로 쓰는 글"); talk.dispose();
 });
 
 it("does not say twice what a program had entered before it ended, when the page has not read that yet", async () => {

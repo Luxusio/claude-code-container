@@ -39,6 +39,8 @@ export function revealFolder(path: string): Promise<void> {
         child.once("spawn",() => { child.unref(); done(); });
     });
 }
+const isFolder = (path: string) => statSync(path).isDirectory();
+const aFile = () => new ProjectError("folder-file","This is a file. Select the folder that it is in.");
 export const nativeFolders: Omit<Folders,"tree"> = {
     observe,
     fresh(at) {
@@ -63,7 +65,7 @@ export const nativeFolders: Omit<Folders,"tree"> = {
         try { real = realPath(path); }
         catch { throw new ProjectError("folder-missing","The folder does not exist."); }
         const identity = observe(real);
-        if (!identity) throw new ProjectError("folder-invalid","Select a folder.");
+        if (!identity) throw isFolder(real) ? new ProjectError("folder-invalid","Select a folder.") : aFile();
         return {path:real,name:basename(real) || real,identity};
     },
     within(root, folder) {
@@ -73,7 +75,7 @@ export const nativeFolders: Omit<Folders,"tree"> = {
         try { real = realPath(resolve(root,folder)); path = relative(realPath(root),real); }
         catch { throw new ProjectError("folder-missing","The folder does not exist."); }
         if (path === ".." || path.startsWith(".." + sep) || isAbsolute(path)) throw outside();
-        if (!statSync(real).isDirectory()) throw new ProjectError("folder-invalid","Select a folder.");
+        if (!isFolder(real)) throw aFile();
         // The user may have changed only the letter case of the project. All else knows it by the path that is recorded.
         return join(root,path);
     },

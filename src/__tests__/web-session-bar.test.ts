@@ -7,7 +7,9 @@ import { inPage, StandInElement, standInPage } from "./helpers/page-elements.js"
 
 vi.mock("../../web/terminal/surface",() => ({createSurface:() => ({nodes:[],show() {},typing:() => false,asks:() => false,setVisible() {},dispose() {}})}));
 vi.mock("../../web/terminal/pool",() => ({terminalFor:vi.fn(),forget:vi.fn()}));
-import { sessionMenu } from "../../web/sessions/menu.js";
+const told = vi.hoisted(() => [] as unknown[]);
+vi.mock("../../web/ui/organisms/toast.js",() => ({toast:(content: unknown) => { told.push(content); return () => { /* gone */ }; }}));
+import { archiveProject, sessionMenu } from "../../web/sessions/menu.js";
 import { mount } from "../../web/sessions/view.js";
 
 beforeEach(() => {
@@ -122,4 +124,17 @@ it("names beside a session only a place that is not the usual one",() => {
     expect(at({checkouts:["a","b"]})).toBe("shop · shop 외 1개 폴더");
     // The folder that CCC made for a session without a project has no name of the user.
     expect(at({environment:"docker"},{...project,loose:true})).toBe("Docker");
+});
+
+it("tells where a project went that was taken off the list, and brings it back from there", async () => {
+    setPage({store:{load:async () => undefined}} as never);
+    const send = vi.fn(async () => undefined), open = vi.fn(), change = async ({run}: Change<unknown>) => ({value:await run(send as unknown as Send),told:false});
+    const app = {confirm:async () => true,change,open} as unknown as App, press = (name: string) => inPage(told.at(-1)).all.find(e => e.tag === "button" && e.textContent === name)!.press();
+    await archiveProject(app,{id:"p",name:"가게",archived:false,checkouts:[]} as unknown as Project);
+    expect(inPage(told.at(-1)).textContent).toContain("‘가게’ 프로젝트를 보관했습니다.");
+    press("보관한 대화 보기");
+    expect(open).toHaveBeenCalledWith("archive");
+    press("되돌리기");
+    await vi.waitFor(() => { expect(inPage(told.at(-1)).textContent).toContain("‘가게’ 프로젝트를 복원했습니다."); });
+    expect(send.mock.calls).toEqual([["projectArchive",{project:"p",archived:true}],["projectArchive",{project:"p",archived:false}]]);
 });

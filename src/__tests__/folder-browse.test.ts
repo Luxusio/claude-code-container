@@ -30,8 +30,10 @@ it("lists the folders of the home folder, and what is a repository or connected"
 it("refuses what is no readable folder", async () => {
     writeFileSync(join(home,"file"),"");
     mkdirSync(join(home,"closed"));
-    for (const path of ["work","../x","/a\0b",join(home,"file")])
+    for (const path of ["work","../x","/a\0b"])
          await expect(browseFolders([],path),path).rejects.toThrow(expect.objectContaining({code:"folder-invalid"}));
+    // Pasted from a file manager, or meant as the way to its folder. That it is a full path helps nobody.
+    await expect(browseFolders([],join(home,"file"))).rejects.toThrow(expect.objectContaining({code:"folder-file"}));
     await expect(browseFolders([],join(home,"none"))).rejects.toThrow(expect.objectContaining({code:"folder-missing"}));
     if (process.platform === "win32" || process.getuid?.() === 0) return;
     chmodSync(join(home,"closed"),0);
