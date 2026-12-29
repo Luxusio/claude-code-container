@@ -13,7 +13,10 @@ it("keeps a draft with its thing, and joins two when both turn out to be one thi
     drafts.move("c","d");
     expect(drafts.known("d")).toBe("for a\n\nfor d");
     drafts.move("nobody","d");
-    expect(moved.mock.calls).toEqual([["a","c"],["c","d"]]);
+    drafts.set("again","for a\n\nfor d");
+    drafts.move("again","d");
+    expect(drafts.known("d")).toBe("for a\n\nfor d");
+    expect(moved.mock.calls).toEqual([["a","c"],["c","d"],["again","d"]]);
     expect(drafts.written(id => id !== "d")).toBe(false);
     drafts.forget("d");
     expect(drafts.written()).toBe(false);
