@@ -4,8 +4,9 @@ import { explain, placeOfNext, type Explained, type Next } from "../app/errors";
 import { folderLabel, showFolder } from "../app/folder";
 import { hasKeys, isLetter, shortcut } from "../app/keys";
 import { load, page } from "../app/page";
-import { button, empty, h, loading, notice, setButton, type Child, type NoticeContent, type NoticeStep, setTip } from "../ui";
+import { button, empty, h, loading, notice, restFocus, setButton, type Child, type NoticeContent, type NoticeStep, setTip } from "../ui";
 import { copyName } from "./copies";
+import { reading } from "./reading";
 import { onOpen, taken, type FileTarget } from "./selection";
 import { decode, encode } from "./text";
 import "./texts";
@@ -53,7 +54,8 @@ const stillMissing: Why = {kind:"state",text:"이 위치에 만들지 못했습�
 /** The registry only knows that the folder is none of the project. Here it was one when the file was opened. */
 function reasonOf(error: unknown): Explained | undefined {
     const why = explain(error);
-    return why && (error as RequestError).code === "unknown-checkout" ? {...why,kind:"state",title:"폴더 연결이 해제되었습니다"} : why;
+    return why && (error as RequestError).code === "unknown-checkout" ? {...why,kind:"state",title:"폴더 연결이 해제되었습니다",
+        text:"이 파일이 있는 폴더는 더 이상 프로젝트에 없어 저장할 수 없습니다. 필요한 내용은 복사해 두세요."} : why;
 }
 /** The folder gives way first, so the name of the file stays readable. */
 function pathLine(path: string): Child[] {
@@ -74,7 +76,9 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     const coming = loading("파일을 여는 중","text");
     /** Why the file that the user chose last does not open. It stands where they look for it, until they choose another one. */
     const refusal = h("div",{class:"file-status",hidden:true,attrs:{"aria-live":"polite"}});
-    let told = "", titled = "";
+    /** Unsaved texts of folders that left the project. The file list leads to them no more. */
+    const left = h("div",{class:"file-status",hidden:true,attrs:{"aria-live":"polite"}});
+    let told = "", titled = "", leftOver = "";
     /** Where the user can do something about a failure. */
     const stepTo = (next?: Next): NoticeStep[] => next ? [{label:next.label,run:() => app.open(next.panel,placeOfNext(next))}] : [];
     function refuse(target?: FileTarget, error?: unknown) {
@@ -83,14 +87,16 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         refusal.replaceChildren(...(why ? [notice({...why,title:"‘" + path.split("/").at(-1) + "’ 파일을 여기서 열지 못했습니다"},
             {again:() => open(target!),close:() => { refuse(); },next:[...stepTo(why.next),{label:folderLabel,run:() => showFolder(app,project,checkout)}]},{strip:true})] : []));
         draw();
-        // Whoever closed it or tries again goes on in the text, or looks for another file.
-        if (focused) (current()?.editor ?? none.querySelector("button"))?.focus();
+        if (focused) rest();
     }
     /** The user chose this file last, and its content has not arrived. */
     let opening: FileTarget | undefined;
-    root.append(h("div",{class:"editor"},refusal,bar,none,coming,buffer,status));
+    const box = h("div",{class:"editor"},refusal,left,bar,none,coming,buffer,status);
+    root.append(box);
 
     const current = () => documents.get(place(scope));
+    /** Not in the text, where the next key would change the file. */
+    const rest = () => { restFocus(current() ? name : box); };
     /** Of a closed file only the text of its save counts. */
     const textOf = (d: Document) => d.gone ? d.saving ?? d.saved : d.editor.text();
     const dirty = (d: Document) => textOf(d) !== d.saved;
@@ -110,6 +116,28 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         if (d.gone || key === place(scope) || unsettled(d)) return;
         discard(d);
         documents.delete(key);
+    }
+    /** Nothing else on the page leads to this text: its folder is none of the project any more, or the whole project is gone. */
+    function unreachable(d: Document) {
+        const project = page().store.project(d.target.project);
+        return d !== current() && unsettled(d) && (!project || project.id === scope.project && !project.checkouts.some(c => c.id === d.target.checkout));
+    }
+    async function giveUp(d: Document) {
+        if (!await app.confirm({title:"저장하지 않은 변경이 있습니다",text:d.target.path + "의 변경을 버릴까요? 되찾을 수 없습니다.",action:"변경을 버리기",danger:true}) || d.gone) return;
+        discard(d);
+        documents.delete(place(d.target));
+        draw();
+    }
+    function drawLeft() {
+        const found = [...documents.values()].filter(unreachable), now = JSON.stringify(found.map(d => [place(d.target),d.target.path]));
+        if (now === leftOver) return;
+        leftOver = now;
+        const focused = left.contains(document.activeElement);
+        left.hidden = !found.length;
+        left.replaceChildren(...found.map(d => notice({kind:"state",title:"‘" + d.target.path.split("/").at(-1) + "’ 파일에 저장하지 않은 변경이 있습니다",
+            text:"이 파일이 있는 폴더는 더 이상 프로젝트에 없습니다. 필요한 내용은 열어서 복사해 두세요."},
+        {next:[{label:"내용 보기",run() { scope = {...scope,project:d.target.project,checkout:d.target.checkout}; draw(); }},{label:"변경 버리기",run:() => giveUp(d)}]},{strip:true})));
+        if (focused) rest();
     }
     /** Takes the editor of a file away. */
     function discard(d: Document) {
@@ -149,7 +177,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         status.hidden = !problems.length && !text;
         status.replaceChildren(...problems.map(({again,check,steps = [],next,...content}) => notice(content,{again,check,next:[...stepTo(next),...steps]},{strip:true})));
         if (!problems.length) status.append(h("p",{class:"ui-quiet"},text));
-        if (focused) d?.editor.focus();
+        if (focused) rest();
     }
     function draw() {
         const d = current(), own = d && folder(d.target);
@@ -171,9 +199,14 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         copy.textContent = own?.label ?? "";
         setTip(copy,own?.path);
         tell(d);
+        drawLeft();
     }
     const address = ({project,checkout,path}: FileTarget) => ({project,checkout,path});
-    const read = (target: FileTarget, known?: string, send: Send = app.request) => send<Content>("fileRead",{...address(target),...(known ? {known} : {})});
+    /** `send`: for a save, which has to know that the answer got lost. */
+    const read = (target: FileTarget, known?: string, send?: Send) => {
+        const what = {...address(target),...(known ? {known} : {})};
+        return send ? send<Content>("fileRead",what) : reading(app.request<Content>("fileRead",what));
+    };
     function adopt(d: Document, content: Content, message: string) {
         const next = decode(content.text!);
         // First, because the editor reports this like any other change and that sets a message of its own.
@@ -315,7 +348,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         }
     }
     /** Compares with the disk. Unsaved text is never replaced without a decision of the user. */
-    async function check(d = current(), decided = false, send: Send = app.request): Promise<void> {
+    async function check(d = current(), decided = false, send?: Send): Promise<void> {
         if (!d) return;
         const {turn} = d;
         // After a save that is still running the next look follows by itself.
@@ -391,7 +424,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     }
     const closed = new AbortController();
     document.addEventListener("keydown",saveBeside,{signal:closed.signal});
-    const off = onOpen(target => void open(target));
+    const off = onOpen(target => void open(target)), changed = page().store.on(draw);
     draw();
     return {
         setVisible(next) { visible = next; if (visible) void look(); watch(); },
@@ -409,6 +442,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         }),
         dispose() {
             off();
+            changed();
             closed.abort();
             // What still loads or looks at the disk ends here. Only a save goes on.
             visible = false;

@@ -84,7 +84,7 @@ it("asks before the editor gives up the last copy of a file that was deleted on 
     };
     const app = {request,failed(error: unknown) { throw error; },confirm:async ({title}: {title: string}) => { asked.push(title); return sure; }} as unknown as App;
     vi.stubGlobal("window",{setTimeout:() => 0});
-    setPage({app,store:{scope:() => at,project:() => undefined,session:() => undefined},connection:{reachable:async () => undefined}} as never);
+    setPage({app,store:{scope:() => at,project:() => undefined,session:() => undefined,on:() => () => undefined},connection:{reachable:async () => undefined}} as never);
     const root = new StandInElement("div"), panel = mountEditor(root as never,app,at), open = async (path: string) => { openFile({...at,path,from:at}); await rest(); };
     const shown = () => root.querySelector("strong")!.textContent;
     await open("a.txt");

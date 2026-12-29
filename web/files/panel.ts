@@ -2,8 +2,10 @@ import "./files.css";
 import type { PanelModule, RequestError, Scope } from "../app/contract";
 import { explain, placeOfNext, type Explained } from "../app/errors";
 import { page } from "../app/page";
-import { empty, h, iconButton, loading, notice, row, select, setOptions, type Child, setTip } from "../ui";
+import { empty, h, iconButton, loading, notice, row, select, setOptions, restFocus, type Child, setTip } from "../ui";
+import { pressing } from "../ui/organisms/late";
 import { copyName } from "./copies";
+import { reading } from "./reading";
 import { openFile } from "./selection";
 import "./texts";
 
@@ -12,15 +14,6 @@ interface Entry { name: string; kind: "folder" | "file" | "link" }
 interface Shown { state: string; rows: Map<string,HTMLElement>; failed?: string }
 const watchMs = 4000;
 const codeOf = (error: unknown) => (error as RequestError).code;
-
-/** The button of the nearest entry on one side that stays. */
-function nextRow(from: ChildNode, way: "nextSibling" | "previousSibling", stay: Set<ChildNode>) {
-    for (let at = from[way]; at; at = at[way] as ChildNode | null) {
-        const button = stay.has(at as ChildNode) ? (at as HTMLElement).querySelector("button") : undefined;
-        if (button) return button;
-    }
-    return undefined;
-}
 
 /** Files of one checkout. The server decides what belongs to it. */
 export const mount: PanelModule["mount"] = (root,app,first) => {
@@ -32,6 +25,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     const head = h("div",{class:"file-bar"}), problem = h("div",{class:"file-problem",attrs:{"aria-live":"polite"}}), tree = h("div",{class:"file-list"});
     const name = h("strong",{class:"ui-clip"}), copies = select([],{label:"작업 사본",onchange(checkout) { scope = {...scope,checkout}; draw(); }});
     const reload = iconButton("refresh","파일 목록 새로고침",() => refresh(true));
+    const pressed = pressing(tree,() => undefined);
     head.append(name,copies,reload);
     root.append(h("div",{class:"files"},head,problem,tree));
 
@@ -70,18 +64,21 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             const text = explain(error);
             if (!text) return;
             shown.set(target,{state:"",rows:new Map(),failed:code});
+            const focused = target.contains(document.activeElement);
             target.replaceChildren(why(text));
+            if (focused) restFocus(tree);
         }
     }
     /** Entries that are still there keep their element, so open folders, the focus and the place in the list stay. */
     async function read(folder: string, target: HTMLElement) {
         const {project,checkout} = scope, {signal} = abort;
         if (!project || !checkout) return;
-        const {entries,truncated} = await app.request<{entries: Entry[]; truncated: boolean}>("fileList",{project,checkout,folder},signal);
+        const {entries,truncated} = await reading(app.request<{entries: Entry[]; truncated: boolean}>("fileList",{project,checkout,folder},signal));
         // The user moved to another folder, or closed this one.
         if (signal.aborted || target.hidden) return;
         const state = JSON.stringify([entries,truncated]), before = shown.get(target);
-        if (before?.state === state) return;
+        // Under the mouse nothing moves. The next look shows it.
+        if (before && (before.state === state || pressed())) return;
         const rows = new Map(entries.map(e => {
             const key = e.kind + "/" + e.name;
             return [key,before?.rows.get(key) ?? entry(folder ? folder + "/" + e.name : e.name,e)];
@@ -89,11 +86,9 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         const remark = truncated ? "처음 1,000개만 표시합니다." : entries.length ? "" : "빈 폴더입니다.";
         const all = new Set<ChildNode>([...rows.values(),...(remark ? [h("p",{class:"ui-quiet"},remark)] : [])]);
         // A row that leaves the document, even for a moment, loses the focus and the scroll position with it.
-        const gone = [...target.childNodes].filter(old => !all.has(old)), left = gone.find(old => old.contains(document.activeElement));
-        const near = left && (nextRow(left,"nextSibling",all) ?? nextRow(left,"previousSibling",all) ?? target.previousElementSibling?.querySelector("button"));
+        const gone = [...target.childNodes].filter(old => !all.has(old)), left = gone.some(old => old.contains(document.activeElement));
         for (const old of gone) old.remove();
-        // Whoever goes through the list with the keys stays at that place in it.
-        near?.focus({preventScroll:true});
+        if (left) restFocus(tree);
         let next = target.firstChild;
         for (const element of all) if (element === next) next = next.nextSibling; else target.insertBefore(element,next);
         shown.set(target,{state,rows});
@@ -106,11 +101,13 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         const focused = problem.contains(document.activeElement);
         problem.dataset.code = text ? codeOf(error) : "";
         problem.replaceChildren(...(text ? [why(text)] : []));
-        if (focused) reload.focus();
+        if (focused) restFocus(tree);
     }
     function clear(...content: Child[]) {
+        const focused = tree.contains(document.activeElement);
         shown.delete(tree);
         tree.replaceChildren(...content.filter(c => !!c) as (Node | string)[]);
+        if (focused) restFocus(tree);
         tell();
     }
     async function load() {
@@ -158,8 +155,10 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             drawn = state;
             setOptions(copies,all.map(c => ({value:c.id,label:copyName(all,c)})));
         }
+        const chosen = copies.contains(document.activeElement);
         copies.hidden = all.length < 2;
         name.hidden = !copies.hidden;
+        if (chosen && copies.hidden) restFocus(name);
         name.textContent = own ? copyName(all,own) : "파일";
         if (own) copies.value = own.id;
         setTip(name,own?.path); setTip(copies,own?.path);
