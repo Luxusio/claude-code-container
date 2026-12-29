@@ -383,7 +383,8 @@ describe("public startProjectContainer through real exec readiness", () => {
             f.state.asksOneByOne = alone;
             f.start();
             expect(f.ready).toHaveBeenCalledExactlyOnceWith(id, { startedByInvocation: path === "restart" });
-            return nativeCalls().map(([, args]) => args[0] === "exec" ? `exec ${args[args.indexOf(id) + 1]}` : args[0]);
+            // On Windows Git is asked for its line ends, too.
+            return nativeCalls().filter(([, args]) => args[0] !== "config").map(([, args]) => args[0] === "exec" ? `exec ${args[args.indexOf(id) + 1]}` : args[0]);
         };
         const together = asked(false);
         expect(together).toEqual([
@@ -391,7 +392,8 @@ describe("public startProjectContainer through real exec readiness", () => {
             "ps", "inspect", // the container that is there
             "ps", "ps", // whether one of an earlier version is left, until none is
             "inspect",
-            ...(path === "restart" ? ["run", "start", "inspect", "inspect"] : []),
+            // Only on Linux a helper container has something to do before the start.
+            ...(path === "restart" ? [...(process.platform === "linux" ? ["run"] : []), "start", "inspect", "inspect"] : []),
             "exec sh", "exec sha256sum", "inspect", // who runs in it, and its folders
             "exec sh", "inspect", // SSH keys
         ]);
