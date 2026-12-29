@@ -324,7 +324,9 @@ globalThis.Date = class Date extends Real { constructor(...a) { if (a.length) su
         () => sleep(8,0,{first:"cli",commit:9}), () => sudden("cli"), () => sleep(150,9,{first:"together"}), () => sudden("console"), () => sleep(200,25,{first:"owner"}), () => sleep(30,5,{first:"server last",gap:12000}), () => sudden("windows closed",{withCommit:30}),
         () => sleep(60,72,{first:"page",gap:15000,typing:true,commit:9}), () => sudden("everything thrice",{withCommit:30}), () => sleep(420,12,{first:"cli",hasty:true}), () => sudden("owner"), () => sleep(20,2,{first:"page",gap:9000,typing:true}), () => sudden("browser",{withCommit:30}), () => sleep(5,1), () => sudden("everything"),
     ];
-    const chosen = process.env.MANY_ONLY ? process.env.MANY_ONLY.split(",").map(n => plan[n]) : plan;
+    /** The page keeps the time of before the clock was set back, as Chromium does on Windows for up to a minute. */
+    const late = async () => { await page.evaluate(by => { const real = Date.now; Date.now = () => real() + by; setTimeout(() => { Date.now = real; },50_000); },9 * hour); await sudden("owner"); };
+    const chosen = process.env.MANY_ONLY ? process.env.MANY_ONLY.split(",").map(n => plan[n] ?? late) : plan;
     for (let i = 0, longest = 0; now() < minutes * minute - longest && (process.env.MANY_ONLY ? i < chosen.length : true); i++) {
         const from = now();
         try { await chosen[i % chosen.length](); } catch (error) {
