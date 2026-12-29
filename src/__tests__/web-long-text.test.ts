@@ -290,6 +290,16 @@ it("says at the message why it was not sent, and nowhere else while the user loo
     talk.dispose();
 });
 
+/** Elements that also tell which classes they have. */
+function tellClasses() {
+    const create = document.createElement.bind(document);
+    Object.assign(document,{createElement(tag: string) {
+        const made = inPage(create(tag)), {classList} = made;
+        Object.defineProperties(made,{childNodes:{get:() => made.children},
+            classList:{get:() => ({...classList,contains:(name: string) => made.className.split(" ").includes(name)})}});
+        return made;
+    }});
+}
 /** One session, a task of it, a notice and an open app, as every page asks for them. */
 function everywhere() {
     const session = {id:"s",title:"s",state:"running",refs:{runtime:"claude"},agent:{phase:"open",job:false,queued:0}}, sent: string[] = [];
@@ -319,13 +329,7 @@ it.each<[string,string,string,number,(root: HTMLElement,app: App) => {setVisible
 ])("keeps %s that is too long, and says so at its button",async (_what,label,name,most,open) => {
     vi.stubGlobal("window",Object.assign(new EventTarget(),{setTimeout,clearTimeout}));
     vi.stubGlobal("HTMLElement",StandInElement);
-    const create = document.createElement.bind(document);
-    Object.assign(document,{createElement(tag: string) {
-        const made = inPage(create(tag)), {classList} = made;
-        Object.defineProperties(made,{childNodes:{get:() => made.children},
-            classList:{get:() => ({...classList,contains:(name: string) => made.className.split(" ").includes(name)})}});
-        return made;
-    }});
+    tellClasses();
     vi.stubGlobal("WebSocket",class extends EventTarget { send() {} close() {} });
     const {app:own,sent} = everywhere(), root = inPage(document.createElement("div")), panel = open(root as unknown as HTMLElement,own);
     panel?.setVisible?.(true);
@@ -368,4 +372,34 @@ it("lets the user leave the end of a conversation in small steps while more is d
     to(560,"scroll"); draw(); expect(log.scrollTop).toBe(1000);
     to(600,"scroll"); to(570,"scroll","scrollend"); draw(); expect(log.scrollTop).toBe(1000);
     talk.dispose();
+});
+
+it("shows the app of the main conversation on the page of a project, and that of a session that the user opens", async () => {
+    tellClasses();
+    vi.stubGlobal("WebSocket",class extends EventTarget { send() {} close() {} });
+    setPage({store:{on:() => () => undefined,sessions:() => []}} as never);
+    let main: {session: string} | undefined;
+    const read: unknown[] = [], heard = new Set<(events: object[], gap: boolean) => void>();
+    const own = {failed:vi.fn(),onEvents:(_types: string[], handle: (events: object[], gap: boolean) => void) => { heard.add(handle); return () => { heard.delete(handle); }; },
+        async request(action: string, params: object) {
+            if (action === "threadRead") return {main,threads:[]};
+            read.push(params);
+            return {screens:[],reason:"local"};
+        }} as unknown as App;
+    const root = inPage(document.createElement("div")), panel = mountLive(root as unknown as HTMLElement,own,{project:"p"});
+    panel.setVisible!(true);
+    // There is no session on this page that one could choose.
+    await vi.waitFor(() => expect(root.textContent).toContain("아직 열린 대화가 없습니다."));
+    expect(root.textContent).not.toContain("세션을 선택하세요.");
+    expect(read).toEqual([]);
+    main = {session:"main"};
+    for (const tell of heard) tell([{type:"thread.changed",project:"p"}],false);
+    await vi.waitFor(() => expect(read).toEqual([{project:"p",session:"main"}]));
+    await vi.waitFor(() => expect(root.textContent).toContain("이 세션은 이 컴퓨터에서 직접 실행됩니다."));
+    panel.setScope!({project:"p",session:"own"});
+    await vi.waitFor(() => expect(read.at(-1)).toEqual({project:"p",session:"own"}));
+    panel.setScope!({project:"p"});
+    await vi.waitFor(() => expect(read.at(-1)).toEqual({project:"p",session:"main"}));
+    panel.dispose!();
+    expect(heard.size).toBe(0);
 });
