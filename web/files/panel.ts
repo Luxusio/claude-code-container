@@ -55,7 +55,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             const before = shown.get(target), code = codeOf(error);
             if (before?.failed === code) return;
             // What was read stays while the server is away. A folder that was closed to CCC has nothing to show.
-            if (before && !before.failed && code !== "file-unreadable") throw error;
+            if (before && !before.failed && code !== "file-unreadable" && code !== "files-open") throw error;
             const text = explain(error);
             if (!text) return;
             shown.set(target,{state:"",rows:new Map(),failed:code});

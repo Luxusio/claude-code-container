@@ -12,10 +12,10 @@ const answers = ({text, results, use}) => text.includes("이름이 이상한") ?
 let folder = "";
 /** Another program of Windows has the file open, as Excel or a scanner does. `share`: what others may do meanwhile. Gives the way to close it. */
 async function held(path, share) {
-    const program = spawn("powershell.exe",["-NoProfile","-Command","$f = [IO.File]::Open($env:HELD_FILE,'Open','Read',$env:HELD_SHARE); 'open'; [void][Console]::In.ReadLine(); $f.Dispose()"],{env:{...process.env,HELD_FILE:path,HELD_SHARE:share},windowsHide:true});
-    let said = ""; for (const from of [program.stdout,program.stderr]) from.on("data",d => { said += d; });
+    const program = spawn("powershell.exe",["-NoProfile","-Command","$ErrorActionPreference = 'Stop'; $f = New-Object IO.FileStream($env:HELD_FILE,[IO.FileMode]::Open,[IO.FileAccess]::$env:HELD_ACCESS,[IO.FileShare]::$env:HELD_SHARE); 'it is held'; [void][Console]::In.ReadLine(); $f.Dispose()"],{env:{...process.env,HELD_FILE:path,HELD_SHARE:share,HELD_ACCESS:share === "None" ? "ReadWrite" : "Read"},windowsHide:true});
+    let said = "", wrong = ""; program.stdout.on("data",d => { said += d; }); program.stderr.on("data",d => { wrong += d; });
     const ended = new Promise(done => program.on("exit",done));
-    await until(() => said.includes("open") || program.exitCode !== null,"the other program has the file",20000); assert.equal(program.exitCode,null,said);
+    await until(() => said.includes("it is held") || program.exitCode !== null,"the other program has the file",20000); assert.equal(program.exitCode,null,wrong);
     return async () => { program.stdin.end("\n"); await ended; };
 }
 
@@ -134,19 +134,19 @@ await task("G31","화면에서 파일 다루기",async t => {
     });
     if (windows) await t.also("a file that another program lets nobody read says that, and opens once it is closed",async () => {
         const file = "마지막 줄바꿈 없음.txt", note = page.locator(".editor .file-status").filter({hasText:"여기서 열지 못했습니다"}); let close = await held(join(project,file),"None");
+        assert.throws(() => bytes(file),{code:"EBUSY"});
         try { await show(); await row(file).click(); await note.getByText("다른 프로그램이 이 파일을 열고 있어 읽지 못했습니다.").waitFor({timeout:10000}); await t.picture(page,"3-locked"); } finally { await close(); }
         await row(file).click(); await until(async () => (await title.textContent()).endsWith(file) && await content.isVisible(),"the editor shows it",10000);
         await end("내 말"); close = await held(join(project,file),"None");
         try { await save(); await says("다른 프로그램이 이 파일을 열고 있어 읽지 못했습니다."); await t.picture(page,"3-locked-save"); assert.match(await content.innerText(),/내 말/); } finally { await close(); }
         await save(); await says("저장하고 디스크 내용을 확인했습니다."); assert.equal(bytes(file).toString(),"하나\n둘\n내 말");
     });
-    if (windows) await t.also("a file named nul, as a command of Git Bash leaves it, does no harm",async () => {
+    if (windows) await t.also("a file named nul, as a command of Git Bash leaves it, is a file like others",async () => {
         const nul = "\\\\?\\" + join(project,"nul"); writeFileSync(nul,"x\n");
         try {
-            await show(); await page.locator(".files").getByRole("button",{name:"파일 목록 새로고침"}).first().click(); await row("nul").click({timeout:10000});
-            await page.locator(".editor .file-status").filter({hasText:"‘nul’"}).filter({hasText:"여기서 열지 못했습니다"}).waitFor({timeout:10000}); await t.picture(page,"3-nul");
+            await show(); await page.locator(".files").getByRole("button",{name:"파일 목록 새로고침"}).click(); await opens("nul"); await end("셋"); await save();
+            await says("저장하고 디스크 내용을 확인했습니다."); assert.equal(readFileSync(nul,"utf8"),"x\n\n셋"); await t.picture(page,"3-nul"); await opens("빈 파일.txt");
         } finally { rmSync(nul); }
-        await opens("빈 파일.txt");
     });
     await t.also("Claude changes the file that the user edits: nothing is lost before the user chose",async () => {
         await opens("docs/계획.md");
@@ -253,7 +253,7 @@ await task("G31","화면에서 파일 다루기",async t => {
     });
     await t.also("names that no file of Windows may have arrive all the same",async () => {
         await talk();
-        const names = ["회의: 3시?.txt","con.txt","끝에 점.","a<b>|\"c\".md"], asked = page.waitForEvent("filechooser",{timeout:5000}), before = texted().length;
+        const names = ["회의: 3시?.txt","con.txt","끝에 점.","보고서~1.txt","aux","a<b>|\"c\".md"], asked = page.waitForEvent("filechooser",{timeout:5000}), before = texted().length;
         await page.getByRole("button",{name:"파일 첨부"}).click();
         await (await asked).setFiles(names.map((name,i) => ({name,mimeType:"text/plain",buffer:Buffer.from("내용 " + i)})));
         await arrived(names.length); assert.equal(await tray.locator(".warn").count(),0,await tray.innerText()); await t.picture(page,"8-names");
@@ -262,7 +262,8 @@ await task("G31","화면에서 파일 다루기",async t => {
         assert.deepEqual([...text.matchAll(/^- (.*)$/gm)].map(m => readFileSync(m[1],"utf8")),names.map((_,i) => "내용 " + i));
         // Claude opens each of them itself.
         const read = await until(() => t.said.claude.slice(before).find(s => s.results.length === names.length)?.results,"Claude has read them");
-        for (const i of names.keys()) assert.match(read[i],new RegExp("내용 " + i),"Claude reads " + names[i]);
+        // It reads several at once and tells them in any order.
+        for (const [i,name] of names.entries()) assert.ok(read.some(r => r.includes("내용 " + i)),"Claude reads " + name + ", it said " + JSON.stringify(read));
         await until(async () => !await page.getByRole("button",{name:"멈추기"}).isVisible(),"the end of the answer");
     });
     await t.also("a file that is gone before it was sent says so",async () => {

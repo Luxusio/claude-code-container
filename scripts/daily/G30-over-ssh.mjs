@@ -117,7 +117,7 @@ await task("G30","ssh와 tmux 너머의 작업 컴퓨터",async t => {
         await delay(3000); await t.picture(page,"awake"); await its(page).field.press("Enter"); await once(page,"자기 전에 쓴 말"); await once(two,"자기 전에 쓴 말");
     });
     await t.also("a shell of the page gets what is typed while the line stalls, once and in order; without a line it says that it takes nothing",async () => {
-        await t.session(page,"가게 shop","shell"); await t.sees(page,windows ? "shop>" : /[$#%] *$/m); const screen = page.locator('[data-panel="session"] .term-screen:not([hidden])'), file = join(project,"typed.txt"), typed = () => { try { return textOf(readFileSync(file)).trim().split(/\r?\n/); } catch { return []; } };
+        await t.session(page,"가게 shop","shell"); await t.sees(page,windows ? "shop>" : /[$#%] *$/m); const screen = page.locator('[data-panel="session"] .term-screen:not([hidden])'), file = join(project,"typed.txt"), typed = () => { try { return textOf(readFileSync(file)).trim().split(/ *\r?\n/); } catch { return []; } };
         await screen.click(); const enter = async text => { await page.keyboard.type(text,{delay:20}); await page.keyboard.press("Enter"); };
         await enter("echo one >> typed.txt"); await until(() => typed().length === 1,"the first line",5000);
         line.stall(); await enter("echo two >> typed.txt"); await enter("echo three >> typed.txt"); await seesTrouble(page,"shell-stalled"); await enter("echo four >> typed.txt"); await delay(3000); await t.picture(page,"shell-stalled-more"); line.flow(); await delay(6000); await t.picture(page,"shell-flows");
@@ -129,7 +129,10 @@ await task("G30","ssh와 tmux 너머의 작업 컴퓨터",async t => {
         const running = (await t.moves.sessions(page)).filter(s => s.state === "running").map(s => s.id).sort(), web = tmux ? await attach("web",100,30) : kept; web.interrupt(); await until(() => !alive(t.server()?.identity?.pid),"the server ends",15000);
         const bare = ssh(); bare.enter("ccc agent serve"); await bare.sees("Open terminals keep running",30000); await isBack("found");
         const {pid} = t.server().identity; bare.hangUp(); await until(() => !alive(pid),"the server ends with its line",15000); await seesTrouble(page,"server-gone");
-        web.enter("clear; ccc agent serve"); await web.sees("Open terminals keep running",30000); await isBack("found-next");
+        const again = () => { web.enter("clear; ccc agent serve"); return until(() => { const now = t.server()?.identity?.pid; return now !== pid && alive(now); },"the server runs again",windows ? 10000 : 30000); };
+        // Windows can throw away the first line that is typed after Ctrl+C, see `stop` in kit.mjs.
+        await again().catch(error => { if (!windows || web.screen().trimEnd().endsWith("serve")) throw error; t.note("the shell of Windows lost the first line after Ctrl+C"); return again(); });
+        await isBack("found-next");
         assert.deepEqual((await t.moves.sessions(page)).filter(s => s.state === "running").map(s => s.id).sort(),running); web.close();
     });
     if (!docker) return t.skip("ccc in a container","no Docker here");

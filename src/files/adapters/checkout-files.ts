@@ -26,7 +26,9 @@ function reach<T>(use: () => T): T {
     catch (error) {
         if (error instanceof UnsafeFile) throw unsafe[error.trouble]();
         if (isOneOf(error,["ENOENT","ENOTDIR","ENAMETOOLONG"])) throw missing();
-        if (isOneOf(error,["EACCES","EPERM","EBUSY"])) throw new ServerError("file-unreadable","CCC may not read this file or folder. Change its permissions.");
+        // Windows has this code of its own for a file that another program keeps to itself. No permission would help.
+        if (isOneOf(error,["EBUSY"])) throw new ServerError("files-open","Another program has this file open and lets nobody read it. Close it there, then try again.");
+        if (isOneOf(error,["EACCES","EPERM"])) throw new ServerError("file-unreadable","CCC may not read this file or folder. Change its permissions.");
         if (isOneOf(error,["ELOOP"])) throw linked();
         throw error;
     }

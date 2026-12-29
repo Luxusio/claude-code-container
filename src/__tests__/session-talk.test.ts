@@ -214,6 +214,10 @@ describe("attached files", () => {
         expect(plainName("...")).toBe("file");
         expect(plainName(plainName("가".repeat(300) + ".png"))).toBe(plainName("가".repeat(300) + ".png"));
     });
+    it("get a name that Claude Code reads without asking: no dot or space at the end, no short name of Windows", () => {
+        for (const [given,name] of [["끝에 점.","끝에 점"],["초안...","초안"],["초안 . ","초안"],["v1.2 정리.txt.","v1.2 정리.txt"],["보고서~1.txt","보고서_1.txt"],["~메모~.txt","~메모~.txt"]]) expect(plainName(given)).toBe(name);
+        for (const mark of [" ","."]) { const cut = plainName("가".repeat(59) + mark + "나".repeat(30)); expect([cut,plainName(cut)]).toEqual(["가".repeat(59),cut]); }
+    });
 });
 
 it("shows steps in a row as one line, and what was sent until the conversation has it", () => {
