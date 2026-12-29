@@ -7,8 +7,8 @@ import { ownTool, type TalkEntry } from "../talk/model";
 
 export interface ShownThread extends Thread { /** Why it waits. */ why?: string; /** What its CLI wants to know now. */ asks?: Ask[] }
 export interface Read {
-    /** `talk`: no session shows the main conversation now. The next words open it again. `empty`: ended before a conversation began. */
-    main?: {session?: string; conversation?: string; talk?: Thread["talk"] & {id: string; at: number}; tool: string; runs: boolean; empty?: true};
+    /** `talk`: no session shows the main conversation now. The next words open it again. `empty`: ended before a conversation began. `gone`: CLI file missing. */
+    main?: {session?: string; conversation?: string; talk?: Thread["talk"] & {id: string; at: number}; tool: string; runs: boolean; empty?: true; gone?: true};
     turns: number;
     stopped: boolean;
     most: number;

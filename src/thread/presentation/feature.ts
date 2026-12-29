@@ -127,7 +127,7 @@ export const createThreadFeature: FeatureFactory = context => {
     const given = (text: string) => fitsCommand(text) ? {prompt:{text,mode:"terminal" as const}} : {};
     /** Opens the main session with the words of the user: the earlier conversation where that is possible, else a new one. */
     async function begin(project: string, tool: "claude" | "codex", words: string, requestId: string, earlier: Awaited<ReturnType<typeof threads.earlier>>, here: boolean, opener?: {from: string; client: string}) {
-        const conversation = earlier?.tool !== tool ? undefined : earlier.talk?.id ?? earlier.conversation ?? services.accounts?.conversationsOf?.([earlier.session!.id]).get(earlier.session!.id);
+        const conversation = earlier?.tool !== tool || earlier?.gone ? undefined : earlier.talk?.id ?? earlier.conversation ?? services.accounts?.conversationsOf?.([earlier.session!.id]).get(earlier.session!.id);
         const goesOn = earlier && conversation !== undefined ? earlier : undefined, {environment,profile} = here ? {environment:"local",profile:"default"} : usual(project);
         const at = goesOn ? placeOf(project,goesOn) : {project,environment,profile};
         const text = await handover(project,at,words), more = {title:mainTitle,...given(text)};
@@ -248,6 +248,8 @@ export const createThreadFeature: FeatureFactory = context => {
         } else if (hasMain && tool !== undefined && earlier.tool !== tool) {
             throw new ServerError("main-changed","다른 창에서 메인 대화가 바뀌었거나 이전 화면입니다. 페이지를 새로고침한 뒤 다시 보내세요.");
         }
+        if (earlier?.gone && earlier.tool === chosen)
+            throw new ServerError("conversation-gone","이 대화의 기록 파일이 없어 이어갈 수 없습니다. 새 메인 대화를 시작하세요.");
         noCommand(chosen,text);
         if (earlier?.session && earlier.runs && earlier.tool === chosen) {
             const at = placeOf(project,earlier);
@@ -277,6 +279,8 @@ export const createThreadFeature: FeatureFactory = context => {
             threadStop:action(z.strictObject({project,stopped:z.boolean()}),({project,stopped}) => { threads.stop(project,stopped); }),
             threadLimit:action(z.strictObject({project,most:z.int().min(together.least).max(together.most)}),({project,most}) => { threads.allow(project,most); }),
             threadForget:action(z.strictObject({project,decision:z.string().max(200)}),({project,decision}) => { threads.drop(project,decision); }),
+            /** Abandons a main conversation whose CLI file is gone so the user can start a new one. */
+            threadReset:action(z.strictObject({project}),({project}) => { threads.resetMain(project); }),
         },
         start() {
             stop = events.subscribe(e => {

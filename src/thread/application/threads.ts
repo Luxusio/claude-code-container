@@ -88,7 +88,7 @@ const startedAs = (known: Note | undefined, title: string | undefined) => known?
 /** `work`: what its session has from the main one. */
 interface Found extends Thread { work?: Work; keys: string[]; from: {session?: ListedSession; talk?: PastTalk}; standing?: Standing; activity?: ListedSession["activity"] }
 /** `talk`: no session shows the main conversation any more, but it goes on from its record. */
-interface Look { main?: {tool: string} & ({session: ListedSession; conversation?: string; talk?: undefined; runs: boolean; empty?: true} | {session?: undefined; conversation?: undefined; talk: PastTalk; runs: false; empty?: undefined}); threads: Found[]; /** Every session, also those that are no threads. */ sessions: ListedSession[]; incomplete: boolean; older: boolean }
+interface Look { main?: {tool: string} & ({session: ListedSession; conversation?: string; talk?: undefined; runs: boolean; empty?: true; gone?: true} | {session?: undefined; conversation?: undefined; talk: PastTalk; runs: false; empty?: undefined; gone?: undefined}); threads: Found[]; /** Every session, also those that are no threads. */ sessions: ListedSession[]; incomplete: boolean; older: boolean }
 
 export function createThreads(ports: Ports) {
     const {now,report} = ports, words = new Map<string,{at: number; words: Words}>(), looking = new Map<string,{again: boolean}>(), filling = new Set<string>();
@@ -117,7 +117,7 @@ export function createThreads(ports: Ports) {
         let state = store(project).read();
         const prevMainSession = state.main?.session;
         const main = mainOf(state,sessions,talks), conversation = main && talks.get(main.id);
-        if (main && state.main && (main.id !== state.main.session || conversation !== undefined && conversation !== state.main.conversation)) {
+        if (main && state.main && !state.main.reset && (main.id !== state.main.session || conversation !== undefined && conversation !== state.main.conversation)) {
             store(project).update(s => { if (s.main) Object.assign(s.main,{session:main.id,...(conversation === undefined ? {} : {conversation})}); });
             state = store(project).read();
         }
@@ -171,12 +171,16 @@ export function createThreads(ports: Ports) {
         const inheritedTalk = !main || main.refs.runtime === state.main?.tool ? state.main?.conversation : undefined;
         const mainConversation = conversation ?? inheritedTalk;
         const kept = (!main || mainEmpty) && mainConversation !== undefined ? past.talks.find(t => t.id === mainConversation && !t.archived) : undefined;
+        const mainListed = mainConversation !== undefined && past.talks.some(t => t.id === mainConversation);
         const mainArchived = mainConversation !== undefined && past.talks.some(t => t.id === mainConversation && t.archived);
-        const resolvedMain: Look["main"] = main && !mainEmpty
-            ? {session:main,...(mainConversation ? {conversation:mainConversation} : {}),tool:main.refs.runtime,runs:runs(main)}
+        const mainGone = !state.main?.reset && !!main && !runs(main) && mainConversation !== undefined && !mainListed && !past.incomplete
+            && await ports.kept.read(placeOf({session:main}),mainConversation).catch(() => ({entries:[],more:false})) === undefined;
+        const resolvedMain: Look["main"] = state.main?.reset ? undefined
+            : main && !mainEmpty
+                ? {session:main,...(mainConversation ? {conversation:mainConversation} : {}),tool:main.refs.runtime,runs:runs(main),...(mainGone ? {gone:true as const} : {})}
             : kept ? {talk:kept,tool:kept.runtime,runs:false as const}
             : main && mainConversation !== undefined && !mainArchived
-                ? {session:main,conversation:mainConversation,tool:main.refs.runtime,runs:false as const}
+                ? {session:main,conversation:mainConversation,tool:main.refs.runtime,runs:false as const,...(mainGone ? {gone:true as const} : {})}
             : main ? {session:main,tool:main.refs.runtime,runs:false as const,empty:true as const}
             : undefined;
         return {...(resolvedMain ? {main:resolvedMain} : {}),threads:threads.sort((a,b) => b.at - a.at),sessions:all,incomplete:past.incomplete,older:past.older === true};
@@ -281,7 +285,7 @@ export function createThreads(ports: Ports) {
         ports.later(together,() => void follow(project).catch(report).finally(() => { looking.delete(project); if (own.again) notice(project); }));
     }
     const keysOf = (session: string) => { const talk = ports.conversations([session]).get(session); return talk === undefined ? [session] : [talk,session]; };
-    const isMain = (project: string, session: string) => store(project).read().main?.session === session;
+    const isMain = (project: string, session: string) => { const m = store(project).read().main; return !!m && !m.reset && m.session === session; };
     /** The user wrote in the main session since its turns were filled up last. */
     function refill(project: string, state: State) {
         const {main,filled = 0} = state, registry = ports.registry(project);
@@ -302,7 +306,7 @@ export function createThreads(ports: Ports) {
             let state = store(project).read();
             // The user answered a question or wrote to it. That is worth a turn wherever it is.
             const byUser = waiting.some(m => m.from === operator || isAnswer(m.id));
-            if (state.main?.session === session) {
+            if (state.main?.session === session && !state.main.reset) {
                 state = refill(project,state);
                 if (!byUser && (state.stopped || state.turns <= 0)) return false;
                 store(project).update(s => { if (byUser) s.turns = automaticTurns; s.turns--; });
@@ -335,7 +339,7 @@ export function createThreads(ports: Ports) {
             }
             const names = new Map(threads.flatMap(t => t.keys.map(k => [k,t.title] as const)));
             const asks = new Map(threads.flatMap(t => t.state === "waiting" && t.session !== undefined ? [[t.id,ports.asks(t.project ?? project,t.session)] as const] : []));
-            return {main:main && {...(main.session ? {session:main.session.id,...(main.conversation ? {conversation:main.conversation} : {}),...(main.empty ? {empty:true as const} : {})} : {talk:{id:main.talk.id,at:main.talk.at,runtime:main.talk.runtime,environment:main.talk.environment,profile:main.talk.profile,checkout:main.talk.checkout}}),tool:main.tool,runs:main.runs},had:state.main !== undefined,turns:state.turns,stopped:state.stopped === true,most:state.most,...(incomplete ? {incomplete:true} : {}),...(older ? {older:true} : {}),
+            return {main:main && {...(main.session ? {session:main.session.id,...(main.conversation ? {conversation:main.conversation} : {}),...(main.empty ? {empty:true as const} : {}),...(main.gone ? {gone:true as const} : {})} : {talk:{id:main.talk.id,at:main.talk.at,runtime:main.talk.runtime,environment:main.talk.environment,profile:main.talk.profile,checkout:main.talk.checkout}}),tool:main.tool,runs:main.runs},had:state.main !== undefined,turns:state.turns,stopped:state.stopped === true,most:state.most,...(incomplete ? {incomplete:true} : {}),...(older ? {older:true} : {}),
                 threads:threads.map(({keys:_keys,from:_from,standing,activity:_activity,work:_work,...t}) => ({...t,...(standing?.why ? {why:standing.why} : {}),...(asks.get(t.id)?.length ? {asks:asks.get(t.id)} : {})})),
                 decisions:state.decisions.filter(d => !d.over).reverse().map(({over:_over,inside:_inside,...d}) => ({...d,...(names.has(d.by) ? {thread:names.get(d.by)} : {})}))};
         },
@@ -446,6 +450,11 @@ export function createThreads(ports: Ports) {
             store(project).update(s => { s.main = {session,tool,since:now(),...(conversation === undefined ? {} : {conversation})}; s.turns = automaticTurns; s.filled = now(); });
             ports.changed(project);
         },
+        /** Abandons a main conversation whose CLI file is gone so the user can start fresh without resurrecting it as a thread. */
+        resetMain(project: string) {
+            store(project).update(s => { if (s.main) s.main = {...s.main,reset:true}; });
+            ports.changed(project);
+        },
         toolOf:(project: string) => store(project).read().main?.tool === "codex" ? "codex" as const : "claude" as const,
         /** Ends the program of the thread of the main session that is idle for the longest time, so that another session of `place` can start.
          *  Its conversation goes on with the next message. False if there is none. */
@@ -466,7 +475,9 @@ export function createThreads(ports: Ports) {
         },
         /** The session that was the main one, or its conversation, to go on with. */
         async earlier(project: string): Promise<Look["main"]> {
-            const all = await ports.list(project), talks = ports.conversations(all.map(s => s.id)), state = store(project).read(), session = mainOf(state,countedOf(all,talks),talks);
+            const state = store(project).read();
+            if (state.main?.reset) return undefined;
+            const all = await ports.list(project), talks = ports.conversations(all.map(s => s.id)), session = mainOf(state,countedOf(all,talks),talks);
             // While it runs, nothing of the past can take its place, and reading that takes seconds.
             if (session && session.id === state.main?.session && runs(session)) {
                 const conversation = talks.get(session.id) ?? (session.refs.runtime === state.main.tool ? state.main.conversation : undefined);

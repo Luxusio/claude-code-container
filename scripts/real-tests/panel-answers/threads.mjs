@@ -559,4 +559,73 @@ export const parts = {
         assert.equal(await main.getByText("코덱스 질문").count(),0,"old Codex message must not leak into new Claude main conversation");
         assert.equal(await main.getByText(/보내는 중|전달됐는지 확인하지 못했습니다/).count(),0);
     },
+    async "gone main conversation offers 새 대화 시작 via threadReset and thread container preparation card renders inside the open thread including narrow windows (R4 M1 & M9)"(t) {
+        await t.on("threadTalk",{answer:{entries:[entry("1","스레드 기록")]}});
+        const thA = thread("a",{title:"스레드 A",talk:{runtime:"claude",environment:"docker",profile:"default",checkout:"cp"}});
+        const thB = thread("b",{title:"스레드 B"});
+        const mGone = {id:"m-gone",project:"p",title:"메인 대화",state:"exited",source:"ccc",refs:{runtime:"codex",environment:"local",profile:"default",cwdRef:"cp"}};
+        const {page,open,beside} = await begin(t,read([thA,thB],{main:{session:"m-gone",conversation:"c-gone",tool:"codex",runs:false}}));
+        await t.state({projects:[project("p"),project("q")],sessions:[mGone],options:{defaultTool:"claude",missing:[]}});
+        await t.changed();
+        const main = t.page.locator(".thread-main"), picker = main.locator(".ui-select"), field = main.getByLabel("세션에 할 말");
+        // R4 M1: threadSay rejected with conversation-gone refreshes threadRead and surfaces gone guidance + 터미널로 보기 + 새 대화 시작.
+        await t.on("threadSay",{held:true});
+        await field.fill("죽은 메인에 말하기");
+        await field.press("Enter");
+        const goneCall = await t.open("threadSay");
+        // Type an unsent draft before conversation-gone arrives so compose + picker stay visible alongside the gone banner.
+        await field.fill("초안");
+        await t.on("threadRead",{answer:read([thA,thB],{main:{session:"m-gone",conversation:"c-gone",tool:"codex",runs:false,gone:true}})});
+        await t.fail(goneCall.number,{code:"conversation-gone",kind:"state",text:"없음"});
+        const goneBanner = main.getByText("이 메인 대화의 기록 파일이 없어 이어갈 수 없습니다. 새 대화를 시작하세요.");
+        await goneBanner.waitFor();
+        await main.getByRole("button",{name:"터미널로 보기"}).click();
+        assert.deepEqual((await t.opened()).at(-1),["select",{project:"p",session:"m-gone"}]);
+        // Switching AI to Claude on a gone main unlocks compose WITHOUT showing the false "지금 대화는 스레드로 남습니다" warning.
+        await picker.click();
+        await t.page.locator('.ui-menu[role="listbox"]:popover-open').getByRole("option",{name:"Claude"}).click();
+        await t.settle();
+        assert.equal(await main.getByText(/지금 대화는 스레드로 남습니다/).count(),0,"gone main must not show false thread-stays warning");
+        assert.equal(await goneBanner.isVisible(),false);
+        // Switching back to Codex re-shows gone guidance; clicking 새 대화 시작 calls threadReset, preserves Codex, and unlocks compose.
+        await picker.click();
+        await t.page.locator('.ui-menu[role="listbox"]:popover-open').getByRole("option",{name:"Codex"}).click();
+        await goneBanner.waitFor();
+        await t.on("threadReset",{answer:null});
+        await t.on("threadRead",{answer:read([thA,thB],{main:undefined})});
+        await main.getByRole("button",{name:"새 대화 시작"}).click();
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "threadReset" && c.params.project === "p"));
+        await goneBanner.waitFor({state:"hidden"});
+        await field.waitFor();
+        assert.equal(await picker.evaluate(e => e.value),"codex");
+
+        // R4 M9: sending in open thread a with environment-not-ready renders .thread-prepare INSIDE .thread-open (not .thread-main), visible even at 700px narrow viewport!
+        await t.on("threadSay",{failure:{code:"environment-not-ready",kind:"outside",text:"컨테이너가 준비되지 않았습니다."}});
+        await t.on("environmentReady",{answer:{ready:false,reason:"unavailable",code:"engine-unavailable"}});
+        await open("a");
+        const threadField = beside.getByLabel("세션에 할 말");
+        await threadField.fill("스레드에서 보낸 말");
+        await threadField.press("Enter");
+        const cardInThread = t.page.locator(".thread-open .thread-prepare");
+        await cardInThread.waitFor();
+        assert.equal(await t.page.locator(".thread-main .thread-prepare").count(),0,"thread container card must not appear under main");
+        // Narrow viewport (700px): main is hidden, open thread card stays visible!
+        await t.page.setViewportSize({width:700,height:800});
+        assert.equal(await cardInThread.isVisible(),true,"thread container card stays visible on narrow window");
+        // Switching to thread b or project q hides card; returning to thread a shows it again.
+        await t.page.locator(".thread-head").getByRole("button",{name:"스레드 목록"}).click();
+        await open("b");
+        assert.equal(await cardInThread.isVisible(),false);
+        await t.page.locator(".thread-head").getByRole("button",{name:"스레드 목록"}).click();
+        await open("a");
+        assert.equal(await cardInThread.isVisible(),true);
+        await page("q");
+        assert.equal(await cardInThread.isVisible(),false);
+        await page("p");
+        assert.equal(await cardInThread.isVisible(),true);
+        // Dismissing with 보내지 않기 restores focus to .thread-open [role=log] (not main!).
+        await cardInThread.getByRole("button",{name:"보내지 않기"}).click();
+        await cardInThread.waitFor({state:"detached"});
+        assert.equal(await t.page.evaluate(() => document.activeElement?.closest(".thread-open") !== null && document.activeElement?.getAttribute("role") === "log"),true);
+    },
 };

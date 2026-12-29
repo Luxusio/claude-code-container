@@ -17,7 +17,7 @@ export interface Decision { id: string; topic: string; text: string; /** The thr
 /** Work for a thread outside of the container of the session that gives it. It waits for the answer of the user. `card`: the question. */
 export interface Wish { card: string; by: string; thread: string; title: string; text: string; message: string }
 export interface State {
-    main?: {session: string; tool: string; conversation?: string; since: number};
+    main?: {session: string; tool: string; conversation?: string; since: number; /** Its conversation file was gone and the user chose to start fresh. */ reset?: true};
     /** Automatic turns that are left, and when the user last filled them up. */
     turns: number;
     filled?: number;

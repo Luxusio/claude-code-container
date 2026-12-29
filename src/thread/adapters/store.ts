@@ -4,7 +4,7 @@ import { fromFirst, initial, limits, together, type State } from "../domain/inde
 
 const key = z.string().max(200), meaning = z.string().max(1000);
 const state = z.object({
-    main:z.object({session:key,tool:z.string().max(40),conversation:key.optional(),since:z.number()}).optional(),
+    main:z.object({session:key,tool:z.string().max(40),conversation:key.optional(),since:z.number(),reset:z.literal(true).optional()}).optional(),
     turns:z.int(),
     filled:z.number().optional(),
     stopped:z.literal(true).optional(),

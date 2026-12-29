@@ -615,7 +615,7 @@ it("keeps empty exited non-main and delegated threads marked empty while hiding 
 });
 
 it("preserves a recorded Codex main conversation when its reopened session exits before its first turn (H2)", async () => {
-    const makeCtx = (list: ListedSession[], pastFolders: unknown[], started: unknown[]) => {
+    const makeCtx = (list: ListedSession[], pastFolders: unknown[], started: unknown[], incomplete = false) => {
         const ctx = {
             projects:{list:() => [{id:project,name:"p",archived:false,checkouts:[{id:"c1",path:"/w/p",state:"ready"}]}],shown:() => ctx.projects.list()},
             report,
@@ -626,7 +626,7 @@ it("preserves a recorded Codex main conversation when its reopened session exits
                 delegation:{registry:() => ports().registry(project),asks:() => undefined,said:() => ({read:() => ({listens:true}),say:() => undefined})},
             },
             events:{publish() {},subscribe:() => () => undefined},
-            sessions:{list:async () => ({sessions:list}),pastFolders:async () => ({incomplete:false,folders:pastFolders}),start:async (req: unknown) => { started.push(req); return {id:"s-next"}; }},
+            sessions:{list:async () => ({sessions:list}),pastFolders:async () => ({incomplete,folders:pastFolders}),start:async (req: unknown) => { started.push(req); return {id:"s-next"}; }},
         } as unknown as FeatureContext;
         return createThreadFeature(ctx);
     };
@@ -636,10 +636,11 @@ it("preserves a recorded Codex main conversation when its reopened session exits
     const s2 = {id:"s2",title:"메인 대화",state:"exited",source:"ccc",createdAt:200,refs:{runtime:"codex",environment:"local",profile:"default",cwdRef:"c1"}} as ListedSession;
     talks.set("s1","conv-X");
     threadStore(project).update(state => { state.main = {session:"s2",tool:"codex",conversation:"conv-X",since:200}; });
-    const startedA: unknown[] = [], featA = makeCtx([s1,s2],[],startedA);
+    const startedA: unknown[] = [], featA = makeCtx([s1,s2],[{path:"/w/p",project,checkout:"c1",talks:[{id:"conv-X",at:100,runtime:"codex",environment:"local",profile:"default"}]}],startedA);
     const readA = await featA.actions!.threadRead.run({project} as never) as {main?: Record<string,unknown>; threads: {id: string}[]};
     expect(readA.main).toMatchObject({session:"s1",conversation:"conv-X",tool:"codex",runs:false});
     expect(readA.main?.empty).toBeUndefined();
+    expect(readA.main?.gone).toBeUndefined();
     expect(readA.threads.map(th => th.id)).toEqual([]);
     await featA.actions!.threadSay.run({project,text:"이어서",requestId:randomUUID()} as never);
     expect(startedA[0]).toMatchObject({runtime:"codex",resumeOf:"s1"});
@@ -654,15 +655,62 @@ it("preserves a recorded Codex main conversation when its reopened session exits
     await featB.actions!.threadSay.run({project,text:"이어서",requestId:randomUUID()} as never);
     expect(startedB[0]).toMatchObject({runtime:"codex",conversation:"conv-X"});
 
-    // Case (c): s1 gone, s2 exited without conversation, past.talks empty (Docker stopped) -> keeps conversation X, NOT empty, starts with conversation: "conv-X" (NOT resumeOf: "s2").
+    // Case (c): s1 gone, s2 exited without conversation, past.talks incomplete (Docker stopped) -> keeps conversation X, NOT empty/gone, starts with conversation: "conv-X" (NOT resumeOf: "s2").
     threadStore(project).update(state => { state.main = {session:"s2",tool:"codex",conversation:"conv-X",since:200}; });
-    const startedC: unknown[] = [], featC = makeCtx([s2],[],startedC);
+    const startedC: unknown[] = [], featC = makeCtx([s2],[],startedC,true);
     const readC = await featC.actions!.threadRead.run({project} as never) as {main?: Record<string,unknown>};
     expect(readC.main).toMatchObject({session:"s2",conversation:"conv-X",tool:"codex",runs:false});
     expect(readC.main?.empty).toBeUndefined();
+    expect(readC.main?.gone).toBeUndefined();
     await featC.actions!.threadSay.run({project,text:"이어서",requestId:randomUUID()} as never);
     expect(startedC[0]).toMatchObject({runtime:"codex",conversation:"conv-X"});
     expect((startedC[0] as Record<string,unknown>).resumeOf).toBeUndefined();
+
+    // Case (d, R4 M1): CLI conversation file deleted (complete pastFolders empty, file absent on disk) -> main.gone:true, same-tool (explicit & omitted) threadSay fails with conversation-gone without spawning, threadReset clears main without listing dead session, and fresh start clears reset!
+    threadStore(project).update(state => { state.main = {session:"s2",tool:"codex",conversation:"conv-deleted",since:200}; });
+    const startedD: unknown[] = [], featD = makeCtx([s2],[],startedD,false);
+    const readD = await featD.actions!.threadRead.run({project} as never) as {main?: Record<string,unknown>; threads: {id: string}[]};
+    expect(readD.main).toMatchObject({session:"s2",conversation:"conv-deleted",tool:"codex",runs:false,gone:true});
+    await expect(featD.actions!.threadSay.run({project,tool:"codex",main:"conv-deleted",text:"이어서",requestId:randomUUID()} as never)).rejects.toMatchObject({code:"conversation-gone"});
+    await expect(featD.actions!.threadSay.run({project,main:"conv-deleted",text:"기본도구",requestId:randomUUID()} as never)).rejects.toMatchObject({code:"conversation-gone"});
+    expect(startedD).toHaveLength(0);
+    // Switching AI on a gone main starts fresh cleanly.
+    await featD.actions!.threadSay.run({project,tool:"claude",main:"conv-deleted",text:"클로드로 새로",requestId:randomUUID()} as never);
+    expect(startedD[0]).toMatchObject({runtime:"claude"});
+    expect((startedD[0] as Record<string,unknown>).conversation).toBeUndefined();
+    // Resetting a gone main via threadReset persists reset:true, hides it from main AND threads, then allows fresh same-AI start clearing reset.
+    threadStore(project).update(state => { state.main = {session:"s2",tool:"codex",conversation:"conv-deleted",since:200}; });
+    await featD.actions!.threadReset.run({project} as never);
+    expect(threadStore(project).read().main?.reset).toBe(true);
+    const afterReset = await featD.actions!.threadRead.run({project} as never) as {main?: Record<string,unknown>; threads: {id: string}[]};
+    expect(afterReset.main).toBeUndefined();
+    expect(afterReset.threads).toEqual([]);
+    expect(threadStore(project).read().main?.reset).toBe(true);
+    await featD.actions!.threadSay.run({project,tool:"codex",main:"",text:"새 코덱스",requestId:randomUUID()} as never);
+    expect(startedD[1]).toMatchObject({runtime:"codex"});
+    expect((startedD[1] as Record<string,unknown>).conversation).toBeUndefined();
+    expect(threadStore(project).read().main?.reset).toBeUndefined();
+
+    // Case (e, R4 M1 edge cases): kept.read fallback avoids false-positive gone when file exists outside past.talks or throws transient I/O error; resetMain also clears isMain/earlier.
+    const pidE = randomUUID();
+    let keptResult: Promise<{entries: never[]; more: boolean} | undefined> = Promise.resolve({entries:[],more:false});
+    const threadsE = createThreads({
+        ...ports(),
+        list:async () => [s2],
+        past:async () => ({incomplete:false,talks:[]}),
+        kept:{read:async () => keptResult},
+    });
+    threadStore(pidE).update(state => { state.main = {session:"s2",tool:"codex",conversation:"conv-older",since:200}; });
+    expect((await threadsE.read(pidE)).main?.gone).toBeUndefined();
+    keptResult = Promise.reject(Object.assign(new Error("EACCES"),{code:"EACCES"}));
+    expect((await threadsE.read(pidE)).main?.gone).toBeUndefined();
+    keptResult = Promise.resolve(undefined);
+    expect((await threadsE.read(pidE)).main?.gone).toBe(true);
+    expect(threadsE.isMain(pidE,"s2")).toBe(true);
+    threadsE.resetMain(pidE);
+    expect(threadsE.isMain(pidE,"s2")).toBe(false);
+    expect(await threadsE.earlier(pidE)).toBeUndefined();
+    expect(await threadsE.read(pidE)).toMatchObject({main:undefined,threads:[]});
 });
 
 it("refuses stale two-window threadSay with main-changed while allowing matching main and same-tool back-to-back sends (H4)", async () => {
