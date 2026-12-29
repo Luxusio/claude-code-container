@@ -12,7 +12,7 @@ import { createSaid, type SavedSaid } from "../agent/application/said.js";
 import { transcript } from "../talk/adapters/transcript.js";
 import { claudeLine } from "../talk/domain/claude.js";
 import { codexLine } from "../talk/domain/codex.js";
-import { talk } from "../talk/domain/entry.js";
+import { isUnanswered, talk } from "../talk/domain/entry.js";
 import { matching, mention } from "../talk/domain/find.js";
 import { filesIn, plainName, spoken, withFiles } from "../talk/domain/files.js";
 import { madeBy } from "../../web/threads/model.js";
@@ -76,8 +76,30 @@ describe("a line of a conversation file", () => {
         expect(line({type:"message",role:"assistant",content:[{type:"output_text",text:"네"}]})).toMatchObject([{kind:"answer",text:"네"}]);
         expect(line({type:"message",role:"developer",content:[{type:"input_text",text:"x"}]})).toEqual([]);
         expect(line({type:"function_call",call_id:"c",name:"shell",arguments:'{"command":["bash","-lc","npm test"]}'})).toMatchObject([{kind:"step",id:"c",about:"npm test"}]);
+        expect(line({type:"function_call",call_id:"q",name:"request_user_input",arguments:'{"questions":[{"id":"w","question":"어디에 올릴까요?"}]}'})).toMatchObject([{about:"어디에 올릴까요?"}]);
+        expect(verbOf("request_user_input")).toBe("질문");
         expect(line({type:"custom_tool_call",call_id:"d",name:"apply_patch",input:"*** Begin Patch\n*** Update File: a.ts\n"})).toMatchObject([{about:"a.ts"}]);
         expect(line({type:"function_call_output",call_id:"c",output:"ok"})).toEqual([{ends:"c",failed:false}]);
+        expect(line({type:"message",role:"assistant",content:[{type:"output_text",text:"<proposed_plan>\n# 계획\n- 하나\n</proposed_plan>"}]})).toMatchObject([{kind:"answer",text:"# 계획\n- 하나\n"}]);
+    });
+    it("of Codex says why no answer came", () => {
+        const why = (error?: object) => codexLine({timestamp:at,type:"event_msg",payload:{type:"task_complete",last_agent_message:null,error}},7);
+        expect(why()).toEqual([]);
+        // As Codex 0.180 writes them.
+        for (const [error,cause] of [[{message:"You’ve hit your usage limit.",codex_error_info:"usage_limit_exceeded"},"limit"],[{message:"unexpected status 401",codex_error_info:{http_connection_failed:{http_status_code:401}}},"login"],
+            [{message:"stream disconnected before completion: error sending request",codex_error_info:"other"},"connection"],[{message:"x",codex_error_info:{response_stream_disconnected:{http_status_code:null}}},"connection"],
+            [{message:"{}",codex_error_info:"other"},"other"],[{message:"x"},"other"]] as const) expect(why(error)).toMatchObject([{kind:"failed",why:cause}]);
+        // The user was told, so nothing is left to go on with after a restart.
+        expect(isUnanswered([{id:"1",at:1,kind:"user",text:"해 줘"},{id:"2",at:2,kind:"failed",why:"limit"}])).toBe(false);
+    });
+    it("of Codex tells the files of a patch, a command that failed, and no summary for itself", () => {
+        const all = talk(), take = (payload: object, type = "response_item") => { for (const told of codexLine({timestamp:at,type,payload},7)) all.take(told); };
+        const run = (id: string, item: object) => { take({type:"function_call",call_id:id,name:"exec_command",arguments:'{"cmd":"cat a"}'}); take({type:"item_completed",item:{id,...item}},"event_msg"); take({type:"function_call_output",call_id:id,output:"x"}); };
+        run("a",{type:"CommandExecution",status:"failed"}); run("b",{type:"CommandExecution",status:"completed"});
+        run("c",{type:"FileChange",status:"completed",changes:{"/shop/a.js":{},"/shop/b.js":{}}});
+        expect(all.read().entries.map(e => e.kind === "step" && [e.tool,e.about,e.state])).toEqual([["exec_command","cat a","failed"],["exec_command","cat a","done"],["apply_patch","a.js, b.js","done"]]);
+        take({type:"message",role:"assistant",content:[{type:"output_text",text:"요약"}]}); take({message:"Another language model …\n요약"},"compacted");
+        expect(all.read().entries.slice(3)).toMatchObject([{kind:"note",what:"summary"}]);
     });
     it("of a script of Codex says what the script did, and not that there was one", () => {
         const all = talk(), take = (payload: object, type = "response_item") => { for (const told of codexLine({timestamp:at,type,payload},7)) all.take(told); };

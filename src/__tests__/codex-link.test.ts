@@ -126,3 +126,20 @@ it("still counts as busy when the end of the turn before is told late", async ()
         expect(asked).not.toContain(false);
     } finally { child.kill(); await once(child,"exit"); server.closeAllConnections(); server.close(); rmSync(root,{recursive:true,force:true}); }
 },30000);
+
+it("tells CCC when a turn failed, because Codex runs no hook then", async () => {
+    const root = temporaryHome(), program = join(root,"codex.cjs"), told: unknown[] = [], ended = (threadId: string, state: string) => ({method:"turn/completed",params:{threadId,turn:{id:"x",status:state}}});
+    writeFileSync(program,codex([],[ended("t","completed"),ended("other","failed"),ended("t","failed")]));
+    const server = createServer((req,res) => {
+        let body = "";
+        req.on("data",(part: Buffer) => { body += part.toString(); }).on("end",() => {
+            if (req.url === "/activity") told.push(JSON.parse(body));
+            if (req.url !== "/link/next") res.end("{}");
+        });
+    }).listen(0,"127.0.0.1");
+    await once(server,"listening");
+    const child = spawn(process.execPath,[resolve("scripts/codex-link/run.mjs"),program],{cwd:root,stdio:"ignore",env:{...process.env,CCC_AGENT_URL:"http://127.0.0.1:" + (server.address() as AddressInfo).port,CCC_AGENT_KEY:"k"}});
+    try {
+        await vi.waitFor(() => { expect(told).toEqual([{event:"StopFailure",type:""}]); },{timeout:20000});
+    } finally { child.kill(); await once(child,"exit"); server.closeAllConnections(); server.close(); rmSync(root,{recursive:true,force:true}); }
+},30000);
