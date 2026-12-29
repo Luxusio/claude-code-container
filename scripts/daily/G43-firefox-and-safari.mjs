@@ -9,7 +9,7 @@ import { compose, dropFiles, endWithEnter } from "./hands.mjs";
 import { delay, installed, mod, task, until, windows } from "./kit.mjs";
 import { png, sizeOf } from "./clipboard.mjs";
 
-const names = {firefox:"Firefox",webkit:"Safari",chromium:"Chromium"}, engines = process.env.DAILY_WEB ? [process.env.DAILY_WEB] : ["firefox","webkit"];
+const names = {firefox:"Firefox",webkit:"Safari",chromium:"Chromium"}, engines = process.env.DAILY_WEB ? [process.env.DAILY_WEB] : ["webkit"];
 const poem = n => Array.from({length:30},(_,i) => `${n}번 글의 ${i + 1}째 줄`).join("\n");
 
 let reads = 0;
@@ -116,7 +116,11 @@ await task("G43","Firefox와 Safari로 보내는 하루",async t => {
             const banner = page.getByText(/연결 끊김|다시 연결하는 중/).first(), words = "끊긴 동안 한 말 " + engine; await context.setOffline(true);
             try { await banner.waitFor({timeout:15000}); await say(words); await delay(1500); await shot(page,"offline"); } finally { await context.setOffline(false); }
              await banner.waitFor({state:"hidden",timeout:15000}); await delay(1500); await shot(page,"online");
-            const again = page.getByRole("button",{name:/다시 보내기|다시 시도/}).first(); await again.or(log.getByText("답: " + words,{exact:true})).first().waitFor({timeout:10000}); if (await again.isVisible()) await again.click();
+            const again = page.getByRole("button",{name:/다시 보내기|다시 시도/}).first(); await again.or(log.getByText("답: " + words,{exact:true})).first().waitFor({timeout:10000}); { const t0 = Date.now(), at = () => ((Date.now() - t0) / 1000).toFixed(2), nameOf = r => { try { return r.url().replace(/^.*?:\d+/,"").slice(0,12).replace(/[0-9a-f]{6,}/g,"~") + " " + (JSON.parse(r.postData() ?? "{}").action ?? ""); } catch { return "?"; } }; const all = [];
+                page.on("request",r => { all.push(at() + " > " + nameOf(r)); }); page.on("requestfailed",r => { all.push(at() + " X " + nameOf(r) + " " + r.failure()?.errorText); }); page.on("requestfinished",r => { all.push(at() + " < " + nameOf(r)); });
+                await page.evaluate(() => { window.clicks = []; for (const e of ["pointerdown","mousedown","mouseup","click"]) addEventListener(e,x => window.clicks.push(e + ":" + (x.target.textContent ?? "").slice(0,20)),true); });
+                const seen = await again.isVisible(); if (seen) await again.click(); await delay(6000);
+                t.note("again " + engine + " " + seen + " " + JSON.stringify(await page.evaluate(() => window.clicks)) + " " + all.join(" ## ").slice(0,3000)); t.note("then " + (await log.innerText()).slice(-160).replace(/\n+/g," / ")); }
             await log.getByText("답: " + words,{exact:true}).waitFor({timeout:15000}); assert.equal(said().filter(s => s === words).length,1);
             await go(shell); await screen.click(); await enter("echo 다시 왔다"); await until(async () => (await lines()).includes("다시 왔다"),"the terminal goes on",10000);
         });

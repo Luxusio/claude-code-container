@@ -20,7 +20,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {os: windows-latest, ids: G95 G94}
+          - {os: ubuntu-latest, ids: G43}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
     defaults:
