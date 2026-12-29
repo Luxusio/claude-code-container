@@ -2,6 +2,7 @@ import { h, icon, input } from "../ui";
 import { toolIcon } from "../ui/atoms/icon";
 import { box, openBox } from "../ui/organisms/dialog";
 import "./commands.css";
+import type { Computer } from "./computers";
 import type { PanelEntry } from "./contract";
 import { isLetter } from "./keys";
 import { runtimes, sessionState } from "./labels";
@@ -39,13 +40,19 @@ export function sessionCommands(store: Pick<Store,"projects" | "rows" | "view" |
         ...named.map(p => ({label:p.name,hint:"프로젝트",icon:"folder",run:() => store.show({project:p.id})}))];
 }
 
+/** Projects and open sessions of other computers. */
+export const computerCommands = (computers: Computer[], store: Pick<Store,"show">): Command[] => computers.flatMap(({id,name,projects,recent}) => {
+    const go = (at: string) => () => store.show({page:"computer",computer:id,at});
+    return [...projects.map(p => ({label:p.name,hint:name,icon:"folder",run:go("p/" + p.id)})),...recent.map(s => ({label:s.title,hint:name,icon:"monitor",run:go("p/" + s.project + "/" + s.id)}))];
+});
+
 /** Tools, pages and settings, after the sessions and projects. */
 export function pageCommands(store: Pick<Store,"show">, {tools,external,openTool,newProject}: {tools: PanelEntry[]; external: PanelEntry[];
     openTool(id: string): void; newProject(back?: Element | null): void}): Command[] {
     const go = (id: string) => () => store.show({page:id});
     const tool = (t: PanelEntry, icon = t.id) => ({label:t.title,hint:t.id === "git" ? "도구 · Git" : "도구",icon,panel:t.id,run:() => openTool(t.id)});
     return [...tools.map(t => tool(t)),...external.map(t => tool(t,"plugin")),
-        ...panels.filter(p => p.entry === "page").map(p => ({label:p.title,hint:"화면",icon:p.id,run:go(p.id)})),
+        ...panels.filter(p => p.entry === "page" && !p.hidden).map(p => ({label:p.title,hint:"화면",icon:p.id,run:go(p.id)})),
         {label:"프로젝트 만들기",hint:"새 폴더 또는 있는 폴더",icon:"plus",run:newProject},
         {label:"일반 설정",hint:"설정",icon:"account",run:go("settings")},
         ...panels.filter(p => p.entry === "settings").map(p => ({label:p.title,hint:"설정",icon:"account",run:go(p.id)}))];

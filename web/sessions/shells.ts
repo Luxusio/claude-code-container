@@ -1,5 +1,6 @@
 import type { PanelModule, Scope } from "../app/contract";
 import { page } from "../app/page";
+import { workComputer } from "../app/within";
 import type { Session } from "../app/store";
 import { createSurface } from "../terminal/surface";
 import { button, empty as nothing, h, setButton } from "../ui";
@@ -22,7 +23,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     const add = button("새 터미널",() => open(),{icon:"plus",data:{action:"start"}});
     // All shells share this button. It does not wait for one of them, so the others can still be ended.
     const end = button("닫기",() => void stop(),{kind:"quiet",data:{action:"stop"}});
-    const empty = nothing("이 세션의 작업 폴더에서 터미널을 엽니다. 이 컴퓨터의 사용자 권한 전체로 실행되며 CCC가 접근 범위를 제한할 수 없습니다.");
+    const empty = nothing("이 세션의 작업 폴더에서 터미널을 엽니다. " + workComputer() + "의 사용자 권한 전체로 실행되며 CCC가 접근 범위를 제한할 수 없습니다.");
     root.append(h("div",{class:"term"},h("div",{class:"bar"},add,tabs,end),empty,...surface.nodes));
 
     const shells = () => scope.project ? store.sessions(scope.project).filter(s => s.source === "ccc" && s.refs.runtime === "shell" && !archived(s) && s.parent === scope.session && scope.session) : [];

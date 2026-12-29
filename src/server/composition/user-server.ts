@@ -38,6 +38,7 @@ import { attachedFile } from "../../talk/presentation/attach.js";
 import { pastedImage } from "../../web/presentation/images.js";
 import { startPage } from "../../web/presentation/server.js";
 import { agentHosts } from "./agent-hosts.js";
+import { createComputerFeature } from "./computers.js";
 import { delegation } from "./delegation.js";
 import { offered, withAutomation } from "../../features.js";
 import { nativeOperations } from "./operations.js";
@@ -129,7 +130,7 @@ async function become(entry: string, folder: string | undefined, findable: (end:
         },
         holdFolder:sessions.holdFolder,
     };
-    const features: Feature[] = [createPageFeature(),createFileFeature,...offered()].map(create => create(context));
+    const features: Feature[] = [createPageFeature(),createFileFeature,createComputerFeature({page}),...offered()].map(create => create(context));
     // Somebody archived it while it ran. Its CLI can be told only now.
     events.subscribe(({type,project,session}) => {
         if (type !== "session.ended" || !project || !session || closing) return;
@@ -154,7 +155,7 @@ async function become(entry: string, folder: string | undefined, findable: (end:
         await changed();
         return sessions.startTyped(session,project.id,checkout.id);
     }});
-    page.serve({api,happened:() => events.since(Infinity).sequence,image:pastedImage(projects,sessions),file:attachedFile(projects),outside});
+    page.serve({api:(request,from) => api(request,from !== undefined),happened:() => events.since(Infinity).sequence,image:pastedImage(projects,sessions),file:attachedFile(projects),outside});
 
     const descriptor = {id,port:page.port,key,url:page.url,release:CLI_VERSION};
     /** The server's own address and saved links, wherever they were deleted. */

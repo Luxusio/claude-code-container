@@ -1,6 +1,7 @@
 import { folderName, h, icon, iconButton, keepFocus } from "./dom";
 import "./activity.css";
 import type { App } from "./contract";
+import type { Computer, Computers } from "./computers";
 import { homeOf, keyOf, placeOfCheckout } from "./family";
 import { shortcut } from "./keys";
 import { sessionWords } from "../../src/agent/domain/index.js";
@@ -23,9 +24,9 @@ import { bare } from "../ui/atoms/bare";
 const menus = () => load(() => import("../sessions/menu"));
 const nothing = {read:"＋ 버튼으로 첫 프로젝트를 만드세요.",failed:"프로젝트 목록을 읽지 못했습니다. 자동으로 다시 읽습니다."};
 
-export function createSidebar(app: App, store: Store, actions: {newProject(back: Element): void; newSession(project?: string): void}) {
+export function createSidebar(app: App, store: Store, actions: {newProject(back: Element): void; newSession(project?: string): void; newThere(computer: string): void}, computers?: Computers) {
     const search = input({bare:true,type:"search",placeholder:"프로젝트 · 스레드 검색",label:"검색",oninput:() => draw()});
-    const pages = panels.filter(p => p.entry === "page" && !p.within)
+    const pages = panels.filter(p => p.entry === "page" && !p.within && !p.hidden)
         .map(p => bare({data:{key:"v:" + p.id},onclick:() => store.show({page:p.id})},icon(p.id),h("span",{class:"clip"},p.title)));
     const badge = h("span",{class:"count",hidden:true});
     pages.find(b => b.dataset.key === "v:home")?.append(badge);
@@ -33,8 +34,10 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
     const settings = bare({id:"settings",data:{key:"v:settings"},onclick:() => store.show({page:"settings"})},icon("account"),h("span",{class:"clip"},"계정 및 설정"));
     const notices = h("div",{class:"notices"});
     const addProject = iconButton("plus","프로젝트 만들기",() => actions.newProject(addProject));
+    /** Stands still above the list. With other computers every one has its own heading, and this one goes into the list. */
+    const own = h("div",{class:"group"},h("span",{},"프로젝트"),addProject);
     const root = h("aside",{},h("div",{class:"brand"},icon("brand"),"CCC",notices),h("label",{class:"filter"},icon("search"),search,h("kbd",{},shortcut("K"))),
-        ...pages,h("div",{class:"group"},h("span",{},"프로젝트"),addProject),tree,settings);
+        ...pages,own,tree,settings);
     const open = new Set<string>(), talks = createTalks(app,() => draw());
     const ordered = keepOrder();
     let drawn = "", asking = new Set<string>();
@@ -142,13 +145,18 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
     });
     /** The entry of the sidebar that leads to a page. */
     const entryOf = (page: string) => { const p = panels.find(p => p.id === page); return p?.entry === "settings" ? "settings" : p?.within ?? page; };
-    const chosen = (view = store.view()) => "page" in view ? "v:" + entryOf(view.page) : view.session ? "s:" + view.session : "p:" + view.project;
+    const chosen = (view = store.view()) => "page" in view ? view.computer ? "c:" + view.computer + ":" + (view.at ?? "") : "v:" + entryOf(view.page) : view.session ? "s:" + view.session : "p:" + view.project;
     /** Marks what is open. */
     function mark() {
         const view = store.view(), selected = chosen(view);
         for (const button of root.querySelectorAll<HTMLElement>("[data-key]")) if (button.dataset.key === selected) button.setAttribute("aria-current","page"); else button.removeAttribute("aria-current");
         // The work of an agent has no row of its own. The one that leads to it is marked instead.
         const line = (key: string) => tree.querySelector(`[data-key="${CSS.escape(key)}"]`);
+        if ("page" in view && view.computer && !line(selected)) {
+            // A conversation of a project has no line of its own there.
+            const [kind,project] = (view.at ?? "").split("/");
+            if (kind === "p") line("c:" + view.computer + ":p/" + project)?.setAttribute("aria-current","true");
+        }
         if ("project" in view && !line(selected)) {
             // A project that was made for another working tree has no line of its own either.
             const own = store.project(view.project), home = own && keyOf(homeOf(own,store.projects()));
@@ -165,7 +173,7 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
     function draw() {
         if (pressed) return;
         const query = search.value.trim();
-        const state = JSON.stringify([chosen(),query,store.home().elsewhere,[...open],[...asking],talks.state(),store.listed(),store.projects().map(p => [p,store.listed(p.id),store.sessions(p.id)])]);
+        const state = JSON.stringify([computers?.name(),computers?.all(),query,store.home().elsewhere,[...open],[...asking],talks.state(),store.listed(),store.projects().map(p => [p,store.listed(p.id),store.sessions(p.id)])]);
         // A click marks its row before the list is drawn. Going back at once needs no new list, but the mark has to go back too.
         if (state === drawn) return mark();
         drawn = state;
@@ -174,7 +182,24 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
         if (waits) return tree.replaceChildren(skeleton("tree"));
         keepFocus(tree,search,() => { fill(query); },{became});
     }
+    const markOf = (mark: string | undefined) => { const label = mark && sessionWords({state:"running",activity:mark as "working"}).label; return mark && h("i",{class:"dot " + mark,tip:label,attrs:{role:"img","aria-label":label!}}); };
+    /** One computer with its projects, as that one tells them. */
+    function computerRows({id,name,state,projects,recent}: Computer, query: string) {
+        const show = (at: string) => () => store.show({page:"computer",computer:id,at}), away = state === "away" || state === "removed" || state === "connecting" && !projects.length;
+        // What it did last says nothing about now.
+        const line = (at: string, label: string, sign: string, mark?: string, missing?: true) => bare({data:{key:"c:" + id + ":" + at},onclick:show(at)},icon(sign),h("span",{class:"clip"},label),
+            missing && h("small",{class:"warn"},"폴더 없음"),!away && markOf(mark));
+        const rows = [...projects.filter(p => holds(p.name,query)).map(p => h("div",{class:"project"},line("p/" + p.id,p.name,"folder",p.mark,p.missing))),
+            ...recent.filter(s => holds(s.title,query)).map(s => h("div",{class:"project"},line("p/" + s.project + "/" + s.id,s.title,"messages",s.mark)))];
+        if (query && !rows.length) return [];
+        const add = iconButton("plus",name + "에 프로젝트 만들기",() => actions.newThere(id));
+        add.disabled = state !== "connected";
+        return [h("div",{class:"far" + (away ? " away" : "")},contextMenu(h("div",{class:"group"},icon("monitor"),bare({class:"clip",data:{key:"c:" + id + ":"},onclick:show("")},name),add),
+            () => [{label:name + " 설정",run:show("v/settings")},{label:"컴퓨터 연결 관리",run:() => store.show({page:"computers"})}]),...rows)];
+    }
     function fill(query: string) {
+        const others = computers?.all() ?? [];
+        own.hidden = others.length > 0;
         const projects = store.projects().filter(p => !p.loose), loose = store.projects().filter(p => p.loose && !p.archived), hidden = projects.filter(p => p.archived);
         // Whoever searches means everything.
         const elsewhere = query ? [] : store.home().elsewhere, seen = projects.filter(p => !p.archived && !elsewhere.includes(p.id));
@@ -188,7 +213,9 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
         }
         const {blocks,more} = talks.projects(query,projects,actions.newSession,held), all = [...list,...blocks];
         // A search shows a part of them, and says nothing about their places.
-        tree.replaceChildren(...(query ? all : ordered(all)).flatMap(b => b.rows));
+        const near = (query ? all : ordered(all)).flatMap(b => b.rows), far = others.flatMap(c => computerRows(c,query));
+        const heading = others.length && (!query || near.length) ? [h("div",{class:"group"},icon("laptop"),h("span",{class:"clip"},computers!.name()),iconButton("plus","프로젝트 만들기",event => actions.newProject(event.currentTarget as Element)))] : [];
+        tree.replaceChildren(...far,...heading,...near);
         if (more) tree.append(more);
         // What is archived stands in the settings. Whoever searches finds it here too.
         const put = query ? [...hidden.filter(p => holds(p.name,query)).map(p =>
@@ -197,7 +224,7 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
             ...store.projects().filter(p => !p.archived).flatMap(p => sessionsOf(p,query).away.flatMap(row => sessionRow(p.id,row))),...talks.archived(query)] : [];
         // Its heading is always there.
         const recent = recentRows(loose,query);
-        if (!all.length && !put.length && !(query && recent.length > 1)) tree.append(h("p",{class:"empty"},query ? "찾는 프로젝트나 세션이 없습니다." : nothing[store.listed() as "read" | "failed"]));
+        if (!all.length && !(query && far.length) && !put.length && !(query && recent.length > 1)) tree.append(h("p",{class:"empty"},query ? "찾는 프로젝트나 세션이 없습니다." : nothing[store.listed() as "read" | "failed"]));
         tree.append(...recent);
         if (put.length) tree.append(h("div",{class:"group"},h("span",{},"보관")),...put);
         if (query && talks.older()) tree.append(h("p",{class:"empty"},olderWords));
@@ -205,6 +232,7 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
         if (missing) tree.append(h("p",{class:"empty"},missing));
         mark();
     }
+    computers?.on(() => draw());
     store.on(() => {
         draw();
         // Before the first list nobody knows which folders are projects.

@@ -13,6 +13,7 @@ import { containerActions, containerStates, containerStatus, type ContainerWork 
 import { confirmEnd, named, type Consent, type Container, type Ending, type Review } from "./end";
 import { repairable, repairLabel, repairs } from "./repair";
 import { explainCode, whyFailed } from "./words";
+import { workComputer } from "../app/within";
 
 /** What the user chose. Without `profile` nobody picked one. */
 type List = Answers["environmentList"];
@@ -21,12 +22,12 @@ interface State extends Review { operation: Operation | null; mise: string | nul
 /** A container whose folder is no longer connected or gone. */
 interface Left extends Review { name: string; path: string; profile: string; operation: Operation | null }
 
-const places: Record<string,string> = {docker:"Docker 컨테이너",local:"이 컴퓨터"};
+const places: Record<string,string> = {docker:"Docker 컨테이너",get local() { return workComputer(); }};
 
 function placeMeaning() {
     const text = h("p",{class:"ui-quiet"}), limits = details("CCC가 제한할 수 없는 것",[h("div",{class:"env-more"},h("ul",{},...["프로젝트 밖의 파일도 읽고 고칠 수 있습니다.",
-        "이 컴퓨터의 로그인 정보, SSH 키, 다른 프로세스에 접근할 수 있습니다.","네트워크 접속과 CPU, 메모리 사용을 제한하지 않습니다.",
-        "CCC 프로필로 로그인을 나눌 수 없습니다. 이 컴퓨터의 로그인을 사용합니다."].map(line => h("li",{},line))),
+        workComputer() + "의 로그인 정보, SSH 키, 다른 프로세스에 접근할 수 있습니다.","네트워크 접속과 CPU, 메모리 사용을 제한하지 않습니다.",
+        "CCC 프로필로 로그인을 나눌 수 없습니다. " + workComputer() + "의 로그인을 사용합니다."].map(line => h("li",{},line))),
     h("p",{},"분리가 필요하면 Docker 컨테이너를 선택하세요. 거기서도 프로젝트 폴더와 SSH 키, 지원하는 도구의 로그인 폴더는 그대로 연결되고 네트워크는 열려 있습니다."))]);
     const root = h("div",{class:"env-body",hidden:true},text,limits);
     return {root,show(place?: string) {
@@ -106,7 +107,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const meaning = placeMeaning(), ownMeaning = placeMeaning();
     /** A container is made with this access or without it. Whoever turns it on is told first what it means. */
     const docker = toggle("컨테이너에서 Docker 사용",{onchange:allowSocket}), access = h("div",{class:"env-access"},docker,
-        h("small",{class:"ui-quiet"},"켜면 컨테이너 안의 AI와 프로그램이 이 컴퓨터의 Docker를 쓸 수 있고, Docker를 거쳐 모든 파일에 닿을 수 있습니다."));
+        h("small",{class:"ui-quiet"},"켜면 컨테이너 안의 AI와 프로그램이 " + workComputer() + "의 Docker를 쓸 수 있고, Docker를 거쳐 모든 파일에 닿을 수 있습니다."));
     const opened = h("div",{class:"env-opened"});
     function openedFolder({path,readonly,leaving}: NonNullable<State["folders"]>[number]) {
         const at = target(), name = path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
@@ -120,7 +121,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             run:request => request("environmentSocket",{...at,allowed})});
         if (!allowed) { await send(); return load(); }
         const agreed = await form({signal:nextQuestion(project),title:"컨테이너에서 Docker를 쓰게 할까요?",about:"",action:"켜기",danger:true,
-            body:[h("p",{},"컨테이너 안의 AI와 프로그램이 이 컴퓨터의 Docker 전체를 제어할 수 있습니다. 그러면 프로젝트 밖의 파일도 허락 없이 읽고 고칠 수 있습니다."),
+            body:[h("p",{},"컨테이너 안의 AI와 프로그램이 " + workComputer() + "의 Docker 전체를 제어할 수 있습니다. 그러면 프로젝트 밖의 파일도 허락 없이 읽고 고칠 수 있습니다."),
                 h("p",{},"믿을 수 있는 프로젝트에서 docker 명령이 꼭 필요할 때만 켜세요."),
                 h("p",{class:"ui-quiet"},"새로 만드는 컨테이너부터 적용됩니다. 이미 있는 컨테이너는 교체해야 합니다.")],
             failed(error) { const about = explain(error); return about && notice(about); },submit:send});
@@ -278,7 +279,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         if (now.state === "running") found.push(["실행 중인 세션 " + sessions.length + "개",sessions.length ? "good" : "off"],[after,"off"]);
         if (now.empty) found.push(["지금 프로젝트 폴더가 컨테이너에 연결되어 있지 않습니다. 준비를 누르면 연결합니다.","wait"]);
         if (now.outdated) found.push(["더 새로운 이미지가 있습니다. 지금 컨테이너도 그대로 쓸 수 있습니다. 새 이미지는 교체해야 적용됩니다.","off"]);
-        if (now.socket) found.push(["지금 컨테이너는 이 컴퓨터의 Docker 전체를 제어할 수 있습니다."
+        if (now.socket) found.push(["지금 컨테이너는 " + workComputer() + "의 Docker 전체를 제어할 수 있습니다."
             + (newSocket ? "" : " 끄려면 교체하세요. 그 전에는 새 세션을 시작하지 않습니다."),"wait"]);
         else if (differs(state)) found.push(["지금 컨테이너에서는 아직 Docker를 쓸 수 없습니다. 교체하면 쓸 수 있습니다.","wait"]);
         if (socketAlways) found.push(["CCC 서버가 CCC_DOCKER_SOCKET=1로 시작돼 모든 폴더에서 Docker 사용이 켜져 있습니다. 여기서는 끌 수 없습니다.","wait"]);
@@ -291,7 +292,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
                 h("p",{},"터미널에서 직접 실행한 ccc는 이 파일을 신뢰하고 도구를 설치합니다."))])]
             : [h("p",{class:"ui-quiet"},"mise.toml이 없습니다. 이미지에 있는 도구를 사용합니다.")];
         return several ? [...tools,details("컨테이너는 폴더 하나만 연결합니다",[h("div",{class:"env-more"},
-            h("p",{},"컨테이너에는 만들 때 정한 폴더만 연결됩니다. 프로젝트의 여러 폴더를 한 세션에서 쓰려면 이 컴퓨터에서 직접 실행하거나, 그 폴더들이 바로 들어 있는 상위 폴더를 프로젝트에 연결하세요."),
+            h("p",{},"컨테이너에는 만들 때 정한 폴더만 연결됩니다. 프로젝트의 여러 폴더를 한 세션에서 쓰려면 " + workComputer() + "에서 직접 실행하거나, 그 폴더들이 바로 들어 있는 상위 폴더를 프로젝트에 연결하세요."),
             h("p",{},"원본 저장소와 작업 사본이 섞인 상위 폴더는 준비할 수 없습니다."))])] : tools;
     }
     function drawLeft(left: Left[]) {

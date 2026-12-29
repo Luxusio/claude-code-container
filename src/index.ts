@@ -718,6 +718,7 @@ TOOLS:
     ccc agy                 Run Antigravity CLI
     ccc codex               Run Codex
     ccc agent serve         Start the local coordinator and show its private web link
+    ccc agent allow         Let another computer with CCC use this one, and show the code for it
     ccc agent open <tool>   Open a Claude or Codex terminal with an inbox
     ccc agent list|graph    Show sessions or Mermaid delegation edges
     ccc opencode            Run OpenCode

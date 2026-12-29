@@ -56,6 +56,10 @@ const endPrograms = "$folder = $env:CCC_PROGRAMS.TrimEnd('\\') + '\\'; Get-Proce
 /** Names a process that ends what belongs to a session, see src/session/adapters/session-ownership.ts. */
 const findCleanup = "$ErrorActionPreference = 'Stop'; $folder = $env:CCC_PROGRAMS.TrimEnd('\\') + '\\'; Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and"
     + " $_.ExecutablePath.StartsWith($folder,[StringComparison]::OrdinalIgnoreCase) -and $_.CommandLine -like '*session-ownership-guardian*' } | Select-Object -First 1 -ExpandProperty ProcessId";
+/** What starts a server of one of the copies at login, see src/system/adapters/login-windows.ts. One of another installation of CCC stays. */
+const forgetLogin = "$ErrorActionPreference = 'Stop'; $folder = $env:CCC_PROGRAMS.TrimEnd('\\') + '\\'; $run = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'; $name = 'claude-code-container.server';"
+    + " $command = (Get-ItemProperty -LiteralPath $run).$name; if ($command -and $command.IndexOf($folder,[StringComparison]::OrdinalIgnoreCase) -ge 0) { Remove-ItemProperty -LiteralPath $run -Name $name;"
+    + " if ($command -match '\"([^\"]+)\"$') { Remove-Item -LiteralPath $Matches[1] -Force } }";
 /** What it writes. Undefined if it failed. */
 function powershell(script: string, folder: string, timeout: number) {
     const shell = join(process.env.SystemRoot || "C:\\Windows","System32","WindowsPowerShell","v1.0","powershell.exe");
@@ -109,6 +113,8 @@ export function runtime(resources: string, copies: string, windows = process.pla
             if (!windows || !existsSync(copies)) return;
             await powershell(endPrograms,copies,60000);
         },
+        /** Before the copies are deleted. */
+        async forgetLogin() { if (windows) await powershell(forgetLogin,copies,15000); },
         /** Removes the copies of other builds. Call it only while no session runs: its hooks may be in one of them. */
         async tidy() {
             if (place === own) return;

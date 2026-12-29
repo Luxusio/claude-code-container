@@ -28,4 +28,6 @@ export interface LoginItem {
      *  `outdated`: it starts, but does not know a place that this server knows, such as that of Docker. */
     state(): Promise<"off" | "on" | "other" | "blocked" | "stale" | "outdated">;
     set(on: boolean): Promise<void>;
+    /** Where an update takes the files of the earlier version away: what is saved for that one becomes what starts this one. */
+    renew?(): Promise<void>;
 }

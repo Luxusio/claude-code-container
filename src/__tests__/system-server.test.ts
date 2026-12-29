@@ -125,6 +125,11 @@ local("reads a changed installation and finds Node.js by a path that outlives it
     symlinkSync(process.execPath,join(home,"bin/node"));
     expect(nodeProgram("relative:/none:" + join(home,"bin"))).toBe(join(home,"bin/node"));
     expect(nodeProgram("/none")).toBe(process.execPath);
+    // fnm gives every shell a folder that is gone after the next start of the computer.
+    const shell = join(home,"fnm_multishells/1_2/bin");
+    mkdirSync(shell,{recursive:true});
+    symlinkSync(process.execPath,join(shell,"node"));
+    expect(nodeProgram(shell)).toBe(process.execPath);
     // The program this server was started with is gone.
     expect(nodeProgram(join(home,"bin"),join(home,"removed/node"))).toBe(join(home,"bin/node"));
 });

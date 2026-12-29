@@ -58,6 +58,8 @@ export async function runningServer(): Promise<ServerDescriptor | undefined> {
     if (status === "exited" || status === "mismatch") return undefined;
     throw new ServerError("not-responding","The CCC server (PID " + value.identity.pid + ") is not responding. Stop it and try again. Its terminals keep running.");
 }
+/** Lets another computer in, for one that has no screen to do it on the page. */
+export const allowComputer = async (server: ServerDescriptor) => z.object({name:z.string(),address:z.string().optional(),code:z.string(),left:z.number()}).parse(await control(server,"allow",{}));
 export const openFolder = (server: ServerDescriptor, path: string) => control(server,"open",{path});
 
 const word = z.string().max(262144), words = z.array(word).max(4096);

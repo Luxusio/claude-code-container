@@ -1,5 +1,6 @@
 import type { PanelEntry } from "./contract";
 import { hasAutomation } from "./offered";
+import { isWithin } from "./within";
 
 /** Loaded only when first shown. */
 const all: PanelEntry[] = [
@@ -10,7 +11,9 @@ const all: PanelEntry[] = [
     {id:"tasks",title:"작업",place:"center",entry:"page",within:"home",load:() => import("../tasks/panel")},
     {id:"inbox",title:"알림",place:"center",entry:"page",within:"home",load:() => import("../inbox/panel")},
     {id:"automation",title:"자동화",place:"center",entry:"page",within:"home",load:() => import("../automation/panel")},
+    {id:"computer",title:"다른 컴퓨터",place:"center",entry:"page",hidden:true,load:() => import("../computers/frame")},
     {id:"accounts",title:"계정",place:"settings",entry:"settings",load:() => import("../accounts/panel")},
+    {id:"computers",title:"컴퓨터",place:"settings",entry:"settings",load:() => import("../computers/panel")},
     {id:"tools",title:"AI 도구",place:"settings",entry:"settings",load:() => import("../tools/panel")},
     {id:"borrow",title:"빌려줄 기기",place:"settings",entry:"settings",load:() => import("../borrow/panel")},
     {id:"plugins",title:"플러그인",place:"settings",entry:"settings",load:() => import("../plugins/panel")},
@@ -23,7 +26,9 @@ const all: PanelEntry[] = [
     {id:"system",title:"서버",place:"settings",entry:"settings",advanced:true,load:() => import("../system/panel")},
     {id:"settings-file",title:"설정 파일",place:"settings",entry:"settings",advanced:true,load:() => import("../dashboard/review")},
 ];
-export const panels = all.filter(({id}) => hasAutomation() || id !== "automation" && id !== "integrations");
+export const panels = all.filter(({id}) => (hasAutomation() || id !== "automation" && id !== "integrations")
+    // Which computers belong together is decided in front of each.
+    && (!isWithin() || id !== "computer" && id !== "computers"));
 
 /** Panels that still have dark colors of their own. They keep the dark tokens until they use tokens only.
  *  `src/__tests__/web-theme.test.ts` says when one has to leave the list. */
