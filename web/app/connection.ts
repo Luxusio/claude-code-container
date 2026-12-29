@@ -6,6 +6,8 @@ import { textOf } from "./errors";
 const refused = (code: string, kind: Kind, action?: string) => new RequestError(code,textOf(undefined,code,kind,""),undefined,{kind,action});
 /** Without them, a refusal is told by the sentence of its kind. */
 const loadTexts = () => import("./messages").catch(() => undefined);
+/** An answer that is late by so much makes the page look for the server. Together with that look it stays under ten seconds. */
+const lateMs = 4000;
 const unconfirmed = (action: string) => {
     const text = "서버의 응답을 받지 못했습니다. 처리되었는지 확인하세요.";
     return new RequestError("unconfirmed",text,undefined,{kind:"unsure",action,original:text});
@@ -98,7 +100,19 @@ export function createConnection({key,build}: {key: string; build: string}) {
         lost();
         throw refused("offline","outside");
     }
-    async function send<T>(action: string, address: string, type: string, body: BodyInit, about: Scope | undefined, signal?: AbortSignal): Promise<T> {
+    /** A tunnel or network can stand still without breaking anything, and then no request ends. So one whose answer is due makes the page look
+     *  for the server, again and again until it ends. */
+    function watch(due: number) {
+        let timer: ReturnType<typeof setTimeout>, over = false;
+        async function look() {
+            const from = performance.now();
+            if (online && !await check() && answered < from) lost();
+            if (!over) timer = setTimeout(() => void look(),lateMs);
+        }
+        timer = setTimeout(() => void look(),due);
+        return () => { over = true; clearTimeout(timer); };
+    }
+    async function send<T>(action: string, address: string, type: string, body: BodyInit, about: Scope | undefined, signal?: AbortSignal, due?: number): Promise<T> {
         // The browser breaks every open request when the page ends. That says nothing about the server, and nothing can be waited for any more.
         if (leaving) { /* sent as it is */ }
         else if (checking) await checking;
@@ -109,6 +123,7 @@ export function createConnection({key,build}: {key: string; build: string}) {
         if (!online && !leaving) throw refused("offline","outside",action);
         let response: Response, value: unknown;
         open++;
+        const seen = due === undefined ? undefined : watch(due);
         try {
             response = await fetch(path + address,{method:"POST",headers:{"Content-Type":type},body,signal,keepalive:leaving});
             value = await response.json().catch(error => { if (response.ok || signal?.aborted) throw error; });
@@ -116,7 +131,7 @@ export function createConnection({key,build}: {key: string; build: string}) {
             if (signal?.aborted) throw new RequestError("aborted","요청을 취소했습니다.");
             if (error instanceof TypeError || error instanceof SyntaxError) lost();
             throw unconfirmed(action);
-        } finally { open--; }
+        } finally { open--; seen?.(); }
         if (response.ok) { answered = performance.now(); return value as T; }
         // Only a server that does not know this path answers so. It has not processed anything.
         if (response.status === 404 && !value) { lost(); throw refused("offline","outside",action); }
@@ -129,7 +144,7 @@ export function createConnection({key,build}: {key: string; build: string}) {
         happened:() => happened,
         reachable,
         request:(<T>(action: string, params: object = {}, signal?: AbortSignal) => send<T>(action,"/api","application/json",
-            JSON.stringify({...params,action}),aboutOf(params),signal)) as Requests,
+            JSON.stringify({...params,action}),aboutOf(params),signal,lateMs + ("wait" in params && typeof params.wait === "number" ? params.wait : 0))) as Requests,
         async image(project: string, session: string, image: Blob) {
             if (image.size > maxImageBytes) {
                 await loadTexts();
