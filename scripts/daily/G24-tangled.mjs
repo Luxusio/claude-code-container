@@ -249,6 +249,22 @@ await task("G24","꼬인 Git 풀기",async t => {
         await panel.getByText("스테이징됨 1").waitFor({timeout:10000});
         git("commit","-qm","고침"); await same();
     });
+    await t.step("a merge meets such a lock, and is not taken for one that has brought the other side",async () => {
+        const lock = at(".git/index.lock");
+        git("switch","-qc","늦은-일"); save("늦은 일.md","1\n","늦은 일");
+        git("switch","-q","main"); save("그 사이.md","1\n","그 사이"); await commitLine("그 사이").waitFor(); await view.rest(); await same();
+        writeFileSync(lock,"");
+        await view.menu("늦은-일","main에 병합"); await press("병합",dialog);
+        await says("지우고 다시 시도하세요: " + lock,dialog);
+        await shot("7-lock-merge");
+        await agree("닫기");
+        rmSync(lock);
+        await same();
+        assert.equal(await op.isVisible(),false);
+        await view.menu("늦은-일","main에 병합"); await agree("병합");
+        await until(() => existsSync(at("늦은 일.md")),"the file of the other side");
+        await same();
+    });
     await t.step("while an AI writes, nothing is staged that the user has not seen",async () => {
         put("ai.md","0\n");
         await same();
