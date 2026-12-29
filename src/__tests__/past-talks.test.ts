@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url";
 import { zstdCompressSync } from "node:zlib";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { firstName, quoted } from "../agent/adapters/past-files.js";
-import { windowsTicks } from "../agent/adapters/past-open.js";
+import { isStartOf, windowsTicks } from "../agent/adapters/past-open.js";
 import { coordinator } from "../agent/adapters/server.js";
 import { _setRuntimeInfoForTest } from "../container-runtime.js";
 import { locksDir } from "../home-layout.js";
@@ -248,8 +248,8 @@ it.runIf(process.platform === "win32")("knows a folder in other letter case", as
     expect((await list()).map(t => t.id)).toEqual([id]);
 });
 
-it.runIf(process.platform === "win32")("says which one Claude has open now, and does not open it a second time", async () => {
-    const running = claude(1,"열린 대화"), ended = claude(2,"닫힌 대화"), folder = join(home,".claude/sessions"), began = windowsTicks(readStableProcessStart(process.pid));
+it.runIf(process.platform === "win32" || process.platform === "linux")("says which one Claude has open now, and does not open it a second time", async () => {
+    const running = claude(1,"열린 대화"), ended = claude(2,"닫힌 대화"), folder = join(home,".claude/sessions"), itsStart = readStableProcessStart(process.pid), began = windowsTicks(itsStart) ?? /^linux:(.+)$/.exec(itsStart!)?.[1];
     mkdirSync(folder,{recursive:true});
     for (const [name,sessionId,procStart] of [["1",running,began],["2",ended,"134427470835591385"]]) writeFileSync(join(folder,name + ".json"),JSON.stringify({pid:process.pid,sessionId,procStart}));
     expect((await list()).map(t => [t.id,t.open])).toEqual([[ended,undefined],[running,true]]);
@@ -261,6 +261,10 @@ it("counts the start of a process as Claude does", () => {
     expect(windowsTicks("windows:2026-12-26T08:24:43.5591385Z")).toBe("134427470835591385");
     expect(windowsTicks("utc:Thu Jan  1 00:00:00 1970")).toBeUndefined();
     expect(windowsTicks(null)).toBeUndefined();
+    expect(isStartOf("61469","linux:61469")).toBe(true);
+    expect(isStartOf("61469","linux:61468")).toBe(false);
+    expect(isStartOf("134427470835591380","windows:2026-12-26T08:24:43.5591385Z")).toBe(true);
+    expect(isStartOf("61469",null)).toBe(false);
 });
 
 it("continues exactly the chosen one, and only once", async () => {

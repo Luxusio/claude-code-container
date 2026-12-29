@@ -16,6 +16,13 @@ export function windowsTicks(start: string | null) {
     return seconds && rest ? String((BigInt(Date.parse(seconds + "Z")) + 11644473600000n) * 10000n + BigInt(rest)) : undefined;
 }
 
+/** Whether Claude's note about the start of a process and what the system says are the same moment. Linux counts both in its own steps since it began.
+ *  Of some processes Windows tells the start without the last digit. */
+export function isStartOf(noted: string, start: string | null) {
+    const linux = /^linux:(\d+)$/.exec(start ?? "")?.[1];
+    return linux !== undefined ? linux === noted : windowsTicks(start)?.slice(0,-1) === noted.slice(0,-1);
+}
+
 async function filesIn(folder: string, ending: string) {
     try { return (await readdir(folder)).filter(name => name.endsWith(ending)); }
     catch { return []; } // that CLI keeps none
@@ -36,7 +43,7 @@ async function lockedFiles(paths: string[], platform: NodeJS.Platform) {
     } catch { return []; } // nobody can tell
 }
 /** Which conversations their own CLI has open right now, outside of CCC too. Only what the CLI itself records counts, and only where that can be
- *  checked: for Claude on Windows. Elsewhere nothing is said, which does not mean that nobody has it open. */
+ *  checked: for Claude on Windows and Linux. Elsewhere nothing is said, which does not mean that nobody has it open. */
 export function openConversations(platform: NodeJS.Platform = process.platform) {
     /** Asking the system when a process began takes a moment, and the answer never changes. */
     const starts = new Map<string,Promise<string | null>>();
@@ -48,8 +55,8 @@ export function openConversations(platform: NodeJS.Platform = process.platform) 
             starts.set(key,asked);
             const start = await asked;
             if (start === null) starts.delete(key);
-            // Another process can have the number of one that has ended. Of some processes Windows tells the start without the last digit.
-            return windowsTicks(start)?.slice(0,-1) === procStart.slice(0,-1) ? sessionId : undefined;
+            // Another process can have the number of one that has ended, and one in a container has the number that it has there.
+            return isStartOf(procStart,start) ? sessionId : undefined;
         } catch { return undefined; } // it has just ended, or another version writes something else
     }
     /** Codex keeps the file of a conversation locked while it can write to it. Its server in the background goes on with that for a while after
@@ -61,7 +68,7 @@ export function openConversations(platform: NodeJS.Platform = process.platform) 
     const checked = async (all: Promise<string | undefined>[]) => new Set((await Promise.all(all)).filter(id => id !== undefined));
     return {
         async claude(folder: string) {
-            if (platform !== "win32") return new Set<string>();
+            if (platform !== "win32" && platform !== "linux") return new Set<string>();
             const at = join(folder,"sessions");
             return checked((await filesIn(at,".json")).map(name => claudeRuns(join(at,name))));
         },
