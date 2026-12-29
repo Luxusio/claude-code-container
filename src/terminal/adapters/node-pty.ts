@@ -17,7 +17,7 @@ import { askedVariable, ending } from "../domain/asked.js";
 import { heldVariable } from "../domain/held.js";
 import { headlessScreen } from "./screen.js";
 import { helperFile, preparePrivateDirectory } from "./state.js";
-import { answerConsole, consoleBuild, endLikeOtherTerminals, hasOwnConsole } from "./windows-console.js";
+import { answerConsole, consoleBuild, endLikeOtherTerminals, hasOwnConsole, refusesOwnConsole } from "./windows-console.js";
 
 const graceMs = 1000;
 /** A new attempt to clean up starts at most this long after the first one. The request that waits for it has 15 seconds. */
@@ -279,19 +279,21 @@ function library() {
 export function nativeTerminalHost(changed: () => void, directory: string): TerminalHost {
     keepDarwinHelper(directory);
     if (windows) endLikeOtherTerminals();
-    const {spawn} = library(), reader = join(dirname(load.resolve("node-pty")),"worker","conoutSocketWorker.js"), build = consoleBuild();
+    const {spawn} = library(), reader = join(dirname(load.resolve("node-pty")),"worker","conoutSocketWorker.js");
     function start({cwd,env,...program}: Command, size: TerminalSize) {
         const {file,args} = alone(program.file,program.args);
         // `ccc` in it finds a terminal that every window can show already.
-        try { return spawn(file,args,{name:"xterm-256color",cwd,env:{...env,[heldVariable]:"1"},...size,...(windows ? {useConptyDll:hasOwnConsole()} : {})}); }
+        const open = () => spawn(file,args,{name:"xterm-256color",cwd,env:{...env,[heldVariable]:"1"},...size,...(windows ? {useConptyDll:hasOwnConsole()} : {})});
+        try { return open(); }
         catch (error) {
+            if (refusesOwnConsole(error)) return open();
             if (terminalsLeft()) throw error;
             throw new TerminalError("terminals-exhausted","This computer has no free terminal left. Close terminals of other programs or end sessions.");
         }
     }
     return {
         id:randomUUID,
-        ...(build ? {console:build} : {}),
+        get console() { return consoleBuild(); },
         now:Date.now,
         changed,
         requests:usedRequests(() => {

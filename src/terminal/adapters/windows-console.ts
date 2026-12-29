@@ -28,8 +28,15 @@ function installed() {
     const hasConsole = consoleFiles.every(file => existsSync(join(folder,file)));
     return found = {folder,files:[library,...(hasConsole ? consoleFiles : [])]};
 }
+let refused = false;
 /** Whether terminals run in the newer console. Without its files they run in the one of Windows. */
-export const hasOwnConsole = () => installed().files.length > 1;
+export const hasOwnConsole = () => !refused && installed().files.length > 1;
+/** For a start that failed: whether the newer console is the cause, for example because a rule of the company or a virus scanner stops its program.
+ *  From then on every terminal runs in the console of Windows. */
+export function refusesOwnConsole(error: unknown) {
+    if (process.platform !== "win32" || !hasOwnConsole() || !/conpty/i.test((error as Error).message)) return false;
+    return refused = true;
+}
 /** Set on Windows. See `TerminalHost.console`. */
 export function consoleBuild() {
     if (process.platform !== "win32") return undefined;
