@@ -83,7 +83,7 @@ async function arrivesIn(says: object[]) {
             if (req.url === "/conversation") told.push((JSON.parse(body) as {id: string}).id);
             if (req.url !== "/link/next") return void res.end("{}");
             // Only once all of it has arrived.
-            setTimeout(() => { const next = isGiven || (JSON.parse(body) as {busy: boolean}).busy ? {op:"none"} : {op:"prompt",ids:["m"],text:"일"}; isGiven ||= next.op === "prompt"; res.end(JSON.stringify(next)); },500);
+            setTimeout(() => { if (res.destroyed) return; const next = isGiven || (JSON.parse(body) as {busy: boolean}).busy ? {op:"none"} : {op:"prompt",ids:["m"],text:"일"}; isGiven ||= next.op === "prompt"; res.end(JSON.stringify(next)); },500);
         });
     }).listen(0,"127.0.0.1");
     await once(server,"listening");

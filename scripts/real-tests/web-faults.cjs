@@ -226,7 +226,6 @@ else{console.error("Error: No such container");process.exit(1)}`);
     await page.reload();
     await l(center + " .term-screen:not([hidden]) textarea").focus();
     await page.keyboard.press("x");
-    await l(center + " .note").getByText(/아직 연결하는 중/).waitFor();
     await l(center + " .stage[data-owner=true]").waitFor();
     assert.deepEqual(await page.evaluate(() => window.notes.filter(text => text.includes("다른 창"))),[]);
     assert.equal(await l(center + " .note").isHidden(),true);

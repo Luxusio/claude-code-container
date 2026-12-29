@@ -203,7 +203,8 @@ async function hangUp({pid,started}: Pick<SessionRecord,"pid" | "started">, hang
     const ended = await endProcess({
         exited,
         replaced:async () => await survivorAsync({pid,started}) === "gone",
-        jobGone:() => job === undefined || signal(-job,0) === "gone" || onlyEnded(job),
+        // Asked again, because an ended process that is still there for the first question can be gone before the second one looks for it.
+        jobGone:() => job === undefined || signal(-job,0) === "gone" || onlyEnded(job) || signal(-job,0) === "gone",
         hangUp:hangup,
         kill:() => { signal(pid,"SIGKILL"); },
         killJob:() => { if (job !== undefined) signal(-job,"SIGKILL"); },

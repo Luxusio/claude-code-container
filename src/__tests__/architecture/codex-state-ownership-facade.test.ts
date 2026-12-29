@@ -29,7 +29,7 @@ const trace: unknown[][] = [];
 const spawnCall = (call: unknown[]) => normalizeNativeRuntimeCall(call, "private-runtime") as [string, string[], unknown];
 const spawnCalls = () => mocks.spawn.mock.calls.map(spawnCall);
 beforeEach(() => {
-    vi.stubEnv("container", ""); vi.stubGlobal("process", { ...process, platform: "linux", geteuid: () => 1000, getegid: () => 1000 });
+    vi.stubEnv("container", ""); vi.stubGlobal("process", { ...process, platform: "linux", geteuid: () => 1000, getegid: () => 1000, listenerCount: () => 0 });
     mocks.acquire.mockReset(); mocks.begin.mockReset().mockReturnValue(mocks.ticket); mocks.settle.mockReset();
     preloadNativeRuntimeFixture(runtimeFacade);
     mocks.root.mockReset().mockImplementation(profile => { trace.push(["root", profile]); return root; });

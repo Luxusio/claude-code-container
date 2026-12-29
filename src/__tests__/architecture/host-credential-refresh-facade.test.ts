@@ -38,6 +38,7 @@ describe("actual native host credential refresh composition", () => {
                 tls: { enabled: false, verify: false, caFile: null, certFile: null, keyFile: null } },
             selectors: Object.fromEntries(NATIVE_RUNTIME_SELECTOR_KEYS.map(key => [key, null])),
         });
+        native.spawn.mockReturnValue({ status: 0, stdout: "", stderr: "" }); // The bound runner itself looks whether the engine gave no answer.
         let selected = "docker";
         const ports = adapter.createNativeHostCredentialRefreshPorts(() => selected, bindNativeRuntimeInvocation(invocation).spawnSync);
         expect(ports.hostGitConfigExists()).toBe(true);
