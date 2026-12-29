@@ -6,6 +6,7 @@ import { hasKeys, isLetter, shortcut } from "../app/keys";
 import { load, page } from "../app/page";
 import { button, empty, h, loading, notice, restFocus, setButton, type Child, type NoticeContent, type NoticeStep, setTip } from "../ui";
 import { copyName } from "./copies";
+import { reading } from "./reading";
 import { onOpen, taken, type FileTarget } from "./selection";
 import { decode, encode } from "./text";
 import "./texts";
@@ -201,7 +202,11 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         drawLeft();
     }
     const address = ({project,checkout,path}: FileTarget) => ({project,checkout,path});
-    const read = (target: FileTarget, known?: string, send: Send = app.request) => send<Content>("fileRead",{...address(target),...(known ? {known} : {})});
+    /** `send`: for a save, which has to know that the answer got lost. */
+    const read = (target: FileTarget, known?: string, send?: Send) => {
+        const what = {...address(target),...(known ? {known} : {})};
+        return send ? send<Content>("fileRead",what) : reading(app.request<Content>("fileRead",what));
+    };
     function adopt(d: Document, content: Content, message: string) {
         const next = decode(content.text!);
         // First, because the editor reports this like any other change and that sets a message of its own.
@@ -343,7 +348,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         }
     }
     /** Compares with the disk. Unsaved text is never replaced without a decision of the user. */
-    async function check(d = current(), decided = false, send: Send = app.request): Promise<void> {
+    async function check(d = current(), decided = false, send?: Send): Promise<void> {
         if (!d) return;
         const {turn} = d;
         // After a save that is still running the next look follows by itself.

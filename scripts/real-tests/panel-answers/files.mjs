@@ -142,6 +142,22 @@ export const parts = {
         await status(t).getByRole("button",{name:"저장소 열기"}).waitFor();
         assert.match(await text(t).innerText(),/x/);
     },
+    async "a lost answer to a look at the disk says that the connection is gone, not that something may have been done"(t) {
+        const lost = {failure:{code:"unconfirmed",kind:"unsure",text:"모릅니다."}}, said = () => t.page.evaluate(() => document.body.innerText);
+        await begin(t);
+        await t.on("fileList",{answer:{entries:[{name:"docs",kind:"folder"},{name:"a.txt",kind:"file"},{name:"b.txt",kind:"file"}],truncated:false}});
+        await t.page.getByRole("button",{name:"파일 목록 새로고침"}).click();
+        await open(t,"a.txt");
+        await t.on("fileRead",lost);
+        await t.on("fileList",lost);
+        await looks(t);
+        assert.equal(await status(t).innerText(),"UTF-8 · Ctrl+S로 저장");
+        await row(t,"docs").click();
+        await row(t,"b.txt").click();
+        await t.page.locator(".files").getByText("서버 연결이 끊겼습니다").waitFor();
+        await t.page.locator(".editor").getByRole("button",{name:"다시 시도"}).waitFor();
+        assert.doesNotMatch(await said(),/처리/);
+    },
     async "closing a message keeps the focus on the screen"(t) {
         await begin(t);
         await t.on("fileRead",{failure:{code:"file-binary",text:"Binary files cannot be edited."}});

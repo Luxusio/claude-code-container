@@ -4,6 +4,7 @@ import { explain, placeOfNext, type Explained } from "../app/errors";
 import { page } from "../app/page";
 import { empty, h, iconButton, loading, notice, row, select, setOptions, restFocus, type Child, setTip } from "../ui";
 import { copyName } from "./copies";
+import { reading } from "./reading";
 import { openFile } from "./selection";
 import "./texts";
 
@@ -70,7 +71,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     async function read(folder: string, target: HTMLElement) {
         const {project,checkout} = scope, {signal} = abort;
         if (!project || !checkout) return;
-        const {entries,truncated} = await app.request<{entries: Entry[]; truncated: boolean}>("fileList",{project,checkout,folder},signal);
+        const {entries,truncated} = await reading(app.request<{entries: Entry[]; truncated: boolean}>("fileList",{project,checkout,folder},signal));
         // The user moved to another folder, or closed this one.
         if (signal.aborted || target.hidden) return;
         const state = JSON.stringify([entries,truncated]), before = shown.get(target);
