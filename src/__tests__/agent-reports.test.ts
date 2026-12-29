@@ -152,9 +152,9 @@ it("gives Claude a path as words, and says before anything is sent that a comman
     const {host,post} = await serve({}), claude = host.open("claude"), codex = host.open("codex");
     try {
         for (const {id} of [claude,codex]) host.said.asked(id,true);
-        for (const text of ["/compact","/plugin:skill 하나","  /help"]) expect(() => { host.said.say(claude.id,randomUUID(),text); }).toThrow(expect.objectContaining({code:"is-command"}));
+        for (const text of ["/compact","/plugin:skill 하나","/검토 하나","  /help"]) expect(() => { host.said.say(claude.id,randomUUID(),text); }).toThrow(expect.objectContaining({code:"is-command"}));
         expect(host.said.read(claude.id).said).toEqual([]);
-        for (const text of ["/home/me/a.ts 를 고쳐 줘","/가격 이 이상해","// 주석","/a.txt"]) {
+        for (const text of ["/home/me/a.ts 를 고쳐 줘","/가격/표 가 이상해","// 주석","/a.txt"]) {
             const own = randomUUID(); host.said.say(claude.id,own,text); host.said.say(claude.id,own,text);
             const order = await (await post(claude.key,"/link/next",{busy:false})).json() as {text: string};
             expect(order.text).toBe("Message: " + text); await post(claude.key,"/link/entered",{ids:[own]});
