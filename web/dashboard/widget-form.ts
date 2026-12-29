@@ -4,15 +4,15 @@ import type { Catalog } from "./widgets";
 
 /** A value that this page does not offer stays as it is until the user picks another one. */
 const withValue = (value: string, options: Option[]): Option[] =>
-    options.some(o => o.value === value) ? options : [{value,label:value + " (이 컴퓨터에 없음)"},...options];
+    options.some(o => o.value === value) ? options : [{value,label:"알 수 없는 항목 (이 컴퓨터에 없음)"},...options];
 /** How large a new widget is. */
 export const firstSize = ({id,minimum:[width,height]}: Pick<WidgetInfo,"id" | "minimum">, columns: number): [number, number] =>
     [Math.max(width,Math.min(4,columns)),height + (id === "ccc.action" ? 0 : 1)];
 /** Asks what a widget shows. `home`: ID of the arrangement that holds it, because widgets of two of them can have the same ID. Resolves with what the user changed, if anything. */
-export async function askWidget(entry: WidgetEntry, catalog: Catalog, home: string): Promise<Partial<WidgetEntry> | undefined> {
+export async function askWidget(entry: WidgetEntry, catalog: Catalog, home: string, {inHome = false}: {inHome?: boolean} = {}): Promise<Partial<WidgetEntry> | undefined> {
     const info = catalog.widgets.find(w => w.id === entry.type);
     const next: Partial<WidgetEntry> = {}, extra = {...entry.settings as object | undefined} as Record<string,unknown>;
-    const fields: Child[] = [field("이름",input({max:100,value:typeof entry.title === "string" ? entry.title : "",placeholder:info?.title ?? entry.type,
+    const fields: Child[] = [field("이름",input({max:100,value:typeof entry.title === "string" ? entry.title : "",placeholder:info?.title ?? "위젯",
         oninput(value) { next.title = value.trim() || undefined; }})).root];
     /** Why the entered number of rows cannot be used. */
     let limitProblem = () => "";
@@ -23,13 +23,15 @@ export async function askWidget(entry: WidgetEntry, catalog: Catalog, home: stri
     }
     else if (info && "view" in info.source) {
         const value = typeof entry.project === "string" ? entry.project : "";
-        const ranges = [{value:"",label:"현재 선택한 프로젝트"},...catalog.projects.map(p => ({value:p.id,label:p.name}))];
-        fields.push(field("프로젝트",select(withValue(value,ranges),{value,onchange(v) { next.project = v || undefined; }}),
+        const options = catalog.projects.map(p => ({value:p.id,label:p.name}));
+        const ranges = inHome ? (value ? withValue(value,options) : [{value:"",label:"선택 안 함"},...options])
+            : withValue(value,[{value:"",label:"현재 선택한 프로젝트"},...options]);
+        fields.push(field("프로젝트",select(ranges,{value,onchange(v) { next.project = v || undefined; }}),
             {hint:"이 플러그인을 켠 프로젝트에서만 표시됩니다."}).root);
     }
     else if (info && "query" in info.source && info.source.query !== "usage") {
         const {query} = info.source, value = typeof entry.project === "string" ? entry.project : entry.scope === "project" ? "*" : "";
-        const ranges = [{value:"",label:"모든 프로젝트"},{value:"*",label:"현재 선택한 프로젝트"},...catalog.projects.map(p => ({value:p.id,label:p.name}))];
+        const ranges = [{value:"",label:"모든 프로젝트"},...(!inHome || value === "*" ? [{value:"*",label:"현재 선택한 프로젝트"}] : []),...catalog.projects.map(p => ({value:p.id,label:p.name}))];
         fields.push(field("범위",select(withValue(value,ranges),{value,onchange(v) {
             next.project = v && v !== "*" ? v : undefined;
             next.scope = v === "*" ? "project" : undefined;

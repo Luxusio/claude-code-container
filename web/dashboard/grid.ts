@@ -98,7 +98,7 @@ export function createGrid(app: App, options: GridOptions) {
             handle.addEventListener("pointerdown",event => follow(event,entry.id,true));
             element.append(handle);
         }
-        const content = mountWidget(body,app,entry,catalog,scope,options.mode !== "live",doc?.id);
+        const content = mountWidget(body,app,entry,catalog,scope,options.mode !== "live",doc?.id,undefined,options.settings ? () => options.settings!(entry.id) : undefined);
         content.setVisible(visible);
         return {element,content};
     }
@@ -110,9 +110,17 @@ export function createGrid(app: App, options: GridOptions) {
             const focused = document.activeElement instanceof HTMLElement && root.contains(document.activeElement) ? document.activeElement : undefined;
             for (const w of next.widgets) {
                 const {rect:_rect,...rest} = w, old = parts.get(w.id);
+                const info = about.widgets.find(v => v.id === w.type);
+                const isView = !!info && "view" in info.source;
+                const isGraph = !!info && "query" in info.source && info.source.query === "graph";
                 // A project can be archived and restored while its widget is on the screen.
-                const there = about.projects.some(p => p.id === w.project);
-                const key = JSON.stringify([next.id,rest,about.widgets.find(v => v.id === w.type),w.automationId ? about.automations : 0,there]);
+                const there = isGraph
+                    ? about.projects
+                    : typeof w.project === "string"
+                        ? about.projects.some(p => p.id === w.project)
+                        : isView ? (about.projects.length === 1 ? about.projects[0].id : about.projects.length > 0) : false;
+                const autoKey = typeof w.automationId === "string" ? (about.automations.find(a => a.id === w.automationId) ?? about.automations.length > 0) : 0;
+                const key = JSON.stringify([next.id,rest,info,autoKey,there]);
                 if (old?.key === key) continue;
                 old?.content.dispose();
                 const made = build(w);

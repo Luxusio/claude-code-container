@@ -24,21 +24,23 @@ export function createIssues(app: App, entry: WidgetEntry, catalog: Catalog, pro
     const label = typeof settings.label === "string" && settings.label.trim() || "개발 시작";
     const blocked = !id ? "이 목록의 설정에서 시작할 자동화를 고르세요." : !rule ? "이 컴퓨터에 없는 자동화입니다. 목록의 설정에서 다시 고르세요."
         : rule.enabled ? "" : "꺼져 있는 자동화입니다. 자동화 화면에서 켜세요.";
-    const reading = createReading(app);
-    let listed: Listed | undefined, now = new Map<string,Progress>();
-    const show = () => { if (listed) draw({...listed,issues:listed.issues.map(i => ({...i,progress:now.get(i.key)}))}); };
+    const reading = createReading(app), closed = new AbortController();
+    let listed: Listed | undefined, now = new Map<string,Progress>(), disposed = false;
+    const show = () => { if (!disposed && listed) draw({...listed,issues:listed.issues.map(i => ({...i,progress:now.get(i.key)}))}); };
 
     async function start(issue: Issue, again?: string) {
-        if (!listed || !id) return;
+        if (disposed || !listed || !id) return;
         const {connection} = listed;
-        if (again !== undefined && !await app.confirm({title:"다시 시작",text:issue.key + " 작업을 새로 시작합니다. 이전 세션과 변경은 그대로 둡니다.",action:"다시 시작"})) return;
+        if (again !== undefined && !await app.confirm({title:"다시 시작",text:issue.key + " 작업을 새로 시작합니다. 이전 세션과 변경은 그대로 둡니다.",action:"다시 시작",signal:closed.signal})) return;
+        if (disposed) return;
         try {
             // Pressing again after a lost answer finds the same run, because the server knows what was started for the issue.
             const {value} = await following.during(() => app.change({about:issue.key,done:() => label + ": 시작했습니다.",
                 run:send => send<{progress: Progress}>("boardStart",{connection,key:issue.key,automation:id,...(again === undefined ? {} : {again})})}));
+            if (disposed) return;
             now.set(issue.key,value.progress);
             show();
-        } catch (error) { app.failed(error,{check:() => following.refresh()}); }
+        } catch (error) { if (!disposed) app.failed(error,{check:() => following.refresh()}); }
     }
     function open({session,run,task,why}: Progress) {
         if (run && (why === "failed" || why === "asks" || !session)) app.open("automation",{run,...(rule ? {automation:rule.id} : {})});
@@ -72,5 +74,5 @@ export function createIssues(app: App, entry: WidgetEntry, catalog: Catalog, pro
             now = new Map(Object.entries(found.progress));
             show();
         }});
-    return {reading,label,blocked,start,open,refresh:source.refresh,edit:async () => (await import("./form")).editBoard(app,entry,home)};
+    return {reading,label,blocked,start,open,refresh:source.refresh,edit:async () => (await import("./form")).editBoard(app,entry,home),stop() { disposed = true; closed.abort(); }};
 }

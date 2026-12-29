@@ -30,18 +30,19 @@ export function mount(root: HTMLElement, app: App, covers: (sessions: string[]) 
             root.toggleAttribute("data-none",!all.length && !failed.length);
             count.textContent = all.length ? String(all.length) : "";
             // A service that did not answer may have some, so no number is said then.
-            tell?.(read && (all.length || !failed.length) ? {value:String(all.length),caption:"기다리는 리뷰"} : undefined);
+            tell?.(read && !failed.length ? {value:String(all.length),caption:"기다리는 리뷰"} : undefined);
             rows = [...all.slice(0,shown).map(line),...failed.map(s => h("p",{class:"ui-quiet"},s.name + ": " + s.failed)),
                 ...(tell && !all.length && !failed.length ? [h("p",{class:"ui-quiet"},"기다리는 리뷰가 없습니다.")] : []),
                 ...(more > 0 ? [h("p",{class:"ui-quiet"},`그 밖에 ${more}개`)] : [])];
-            if (read) drawn.late(); else drawn.now();
+            if (read || list.isConnected) drawn.late(); else drawn.now();
         }});
     function line(r: Review) {
         const {progress:p} = r, name = r.repository.split("/").at(-1) + " " + r.mark;
         const detail = [name,p ? said(p) : r.files === undefined ? r.author : `변경 파일 ${r.files}개`].filter(Boolean).join(" · ");
         const open = p && (() => p.task ? app.open("tasks",{task:p.task}) : p.session && app.select(p.session));
-        const actions = p && !p.over ? [button("열기",open,{kind:"quiet",data:{key:"open:" + r.item}})] : p ? [button("열기",open,{kind:"quiet",data:{key:"open:" + r.item}}),button("다시 리뷰",() => start(r,name,p.session?.session),{kind:"quiet",data:{key:"review:" + r.item}})]
-            : [button("리뷰 시작",() => start(r,name),{data:{key:"review:" + r.item},blocked:r.project ? "" : "이 저장소의 폴더가 있는 프로젝트가 없습니다. 먼저 프로젝트로 추가하세요."})];
+        const noProject = r.project ? "" : "이 저장소의 폴더가 있는 프로젝트가 없습니다. 먼저 프로젝트로 추가하세요.";
+        const actions = p && !p.over ? [button("열기",open,{kind:"quiet",data:{key:"open:" + r.item}})] : p ? [button("열기",open,{kind:"quiet",data:{key:"open:" + r.item}}),button("다시 리뷰",() => start(r,name,p.session?.session),{kind:"quiet",data:{key:"review:" + r.item},blocked:noProject})]
+            : [button("리뷰 시작",() => start(r,name),{data:{key:"review:" + r.item},blocked:noProject})];
         return row({title:r.title,tip:r.title,stacked:true,detail,tone:p ? states[p.state].tone : "new",data:{review:r.item,key:"item:" + r.item},href:r.url,actions});
     }
     async function start(r: Review, name: string, again?: string) {

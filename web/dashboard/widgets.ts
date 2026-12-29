@@ -1,5 +1,6 @@
 import type { Graph, Unread, WidgetEntry, WidgetInfo } from "../../src/dashboard/domain/index.js";
 import type { Blocked } from "../../src/account/domain/index.js";
+import { operations } from "../../src/git/domain/words.js";
 import { accountProblem, accountsNext } from "../accounts/parts/blocked";
 import { usageProblems, type UsageState } from "../accounts/parts/usage";
 import { createIntent, startedText } from "../app/change";
@@ -32,14 +33,13 @@ const text = (value: unknown) => value === undefined ? "" : String(value);
 /** Examples have no real time. */
 const when = (at: number) => at ? timeText(at) : "예시";
 const joined = (...parts: unknown[]) => parts.filter(Boolean).map(String).join(" · ");
-const operations: Record<string,string> = {merge:"병합 중",rebase:"리베이스 중","cherry-pick":"체리픽 중",revert:"되돌리는 중"};
 const list = (rows: HTMLElement[], none: string) => rows.length ? rows : [empty(none)];
 
 /** Leads out of the widget. It stays in view below long content, away from the border. */
 const further = (label: string, open: () => void) => h("div",{class:"dash-further"},button(label,open,{kind:"quiet",data:{key:"further"}}));
 
 function usageOf({provider,profile,state,blocked,windows}: Quota, warning: number) {
-    const name = provider === "agy" ? runtimes.antigravity : runtimes[provider] ?? provider;
+    const name = provider === "agy" ? runtimes.antigravity : runtimes[provider] ?? "플러그인";
     const meters = windows.map(w => h("div",{class:"dash-meter",tip:w.reset ? timeText(w.reset) + " 초기화" : ""},h("span",{class:"ui-clip"},w.label),
         meter(w.remaining,{low:w.remaining < warning,label:w.label + " 잔여량"}),h("span",{},w.remaining + "%")));
     // The numbers can be older than what is known about the login, so they never stand alone then.
@@ -80,7 +80,7 @@ const views: Record<string,(answer: Answer, app: App, catalog: Catalog) => Node[
     changedRepositories:({rows = [],total = rows.length,checked = 0,failed = 0},app) => {
         const found = rows.map(r => {
             const folder = r.folder && r.folder !== r.name ? " (" + text(r.folder) + ")" : "";
-            const operation = r.operation && (operations[text(r.operation)] ?? text(r.operation));
+            const op = text(r.operation), operation = op ? (operations[op as keyof typeof operations] ? operations[op as keyof typeof operations] + " 중" : "Git 작업 중") : "";
             return row({title:text(r.name) + folder,detail:joined(r.branch || "분리된 HEAD",operation || "변경 있음"),tone:operation ? "wait" : "off",data:{key:"checkout:" + text(r.checkout)},
                 open:() => app.open("git",{project:text(r.project),checkout:text(r.checkout)})});
         });
@@ -103,7 +103,7 @@ const figures: Record<string,(answer: Answer) => {value: string; caption: string
     changedRepositories:({rows = [],total = rows.length}) => ({value:String(total),caption:"변경이 있는 저장소"}),
     usage({rows = []}) {
         const least = (rows as unknown as Quota[]).flatMap(r => r.windows.map(w => ({...w,provider:r.provider}))).sort((a,b) => a.remaining - b.remaining)[0];
-        return least && {value:least.remaining + "%",caption:joined(runtimes[least.provider === "agy" ? "antigravity" : least.provider] ?? least.provider,least.label),part:least.remaining / 100};
+        return least && {value:least.remaining + "%",caption:joined(runtimes[least.provider === "agy" ? "antigravity" : least.provider] ?? "플러그인",least.label),part:least.remaining / 100};
     },
 };
 /** Shown while editing and in previews. No request is sent for them. */
@@ -130,9 +130,9 @@ const tell = (body: HTMLElement, value: string) => { body.replaceChildren(empty(
 
 function actionButton(body: HTMLElement, app: App, entry: WidgetEntry, catalog: Catalog, sample: boolean): Content {
     const id = typeof entry.automationId === "string" ? entry.automationId : undefined, rule = catalog.automations.find(a => a.id === id);
-    const unusable = !id ? "편집에서 실행할 자동화를 고르세요." : !rule ? "이 컴퓨터에 없는 자동화입니다." : rule.enabled ? "" : "꺼져 있는 자동화입니다.";
     // Without a list nobody can tell whether the rule exists, so the server decides.
-    const blocked = !sample && (rule || !id || catalog.automations.length > 0) ? unusable : "";
+    const unusable = !id ? "편집에서 실행할 자동화를 고르세요." : !rule ? (catalog.automations.length > 0 ? "이 컴퓨터에 없는 자동화입니다." : "") : rule.enabled ? "" : "꺼져 있는 자동화입니다.";
+    const blocked = !sample ? unusable : "";
     const starting = createIntent(), state = h("span",{class:"ui-quiet",attrs:{role:"status"}},unusable);
     async function start() {
         const again = starting.open();
@@ -152,10 +152,10 @@ function actionButton(body: HTMLElement, app: App, entry: WidgetEntry, catalog: 
     return still;
 }
 /** A view of a plugin works for one project: the chosen one, the one the user is in, or the only one there is. */
-function pluginView(body: HTMLElement, app: App, choice: {plugin: string; view: string; title: string}, {project,projects}: {project?: string; projects: Catalog["projects"]}, scope: Scope): Content {
+function pluginView(body: HTMLElement, app: App, choice: {plugin: string; view: string; title: string}, {project,projects}: {project?: string; projects: Catalog["projects"]}, scope: Scope, configure?: () => void): Content {
     let panel: Panel | undefined, visible = false, gone = false;
     const only = projects.length === 1 ? projects[0].id : undefined, at = (current: Scope) => ({project:project ?? current.project ?? only});
-    const hint = empty("위젯의 설정에서 프로젝트를 고르면 표시됩니다."), root = h("div",{class:"dash-view"});
+    const hint = empty("위젯의 설정에서 프로젝트를 고르면 표시됩니다.",configure ? {action:{label:"프로젝트 고르기",run:configure}} : {}), root = h("div",{class:"dash-view"});
     const place = () => { hint.hidden = at(scope).project !== undefined; root.hidden = !hint.hidden; };
     import("../plugins/view").then(({mountPluginView}) => {
         if (gone) return;
@@ -174,14 +174,24 @@ function pluginView(body: HTMLElement, app: App, choice: {plugin: string; view: 
 }
 
 /** Fills one widget of the document `home`. `sample` shows example data and sends nothing. */
-export function mountWidget(body: HTMLElement, app: App, entry: WidgetEntry, catalog: Catalog, scope: Scope, sample: boolean, home: string | undefined, hear?: (figure: ReturnType<typeof figures[string]>) => void): Content {
+export function mountWidget(body: HTMLElement, app: App, entry: WidgetEntry, catalog: Catalog, scope: Scope, sample: boolean, home: string | undefined, hear?: (figure: ReturnType<typeof figures[string]>) => void, configure?: () => void): Content {
     const widget = catalog.widgets.find(w => w.id === entry.type);
     if (!widget) return tell(body,"이 컴퓨터에 없는 위젯입니다. 설정은 그대로 보관합니다.");
     if ("automation" in widget.source) return actionButton(body,app,entry,catalog,sample);
     if ("applet" in widget.source) return tell(body,"앱은 홈에서 쓸 수 있습니다.");
     const {source,plugin,title} = widget;
-    if ("view" in source) return sample || !plugin ? tell(body,"플러그인의 화면입니다. 저장한 뒤 표시됩니다.")
-        : pluginView(body,app,{plugin,view:source.view,title},{project:typeof entry.project === "string" ? entry.project : undefined,projects:catalog.projects},scope);
+    if ("view" in source) {
+        if (sample || !plugin) return tell(body,"플러그인의 화면입니다. 저장한 뒤 표시됩니다.");
+        if (!widget.available) {
+            body.replaceChildren(empty("플러그인이 꺼져 있습니다. 설정에서 켜면 다시 표시됩니다.",{action:{label:"플러그인 설정",run:() => app.open("plugins")}}));
+            return still;
+        }
+        if (typeof entry.project === "string" && !catalog.projects.some(p => p.id === entry.project)) {
+            body.replaceChildren(empty("보관했거나 이 컴퓨터에 없는 프로젝트입니다. 프로젝트를 복원하거나 설정에서 다른 프로젝트를 고르세요.",configure ? {action:{label:"프로젝트 고르기",run:configure}} : {}));
+            return still;
+        }
+        return pluginView(body,app,{plugin,view:source.view,title},{project:typeof entry.project === "string" ? entry.project : undefined,projects:catalog.projects},scope,configure);
+    }
     const {query} = source, view = views[query];
     if (!view) return tell(body,"지원하지 않는 조회입니다: " + query);
     if (sample) { body.replaceChildren(...view(samples[query] ?? {},app,catalog)); return still; }
@@ -200,10 +210,11 @@ export function mountWidget(body: HTMLElement, app: App, entry: WidgetEntry, cat
     // A widget has the focus itself when what the user pressed in it is gone.
     const drawn = lasting(content,body,() => {
         if (!known) return content.replaceChildren();
-        const top = body.scrollTop, left = content.querySelector(".graph-canvas")?.scrollLeft, {setup} = known, {action} = setup ?? {};
+        const scrollBox = body.closest<HTMLElement>(".tile-body") ?? body;
+        const top = scrollBox.scrollTop, left = content.querySelector(".graph-canvas")?.scrollLeft, {setup} = known, {action} = setup ?? {};
         content.replaceChildren(...(setup ? [empty(setup.text,action ? {action:{label:action.label,run:() => app.open(action.panel)}} : {})]
             : view(known,app,catalog)));
-        body.scrollTop = top;
+        scrollBox.scrollTop = top;
         // The drawing of the relations scrolls sideways by itself.
         if (left) content.querySelector(".graph-canvas")?.scrollTo({left});
     });
@@ -216,7 +227,7 @@ export function mountWidget(body: HTMLElement, app: App, entry: WidgetEntry, cat
             hear?.(answer && !answer.setup ? figures[query]?.(answer) : undefined);
             missing.show(answer?.unread);
             known = answer;
-            if (answer) drawn.late(); else drawn.now();
+            if (answer || content.isConnected) drawn.late(); else drawn.now();
         }});
     body.replaceChildren(problem,missing.root,content);
     return reading.panel({setScope(next) { current = next; },dispose() { body.replaceChildren(); }});

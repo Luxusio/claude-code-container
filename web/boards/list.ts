@@ -43,15 +43,16 @@ export function mountIssues(body: HTMLElement, app: App, entry: WidgetEntry, cat
     const problem = h("div"), content = h("div",{class:"dash-content",data:{key:"issues"}});
     let found: Parameters<Parameters<typeof createIssues>[4]>[0];
     const {now:draw,late} = lateDrawing(content,() => keepAt(content,drawAll));
-    const {reading,label,blocked,start,open,edit} = createIssues(app,entry,catalog,problem,now => { found = now; if (now) late(); else draw(); },home);
+    const {reading,label,blocked,start,open,edit,stop} = createIssues(app,entry,catalog,problem,now => { found = now; if (now || content.isConnected) late(); else draw(); },home);
     function drawAll() {
         const now = found;
         if (!now) return content.replaceChildren();
         if ("setup" in now) return content.replaceChildren(empty(now.setup.text,now.setup.action ? {action:now.setup.action} : {}));
-        redraw(content,body,[...(now.issues.length ? now.issues.map(i => issueRow(i,{label,blocked,start:again => start(i,again),open:() => { if (i.progress) open(i.progress); }}))
+        const scrollBox = body.closest<HTMLElement>(".tile-body") ?? body;
+        redraw(content,scrollBox,[...(now.issues.length ? now.issues.map(i => issueRow(i,{label,blocked,start:again => start(i,again),open:() => { if (i.progress) open(i.progress); }}))
             : [empty("조건에 맞는 이슈가 없습니다.")]),...(now.more ? [h("p",{class:"ui-quiet dash-foot"},"처음 " + now.issues.length + "개만 표시합니다.")] : [])]);
     }
     body.replaceChildren(problem,content,h("div",{class:"dash-further"},button("목록 설정",edit,{kind:"quiet",icon:"edit"})));
-    const panel = reading.panel({dispose() { body.replaceChildren(); }});
+    const panel = reading.panel({dispose() { stop(); body.replaceChildren(); }});
     return {setVisible:panel.setVisible,dispose:panel.dispose,setScope() { /* the issues are the same in every project */ }};
 }

@@ -45,6 +45,9 @@ body>main:has([data-page=home]:not([hidden]) .tiles){background:var(--wall)}
 .tile :is(textarea,input:not([type=checkbox])).ui-input{padding:10px 14px;border:0;border-radius:var(--radius-dialog);background:var(--tile-fill)}
 .tile .dash-content>.ui-empty{padding:0}.tile .dash-usage{padding:4px 0 8px}.tile .dash-meter .ui-meter:not(.low)>i{background:var(--ring)}
 .tile .dash-meter .ui-meter{background:var(--tile-fill)}.tile .dash-further{position:static;margin:6px 0 0;padding:0;background:none}.tile .dash-foot{padding:4px 0}.tile .dash-action{padding:0}
+.tile-body:has(>.panel-body>.dash-view),.tile-body>.panel-body:has(>.dash-view){display:flex;flex-direction:column;min-height:0}
+.tile-body>.panel-body:has(>.dash-view){flex:1}
+.tile .dash-view{--bg:var(--tile);flex:1;min-height:0}
 .tile-invite{display:flex;flex-direction:column;justify-content:space-between;align-items:flex-start;min-height:128px;gap:8px}.tile-invite p{line-height:1.5}
 /* How much is done. */
 .home-ring{position:relative;display:grid;place-items:center;flex:none;width:26px;height:26px;border-radius:50%}
@@ -53,13 +56,13 @@ body>main:has([data-page=home]:not([hidden]) .tiles){background:var(--wall)}
 .home-ring>b{position:relative;font-size:24px;font-weight:650;letter-spacing:-.03em}
 /* A small tile says one thing. Pressed, it opens where it stands. */
 .tile-figure,.tile-open,.tile>.tile-close{display:none}
-.tile[data-size=small] header .ui-button{display:none}
+.tile[data-size=small][data-said]:not(:has(.tile-body .ui-notice)) header .ui-button{display:none}
 .tile[data-size=small][data-said]:not(:has(.tile-body .ui-notice)) .tile-figure{display:flex;flex-direction:column;justify-content:flex-end;position:absolute;inset:50px 20px 18px}
 .tile[data-size=small][data-said]:not(:has(.tile-body .ui-notice)) .tile-body>.panel-body>:not(header){visibility:hidden}
-.tile[data-size=small][data-said] .tile-body{overflow:hidden}
+.tile[data-size=small][data-said]:not(:has(.tile-body .ui-notice)) .tile-body{overflow:hidden}
 .tile-figure>b{font-size:60px;font-weight:650;letter-spacing:-.03em;line-height:1}.tile-figure>span:last-child{overflow:hidden;margin-top:4px;color:var(--muted);font-size:13.5px;text-overflow:ellipsis;white-space:nowrap}
 .tile-figure:has(>.home-ring){align-items:center}.tile .tile-figure>.home-ring{width:92px;height:92px}
-.tile[data-size=small][data-said] .tile-open{display:block;position:absolute;inset:0;z-index:2;border-radius:inherit}.tile[data-size=small][data-said] .tile-open:hover{background:none}
+.tile[data-size=small][data-said]:not(:has(.tile-body .ui-notice)) .tile-open{display:block;position:absolute;inset:0;z-index:2;border-radius:inherit}.tile[data-size=small][data-said]:not(:has(.tile-body .ui-notice)) .tile-open:hover{background:none}
 .tile[data-open]>.tile-close{display:inline-flex;position:absolute;right:12px;top:15px;z-index:2;background:none}.tile[data-open] header{padding-right:30px}
 /* The place to write to the main agent, always on top. Turned to, the conversation takes the page. */
 .tiles .assistant[data-aside]{padding:0;text-align:left}.tiles .assistant[data-aside]>:not(.talk-write,.ui-problem){display:none}

@@ -38,7 +38,7 @@ export function mount(root: HTMLElement, app: App, tell?: Tell): Panel {
             count.textContent = now?.tasks.length ? String(now.tasks.length) : "";
             tell?.(now && {value:String(now.tasks.length),caption:"적어 둔 일"});
             known = now;
-            if (now) drawn.late(); else drawn.now();
+            if (now || list.isConnected) drawn.late(); else drawn.now();
         }});
     function rows() {
         if (!known) return [];
@@ -49,16 +49,18 @@ export function mount(root: HTMLElement, app: App, tell?: Tell): Panel {
     }
     const {give} = taskActions(app,found);
     async function create() {
-        const projects = (found.value()?.projects ?? []).filter(p => !p.loose), adding = createIntent(), making = createStep<{id: string}>();
+        const listed = found.value()?.projects ?? (await app.request("projectList").then(r => r.projects,() => []));
+        const projects = listed.filter(p => !p.loose), adding = createIntent(), making = createStep<{id: string}>();
         const title = input({max:200,oninput:() => titled.error()}), titled = field("할 일",title), place = select([...projects.filter(p => homes.shows(p.id)).map(p => ({value:p.id,label:p.name})),{value:nowhere,label:"프로젝트 없음"}]);
         title.required = true;
         await form({title:"할 일 추가",about:"",action:"추가",failed:error => error === silent ? undefined : failure(app,error),body:[titled.root,field("프로젝트",place).root],
             // The browser takes spaces for a title, the server does not.
             prepare() { if (!title.value.trim()) { titled.error("할 일을 입력하세요."); title.focus(); throw silent; } },
             async submit() {
-                await app.change({about:"할 일 ‘" + title.value + "’",done:() => "추가했습니다.",run:send => found.during(async () => {
+                const text = title.value.trim();
+                await app.change({about:"할 일 ‘" + text + "’",done:() => "추가했습니다.",run:send => found.during(async () => {
                     const project = place.value === nowhere ? (await making("",() => looseFolder(send))).id : place.value;
-                    const task = {project,title:title.value};
+                    const task = {project,title:text};
                     await adding.run(task,requestId => send("taskAdd",{...task,requestId}));
                 })});
             }});

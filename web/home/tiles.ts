@@ -31,7 +31,7 @@ import { lateDrawing } from "../ui/organisms/late";
 
 type Mount = (root: HTMLElement, app: App, scope: Parameters<PanelModule["mount"]>[2], tell: Tell) => Panel;
 /** One tile on screen. `key` says what it was made from, so it is made anew only when that changed. */
-export interface Shown { id: string; key: string; title: string; kind: Kind; entry?: WidgetEntry; element: HTMLElement; host: Host; size: Size;
+export interface Shown { id: string; key: string; home?: string; title: string; kind: Kind; entry?: WidgetEntry; element: HTMLElement; host: Host; size: Size;
     /** Makes it anew, because what it shows was changed somewhere else. That waits for what the user types or presses in it. */
     renew(): void }
 const drawing = () => import("../dashboard/live");
@@ -45,7 +45,8 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
     const covered = new Map<string,Set<string>>(), all = () => new Set([...covered.values()].flatMap(s => [...s]));
     const tiles = new Map<string,Shown>();
     let applets: Applet[] = [];
-    let catalog: Catalog | undefined, talking = false, visible = false, opened = "", draft: DashboardDocument | undefined, looked = "";
+    let catalog: Catalog | undefined, talking = false, visible = false, disposed = false, inRenew = false, opened = "", draft: DashboardDocument | undefined, looked = "";
+    let editingAbort: AbortController | undefined;
     /** The user wants to arrange a page that is still being read. */
     let asked = false;
     let assistant: ReturnType<typeof mountAssistant> | undefined;
@@ -72,7 +73,7 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
         for (const id of ["notices","work"]) tiles.get(id)?.host.setScope(scope,true);
     }
     const invite = () => h("div",{class:"tile-invite"},h("p",{},"Jira, GitHub, GitLab의 할 일을 버튼 하나로 시작합니다."),
-        button("목록 만들기",async () => (await import("../boards/form")).editBoard(app)));
+        button("목록 만들기",async () => (await import("../boards/form")).editBoard(app),{data:{key:"make-board"}}));
     const parts: Record<string,() => Promise<Mount>> = {
         async notices() {
             const {mountNotices} = await import("../inbox/panel");
@@ -92,6 +93,15 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
         issues:async () => root => { root.replaceChildren(invite()); return {setVisible() {},dispose() { root.replaceChildren(); }}; },
     };
     const covers = (start: string) => new Set([...covered].filter(([by]) => by.startsWith(start)).flatMap(([,s]) => [...s]));
+    async function configureWidget(entry: WidgetEntry, known: Catalog, home: string | undefined) {
+        const {askWidget} = await import("../dashboard/widget-form");
+        if (disposed) return;
+        const next = await askWidget(entry,known,home ?? "",{inHome:true});
+        if (!next || disposed) return;
+        if (draft) { draft = updateWidget(draft,entry.id,next); draw(); return; }
+        try { await app.change({about:"위젯",done:() => "저장했습니다.",run:send => homes.save(send,doc => updateWidget(doc,entry.id,next),home)}); }
+        catch (error) { if (!disposed) app.failed(error); }
+    }
     const widget = (entry: WidgetEntry, known: Catalog, home: string | undefined) => async (): Promise<Mount> => {
         if (entry.type === "ccc.issues") {
             const {mountStage} = await import("../boards/stage"), id = widgetTile(entry.id);
@@ -101,7 +111,7 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
         }
         if (entry.type === widgetType) return appletIn(entry,home);
         const {mountWidget} = await drawing();
-        return (root,app,scope,tell) => mountWidget(root,app,entry,known,scope,false,home,tell);
+        return (root,app,scope,tell) => mountWidget(root,app,entry,known,scope,false,home,tell,() => void configureWidget(entry,known,home));
     };
 
     /** An app, one that is still being designed, or the place of one that is gone. */
@@ -136,7 +146,7 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
         return (root,app,_scope,tell) => mountApplet(root,app,applet,{open:() => open(id),covers:sessions => cover(id,sessions),edit:() => void edit(),remove:() => void remove(),tell});
     }
 
-    function make(id: string, key: string, kind: Kind, get: () => Promise<Mount>, entry?: WidgetEntry): Shown {
+    function make(id: string, key: string, kind: Kind, get: () => Promise<Mount>, entry?: WidgetEntry, home?: string): Shown {
         const place = h("div",{class:"tile-body"}), figure = h("div",{class:"tile-figure"});
         const own = partKinds[id] && id !== "issues" || entry?.type === "ccc.issues" || entry?.type === widgetType;
         const element = h("section",{class:"tile",data:{part:id},attrs:{"aria-label":kind.title}},h("span",{class:"tile-icon",data:{tint:kind.tint}},icon(kind.icon)),
@@ -155,7 +165,7 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
             figure.replaceChildren(...(!now ? [] : now.part === undefined ? [h("b",{},now.value),h("span",{},now.caption)] : [ring(now.part,{value:now.value}),h("span",{},now.caption)]));
         };
         const load: PanelEntry["load"] = async () => { const mount = await get(); return {mount:(root,app,scope) => mount(root,app,scope,tell)}; };
-        return {id,key,title:kind.title,kind,element,size:kind.size,renew:lateDrawing(element,() => draw(id)).late,...(entry ? {entry} : {}),host:createHost({id:"home-" + id,load},place,app,scope)};
+        return {id,key,home,title:kind.title,kind,element,size:kind.size,renew:lateDrawing(element,() => { if (!disposed) draw(id); }).late,...(entry ? {entry} : {}),host:createHost({id:"home-" + id,load},place,app,scope)};
     }
     function open(id: string) {
         const before = opened;
@@ -197,17 +207,30 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
     /** What the user types or scrolls in a tile survives, because the tile only moves. `changed`: something was changed elsewhere, so a tile
      *  that has to be made anew decides itself when, and only the one with this ID is due. */
     function draw(changed?: string) {
+        if (disposed) return;
         const doc = current(), list = wanted(), ids = new Set(list.map(t => t.id)), place = [...board.children].findIndex(e => e.contains(document.activeElement));
+        const homeId = homes.current()?.id, toRenew: Shown[] = [];
         if (!ids.has(opened) || draft) opened = "";
         for (const [i,{id,size}] of list.entries()) {
             const entry = doc?.widgets.find(w => w.id === widgetOf(id)), kind = entry ? kindOf(entry) : partKinds[id];
-            const key = entry ? JSON.stringify([homes.current()?.id,{...entry,rect:0},catalog!.widgets.find(w => w.id === entry.type),
-                typeof entry.automationId === "string" && catalog!.automations.find(a => a.id === entry.automationId),entry.type !== widgetType && catalog!.projects,entry.type === widgetType && plain(applets.find(a => a.id === appletOf(entry)))]) : "";
+            const info = entry && catalog!.widgets.find(w => w.id === entry.type);
+            const projectsKey = entry && entry.type !== widgetType
+                ? (entry.type === "ccc.issues" || info && "query" in info.source && info.source.query === "graph"
+                    ? catalog!.projects
+                    : typeof entry.project === "string"
+                        ? catalog!.projects.some(p => p.id === entry.project)
+                        : info && "view" in info.source
+                            ? (catalog!.projects.length === 1 ? catalog!.projects[0].id : catalog!.projects.length > 0)
+                            : false)
+                : false;
+            const autoKey = entry && typeof entry.automationId === "string"
+                ? (catalog!.automations.find(a => a.id === entry.automationId) ?? catalog!.automations.length > 0)
+                : false;
+            const key = entry ? JSON.stringify([homeId,{...entry,rect:0},info,autoKey,projectsKey,entry.type === widgetType && plain(applets.find(a => a.id === appletOf(entry)))]) : "";
             let tile = tiles.get(id);
             let focused = false, at: string | undefined;
-            if (tile && tile.key !== key && changed !== undefined && changed !== id && !draft) {
-                tile.renew();
-                tile = tiles.get(id)!;
+            if (tile && tile.key !== key && changed !== undefined && changed !== id && !draft && tile.home === homeId) {
+                if (!inRenew) toRenew.push(tile);
             }
             else if (tile && tile.key !== key) {
                 const {activeElement} = document;
@@ -215,7 +238,7 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
                 remove(tile);
                 tile = undefined;
             }
-            if (!tile) tiles.set(id,tile = make(id,key,kind,entry ? widget(entry,catalog!,homes.current()?.id) : parts[id],entry));
+            if (!tile) tiles.set(id,tile = make(id,key,kind,entry ? widget(entry,catalog!,homeId) : parts[id],entry,homeId));
             if (focused) back(tile,at);
             tile.size = fitting(size,kind);
             tile.element.dataset.size = opened === id ? "large" : tile.size;
@@ -226,14 +249,21 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
         // The tile that took the place of one that is gone gets the focus, but none of its buttons.
         const next = place >= 0 && document.activeElement === document.body ? list[Math.min(place,list.length - 1)] : undefined;
         if (next) back(tiles.get(next.id)!,undefined);
+        else if (place >= 0 && document.activeElement === document.body) restFocus(page);
         talk.hidden = settingsOf(doc).hidden.includes("assistant") && !talking;
         board.hidden = talking;
         page.toggleAttribute("data-talking",talking);
         show();
         const now = JSON.stringify([homes.key(),talking]);
-        if (now === looked) return;
-        looked = now;
-        for (const {host} of tiles.values()) host.setScope(scope,true);
+        if (now !== looked) {
+            looked = now;
+            for (const {host} of tiles.values()) host.setScope(scope,true);
+        }
+        if (toRenew.length) {
+            inRenew = true;
+            try { for (const t of toRenew) if (tiles.get(t.id) === t) t.renew(); }
+            finally { inRenew = false; }
+        }
     }
     function remove(tile: Shown) {
         tiles.delete(tile.id);
@@ -287,7 +317,13 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
             ...offered.map((w): MenuItem => ({label:w.title,icon:widgetKind(w.id).icon,data:{widget:w.id},async run() {
                 if (w.id === "ccc.issues") return (await import("../boards/form")).editBoard(app);
                 const newest = (doc: DashboardDocument) => widgetTile(doc.widgets.at(-1)!.id);
-                await put(doc => { const next = addWidget(doc,w.id,[...placed[widgetKind(w.id).size]].map(n => n * 3) as [number, number]); return last(next,newest(next),widgetKind(w.id).size); },newest);
+                const pin = "view" in w.source && catalog!.projects.length === 1 ? {project:catalog!.projects[0].id} : undefined;
+                await put(doc => {
+                    let next = addWidget(doc,w.id,[...placed[widgetKind(w.id).size]].map(n => n * 3) as [number, number]);
+                    const id = next.widgets.at(-1)!.id;
+                    if (pin) next = updateWidget(next,id,pin);
+                    return last(next,widgetTile(id),widgetKind(w.id).size);
+                },newest);
             }}))];
     }
     let shownHome = homes.current()?.id;
@@ -297,28 +333,34 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
         draw();
     });
     async function edit() {
-        if (draft) return;
+        if (draft || disposed || editingAbort) return;
         if (!catalog) { asked = true; return; }
         asked = false;
+        const abort = editingAbort = new AbortController();
         homes.lock(true);
         turn(false);
         talk.inert = true;
         try {
             const {editTiles} = await load(() => import("./arrange"));
+            if (disposed || abort.signal.aborted) return;
             const chosen = homes.current()!;
             // The standard widgets repeat what the page shows anyway, so an own page begins without them.
             draft = chosen.builtin ? {...chosen.doc,title:"내 홈",widgets:[]} : chosen.doc;
             draw();
-            await editTiles({app,page,board,chosen,catalog,tiles:() => wanted().map(t => tiles.get(t.id)!),doc:() => draft!,change(next) { draft = next; draw(); }});
-        } catch (error) { app.failed(error); }
+            await editTiles({app,page,board,chosen,catalog,signal:abort.signal,tiles:() => wanted().map(t => tiles.get(t.id)!),doc:() => draft!,change(next) { draft = next; draw(); }});
+        } catch (error) { if (!disposed) app.failed(error); }
         finally {
+            if (editingAbort === abort) editingAbort = undefined;
             draft = undefined;
             talk.inert = false;
             homes.lock(false);
-            draw();
+            if (!disposed) draw();
         }
     }
-    page.addEventListener("keydown",event => { if (event.key === "Escape" && opened && !event.defaultPrevented && !event.isComposing) open(""); });
+    page.addEventListener("keydown",event => {
+        if (event.key === "Escape" && opened && !event.defaultPrevented && !event.isComposing && event.keyCode !== 229
+            && !document.querySelector('[popover]:not([popover=manual]):popover-open')) open("");
+    });
     homes.editor(() => void edit());
     homes.offer(additions);
     draw();
@@ -326,6 +368,9 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
         setVisible(next) { visible = next; show(); },
         dirty:() => page.dataset.changed === "true" || talkHost.dirty() || [...tiles.values()].some(({host}) => host.dirty()),
         dispose() {
+            disposed = true;
+            visible = false;
+            editingAbort?.abort();
             stop();
             homes.editor(undefined);
             homes.offer(undefined);

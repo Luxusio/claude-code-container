@@ -19,7 +19,7 @@ export interface HomePart { id: string; title: string; element: HTMLElement }
  *  the others. Another part is one more entry in `parts`: the user can move and hide it like the others. */
 export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, scope) => {
     const homes = shared(), count = h("span",{class:"home-count",attrs:{role:"status"}});
-    let talking = false, editing = false;
+    let talking = false, editing = false, disposed = false, editingAbort: AbortController | undefined;
     let board: ReturnType<typeof mountBoard> | undefined, assistant: ReturnType<typeof mountAssistant> | undefined;
     const part = (id: string) => made.find(m => m.id === id)!;
     const none: ReadonlySet<string> = new Set();
@@ -87,18 +87,21 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, scope) 
     });
     layout();
     async function edit() {
-        if (editing) return;
+        if (editing || disposed) return;
         editing = true;
+        const abort = editingAbort = new AbortController();
         homes.lock(true);
         try {
             const {editHome} = await load(() => import("./edit"));
+            if (disposed || abort.signal.aborted) return;
             assistant?.setAside(false);
-            await editHome({app,page:main,foot,parts:made,saved:() => board?.refresh()});
-        } catch (error) { app.failed(error); }
+            await editHome({app,page:main,foot,parts:made,signal:abort.signal,saved:() => board?.refresh()});
+        } catch (error) { if (!disposed) app.failed(error); }
         finally {
+            if (editingAbort === abort) editingAbort = undefined;
             editing = false;
             homes.lock(false);
-            layout();
+            if (!disposed) layout();
         }
     }
     homes.editor(() => void edit());
@@ -108,6 +111,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, scope) 
         setScope(next) { for (const {host} of made) host.setScope(next); },
         dirty:() => main.dataset.changed === "true" || made.some(({host}) => host.dirty()),
         dispose() {
+            disposed = true;
+            editingAbort?.abort();
             stop();
             homes.editor(undefined);
             for (const {host} of made) host.dispose();

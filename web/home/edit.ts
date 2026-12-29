@@ -15,17 +15,19 @@ import { changeHome } from "./setup";
 import "./icons";
 
 /** `page`: the column in which all parts stand below each other while they are arranged. */
-interface Place { app: App; page: HTMLElement; foot: HTMLElement; parts: HomePart[]; saved(): Promise<unknown> | undefined }
+interface Place { app: App; page: HTMLElement; foot: HTMLElement; parts: HomePart[]; signal?: AbortSignal; saved(): Promise<unknown> | undefined }
 
 /** The page itself becomes the editor: every part can be taken, moved and hidden where it stands, and one place adds something.
  *  Resolves when the user has finished. Nothing is saved before that. */
-export async function editHome({app,page,foot,parts,saved}: Place): Promise<void> {
-    const homes = shared(), [catalog] = await Promise.all([app.request<Catalog>("dashboardCatalog"),homes.load()]);
+export async function editHome({app,page,foot,parts,signal:outer,saved}: Place): Promise<void> {
+    const homes = shared(), [catalog] = await Promise.all([app.request<Catalog>("dashboardCatalog",{},outer),homes.load(outer)]);
+    if (outer?.aborted) return;
     const chosen = homes.current()!, home = page.parentElement!;
     // The standard widgets repeat what the page shows anyway, so an own page begins without them.
     let doc: DashboardDocument = chosen.builtin ? {...chosen.doc,title:"내 홈",widgets:[]} : chosen.doc;
     /** Where the user began. The focus goes back there with the editor. */
     const began = document.activeElement;
+    let busy = false, closed = false, activeDrag: AbortController | undefined;
     const before = JSON.stringify(doc), ids = parts.map(p => p.id);
     const now = () => { const wanted = settingsOf(doc); return {...wanted,order:ordered(ids,wanted)}; };
 
@@ -33,7 +35,11 @@ export async function editHome({app,page,foot,parts,saved}: Place): Promise<void
     const board = parts.find(p => p.id === "board")!, own = h("div",{class:"home-grid"},grid.element,grid.status);
     const heading = h("strong",{},"홈 편집"), live = h("span",{class:"home-said",attrs:{"aria-live":"polite"}});
     const done = button("완료",() => finish(true),{kind:"main",data:{action:"done"}}), cancel = button("취소",() => finish(false),{kind:"quiet"});
-    const bar = h("div",{class:"home-bar",attrs:{role:"toolbar","aria-label":"홈 편집"}},heading,live,h("div",{class:"ui-actions"},!chosen.builtin && button("삭제",() => remove(),{kind:"quiet",data:{action:"remove"}}),button("홈 설정",() => setup(),{kind:"quiet",data:{action:"setup"}}),cancel,done));
+    const setupButton = button("홈 설정",() => setup(),{kind:"quiet",data:{action:"setup"}});
+    const removeButton = !chosen.builtin ? button("삭제",() => remove(),{kind:"quiet",data:{action:"remove"}}) : undefined;
+    const barButtons = [done,cancel,setupButton,...(removeButton ? [removeButton] : [])];
+    const setBusy = (on: boolean) => { busy = on; for (const b of barButtons) setButton(b,{busy:on}); };
+    const bar = h("div",{class:"home-bar",attrs:{role:"toolbar","aria-label":"홈 편집"}},heading,live,h("div",{class:"ui-actions"},removeButton,setupButton,cancel,done));
     const add = button("추가",undefined,{icon:"plus",data:{action:"add"}}), adding = h("div",{class:"home-add"},add);
     menu(add,additions);
 
@@ -43,22 +49,30 @@ export async function editHome({app,page,foot,parts,saved}: Place): Promise<void
     }
     const set = (wanted: Partial<Settings>) => change({...doc,home:{...doc.home as object | undefined,...now(),...wanted}});
     async function setup() {
-        try { const next = await changeHome(app,doc); if (next) change(next); } catch (error) { app.failed(error); }
+        if (busy || closed) return;
+        setBusy(true);
+        try { const next = await changeHome(app,doc); if (next && !closed) change(next); }
+        catch (error) { if (!closed) app.failed(error); }
+        finally { if (!closed) setBusy(false); }
     }
     async function remove() {
-        const name = chosen.doc.title ?? chosen.id;
-        if (!await app.confirm({title:"홈을 삭제할까요?",text:"‘" + name + "’의 배치와 위젯 설정을 삭제합니다. 프로젝트, 세션, 작업, 자동화는 그대로 있습니다. 되돌릴 수 없습니다.",action:"삭제",danger:true})) return;
+        if (busy || closed) return;
+        setBusy(true);
         try {
+            const name = chosen.doc.title ?? chosen.id;
+            if (!await app.confirm({title:"홈을 삭제할까요?",text:"‘" + name + "’의 배치와 위젯 설정을 삭제합니다. 프로젝트, 세션, 작업, 자동화는 그대로 있습니다. 되돌릴 수 없습니다.",action:"삭제",danger:true,signal:outer}) || closed) return;
             await app.change({about:"홈 ‘" + name + "’",done:() => "삭제했습니다.",run:send => homes.remove(send,chosen)});
-            await finish(false);
-        } catch (error) { app.failed(error); }
+            teardown();
+        } catch (error) { if (!closed) app.failed(error); }
+        finally { if (!closed) setBusy(false); }
     }
     /** What the home settings place, and not the user's hand: the middle, and the place to write below it. */
     const center = () => now().main === "work" ? "work" : "assistant";
     const fixed = (id: string) => id === "assistant" || id === center();
     async function settings(id: string) {
-        const entry = doc.widgets.find(w => w.id === id), next = entry && await askWidget(entry,catalog,chosen.id);
-        if (next) change(updateWidget(doc,id,next));
+        if (busy || closed) return;
+        const entry = doc.widgets.find(w => w.id === id), next = entry && await askWidget(entry,catalog,chosen.id,{inHome:true});
+        if (next && !closed) change(updateWidget(doc,id,next));
     }
     function additions(): MenuItem[] {
         const hidden = now().hidden;
@@ -67,7 +81,9 @@ export async function editHome({app,page,foot,parts,saved}: Place): Promise<void
             show(element);
         }}));
         return [...back,...catalog.widgets.filter(w => w.available).map(w => ({label:w.title,run() {
-            const next = addWidget(doc,w.id,firstSize(w,doc.columns)), made = next.widgets.at(-1)!;
+            let next = addWidget(doc,w.id,firstSize(w,doc.columns));
+            const made = next.widgets.at(-1)!;
+            if ("view" in w.source && catalog.projects.length === 1) next = updateWidget(next,made.id,{project:catalog.projects[0].id});
             change({...next,home:{...doc.home as object | undefined,...now(),hidden:hidden.filter(h => h !== "board")}});
             show(own.querySelector<HTMLElement>(`[data-id="${CSS.escape(made.id)}"]`) ?? own);
         }}))];
@@ -90,10 +106,13 @@ export async function editHome({app,page,foot,parts,saved}: Place): Promise<void
         if (event.button || (event.target as Element).closest("button:not(.home-grip)") || fixed(id)) return;
         event.preventDefault();
         const handle = event.currentTarget as HTMLElement, start = doc, end = new AbortController(), {signal} = end;
+        activeDrag?.abort();
+        activeDrag = end;
         let from = event.clientY - element.getBoundingClientRect().top;
         handle.setPointerCapture(event.pointerId);
         element.classList.add("home-moving");
         const stop = () => {
+            if (activeDrag === end) activeDrag = undefined;
             end.abort();
             element.classList.remove("home-moving");
             glide([element],() => { element.style.translate = ""; });
@@ -114,7 +133,7 @@ export async function editHome({app,page,foot,parts,saved}: Place): Promise<void
         },{signal});
         handle.addEventListener("pointerup",stop,{signal});
         const back = () => { stop(); change(start); };
-        handle.addEventListener("pointercancel",back,{signal});
+        for (const name of ["pointercancel","lostpointercapture"] as const) handle.addEventListener(name,back,{signal});
         window.addEventListener("keydown",e => { if (e.key === "Escape") { e.preventDefault(); back(); } },{signal});
     }
     const tools = new Map(parts.map(part => {
@@ -149,27 +168,10 @@ export async function editHome({app,page,foot,parts,saved}: Place): Promise<void
     }
     let ended!: () => void;
     const end = new Promise<void>(resolve => { ended = resolve; });
-    /** `base`: what the arrangement goes on top of. */
-    async function finish(keep: boolean, base = chosen.revision): Promise<void> {
-        if (keep && page.dataset.changed === "true") try {
-            const of = {kind:"dashboard",id:doc.id};
-            await app.change({about:"홈",done:() => "저장했습니다.",async run(send) {
-                await send("dashboardSave",{...of,base,doc});
-                if (chosen.builtin) await send("dashboardSelect",of);
-            }});
-            // The parts are read again before the editor goes, so the page never shows the state before.
-            await homes.load();
-            homes.use(doc.id);
-            await saved();
-        } catch (error) {
-            const theirs = theirsOf(error);
-            if (!theirs) return app.failed(error);
-            const choice = await askWhose(theirs,true);
-            if (choice === "mine") return finish(true,theirs.revision ?? 0);
-            if (!choice) return;
-            await homes.load().catch(app.failed);
-            await saved()?.catch(app.failed);
-        }
+    function teardown() {
+        if (closed) return;
+        closed = true;
+        activeDrag?.abort();
         const inside = page.contains(document.activeElement);
         for (const {id,element} of parts) {
             for (const child of element.children) (child as HTMLElement).inert = false;
@@ -181,8 +183,43 @@ export async function editHome({app,page,foot,parts,saved}: Place): Promise<void
         adding.remove();
         home.classList.remove("home-editing");
         delete page.dataset.changed;
-        if (inside && began instanceof HTMLElement) restFocus(began.isConnected ? began : page);
+        if (inside && began instanceof HTMLElement && !outer?.aborted) restFocus(began.isConnected && began.checkVisibility() ? began : page);
         ended();
+    }
+    outer?.addEventListener("abort",teardown,{once:true});
+    /** `base`: what the arrangement goes on top of. */
+    async function finish(keep: boolean, base = chosen.revision): Promise<void> {
+        if (busy || closed) return;
+        setBusy(true);
+        try {
+            let currentBase = base;
+            while (keep && page.dataset.changed === "true") {
+                const of = {kind:"dashboard",id:doc.id};
+                try {
+                    await app.change({about:"홈",done:() => "저장했습니다.",async run(send) {
+                        await send("dashboardSave",{...of,base:currentBase,doc});
+                        if (chosen.builtin) await send("dashboardSelect",of);
+                    }});
+                } catch (error) {
+                    if (closed) return;
+                    const theirs = theirsOf(error);
+                    if (!theirs) { app.failed(error); return; }
+                    const choice = await askWhose(theirs,true);
+                    if (closed) return;
+                    if (choice === "mine") { currentBase = theirs.revision ?? 0; continue; }
+                    if (!choice) return;
+                    await homes.load().catch(e => { if (!closed) app.failed(e); });
+                    await saved()?.catch(e => { if (!closed) app.failed(e); });
+                    break;
+                }
+                if (closed) return;
+                // The parts are read again before the editor goes, so the page never shows the state before.
+                await homes.load().then(() => homes.use(doc.id),e => { if (!closed) app.failed(e); });
+                await saved()?.catch(e => { if (!closed) app.failed(e); });
+                break;
+            }
+            teardown();
+        } finally { if (!closed) setBusy(false); }
     }
     for (const {id,element} of parts) {
         for (const child of element.children) (child as HTMLElement).inert = true;

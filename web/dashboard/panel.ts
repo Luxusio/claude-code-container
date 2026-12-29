@@ -6,6 +6,7 @@ import { explain } from "../app/errors";
 import { isLetter } from "../app/keys";
 import { createReading } from "../app/reading";
 import { button, dialog, empty, h, iconButton, input, menu, select, setButton, setOptions, textarea, type MenuItem, type Option, type Select } from "../ui";
+import { pressing } from "../ui/organisms/late";
 import { issuesConnected } from "../integrations/model";
 import { askWhose, theirsOf } from "./conflict";
 import { refuse } from "./failure";
@@ -26,11 +27,13 @@ const kinds: [Kind, string][] = [["dashboard","대시보드"],["layout","화면 
 const missingText = "저장하기 전에 표시된 문제를 고치세요.";
 
 export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: Scope): Panel => {
-    let kind: Kind = "dashboard", scope = first, visible = false, saving = false;
+    let kind: Kind = "dashboard", scope = first, visible = false, saving = false, disposed = false;
+    const closed = new AbortController();
     /** Counts up when what was read before must not be used any more. */
     let edition = 0;
     let draft: Draft | undefined, grid: Grid | undefined, scheme: ReturnType<typeof createScheme> | undefined;
     let listing: Listing | undefined, catalog: Catalog = {widgets:[],automations:[],projects:[]}, current = "", codeTimer = 0, typing = false;
+    let deferredBg: "bar" | "all" | undefined, deferredMenu = false;
 
     // Both bars stay in place and only change what they say, so no event replaces a button between press and release.
     const kindButtons = kinds.map(([k,label]) => button(label,() => showKind(k),{kind:"quiet"}));
@@ -56,6 +59,18 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     /** Takes the focus when what had it is gone. Without it the next Ctrl+Z would be the browser's own, which changes the name field. */
     const frame = h("div",{class:"dash-root",tabIndex:-1},viewBar,editBar,note,problem,main);
     root.replaceChildren(frame);
+    const isPressed = pressing(frame,() => {
+        if (disposed || !deferredBg) return;
+        const mode = deferredBg;
+        deferredBg = undefined;
+        if (mode === "bar") drawBar(); else draw();
+    });
+    frame.addEventListener("toggle",event => {
+        if ((event as ToggleEvent).newState === "closed" && deferredMenu && !disposed) {
+            deferredMenu = false;
+            queueMicrotask(() => { if (!disposed) drawBar(); });
+        }
+    },true);
 
     const titles = () => panelTitles(catalog.panels);
     const known = (): Known => ({widgets:catalog.widgets,automations:catalog.automations.length ? catalog.automations.map(a => a.id) : undefined,
@@ -99,16 +114,18 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const other = kind === "dashboard" ? "layout" : "dashboard";
         try {
             const elsewhere = (await app.request<Listing>("dashboardList",{kind:other})).items.map(i => i.id);
+            if (disposed) return;
             const here = listing?.items.map(i => i.id) ?? [];
-            if (await importFile(app,k => k === kind ? here : [...elsewhere],catalog)) await renew();
-        } catch (error) { app.failed(error,{again:importHere}); }
+            if (await importFile(app,k => k === kind ? here : [...elsewhere],catalog) && !disposed) await renew();
+        } catch (error) { if (!disposed) app.failed(error,{again:importHere}); }
     }
     async function remove(now: Item) {
         const text = title(now.doc) + " 설정을 삭제합니다. 세션과 자동화는 그대로 둡니다.";
-        if (!await app.confirm({title:"삭제할까요?",text,action:"삭제",danger:true})) return;
+        if (!await app.confirm({title:"삭제할까요?",text,action:"삭제",danger:true,signal:closed.signal}) || disposed) return;
         const of = {kind,id:now.id,base:now.revision};
         try { await app.change({about:area[kind] + " ‘" + title(now.doc) + "’",done:() => "삭제했습니다.",run:send => send("dashboardRemove",of)}); }
-        catch (error) { return app.failed(error,{check:renew}); }
+        catch (error) { if (!disposed) app.failed(error,{check:renew}); return; }
+        if (disposed) return;
         current = "";
         await renew();
     }
@@ -178,8 +195,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         draw();
     }
     async function leave(ask = true) {
-        const question = {title:"저장하지 않은 변경이 있습니다",text:"편집을 끝내면 저장하지 않은 변경을 잃습니다.",action:"변경 버리기",danger:true};
+        const question = {title:"저장하지 않은 변경이 있습니다",text:"편집을 끝내면 저장하지 않은 변경을 잃습니다.",action:"변경 버리기",danger:true,signal:closed.signal};
         if (ask && changed() && !await app.confirm(question)) return false;
+        if (disposed) return false;
         draft = undefined;
         await renew();
         return true;
@@ -198,15 +216,16 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         if (d.broken) return refuse(app,missingText);
         let problems: Problem[];
         try { ({problems} = await app.request<{problems: Problem[]}>("dashboardCheck",{kind,doc:d.doc})); }
-        catch (error) { return app.failed(error,{again:review}); }
+        catch (error) { if (!disposed) app.failed(error,{again:review}); return; }
+        if (disposed || draft !== d) return;
         const blocked = problems.some(p => p.level === "error") ? missingText : "", fresh = isNew(d.item);
         const changes = fresh ? [] : difference(d.item.doc,d.doc);
         const summary = fresh ? h("p",{},"새 " + area[kind] + "로 저장합니다: " + title(d.doc))
             : changes.length ? changeList(changes) : h("p",{},"저장된 것과 화면에서 다른 점이 없습니다.");
         const yes = await dialog<boolean>("변경 검토",close => [summary,problemList(problems),blocked && h("p",{class:"ui-problem"},blocked),
-            h("div",{class:"ui-actions end"},button("계속 편집",() => close()),button("저장",() => close(true),{kind:"main",blocked}))]);
+            h("div",{class:"ui-actions end"},button("계속 편집",() => close()),button("저장",() => close(true),{kind:"main",blocked}))],{signal:closed.signal});
         // The answer is not awaited by the button: its own label tells about the save.
-        if (yes) void store(d,d.item.revision);
+        if (yes && !disposed && draft === d) void store(d,d.item.revision);
     }
     async function store(d: Draft, base: number): Promise<void> {
         const sent = d.doc, id = d.item.id, of = {kind,id};
@@ -233,16 +252,17 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             if (!told) app.say("저장했습니다.");
         } catch (error) {
             // The page has told it. The draft stays for when the user comes back.
-            if (!explain(error)) return;
+            if (disposed || !explain(error)) return;
             const theirs = theirsOf(error);
             if (!theirs || draft !== d) {
                 const {problems = []} = ((error as {details?: unknown}).details ?? {}) as {problems?: Problem[]}, reasons = problems.filter(p => p.level === "error").map(p => p.message);
                 return reasons.length ? refuse(app,reasons.join(" ")) : app.failed(error,{check:lists.refresh});
             }
             const choice = await askWhose(theirs);
+            if (disposed || draft !== d) return;
             if (choice === "mine") return await store(d,theirs.revision ?? 0);
             if (choice === "theirs") { saving = false; await leave(false); }
-        } finally { saving = false; draw(); }
+        } finally { saving = false; if (!disposed) draw(); }
     }
 
     async function widgetSettings(id: string) {
@@ -323,6 +343,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     }
     /** Changes a list only when it is different, because an open one would close. */
     function offer(list: Select, options: Option[], value: string) {
+        if (list.getAttribute("aria-expanded") === "true") { deferredMenu = true; return; }
         const key = JSON.stringify(options);
         if (list.dataset.offered !== key) setOptions(list,options,value);
         list.dataset.offered = key;
@@ -371,6 +392,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             return {next,about};
         },
         draw(now) {
+            if (disposed) return;
             listing = now?.next;
             if (!now) {
                 clear();
@@ -380,7 +402,9 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             if (JSON.stringify(catalog.panels) !== JSON.stringify(about.panels)) scheme = undefined; // it knows the former titles
             catalog = about;
             if (!draft && !next.items.some(i => i.id === current)) current = next.selected;
-            if (draft && (kind !== "layout" || scheme)) drawBar(); else draw();
+            const onlyBar = Boolean(draft && (kind !== "layout" || scheme));
+            if (isPressed()) { deferredBg = deferredBg === "all" || !onlyBar ? "all" : "bar"; return; }
+            if (onlyBar) drawBar(); else draw();
         }});
     const keys = (event: KeyboardEvent) => {
         const wanted = (event.ctrlKey || event.metaKey) && isLetter(event,"z") && !event.isComposing;
@@ -401,6 +425,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         setScope(next) { scope = next; grid?.setScope(next); },
         dirty() { if (draft?.view === "code") applyCode(); return changed(); },
         dispose() {
+            disposed = true;
+            closed.abort();
             observer.disconnect();
             clear();
             draft = undefined;

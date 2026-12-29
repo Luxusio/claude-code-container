@@ -72,7 +72,11 @@ export async function makeApplet(app: App, first = ""): Promise<boolean> {
                 const {skills} = await app.request<{skills: Skill[]}>("pluginSkills",{project}), usable = skills.filter(s => s.callable);
                 if (at.value !== project) return;
                 list.replaceChildren(...(usable.length ? [h("h3",{},"있는 스킬로 만들기"),...usable.map(s => row({title:skillName(s,skills),detail:s.description,stacked:true,data:{skill:s.plugin + ":" + s.skill},open:() => close({skill:s,project})}))] : []));
-            } catch (error) { const shown = failure(app,error); list.replaceChildren(...(shown ? [shown] : [])); }
+            } catch (error) {
+                if (at.value !== project) return;
+                const shown = failure(app,error);
+                list.replaceChildren(...(shown ? [shown] : []));
+            }
         }
         void skills();
         return [h("form",{method:"dialog",class:"ui-stack",async onsubmit(event: SubmitEvent) {
@@ -104,7 +108,7 @@ export function mountMaking(root: HTMLElement, app: App, making: Making, {replac
     const reading = createReading(app), problem = h("div"), body = h("div",{class:"applet-making"}), {project,session,text} = making, create = creator();
     const see = () => button("세션 보기",() => app.select({project,session}),{kind:"quiet",data:{key:"see"}});
     const heading = h("h2",{},"새 앱");
-    let s: State | undefined;
+    let s: State | undefined, disposed = false, adding = false, retrying = false;
     const add = (draft: AppletDraft) => app.change({about:"앱 ‘" + draft.name + "’",done:() => "홈에 추가했습니다.",
         async run(send) { await replace(send,{applet:await create(send,draft)}); }});
     root.replaceChildren(h("header",{},heading),problem,body);
@@ -117,17 +121,28 @@ export function mountMaking(root: HTMLElement, app: App, making: Making, {replac
             h("div",{class:"applet-work"},h("h3",{},"맡길 일"),h("p",{},"skill" in draft.work ? "실행하는 스킬: " + skillName(draft.work.skill) : draft.work.task)),picture(draft),
             h("div",{class:"applet-foot"},button("버리기",remove,{kind:"quiet",data:{key:"drop"}}),
             button("고치기",() => void editApplet(app,draft,{title:"홈에 앱 추가",about:session,action:"홈에 추가",open:true,save:add}),{data:{key:"edit"}}),
-            button("홈에 추가",async () => { try { await add(draft); } catch (error) { if (!(error instanceof RequestError && error.code === "trust-needed")) app.failed(error); } },{kind:"main",data:{key:"add"}})));
+            button("홈에 추가",async () => {
+                if (adding || disposed) return;
+                adding = true;
+                try { await add(draft); }
+                catch (error) { if (!disposed && !(error instanceof RequestError && error.code === "trust-needed")) app.failed(error); }
+                finally { adding = false; }
+            },{kind:"main",data:{key:"add"}})));
         if (s.state === "running" || s.state === undefined) return body.replaceChildren(h("p",{class:"applet-said"},text),s.waiting ? notice({kind:"input",text:"AI가 확인을 기다립니다. 세션에서 답하면 이어서 만듭니다."}) : loading("AI가 앱을 만들고 있습니다"),
             h("div",{class:"applet-foot"},see()));
         body.replaceChildren(notice({kind:"state",title:"앱을 만들지 않았습니다",text:s.answer ?? s.reason ?? "AI가 결과를 알리지 않고 끝났습니다."}),
-            h("div",{class:"applet-foot"},see(),button("지우기",remove,{kind:"quiet",data:{key:"drop"}}),button("다시 만들기",async () => { if (await makeApplet(app,text)) remove(); },{data:{key:"again"}})));
+            h("div",{class:"applet-foot"},see(),button("지우기",remove,{kind:"quiet",data:{key:"drop"}}),button("다시 만들기",async () => {
+                if (retrying || disposed) return;
+                retrying = true;
+                try { if (await makeApplet(app,text) && !disposed) remove(); }
+                finally { retrying = false; }
+            },{data:{key:"again"}})));
     });
     reading.reader<Making,State>({of:() => making,place:problem,events:["applet.changed","delegate.changed","session.ended","inbox.changed"],every:15000,
         read:(_of,signal) => app.request<State>("appletSetupState",{project,session},signal),
         draw(now) {
             s = now;
-            if (now) drawn.late(); else drawn.now();
+            if (now || body.isConnected) drawn.late(); else drawn.now();
         }});
-    return reading.panel({dispose() { root.replaceChildren(); }});
+    return reading.panel({dispose() { disposed = true; root.replaceChildren(); }});
 }

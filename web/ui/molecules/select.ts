@@ -20,10 +20,10 @@ const named = (o: Option) => o.label + (o.blocked ? " (" + o.blocked + ")" : "")
 /** Keeps the choice if it still exists. Otherwise the first one that can be chosen is taken. With `missing` a saved choice
  *  that is no longer offered stays visible with this reason, where another one in its place would be wrong. */
 export function setOptions(select: Select, options: Option[], value = select.value, missing?: string) {
-    const own = parts.get(select)!, gone = missing !== undefined && value !== "" && !options.some(o => o.value === value);
+    const own = parts.get(select)!, has = options.some(o => o.value === value), gone = missing !== undefined && value !== "" && !has;
     const usable = options.filter(o => !o.blocked);
     own.offered = gone ? [...options,{value,label:value,blocked:missing}] : options;
-    own.value = gone ? value : (usable.find(o => o.value === value) ?? usable[0])?.value ?? "";
+    own.value = gone || missing !== undefined && value !== "" && has ? value : (usable.find(o => o.value === value) ?? usable[0])?.value ?? "";
     own.draw();
 }
 /** Other words for one option, or a reason why it cannot be chosen now. What is chosen stays chosen. */

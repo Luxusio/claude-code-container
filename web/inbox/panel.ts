@@ -21,10 +21,12 @@ const everyProject = {value:"",label:"모든 프로젝트"}, missing = "답변�
 
 /** A part of another page that has its own heading: only what waits for the user. */
 export interface Brief {
-    /** It hears how many there are, and which sessions they are of. */
-    count(number: number, sessions: string[]): void;
+    /** It hears how many there are, and which sessions they are of. `visible`: how many match `filter` (equals `number` when no `filter` is set). */
+    count(number: number, sessions: string[], visible?: number): void;
     /** Whether this place shows the notice. `key` changes with what it answers. */
     shows(notice: Pick<Notice,"feature" | "project" | "session">): boolean;
+    /** Optional client-side display filter (e.g. search) applied without refetching or altering the unfiltered count. */
+    filter?(notice: Pick<Notice,"feature" | "project" | "session">): boolean;
     key(): string;
     /** What the notice is about, for a place that knows it better than the session does. */
     names?(notice: Pick<Notice,"feature" | "project" | "session">): {title: string; detail: string; open?(): void} | undefined;
@@ -38,7 +40,7 @@ export interface Brief {
     silent?: boolean;
 }
 type Asking = ShownSession & TreeSession & {project: string; projectName?: string};
-export function mountNotices(root: HTMLElement, app: App, brief?: Brief): Panel {
+export function mountNotices(root: HTMLElement, app: App, brief?: Brief): Panel & {redraw(): void} {
     let notices: Notice[] = [], asking: Asking[] = [], projects = new Map<string,string>();
     /** Written but not sent. Kept while the list is redrawn. */
     const drafts = createTexts("inbox",(_,id) => { cards.delete(id); draw(); }), answers = createIntents("inbox"), sending = new Set<string>();
@@ -176,14 +178,15 @@ export function mountNotices(root: HTMLElement, app: App, brief?: Brief): Panel 
     /** Unchanged cards stay in place, so focus and an open composition survive an update. One that is made anew under a press never gets its click. */
     function draw() {
         if (!found.value() || pressed()) return;
-        const rows = shown(), wanted: Node[] = [], active = document.activeElement as HTMLElement | null, held = [...cards].find(([,c]) => c.element.contains(active))?.[0], had = !!active && active !== list && (list.contains(active) || active === all);
+        const allRows = shown(), rows = brief?.filter ? allRows.filter(n => brief.filter!(n)) : allRows, wanted: Node[] = [], active = document.activeElement as HTMLElement | null, held = [...cards].find(([,c]) => c.element.contains(active))?.[0], had = !!active && active !== list && (list.contains(active) || active === all);
         for (const [i,n] of rows.entries()) {
             const first = !i && !!brief?.lead, key = JSON.stringify([n,first,brief?.names?.(n),sending.has(n.id),n.project && projects.get(n.project)]), old = cards.get(n.id);
             if (old?.key !== key) cards.set(n.id,{key,element:brief ? short(n,first) : card(n)});
             wanted.push(cards.get(n.id)!.element);
         }
         // A session that also sent a notice is there already.
-        const sessions = brief ? unnoticedWaiting(notices,asking).filter(s => brief.shows({feature:"session",project:s.project,session:s.id})) : [];
+        const allSessions = brief ? unnoticedWaiting(notices,asking).filter(s => brief.shows({feature:"session",project:s.project,session:s.id})) : [];
+        const sessions = brief?.filter ? allSessions.filter(s => brief.filter!({feature:"session",project:s.project,session:s.id})) : allSessions;
         for (const s of sessions) {
             const key = JSON.stringify([s.title,s.label,s.projectName,s.activity?.state]);
             if (cards.get(s.id)?.key !== key) cards.set(s.id,{key,element:ofSession(s)});
@@ -194,7 +197,7 @@ export function mountNotices(root: HTMLElement, app: App, brief?: Brief): Panel 
         // First what is gone. Otherwise the cards after it would be taken out and put in again.
         for (const element of [...list.childNodes]) if (!wanted.includes(element)) element.remove();
         for (const [i,element] of wanted.entries()) if (list.childNodes[i] !== element) list.insertBefore(element,list.childNodes[i] ?? null);
-        brief?.count(rows.filter(n => n.attention).length + sessions.length,rows.flatMap(n => n.session ? [n.session] : []));
+        brief?.count(allRows.filter(n => n.attention).length + allSessions.length,allRows.flatMap(n => n.session ? [n.session] : []),rows.filter(n => n.attention).length + sessions.length);
         const text = "확인할 알림 " + notices.filter(n => n.attention && (!project.value || n.project === project.value)).length + "개";
         if (count.textContent !== text) count.textContent = text;
         all.hidden = !rows.some(n => !n.read && !n.answerable);
@@ -205,6 +208,6 @@ export function mountNotices(root: HTMLElement, app: App, brief?: Brief): Panel 
     }
     // The saved preference decides only how the list starts. Without it the list starts as usual.
     if (!brief) app.request<{inbox?: {showRead?: boolean}}>("settingsRead").then(s => { if (s.inbox?.showRead && !touched && root.contains(show)) { show.value = "all"; draw(); } },() => {});
-    return reading.panel({dirty:() => drafts.written(),dispose() { drafts.end(); root.replaceChildren(); }});
+    return {...reading.panel({dirty:() => drafts.written(),dispose() { drafts.end(); root.replaceChildren(); }}),redraw:draw};
 }
 export const mount: PanelModule["mount"] = (root, app) => mountNotices(root,app);

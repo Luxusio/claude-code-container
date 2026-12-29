@@ -593,4 +593,56 @@ export const parts = {
         assert.deepEqual((await t.opened()).at(-1),["tasks",{task:"a"}]);
         await t.page.getByText("바뀐 이름").waitFor();
     },
+    async "disabled plugin widget opens plugin settings, unpinned view offers project picker without current-project option, and plan shows draft count"(t) {
+        const disabledWidget = {id:"off/w",title:"꺼진 타일",minimum:[3,2],settings:[],source:{view:"w"},plugin:"off",available:false};
+        const viewWidget = {id:"acme/v",title:"플러그인 타일",minimum:[3,2],settings:[],source:{view:"v"},plugin:"acme",available:true};
+        const d = doc("one",{widgets:[
+            {id:"w-off",type:"off/w",rect:[0,0,6,3],settings:{}},
+            {id:"w-view",type:"acme/v",rect:[6,0,6,3],settings:{}},
+        ]});
+        await t.on("automationList",{answer:{rules:[{id:"d1",name:"초안",enabled:false,changed:true,open:0,failed:0}]}});
+        await begin(t,{homes:[home("one",{doc:d})],widgets:[disabledWidget,viewWidget]});
+        await t.on("dashboardCatalog",{answer:{...catalog([{id:"p1",name:"가게"},{id:"p2",name:"창고"}]),widgets:[disabledWidget,viewWidget]}});
+        await t.on("automationList",{answer:{rules:[{id:"d1",name:"초안",enabled:false,changed:true,open:0,failed:0}]}});
+        await t.tell("dashboard.changed",{});
+        await t.tell("automation.rules",{});
+        await t.page.getByText("플러그인이 꺼져 있습니다. 설정에서 켜면 다시 표시됩니다.").waitFor();
+        await t.page.getByRole("button",{name:"플러그인 설정"}).click();
+        assert.deepEqual((await t.opened()).at(-1),["plugins",undefined]);
+        await t.page.locator('[data-part="plan"]').getByText("적용하지 않은 자동화가 1개 있습니다. 모두 보기에서 확인하고 적용하세요.").waitFor();
+        const pickBtn = t.page.getByRole("button",{name:"프로젝트 고르기"});
+        await pickBtn.waitFor();
+        await pickBtn.click();
+        const selectBtn = t.page.locator("dialog[open] .ui-select").first();
+        await selectBtn.click();
+        const menu = t.page.locator('.ui-menu[role="listbox"]:popover-open');
+        assert.equal(await menu.getByRole("option",{name:"현재 선택한 프로젝트"}).count(),0);
+        await menu.getByRole("option",{name:"창고"}).click();
+        await t.on("dashboardSave",{answer:{revision:2}});
+        await t.page.locator("dialog[open]").getByRole("button",{name:"적용"}).click();
+        await t.settle();
+        const saved = (await t.calls("dashboardSave")).at(-1).params.doc.widgets.find(w => w.id === "w-view");
+        assert.equal(saved.project,"p2");
+    },
+    async "editing an issue board keeps its disabled automation selected instead of replacing it with new:claude"(t) {
+        await issues(t);
+        const disabledRule = {id:"r-off",title:"꺼진 개발",enabled:false};
+        const boardEntry = {...list,automationId:"r-off"};
+        await t.on("dashboardCatalog",{answer:{...issueCatalog,automations:[disabledRule]}});
+        await begin(t,{homes:[home("one",{doc:doc("one",{widgets:[boardEntry]})})],widgets:issueCatalog.widgets});
+        await t.on("dashboardCatalog",{answer:{...issueCatalog,automations:[disabledRule]}});
+        await t.on("projectList",{answer:{projects:[{id:"p",name:"가게"}]}});
+        await t.tell("dashboard.changed",{});
+        await t.settle();
+        await t.page.locator('[data-part="widget:w"]').getByRole("button",{name:"목록 메뉴"}).click();
+        await t.page.getByRole("menuitem",{name:"목록 설정"}).click();
+        await t.page.locator("dialog[open]").waitFor();
+        assert.match(await t.page.locator("dialog[open]").innerText(),/자동화: 꺼진 개발 \(꺼짐\)/);
+        await t.on("dashboardSave",{answer:{revision:2}});
+        await t.page.locator("dialog[open]").getByRole("button",{name:"저장"}).click();
+        await t.settle();
+        assert.equal((await t.calls("automationSave")).length,0,"does not create a duplicate automation");
+        const saved = (await t.calls("dashboardSave")).at(-1).params.doc.widgets.find(w => w.id === "w");
+        assert.equal(saved.automationId,"r-off");
+    },
 };

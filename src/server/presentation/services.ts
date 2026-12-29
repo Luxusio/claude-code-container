@@ -119,8 +119,8 @@ export interface PluginService {
     /** The skills that a session of this project gets. `skill` names one in what CCC keeps, `command` is its name after `<plugin>:` in a CLI. */
     skillList(project: string): Promise<{plugin: string; skill: string; command: string; description: string; hint?: string; callable: boolean; automatic: boolean}[]>;
     release(session: string): void;
-    /** All views of the plugins that are on, whatever the project. */
-    views(): {plugin: string; id: string; title: string; place: ("panel" | "widget")[]}[];
+    /** All views of the plugins that are on, and disabled views of plugins that were active. */
+    views(): {plugin: string; id: string; title: string; place: ("panel" | "widget")[]; enabled?: boolean}[];
 }
 
 /** Work of a feature: one task with an answer. Claude and Codex do it in an ordinary terminal that the user can open, and report the answer to CCC.

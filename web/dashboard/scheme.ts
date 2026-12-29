@@ -46,7 +46,7 @@ export function createScheme(titles: ReadonlyMap<string,string>, change?: (next:
         window.addEventListener("keydown",e => { if (e.key === "Escape") end(); },{signal});
     }
     function keys(event: KeyboardEvent, panel: string) {
-        if (!change) return;
+        if (!change || event.altKey || event.ctrlKey || event.metaKey) return;
         const sides: Record<string,Side> = {ArrowLeft:"left",ArrowRight:"right",ArrowUp:"above",ArrowDown:"below"}, all = groups();
         const here = all.findIndex(g => g.contains(event.currentTarget as Node));
         if (event.key === "Delete" || event.key === "Backspace") { event.preventDefault(); return apply(removePanel(doc.root,panel),panel,"뺐습니다."); }

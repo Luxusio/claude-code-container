@@ -12,7 +12,6 @@ import { ring } from "../home/ring";
 import type { Tell } from "../home/order";
 import { mountNotices } from "../inbox/panel";
 import { button, h, iconButton, lateDrawing, menu, notice, restFocus, timeText, bare } from "../ui";
-import { pressing } from "../ui/organisms/late";
 import { inputsOf } from "./inputs";
 import type { Applet } from "./model";
 
@@ -35,7 +34,7 @@ export function mountApplet(root: HTMLElement, app: App, applet: Applet, {covers
     const come = () => { const values = drafts.known(applet.id); if (values) fields.set(values); };
     shownFields.set(applet.id,come);
     /** The run on show. Without a choice the newest one. `fresh`: the user turned back to the inputs. */
-    let chosen: string | undefined, fresh = false, runs: Run[] = [], shown: Full | undefined, sending = false;
+    let chosen: string | undefined, fresh = false, runs: Run[] = [], shown: Full | undefined, sending = false, disposed = false;
     const starting = createIntent();
     const start = button(label,undefined,{kind:"main",submit:true,data:{key:"start"},blocked:applet.enabled ? "" : "꺼져 있는 앱입니다."}), last = bare({class:"applet-last",data:{key:"last"},onclick() { chosen = undefined; fresh = false; void found.refresh(); draw(); }});
     const form = h("form",{class:"applet-form",onsubmit(event: SubmitEvent) { event.preventDefault(); void run(); }},...(applet.enabled ? [] : [notice({kind:"state",title:"꺼져 있는 앱입니다",text:"이 앱의 자동화가 꺼져 있어 실행할 수 없습니다."},{next:{label:"다시 켜기",run:() => turnOn(),data:{key:"on"}}})]),fields.root,h("div",{class:"applet-foot"},fields.problem,last,start));
@@ -59,32 +58,33 @@ export function mountApplet(root: HTMLElement, app: App, applet: Applet, {covers
         sending = true;
         draw();
         try {
-            const {value} = await app.change({about:applet.name,shown:() => root.checkVisibility(),done:() => "시작했습니다. 끝나면 홈의 위젯에 결과가 나옵니다.",
+            const {value} = await app.change({about:applet.name,shown:() => !disposed && root.checkVisibility(),done:() => "시작했습니다. 끝나면 홈의 위젯에 결과가 나옵니다.",
                 run:send => starting.run(values,requestId => send<{run: string}>("appletRun",{id:applet.id,requestId,values}))});
             if (JSON.stringify(fields.values) === JSON.stringify(values)) drafts.forget(applet.id);
+            if (disposed) return;
             chosen = value.run;
             fresh = false;
             await found.refresh();
         } catch (error) {
             // They have just said no, so that is no failure.
-            if (!(error instanceof RequestError && error.code === "trust-needed")) app.failed(error,{check:found.refresh});
-        } finally { sending = false; draw(); }
+            if (!disposed && !(error instanceof RequestError && error.code === "trust-needed")) app.failed(error,{check:found.refresh});
+        } finally { sending = false; if (!disposed) draw(); }
     }
     async function turnOn() {
         // The page makes the widget anew when it hears of it.
         try { await app.change({about:applet.name,done:() => "켰습니다.",run:send => send("automationEnable",{rule,enabled:true})}); }
-        catch (error) { app.failed(error); }
+        catch (error) { if (!disposed) app.failed(error); }
     }
     async function cancel(id: string) {
         try { await app.change({about:applet.name,done:() => "중지했습니다.",run:send => found.during(() => send("automationCancel",{run:id}))}); }
-        catch (error) { app.failed(error,{check:found.refresh}); }
+        catch (error) { if (!disposed) app.failed(error,{check:found.refresh}); }
     }
     function again() {
         fresh = true;
         draw();
-        // In a field of one line a second Enter would already start the next run.
+        // In a field of one line or select a second Enter would act or open a list.
         const first = fields.root.querySelector<HTMLElement>("input,textarea,.ui-select");
-        restFocus(first?.matches("input") ? fields.root : first ?? heading);
+        restFocus(first?.matches("textarea") ? first : first ? fields.root : heading);
     }
 
     const over = (r: Run) => r.endedAt !== undefined || r.status === "failed";
@@ -92,19 +92,16 @@ export function mountApplet(root: HTMLElement, app: App, applet: Applet, {covers
     let from: HTMLElement | undefined;
     /** Of the inputs and the run on show one can take the place of the other. The focus goes along, so that Tab and Escape still work here. */
     function draw() {
+        if (disposed) return;
         const active = document.activeElement as HTMLElement | null, typing = form.contains(active), reading = now.contains(active);
         keepFocus(body,undefined,drawAll);
-        if (typing && !form.checkVisibility()) from = active!;
+        if (typing && !form.checkVisibility()) from = active && active.matches("textarea") ? active : undefined;
         if (typing && !form.checkVisibility() || reading && now.checkVisibility() && document.activeElement === document.body) restFocus(now);
-        else if (reading && !now.checkVisibility()) { restFocus(from ?? heading); from = undefined; }
+        else if (reading && !now.checkVisibility()) { restFocus(from?.isConnected && from.checkVisibility() ? from : form); from = undefined; }
     }
-    const typed = lateDrawing(form,draw), pressed = pressing(body,() => { if (due) late(); });
-    let due = false;
-    /** For what comes by itself: it takes away neither the field in which the user types nor the button they press. */
-    function late() {
-        due = pressed();
-        if (!due) typed.late();
-    }
+    /** Protects inputs in `form`, replies in `asks`, and presses anywhere in `body`. */
+    const typed = lateDrawing(body,draw);
+    const late = () => { if (body.isConnected) typed.late(); else typed.now(); };
     function drawAll() {
         const r = chosenRun(), latest = newest(), running = sending || !!r && !over(r);
         body.dataset.view = running || r && !fresh ? "now" : "form";
@@ -149,5 +146,5 @@ export function mountApplet(root: HTMLElement, app: App, applet: Applet, {covers
     const panel = reading.panel({});
     return {ready:panel.ready!,setScope:panel.setScope,dirty:() => drafts.known(applet.id) !== undefined || !!notices.dirty?.(),
         setVisible(next) { panel.setVisible(next); notices.setVisible(next); },
-        dispose() { if (shownFields.get(applet.id) === come) shownFields.delete(applet.id); panel.dispose(); notices.dispose(); covers([]); root.replaceChildren(); }};
+        dispose() { disposed = true; if (shownFields.get(applet.id) === come) shownFields.delete(applet.id); panel.dispose(); notices.dispose(); covers([]); root.replaceChildren(); }};
 }

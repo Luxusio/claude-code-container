@@ -24,8 +24,8 @@ export const createDashboardFeature: FeatureFactory = context => {
         // Offered only if the feature behind it can answer.
         const needs: Record<string,unknown> = {"ccc.issues":services.issues && services.contributions?.list("issueTrackers").length,"ccc.action":services.automations?.rules,"ccc.automationRuns":services.automations?.runs,"ccc.app":undefined};
         const own = builtinWidgets.map(w => ({...w,available:!(w.id in needs) || Boolean(needs[w.id])}));
-        const added = pluginViews("widget").map(({plugin,id,title}): WidgetInfo & {plugin: string; available: boolean} =>
-            ({id:plugin + "/" + id,title,minimum:[3,2],settings:[],source:{view:id},plugin,available:true}));
+        const added = pluginViews("widget").map(({plugin,id,title,enabled = true}): WidgetInfo & {plugin: string; available: boolean} =>
+            ({id:plugin + "/" + id,title,minimum:[3,2],settings:[],source:{view:id},plugin,available:enabled}));
         return [...own,...added];
     }
     const rules = () => services.automations?.rules?.();
@@ -50,7 +50,7 @@ export const createDashboardFeature: FeatureFactory = context => {
             dashboardSelect:action(z.strictObject(target),({kind,id}) => documents.select(kind,id)),
             /** What a dashboard may contain on this computer. */
             dashboardCatalog:reading(z.strictObject({}),() => ({widgets:widgets(),automations:rules() ?? [],projects:projects.list().map(({id,name}) => ({id,name})),
-                panels:pluginViews("panel").map(({plugin,id,title}) => ({id:"plugin:" + plugin + "/" + id,title}))})),
+                panels:pluginViews("panel").filter(v => v.enabled !== false).map(({plugin,id,title}) => ({id:"plugin:" + plugin + "/" + id,title}))})),
             dashboardQuery:reading(z.strictObject({query:z.enum(queries),project:z.uuid().optional(),limit:z.int().min(1).max(100).optional()}),
                 async ({query:name,project,limit = 20}) => {
                     const answer = await query({query:name,project,limit});
@@ -81,8 +81,14 @@ export const createDashboardFeature: FeatureFactory = context => {
                 general:z.strictObject({change:z.unknown(),expected:z.unknown()}).optional(),
                 documents:z.array(z.strictObject({...kind,doc,revision:z.int().nonnegative(),used:z.boolean().optional()})).max(100),
             }),({general,documents:entries}) => {
-                const change = general && generalOf(parsed({...(general.change as object),version:2}));
-                const expected = general && generalOf(parsed({...(general.expected as object),version:2}));
+                const record = (value: unknown) => {
+                    if (typeof value !== "object" || value === null || Array.isArray(value)) throw new ServerError("invalid","CCC 설정 파일이 아니거나 값이 올바르지 않습니다.");
+                    return value as Record<string,unknown>;
+                };
+                const change = general && generalOf(parsed({...record(general.change),version:2}));
+                const expected = general && generalOf(parsed({...record(general.expected),version:2}));
+                if (change && Object.keys(change).length && !(expected?.defaultTool && expected.inbox && expected.usage))
+                    throw new ServerError("invalid","기본 설정을 비교할 기준 값이 완전하지 않습니다. 다시 확인하세요.");
                 return documents.accept(entries,() => {
                     if (change && expected?.defaultTool && expected.inbox && expected.usage && Object.keys(change).length) {
                         const {defaultTool,inbox,usage} = expected;

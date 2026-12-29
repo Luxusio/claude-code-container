@@ -24,21 +24,22 @@ export const startText = (r: RuleSummary) => r.next !== undefined ? "다음 " + 
 export const lastText = ({last}: Pick<RuleSummary,"last">) => last && runText(last) + " " + timeText(last.at);
 
 export function mount(root: HTMLElement, app: App, tell?: Tell): Panel {
-    const homes = shared(), problem = h("div"), list = h("div"), heading = h("h2",{},"자동화"), reading = createReading(app);
-    let shownRows: Node[] = [];
+    const homes = shared(), problem = h("div"), list = h("div"), heading = h("h2",{},"자동화"), reading = createReading(app), closed = new AbortController();
+    let shownRows: Node[] = [], disposed = false;
     const drawn = lasting(list,heading,() => list.replaceChildren(...shownRows));
     const starts = createIntents();
     /** A row stays where it was first shown. Else the next click hits another rule after one was switched off. */
     const places = new Map<string,number>();
     async function start(r: RuleSummary) {
+        if (disposed) return;
         // The rule itself asks for the project.
         if (r.needsProject) return app.open("automation",{automation:r.id});
-        if (!await app.confirm({title:"지금 실행할까요?",text:"‘" + r.name + "’ 자동화를 실제로 실행합니다.",action:"실행"})) return;
+        if (!await app.confirm({title:"지금 실행할까요?",text:"‘" + r.name + "’ 자동화를 실제로 실행합니다.",action:"실행",signal:closed.signal}) || disposed) return;
         const again = starts(r.id).open();
         try {
             await app.change({about:"자동화 ‘" + r.name + "’",done:() => startedText(again),
                 run:send => starts(r.id).run("",requestId => send("automationStart",{rule:r.id,requestId}))});
-        } catch (error) { app.failed(error,{check:() => app.open("automation",{automation:r.id})}); }
+        } catch (error) { if (!disposed) app.failed(error,{check:() => app.open("automation",{automation:r.id})}); }
     }
     function enabling(r: RuleSummary) {
         const made = toggle("",{checked:r.enabled,async onchange(on) {
@@ -60,12 +61,13 @@ export function mount(root: HTMLElement, app: App, tell?: Tell): Panel {
         async read(_all,signal) {
             const [{rules},{projects}] = await Promise.all([app.request<{rules: RuleSummary[]}>("automationList",{},signal),
                 app.request("projectList",{archived:true},signal)]);
-            return {rules:activeRules(rules).filter(r => homes.shows(r.project)),names:projects.map(p => [p.id,p.name] as const)};
+            const drafts = rules.filter(r => !r.enabled && r.active === undefined && !r.needsIssue && homes.shows(r.project)).length;
+            return {rules:activeRules(rules).filter(r => homes.shows(r.project)),drafts,names:projects.map(p => [p.id,p.name] as const)};
         },
         draw(now) {
             tell?.(now && {value:String(now.rules.filter(r => r.enabled).length),caption:"켜진 자동화"});
             shownRows = [];
-            if (!now) return drawn.now();
+            if (!now) { if (list.isConnected) drawn.late(); else drawn.now(); return; }
             for (const {id} of now.rules) if (!places.has(id)) places.set(id,places.size);
             const rules = [...now.rules].sort((a,b) => places.get(a.id)! - places.get(b.id)!);
             const names = new Map(now.names), more = now.rules.length - shown;
@@ -73,9 +75,10 @@ export function mount(root: HTMLElement, app: App, tell?: Tell): Panel {
                 detail:[lastText(r),startText(r),r.project && names.get(r.project),r.trouble && "시작하지 못함"].filter(Boolean).join(" · "),
                 data:{rule:r.id,key:"rule:" + r.id},open:() => app.open("automation",{automation:r.id}),
                 actions:r.trigger === "manual" ? [button("실행",() => start(r),{kind:"quiet",data:{key:"start:" + r.id},blocked:r.enabled ? "" : "꺼져 있는 자동화입니다."})] : [enabling(r)]}));
-            shownRows = [...(rows.length ? rows : [h("p",{class:"ui-quiet"},"아직 자동화가 없습니다.")]),
+            const emptyText = now.drafts ? `적용하지 않은 자동화가 ${now.drafts}개 있습니다. 모두 보기에서 확인하고 적용하세요.` : "아직 자동화가 없습니다.";
+            shownRows = [...(rows.length ? rows : [h("p",{class:"ui-quiet"},emptyText)]),
                 ...(more > 0 ? [h("p",{class:"ui-quiet"},`그 밖에 ${more}개`)] : [])];
             drawn.late();
         }});
-    return reading.panel({dispose() { root.replaceChildren(); }});
+    return reading.panel({dispose() { disposed = true; closed.abort(); root.replaceChildren(); }});
 }

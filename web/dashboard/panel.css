@@ -20,7 +20,7 @@
 .dash-foot{margin:0;padding:6px 8px}
 .dash-further{position:sticky;bottom:-6px;margin:6px -6px -6px;padding:6px 2px 10px;background:var(--bg-group)}
 .dash-usage{padding:4px 8px 8px}.dash-usage>header{display:flex;align-items:baseline;gap:8px}.dash-usage b{font-weight:550}.dash-usage p{margin:2px 0}
-.dash-meter{display:grid;grid-template-columns:minmax(0,1fr) minmax(60px,1fr) 40px;gap:10px;align-items:center;min-height:24px;font-size:var(--size-small)}
+.dash-meter{display:grid;grid-template-columns:minmax(36px,.7fr) minmax(44px,1fr) auto;gap:6px;align-items:center;min-height:24px;font-size:var(--size-small)}
 .dash-meter>:last-child{text-align:right;font-variant-numeric:tabular-nums}
 .dash-action{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;min-height:100%;padding:6px 8px}
 .dash-narrow .dash-grid{display:flex;flex-direction:column}.dash-narrow .dash-widget{flex:none;min-height:110px}.dash-narrow .dash-body{max-height:60vh}

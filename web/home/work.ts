@@ -110,7 +110,7 @@ export function mountWork(root: HTMLElement, app: App, covered: () => ReadonlySe
             root.toggleAttribute("data-none",!!now && !now.length && !unread?.length && covered().size > 0);
             count.textContent = now?.length ? String(now.length) : "";
             tell?.(now && {value:String(now.length),caption:partly("진행 중인 일",unread)});
-            if (now) drawn.late(); else drawn.now();
+            if (now || list.isConnected) drawn.late(); else drawn.now();
         }});
     return reading.panel({dispose() { root.replaceChildren(); }});
 }

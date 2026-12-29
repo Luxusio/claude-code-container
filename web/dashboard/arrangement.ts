@@ -90,7 +90,7 @@ export function connectArrangement(app: App, dock: DockPort) {
         if (running) { again = true; return; }
         running = write().catch(failed).finally(() => {
             running = undefined;
-            if (missed && !timer && !gone) { missed = false; void load().catch(() => {}); }
+            if (missed && !timer && !gone) { missed = false; void load().catch(() => { missed = true; }); }
         });
     }
     // A reload ends the page before the delay is over.
@@ -103,7 +103,7 @@ export function connectArrangement(app: App, dock: DockPort) {
             // Saving tells whether somebody else changed it too. What else was missed is read afterwards.
             missed = true;
             save();
-        } else void load().catch(() => {});
+        } else void load().catch(() => { missed = true; });
     });
     return {
         load,

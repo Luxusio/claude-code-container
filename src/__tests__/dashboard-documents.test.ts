@@ -369,3 +369,24 @@ it("exports no defaults in the place of settings that cannot be read", async () 
         expect(file.dashboards).toHaveLength(1);
     }
 });
+
+it("marks disabled plugin widgets unavailable without omitting them and excludes disabled plugin panels", async () => {
+    const views = [
+        {plugin:"acme",id:"board",title:"판",place:["panel"],enabled:true},
+        {plugin:"acme",id:"tile",title:"타일",place:["widget"],enabled:true},
+        {plugin:"off",id:"p",title:"꺼진 판",place:["panel"],enabled:false},
+        {plugin:"off",id:"w",title:"꺼진 타일",place:["widget"],enabled:false},
+    ];
+    const {call} = feature({plugins:{views:() => views} as never});
+    const {widgets,panels} = await call("dashboardCatalog");
+    expect(Object.fromEntries(widgets.map((w: any) => [w.id,w.available]))).toMatchObject({"acme/tile":true,"off/w":false});
+    expect(panels).toEqual([{id:"plugin:acme/board",title:"판"}]);
+    const checked = await call("dashboardCheck",{kind:"dashboard",doc:{schemaVersion:1,id:"d",columns:12,widgets:[{id:"w1",type:"off/w",rect:[0,0,4,3]}]}});
+    expect(checked.problems).toEqual([]);
+});
+
+it("refuses settingsApply with non-object general or incomplete expected instead of silently skipping", async () => {
+    const {call} = feature();
+    await expect(call("settingsApply",{general:{change:"bad",expected:{}},documents:[]})).rejects.toMatchObject({code:"invalid"});
+    await expect(call("settingsApply",{general:{change:{defaultTool:"codex"},expected:{defaultTool:"claude"}},documents:[]})).rejects.toMatchObject({code:"invalid"});
+});
