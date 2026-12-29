@@ -152,7 +152,33 @@ it("shows how a conversation went on after its session has left the list", async
     talk.setVisible(true); talk.show({id:"s",project:"p",state:"running",refs:{runtime:"claude"}} as never,true,false,its); await settle(); expect(root.textContent).toContain("안녕");
     const later = {...its,entries:[entry("u","user","안녕"),entry("a","answer","다 했습니다")]};
     talk.show(undefined,true,false,{...its,entries:[],stale:true} as never); expect(root.textContent).toContain("안녕");
-    talk.show(undefined,true,false,{...later,stale:false} as never); expect(root.textContent).toContain("다 했습니다"); talk.dispose();
+    talk.show(undefined,true,false,{...later,stale:false,later:true} as never); expect(root.textContent).toContain("다 했습니다");
+    // It goes on elsewhere, and that is being read.
+    talk.show(undefined,true,false,{...later,stale:true,later:true} as never); expect(root.textContent).toContain("다 했습니다"); talk.dispose();
+});
+
+it("offers what never arrived although its session has left the list, and takes it back there before it is sent again", async () => {
+    const own = app(), said = {id:"w",text:"이어서 고쳐 줘",at:1,reach:"kept",project:"p",session:"gone"}, dropped = vi.fn(), say = vi.fn(async (_id: string, _text: string) => "next"), its = opened({key:"kept",say}), asked: object[] = [];
+    own.app.change = (async ({run}: {run(send: unknown): Promise<unknown>}) => ({value:await run(async (action: string, params: object) => { asked.push({action,...params}); return {taken:true}; })})) as never;
+    const talk = createTalk(own.app,{terminal() {},changed() {}}), root = inPage(talk.root);
+    talk.setVisible(true); talk.show(undefined,true,false,{...its,entries:[],later:true,stale:false,said:[said],drop:dropped} as never);
+    expect(root.textContent).toContain("앞의 일이 끊겨 보내지 않았습니다");
+    [...root.querySelectorAll("button")].find(b => b.textContent === "보내기" && b.className.includes("quiet"))!.press(); await settle(); await settle();
+    expect(asked[0]).toEqual({action:"talkUnsay",project:"p",session:"gone",requestId:"w"}); expect(dropped).toHaveBeenCalledWith("w");
+    expect(say).toHaveBeenCalledOnce(); expect(say.mock.calls[0][1]).toBe("이어서 고쳐 줘"); talk.dispose();
+});
+
+it("keeps the text when the answer to taking it back is lost, and offers it again", async () => {
+    const own = app(), said = {id:"w",text:"이어서 고쳐 줘",at:1,reach:"unsure"}; let news!: (answer: object) => void; const sent: {action: string; text?: string; requestId?: string}[] = [];
+    own.app.change = (async ({run}: {run(send: unknown): Promise<unknown>}) => ({value:await run(async (action: string, params: object) => { sent.push({action,...params}); if (action === "talkUnsay") throw new Error("lost"); })})) as never;
+    const now = {entries:[],listens:true,busy:false,entered:[]};
+    own.app.request = ((_: string, {wait}: {wait: number}) => wait ? new Promise(done => { news = done; }) : Promise.resolve({...now,state:"1",said:[said]})) as never;
+    const talk = createTalk(own.app,{terminal() {},changed() {}}), root = inPage(talk.root), again = () => [...root.querySelectorAll("button")].find(b => b.textContent === "다시 보내기")!;
+    talk.setVisible(true); talk.show({id:"lost-answer",project:"p",state:"running",refs:{runtime:"claude"}} as never,true); await settle();
+    again().press(); await settle(); news({...now,state:"2",said:[],taken:["w"]}); await settle();
+    expect(root.textContent).toContain("이어서 고쳐 줘"); expect(root.textContent).toContain("다시 보내지 못했습니다");
+    again().press(); await settle();
+    expect(sent.at(-1)).toMatchObject({action:"talkSay",text:"이어서 고쳐 줘"}); expect(sent.at(-1)!.requestId).not.toBe("w"); talk.dispose();
 });
 
 it("does not say twice what a program had entered before it ended, when the page has not read that yet", async () => {

@@ -4,7 +4,7 @@ import { forUserOnly, meaningOf, orderIn, quiet, standingOf, startup, type Seen,
 import { CccError } from "../../failure/domain/index.js";
 import type { PlacedFolder } from "../../project/domain/index.js";
 import { finder, whyNow, withFiles, type KeptPlace, type KeptTalk } from "../../talk/domain/index.js";
-import { automaticTurns, briefing, catchUp, contradicted, drop, dropGone, failures, give, inWords, isBehind, isOver, keep, know, limits, mainTitle, mark, noteOf, owesNothing, pageOf, quietMs, rest, sent, settle, sinceThen, stampOf as wordsNow, takeBack, wordsOf,
+import { automaticTurns, briefing, catchUp, contradicted, drop, dropGone, failures, give, inWords, isBehind, isOver, keep, know, limits, mainTitle, mark, noteOf, ownNote, owesNothing, pageOf, quietMs, rest, sent, settle, sinceThen, stampOf as wordsNow, takeBack, wordsOf,
     type Decision, type Reach, type State, type Thread, type ThreadState, type Wish, type Words, type Work } from "../domain/index.js";
 
 export class ThreadError extends CccError {
@@ -18,7 +18,7 @@ export interface Place { environment: string; profile: string }
 export interface ListedSession {
     /** Missing: the one that was asked about. */
     project?: string;
-    id: string; title: string; label?: string; source: string; state: string; mode?: string; exitCode?: number; origin?: string; completed?: boolean; closed?: number; createdAt?: number; restored?: string;
+    id: string; title: string; label?: string; source: string; state: string; mode?: string; exitCode?: number; origin?: string; completed?: boolean; closed?: number; createdAt?: number; /** When CCC saw its end. */ endedAt?: number; /** Neither the user nor CCC gave it its title. It says what was asked first, or only which tool it is. */ unnamed?: true; restored?: string;
     /** Its CLI tells the server what it does. Missing in a session that a window opened while no server ran. */
     agent?: object;
     activity?: {state: string; since: number}; subagents?: {state: string}[];
@@ -95,6 +95,8 @@ interface Found extends Thread { work?: Work; keys: string[]; from: {session?: L
 /** `talk`: no session shows the main conversation any more, but it goes on from its record. */
 interface Look { main?: {tool: string} & ({session: ListedSession; talk?: undefined; runs: boolean; /** It ended before anything was said there. */ fresh?: true} | {session?: undefined; talk: PastTalk; runs: false}); threads: Found[]; /** Every session, also those that are no threads. */ sessions: ListedSession[]; incomplete: boolean; older: boolean }
 
+/** So long after the end of its program a CLI may still write what belongs to that. */
+const lastWords = 30_000;
 export function createThreads(ports: Ports) {
     const {now,report} = ports, words = new Map<string,{at: number; words: Words}>(), looking = new Map<string,{again: boolean}>(), filling = new Set<string>();
     const store = (project: string) => ports.store(project);
@@ -161,14 +163,15 @@ export function createThreads(ports: Ports) {
             const text = waits ? asked.find(n => n.session === s.id)?.text ?? standing.text : standing.state === "done" ? standing.text : works ? standing.next : undefined;
             const said = words.get(key)?.words, isCut = (s.restored !== undefined || !runs(s) && !isRun(s) && s.closed === undefined) && said?.unanswered === true && !works && !waits;
             const by = runs(s) ? undefined : held.get(key);
-            return {id:key,title:nameOf(s),tool:s.refs.runtime,at,state:stateNow,session:s.id,runs:runs(s),keys:known?.began === undefined ? keys : [...new Set([...keys,known.began])],from:{session:s},standing,activity:s.activity,...(work ? {work} : {}),...(s.project === undefined ? {} : {project:s.project}),
+            return {id:key,title:s.unnamed ? known?.title ?? nameOf(s) : nameOf(s),tool:s.refs.runtime,at,state:stateNow,session:s.id,runs:runs(s),keys:known?.began === undefined ? keys : [...new Set([...keys,known.began])],from:{session:s},standing,activity:s.activity,...(work ? {work} : {}),...(s.project === undefined ? {} : {project:s.project}),
                 ...(known?.byMain ? {byMain:true} : {}),...(known?.began === undefined ? {} : {began:known.began}),...(text ? {text} : {}),...(standing.steps ? {steps:standing.steps} : {}),...(said ? {words:said} : {}),...(isCut ? {cut:true} : {}),...(isShut(s) ? {closed:true} : {}),...(by ? {open:true,talk:{runtime:by.runtime,environment:by.environment,profile:by.profile,checkout:by.checkout},...(by.folder ? {folder:by.folder} : {})} : {}),...(isRun(s) && runs(s) ? {asked:true} : {}),...(isRun(s) && !runs(s) && s.exitCode ? {failed:true} : {})};
         });
         // Only the last sessions of a project stay listed. The name of a thread and that its work is done would go with the others.
         const news = threads.flatMap(t => {
-            // Its CLI writes a little more into the conversation when it ends.
-            const own = t.byMain && t.id !== t.session ? noteOf(state,t.keys) : undefined, last = t.runs ? t.at : Math.max(t.at,recorded.get(t.id) ?? 0);
-            const isReported = t.standing?.state === "done" && t.state === "done" && !(own?.done && last <= own.done.at);
+            // Its CLI writes a little more into the conversation when it ends. What comes later is more than its end.
+            const own = t.byMain && t.id !== t.session ? ownNote(state,t.keys) : undefined, end = t.runs ? undefined : t.from.session?.endedAt, record = recorded.get(t.id) ?? 0;
+            const isLater = end !== undefined && record > end + lastWords, last = end === undefined ? t.at : Math.max(t.at,record);
+            const isReported = t.standing?.state === "done" && t.state === "done" && !isLater && !(own?.done && last <= own.done.at);
             return own && (own.title !== t.title || isReported) ? [{keys:t.keys,title:t.title,...(isReported ? {done:{is:true,at:now()}} : {})}] : [];
         });
         if (news.length) state = store(project).update(s => { for (const one of news) keep(s,one.keys,one); return structuredClone(s); });
@@ -479,6 +482,7 @@ export function createThreads(ports: Ports) {
             store(project).update(s => { if (is) s.stopped = true; else { delete s.stopped; s.turns = automaticTurns; } });
             ports.changed(project);
         },
+        nameOf:(project: string, conversation: string) => ownNote(store(project).read(),[conversation])?.title,
         allow(project: string, most: number) { store(project).update(s => { s.most = most; }); ports.changed(project); },
     };
     /** The session that gives work away. What it may do follows from itself, not from the main session of the moment, which can be another one by now. */

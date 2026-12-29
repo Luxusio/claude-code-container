@@ -28,7 +28,7 @@ import { details } from "../ui/molecules/layout";
 import { borrowedPicture } from "../borrow/picture";
 import { answerAsk, askCard } from "./ask";
 import { openFile, openPictures, pinMark, type Receiver } from "./viewer";
-import { awaited, awaitedWords, parts, beganOtherwise, cutOff, doingNow, failureOf, pending, summary, verbOf, type Answer, type Own, type Part } from "./model";
+import { type Said, awaited, awaitedWords, parts, beganOtherwise, cutOff, doingNow, failureOf, pending, summary, verbOf, type Answer, type Own, type Part } from "./model";
 import { wrapped } from "./wrapped";
 import "../assistant/panel.css";
 import "./view.css";
@@ -58,13 +58,13 @@ const keyOf = (path: string) => path.split(/[/\\]/).slice(-2).join("/");
 const pathOf = (f: ShownFile) => "/shown/" + f.id + "/" + f.name;
 /** What of a room outlives the page. For what the server has taken, the server answers, unless a session was only just opened for it. */
 function roomOut({draft,files,own,since}: Room) {
-    const given = files.flatMap(({name,path}) => path ? [{name,path}] : []), said = [...own.values()].filter(o => !(o.sent || o.arrived) || o.opens).map(({next:_,arrived,left:_left,goesOn:_goesOn,...o}) => ({...o,sent:o.sent || arrived === true}));
+    const given = files.flatMap(({name,path}) => path ? [{name,path}] : []), said = [...own.values()].filter(o => !(o.sent || o.arrived) || o.opens || o.again).map(({next:_,arrived,left:_left,goesOn:_goesOn,...o}) => ({...o,sent:o.sent || arrived === true}));
     return draft.trim() || given.length || said.length ? {draft,files:given,own:said,since} : undefined;
 }
 const leftHere = "보내는 중에 페이지가 닫혔습니다.", onTheWay = "ccc-on-the-way";
 /** The page is about to end: what of the user is still on its way. Only this tab reads it, and only right after a reload. */
 function leaveTold(all: readonly Own[]) {
-    const ids = all.filter(o => !o.sent && !o.arrived && o.failed === undefined).map(o => o.id);
+    const ids = all.filter(o => !o.sent && !o.arrived && !o.again && o.failed === undefined).map(o => o.id);
     try { if (ids.length) sessionStorage.setItem(onTheWay,JSON.stringify({at:Date.now(),ids})); else sessionStorage.removeItem(onTheWay); } catch { /* no storage: the user sends it again */ }
 }
 /** What was on its way when the user loaded this page anew, and until when it goes on by itself. Words from longer ago, or of another window,
@@ -162,8 +162,14 @@ export interface Opening {
     entries?: Answer["entries"];
     more?: boolean;
     shown?: Answer["shown"];
-    /** Something happened in it since then, which is being read. Whether words arrived cannot be told before. `false`: all of it is here. */
+    /** Something happened in it since then, which is being read. Whether words arrived cannot be told before. */
     stale?: boolean;
+    /** Read after its last session had ended, so it says more than what that one showed. */
+    later?: boolean;
+    /** What the user said in it and never arrived, with the session that has it. */
+    said?: readonly (Said & {project: string; session: string})[];
+    /** That one was taken back. */
+    drop?(id: string): void;
     /** What was said cannot be sent before the user has decided something that is shown below. */
     held?: boolean;
     /** Why the user cannot go on in it now. Stands in place of the message box. */
@@ -261,7 +267,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
                 // The answer to it was lost, but the server has it.
                 for (const s of answer.said) { const own = mine.own.get(s.id); if (own) { own.sent = true; delete own.failed; } }
                 for (const id of answer.entered) if (!answer.said.some(s => s.id === id)) mine.own.delete(id);
-                for (const id of answer.taken ?? []) mine.own.delete(id);
+                forgetTaken(mine);
                 // The conversation shows only its last part, so what arrived must not be looked for again later.
                 for (const own of mine.own.values()) if (own.opens && beganOtherwise(own,mine.answer)) delete own.opens;
                 const left = new Set(pending(mine.own.values(),mine.answer).map(o => o.id));
@@ -389,13 +395,34 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         draw();
     }
     const sayNew = (text: string, to: Target, tool?: string, here?: true) => say(crypto.randomUUID(),text,to,tool,here);
-    /** Whether nobody gets it any more. What the server never got needs nothing of it. */
-    /** `ended`: the program that it was given to ended without it, so nobody can have it. */
-    async function takeBack(own: ReturnType<typeof pending>[number], {mine,of}: Target, ended: boolean) {
+    /** Being taken back right now, to be sent again. */
+    const resending = new Set<string>();
+    /** What was taken back in any window goes. If this page did that to send it again and never heard of it, the text is still the user's. */
+    function forgetTaken(mine: Room) {
+        for (const id of mine.answer?.taken ?? []) {
+            const own = mine.own.get(id);
+            if (!own || resending.has(id)) continue;
+            mine.own.delete(id);
+            if (!own.again) continue;
+            // The server takes nothing twice under one number.
+            const next = crypto.randomUUID();
+            mine.own.set(next,{id:next,text:own.text,at:own.at,sent:false,failed:"다시 보내지 못했습니다."});
+        }
+    }
+    /** Whether nobody gets it any more. What the server never got needs nothing of it.
+     *  `ended`: the program that it was given to ended without it, so nobody can have it. */
+    async function takeBack(own: ReturnType<typeof pending>[number], {mine,of:shown,open}: Target, ended: boolean, /** An earlier try may have taken it back, and only its answer was lost. */ tried = mine().own.get(own.id)?.again) {
+        // Its session may have left the list. The server has the words there all the same.
+        const there = shown.session === undefined ? open?.said?.find(s => s.id === own.id) : undefined, of = there ? {project:there.project,session:there.session} : shown;
         if (of.session !== undefined) try {
-            const {value:{taken}} = await app.change({about:"보낸 말 지우기",of,done:() => undefined,run:send => send<{taken: boolean}>("talkUnsay",{...of,requestId:own.id})});
+            const {value:{taken}} = await app.change({about:"보낸 말 지우기",of,done:() => undefined,run:send => send<{taken: boolean}>("talkUnsay",{...of,requestId:own.id})}), known = mine().own.get(own.id);
+            if (known) delete known.again;
+            if (there) {
+                open!.drop?.(own.id);
+                if (!taken && !tried) { mine().own.delete(own.id); rooms.save(); app.say("다른 창에서 이미 보냈거나 지운 말입니다."); return false; }
+            }
             // One that nobody knows any more is only here.
-            if (!taken && !ended && own.state !== "failed" && (own.state !== "unsure" || mine().answer?.said.some(s => s.id === own.id))) { app.say("그 사이에 전달되어 지울 수 없습니다."); return false; }
+            else if (!taken && !ended && own.state !== "failed" && (own.state !== "unsure" || mine().answer?.said.some(s => s.id === own.id))) { app.say("그 사이에 전달되어 지울 수 없습니다."); return false; }
             // The page may not have read yet what the program entered before it ended.
             if (ended) {
                 const {entries = [],...now} = await app.request<Answer>("talkRead",{project:of.project,session:of.session,wait:0});
@@ -410,7 +437,18 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
      *  Otherwise it is a new message, and the old one goes first: if it cannot be taken back, nothing is said. */
     async function repeat(own: ReturnType<typeof pending>[number], to: Target, ended: boolean, here = own.here) {
         if (own.state === "failed") return say(own.id,own.text,to,own.tool,here);
-        if (await takeBack(own,to,ended)) await sayNew(own.text,to,own.tool,here);
+        const {state:_,...kept} = own, tried = to.mine().own.get(own.id)?.again;
+        // It may have been written in another window.
+        to.mine().own.set(own.id,{...kept,again:true});
+        rooms.save();
+        resending.add(own.id);
+        let isBack = false;
+        try { isBack = await takeBack(own,to,ended,tried); }
+        finally { resending.delete(own.id); }
+        if (isBack) return sayNew(own.text,to,own.tool,here);
+        forgetTaken(to.mine());
+        rooms.save();
+        draw();
     }
     const bytesOf = (data: string) => Uint8Array.from(atob(data),c => c.charCodeAt(0));
     const urlOf = (path: string) => {
@@ -517,7 +555,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         if (!session && !opening || root.hidden) return;
         const mine = room(), wanted: HTMLElement[] = [], used = new Set<string>();
         // What a session showed stays while no session does, until all that happened since then has been read.
-        const now = (session || opening?.stale !== false ? mine.answer : undefined) ?? (opening?.entries && {state:"",entries:opening.entries,more:opening.more,shown:opening.shown,listens:false,busy:false,said:[],entered:[]});
+        const now = (session || !opening?.later ? mine.answer : undefined) ?? (opening?.entries && {state:"",entries:opening.entries,more:opening.more,shown:opening.shown,listens:false,busy:false,said:[...opening.said ?? []],entered:[]});
         if (!now) { shutTo(false); if (!log.querySelector(".ui-loading")) { log.replaceChildren(loading("대화를 불러오는 중","talk")); setText(status,""); } look.hidden = stop.hidden = enough.hidden = true; return; }
         const put = (id: string, key: string, build: () => HTMLElement) => {
             if (cards.get(id)?.key !== key) {

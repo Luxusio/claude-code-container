@@ -43,6 +43,8 @@ export type Reach = "queued" | "received" | "processed" | "failed" | "undelivera
 
 /** `keys`: the conversation first, then its sessions. */
 export const noteOf = ({notes}: Notes, keys: readonly string[]) => notes.find(n => keys.includes(n.key)) ?? notes.find(n => n.work !== undefined && keys.includes(n.work.session));
+/** Only what stands under one of these names. The work of a session stays with its conversation when the CLI goes on with another one there. */
+export const ownNote = ({notes}: Notes, keys: readonly string[]) => notes.find(n => keys.includes(n.key));
 /** The conversation outlives its sessions, so what was noted for one of these belongs to it. */
 export function note(state: Notes, keys: readonly string[]): Note {
     const known = noteOf(state,keys);
@@ -64,7 +66,7 @@ export function give(state: Notes, keys: readonly string[], work: Work, {byMain,
 }
 /** What only its session tells, for the time after CCC has forgotten that one. */
 export function keep(state: Notes, keys: readonly string[], {title,done}: {title: string; done?: Note["done"]}) {
-    const own = noteOf(state,keys);
+    const own = ownNote(state,keys);
     if (!own) return;
     own.title = title;
     if (done) own.done = done;

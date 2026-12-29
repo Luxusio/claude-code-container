@@ -72,6 +72,7 @@ export interface Own { id: string; text: string; at: number; sent: boolean; fail
     /** The user loaded the page anew while it was on its way, so this page goes on with it, but only until then. */ goesOn?: number;
     /** The user chose this computer for it instead of the container. */ here?: true;
     /** The server has taken it. */ arrived?: true; /** The session that was opened for it, or goes on with it. */ session?: string;
+    /** The user wants it sent again, and it is being taken back for that. If the answer to that is lost, the text must not go with it. */ again?: true;
     /** An earlier page left it behind, so nobody waits for an answer to it any more. */ left?: true }
 /** Where the work of a session was cut off that was opened again at that time: before the first entry that came after it. */
 export function cutOff(entries: readonly TalkEntry[], opened: number) {
