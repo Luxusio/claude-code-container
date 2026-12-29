@@ -17,6 +17,7 @@ import { contextMenu } from "./web/ui/context";
 import { panels } from "./web/app/panels";
 import { workspacePanels } from "./web/app/workspace";
 import { openTerminal } from "./web/terminal/terminal";
+import { createSurface } from "./web/terminal/surface";
 import { createTalk } from "./web/talk/view";
 import { createStore } from "./web/app/store";
 import { homes } from "./web/home/homes";
@@ -94,6 +95,13 @@ globalThis.t = {calls,said,failures,opened,agrees:true,
         one.root.hidden = false;
         one.setVisible(true);
     },
+    /** The terminal of a session with what is said about it. */
+    surface(session) {
+        const one = createSurface(app), place = h("div",{class:"term"},...one.nodes);
+        root.append(place);
+        one.show(session);
+        one.setVisible(true);
+    },
     newSession(id,like) { void createSession(app,id,like); },
     relink(id,checkout) { void connectFolder(app,store.project(id),checkout); },
     /** A button with a menu of its own, as in every list. */
@@ -133,7 +141,7 @@ export async function openPanels(browser) {
         const t = name => (...given) => page.evaluate(([to,all]) => globalThis.t[to](...all),[name,given]);
         /** What was asked with this name, the earliest first. */
         const calls = action => page.evaluate(wanted => globalThis.t.calls.filter(c => c.action === wanted).map(({number,params,open,gone}) => ({number,params,open:!!open,gone:!!gone})),action);
-        return {page,errors,calls,...Object.fromEntries(["state","changed","on","answer","fail","tell","panel","edit","add","put","scope","visible","close","dirty","talk","talkOf","threads","sidebar","go","toast","pluginView","terminal","newSession","relink","row","dock","dockOpen"].map(name => [name,t(name)])),
+        return {page,errors,calls,...Object.fromEntries(["state","changed","on","answer","fail","tell","panel","edit","add","put","scope","visible","close","dirty","talk","talkOf","threads","sidebar","go","toast","pluginView","terminal","surface","newSession","relink","row","dock","dockOpen"].map(name => [name,t(name)])),
             said:() => page.evaluate(() => globalThis.t.said), failures:() => page.evaluate(() => globalThis.t.failures), opened:() => page.evaluate(() => globalThis.t.opened),
             agrees:yes => page.evaluate(value => { globalThis.t.agrees = value; },yes),
             /** The next one that waits for its answer. */

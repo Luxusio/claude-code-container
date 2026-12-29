@@ -47,8 +47,9 @@ export function createSurface(app: App, sent: () => void = () => undefined, open
         if (next?.name !== question?.name) explained.replaceChildren(...(next ? [notice({kind:"info",title:next.title,text:next.text})] : []));
         question = next;
         explained.hidden = !next;
-        // Right below the question, so that nothing on the screen moves or is covered while there is room.
-        if (next) explained.style.top = Math.max(0,Math.min(end + 34,stage.clientHeight - explained.offsetHeight - 8)) + "px";
+        // Right below the question, so that nothing on the screen moves or is covered while there is room. Without room it covers
+        // the question, which it explains, and not the answers at the end of it.
+        if (next) explained.style.top = (end + 34 + explained.offsetHeight + 8 <= stage.clientHeight ? end + 34 : 0) + "px";
     }
     /** A program that prints all the time does not keep this from happening, nor make it happen all the time. */
     function look() {

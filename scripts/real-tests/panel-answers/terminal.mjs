@@ -154,4 +154,23 @@ export const parts = {
         await pull();
         assert.match((await t.calls("sessionInput")).map(c => c.params.data).join(""),/^(?:\x1b\[A){9,14}$/);
     },
+    async "the explanation of a question of Codex covers no answer, also in a small window"(t) {
+        const question = ["Folder access","/w","","Trust this folder? Codex can read,","edit, and run files here, subject to","your permission settings. Folder","settings can run code automatically,","even without a model request.","","1. Trust and continue","2. Back"];
+        await t.on("sessionResize",{answer:{}});
+        const text = question.join("\r\n"), explained = t.page.locator(".opening"), row = part => t.page.locator(".xterm-rows > div").filter({hasText:part});
+        await t.on("sessionRead",{answer:once(text)});
+        await t.page.setViewportSize({width:380,height:700});
+        await t.surface(shell("a",{refs:{runtime:"codex",environment:"local",cwdRef:"c"}}));
+        await t.page.getByText("Codex가 이 폴더를 믿어도 되는지 묻습니다").waitFor();
+        const below = await explained.boundingBox(), last = await row("2. Back").boundingBox();
+        assert.ok(below.y >= last.y + last.height,JSON.stringify([below,last]));
+        await t.page.setViewportSize({width:380,height:300});
+        await t.settle();
+        // It draws anew for another size.
+        await t.on("sessionRead",{answer:{...output(" "),cursor:text.length + 1,end:text.length + 1}});
+        await t.page.waitForFunction(from => document.querySelector(".opening").getBoundingClientRect().top < from,below.y);
+        await t.on("sessionRead",{held:true});
+        const above = await explained.boundingBox(), first = await row("1. Trust").boundingBox();
+        assert.ok(above.y + above.height <= first.y,JSON.stringify([above,first]));
+    },
 };
