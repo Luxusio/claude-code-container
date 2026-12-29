@@ -25,6 +25,32 @@ await sandbox(strong => sandbox(async weak => {
     await picture(atStrong,"1-allow");
     const address = "127.0.0.1:" + JSON.parse(strong.content(".ccc/server/computer/computers.json")).content.port;
 
+    // While the dialog is open others appear, in any order. Nothing is taken out of the hands of whoever uses it.
+    const near = (letter, name) => ({id:letter.repeat(64),name,address:"10.0.0." + letter.charCodeAt(0),connected:false}), [a,b,c] = [near("a","가"),near("b","나"),near("c","다")];
+    let around = [];
+    const answers = route => route.request().postData()?.includes('"computerSearch"') ? route.fulfill({contentType:"application/json",body:JSON.stringify({found:around})}) : route.fallback();
+    await page.route("**/api",answers);
+    await page.locator("#settings").click();
+    await section(page,"computers");
+    await page.getByRole("button",{name:"컴퓨터 추가"}).click();
+    const asks = page.locator("dialog[open]"), names = () => asks.locator("[data-found]").evaluateAll(rows => rows.map(r => r.dataset.found.slice(0,1)).join("")), keyboard = () => page.evaluate(() => document.activeElement.dataset.found?.slice(0,1) ?? document.activeElement.className);
+    await page.waitForTimeout(1000);
+    await asks.getByLabel("이름이나 주소").last().click();
+    around = [b,a];
+    await asks.getByRole("radio",{name:"가"}).waitFor();
+    assert.equal(await asks.getByLabel("이름이나 주소").last().evaluate(field => field === document.activeElement && field.offsetHeight > 0),true,"the field stays under the hands");
+    await asks.getByRole("radio",{name:"가"}).click();
+    await asks.getByLabel("연결 코드").fill("aa");
+    await page.keyboard.press("Enter");
+    await asks.getByText("연결 코드 8자리를 입력하세요.").waitFor();
+    await asks.locator('[data-found^="b"]').focus();
+    around = [c,a,b];
+    await asks.getByRole("radio",{name:"다"}).waitFor();
+    assert.deepEqual([await names(),await keyboard(),await asks.locator('[aria-checked=true]').getAttribute("data-found")],["bac","b",a.id],"order, keyboard and choice stay");
+    assert.equal(await asks.getByText("연결 코드 8자리를 입력하세요.").count(),1,"what was wrong is still said");
+    await asks.getByRole("button",{name:"취소"}).click();
+    await page.unroute("**/api",answers);
+
     // In front of the weak one.
     await page.locator("#settings").click();
     await section(page,"computers");

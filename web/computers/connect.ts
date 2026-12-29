@@ -23,35 +23,39 @@ export async function askComputer(app: App, known?: string) {
     function changed() {
         shownAddress.error();
         shownCode.error();
+        complete();
+    }
+    function complete() {
         main({blocked:!wanted() ? "연결할 컴퓨터를 고르거나 주소를 입력하세요." : !code.value.trim() ? "연결 코드를 입력하세요." : ""});
     }
     function draw() {
-        const line = (name: string, sign: string, on: boolean, press: () => void, detail?: string) => bare({attrs:{role:"radio","aria-checked":String(on)},onclick:() => { press(); changed(); draw(); }},
+        const line = (id: string, name: string, sign: string, on: boolean, press: () => void, detail?: string) => bare({data:{found:id},attrs:{role:"radio","aria-checked":String(on)},onclick:() => { press(); changed(); draw(); }},
             icon(sign),h("span",{class:"clip"},name),detail && h("small",{},detail),on && icon("check"));
         const others = (found ?? []).filter(f => !f.connected), alike = (name: string) => others.filter(f => f.name === name).length > 1;
         shownAddress.root.hidden = chosen !== undefined;
         list.hidden = found !== undefined && !others.length;
-        list.replaceChildren(...(found ? [...others.map(f => line(f.name,"monitor",chosen === f.address,() => { chosen = f.address; isByAddress = false; code.focus(); },alike(f.name) ? f.address : undefined)),
-            line("이름이나 주소로 찾기","search",chosen === undefined,() => { chosen = undefined; isByAddress = true; shownAddress.root.hidden = false; address.focus(); })] : [loading("가까운 컴퓨터를 찾는 중")]));
+        list.replaceChildren(...(found ? [...others.map(f => line(f.id,f.name,"monitor",chosen === f.address,() => { chosen = f.address; isByAddress = false; code.focus(); },alike(f.name) ? f.address : undefined)),
+            line("","이름이나 주소로 찾기","search",chosen === undefined,() => { chosen = undefined; isByAddress = true; shownAddress.root.hidden = false; address.focus(); })] : [loading("가까운 컴퓨터를 찾는 중")]));
     }
     /** Whoever comes here first goes to the other computer then, and allows it there. */
     async function search() {
         while (isOpen) {
             const all = (await app.request<{found: Found[]}>("computerSearch").catch(() => undefined))?.found ?? found ?? [];
             if (!isOpen) return;
-            // One question to the network can get lost, so nobody goes from the list again.
-            const next = [...(found ?? []).filter(f => !all.some(a => a.id === f.id)),...all];
+            // One question to the network can get lost, so nobody goes from the list again. The answers come in any order, and what
+            // stands in the list stays at its place: somebody may be about to press it.
+            const known = found ?? [], next = [...known.map(f => all.find(a => a.id === f.id) ?? f),...all.filter(a => !known.some(f => f.id === a.id))];
             if (found === undefined || JSON.stringify(next) !== JSON.stringify(found)) {
-                const before = found?.find(f => f.address === chosen)?.id;
+                const before = known.find(f => f.address === chosen)?.id, isFirst = found === undefined;
                 found = next;
-                if (before !== undefined) chosen = next.find(f => f.id === before)?.address;
-                // Whoever has begun to write an address, or chose to, is not taken away from it.
-                else if (!isByAddress && !address.value) { chosen = next.find(f => !f.connected)?.address; if (chosen !== undefined && !code.value) code.focus(); }
+                if (before !== undefined) chosen = next.find(f => f.id === before && !f.connected)?.address;
+                // Whoever is about to write an address, or chose to, is not taken away from it. With the first answer nobody is yet.
+                else if (!isByAddress && !address.value && (isFirst || document.activeElement !== address)) { chosen = next.find(f => !f.connected)?.address; if (chosen !== undefined && !code.value) code.focus(); }
                 // The rows are drawn anew, and one of them may have the keyboard.
-                const at = [...list.children].indexOf(document.activeElement!);
+                const at = list.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.found : undefined;
                 draw();
-                if (at >= 0) (list.children[Math.min(at,list.children.length - 1)] as HTMLElement | undefined)?.focus();
-                changed();
+                if (at !== undefined) [...list.children].find((row): row is HTMLElement => row instanceof HTMLElement && row.dataset.found === at)?.focus();
+                complete();
             }
             await new Promise(done => setTimeout(done,2000));
         }
