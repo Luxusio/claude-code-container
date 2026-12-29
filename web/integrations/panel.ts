@@ -82,11 +82,11 @@ export const mount: PanelModule["mount"] = (root, app) => {
     const bar = tabs("연동",[{id:"issues",label:"이슈"},{id:"mapping",label:"솔루션 매핑"},{id:"connections",label:"연결"}],
         {panel:content,onselect:id => show(id as Tab)});
     function show(tab: Tab) {
-        const isInside = content.contains(document.activeElement);
+        const from = Object.values(views).find(view => view.element.contains(document.activeElement));
         bar.select(tab);
         for (const [id,view] of Object.entries(views)) view.element.hidden = id !== tab;
         // What led here is hidden now.
-        if (isInside && !views[tab].element.contains(document.activeElement)) restFocus(views[tab].element);
+        if (from && from !== views[tab]) restFocus(views[tab].element);
     }
     function load(): Promise<void> {
         if (reading) return reading;
