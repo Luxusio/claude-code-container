@@ -72,7 +72,7 @@ const lifecycle=createNativeContainerExistingLifecycle({
  listContainer:()=>({known:true,containerId:id}),identity:()=>({containerId:id,running}),
  managedIdentity:target=>{assert.equal(target,id);return {containerId:id,running};},
  assertSources:noop,fitness:()=>({kind:'anew',because:'access',reason}),synchronize:noop,finish:()=>{throw new Error('unexpected join of old container');}
-},{projectPath:project,imageId:'new-image',
+},{projectPath:project,tryNewOne:run=>{run(['run','--rm','--entrypoint','/bin/true','new-image'],noop);},
  beforeStop(){intents++;effects.push('intent');},beforeRemove(){assert.equal(running,false);migrations++;effects.push('retained-state');}});
 const replacementGuard=operation=>{
  const veto=containerExecReplacementBlockReason('fixture','fixture',own,id,{
@@ -153,7 +153,7 @@ Object.assign(ports, {
  isWorktreeWorkspace: () => false, familyLock: async (_id, operation) => operation(),
  acquireOwnership: async () => ({lockFile: '/owned/session.lock', existingId: 'pinned-id'}),
  inspectSessionContainer: () => ({known: true, containerId: 'pinned-id'}),
- verifyStoppedSessionContainerForReplacement: () => false,
+ verifySessionContainerForReplacement: () => false,
  ensureClipboard: async () => null, validateClipboard: async selected => selected,
  clipboardPortFile: () => '/owned/clipboard.port', clipboardConnection: () => ({}),
  assertReadable: () => undefined, worktreeMounts: () => [], containerName: () => 'ccc-isolated-exec',
@@ -271,7 +271,7 @@ const ports = {
    return {lockFile: claim, existingId: reused ? target : null};
  },
  inspectSessionContainer: () => ({known: true, containerId: reused ? target : null}),
- verifyStoppedSessionContainerForReplacement: () => false,
+ verifySessionContainerForReplacement: () => false,
  ensureClipboard: async () => null, validateClipboard: async selected => selected,
  clipboardPortFile: () => join(root, 'clipboard.port'), clipboardConnection: () => ({}),
  assertReadable: () => undefined, worktreeMounts: () => [], containerName: () => 'ccc-isolated-library',

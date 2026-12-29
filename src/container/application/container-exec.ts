@@ -47,6 +47,28 @@ export async function attachContainerExecClipboardImage<Prepared>(projectPath: s
     return attached.args;
 }
 
+const containerPrefix = (projectId: string, profile?: string) => profile ? `${projectId}--p--${profile}` : projectId;
+
+/** The Git folders outside of a worktree that Git needs there. */
+function readableWorktreeMounts(fullPath: string, worktreeWorkspace: boolean, projectId: string, ports: Pick<ContainerExecPorts<never>, "worktreeMounts" | "assertReadable">) {
+    const mounts = ports.worktreeMounts(fullPath, worktreeWorkspace, `/project/${projectId}`);
+    ports.assertReadable(mounts.map(mount => mount.hostPath));
+    return mounts;
+}
+
+/** Throws whatever would keep `exec` from making a new container for this project. For whoever removes the old one before `exec`. */
+export async function assertNewContainerCanStart(projectPath: string, profile: string | undefined, ports: Pick<ContainerExecPorts<never>, "ensureRuntime" | "resolveProject"
+    | "assertReadable" | "ensureDirectories" | "projectId" | "isWorktreeWorkspace" | "familyLock" | "assertWorkspace" | "worktreeMounts" | "prepareContainer" | "stateLock" | "lifecycleLock">): Promise<void> {
+    ports.ensureRuntime();
+    const fullPath = ports.resolveProject(projectPath), projectId = ports.projectId(fullPath), worktreeWorkspace = ports.isWorktreeWorkspace(fullPath);
+    ports.assertReadable([fullPath]);
+    if (worktreeWorkspace) await ports.familyLock(projectId, async () => { ports.assertWorkspace(fullPath); });
+    const mounts = readableWorktreeMounts(fullPath, worktreeWorkspace, projectId, ports);
+    const startup = ports.prepareContainer();
+    await ports.stateLock(bindGuard => ports.lifecycleLock(containerPrefix(projectId, profile),
+        () => { startup.tryNewOne(fullPath, () => { ports.ensureDirectories(profile); }, { ...(mounts.length ? { mounts } : {}), profile, bindGuard }); }));
+}
+
 export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared>) {
     async function exec(
         projectPath: string,
@@ -113,20 +135,14 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
             const clipboardMountPath = clipboardSelection?.generation
                 ? ports.clipboardPortFile() : clipboardSelection?.portFile;
 
-            // Detect worktree mounts (source .git directories needed for git operations)
-            const worktreeMounts = ports.worktreeMounts(
-                fullPath,
-                worktreeWorkspace,
-                `/project/${projectId}`,
-            );
-            ports.assertReadable(worktreeMounts.map(mount => mount.hostPath));
+            const worktreeMounts = readableWorktreeMounts(fullPath, worktreeWorkspace, projectId, ports);
             if (ports.debugEnabled() && worktreeMounts.length > 0) ports.report({ kind: "mounts-debug", mounts: worktreeMounts });
 
             // Single docker inspect to get container status (replaces 3-4 separate docker commands)
             const targetContainer = ports.containerName(fullPath, profile);
             ports.report({ kind: "progress", phase: "checking" });
             const containerStatus = ports.containerStatus(targetContainer);
-            const sessionContainerPrefix = profile ? `${projectId}--p--${profile}` : projectId;
+            const sessionContainerPrefix = containerPrefix(projectId, profile);
             // Start or get container (with extra mounts for worktree workspaces)
             if (!containerStatus.running) ports.report({ kind: "progress", phase: "starting" });
             ports.report({ kind: "progress", phase: "broker" });
@@ -137,7 +153,7 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
             const recreateInsideLifecycleLock = (recreate: () => void, bindGuard: RuntimeBindGuard) => {
                 if (requiresLiveVerification) {
                     const oldId = containerStatus.containerId;
-                    if (!oldId || !ports.verifyStoppedSessionContainerForReplacement(fullPath, profile, oldId, bindGuard)) return false;
+                    if (!oldId || !ports.verifySessionContainerForReplacement(fullPath, oldId, bindGuard, invocationStartedContainers.has(oldId))) return false;
                     requiresLiveVerification = false;
                 }
                 const blockedReason = containerExecReplacementBlockReason(
@@ -323,7 +339,7 @@ export function createContainerExec<Prepared>(ports: ContainerExecPorts<Prepared
                     if (!(error instanceof ContainerReplacementUnapprovedError)) throw error;
                     // No lock is held here: other terminals go on while the user thinks.
                     const answer = options.interactive === false ? undefined : await ports.askReplacement(error.replacement);
-                    if (!answer) throw new ContainerReplacementDeclinedError(replacementDeclined(error.replacement, answer === false, ports.runtime(), ports.startCommand(fullPath, profile)));
+                    if (!answer) throw new ContainerReplacementDeclinedError(replacementDeclined(error.replacement, answer === false, ports.runtime(), ports.startCommand(fullPath, profile)), error.replacement.reason);
                     approvedReplacement = error.replacement.containerId;
                 }
             }

@@ -354,6 +354,50 @@ describe.skipIf(windows)("what lies next to a hook", () => {
         expect(new Set(log())).toEqual(new Set(["old","one","two","three","four"]));
     });
 
+    it("expects the line ends of Git for a hook that a rebase writes again, whatever they were before", async () => {
+        save("a","1\n"); husky(); box.put(".husky/prepare-commit-msg","echo old >> log #\n");
+        colleague(() => box.put("a","theirs\n"));
+        box.put(".husky/prepare-commit-msg","echo mine >> log #\n"); box.git("add","-A"); box.git("commit","-qm","hook"); save("b","1\n");
+        box.git("config","core.autocrlf","true");
+        await allow(); rmSync(join(box.root,"log"),{force:true});
+        const own = box.get(".husky/prepare-commit-msg");
+        await agree(requests[1]);
+        expect((await f.go(requests[1])).state).toBe("done");
+        expect([own.includes("\r"),box.get(".husky/prepare-commit-msg")]).toEqual([false,own.replaceAll("\n","\r\n")]);
+        expect([box.git("log","--format=%s","-2").split("\n"),box.git("status","--porcelain"),new Set(log())]).toEqual([["b","hook"],"",new Set(["old","mine"])]);
+    });
+
+    it("rebases over any number of commits that change only hooks which do not run then", async () => {
+        save("a","1\n"); box.git("config","core.hooksPath","hooks"); box.put(".gitignore","log\n");
+        plant("pre-commit","#!/bin/sh\n" + says("old"),"hooks");
+        colleague(() => box.put("a","theirs\n"));
+        for (let n = 0; n < 21; n++) { plant("pre-commit","#!/bin/sh\n" + says(String(n)),"hooks"); box.git("commit","-qam",String(n)); }
+        await allow();
+        expect((await f.go(requests[1])).state).toBe("done");
+        expect([box.get("a"),box.git("log","-1","--format=%s"),box.git("status","--porcelain")]).toEqual(["theirs\n","20",""]);
+        // One that runs then is there for a while only.
+        box.git("switch","-qc","more","HEAD"); plant("prepare-commit-msg","#!/bin/sh\n","hooks"); box.git("add","-A"); box.git("commit","-qm","brings");
+        box.git("rm","-q","hooks/prepare-commit-msg"); box.git("commit","-qm","removes");
+        box.git("switch","-q","theirs"); save("later","1\n"); box.git("switch","-q","more");
+        expect(await code(f.go(requests[1]))).toBe("hooks");
+    });
+
+    it("asks before a skip about what the next commits bring, and goes on without the hook of the one that is left out", async () => {
+        save("a","1\n"); husky(); box.put(".husky/prepare-commit-msg",says("old"));
+        colleague(() => box.put("a","theirs\n"));
+        box.put("a","mine\n"); box.put(".husky/prepare-commit-msg",says("left")); box.put(".husky/pre-push",says("out")); box.git("add","-A"); box.git("commit","-qm","skipped");
+        save("b","1\n"); box.put(".husky/commit-msg",says("next")); box.git("add","-A"); box.git("commit","-qm","next"); save("c","1\n");
+        await allow();
+        await agree(requests[1]);
+        expect((await f.go(requests[1])).state).toBe("conflict");
+        rmSync(join(box.root,"log"),{force:true});
+        const skip: Request = {kind:"skip"};
+        if ((await f.preview(skip)).blocked) await agree(skip);
+        expect((await f.go(skip)).state).toBe("done");
+        expect(box.git("log","--format=%s","-4").split("\n")).toEqual(["c","next","b","own"]);
+        expect([new Set(log()),existsSync(join(box.root,".husky/pre-push")),(await f.status()).untrusted,box.git("status","--porcelain"),left()]).toEqual([new Set(["old"]),false,undefined,"",[]]);
+    });
+
     it("does not begin a rebase that it could not go on with", async () => {
         save("a","1\n"); husky(); box.put(".husky/prepare-commit-msg",says("old"));
         colleague(() => writeFileSync(join(box.root,".husky/prepare-commit-msg"),Buffer.from("exit 0\n\0")));

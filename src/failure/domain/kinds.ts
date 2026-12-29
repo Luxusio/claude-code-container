@@ -15,7 +15,7 @@ export const codes = {
             "upload-incomplete","url-invalid"],
     state:["aborted","account-unidentified","agents-unavailable","archived","beginning","branch-in-use","busy","cancelled","changed","changing","confirm",
         "conflict","conflicts",
-        "container","container-unverified","conversation-account","conversation-gone","conversation-open","conversation-unknown","dirty","disabled","diverged","elsewhere","ended",
+        "container","container-restart","container-unverified","conversation-account","conversation-gone","conversation-open","conversation-unknown","dirty","disabled","diverged","elsewhere","ended",
         "environment-not-ready","environment-running","exists","exited","plugin-missing","plugin-replaced","plugin-stopped",
         "fetch-first","file-missing","file-readonly","file-shared","file-unreadable","files-changed","filter-local","folder-in-use","folder-in-way",
         "folder-missing","folder-readonly","folder-replaced","gone","held","here","hidden","history-full","hooks","in-use","inbox-full","input-order",

@@ -40,7 +40,7 @@ import { createContainerSocketAccess } from "./container/application/container-s
 import { createOrderedCodexConfigPreparation } from "./credentials/application/codex-config-preparation.js";
 import type { CodexConfigPreparationObservation, CodexConfigPreparationResult } from "./codex/ports/codex-config-preparation.js";
 import { createCodexHostAccessRestoration } from "./credentials/application/codex-host-access.js";
-import { createNativeContainerExistingLifecycle } from "./container/composition/container-existing-lifecycle.js";
+import { createNativeContainerExistingLifecycle, tryContainer } from "./container/composition/container-existing-lifecycle.js";
 import { createNativeContainerCreateLifecycle } from "./container/composition/container-create-lifecycle.js";
 import { containerInspectExplicitlyNotFound } from "./container/adapters/container-create-lifecycle.js";
 import { createNativeContainerDestructiveLifecycle } from "./container/composition/container-destructive-lifecycle.js";
@@ -476,6 +476,12 @@ export function buildDockerRunArgs(opts: DockerRunArgsOptions): string[] {
     }
     args.push("--label", `${SHAPE_LABEL}=${CONTAINER_SHAPE}`, plan.imageName);
     return args;
+}
+
+/** The same container, only that it ends at once, leaves nothing behind and is nobody's: without its name and labels no CCC takes it for one of a project. */
+export function trialArgs(args: readonly string[]): string[] {
+    const image = args[args.length - 1], kept = args.slice(1, -1).filter((arg, i, all) => arg !== "-d" && ![arg, all[i - 1]].some(one => one === "--name" || one === "--label"));
+    return ["run", "--rm", "--pull", "never", ...kept, "--entrypoint", "/bin/true", image];
 }
 
 export function isLabRunnerProfile(profile?: string): boolean {
@@ -1481,16 +1487,19 @@ export function prepareProjectContainerStartup(existing?: string) {
         const base = typeof own === "string" ? undefined : ensureCurrentImage();
         const imageId = base === undefined ? normalizeImageId(own as string) : ensureIdentityImage(base, identity);
         const helpers = new Map<string, Array<() => void>>();
+        const held = (onlyTry: boolean, args: Parameters<typeof startProjectContainer>) => runWithNativeRuntimeInvocation(invocation, () => {
+            const startHeld = (guard: RuntimeBindGuard) => {
+                helpers.clear();
+                return startProjectContainerLocked({ identity, imageId, helpers, onlyTry }, guard, ...args);
+            };
+            const bindGuard = args[2]?.bindGuard;
+            return bindGuard ? startHeld(bindGuard)
+                : withRuntimeBindGuard(cccHome(), startHeld, { waitMs: 0 });
+        });
         return {
-            start: (...args: Parameters<typeof startProjectContainer>) => runWithNativeRuntimeInvocation(invocation, () => {
-                const startHeld = (guard: RuntimeBindGuard) => {
-                    helpers.clear();
-                    return startProjectContainerLocked({ identity, imageId, helpers }, guard, ...args);
-                };
-                const bindGuard = args[2]?.bindGuard;
-                return bindGuard ? startHeld(bindGuard)
-                    : withRuntimeBindGuard(cccHome(), startHeld, { waitMs: 0 });
-            }),
+            start: (...args: Parameters<typeof startProjectContainer>) => held(false, args),
+            /** Throws unless a new container of this project could start now. The one that is there stays as it is. */
+            tryNewOne: (...args: Parameters<typeof startProjectContainer>) => { held(true, args); },
             initialize: (id: string) => runWithNativeRuntimeInvocation(invocation, () => {
                 const pending = helpers.get(id);
                 if (!pending) throw new Error("Container initialization has no exact startup identity.");
@@ -1550,7 +1559,7 @@ function earlierAgentPlace(source: string, container: Record<string, unknown>, d
 type ProjectContainerStartup = (projectPath: string, ensureDirs: () => void, options?: ProjectContainerStartOptions) => string;
 
 function startProjectContainerLocked(
-    prepared: { identity: ContainerUserIdentity; imageId: string; helpers: Map<string, Array<() => void>> },
+    prepared: { identity: ContainerUserIdentity; imageId: string; helpers: Map<string, Array<() => void>>; onlyTry: boolean },
     bindGuard: RuntimeBindGuard,
     projectPath: string,
     ensureDirs: () => void,
@@ -1766,6 +1775,8 @@ function startProjectContainerLocked(
     const previousMounts = (previousContainer?.Mounts ?? []) as Array<{ Destination?: unknown; Source?: unknown } | null>;
     const previousDestinations = new Set(previousMounts.map(mount => mount?.Destination));
     const missing = previousContainer ? requiredMounts.filter(mount => mount.sourceProof?.kind === "filesystem" && !previousDestinations.has(mount.containerPath)) : [];
+    // An earlier version made it with one folder for all device records, and it goes on with that one.
+    const deviceRecordsInside = previousContainer !== null && !previousDestinations.has(CONTAINER_DEVICES_CONTAINER_DIR);
     const attachable = missing.filter(mount => projectBinds.includes(mount));
     if (attachable.length && (labels[FOLDERS_LABEL] === ATTACHED || canAttachFolders(imageId))) later = attachable;
     const sourceAt = (containerPath: string) => previousMounts.find(mount => mount?.Destination === containerPath)?.Source;
@@ -1775,7 +1786,7 @@ function startProjectContainerLocked(
         : earlierAgentPlace(agentPath, previousContainer!, runtimeInfo.dockerDesktop, ownPaths);
     const alreadyRunning = (previousContainer?.State as { Running?: boolean } | undefined)?.Running === true;
     // While it runs, the link says which agent it was started with.
-    if (!alreadyRunning) pointAgent();
+    if (!alreadyRunning && !prepared.onlyTry) pointAgent();
     // One that an earlier version made goes on with the folders of the tools that it shares with this computer, and gets nothing else.
     const sharedTools = sharesTools ? credentialMounts.flatMap(({ containerPath, shared }) => shared ? [{ hostPath: shared, containerPath }] : []) : [];
     if (sharedTools.length) recordContainerFolders(sharedTools.map(mount => mount.hostPath));
@@ -1789,7 +1800,7 @@ function startProjectContainerLocked(
             agentNote = "This container still has the SSH agent of an earlier login. It gets the one of this login at its next start, after the last session in it has ended.";
         }
     }
-    if (agentPlace && !alreadyRunning && process.platform !== "darwin" && agentPath !== sshAgentSocket) {
+    if (agentPlace && !prepared.onlyTry && !alreadyRunning && process.platform !== "darwin" && agentPath !== sshAgentSocket) {
         takeStandInAway = standInForAgent(agentPlace, agentLink ? sshAgentSocket : null);
     }
     const assertNewContainerCanBeChecked = () => assertBindSourcesCanBeProved(requiredOf(!managerSocket && canAttachFolders(imageId)));
@@ -1852,7 +1863,8 @@ function startProjectContainerLocked(
             engineSocketAllowed: managerSocket,
             mounts: requiredMounts.map(mount => {
                 const shared = sharedTools.find(tool => tool.containerPath === mount.containerPath);
-                return shared ? filesystemBind(shared.hostPath, shared.containerPath, false) : mount;
+                return shared ? filesystemBind(shared.hostPath, shared.containerPath, false)
+                    : deviceRecordsInside && mount.containerPath === `/home/ccc/.ccc/devices/owners/${currentDeviceLabOwnerId}` ? { ...mount, readonly: false } : mount;
             }),
             earlier: [
                 known(hostSshPath, "/home/ccc/.ssh", true),
@@ -1865,6 +1877,52 @@ function startProjectContainerLocked(
             canExecContainer, currentImageId: proofImage, retry: withBoundedVerificationRetry,
             needsHostNetwork,
         }));
+    const newContainerArgs = (asked: Pick<DockerRunArgsOptions, "foldersLater" | "sshAgentSocket">) => {
+        // CCC_DISABLE_PROXY is the escape hatch when the runtime-detect
+        // heuristics get it wrong (exotic VPN/networking setups, mirrored
+        // mode we failed to recognize, etc). Without the proxy only the host
+        // network can reach host services on localhost, so it also keeps that.
+        const proxyEnabled = (process.platform !== "linux" || isContainerHostRemote()) && process.env.CCC_DISABLE_PROXY !== "1";
+        return buildDockerRunArgs({
+            containerName,
+            fullPath,
+            projectMountPath,
+            profile,
+            credentialMounts,
+            gitIdentityMounts,
+            claudeJsonFile: getClaudeJsonFile(profile),
+            miseVolumeName,
+            codexPackagesVolumeName,
+            identity,
+            pidsLimit: CONTAINER_PID_LIMIT,
+            imageName: imageId,
+            hostSshDir,
+            managerSocket, sshAgentLabel: ownPaths && runtimeInfo.dockerDesktop,
+            extraMounts: preparedExtraMounts,
+            projectMountIdentity,
+            labRunner,
+            deviceLabStateHostDir,
+            containerDevicesHostDir: preparedDeviceLabSources.containerRoot.path,
+            deviceLabOwnerId: currentDeviceLabOwnerId,
+            deviceLabOwnerAuthFile: currentDeviceLabOwnerAuthFile,
+            deviceLabMountIdentity: preparedDeviceLabSources.contractIdentity,
+            proxyEnabled,
+            isolatedNetwork: proxyEnabled && getRuntimeInfo().runtime === "docker" ? ensureIsolatedNetwork(runtimeSpawnSync) : undefined,
+            containerHostRemote: process.platform !== "linux" || isContainerHostRemote(),
+            ...asked,
+        });
+    };
+    const tryNewOne = (run: (args: readonly string[], answered: () => void) => void) => {
+        assertNewContainerCanBeChecked();
+        // The folders of the project come later in a real one, but by the same way out of this computer. A link to the agent belongs to the container that is there.
+        const args = trialArgs(newContainerArgs({ foldersLater: false, sshAgentSocket: presentAgent }));
+        const creation = beginRuntimeBindCreation(bindGuard, getRuntimeInvocation());
+        run(args, () => { settleRuntimeBindCreation(bindGuard, creation); });
+    };
+    if (prepared.onlyTry) {
+        tryNewOne((args, answered) => { tryContainer(bindNativeRuntimeInvocation(getRuntimeInvocation()), args, answered); });
+        return containerName;
+    }
     const existingContainer = createNativeContainerExistingLifecycle({
         // Found above, and the lock that keeps every CCC from replacing it has been held since.
         listContainer: () => listedContainer,
@@ -1899,7 +1957,7 @@ function startProjectContainerLocked(
             return undefined;
         },
         beforeRemove: () => { assertNewContainerCanBeChecked(); prepareRetainedState(); },
-        imageId,
+        tryNewOne,
         projectPath: fullPath,
         profile,
     });
@@ -1917,12 +1975,20 @@ function startProjectContainerLocked(
     } finally { takeStandInAway?.(); }
     if (existingLifecycle.kind === "joined") {
         if (agentNote) console.error(`[ccc] ${agentNote}`);
+        // Its device tools keep their own records in it. The folder around this place belongs to root there.
+        if (deviceRecordsInside) queueHelper(existingLifecycle.containerId, (id) => {
+            const made = runtimeSpawnSync(["exec", "--user", "root", id, "install", "-d", "-m", "0700", "-o", "ccc", "-g", "ccc", CONTAINER_DEVICES_CONTAINER_DIR],
+                { stdio: "ignore", timeout: 15_000 });
+            if (made.status !== 0) console.error("[ccc] WARNING: device tools in this container cannot keep records of devices they start themselves.");
+        });
         const madeBy = labels["ccc.cli.version"];
         if (sharedTools.length) noteSharedTools(projectId, profile);
         tellOnce(containerName, existingLifecycle.containerId, olderContainerNote({
             madeBy: typeof madeBy === "string" ? madeBy : undefined, version: CLI_VERSION,
             sharedTools: sharedTools.length > 0, cutOff: needsHostNetwork && (previousContainer?.HostConfig as { NetworkMode?: unknown } | undefined)?.NetworkMode === ISOLATED_NETWORK,
             withoutDocker: managerSocket && !previousDestinations.has(CONTAINER_MANAGER_SOCKET),
+            otherKvmGroup: labRunner.status === "ready" && labRunner.kvmGroupId !== undefined
+                && !((previousContainer?.HostConfig as { GroupAdd?: unknown[] | null } | undefined)?.GroupAdd ?? []).map(String).includes(String(labRunner.kvmGroupId)),
             without: missing.filter(mount => !later.includes(mount)).map(mount => mount.hostPath).filter(path => !path.startsWith(join(cccHome(), "/"))),
         }));
         return containerName;
@@ -1980,39 +2046,7 @@ function startProjectContainerLocked(
         prepareRunArgs: () => {
             beforeMutation();
             pointAgent();
-            // CCC_DISABLE_PROXY is the escape hatch when the runtime-detect
-            // heuristics get it wrong (exotic VPN/networking setups, mirrored
-            // mode we failed to recognize, etc). Without the proxy only the host
-            // network can reach host services on localhost, so it also keeps that.
-            const proxyEnabled = (process.platform !== "linux" || isContainerHostRemote()) && process.env.CCC_DISABLE_PROXY !== "1";
-            const runArgs = buildDockerRunArgs({
-                containerName,
-                fullPath,
-                projectMountPath,
-                foldersLater,
-                profile,
-                credentialMounts,
-                gitIdentityMounts,
-                claudeJsonFile: getClaudeJsonFile(profile),
-                miseVolumeName,
-                codexPackagesVolumeName,
-                identity,
-                pidsLimit: CONTAINER_PID_LIMIT,
-                imageName: imageId,
-                hostSshDir,
-                managerSocket, sshAgentSocket, sshAgentLabel: ownPaths && runtimeInfo.dockerDesktop,
-                extraMounts: preparedExtraMounts,
-                projectMountIdentity,
-                labRunner,
-                deviceLabStateHostDir,
-                containerDevicesHostDir: preparedDeviceLabSources.containerRoot.path,
-                deviceLabOwnerId: currentDeviceLabOwnerId,
-                deviceLabOwnerAuthFile: currentDeviceLabOwnerAuthFile,
-                deviceLabMountIdentity: preparedDeviceLabSources.contractIdentity,
-                proxyEnabled,
-                isolatedNetwork: proxyEnabled && getRuntimeInfo().runtime === "docker" ? ensureIsolatedNetwork(runtimeSpawnSync) : undefined,
-                containerHostRemote: process.platform !== "linux" || isContainerHostRemote(),
-            });
+            const runArgs = newContainerArgs({ foldersLater, sshAgentSocket });
             creation = beginRuntimeBindCreation(bindGuard, getRuntimeInvocation());
             return runArgs;
         },

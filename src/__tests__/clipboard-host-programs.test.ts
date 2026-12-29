@@ -138,10 +138,11 @@ describe.skipIf(process.platform === "win32")("the server", () => {
         try { expect((await ask("/clipboard/image/png")).status).toBe(204); } finally { await end(); }
     });
     it.each([[20, 200], [33, 204]])("darwin gives a picture of %i MB with status %i, and always the text beside it", async (size, status) => {
-        const { ask, end } = await serve("darwin", { ...programs, osascript: `case "$*" in *file-url*) exit 1;; esac; printf '«data PNGf'; head -c "$(cat "$HOME/size")" /dev/zero | LC_ALL=C tr '\\0' 4; printf '»'` });
+        const { ask, end } = await serve("darwin", { ...programs, osascript: `case "$*" in *file-url*) exit 1;; esac; cat "$HOME/answer"` });
         writeFileSync(clipboard(), "caption");
         try {
-            writeFileSync(join(folder, "size"), String(2 * size * 1024 * 1024));
+            // Made here, as the programs of a Mac need longer for that than CCC waits.
+            writeFileSync(join(folder, "answer"), "«data PNGf" + "4".repeat(2 * size * 1024 * 1024) + "»");
             const picture = await ask("/clipboard/image/png");
             expect([picture.status, (await picture.arrayBuffer()).byteLength]).toEqual([status, status === 200 ? size * 1024 * 1024 : 0]);
             expect(await (await ask("/clipboard/text")).text()).toBe("caption");
