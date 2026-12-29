@@ -7,7 +7,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
-import { alive, delay, task, until, windows } from "./kit.mjs";
+import { alive, delay, kill, task, until, windows } from "./kit.mjs";
 
 const {show,sessions} = createRequire(import.meta.url)("../real-tests/page-moves.cjs");
 const began = Date.now(), end = began + ((Number(process.env.DAILY_MINUTES) || 15) - 6) * 60_000, restartEvery = Number(process.env.G55_RESTART || 20) * 60_000, idleFor = Number(process.env.G55_IDLE || 12) * 60_000;
@@ -138,7 +138,9 @@ await task("G55","몇 시간 동안 터미널과 대화",async t => {
     async function shell(name) {
         const tag = name + round, ends = windows && name === "ps" ? ";" : "&&";
         await go(name);
-        await act(name + " types and composes",async () => { await k().type("echo "); await compose(["ㅎ","하","한"],["ㄱ","그","글"]); await enter(" " + tag); await line("한글 " + tag); });
+        await act(name + " types and composes",async () => { await k().type("echo "); await compose(["ㅎ","하","한"],["ㄱ","그","글"]); await enter(" " + tag);
+            // PowerShell prints every word on a line of its own.
+            await line(ends === ";" ? tag : "한글 " + tag); });
         await act(name + " key",async () => { await prompt(); const before = (await rows()).findLast(r => r.trim()).trim(); let text = ""; for (const c of "echo abcdefgh") { const from = Date.now(); text += c; await k().type(c); await until(async () => ((await rows()).findLast(r => r.trim()) ?? "").trim().endsWith(text.trim()),"the key " + c,5000); if (c !== " ") measure("key " + name,Date.now() - from); } await k().press("Enter"); await line("abcdefgh"); void before; });
         await act(name + " several pasted lines",async () => { const three = [1,2,3].map(n => `echo 줄${n}-${tag}`); await paste(three.join("\n") + "\n"); if (!windows) { await delay(400); await k().press("Enter"); } await line("줄3-" + tag); const got = (await rows()).map(r => r.trim()).filter(r => /^줄\d-/.test(r) && r.endsWith(tag)); assert.deepEqual(got,[1,2,3].map(n => `줄${n}-${tag}`)); });
         await act(name + " Ctrl+C in a program",async () => { await prompt(); await enter("node wait.js " + tag); await line("WAITING " + tag); await k().press("Control+c"); await until(async () => (await rows()).some(r => r.trim().endsWith("STOPPED " + tag) && !r.includes("node")),"it stops",8000); await prompt(); });
@@ -151,7 +153,7 @@ await task("G55","몇 시간 동안 터미널과 대화",async t => {
         });
         for (const [width,height] of [[900,600],[1360,900]]) await act(name + " size",async () => {
             await page.setViewportSize({width,height}); await delay(1200); const mark = tag + "w" + width; await enter("node size.js " + mark);
-            const [,cols,high] = await until(async () => new RegExp("SIZE " + mark + " (\\d+)x(\\d+)").exec(await t.screen(page)),"the size"); const shown = await page.locator(stage + " .xterm-rows > div").count();
+            const [,cols,high] = await until(async () => new RegExp("SIZE " + mark + " (\\d+)x(\\d+)").exec(await t.screen(page)),"the size"); await line(`SIZE ${mark} ${cols}x${high}`,2000); const shown = await page.locator(stage + " .xterm-rows > div").count();
             assert.equal(Number(high),shown,"the program has " + high + " rows, the page " + shown); sizes[width] ??= cols; assert.equal(cols,sizes[width],"columns at a width of " + width);
         });
         await page.setViewportSize({width:1360,height:900});
@@ -186,6 +188,8 @@ await task("G55","몇 시간 동안 터미널과 대화",async t => {
     /** What runs, one line each round. */
     let first;
     async function ledger(left) {
+        const quiet = left.find(([kind]) => kind === "quiet")?.[1];
+        if (quiet) { console.log("  the program left behind " + (alive(quiet) ? "runs" : "is gone")); if (alive(quiet)) { kill(quiet); await delay(2500); } }
         const all = programs(), serverPid = t.server()?.identity?.pid ?? t.server()?.pid, ownerPid = t.owner()?.identity?.pid ?? t.owner()?.pid, by = new Map(all.map(p => [p.pid,p]));
         const consoles = all.filter(p => /^(openconsole|conhost)/i.test(p.name)), ours = consoles.filter(p => p.parent === ownerPid), kinds = {};
         for (const p of t.running().map(r => by.get(r.pid)).filter(Boolean).concat(consoles)) { const what = p.pid === serverPid ? "SERVER" : p.pid === ownerPid ? "OWNER" : p.name.replace(/\.exe$/i,""); const e = kinds[what] ??= {n:0,h:0,t:0,mb:0,seen:new Set()}; if (e.seen.has(p.pid)) continue; e.seen.add(p.pid); e.n++; e.h += p.handles; e.t += p.threads; e.mb += p.mb; }
@@ -199,7 +203,7 @@ await task("G55","몇 시간 동안 터미널과 대화",async t => {
         const orphans = all.filter(p => p.pid !== process.pid && !by.has(p.parent) && /^(openconsole|conhost|node|cmd|powershell|claude|codex|sh|bash)/i.test(p.name) && (p.command.includes(t.home) || /openconsole|conhost/i.test(p.name)));
         if (orphans.length) console.log("  without a parent: " + orphans.map(p => `${p.pid} ${p.name} ${p.command.slice(-90)}`).join(" ; ").slice(0,900));
         if (round <= 1 || round % 8 === 0) for (const p of [by.get(serverPid),by.get(ownerPid),...under(ownerPid)].filter(Boolean)) console.log(`    ${p.pid} < ${p.parent} ${p.name} ${p.handles}h ${p.threads}t ${p.mb}MB ${p.command.replaceAll(t.home,"~").slice(0,110)}`);
-        for (const [kind,pid] of left) if (pid) { const is = alive(pid); console.log(`  left behind (${kind}): ${pid} ${is ? "STILL RUNS" : "gone"}`); if (is && kind !== "quiet" && kind !== "noisy") await act("a closed session ends its program",() => assert.fail(pid + " still runs")); }
+        for (const [kind,pid] of left) if (pid) { const is = alive(pid); console.log(`  left behind (${kind}): ${pid} ${is ? "STILL RUNS" : "gone"}`); if (is && kind !== "closed") { kill(pid); await delay(1500); } if (is && kind !== "quiet" && kind !== "noisy") await act("a closed session ends its program",() => assert.fail(pid + " still runs")); }
         first ??= now;
         await act("one console for each terminal",() => { if (windows) assert.equal(ours.length,running,`${ours.length} consoles for ${running} running sessions: ${ours.map(p => p.pid).join()}`); });
         return now;
@@ -210,6 +214,7 @@ await task("G55","몇 시간 동안 터미널과 대화",async t => {
         await go("cmd"); const before = (await t.screen(page)).trim(), url = server.url;
         await server.stop(); await delay(4000); server = await t.serve(project); restarted = Date.now();
         console.log("     the address is " + (server.url === url ? "the same" : "another one"));
+        const from = Date.now(); await act("the page finds the server again",() => until(() => list().then(l => l.length,() => 0),"the sessions again",15000)); measure("page is back",Date.now() - from);
         await act("the terminal is the same after a restart",async () => { await until(async () => (await t.screen(page)).trim() === before,"the screen from before",20000); });
         await act("cmd goes on after a restart",async () => { await go("cmd"); await enter("echo back" + restarts); await line("back" + restarts); });
         await act("claude after a restart",async () => { await go("claude"); await log().getByText("답: 오래 걸리는 일 r" + restarts,{exact:true}).waitFor({timeout:40000}); await whole("claude"); });
