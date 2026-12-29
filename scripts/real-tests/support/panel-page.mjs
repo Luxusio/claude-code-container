@@ -25,7 +25,7 @@ import { createProjectTalk } from "./web/threads/view";
 import { h } from "./web/ui/element";
 import { toast } from "./web/ui";
 
-const calls = [], said = [], failures = [], listeners = new Set(), rules = new Map(), opened = [], connected = new Set();
+const calls = [], said = [], failures = [], listeners = new Set(), rules = new Map(), opened = [], connected = new Set(), drawn = new Set();
 let number = 0;
 const problem = ({code = "refused",text = "안 됩니다.",kind = "state",uncertain = false,details},action,params) => new RequestError(code,text,details,{kind,uncertain,action,about:aboutOf(params)});
 function send(action,params = {},signal) {
@@ -63,12 +63,23 @@ globalThis.t = {calls,said,failures,opened,agrees:true,
     state(next) { state = {...state,...next}; },
     /** The panels hear that the state is another one. */
     changed() { for (const listener of [...heard]) listener(); },
+    /** The page has read its list of projects. */
+    projects() { for (const listener of [...heard]) listener(); },
     /** What it answers from now on. A text that begins with "=>" is a function of the question. */
     on(action,rule) { rules.set(action,typeof rule.answer === "string" && rule.answer.startsWith("=>") ? {answer:new Function("asked","return " + rule.answer.slice(2))} : rule); },
     answer(number,value) { const call = calls.find(c => c.number === number); call.open = false; call.done(value); },
     fail(number,how) { const call = calls.find(c => c.number === number); call.open = false; call.failed(how); },
     tell(type,event = {}) { for (const {types,handle} of [...listeners]) if (types.some(t => t === type || t.endsWith("*") && type.startsWith(t.slice(0,-1)))) handle([{sequence:1,at:Date.now(),type,...event}],false); },
     async panel(id,scope) { host = createHost([...panels,...workspacePanels].find(p => p.id === id),root,app,scope); host.setVisible(true); await host.ready; },
+    /** Another panel below the first, for two that work together. */
+    async beside(id,scope) {
+        const area = h("div"), other = createHost([...panels,...workspacePanels].find(p => p.id === id),area,app,scope);
+        root.style.bottom = "50%";
+        area.style.cssText = "position:fixed;inset:50% 0 0";
+        document.body.append(area);
+        other.setVisible(true);
+        await other.ready;
+    },
     /** The menu of the page above the panel asks for this. */
     edit:() => homes().edit(),
     /** What the plus button beside its name offers. */
@@ -155,7 +166,7 @@ export async function openPanels(browser) {
         const t = name => (...given) => page.evaluate(([to,all]) => globalThis.t[to](...all),[name,given]);
         /** What was asked with this name, the earliest first. */
         const calls = action => page.evaluate(wanted => globalThis.t.calls.filter(c => c.action === wanted).map(({number,params,open,gone}) => ({number,params,open:!!open,gone:!!gone})),action);
-        return {page,errors,calls,...Object.fromEntries(["state","on","answer","fail","tell","panel","edit","add","put","scope","visible","close","dirty","talk","talkOf","threads","sidebar","go","toast","pluginView","terminal","newSession","newProject","relink","row","dock","dockOpen","settings","leaveMenu","bell","changed","surface"].map(name => [name,t(name)])),
+        return {page,errors,calls,...Object.fromEntries(["state","on","answer","fail","tell","panel","edit","add","put","scope","visible","close","dirty","talk","talkOf","threads","sidebar","go","toast","pluginView","terminal","newSession","newProject","relink","row","dock","dockOpen","settings","leaveMenu","bell","changed","surface","beside","projects"].map(name => [name,t(name)])),
             said:() => page.evaluate(() => globalThis.t.said), failures:() => page.evaluate(() => globalThis.t.failures), opened:() => page.evaluate(() => globalThis.t.opened),
             agrees:yes => page.evaluate(value => { globalThis.t.agrees = value; },yes),
             /** The next one that waits for its answer. */

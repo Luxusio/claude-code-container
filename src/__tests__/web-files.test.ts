@@ -161,8 +161,8 @@ it("opens text up to its limit and nothing else", async () => {
     writeFileSync(join(home,"a/binary"),Buffer.from([1,0,2]));
     writeFileSync(join(home,"a/latin"),Buffer.from([0xe9,0x20]));
     writeFileSync(join(home,"a/large"),"x".repeat(2 * 1024 * 1024 + 1));
-    await expect(call("fileRead",{...at,path:"binary"})).rejects.toMatchObject({code:"file-binary"});
-    await expect(call("fileRead",{...at,path:"latin"})).rejects.toMatchObject({code:"file-binary"});
+    await expect(call("fileRead",{...at,path:"binary"})).rejects.toMatchObject({code:"file-binary",details:undefined});
+    await expect(call("fileRead",{...at,path:"latin"})).rejects.toMatchObject({code:"file-binary",details:{encoding:true}});
     await expect(call("fileRead",{...at,path:"large"})).rejects.toMatchObject({code:"file-large"});
     await expect(call("fileRead",{...at,path:"none"})).rejects.toMatchObject({code:"file-missing"});
 });

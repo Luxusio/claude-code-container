@@ -1,6 +1,6 @@
 import "./files.css";
 import type { PanelModule, RequestError, Scope } from "../app/contract";
-import { explain } from "../app/errors";
+import { explain, placeOfNext, type Explained } from "../app/errors";
 import { page } from "../app/page";
 import { empty, h, iconButton, loading, notice, row, select, setOptions, type Child, setTip } from "../ui";
 import { copyName } from "./copies";
@@ -13,17 +13,29 @@ interface Shown { state: string; rows: Map<string,HTMLElement>; failed?: string 
 const watchMs = 4000;
 const codeOf = (error: unknown) => (error as RequestError).code;
 
+/** The button of the nearest entry on one side that stays. */
+function nextRow(from: ChildNode, way: "nextSibling" | "previousSibling", stay: Set<ChildNode>) {
+    for (let at = from[way]; at; at = at[way] as ChildNode | null) {
+        const button = stay.has(at as ChildNode) ? (at as HTMLElement).querySelector("button") : undefined;
+        if (button) return button;
+    }
+    return undefined;
+}
+
 /** Files of one checkout. The server decides what belongs to it. */
 export const mount: PanelModule["mount"] = (root,app,first) => {
-    let scope: Scope = first, visible = false, loaded = "", drawn = "", timer = 0;
+    /** `asked`: what the page shows. The user can look at another copy of the project here. `known`: the copy that was in the project at the last look. */
+    let scope: Scope = first, asked = first, known: string | undefined, visible = false, loaded = "", drawn = "", timer = 0;
     let abort = new AbortController();
     const shown = new WeakMap<HTMLElement,Shown>();
     const {store} = page();
     const head = h("div",{class:"file-bar"}), problem = h("div",{class:"file-problem",attrs:{"aria-live":"polite"}}), tree = h("div",{class:"file-list"});
     const name = h("strong",{class:"ui-clip"}), copies = select([],{label:"작업 사본",onchange(checkout) { scope = {...scope,checkout}; draw(); }});
-    head.append(name,copies,iconButton("refresh","파일 목록 새로고침",() => refresh(true)));
+    const reload = iconButton("refresh","파일 목록 새로고침",() => refresh(true));
+    head.append(name,copies,reload);
     root.append(h("div",{class:"files"},head,problem,tree));
 
+    const why = ({next,...text}: Explained) => notice(text,{again:() => refresh(true),next:next && {label:next.label,run:() => app.open(next.panel,placeOfNext(next))}});
     function entry(path: string, {name,kind}: Entry): HTMLElement {
         const {project,checkout} = scope;
         if (kind === "link") return h("div",{class:"link"},row({title:name,detail:"링크 · 열지 않음",tip:path}));
@@ -58,7 +70,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             const text = explain(error);
             if (!text) return;
             shown.set(target,{state:"",rows:new Map(),failed:code});
-            target.replaceChildren(notice(text,{again:() => refresh(true)}));
+            target.replaceChildren(why(text));
         }
     }
     /** Entries that are still there keep their element, so open folders, the focus and the place in the list stay. */
@@ -77,7 +89,11 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         const remark = truncated ? "처음 1,000개만 표시합니다." : entries.length ? "" : "빈 폴더입니다.";
         const all = new Set<ChildNode>([...rows.values(),...(remark ? [h("p",{class:"ui-quiet"},remark)] : [])]);
         // A row that leaves the document, even for a moment, loses the focus and the scroll position with it.
-        for (const old of [...target.childNodes]) if (!all.has(old)) old.remove();
+        const gone = [...target.childNodes].filter(old => !all.has(old)), left = gone.find(old => old.contains(document.activeElement));
+        const near = left && (nextRow(left,"nextSibling",all) ?? nextRow(left,"previousSibling",all) ?? target.previousElementSibling?.querySelector("button"));
+        for (const old of gone) old.remove();
+        // Whoever goes through the list with the keys stays at that place in it.
+        near?.focus({preventScroll:true});
         let next = target.firstChild;
         for (const element of all) if (element === next) next = next.nextSibling; else target.insertBefore(element,next);
         shown.set(target,{state,rows});
@@ -87,8 +103,10 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         const text = error === undefined ? undefined : explain(error);
         const same = text && problem.dataset.code === codeOf(error);
         if (same) return;
+        const focused = problem.contains(document.activeElement);
         problem.dataset.code = text ? codeOf(error) : "";
-        problem.replaceChildren(...(text ? [notice(text,{again:() => refresh(true)})] : []));
+        problem.replaceChildren(...(text ? [why(text)] : []));
+        if (focused) reload.focus();
     }
     function clear(...content: Child[]) {
         shown.delete(tree);
@@ -129,7 +147,12 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     }
     function draw() {
         if (!visible) return;
-        const all = store.project(scope.project)?.checkouts ?? [], own = all.find(c => c.id === scope.checkout);
+        const project = store.project(scope.project), all = project?.checkouts ?? [];
+        // It belongs to the project no more, and nobody can choose it here. One that is new is not in the store yet.
+        if (project && scope.checkout && scope.checkout === known && !all.some(c => c.id === known))
+            scope = {...scope,checkout:(all.find(c => c.id === asked.checkout) ?? all[0])?.id};
+        const own = all.find(c => c.id === scope.checkout);
+        known = own?.id;
         const state = JSON.stringify(all);
         if (state !== drawn) {
             drawn = state;
@@ -147,12 +170,13 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     return {
         setVisible(next) {
             visible = next;
-            const known = loaded;
+            const before = loaded;
             draw();
-            if (visible && known && known === loaded) void refresh();
+            if (visible && before && before === loaded) void refresh();
             watch();
         },
         setScope(next) {
+            asked = next;
             if (next.project === scope.project && next.checkout === scope.checkout) { scope = next; return; }
             abort.abort();
             clear();
