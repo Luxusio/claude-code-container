@@ -3,6 +3,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import "@xterm/xterm/css/xterm.css";
 import "./terminal.css";
+import { resizeLikeConsole } from "../../src/terminal/domain/index.js";
 import { openTabs } from "../app/client";
 import type { App, RequestError } from "../app/contract";
 import { isLetter, mac, windows } from "../app/keys";
@@ -22,7 +23,7 @@ interface Output { data: string; cursor: number; gap: boolean; missing?: {from: 
     picture?: Size & {output: string; above: number};
     /** Sizes that the program printed for, each from a place in `data` on, and the end of the output now. An earlier owner tells neither. */
     sizes?: (Size & {at: number})[]; end?: number;
-    /** Build of the Windows whose console the program runs in. That console repaints the screen itself when the size changes. */
+    /** Build of the Windows whose console the program runs in. See `resizeLikeConsole`. */
     console?: number; owner: boolean; exited: boolean; state: State; cols: number; rows: number; lease?: number; sequence?: number }
 export interface TerminalStatus { state: State | "gone" | "connecting"; owner: boolean; connected: boolean;
     /** The server has said whether this window may type. Before, `owner` says nothing about other windows. */
@@ -267,7 +268,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         if (!shown() || resizing || cursor < goal || !status.owner || status.state !== "running" || lease === undefined) return;
         const size = fitted();
         if (!size) return;
-        if (term.cols !== size.cols || term.rows !== size.rows) term.resize(size.cols,size.rows);
+        sized(size);
         const key = lease + ":" + size.cols + "x" + size.rows;
         if (key === sentSize) return;
         resizing = true;
@@ -283,7 +284,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
     function settle() {
         if (!shown() || term.buffer.active.type !== "normal") return;
         const size = fitted();
-        if (size && size.rows !== term.rows) term.resize(term.cols,size.rows);
+        if (size) sized({cols:term.cols,rows:size.rows});
     }
     /** In pixels from the top. */
     const endOf = (rows: number) => rows * (root.querySelector(".xterm-screen")?.clientHeight ?? 0) / term.rows;
@@ -318,7 +319,11 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         } catch { /* Somebody has it. The button stays. */ }
         finally { asking = false; }
     }
-    function sized({cols,rows}: Size) { if (term.cols !== cols || term.rows !== rows) term.resize(cols,rows); }
+    function sized({cols,rows}: Size) {
+        if (term.cols === cols && term.rows === rows) return;
+        if (term.options.windowsPty?.backend) resizeLikeConsole(term,cols,rows);
+        else term.resize(cols,rows);
+    }
     /** Lines are where the program put them only if the terminal had the same size then. */
     async function print(data: string, sizes: (Size & {at: number})[]) {
         let from = 0;
@@ -360,7 +365,10 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             else input.revoke(mark);
             tell({connected:true,trouble:undefined,...(current ? {owner:output.owner} : {}),...(status.state === "connecting" ? {state:output.state} : {})});
             const {picture,sizes = [],end,console:build} = output;
-            if (build !== undefined && term.options.windowsPty?.buildNumber !== build) term.options.windowsPty = {backend:"conpty",buildNumber:build};
+            if (build !== undefined && term.options.windowsPty?.buildNumber !== build) {
+                term.options.windowsPty = {backend:"conpty",buildNumber:build};
+                term.options.reflowCursorLine = true;
+            }
             if (output.gap || late) {
                 replaying = true;
                 if (end !== undefined) goal = end;
