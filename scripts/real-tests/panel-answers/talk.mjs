@@ -414,6 +414,23 @@ export const parts = {
         await field.fill("가");
         assert.equal(await height(),empty);
     },
+    async "the place in the text is the same after a look at the terminal, and when the page hides it first"(t) {
+        const {hear} = await begin(t), log = t.page.locator(".talk-log"), entries = Array.from({length:60},(_,i) => ({kind:"answer",id:"e" + i,at:i + 9,text:"문단 " + i}));
+        await hear({entries});
+        await log.evaluate(e => { e.scrollTop = 300; });
+        await t.settle();
+        const top = () => log.evaluate(e => Math.round(e.scrollTop)), was = await top();
+        await t.talkOf(project,"a",false);
+        await t.talkOf(project,"a");
+        await t.settle();
+        assert.equal(await top(),was,"after the terminal");
+        await t.page.evaluate(() => { const {style} = document.querySelector(".session-talk").parentElement; globalThis.before = style.display; style.display = "none"; });
+        await t.talkOf(project,"b",false);
+        await t.page.evaluate(() => { document.querySelector(".session-talk").parentElement.style.display = globalThis.before; });
+        await t.talkOf(project,"a");
+        await t.settle();
+        assert.equal(await top(),was,"after the page hid it");
+    },
     async "the names of files go away once the caret has left the word, so Enter sends"(t) {
         const {field} = await begin(t), list = t.page.locator(".talk-names");
         await field.fill("봐 @a");

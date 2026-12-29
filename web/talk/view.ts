@@ -491,9 +491,12 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     const isAtEnd = () => log.scrollHeight - log.scrollTop - log.clientHeight < 60;
     /** The place where the user was reading, until the conversation is drawn that they came back to. */
     let back: Room["at"];
+    /** The same, noted while it can be measured: whoever hides this may do it without a word. */
+    let seen: Room["at"];
     const belowEdge = (e: Element) => e.getBoundingClientRect().top - log.getBoundingClientRect().top;
     function reading(): Room["at"] {
         const edge = log.getBoundingClientRect().top, first = [...log.children].find(e => e.getBoundingClientRect().bottom > edge) as HTMLElement | undefined;
+        if (!log.clientHeight) return seen;
         return stuck || !first?.dataset.entry ? undefined : {entry:first.dataset.entry,below:belowEdge(first)};
     }
     /** What did not change stays in place, with the focus and with what is folded out. */
@@ -576,6 +579,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         const there = back && cards.get(back.entry)?.element;
         if (back && there) { stuck = false; log.scrollTop += belowEdge(there) - back.below; top = log.scrollTop; } else toLast();
         back = undefined;
+        seen = reading();
         setText(status,!runs ? !session || opening ? "" : sessionState(session).label : waits ? now.entries?.length || now.asks?.length ? "승인이나 답변을 기다립니다" : "시작하기 전에 답할 것이 있습니다. 로그인, 폴더 확인, 도구 설정일 수 있습니다" : (now.listens ? now.busy : session!.activity?.state === "working")
             ? doingNow(now.entries?.at(-1)) : "");
         look.hidden = !waits || !runs || !!now.asks?.length;
@@ -602,8 +606,10 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     log.addEventListener("scroll",() => { 
         // The first movement up counts, however small. A page that got shorter also moves up, and stands at its end then.
         const isUp = log.scrollTop < top && log.scrollHeight - log.scrollTop - log.clientHeight > 1;
-        if (isUp) stuck = false; else if (isAtEnd()) stuck = true;
-        top = log.scrollTop; });
+        if (isUp) stuck = false; else if (log.clientHeight && isAtEnd()) stuck = true;
+        top = log.scrollTop;
+        seen = reading();
+    });
     field.addEventListener("paste",event => {
         const files = [...event.clipboardData?.files ?? []];
         if (!meansFiles(event.clipboardData?.getData("text/plain") ?? "",files)) return;
@@ -659,7 +665,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         show(next: Session | undefined, shown: boolean, focus = false, as?: Opening) {
             if (next && as) conversations.shows(next.id,as.key);
             const key = as?.key ?? (next ? keyOfSession(next.id) : ""), other = key !== here, appears = root.hidden && shown;
-            if (other && here && !root.hidden) rooms.of(here).at = reading();
+            if ((other || !shown) && here && !root.hidden) rooms.of(here).at = reading();
             session = next;
             opening = as;
             here = key;
@@ -677,7 +683,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             }
             sync();
             drawOwn();
-            if (other) back = room().at;
+            if (other || appears) back = room().at;
             if (other || appears) draw(back === undefined); else if (next || as) late(redraw);
             if (focus && shown && !compose.hidden) field.focus();
         },

@@ -10,6 +10,7 @@
 .session-talk .talk-write textarea::placeholder{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .talk-files,.talk-given{display:flex;flex-wrap:wrap;gap:8px}.talk-files{max-height:25dvh;overflow:auto;padding:0 4px 8px}.talk-given{justify-content:flex-end;align-items:flex-end;max-width:80%}
 .talk-file{display:flex;align-items:center;gap:6px;max-width:260px;min-height:36px;padding:3px 10px;border-radius:var(--radius-group);background:var(--chip);font-size:var(--size-small)}
+.talk-file>small:not(.warn){flex:none;white-space:nowrap}
 .talk-file img{width:36px;height:36px;border-radius:var(--radius);object-fit:cover}.talk-files .talk-file{padding:4px 4px 4px 6px}
 /* Why a file did not arrive must not push its name away. */
 .talk-file:has(>.warn){max-width:min(100%,520px)}.talk-file:has(>.warn)>.clip{flex:none;max-width:180px}

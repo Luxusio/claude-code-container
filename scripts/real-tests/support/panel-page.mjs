@@ -145,7 +145,7 @@ globalThis.t = {calls,said,failures,opened,agrees:true,
     talk() { talk = createTalk(app,{terminal() {},changed() {}}); root.append(talk.root); },
     /** The conversations of a project, also a part of it. */
     threads(id) { if (!talk) { talk = createProjectTalk(app,() => h("div")); root.append(talk.root); talk.setVisible(true); } talk.show(store.project(id),true); },
-    talkOf(project,id) { talk.setVisible(true); talk.show(store.session(project,id),true); }};
+    talkOf(project,id,shown = true) { talk.setVisible(true); talk.show(store.session(project,id),shown); }};
 `;
 
 export async function openPanels(browser) {
