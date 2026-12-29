@@ -228,11 +228,13 @@ it("shows steps in a row as one line, and what was sent until the conversation h
 });
 
 it("keeps a message in sight that its CLI took and could not write down, for example on a full disk", () => {
-    const at = Date.now() - 60_000, own = [{id:"a",text:"가득 찬 동안",at,sent:true}], now = {entered:["a"],said:[],busy:false}, before = {id:"0",kind:"answer" as const,at:at - 1000,text:"앞의 답"};
+    const at = Date.now() - 60_000, own = [{id:"a",text:"가득 찬 동안",at,after:"0",sent:true}], now = {entered:["a"],said:[],busy:false}, before = {id:"0",kind:"answer" as const,at:at - 1000,text:"앞의 답"};
     expect(pending(own,{...now,entries:[before]}).map(o => o.state)).toEqual(["unwritten"]);
     // Something came since then, so it is there in other words. While the CLI works, and right after, it may still come.
     expect(pending(own,{...now,entries:[before,{...before,id:"1",at:at + 500}]})).toEqual([]);
     expect(pending(own,{...now,busy:true,entries:[before]})).toEqual([]);
+    // The clock of the page is an hour ahead of the one of the CLI.
+    expect(pending(own,{...now,entries:[before,{...before,id:"1",at:at - 3_600_000}]})).toEqual([]);
     expect(pending([{...own[0],at:Date.now()}],{...now,entries:[before]})).toEqual([]);
 });
 it("does not show a message twice when the conversation has it before its CLI says so", () => {
