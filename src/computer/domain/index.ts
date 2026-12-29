@@ -17,10 +17,12 @@ export interface Address { host: string; port: number }
 /** A name or an IP address, with a port if it is not the usual one. */
 export function readAddress(text: string): Address | undefined {
     const typed = text.trim();
-    const [,six,,four,port] = /^(?:\[([0-9a-f:.%\w]+)\]|(([^\s:/@\\[\]]+)))(?::(\d{1,5}))?$/i.exec(typed) ?? [];
+    const [,six,,four,port] = /^(?:\[([0-9a-f:.%\w]+)\]|(([^\s,:/@\\[\]]+)))(?::(\d{1,5}))?$/i.exec(typed) ?? [];
     // An IPv6 address without brackets has no port.
     const host = six ?? four ?? (/^[0-9a-f:.]+(%\w+)?$/i.test(typed) && typed.split(":").length > 2 ? typed : undefined);
     const at = port === undefined ? usualPort : Number(port);
+    // Some systems take fewer numbers for an address too, but whoever types them has left something out.
+    if (four && /^[\d.]+$/.test(four) && !(four.split(".").length === 4 && four.split(".").every(part => part !== "" && Number(part) < 256))) return undefined;
     return host && host.length <= 253 && at > 0 && at < 65536 ? {host,port:at} : undefined;
 }
 export const showAddress = ({host,port}: Address) => port === usualPort ? host : (host.includes(":") ? "[" + host + "]" : host) + ":" + port;
