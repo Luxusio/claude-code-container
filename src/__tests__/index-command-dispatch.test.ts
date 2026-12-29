@@ -7,7 +7,7 @@ import { preloadNativeRuntimeFixture } from "./helpers/native-runtime-fixture.js
 import type { HomeLayoutMigrationOptions } from "../home/ports/home-layout-migration.js";
 
 const fixture = vi.hoisted(() => ({
-    home: "", project: "", workspace: "", broken: false,
+    home: "", project: "", workspace: "", broken: false, repository: true,
     profiles: new Set<string>(), runtime: vi.fn(), native: vi.fn(),
     clean: vi.fn(), createProfile: vi.fn(), removeProfile: vi.fn(), listProfiles: vi.fn(),
     savedDefault: vi.fn(), readDefault: vi.fn(), launch: vi.fn(),
@@ -116,7 +116,7 @@ vi.mock("../worktree.js", async original => {
         isWorktreeWorkspace: () => false,
         getWorkspacePath: () => fixture.workspace,
         workspaceExists: () => fixture.workspaceThere,
-        hasGitMetadata: () => true,
+        hasGitMetadata: () => fixture.repository,
         repairWorkspaceRootOwnership: vi.fn(),
         assertWorkspaceRootOwnership: vi.fn(),
         assertWorkspaceReady: vi.fn(),
@@ -134,7 +134,7 @@ vi.mock("../worktree.js", async original => {
     };
 });
 
-import { main } from "../index.js";
+import { main, parseArgs, runCli } from "../index.js";
 import { WorktreeContentConflictError } from "../worktree.js";
 import { getProjectId } from "../utils.js";
 
@@ -158,6 +158,7 @@ beforeEach(() => {
     vi.stubEnv("DEBUG", "");
     vi.stubEnv("container", "");
     fixture.broken = false;
+    fixture.repository = true;
     fixture.profiles = new Set();
     fixture.profileLookup.mockImplementation((name: string) => fixture.profiles.has(name));
     fixture.homeSessions.mockReturnValue(false);
@@ -229,6 +230,25 @@ function expectNoAlternativeEffects(): void {
     expect(fixture.savedDefault).not.toHaveBeenCalled();
 }
 
+describe("a terminal whose folder was deleted", () => {
+    beforeEach(() => {
+        vi.spyOn(process, "cwd").mockImplementation(() => { throw Object.assign(new Error("ENOENT: process.cwd failed, uv_cwd"), { code: "ENOENT" }); });
+    });
+
+    it.each([[], ["status"], ["agent", "serve"]])("says so and what to do: %j", async (...args) => {
+        process.argv = [process.execPath, "ccc", ...args];
+        await expect(runCli()).rejects.toMatchObject({ status: 1 });
+        expect(console.error).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^\[ccc\] The folder of this terminal is no longer there\..*Go to a folder that exists/));
+        expectNoAlternativeEffects();
+    });
+
+    it("still shows the help", async () => {
+        process.argv = [process.execPath, "ccc", "--help"];
+        await runCli();
+        expect(output()).toContain("USAGE:");
+    });
+});
+
 describe("normalized main command dispatch", () => {
     it("leaves the --runtime of a new device to that command", async () => {
         const create = ["devices", "create", "ios-simulator", "phone", "--runtime", "com.apple.CoreSimulator.SimRuntime.iOS-18-0"];
@@ -291,6 +311,33 @@ describe("normalized main command dispatch", () => {
     it.each([["@feature", "agent", "serve"], ["--runtime", "podman", "agent", "list"]])("says where ccc agent works instead of starting a container: %j", async (...args) => {
         await expect(run(args)).rejects.toMatchObject({ status: 1 });
         expect(console.error).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("run there: ccc agent " + args.at(-1)));
+        expectNoAlternativeEffects();
+    });
+
+    it.each([["--env"], ["--env=A=1", "npm", "test"], ["--runtime=docker", "status"], ["--default=codex"]])("says how to write its own option instead of handing it to the tool: %j", async (...args) => {
+        await expect(run(args)).rejects.toMatchObject({ status: 1 });
+        const option = args[0].split("=")[0];
+        expect(console.error).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(new RegExp(`^Error: ${option} needs a value after a space, for example: ccc ${option} \\w`)));
+        expect(fixture.runtime).not.toHaveBeenCalled();
+        expectNoAlternativeEffects();
+    });
+
+    it("leaves such an option to the program that it stands behind", () => {
+        expect(parseArgs(["npx", "tool", "--env=A=1"])).toEqual({ worktreeArg: undefined, own: 0, filteredArgs: ["npx", "tool", "--env=A=1"] });
+    });
+
+    it.each(["--help", "-h"])("shows the help for ccc agent serve %s and starts no server", async word => {
+        await run(["agent", "serve", word]);
+        expect(output()).toContain("ccc agent serve ");
+        expectNoAlternativeEffects();
+    });
+
+    it("copies no home folder into a workspace, and asks nothing about it", async () => {
+        fixture.workspaceThere = false;
+        fixture.repository = false;
+        process.chdir(fixture.home);
+        await expect(run(["@feature", "pwd"])).rejects.toMatchObject({ code: "folder-too-wide" });
+        expect(fixture.prompt).not.toHaveBeenCalled();
         expectNoAlternativeEffects();
     });
 

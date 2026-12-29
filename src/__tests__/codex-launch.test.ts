@@ -87,7 +87,7 @@ function execFixture() {
         }),
         prepareCommand: vi.fn(() => { events.push("prepare"); return handle; }),
         prepareCodexCommand: vi.fn<ContainerExecPorts<symbol>["prepareCodexCommand"]>(() => { events.push("codex"); return { ok: true }; }),
-        launchCommand: vi.fn(async () => { events.push("launch"); return 23; }),
+        hasProgram: vi.fn(() => true), launchCommand: vi.fn(async () => { events.push("launch"); return 23; }),
         disposeCommand: vi.fn(() => { events.push("dispose"); }), reportConversationFiles: vi.fn(),
         setupFailure: cause => new Error("setup failed", { cause }),
         setupToolFailure: cause => new Error("tool setup failed", { cause }),

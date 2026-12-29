@@ -937,7 +937,7 @@ describe("createWorkspace", () => {
         writeFileSync(join(sourceDir, "file.txt"), "hello");
 
         expect(() => createWorkspace(sourceDir, "feature")).toThrow(
-            /No git repositories found/,
+            /No Git repository was found here/,
         );
     });
 

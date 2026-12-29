@@ -68,6 +68,7 @@ export type ContainerExecReport =
     | { kind: "mcp-forwarded"; names: string[] }
     | { kind: "environment-skipped" | "environment-multiline"; keys: string[] }
     | { kind: "clipboard-unavailable"; cause: unknown }
+    | { kind: "program-missing"; name: string }
     | { kind: "codex-preparation"; result: ContainerExecCodexPreparation };
 export interface ContainerWorkspacePorts {
     ensureRuntime(): void;
@@ -189,6 +190,8 @@ export interface ContainerCommandPorts<Prepared> {
     observeCommandEnvironment(): ContainerExecEnvironmentFacts;
     prepareCommand(intent: ContainerExecCommandIntent): Prepared | Promise<Prepared>;
     prepareCodexCommand(prepared: Prepared): ContainerExecCodexPreparation;
+    /** `false` only if the container says that it has none of this name. */
+    hasProgram(target: string, workdir: string, name: string): boolean;
     launchCommand(prepared: Prepared, interaction: { interactive: boolean; terminal: boolean }): Promise<number>;
     disposeCommand(prepared: Prepared): void;
 }

@@ -67,7 +67,7 @@ export function createNativeContainerDestructiveLifecycle(
                 rescueWork(runtimeSpawnSync, id, invocation!.runtime, force);
                 return settle(id, ["rm", id], containerInspectExplicitlyNotFound);
             }),
-            reportNotFound: () => { console.log("Container not found"); },
+            reportNotFound: (fullPath) => { console.log(`Container not found for ${JSON.stringify(fullPath)}. Every folder has its own. To see all of them: ccc status`); },
             reportStopping: (name, fullPath) => { console.log(`Stopping container ${JSON.stringify(name)} for workspace ${JSON.stringify(fullPath)}...`); },
             reportStopped: () => { console.log("Container stopped"); },
             reportRemoving: (name, fullPath) => { console.log(`Removing container ${JSON.stringify(name)} for workspace ${JSON.stringify(fullPath)}...`); },
