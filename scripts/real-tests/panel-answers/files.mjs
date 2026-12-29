@@ -192,7 +192,7 @@ export const parts = {
         await row(t,"c.txt").click();
         await t.on("fileRead",{failure:{code:"file-gone",kind:"outside"}});
         await row(t,"b.txt").click();
-        const retry = t.page.locator(".editor").getByRole("button",{name:"다시 시도"});
+        const retry = t.page.locator(".editor .file-status").first().getByRole("button",{name:"다시 시도"});
         await retry.focus();
         await t.on("fileRead",reads);
         await retry.press("Enter");
