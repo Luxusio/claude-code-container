@@ -121,7 +121,7 @@ await task("G58","오래되고 느린 노트북",async t => {
         const field = page.locator(".thread-open:visible textarea").last(); await field.click(); await page.keyboard.insertText("천천히 길게 말해 줘"); await page.keyboard.press("Enter");
         // The page shows an answer once it is complete. Until then it says that the agent thinks.
         const stop = page.locator(".thread-open:visible").getByRole("button",{name:"멈추기"}), from = Date.now(), changes = []; let before = "", at = from;
-        // Claude Code itself starts slowly here. The page says meanwhile how far it is.
+        // Claude Code itself starts slowly here. The page says meanwhile how far it is, and soon that the agent thinks and can be stopped.
         while (!await stop.isVisible()) {
             const now = (await page.locator(".thread-open:visible").innerText()).split("\n").filter(l => l.trim()), text = [...now.slice(0,3),"…",...now.slice(-3)].join(" / ");
             if (text !== before) { before = text; at = Date.now(); changes.push(ms(at - from) + " " + text.slice(-120)); }

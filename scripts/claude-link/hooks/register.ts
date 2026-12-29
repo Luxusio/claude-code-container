@@ -183,6 +183,8 @@ export const register: Register = (on) => {
 
   on('turn.start', async ($, e, next) => {
     if (e.agentId !== undefined) return next(e)
+    // A turn of what the user typed, or started Claude with, begins while the question of an idle session is still open.
+    const isNews = !isBusy
     isBusy = true
     turn = e.turnId
     isEntering = false
@@ -190,6 +192,10 @@ export const register: Register = (on) => {
       isStopped = false
       void stopTurn($, e.turnId).catch(() => undefined)
     }
+    const url = isNews ? await $.env.get('CCC_AGENT_URL') : undefined
+    const key = isNews ? await $.env.get('CCC_AGENT_KEY') : undefined
+    // The turn does not wait for it. If it is lost, the next question says the same.
+    if (url && key) void $.http.fetch(url + '/link/begun', { method: 'POST', headers: { Authorization: 'Bearer ' + key }, timeoutMs: 5000, body: '{}' }).catch(() => undefined)
     return next(e)
   })
 
