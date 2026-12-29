@@ -67,7 +67,9 @@ export async function aftermath(repo: Repository, before: Snapshot, otherwise = 
 
 /** Git refused and changed nothing that matters. Its own words go to the user only, never into a saved record. */
 export const refused = (code: string, message: string, {output,timedOut,lock}: Pick<Written,"output" | "timedOut" | "lock">) =>
-    new ServerError(code,(timedOut ? "시간이 너무 오래 걸려 중단했습니다. " : "") + message
+    // Git keeps a branch or a tag in a file of that name. How long it may be depends on the disk, and a Korean letter takes the room of three others.
+    /refs\/(?:heads|tags)\/.*(?:file name|filename) too long/is.test(output) ? new ServerError("invalid-name","이름이 너무 깁니다. 한글은 80자, 영문은 240자 안으로 줄여 다시 시도하세요.")
+    : new ServerError(code,(timedOut ? "시간이 너무 오래 걸려 중단했습니다. " : "") + message
         // Only the user knows whether that Git still runs.
         + (lock ? " 다른 Git이 이 저장소에서 작업하는 중이면 끝난 뒤 다시 시도하세요. 실행 중인 Git이 없다면 도중에 꺼진 Git이 남긴 잠금 파일이니 지우고 다시 시도하세요: " + lock : ""),{output});
 export async function must(repo: Trusted, args: Args<"change" | "note">, code: string, message: string, options?: WriteOptions) {
