@@ -140,7 +140,8 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         }
         threads.setVisible(false);
         if (!s) {
-            const held = terminal.contains(document.activeElement) && !body.contains(document.activeElement);
+            // The keyboard is in what goes away now.
+            const at = document.activeElement, held = terminal.contains(at) && !body.contains(at);
             surface.show(undefined);
             path.hidden = true;
             work.show();
