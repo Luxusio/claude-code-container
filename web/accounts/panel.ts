@@ -10,8 +10,9 @@ import { looseFolder } from "../app/loose";
 import { createContainer, said } from "../sessions/container";
 import { choose } from "../talk/choice";
 import { createReading } from "../app/reading";
-import { badge, button, details, effects, empty, field, form, h, iconButton, input, menu, notice, section, select, table,
+import { badge, button, details, effects, empty, field, form, h, iconButton, input, menu, notice, restFocus, section, select,
     type Child, type Field, type MenuItem } from "../ui";
+import { pressing } from "../ui/organisms/late";
 import type { Blocked } from "../../src/account/domain/index.js";
 import { accountProblem } from "./parts/blocked";
 import { profileName } from "./parts/profile";
@@ -42,9 +43,13 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const page = h("div",{class:"acct"},h("div",{class:"acct-top"},h("p",{class:"ui-quiet"},"세션이 쓰는 AI 계정과 남은 사용량입니다."),
         adding),problem,people,advanced);
     root.append(page);
+    // A list that comes while a button is held down would take the click away from it.
+    const pressed = pressing(page,() => draw());
 
     const reading = createReading(app), accounts = reading.reader({of:() => "all",place:problem,
         events:["account.changed","session.ended"],
+        // Nothing tells that a limit was reset, or that somebody signed in or out outside of CCC.
+        every:60000,
         async read(_all,signal) {
             const settings = app.request<{usage?: {warningPercent?: number}}>("settingsRead",{},signal).catch(() => undefined);
             const data = await app.request("accountList",{},signal);
@@ -222,8 +227,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const project = await anywhere(), prepared = preparer(apart ? undefined : () => {
             here = true;
             draw();
-            // The pressed button is gone, and this is what comes next.
-            note.closest("dialog")?.querySelector<HTMLElement>("button[type=submit]")?.focus();
+            // The pressed button is gone. This says what happens now instead.
+            restFocus(note);
         }), openLogin = opener(prepared);
         let here = !apart && await isHere(project);
         const service = select(all.map(value => ({value,label:names[value]})),{value:wanted,onchange:() => { prepared.end(); draw(); }}), signal = question.next();
@@ -306,16 +311,16 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             more(profile.name + " 프로필 메뉴","profile:" + profile.name,() => [...open.map(runtime => ({label:names[runtime] + " 로그인",run:() => signIn(profile.name,runtime)})),
                 {label:profile.separate ? "홈 폴더 설정 공유" : "설정 분리",run:separate}])]});
     }
-    /** Finds the button that was drawn again. If what it was about is gone, the first button of the same card gets the focus. */
+    /** Finds the button that was drawn again. If what it was about is gone, its card gets the focus, or without it the list. */
     function refocus(gone: HTMLElement) {
         const again = [...page.querySelectorAll<HTMLElement>("[data-key]")].find(e => e.dataset.key === gone.dataset.key);
         const card = gone.closest<HTMLElement>("[data-card]")?.dataset.card ?? "";
-        (again ?? cards.get(card)?.element.querySelector<HTMLElement>("[data-key]"))?.focus({preventScroll:true});
+        if (again) again.focus({preventScroll:true}); else restFocus(cards.get(card)?.element ?? (card.startsWith("p:") ? profiles : people));
     }
-    /** Unchanged cards stay in place, so the focus survives an update. The cards wait while a menu in them is open. */
+    /** Unchanged cards stay in place, so the focus survives an update. The cards wait while a menu in them is open or one of their buttons is held down. */
     function draw() {
         const now = accounts.value();
-        if (!now || page.querySelector(".ui-menu:popover-open")) return;
+        if (!now || pressed() || page.querySelector(".ui-menu:popover-open")) return;
         const {data,warning} = now;
         const held = document.activeElement instanceof HTMLElement && page.contains(document.activeElement) ? document.activeElement : undefined;
         const card = (id: string, about: unknown, build: () => HTMLElement) => {
