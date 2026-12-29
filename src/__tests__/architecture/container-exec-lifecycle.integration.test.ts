@@ -72,7 +72,7 @@ const lifecycle=createNativeContainerExistingLifecycle({
  listContainer:()=>({known:true,containerId:id}),identity:()=>({containerId:id,running}),
  managedIdentity:target=>{assert.equal(target,id);return {containerId:id,running};},
  assertSources:noop,fitness:()=>({kind:'anew',because:'access',reason}),synchronize:noop,finish:()=>{throw new Error('unexpected join of old container');}
-},{projectPath:project,imageId:'new-image',
+},{projectPath:project,tryNewOne:run=>{run(['run','--rm','--entrypoint','/bin/true','new-image'],noop);},
  beforeStop(){intents++;effects.push('intent');},beforeRemove(){assert.equal(running,false);migrations++;effects.push('retained-state');}});
 const replacementGuard=operation=>{
  const veto=containerExecReplacementBlockReason('fixture','fixture',own,id,{

@@ -363,7 +363,7 @@ export function createInstallerApplication(ports) {
         for (const name of ports.listDirectory(installDir).filter(name => /^ccc\..*\.part$/.test(name))) {
             try { ports.removeFile(ports.joinPath(installDir, name)); } catch { /* The next installation tries again. */ }
         }
-        if (users && !users.some(user => user.command.includes(earlierWindowsFiles[0]))) {
+        if (users && !users.some(command => command.includes(earlierWindowsFiles[0]))) {
             for (const name of earlierWindowsFiles) {
                 const path = ports.joinPath(installDir, name);
                 try { if (ports.exists(path)) ports.removeFile(path); } catch { /* The same. */ }
@@ -451,10 +451,10 @@ export function createInstallerApplication(ports) {
 
         if (ports.platform() === "windows") {
             const cmdPath = ports.joinPath(installDir, "ccc.cmd");
-            if (ports.exists(cmdPath)) {
-                ports.removeFile(cmdPath);
-                const entry = ports.joinPath(installDir, "ccc.mjs");
-                if (ports.exists(entry)) ports.removeFile(entry);
+            // Either can be alone after an uninstallation that was cut off.
+            const files = [cmdPath, ports.joinPath(installDir, "ccc.mjs")].filter(path => ports.exists(path));
+            if (files.length) {
+                for (const path of files) ports.removeFile(path);
                 ports.present({ kind: "removed", path: cmdPath });
             } else {
                 ports.present({ kind: "not-installed" });

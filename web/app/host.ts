@@ -8,7 +8,8 @@ import { load as loadPart, page } from "./page";
 import { staysDark } from "./panels";
 
 /** Whether the page shows what `of` names. */
-const within = (of: Scope, now: Scope) => (Object.keys(of) as (keyof Scope)[]).every(key => of[key] === now[key]);
+/** What else a scope names, for example the profile of a container, says where a next step leads. No page shows it as its place. */
+const within = (of: Scope, now: Scope) => (["project","checkout","session"] as const).every(key => !(key in of) || of[key] === now[key]);
 
 /** A panel is shown in one piece, when it has read what it shows. After `quiet` milliseconds it says that it reads, and after `limit` it is
  *  shown as far as it is, because one slow part must not hide the others for ever. */

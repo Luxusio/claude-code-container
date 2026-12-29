@@ -76,7 +76,7 @@ function validatePackageLayout(packageRoot) {
     const recipe = readFileSync(join(packageRoot, "Dockerfile.distribution"), "utf8");
     for (const line of recipe.split("\n")) {
         if (!line.startsWith("COPY ") || line.includes("--from=")) continue;
-        const words = line.split(/\s+/).slice(1).filter(word => !word.startsWith("--"));
+        const words = line.trim().split(/\s+/).slice(1).filter(word => !word.startsWith("--"));
         for (const source of words.slice(0, -1)) assert(existsSync(join(packageRoot, source)), `Missing Docker COPY input: ${source}`);
     }
     return manifest;

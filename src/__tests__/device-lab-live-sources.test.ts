@@ -33,7 +33,7 @@ describe.skipIf(!available)("the live screens of a real browser", () => {
         socket.addEventListener("message", ({ data }) => { const { id, result } = JSON.parse(String(data)); answers.get(id)?.(result); });
         let last = 0;
         const send = (method: string, params = {}) => new Promise<any>(resolve => { answers.set(++last, resolve); socket.send(JSON.stringify({ id: last, method, params })); });
-        return { send, run: async (expression: string) => (await send("Runtime.evaluate", { expression, returnByValue: true, userGesture: true })).result?.value };
+        return { send, run: async (expression: string) => (await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true, userGesture: true })).result?.value };
     }
     async function open(body: string) {
         const target = await (await fetch(`http://127.0.0.1:${port}/json/new?${page(body)}`, { method: "PUT" })).json() as { id: string; webSocketDebuggerUrl: string };
@@ -75,6 +75,8 @@ describe.skipIf(!available)("the live screens of a real browser", () => {
 
     it("opens a page that already asks something", async () => {
         const { id, run } = await open("question");
+        // Before that the browser has nothing to show.
+        await run("new Promise(drawn => requestAnimationFrame(() => requestAnimationFrame(() => drawn())))");
         const answer = run("confirm('sure?')");
         await new Promise(resolve => setTimeout(resolve, 500));
         const { screen, source } = await watch(id);
@@ -84,6 +86,16 @@ describe.skipIf(!available)("the live screens of a real browser", () => {
         void closer.send("Page.close");
         void answer;
     });
+
+    it("says that a page has drawn nothing when it asked before", async () => {
+        const { id } = await (await fetch(`http://127.0.0.1:${port}/json/new?${page("<script>alert('first')</script>")}`, { method: "PUT" })).json() as { id: string };
+        await new Promise(resolve => setTimeout(resolve, 500));
+        const source = createWebLiveSource(port, id), seen = signals();
+        sources.push(source);
+        await expect(source.start(seen)).rejects.toThrow("web-picture-missing");
+        expect(seen.ended).toHaveBeenCalledWith("page-undrawn");
+        await (await agent((await targets()).find(target => target.id === id)!.webSocketDebuggerUrl)).send("Page.close");
+    }, 30_000);
 
     it("selects text while the button is held down", async () => {
         const { id, run } = await open("<p style='margin:20px'>some words to select</p>"), { source } = await watch(id);

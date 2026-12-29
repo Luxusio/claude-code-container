@@ -71,7 +71,7 @@ export interface InstallerPorts {
     /** The one step that changes the version: from now on the command starts this program. Running ones keep theirs. */
     writeWindowsLauncher(path: string, entry: string): undefined;
     /** Programs that the command started, or whose command line names a release. `null` if that cannot be told. */
-    windowsUsers(): readonly { command: string; started: number }[] | null;
+    windowsUsers(): readonly string[] | null;
     readUserPath(): string;
     writeUserPath(value: string): undefined;
     present(event: InstallerEvent): undefined;

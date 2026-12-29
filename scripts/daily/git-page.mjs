@@ -1,7 +1,7 @@
 // What the tasks with the Git panel share.
 
-/** The same word in both spellings of its syllables: a Mac may answer with either. */
-const spelled = text => "(?:" + ["NFC","NFD"].map(form => text.normalize(form)).join("|") + ")";
+/** Every syllable in both spellings: a Mac may answer with either, and with both in one name. */
+const spelled = text => Array.from(text.normalize("NFC"),one => one.normalize("NFD") === one ? one : "(?:" + one + "|" + one.normalize("NFD") + ")").join("");
 /** The Git panel of a page, wherever it stands. */
 export function gitIn(page) {
     const panel = page.locator('[data-panel="git"]'), sheet = page.locator(".git-sheet");
@@ -42,7 +42,9 @@ export async function gitOf(page, name) {
     const git = gitIn(page), {panel} = git;
     await page.locator(".tree .project").filter({hasText:new RegExp(spelled(name))}).first().click();
     await page.locator('[data-tool="git"]').filter({visible:true}).click();
-    await panel.getByRole("button",{name:"Git 전체 보기"}).click();
-    await panel.locator(".git-refs [role=option]").first().waitFor();
+    // The page remembers which of the two views the user wanted last.
+    const whole = panel.getByRole("button",{name:"Git 전체 보기"}), simple = panel.getByRole("button",{name:"간단히",exact:true});
+    await whole.or(simple).first().waitFor();
+    if (await whole.isVisible()) { await whole.click(); await panel.locator(".git-refs [role=option]").first().waitFor(); }
     return git;
 }

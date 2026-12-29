@@ -108,9 +108,14 @@ export function createWebLiveSource(port, page) {
             }, () => { first.reject(new Error("web-page-closed")); signals.ended("page-closed"); });
             // A page that already asks something answers this only after the question. Until then it still sends pictures.
             asked.resolve();
-            client.send("Page.enable", {}, false).then(() => { if (!asking) asked = Promise.withResolvers(); }, () => undefined);
+            let answers = false;
+            client.send("Page.enable", {}, false).then(() => { answers = true; if (!asking) asked = Promise.withResolvers(); }, () => undefined);
             await client.send("Page.startScreencast", { format: "jpeg", quality: 80 });
-            const timer = setTimeout(() => first.reject(new Error("web-picture-missing")), ANSWER_MS);
+            // A page that asked before it was drawn for the first time has no picture until somebody answers it.
+            const timer = setTimeout(() => {
+                if (!answers) signals.ended("page-undrawn");
+                first.reject(new Error("web-picture-missing"));
+            }, ANSWER_MS);
             try { return await first.promise; } finally { clearTimeout(timer); }
         },
         async capture() {

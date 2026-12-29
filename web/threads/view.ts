@@ -15,6 +15,7 @@ import { nameOf, sessionState, shortAgo, toolName } from "../sessions/parts/stat
 import { archiveTalk } from "../sessions/talk-archive";
 import { olderWords, onArchive, openTalk } from "../sessions/talks";
 import { lacksContainer } from "../sessions/place";
+import { openPrepared } from "../sessions/prepared";
 import { startSession, undecided } from "../sessions/start";
 import { complete, sessionMenu } from "../sessions/menu";
 import { answerAsk, askCard } from "../talk/ask";
@@ -215,8 +216,10 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         copies.set(thread.id,start);
         return [{label:"사본으로 이어가기",title:"지금까지의 대화를 복사해 새 스레드로 엽니다. 원래 대화는 그대로 둡니다.",async run() {
             try {
-                const {value:made,told} = await app.change({about:"사본으로 이어가기",of:{project:of},done:() => "사본을 새 스레드로 열었습니다.",run:start});
+                const {value:made,told} = await openPrepared(app,{project:of,checkout,environment,profile},{title:"사본으로 이어가기",action:"이어가기"},start,
+                    {about:"사본으로 이어가기",of:{project:of},done:() => "사본을 새 스레드로 열었습니다."});
                 copies.delete(thread.id);
+                if (!made) return;
                 copied.add(made.id);
                 await threads.refresh();
                 if (!told && place().thread === thread.id) { place().thread = made.id; draw(true); }

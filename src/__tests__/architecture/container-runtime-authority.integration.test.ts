@@ -248,7 +248,7 @@ const lifecycle = withCaptured(() => createNativeContainerExistingLifecycle({
   listContainer: () => ({known: true, containerId: id}), identity: () => ({containerId: id, running: readA().running}),
   managedIdentity: () => ({containerId: id, running: readA().running}), assertSources: noop,
   fitness: () => fitness ?? {kind: 'use', running: readA().running}, synchronize: noop, finish: noop,
-}, {projectPath: project}));
+}, {projectPath: project, tryNewOne: run => { run(['run', '--rm', '--entrypoint', '/bin/true', 'fixture-image'], noop); }}));
 let state = readA(); state.running = false; writeA(state);
 late('restart');
 assert.deepEqual(lifecycle.run(request), {kind: 'joined', containerId: id});
