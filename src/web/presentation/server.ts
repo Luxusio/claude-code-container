@@ -8,7 +8,7 @@ import { builtAssets, type Assets, type Encoding } from "../adapters/assets.js";
 import { maxPorts, type PageAddress } from "../adapters/address.js";
 import { maxFileBytes } from "../../talk/adapters/attachments.js";
 import { maxImageBytes } from "../adapters/images.js";
-import { assetPath, linkHtml, pageHtml } from "./page.js";
+import { assetPath, linkHtml, pageHtml, placeHtml } from "./page.js";
 import { startViews } from "./views.js";
 
 export interface PageRoutes {
@@ -80,11 +80,12 @@ export async function startPage(options: {address?: PageAddress; assets?: Assets
         res.setHeader("X-Content-Type-Options","nosniff");
         res.setHeader("Content-Security-Policy","default-src 'none'; connect-src 'self'; script-src 'nonce-" + nonce + "' 'strict-dynamic'; style-src 'self' 'unsafe-inline'; img-src blob:; media-src blob:; frame-src data: " + viewOrigin + "; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
         const {host = ""} = req.headers;
-        if (!hosts.includes(host)) return void res.writeHead(404).end();
         const {url = "",method} = req, origin = "http://" + host, isJson = req.headers["content-type"] === "application/json";
+        const html = {"Content-Type":"text/html; charset=utf-8"}, isPage = url === "/" || /^\/[a-f0-9]{48}$/.test(url);
+        if (!hosts.includes(host)) return void (method === "GET" && isPage && !req.headers.origin && req.socket.localPort
+            ? res.writeHead(404,html).end(placeHtml(req.socket.localPort)) : res.writeHead(404).end());
         if (method === "GET") {
             if (req.headers.origin && req.headers.origin !== origin) return void res.writeHead(404).end();
-            const html = {"Content-Type":"text/html; charset=utf-8"};
             const accepted = req.headers["accept-encoding"]?.split(",").map(e => e.trim()) ?? [];
             const encoding = (["br","gzip"] as const).find(e => accepted.includes(e));
             if (url === path && !req.headers.origin) {
@@ -92,7 +93,7 @@ export async function startPage(options: {address?: PageAddress; assets?: Assets
                 if (encoding) res.setHeader("Content-Encoding",encoding);
                 return void res.writeHead(200,html).end(packed(text,encoding));
             }
-            if (url === "/" || /^\/[a-f0-9]{48}$/.test(url)) return void res.writeHead(404,html).end(linkHtml);
+            if (isPage) return void res.writeHead(404,html).end(linkHtml);
             const name = url.startsWith(assetPath) ? url.slice(assetPath.length) : "";
             if (!assets.has(name)) return void res.writeHead(404).end();
             if (encoding) res.setHeader("Content-Encoding",encoding);

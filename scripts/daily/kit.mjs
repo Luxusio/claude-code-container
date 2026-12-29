@@ -229,14 +229,15 @@ export async function task(id, title, run, options = {}) {
         owner: () => json(join(home,".ccc/server/pty/owner.json")),
         /** A browser of the user, with a new profile. What goes wrong inside the page fails the task at its end. */
         /** `visible`: a real window, which has the clipboard of this computer. On Linux it needs a display (xvfb-run). */
-        async browser({width = 1360,height = 900,phone = false,visible = false,other = false} = {}) {
+        /** `args`: more words for its command line, which the packed app does not take. */
+        async browser({width = 1360,height = 900,phone = false,visible = false,other = false,args = []} = {}) {
             // The first one is the window of the app. `other`: a browser beside it.
             if (t.app && !other) return {context:t.app.context,open:async () => {
                 // The screen of a computer on GitHub is so small that the list of threads closes.
                 await t.app.page.setViewportSize({width,height});
                 return t.app.page;
             }};
-            const browser = await chromium.launch({headless:!visible,...process.env.DAILY_BROWSER ? {executablePath:process.env.DAILY_BROWSER} : {}});
+            const browser = await chromium.launch({headless:!visible,args,...process.env.DAILY_BROWSER ? {executablePath:process.env.DAILY_BROWSER} : {}});
             browsers.add(browser);
             const context = await browser.newContext({viewport:{width,height},locale:"ko-KR",timezoneId:"Asia/Seoul",...phone ? {isMobile:true,hasTouch:true,deviceScaleFactor:2} : {},permissions:["clipboard-read","clipboard-write"]});
             context.setDefaultTimeout(20000);

@@ -134,6 +134,47 @@ it("asks for the server once more before it refuses what the user just sent", as
     expect(await outcome(connection.request("x"))).toBe("ok");
 });
 
+it("says that nobody answers when the line stands still without breaking, and keeps what was sent on its way", async () => {
+    vi.useFakeTimers({toFake:["setTimeout","clearTimeout","performance"]});
+    try {
+        const {connection,changes} = await visit(await serve()), through = globalThis.fetch;
+        let flow!: () => void, isStill = true;
+        const flows = new Promise<void>(done => { flow = () => { isStill = false; done(); }; });
+        const probes = () => sent.filter(url => url === "/probe").length;
+        vi.stubGlobal("fetch",async (url: string, init: RequestInit) => {
+            if (!isStill) return through(url,init);
+            sent.push(url);
+            // The limit of a probe counts in real time, which stands still here.
+            if (url === "/probe") throw new TypeError("no answer");
+            await flows;
+            return through(url,init);
+        });
+        const said = connection.request("talkSay" as never,{project:"p"} as never), known = probes();
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(connection.online()).toBe(true);
+        await vi.advanceTimersByTimeAsync(1500);
+        expect(probes()).toBeGreaterThan(known);
+        expect(changes.at(-1)?.online).toBe(false);
+        flow();
+        expect(await said).toEqual({ok:true});
+    } finally { vi.useRealTimers(); }
+});
+
+it("takes no request that is meant to wait for a line that stands still", async () => {
+    vi.useFakeTimers({toFake:["setTimeout","clearTimeout","performance"]});
+    try {
+        let answer!: () => void;
+        const waits = new Promise<void>(done => { answer = done; });
+        const {connection,changes} = await visit(await serve(undefined,async () => { await waits; return {status:200,body:{ok:true}}; }));
+        const known = sent.length, news = changes.length, asked = connection.request("eventList" as never,{after:0,wait:25000} as never);
+        await vi.advanceTimersByTimeAsync(25000);
+        expect(sent.slice(known).filter(url => url === "/probe")).toEqual([]);
+        answer();
+        expect(await asked).toEqual({ok:true});
+        expect(changes.length).toBe(news);
+    } finally { vi.useRealTimers(); }
+});
+
 it("says when a limit ends, if the server knows it", async () => {
     const {connection} = await visit(await serve());
     const refused = (details: object) => vi.stubGlobal("fetch",async () => Response.json({code:"account-limit",message:"reached",...details},{status:409}));
