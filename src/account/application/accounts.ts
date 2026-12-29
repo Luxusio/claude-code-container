@@ -101,7 +101,12 @@ export function createAccounts(ports: AccountPorts) {
                 ...(login.email === undefined ? {} : {email:login.email}),usage:measured};
         });
         return {accounts,logins:found,real:[...real.values()],
-            profiles:profiles.list().map(name => ({...profileOf(state,name),connected:runtimes.filter(r => accountOf(state,name,r))}))};
+            profiles:profiles.list().map(name => {
+                const connected = runtimes.filter(r => accountOf(state,name,r));
+                // An account that another profile can use may still be refused in this one.
+                const blocked = connected.flatMap(r => { const why = blockedAt(r,name,accountOf(state,name,r)); return why ? [[r,why] as const] : []; });
+                return {...profileOf(state,name),connected,...(blocked.length ? {blocked:Object.fromEntries(blocked) as Partial<Record<Runtime,Blocked>>} : {})};
+            })};
     }
     /** One row per account, connected or not. Reads the same answers as the page. */
     function usageRows() {
@@ -140,7 +145,7 @@ export function createAccounts(ports: AccountPorts) {
             const servers = change.separate ? [...new Set([...home,...copied])].sort() : home;
             if (servers.length) effects.push({fact:change.separate ? "home-servers-leave" : "home-servers-return",values:servers});
             if (own.length) effects.push({fact:"own-servers-stay",values:own});
-            effects.push({fact:"own-folders"},{fact:"antigravity-separate"},{fact:"container-replaced"},{fact:"running-stay"});
+            effects.push({fact:"own-folders"},...(change.separate ? [{fact:"antigravity-separate" as const}] : []),{fact:"container-replaced"},{fact:"running-stay"});
         } else {
             if (!profiles.valid(change.profile)) throw refuse("invalid","Use up to 64 lowercase letters, digits, dots, hyphens or underscores.");
             if (change.profile === "mac" || profiles.list().includes(change.profile)) throw refuse("name-taken","This profile name is already in use.");

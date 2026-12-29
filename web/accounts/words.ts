@@ -1,4 +1,5 @@
 import { register } from "../app/errors";
+import { withParticle } from "../app/particle";
 import type { Tone } from "../ui";
 
 export type Runtime = "claude" | "codex" | "antigravity";
@@ -6,7 +7,7 @@ export const names: Record<Runtime,string> = {claude:"Claude",codex:"Codex",anti
 export const place = (source: string) => source === "mac" ? "이 컴퓨터에서 직접 실행할 때" : "프로필 " + source + "의 로그인";
 /** What a change does. The server names the facts, `v` are the names they are about. */
 const facts: Record<string,[text: (v: string) => string, tone: Tone]> = {
-    "same-login":[v => "이미 연결한 " + v + "과(와) 같은 로그인입니다. 하나로 합쳐 보여 줍니다.","off"],
+    "same-login":[v => "이미 연결한 " + withParticle(v,"과","와") + " 같은 로그인입니다. 하나로 합치고 이름은 " + v + " 그대로 둡니다.","off"],
     "replaces-login":[v => "이 프로필에 연결된 " + v + " 계정을 대신합니다.","off"],
     "login-stays":[() => "로그인은 건드리지 않습니다. 각 도구가 직접 보관합니다.","good"],
     "running-stay":[() => "실행 중인 세션의 계정은 바뀌지 않습니다.","good"],

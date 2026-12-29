@@ -27,7 +27,7 @@ function output({file,args}: Program, more: string[], folder: string, patience: 
         const child = execFile(file,[...args,...more],{cwd,env:terminalEnvironment(cwd),timeout:patience,killSignal:"SIGKILL",windowsHide:true,maxBuffer:1024 * 1024},(error,out,wrong) => {
             if (!error) return void done(out);
             const said = wrong.trim().split("\n")[0].slice(0,300);
-            failed(new Error(error.killed ? "It did not answer in " + patience / 1000 + " seconds." : said || (typeof error.code === "number" ? "It ended with code " + error.code + "." : error.message.split("\n")[0].slice(0,300))));
+            failed(new Error(error.killed ? patience / 1000 + "초 안에 답하지 않았습니다." : said || (typeof error.code === "number" ? "종료 코드 " + error.code + "번으로 끝났습니다." : error.message.split("\n")[0].slice(0,300))));
         });
         // Whoever waits for an input gets none.
         child.stdin?.end();

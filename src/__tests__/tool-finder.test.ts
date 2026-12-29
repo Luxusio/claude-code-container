@@ -132,7 +132,10 @@ it.skipIf(windows)("starts a tool that npm of a version manager installed, thoug
 
 it("takes only a full path from the user", async () => {
     const {actions} = createToolFeature({events:{publish:vi.fn()}} as unknown as FeatureContext), {input,run} = actions!.toolChoose;
-    expect(input.safeParse({tool:"codex",file:"bin/codex"}).success).toBe(false);
+    expect(input.safeParse({tool:"codex",file:"bin/codex"}).error?.issues[0].message).toBe("프로그램 파일의 전체 경로를 입력하세요.");
+    // The page shows the reason as it is.
+    const ends = program("ends","codex","process.exit(3)");
+    await expect(run(input.parse({tool:"codex",file:ends}) as never)).rejects.toMatchObject({code:"tool-file-broken",details:{why:"종료 코드 3번으로 끝났습니다."}});
     const own = program("own","codex",says("3.0.0"));
     await run(input.parse({tool:"codex",file:`"${own}"`}) as never);
     expect((await localTools.find("codex",home)).found).toMatchObject({source:"chosen",path:own});
