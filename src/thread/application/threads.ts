@@ -1,5 +1,5 @@
 import type { Ask, Decision as Answer } from "../../agent/application/index.js";
-import { answerTo, isAnswer, mainAgent, operator, talkRuntimes } from "../../agent/domain/index.js";
+import { answerTo, isAnswer, isEnd, mainAgent, operator, talkRuntimes } from "../../agent/domain/index.js";
 import { forUserOnly, meaningOf, orderIn, quiet, standingOf, startup, type Seen, type Standing } from "../../board/domain/index.js";
 import { CccError } from "../../failure/domain/index.js";
 import type { PlacedFolder } from "../../project/domain/index.js";
@@ -10,6 +10,8 @@ import { automaticTurns, briefing, catchUp, contradicted, drop, dropGone, give, 
 export class ThreadError extends CccError {
     constructor(code: "not-permitted" | "invalid" | "not-found" | "limit" | "conflict" | "unsupported" | "conversation-open", message: string) { super(code,message); this.name = "ThreadError"; }
 }
+/** The tools that take a new task from outside. Antigravity does so as a run that ends with its answer. */
+export type GivenTool = "claude" | "codex" | "antigravity";
 /** Where a new thread works. */
 export interface Place { environment: string; profile: string }
 /** What this needs to know about a session of the list. */
@@ -27,6 +29,8 @@ interface Reached {
     /** When the user wrote in it last. */
     wrote(id: string): number | undefined;
     askedByUser(id: string): boolean;
+    /** Whether it waits for its own jobs, or has just heard of an end. */
+    awaits(id: string): boolean;
     mayLeaveTo(id: string, environment: string): boolean;
     /** The user lets it work in that environment from now on. */
     letLeaveTo(id: string, environment: string): unknown;
@@ -51,7 +55,7 @@ interface Ports {
     /** Shows a question of CCC in a session. False: nobody can be asked there now. */
     question(project: string, session: string, ask: Ask, decided: (answer: Answer) => Promise<void>): boolean;
     /** Opens a session with a new task, and one that goes on with an earlier conversation. */
-    begin(request: {project: string; place: Place; title: string; text: string; tool: "claude" | "codex"; requestId: string}): Promise<string>;
+    begin(request: {project: string; place: Place; title: string; text: string; tool: GivenTool; requestId: string}): Promise<string>;
     resume(project: string, from: {session?: ListedSession; talk?: PastTalk}, requestId: string): Promise<string>;
     /** Puts the files that a text names where its thread can read them, and gives the text with the paths there. A `Place`: a new thread. */
     hand(project: string, from: {session?: ListedSession; talk?: PastTalk} | Place, text: string): Promise<string>;
@@ -108,8 +112,10 @@ export function createThreads(ports: Ports) {
         const past = await ports.past(project), all = await ports.list(project), talks = ports.conversations(all.map(s => s.id)), open = new Set(talks.values());
         // While a session starts, its claim is listed before its terminal is, like one of another program. But CCC knows its conversation.
         const listed = all.filter(s => (s.source === "ccc" || talks.has(s.id)) && isTalk(s.refs.runtime) && s.origin !== "agent");
-        const sessions = listed.filter(s => s.mode !== "pipe" || isRun(s) && talks.has(s.id));
         let state = store(project).read();
+        // The conversation of a new one is known once it has answered.
+        const given = new Set(state.notes.flatMap(n => n.work ? [n.work.session] : []));
+        const sessions = listed.filter(s => s.mode !== "pipe" || isRun(s) && (talks.has(s.id) || given.has(s.id)));
         const main = mainOf(state,sessions,talks), conversation = main && talks.get(main.id);
         if (main && state.main && (main.id !== state.main.session || conversation !== undefined && conversation !== state.main.conversation)) {
             store(project).update(s => { if (s.main) Object.assign(s.main,{session:main.id,...(conversation === undefined ? {} : {conversation})}); });
@@ -199,7 +205,7 @@ export function createThreads(ports: Ports) {
         // The user looked at it, or another session goes on with it. Its turn is over all the same.
         const isIdle = t.runs && standing.state === "doing" && order !== "queued" && t.state !== "working" && !own?.askedByUser(session);
         const since = !isIdle ? undefined : (activity?.state === "ready" || activity?.state === "idle") && activity.since > (work.moved ?? work.at) ? activity.since : work.moved;
-        if (since !== undefined && now() - since < quiet) return {wait:true};
+        if (since !== undefined && (now() - since < quiet || own?.awaits(session))) return {wait:true};
         // The end of its program is no news if the main session knows how its work ended.
         if (work.rested && isOver(work)) return undefined;
         if (since !== undefined || work.rested && standing.state === "ended") {
@@ -287,8 +293,14 @@ export function createThreads(ports: Ports) {
                 if (!byUser && (state.stopped || state.turns <= 0)) return false;
                 store(project).update(s => { if (byUser) s.turns = automaticTurns; s.turns--; });
                 ports.changed(project);
-            } else if (!byUser && !waiting.some(m => m.from === mainAgent)) return false;
+                // It gave work away itself and goes on with the result.
+            } else if (!byUser && !waiting.some(m => m.from === mainAgent || isEnd(m.id))) return false;
             return true;
+        },
+        /** Whether a session can begin a turn for its own work. The user can turn that off for the main one. */
+        goesOn(project: string, session: string) {
+            const state = store(project).read();
+            return state.main?.session !== session || !state.stopped && refill(project,state).turns > 0;
         },
         /** For the next prompt of a session. */
         briefing(project: string, session: string, first: boolean, fits?: (text: string) => boolean, confined = false) {
@@ -338,7 +350,7 @@ export function createThreads(ports: Ports) {
             return {id:thread.id,title:thread.title,...page,said:page.said.map(s => ({...s,at:ports.time(s.at)})),...(page.before === undefined && talk.more ? {earlier:"There is more before this that CCC does not read."} : {})};
         },
         /** The main session gives a new thread its task. It works where the main one does. `by`: the session that asks. The same request never starts a second one. */
-        start(project: string, by: string, {title,task,tool,requestId}: {title: string; task: string; tool: "claude" | "codex"; requestId: string}): Promise<{thread: string}> {
+        start(project: string, by: string, {title,task,tool,requestId}: {title: string; task: string; tool: GivenTool; requestId: string}): Promise<{thread: string}> {
             const known = starting.get(requestId), noted = store(project).read().notes.find(n => n.request === requestId);
             if (known) return known;
             if (noted) return Promise.resolve({thread:noted.work?.session ?? noted.key});

@@ -59,6 +59,8 @@ function outside(): Beginning {
 type Jobs = ReturnType<typeof delegatedJobs>;
 type Launch = Parameters<typeof coordinator>[0];
 
+/** Goes with a question of one AI to others, the same for each of them. */
+const answerRule = "\n\n(Another AI asks you this for the user, and may ask others the same. Your last message is your answer: complete, from your own judgment, in the language of the question. You may read the project, but change nothing and start no other work.)";
 /** Starts and follows the work that sessions, the user and other parts of CCC delegate. */
 export function delegation(ports: DelegationPorts) {
     const {projects,events,client,report,names,commits} = ports;
@@ -122,14 +124,14 @@ export function delegation(ports: DelegationPorts) {
                 ports.sessions().reserve(hold,project,at);
                 // Work for an agent of the user's own terminal starts there as before, through the ordinary command.
                 const joins = inherited || work !== undefined;
-                const prompt = work ? {text:task,mode:"job" as const} : undefined;
-                const prepared = await prepareAgent(ports,{project,provider,...at,parent,origin:request?.origin ?? "agent",account:work?.account,prompt,joins});
+                const prompt = work || request?.reads ? {text:work ? task : delegatedLine + "\n" + task + answerRule,mode:"job" as const,...(request?.reads ? {reads:true as const} : {})} : undefined;
+                const prepared = await prepareAgent(ports,{project,provider,...at,parent,origin:request?.origin ?? "agent",account:work?.account,prompt,runs:true,joins});
                 const {refs} = prepared;
                 if (!work?.title) names?.given(project,session,task);
                 coordinated().registry.placed(session,placeOf(refs));
                 // This start can make the owner forget an ended job. The list notes its end before that.
                 await ports.sessions().list(project).catch(report);
-                const command = await prepared.begin({session,key,port:port(),...(work ? {} : {task})},hold);
+                const command = await prepared.begin({session,key,port:port(),...(prompt ? {} : {task})},hold);
                 return {size:{cols:80,rows:24},label:named(work?.title,labels[provider],"Task"),...(request?.id ? {requestId:request.id} : {}),refs,command};
             },left => names?.began(project,session,left));
         };
@@ -217,6 +219,7 @@ export function delegation(ports: DelegationPorts) {
                 tools:(server,session) => ports.threads?.()?.tools(server,project,session),
                 briefing:(session,first,fits) => { const threads = ports.threads?.(); return threads ? threads.briefing(project,session,first,fits) : ""; },
                 wakes:(session,waiting) => ports.threads?.()?.wakes(project,session,waiting) ?? false,
+                goesOn:session => ports.threads?.()?.goesOn(project,session) ?? false,
             },
             main:{
                 is:async session => await ports.assistant?.()?.is(session) ?? false,

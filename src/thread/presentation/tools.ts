@@ -27,7 +27,8 @@ export function registerThreadTools(server: McpServer, threads: Threads, project
         return answer({id,state:"recorded"});
     });
     if (!main) return;
-    const withKept = (text: string, paths: string[] = []) => withFiles(text + howToReport.main,paths.map(path => {
+    /** `reports`: it has the tools of CCC. */
+    const withKept = (text: string, paths: string[] = [], reports = true) => withFiles(text + (reports ? howToReport.main : ""),paths.map(path => {
         const found = kept(path);
         if (!found) throw new ThreadError("invalid","This is no file that was attached or shown in this project: " + path.slice(0,200) + ". Nothing was sent.");
         return found;
@@ -44,8 +45,8 @@ export function registerThreadTools(server: McpServer, threads: Threads, project
     server.registerTool("thread_start",{
         description:"Start a new thread with one complete task. It is a full session in this project, which the user can open. CCC wakes you when it is done, stuck or stopped.",
         inputSchema:{title:line(limits.title).describe("What it is about, short, in the language of the user."),task:line(room).describe("The whole task. The thread knows nothing of this conversation, only the decisions."),
-            tool:z.enum(["claude","codex"]).optional().describe("Default: the tool of this session. Another one only if the user wants it."),files,request_id:z.uuid().describe("A new UUID for each thread. Repeat it only if the answer was lost.")},
-    },async ({title,task,tool,files,request_id}) => answer({...await threads.start(project,session,{title,task:withKept(task,files),tool:tool ?? threads.toolOf(project),requestId:request_id}),state:"started"}));
+            tool:z.enum(["claude","codex","antigravity"]).optional().describe("Default: the tool of this session. Another one only if the user wants it. antigravity (Google) answers once and is refused whatever needs a permission, so give it questions and reviews."),files,request_id:z.uuid().describe("A new UUID for each thread. Repeat it only if the answer was lost.")},
+    },async ({title,task,tool,files,request_id}) => answer({...await threads.start(project,session,{title,task:withKept(task,files,tool !== "antigravity"),tool:tool ?? threads.toolOf(project),requestId:request_id}),state:"started"}));
     server.registerTool("thread_message",{
         description:"Give a thread more work or an answer. One that is not open goes on in its earlier conversation, with all it knew. One with `closed_by_user` needs `reopen`. If you may not give work there, CCC asks the user on a card.",
         inputSchema:{thread:line(200),text:line(room),files,reopen:z.boolean().optional().describe("Only for a thread that the user closed, and only if the user wants it to go on."),

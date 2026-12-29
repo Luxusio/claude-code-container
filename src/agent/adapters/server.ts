@@ -13,7 +13,7 @@ import type { AgentFact, AgentHost, Finish, LaunchRequest, TerminalRequest } fro
 import { createRegistry } from "../application/registry.js";
 import { createAsks } from "../application/asks.js";
 import { asWords, isCommand } from "../../slash-words.js";
-import { wakingWords } from "../domain/message.js";
+import { isEnd, wakingWords } from "../domain/message.js";
 import { createSaid, type SaidStore } from "../application/said.js";
 import { isCoordinatorHost } from "./launch.js";
 import { fitsContext, promptContext } from "./native.js";
@@ -138,6 +138,8 @@ export interface Surroundings {
         briefing(session: string, first: boolean, fits: (text: string) => boolean): string | undefined;
         /** Whether CCC may begin a turn of this idle session for messages that wait there. It counts the turn. */
         wakes(session: string, waiting: {id: string; from: string}[]): boolean;
+        /** Whether that is possible at all now. */
+        goesOn(session: string): boolean;
     };
     /** With them the agent sets up automations for the user. */
     automations?: { tools(server: McpServer, session: string, main: boolean): void };
@@ -270,6 +272,7 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
         registry.close(id, end);
         askedLimits.delete(id);
         ended.delete(id);
+        resumed.delete(id);
         sent.delete(id);
         said.end(id);
         asks.forget(id);
@@ -298,16 +301,30 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
     /** A helper goes on, and waits for its answers, while the agent that started it is between two turns. */
     const helps = (id: string, helper: string) => registry.list().find(s => s.id === id)?.subagents?.some(a => a.id === helper && a.state === "running") === true;
     /** Each turn costs the user something. If the hook of the prompt does not bring the messages, another turn does not either. */
+    /** How long the first answer waits for the others. */
+    const patience = 5 * 60_000;
+    /** So often a session goes on by itself for the ends of its jobs before the user writes there again. */
+    const mostResumed = 20, resumed = new Map<string, {wrote: number; times: number}>();
     const wakings = new Map<string, {waits: string; times: number}>();
+    /** How often it went on so since the user wrote there. */
+    function goneOn(id: string) {
+        const ends = resumed.get(id);
+        return ends?.wrote === (registry.wrote(id) ?? 0) ? ends.times : 0;
+    }
     function mayWake(id: string) {
         const waits = registry.waiting(id);
         if (!waits.length) { wakings.delete(id); return false; }
+        // Answers of several jobs are worth one turn, not one each.
+        // The user has the question of a task that goes no further: it stands since the last turn ended without a result.
+        const areReady = registry.rests(id, patience) && goneOn(id) < mostResumed, worth = areReady ? waits : waits.filter(m => !isEnd(m.id));
+        if (!worth.length) return false;
         // Another first message: a turn took some. Another last one: there is a new one.
         const now = waits[0].id + " " + waits[waits.length - 1].id, before = wakings.get(id), times = before?.waits === now ? before.times : 0;
         if (times >= 2) return false;
         let may = false;
-        try { may = threads?.wakes(id, waits) === true; } catch (error) { continuity?.report?.(error); }
+        try { may = threads?.wakes(id, worth) === true; } catch (error) { continuity?.report?.(error); }
         may ||= registry.list().some(s => s.id === id && s.origin === "automation");
+        if (may && areReady) resumed.set(id, {wrote: registry.wrote(id) ?? 0, times: goneOn(id) + 1});
         if (may) wakings.set(id, {waits: now, times: times + 1});
         return may;
     }
@@ -378,7 +395,7 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
                     (isMain ? main! : tasks)?.tools(server, caller);
                     if (!isMain) threads?.tools(server, caller);
                     if (isMain || registry.mayAutomate(caller)) automations?.tools(server, caller, isMain);
-                }, isMain);
+                }, isMain, said.read(caller).listens && threads?.goesOn(caller) === true && goneOn(caller) < mostResumed);
                 return save();
             }
             if (caller && req.url?.startsWith("/link/")) {

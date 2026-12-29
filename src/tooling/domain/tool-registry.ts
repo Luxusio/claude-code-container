@@ -49,6 +49,8 @@ export interface ToolDefinition {
     // `subcommands` but not here will be invoked WITHOUT defaultFlags — needed
     // because e.g. `codex login` rejects `--dangerously-bypass-approvals-and-sandbox`.
     subcommandsAcceptingDefaultFlags?: string[];
+    // Options that take the place of defaultFlags when the caller names one of them.
+    defaultFlagsYieldTo?: string[];
     credentialMounts: CredentialMount[];
     needsNodeRuntime: boolean;
     updateCommand: string[];
@@ -98,6 +100,7 @@ export function createDefaultToolCatalog(): ToolDefinition[] {
             // Only `exec`, `resume`, and `fork` accept --dangerously-bypass-approvals-and-sandbox.
             // Verified via `codex <sub> --help`. Other subcommands reject the flag.
             subcommandsAcceptingDefaultFlags: ["exec", "e", "resume", "fork"],
+            defaultFlagsYieldTo: ["--sandbox", "-s"],
             credentialMounts: [
                 // Legacy hostDir; the real source is per profile (resolveCredentialHostPath, home-layout.ts).
                 { hostDir: ".ccc/codex", containerDir: "/home/ccc/.codex" },

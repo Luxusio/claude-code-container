@@ -21,7 +21,8 @@ import { agentsDirectory, openFolder, publishServer, republishServer, runningSer
 import { removeOldBackups } from "../adapters/json-store.js";
 import { closedSessions, laterArchives, restoredSessions } from "../adapters/closed.js";
 import { sessionNames } from "../adapters/names.js";
-import { sessionEnd } from "../adapters/jobs.js";
+import { outputOf, sessionEnd } from "../adapters/jobs.js";
+import { conversationIn } from "../../agent/adapters/native.js";
 import { createEvents } from "../application/events.js";
 import { endKey } from "../presentation/services.js";
 import { sessionApi } from "../presentation/api.js";
@@ -75,10 +76,21 @@ async function become(entry: string, folder: string | undefined, findable: (end:
     function observe(project: string, session: string, runtime: string) {
         if (watched.has(session)) return;
         watched.add(session);
-        void sessionEnd(owner,project,session).then(end => {
+        void sessionEnd(owner,project,session).then(async end => {
+            // Whoever hears of the end finds the conversation.
+            if (!closing && end) await noteRun(project,session,runtime).catch(report);
             watched.delete(session);
             if (!closing && end) events.publish({type:"session.ended",project,session,data:{runtime,known:end.known,...(end.exitCode === undefined ? {} : {exitCode:end.exitCode})}});
         }).catch(report);
+    }
+    /** A run of Antigravity names its conversation only in what it wrote, see `conversationIn`. */
+    async function noteRun(project: string, id: string, runtime: string) {
+        const {accounts} = services;
+        if (runtime !== "antigravity" || !accounts?.conversation || accounts.conversationsOf?.([id]).has(id)) return;
+        const found = (await sessions.list(project)).sessions.find(s => s.id === id && s.source === "ccc");
+        if (!found || !("mode" in found) || found.mode !== "pipe") return;
+        const conversation = conversationIn(await outputOf(owner,{project,id,client}));
+        if (conversation !== undefined) accounts.conversation(id,conversation,{runtime:"antigravity",...(found.refs.environment === "docker" ? {profile:found.refs.profile} : {})});
     }
     const services: FeatureContext["services"] = {};
     const names = sessionNames({enabled:namesFromPrompt,report}), closed = closedSessions(), later = laterArchives(), restored = restoredSessions();
@@ -186,7 +198,11 @@ async function become(entry: string, folder: string | undefined, findable: (end:
         // The page and other folders must stay usable even if one list cannot be read now.
         // Sessions that an earlier server started are watched again. Nothing is started for this.
         for (const project of projects.list(true)) try {
-            for (const s of (await sessions.list(project.id)).sessions) if (s.source === "ccc" && s.state === "running") observe(project.id,s.id,s.refs.runtime);
+            for (const s of (await sessions.list(project.id)).sessions) {
+                if (s.source === "ccc" && s.state === "running") observe(project.id,s.id,s.refs.runtime);
+                // It ended while no server did.
+                else if (s.source === "ccc" && s.state === "exited") void noteRun(project.id,s.id,s.refs.runtime).catch(report);
+            }
         } catch (error) { report(error); }
         // A feature that cannot recover its own state must not keep the terminals unreachable.
         for (const feature of features) try { await feature.start?.(); } catch (error) { report(error); }

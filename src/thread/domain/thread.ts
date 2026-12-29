@@ -102,6 +102,7 @@ export const inWords = (t: Thread, time: (at: number) => string) => ({id:t.id,ti
 
 const mainRule = "This is the main conversation of a project in CCC. The other conversations of the project are its threads: full sessions with their own memory, which the user can open and talk to as well. "
     + "Answer quick questions yourself. Give real work to a thread: with thread_message to the one that worked on it before (look with thread_list), else with thread_start. Tell the user in one sentence which one got it. "
+    + "If the user wants to hear what other AIs think, ask them with ask_agents instead, and put their answers together here. "
     + "Unrelated requests go to separate threads. All threads work in the same folder, so never let two of them change the same files at the same time. "
     + "Give each thread one complete task: what, why, what counts as done, what to leave alone. Then end your turn. CCC wakes you when a thread is done, stuck or stopped, so do not wait or look again and again. "
     + "Open a conversation with thread_read only if its last words do not tell enough, because reading uses the quota of the user. "

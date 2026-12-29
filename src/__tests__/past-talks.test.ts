@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { pathToFileURL } from "node:url";
 import { zstdCompressSync } from "node:zlib";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { firstName, quoted } from "../agent/adapters/past-files.js";
@@ -94,6 +96,23 @@ it("finds what Claude and Codex kept for a folder, on this computer and in every
         {id:b,at:2000,title:"테스트 추가",runtime:"codex",environment:"local",profile:"default",...at},
         {id:a,at:1000,title:"결제 오류 고쳐 줘",runtime:"claude",environment:"local",profile:"default",...at},
     ]);
+});
+
+it("does not list the conversation of a run of Antigravity before the run has named it", async () => {
+    const folder = join(home,".gemini/antigravity-cli"); mkdirSync(folder,{recursive:true});
+    const db = new DatabaseSync(join(folder,"conversation_summaries.db"));
+    db.exec("create table conversation_summaries (conversation_id text, title text, preview text, last_modified_time text, workspace_uris text, parent_conversation_id text, step_count integer)");
+    const add = (id: string, preview = "") => { db.prepare("insert into conversation_summaries values (?,?,?,'2026-12-29 01:02:03',?,'',2)").run(id,id,preview,JSON.stringify([pathToFileURL(root).href])); };
+    const shown = async () => (await folders()).folders.flatMap(f => f.talks.map(t => t.id)).sort();
+    add("earlier-one");
+    expect(await shown()).toEqual(["earlier-one"]);
+    const run = {id:"s1",project,mode:"pipe",state:"running",refs:{runtime:"antigravity",environment:"local",profile:"default",origin:"agent",checkouts:[checkout]},title:"질문",args:[]};
+    open.push(run); add("of-the-run");
+    expect(await shown()).toEqual(["earlier-one"]);
+    // It has ended and told its own. What the user began meanwhile is there now.
+    open = [{...run,state:"exited"}]; talks.set("s1","of-the-run"); add("of-the-user"); add("asked","Delegated task:\n무엇이 좋을까?");
+    expect(await shown()).toEqual(["earlier-one","of-the-user"]);
+    db.close();
 });
 
 it("leaves out what a container linked from elsewhere, and says that something is missing", async () => {

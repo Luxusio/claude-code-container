@@ -20,8 +20,12 @@ export interface ChildRequest {
     request?: string;
     /** Set for work of CCC itself, which has no parent to work beside. Its text reaches the CLI unchanged. */
     work?: WorkPlace;
+    /** Only an answer is wanted, so the job may not change files. */
+    reads?: true;
 }
 const keptNotices = 300;
+/** Characters kept of a result, from its end. */
+const longestResult = 32768;
 /** The end of a cancelled task is asked for again after this time, until it is seen. */
 const stopsAgain = 30_000;
 /** `caller` is the session that asks. Nothing in the request itself says who it is from. */
@@ -42,6 +46,8 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
     const jobs: {id: string; cancel: () => void}[] = [];
     /** Finished jobs of an earlier server whose text is being read again. */
     const reading = new Set<string>();
+    /** Jobs that only give an answer. After a server change the user's inbox tells of their end like of any other. */
+    const answersOnly = new Set<string>();
     const began = host.now();
     /** Tasks that wait at their end for an answer of the user, and those whose user wrote in the terminal instead. No answer can be handed to
      *  these until the CLI takes what was written. */
@@ -218,6 +224,11 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         try { send(child.id, child.parent, text, endOf(child.id)); }
         catch { /* The result stays available after the parent ended, or without a link. */ }
     }
+    /** Jobs of a session that have not ended. */
+    const jobEnds = (id: string) => messages.waiting(id).filter(m => isEnd(m.id) && find(m.from)?.job);
+    /** Jobs that the session which started them has cancelled itself. */
+    const dropped = new Set<string>();
+    const atWork = (parent: string | undefined) => jobs.filter(j => find(j.id)?.parent === parent).length;
     function finisher(child: Session): Finish {
         return (ok, result) => {
             // It never started and was taken back.
@@ -226,12 +237,14 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             if (index >= 0) jobs.splice(index, 1);
             // An answer is there only if it could not be stopped. Then the work is done, whatever was asked meanwhile.
             child.phase = ok === undefined ? "unknown" : ok ? "completed" : child.phase === "cancelling" ? "cancelled" : "failed";
-            child.result = result.slice(-32768);
+            child.result = result.slice(-longestResult);
             child.answered = ok === true;
             // Told before anything is saved, so no server knows an end that the user's inbox does not.
-            record(child, child.phase === "unknown" ? "failed" : child.phase as "completed" | "failed" | "cancelled", "");
+            // Whoever asked gets the answer and shows it.
+            if (!answersOnly.has(child.id)) record(child, child.phase === "unknown" ? "failed" : child.phase as "completed" | "failed" | "cancelled", "");
             leave(child);
-            announce(child, "Child " + child.id + " " + child.phase + ". Use get_agent_result.");
+            const others = atWork(child.parent), isKnown = dropped.delete(child.id) && child.phase === "cancelled";
+            if (!isKnown) announce(child, "Child " + child.id + " (" + child.provider + ") " + child.phase + ". Use get_agent_result." + (others ? " Your other jobs still at work: " + others + "." : ""));
             changed(child.id);
         };
     }
@@ -266,7 +279,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         if (mode === "terminal" && provider === "antigravity") throw new AgentError("unsupported","Antigravity takes a task only as a job. Use mode job.");
         return provider;
     }
-    const meant = ({provider,task,mode = "job",environment,work}: ChildRequest) => fingerprint(provider,mode,environment ?? "",task,
+    const meant = ({provider,task,mode = "job",environment,work,reads}: ChildRequest) => fingerprint(provider,mode,environment ?? "",task,...(reads ? ["reads"] : []),
         ...(work ? [JSON.stringify([work.checkout,work.checkouts,work.folder,work.profile,work.account,...(work.fields?.length || work.skill || work.continues ? [work.fields ?? []] : []),...(work.skill || work.continues ? [work.skill ?? null] : []),...(work.continues ? [work.continues] : [])])] : []));
     /** The child an earlier request with this ID started. */
     function started(parent: string | undefined, asked: ChildRequest) {
@@ -293,6 +306,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         room(caller,parent,request,place);
         const origin = originOf(caller,request), child = create(provider,"running",parent,place,{origin});
         child.job = true;
+        if (request.reads) { answersOnly.add(child.id); child.create = {...permission(child),enabled:false}; }
         if (request.request) child.request = {id:request.request,meaning:meant(request)};
         // Known before it starts: a crash from here on leaves an uncertain child, not an unknown process.
         if (host.changed?.() === false) {
@@ -301,7 +315,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         }
         const finish = finisher(child);
         try {
-            const cancel = host.launch(child.id, provider, task, finish, parent, place, {id:request.request,work,origin});
+            const cancel = host.launch(child.id, provider, task, finish, parent, place, {id:request.request,work,origin,reads:request.reads});
             if (child.phase === "running") jobs.push({id: child.id, cancel});
         } catch { finish(false, "Launch failed"); }
         host.fact?.({kind:"session",id:child.id});
@@ -361,7 +375,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             reading.add(s.id);
             host.resume(s.id,s.provider,(ok,result) => {
                 reading.delete(s.id);
-                s.result = ok === undefined ? "The result text is no longer available." : result.slice(-32768);
+                s.result = ok === undefined ? "The result text is no longer available." : result.slice(-longestResult);
                 s.answered = ok === true;
                 // Its end was not seen, but the confirmed answer tells it.
                 if (ok && s.phase === "unknown") { s.phase = "completed"; host.changed?.(); }
@@ -855,7 +869,19 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         result(caller: string | undefined, id: string) {
             const s = lookup(caller, id);
             if (caller && caller !== s.parent && caller !== id) throw new AgentError("not-owner","Only the parent can retrieve results.");
-            return {id, phase: s.phase, result: s.result, ...(reading.has(id) ? {reading: true as const} : {})};
+            return {id, provider: s.provider, phase: s.phase, result: s.result, ...(s.result?.length === longestResult ? {note: "It was longer. CCC kept only its end."} : {}), ...(reading.has(id) ? {reading: true as const} : {})};
+        },
+        /** Whether an idle session has reason to go on for the ends of its jobs: all have ended, or the first end has waited long enough for the others. */
+        rests(id: string, patience: number) {
+            const ends = jobEnds(id);
+            return ends.length > 0 && (!atWork(id) || host.now() - Math.min(...ends.map(m => m.at)) >= patience);
+        },
+        /** Whether a session waits for its jobs, or has just heard of an end. It goes on after that. */
+        awaits: (id: string) => atWork(id) > 0 || jobEnds(id).some(m => host.now() - m.at < 5 * 60_000),
+        /** The session that started a job has its result. Its end is no news there any more. */
+        knows(caller: string, id: string) {
+            const s = find(id);
+            if (s?.parent === caller && !active(s) && !reading.has(id)) messages.needless(caller,endOf(id));
         },
         cancel(caller: string | undefined, id: string) {
             const child = lookup(caller, id);
@@ -871,6 +897,7 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
             const running = jobs.find(j => j.id === id);
             if (!running || (caller && caller !== child.parent)) throw new AgentError("not-owner","No running job of this session has this ID.");
             child.phase = "cancelling";
+            if (caller) dropped.add(id);
             running.cancel();
             changed(id);
         },
