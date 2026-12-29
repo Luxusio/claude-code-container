@@ -3,7 +3,7 @@ import { strict as assert } from "node:assert";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
-import { delay, task, until, windows } from "./kit.mjs";
+import { delay, task, until, web, windows } from "./kit.mjs";
 
 const {search,sessions} = createRequire(import.meta.url)("../real-tests/page-moves.cjs");
 const key = "ControlOrMeta+v", terminalKey = windows || process.platform === "darwin" ? key : "Control+Shift+v";
@@ -38,6 +38,8 @@ function same(got, wanted, what = "") {
 await task("B5","글 붙여넣기",async t => {
     const project = t.folder("가게 shop",{git:true,files:{"읽어보기.md":"# 가게\n","사진 1.png":"no picture"}}), sheet = join(project,"읽어보기.md");
     samples["a full path"].text = join(project,"사진 1.png");
+    // Safari itself puts the parts of a syllable together that a Mac has taken apart, on every page: also in a plain textarea and in `getData`.
+    if (web === "webkit" && process.platform === "darwin") samples["emoji and Korean from a Mac"].text = samples["emoji and Korean from a Mac"].text.normalize("NFC");
     // Takes one paste as a program with a full screen does, and keeps every byte of it.
     writeFileSync(join(t.home,"take.mjs"),`import {writeFileSync} from "node:fs";
         let all = ""; process.stdin.setRawMode(true); process.stdout.write("\\x1b[?2004hready");

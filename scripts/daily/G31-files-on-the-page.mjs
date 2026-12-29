@@ -3,6 +3,7 @@ import { strict as assert } from "node:assert";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { held } from "./held.mjs";
+import { dropFiles } from "./hands.mjs";
 import { delay, task, until, windows } from "./kit.mjs";
 
 const written = "# 행사 계획\n\n- 장소: 강당\n- 날짜: 7월 2일";
@@ -55,11 +56,7 @@ await task("G31","화면에서 파일 다루기",async t => {
     const field = page.locator(".term").getByLabel("세션에 할 말"), tray = page.locator(".talk-files").filter({visible:true}), chips = tray.locator(".talk-file"), texted = () => t.said.claude.map(s => s.text);
     /** Back from the editor to the conversation. */
     const talk = async () => { await page.evaluate(hash => { location.hash = hash; },session); await page.locator('[data-tab="session"]').click(); await field.waitFor(); };
-    const drop = async (target, ...files) => {
-        const box = await target.boundingBox(), cdp = await page.context().newCDPSession(page), at = {x:box.x + box.width / 2,y:box.y + box.height / 2,data:{items:[],files,dragOperationsMask:1}};
-        for (const type of ["dragEnter","dragOver","drop"]) await cdp.send("Input.dispatchDragEvent",{type,...at});
-        await cdp.detach();
-    };
+    const drop = (target, ...files) => dropFiles(page,target,...files);
 
     await t.step("a session with Claude is ready",async () => { await t.session(page,name,"claude"); await field.waitFor(); });
     const session = page.url().split("#")[1];

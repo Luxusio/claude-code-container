@@ -13,6 +13,8 @@ vi.mock("@xterm/xterm",() => ({Terminal:class {
     paste(text: string) { this.type(text); }
     onData(type: (data: string) => void) { this.type = type; }
     click: (data: string) => void = () => undefined;
+    rendered: () => void = () => undefined;
+    onRender(rendered: () => void) { this.rendered = rendered; }
     onBinary(click: (data: string) => void) { this.click = click; }
     attachCustomKeyEventHandler() { /* nobody types */ }
     open(root: StandInElement) { const screen = new StandInElement("div"); screen.className = "xterm-screen"; root.append(screen); }
@@ -379,4 +381,19 @@ describe("what is given to a terminal that is still being connected",() => {
         expect(view.status().note?.text).toMatch(/다시 입력하세요/);
         view.dispose();
     });
+});
+
+// The rows belong to the larger window that types. Their end is in sight, which is empty after a short output.
+it.each([["a short output",["$ echo","hello","$"],2,"-140px"],["an output that ends a little below the middle",Array.from({length:14},() => "x"),13,"-100px"],
+    ["a line that is typed below everything",["$ echo"],23,""],["a full screen",Array.from({length:24},() => "x"),0,""]])("shows %s in a window that is lower than the rows", (_title,lines,cursorY,moved) => {
+    const view = openTerminal({project:"p",id:"s"},{request:async () => new Promise(() => undefined),image:vi.fn(),client:"c",ended:vi.fn()},true), root = view.root as unknown as StandInElement;
+    const rows = Object.assign(new StandInElement("div"),{className:"xterm",offsetHeight:240}), screen = Object.assign(new StandInElement("div"),{className:"xterm-screen",clientHeight:240});
+    Object.assign(root,{clientHeight:100}); rows.append(screen); root.append(rows);
+    const term = drawn.at(-1) as {buffer: object; rendered(): void};
+    term.buffer = {active:{type:"normal",baseY:0,cursorY,getLine:(y: number) => ({translateToString:() => lines[y] ?? ""})}};
+    term.rendered(); expect(rows.style.marginBottom).toBe(moved);
+    // A window that has room for all rows needs nothing of it, and the full screen of a program has no end.
+    Object.assign(root,{clientHeight:240}); term.rendered(); expect(rows.style.marginBottom).toBe("");
+    Object.assign(root,{clientHeight:100}); Object.assign(term.buffer,{active:{type:"alternate"}}); term.rendered(); expect(rows.style.marginBottom).toBe("");
+    view.dispose();
 });

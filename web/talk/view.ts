@@ -549,7 +549,10 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             : session.refs.runtime === "codex" ? "Codex가 아직 준비 중이거나 이전 버전이라 여기서는 보낼 수 없습니다."
             : `이 ${runtimes[session.refs.runtime] ?? "세션"} 세션에는 여기서 말을 보낼 수 없습니다.`);
     }
-    log.addEventListener("scroll",() => { if (isAtEnd()) stuck = true; else if (log.scrollTop < top) stuck = false; top = log.scrollTop; });
+    // A wheel or a trackpad moves the page in many small steps, and the first ones on the way up are still near the end. What is drawn meanwhile must not
+    // take the user back there. Where that movement stops counts.
+    log.addEventListener("scroll",() => { if (log.scrollTop < top && log.scrollHeight - log.scrollTop - log.clientHeight > 1) stuck = false; else if (isAtEnd()) stuck = true; top = log.scrollTop; });
+    log.addEventListener("scrollend",() => { if (isAtEnd()) stuck = true; });
     field.addEventListener("paste",event => {
         const files = [...event.clipboardData?.files ?? []];
         if (!meansFiles(event.clipboardData?.getData("text/plain") ?? "",files)) return;

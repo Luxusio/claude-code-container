@@ -36,7 +36,7 @@ jobs:
           - G20 G21 G22 G23 G24
           - G26 G27 G28 G29
           - G30 G31 G32 G33 G34
-          - G37 G38 G39
+          - G37 G38 G39 G43
         include:
           - {os: windows-latest, ids: A3 A9 G35}
           - {os: macos-15-intel, ids: G36}
@@ -61,11 +61,11 @@ jobs:
       - run: npm ci
       - if: runner.os == 'macOS'
         run: chmod +x node_modules/node-pty/prebuilds/darwin-*/spawn-helper
-      - name: Real Claude Code, Codex and Chromium
+      - name: Real Claude Code, Codex and browsers
         run: |
           mkdir -p "$RUNNER_TEMP/tools" && cp scripts/daily/tools/package.json "$RUNNER_TEMP/tools" && cd "$RUNNER_TEMP/tools"
           npm install && node node_modules/@anthropic-ai/claude-code/install.cjs
-          npx playwright-core install ${{ runner.os == 'Linux' && '--with-deps' || '' }} chromium
+          npx playwright-core install ${{ runner.os == 'Linux' && '--with-deps' || '' }} chromium ${{ contains(matrix.ids,'G43') && 'firefox webkit' || '' }}
           node -e 'console.log("DAILY_TOOLS=" + process.cwd())' >> "$GITHUB_ENV"
       - name: These machines have a Docker for Windows containers only, which nobody with CCC has
         if: runner.os == 'Windows'
