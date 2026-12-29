@@ -46,6 +46,9 @@ jobs:
       - name: The app and its installer
         if: matrix.ids == 'A3'
         run: npm ci --prefix desktop && node desktop/node_modules/electron/install.js && node desktop/build/build.mjs --built --test-installer
+      - run: npx vitest run src/__tests__/windows-terminal-end.test.ts src/__tests__/windows-terminal-library.test.ts
+        if: startsWith(matrix.ids, 'G42')
+        continue-on-error: true
       - run: node scripts/daily/run.mjs $IDS
         timeout-minutes: 45
       - name: The pictures, for whoever can read only the log
