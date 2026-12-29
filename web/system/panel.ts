@@ -34,8 +34,8 @@ function duration(milliseconds: number) {
 /** Unchanged text keeps its node, so a screen reader does not repeat it. */
 function put(element: Element, text: string) { if (element.textContent !== text) element.textContent = text; }
 const pause = (milliseconds: number) => new Promise(done => setTimeout(done,milliseconds));
-/** The server may have carried out the request although no answer arrived. */
-const lost = (error: unknown) => error instanceof RequestError && (error.kind === "unsure" || error.code === "offline");
+/** The server may have carried out the request although no answer arrived. One that it cannot be reached for was never sent. */
+const lost = (error: unknown) => error instanceof RequestError && error.kind === "unsure";
 const waiting = "앞선 작업이 끝나면 누를 수 있습니다.", startAgain = "프로젝트 폴더에서 ccc agent serve를 실행하세요.";
 
 function terminalText({owner,release,update}: State) {
@@ -132,7 +132,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
         if (error instanceof RequestError) blocked.show((error.details as {sessions?: Live[]} | undefined)?.sessions ?? []);
     }
 
-    const reading = createReading(app), server = reading.reader({of:() => "it",place:problem,events:["system.update","session.started","session.ended"],every:60000,
+    const reading = createReading(app), server = reading.reader({of:() => "it",place:problem,events:["system.update","session.started","session.ended"],
         read:(_it,signal) => app.request<State>("systemState",{},signal),
         draw(state) {
             if (!state) return;
@@ -161,6 +161,8 @@ export const mount: PanelModule["mount"] = (root, app) => {
         start.hidden = state.login === "unsupported" || state.login === "unknown";
         put(login,logins[state.login]);
     });
+    /** For a write after which the state was read. One cause that also stops the reading is said once. */
+    function once(error: unknown) { if (server.says(error)) clear(); else failed(error); }
     async function refresh() { if (await server.refresh()) clear(); }
     async function setLogin(on: boolean) {
         if (busy) {
@@ -175,8 +177,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
                 run:send => server.during(() => send("systemLogin",{on}))});
             clear();
         } catch (error) {
-            // One cause that also stops the reading is said once.
-            if (server.says(error)) clear(); else failed(error);
+            once(error);
         }
         busy = false;
         draw();
@@ -201,7 +202,8 @@ export const mount: PanelModule["mount"] = (root, app) => {
         if (!state || busy) return;
         busy = true;
         draw();
-        await server.during(() => replaceServer(state));
+        try { await server.during(() => replaceServer(state)); }
+        catch (error) { once(error); }
         busy = false;
         draw();
     }
@@ -214,7 +216,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
         // The footer tells wherever the user is that the server is gone, and that it is back.
         const run = (send: Send) => createIntent().run(id,requestId => send("systemRestart",{requestId}));
         try { await app.change({about:"서버 다시 시작",done:() => undefined,run}); }
-        catch (error) { if (!lost(error)) return failed(error); }
+        catch (error) { if (!lost(error)) throw error; }
         let next: State | undefined;
         for (const end = Date.now() + 40000; Date.now() < end && visible; await pause(500)) {
             next = await app.request<State>("systemState").catch(() => undefined);

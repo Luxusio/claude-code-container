@@ -211,4 +211,29 @@ export const parts = {
         await t.page.getByRole("button",{name:"다시 시작해서 적용"}).focus();
         assert.deepEqual(await next({}),["section","CCC 서버"]);
     },
+    async "an account that could not be added says why, and the button waits for what it needs"(t) {
+        const list = {real:[{key:"k",runtime:"claude",email:"me@example.com",places:["default"],identified:true}],accounts:[],logins:[login("default")],profiles:[profile("default")]};
+        await begin(t,list,"docker");
+        const add = t.page.getByRole("button",{name:"계정 추가"});
+        await t.on("projectList",{failure:{code:"offline",kind:"outside",text:"연결이 끊겼습니다."}});
+        await add.click();
+        await t.page.waitForFunction(() => globalThis.t.failures.length === 1);
+        await t.on("projectList",{held:true});
+        await add.click();
+        assert.equal(await add.getAttribute("aria-busy"),"true");
+        await t.answer((await t.open("projectList")).number,{projects});
+        await t.page.getByRole("button",{name:"로그인 화면 열기"}).waitFor();
+        assert.equal(await add.getAttribute("aria-busy"),null);
+    },
+    async "a restart that never reached the server is not waited for"(t) {
+        const now = Date.now(), gone = {failure:{code:"offline",kind:"outside",text:"연결이 끊겼습니다."}};
+        await t.on("systemState",{answer:{id:"one",release:"1.0.0",startedAt:now,now,pid:1,node:"24",system:"linux",owner:{state:"absent"},sessions:[],ended:0,login:"unsupported"}});
+        await t.panel("system",{});
+        await t.on("systemState",gone);
+        await t.on("systemRestart",gone);
+        await t.page.getByRole("button",{name:"다시 시작",exact:true}).click();
+        await t.page.getByRole("button",{name:"다시 읽기"}).or(t.page.getByRole("button",{name:"다시 시도"})).waitFor();
+        assert.equal(await t.page.getByText("다시 시작하는 중입니다.").count(),0);
+        assert.equal(await t.page.locator(".sys-panel .ui-notice").count(),1);
+    },
 };

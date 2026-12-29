@@ -37,7 +37,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const problem = h("div",{class:"ui-stack"}), people = h("div",{class:"acct-list"}), profiles = h("div"), cards = new Map<string,{key: string; element: HTMLElement}>();
     const advanced = details("고급",[h("div",{class:"acct-top"},
         h("p",{class:"ui-quiet"},"프로필은 로그인과 설정을 나누어 쓰는 묶음입니다. 새 세션을 만들 때 고를 수 있습니다."),button("프로필 만들기",() => void create())),profiles]);
-    const adding = button("계정 추가",() => void add(),{icon:"plus",data:{key:"add"}});
+    const adding = button("계정 추가",() => add(),{icon:"plus",data:{key:"add"}});
     // Which profile a new account gets depends on the list.
     adding.style.visibility = "hidden";
     const page = h("div",{class:"acct"},h("div",{class:"acct-top"},h("p",{class:"ui-quiet"},"세션이 쓰는 AI 계정과 남은 사용량입니다."),
@@ -59,7 +59,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const reload = async () => { await reading.refresh(); };
 
     /** A message stays on screen when the user leaves. What it offers happens here. */
-    const here = (run: () => Promise<void>) => () => {
+    const again = (run: () => Promise<void>) => () => {
         app.open("accounts");
         return run();
     };
@@ -93,7 +93,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             if (!told) app.say("적용했습니다.");
         } catch (error) {
             if (!(error instanceof RequestError) || !["unsure","defect"].includes(error.kind)) throw error;
-            app.failed(error,{check:here(reload)});
+            app.failed(error,{check:again(reload)});
         }
     }
     /** Shows what a change does and carries it out. If something changed meanwhile, the user sees the new effects and decides again. */
@@ -101,7 +101,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         let preview: Preview;
         try { preview = await look(change); }
         catch (error) {
-            if (!signal.aborted) app.failed(error,{again:here(() => review(change,title,action,danger))});
+            if (!signal.aborted) app.failed(error,{again:again(() => review(change,title,action,danger))});
             return;
         }
         const shown = h("div",{class:"acct-preview"});
@@ -224,14 +224,23 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     async function add(wanted: Runtime = "claude", apart = false) {
         const data = accounts.value()?.data;
         if (!data) return;
-        const project = await anywhere(), prepared = preparer(apart ? undefined : () => {
+        const signal = question.next();
+        let project: Awaited<ReturnType<typeof anywhere>>, here = false;
+        try {
+            project = await anywhere();
+            here = !apart && await isHere(project);
+        } catch (error) {
+            if (!signal.aborted) app.failed(error,{again:again(() => add(wanted,apart))});
+            return;
+        }
+        if (signal.aborted) return;
+        const prepared = preparer(apart ? undefined : () => {
             here = true;
             draw();
             // The pressed button is gone. This says what happens now instead.
             restFocus(note);
         }), openLogin = opener(prepared);
-        let here = !apart && await isHere(project);
-        const service = select(all.map(value => ({value,label:names[value]})),{value:wanted,onchange:() => { prepared.end(); draw(); }}), signal = question.next();
+        const service = select(all.map(value => ({value,label:names[value]})),{value:wanted,onchange:() => { prepared.end(); draw(); }});
         const note = h("p",{class:"ui-quiet"}), own = h("p",{class:"ui-quiet"});
         const chosen = () => service.value as Runtime;
         function draw() {
@@ -241,7 +250,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             own.hidden = here || profile === "default";
         }
         draw();
-        await ask({signal,title:"계정 추가",about:"",action:"로그인 화면 열기",body:[field("서비스",service).root,note,own,prepared.root],failed:shownIn(),async submit() {
+        // Not awaited, as in `review`.
+        void ask({signal,title:"계정 추가",about:"",action:"로그인 화면 열기",body:[field("서비스",service).root,note,own,prepared.root],failed:shownIn(),async submit() {
             const runtime = chosen(), {profile,made} = placeFor(accounts.value()?.data ?? data,runtime);
             if (!here && made && profile !== "default") {
                 const change = {kind:"create",profile};
@@ -339,7 +349,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const inside = data.profiles.map(p => card("p:" + p.name,[p,data.accounts.filter(a => p.accounts.includes(a.id)),places,shown],() => profileCard(data,p)));
         // An empty list offers it itself. The room of the button stays, so nothing moves.
         adding.style.visibility = rows.length ? "" : "hidden";
-        if (!rows.length) rows.push(empty("아직 로그인한 계정이 없습니다.",{action:{label:"계정 추가",main:true,run:() => void add()}}));
+        if (!rows.length) rows.push(empty("아직 로그인한 계정이 없습니다.",{action:{label:"계정 추가",main:true,run:() => add()}}));
         fill(people,rows);
         fill(profiles,inside);
         for (const [id,{element}] of cards) if (!element.isConnected) cards.delete(id);
