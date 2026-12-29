@@ -194,3 +194,9 @@ it("says the one reason why a folder cannot be disconnected", () => {
     expect(refused("in-use","이 폴더에서 세션이 시작되고 있습니다. 먼저 끝내세요.")).toBe("이 폴더에서 세션이 시작되고 있습니다. 먼저 끝내세요.");
     expect(refused("last-folder","Archive the project instead of removing its last folder.")).toMatch(/^프로젝트의 마지막 폴더라 .*보관하세요\.$/);
 });
+
+it("keeps a Korean server reason for plugin-stopped and falls back to Korean text otherwise", () => {
+    const serverReason = "이 프로젝트에서는 쓰지 않는 플러그인입니다. 플러그인 설정에서 사용할 프로젝트에 넣으세요.";
+    expect(explain(failure("plugin-stopped",{kind:"state",action:"pluginOpen",original:serverReason}))).toMatchObject({text:serverReason,next:{panel:"plugins"}});
+    expect(explain(failure("plugin-stopped",{kind:"state",action:"pluginOpen",original:"stopped"}))).toMatchObject({text:"이 플러그인은 꺼져 있습니다. 설정에서 켜세요.",next:{panel:"plugins"}});
+});
