@@ -5,6 +5,7 @@ import { button, checkbox, h, iconButton, setButton, textarea } from "../ui";
 import { isPartial, isWork } from "./facts";
 import type { Git } from "./git";
 import { short } from "./words";
+import { isComposed } from "../ui/composing";
 
 const messageOf = ({subject,body}: Pick<CommitDetail,"subject" | "body">) => subject + (body ? "\n\n" + body : "");
 const plain = (text: string) => text.replace(/\s+/g," ").trim();
@@ -40,7 +41,7 @@ export class CommitBox {
     readonly root = h("div",{class:"git-commit"},this.amendLabel,this.message,h("div",{class:"git-commit-run"},this.commitButton,this.lookButton));
     constructor(private readonly git: Git) {
         this.message.addEventListener("keydown",event => {
-            if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey) || event.isComposing) return;
+            if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey) || isComposed(event)) return;
             event.preventDefault();
             this.commitButton.click();
         });

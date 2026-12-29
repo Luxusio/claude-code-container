@@ -1,6 +1,7 @@
 import { h, icon, input } from "../ui";
 import { toolIcon } from "../ui/atoms/icon";
 import { box, openBox } from "../ui/organisms/dialog";
+import { isComposed } from "../ui/composing";
 import "./commands.css";
 import type { Computer } from "./computers";
 import type { PanelEntry } from "./contract";
@@ -129,12 +130,14 @@ export function openCommands(all: Command[], old: Command[], back: Element | nul
     }
     dialog.addEventListener("keydown",event => {
         // Enter, Escape and the arrows belong to the input method while a syllable is being composed.
-        if (event.isComposing) return event.stopPropagation();
+        // On Windows the letter of a shortcut has the same key code as those.
+        const closes = !event.isComposing && (event.metaKey || event.ctrlKey) && isLetter(event,"k");
+        if (!closes && isComposed(event)) return event.stopPropagation();
         const {length} = found;
         if (event.key === "Enter") run(found[at]);
         else if (event.key === "ArrowDown" && length) mark((at + 1) % length);
         else if (event.key === "ArrowUp" && length) mark((at + length - 1) % length);
-        else if ((event.metaKey || event.ctrlKey) && isLetter(event,"k")) dialog.close();
+        else if (closes) dialog.close();
         else return;
         event.preventDefault();
         event.stopPropagation();
