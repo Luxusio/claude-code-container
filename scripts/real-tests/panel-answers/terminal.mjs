@@ -91,8 +91,8 @@ export const parts = {
         await t.settle();
         assert.equal(await typed(),"가");
         await select();
-        await press();
-        await keys.send("Input.insertText",{text:"1"});
+        // One key and its text. xterm looks for the text right after the key.
+        await Promise.all([press(),keys.send("Input.insertText",{text:"1"})]);
         await t.settle();
         assert.equal(await typed(),"가1");
     },
