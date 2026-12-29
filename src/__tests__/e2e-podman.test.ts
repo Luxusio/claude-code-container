@@ -151,7 +151,8 @@ describe.skipIf(!isPodmanAvailable())('E2E: Podman Integration', () => {
                 ['build', '-t', 'ccc', '-f', join(__dirname, '../..', 'Containerfile'), join(__dirname, '../..')],
                 { encoding: 'utf-8', timeout: 600000 },
             )
-            expect(result.status).toBe(0)
+            // A download that fails is named only here.
+            expect(result.status, `${result.error?.message ?? ''}\n${(result.stderr ?? '').slice(-3000)}`).toBe(0)
         })
 
         it('image is tagged as ccc and inspectable', () => {
