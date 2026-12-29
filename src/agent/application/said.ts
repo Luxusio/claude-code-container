@@ -3,7 +3,7 @@ import { AgentError } from "../domain/session.js";
 
 export type { Reach };
 export interface Said { id: string; text: string; at: number; reach: Reach }
-interface Listener { heard: number; busy: boolean; stop: boolean; said: Said[]; before: Map<string,string>; entered: string[] }
+interface Listener { heard: number; /** Its open question. */ held?: object; busy: boolean; stop: boolean; said: Said[]; before: Map<string,string>; entered: string[] }
 /** By session. `done`: what its CLI has, so that the same request is not said twice after a restart. */
 export type SavedSaid = Record<string,{said: Said[]; done: string[]}>;
 export interface SaidStore { read(): SavedSaid; keep(sessions: SavedSaid): void; /** Runs it in a few seconds. */ later?(run: () => void): void }
@@ -16,7 +16,7 @@ export function createSaid(now: () => number, wake: (session: string) => void, s
     /** What a CLI gets for these words. It throws if they are nothing that can be said to it. */ wordsFor: (session: string, text: string) => string = (_session,text) => text) {
     const sessions = new Map<string,Listener>();
     const of = (id: string) => { const found = sessions.get(id) ?? {heard:0,busy:false,stop:false,said:[],before:new Map<string,string>(),entered:[]}; sessions.set(id,found); return found; };
-    const listens = (one: Listener | undefined) => !!one && now() - one.heard < silence;
+    const listens = (one: Listener | undefined) => !!one && (one.held !== undefined || now() - one.heard < silence);
     /** What is left of these texts if their CLI is gone. */
     const left = (said: Said[]) => said.map((s): Said => ({...s,reach:s.reach === "waiting" || s.reach === "kept" ? "kept" : s.reach === "refused" ? "refused" : "unsure"}));
     // A CLI that listened before the restart asks again in a moment.
@@ -66,10 +66,10 @@ export function createSaid(now: () => number, wake: (session: string) => void, s
             one.stop = one.busy;
             wake(session);
         },
-        /** `listens`: what is said here reaches the CLI. `entered`: what its conversation has now. */
+        /** `listens`: what is said here reaches the CLI. `known`: it listens, or it did before. `entered`: what its conversation has now. */
         read(session: string) {
             const one = sessions.get(session);
-            return {listens:listens(one),busy:one?.busy ?? false,said:one?.said.map(s => ({...s})) ?? [],entered:[...one?.entered ?? []]};
+            return {listens:listens(one),known:!!one?.heard,busy:one?.busy ?? false,said:one?.said.map(s => ({...s})) ?? [],entered:[...one?.entered ?? []]};
         },
         /** The CLI asks. An idle one has nothing of what it took and never entered. */
         asked(session: string, busy: boolean) {
@@ -88,6 +88,12 @@ export function createSaid(now: () => number, wake: (session: string) => void, s
             try { keep(); } catch (error) { next.reach = "waiting"; throw error; }
             one.busy = true;
             return {op:"prompt" as const,ids:[next.id],text:next.text,asUser:true};
+        },
+        /** Its question stays open until the result is called. So long it listens, also if the computer slept meanwhile and the clock went on by hours. */
+        holds(session: string) {
+            const one = of(session), held = {};
+            one.held = held;
+            return () => { if (one.held === held) { one.held = undefined; one.heard = now(); } };
         },
         entered(session: string, ids: string[]) { const one = of(session); for (const s of one.said) if (ids.includes(s.id)) s.reach = "entered"; one.entered = [...one.entered,...ids].slice(-longest); keep(); },
         /** Its conversation has messages of which the CLI never said that it entered them, for example because the server was away then. */
@@ -108,7 +114,7 @@ export function createSaid(now: () => number, wake: (session: string) => void, s
         end(session: string) {
             const one = sessions.get(session);
             if (!one) return;
-            if (one.said.length) Object.assign(one,{heard:-Infinity,busy:false,stop:false,said:left(one.said)});
+            if (one.said.length) Object.assign(one,{heard:-Infinity,held:undefined,busy:false,stop:false,said:left(one.said)});
             else sessions.delete(session);
             keepSoon();
         },

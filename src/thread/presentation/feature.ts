@@ -162,7 +162,8 @@ export const createThreadFeature: FeatureFactory = context => {
     async function enter(project: string, id: string, text: string, requestId: string) {
         // Whoever opened it: a copy, one that was restored, or one that the user started takes its time as well.
         const own = async () => ((await sessions.list(project)).sessions as ListedSession[]).find(s => s.id === id);
-        const until = ((await own())?.createdAt ?? 0) + opensWithin;
+        // The list knows no beginning of a session whose terminal is only being opened, as right after a sudden end. One that listened before does not open any more.
+        const began = (await own())?.createdAt ?? (services.delegation?.said(project)?.read(id).known ? 0 : Date.now()), until = began + opensWithin;
         for (let tries = 1; ; tries++) {
             const said = services.delegation?.said(project);
             if (!said) throw new ServerError("older-server","이 프로젝트의 세션을 맡은 서버가 없습니다. 이전 버전의 CCC 서버를 종료하세요.");

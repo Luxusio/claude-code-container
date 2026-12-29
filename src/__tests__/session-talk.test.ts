@@ -312,6 +312,15 @@ describe("files of the project after an @", () => {
     });
 });
 
+it("takes words while the question of its CLI is open, also right after the computer slept for hours", () => {
+    let now = 100_000; const said = createSaid(() => now,() => {}); said.asked("s",false); const release = said.holds("s"), hours = 4 * 3_600_000;
+    now += hours; expect(said.read("s").listens).toBe(true); said.say("s","1","a");
+    // It asks again in a moment.
+    release(); expect(said.read("s").listens).toBe(true); now += hours; expect(said.read("s").listens).toBe(false);
+    // An end counts more than a question that nobody has closed yet.
+    said.asked("s",true); const late = said.holds("s"); said.end("s"); late(); expect(said.read("s").listens).toBe(false);
+});
+
 describe("what was said, over a restart of the server", () => {
     const store = () => { let kept: SavedSaid = {}; return {read:() => structuredClone(kept),keep(next: SavedSaid) { kept = structuredClone(next); }}; };
     it("still waits, is known as unsure if it was on its way, and is never entered twice", () => {

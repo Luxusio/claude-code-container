@@ -80,7 +80,8 @@ await task("G43","Firefox와 Safari로 보내는 하루",async t => {
         await also("the terminal takes keys and Korean, and its words are copied",async () => {
             await t.session(page,name,"shell"); await until(async () => /[$#%>]\s*$/.test((await t.screen(page)).trimEnd()),"a prompt",15000); shell = await address(); await screen.click();
             await k.type("echo "); await compose(page,[["ㄱ","가","값"],["ㅇ","으","을"],[" "],["ㅈ","주","줘"]]); await delay(300); await shot(page,"terminal"); await k.press("Enter"); await until(async () => (await lines()).includes("값을 줘"),"the line of echo",5000);
-            await enter("echo 'a|b ~@# {} [] \\\\'"); await until(async () => (await lines()).some(l => l.startsWith("a|b ")),"signs of a keyboard",5000);
+            // cmd.exe knows only double quotes, and shows them too.
+            await enter(windows ? 'echo "a|b ~@# {} [] \\"' : "echo 'a|b ~@# {} [] \\\\'"); await until(async () => (await lines()).some(l => l.startsWith(windows ? '"a|b ' : "a|b ")),"signs of a keyboard",5000);
             const row = page.locator('[data-panel="session"] .term-screen:not([hidden]) .xterm-rows > div').filter({hasText:/^값을 줘\s*$/}).last(), b = await row.boundingBox();
             await drag([b.x + 1,b.y + b.height / 2],[b.x + 80,b.y + b.height / 2]);
             await k.press(mod === "Meta" ? "Meta+c" : windows ? "Control+c" : "Control+Insert"); await delay(200);
