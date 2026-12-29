@@ -29,7 +29,7 @@ await task("G34","네 세션이 한 일 살펴보기",async t => {
     const shop = t.folder("가게",{git:true,files:{"메뉴.md":text(lines),"가격.md":"김밥 3000\n라면 4000\n","주소.md":"서울\n"}});
     const one = join(t.home,"가게--하나"), two = join(t.home,"가게--둘");
     t.settleClaude(shop,one,two); t.settleCodex(shop,one,two);
-    const git = (...args) => t.git(shop,"-c","core.quotePath=false",...args), last = () => git("log","-1","--format=%s"), read = name => readFileSync(join(shop,name),"utf8"), put = (name, words, where = shop) => writeFileSync(join(where,name),words);
+    const git = (...args) => t.git(shop,"-c","core.quotePath=false",...args), last = () => git("log","-1","--format=%s"), read = name => readFileSync(join(shop,name),"utf8").replaceAll("\r\n","\n"), put = (name, words, where = shop) => writeFileSync(join(where,name),words);
     const server = await t.step("ccc agent serve shows an address",() => t.serve(shop)), user = await t.browser({width:1500,height:950}), page = await (await user.context.addInitScript(notices),user.open(server.url));
     let shots = 0;
     const shot = async (name, of = page) => { await delay(400); await t.picture(of,String(++shots).padStart(2,"0") + "-" + name); };
