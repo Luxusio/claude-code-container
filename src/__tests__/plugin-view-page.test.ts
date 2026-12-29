@@ -106,3 +106,113 @@ it("lets a view save what was typed before the one of another project takes its 
     expect(frame()).not.toBe(before);
     expect(asked.filter(([action]) => action === "pluginOpen").at(-1)).toMatchObject(["pluginOpen",{project:"other"}]);
 });
+it("rejects null/non-object JSON-RPC params and tool arguments with -32602, and blocks IPv6 loopback variants", async () => {
+    const {hear,link,say,answerTo} = await shown();
+    await hear({id:10,method:"tools/call",params:null});
+    expect(answerTo(10)?.error).toMatchObject({code:-32602});
+    await hear({id:11,method:"tools/call",params:["bad"]});
+    expect(answerTo(11)?.error).toMatchObject({code:-32602});
+    await hear({id:12,method:"tools/call",params:{name:"save",arguments:null}});
+    expect(answerTo(12)?.error).toMatchObject({code:-32602});
+    await hear({id:13,method:"tools/call",params:{name:"save",arguments:[]}});
+    expect(answerTo(13)?.error).toMatchObject({code:-32602});
+    await link(14,"http://[::]:8080/");
+    await link(15,"http://[::ffff:127.0.0.1]:8080/");
+    expect(answerTo(14)?.error?.message).toContain("작업 컴퓨터에서만");
+    expect(answerTo(15)?.error?.message).toContain("작업 컴퓨터에서만");
+    expect(say).toHaveBeenCalledTimes(2);
+});
+it("localizes English server error messages in JSON-RPC responses and aborts link confirm on reload farewell", async () => {
+    const answers: {id: number; result?: unknown; error?: {message: string}}[] = [], questions: {signal?: AbortSignal; answer(yes: boolean): void}[] = [], sent: {id: number; method?: string}[] = [];
+    let rev = "1", failAsk = false, failList = false;
+    let onEvent: ((events: {type: string; data?: Record<string,unknown>}[], gap?: boolean) => void) | undefined;
+    const asked: string[] = [];
+    const app = {say:vi.fn(),onEvents:(_types: string[], cb: typeof onEvent) => { onEvent = cb; return () => { onEvent = undefined; }; },
+        request:async (action: string) => {
+            asked.push(action);
+            if (action === "pluginAsk" && failAsk) throw new RequestError("offline","Connection lost",undefined,{kind:"outside",original:"Connection lost"});
+            if (action === "pluginList") {
+                if (failList) throw new Error("network");
+                return {plugins:[{id:"p",state:"running",active:rev}]};
+            }
+            return {html:"<p>" + rev + "</p>",tool:{name:"open"},result:{},state:[],reading:["save"],revision:rev,title:"t",address};
+        },
+        confirm:({signal}: {signal?: AbortSignal}) => new Promise<boolean>(answer => { questions.push({signal,answer}); signal?.addEventListener("abort",() => answer(false)); })} as unknown as App;
+    const root = new StandInElement("div"), panel = mountPluginView(root as unknown as HTMLElement,app,{plugin:"p",view:"v",title:"t"},{project:"home"});
+    panel.setVisible(true);
+    await settle();
+    const source = {postMessage:(message: typeof answers[number]) => { answers.push(message); sent.push(message); }};
+    Object.assign(inPage(root).querySelector("iframe")!,{contentWindow:source});
+    const hear = async (data: object) => {
+        page.dispatchEvent(Object.assign(new Event("message"),{source,origin:new URL(address).origin,data:{jsonrpc:"2.0",...data}}));
+        await settle();
+    };
+    await hear({method:"ui/notifications/initialized"});
+    // English error.original must be localized to Korean rather than leaked raw.
+    failAsk = true;
+    await hear({id:20,method:"tools/call",params:{name:"save",arguments:{}}});
+    expect(answers.find(a => a.id === 20)?.error?.message).not.toBe("Connection lost");
+    expect(answers.find(a => a.id === 20)?.error?.message).toMatch(/[가-힣]/);
+    // Failing pluginList during renew must NOT trigger pluginOpen.
+    const opensBefore = asked.filter(a => a === "pluginOpen").length;
+    failList = true;
+    onEvent?.([{type:"plugin.changed",data:{plugin:"p"}}]);
+    await settle();
+    expect(asked.filter(a => a === "pluginOpen").length).toBe(opensBefore);
+    // Reloading to rev 2 while ui/open-link confirm is open must abort the confirm before sayFarewell.
+    failList = false;
+    rev = "2";
+    await hear({id:21,method:"ui/open-link",params:{url:"https://example.com/"}});
+    expect(questions).toHaveLength(1);
+    const farewellTimers: ReturnType<typeof setTimeout>[] = [];
+    const origSetTimeout = globalThis.setTimeout;
+    const setSpy = vi.spyOn(globalThis,"setTimeout").mockImplementation(((fn: TimerHandler, ms?: number, ...args: unknown[]) => {
+        const id = origSetTimeout(fn as (...a: unknown[]) => void,ms,...args);
+        if (ms === 1500) farewellTimers.push(id);
+        return id;
+    }) as typeof setTimeout);
+    onEvent?.([{type:"plugin.changed",data:{plugin:"p"}}]);
+    await settle();
+    setSpy.mockRestore();
+    expect(questions[0].signal?.aborted).toBe(true);
+    expect(farewellTimers).toHaveLength(1);
+    // Disposing while farewell is pending cancels the exact farewell timer cleanly.
+    const clearSpy = vi.spyOn(globalThis,"clearTimeout");
+    panel.dispose();
+    expect(clearSpy).toHaveBeenCalledWith(farewellTimers[0]);
+    clearSpy.mockRestore();
+});
+it("pauses slowFrame timeout while hidden and never kills an initialized iframe after hide/re-show", async () => {
+    vi.useFakeTimers();
+    try {
+        const app = {say:vi.fn(),onEvents:() => () => undefined,
+            request:async (action: string) => action === "pluginOpen" ? {html:"",tool:{name:"open"},result:{},state:[],reading:[],revision:"1",title:"t",address} : {plugins:[]}} as unknown as App;
+        const root = new StandInElement("div"), panel = mountPluginView(root as unknown as HTMLElement,app,{plugin:"p",view:"v",title:"t"},{project:"home"});
+        panel.setVisible(true);
+        await vi.advanceTimersByTimeAsync(100);
+        const frame = inPage(root).querySelector("iframe")!;
+        expect(frame).toBeTruthy();
+        const source = {postMessage:vi.fn()};
+        Object.assign(frame,{contentWindow:source});
+        const hear = (data: object) => {
+            page.dispatchEvent(Object.assign(new Event("message"),{source,origin:new URL(address).origin,data:{jsonrpc:"2.0",...data}}));
+        };
+        panel.setVisible(false);
+        await vi.advanceTimersByTimeAsync(15000);
+        // Must NOT have replaced iframe with timeout error while hidden.
+        expect(inPage(root).querySelector("iframe")).toBeTruthy();
+        expect(root.textContent).not.toContain("플러그인 화면을 열지 못했습니다");
+        // Re-show -> sandbox-proxy-ready -> hide -> re-show -> initialized -> advance past slowFrame: healthy iframe MUST stay alive!
+        panel.setVisible(true);
+        await vi.advanceTimersByTimeAsync(100);
+        hear({method:"ui/notifications/sandbox-proxy-ready"});
+        panel.setVisible(false);
+        panel.setVisible(true);
+        await vi.advanceTimersByTimeAsync(100);
+        hear({method:"ui/notifications/initialized"});
+        await vi.advanceTimersByTimeAsync(15000);
+        expect(inPage(root).querySelector("iframe")).toBeTruthy();
+        expect(root.textContent).not.toContain("플러그인 화면을 열지 못했습니다");
+        panel.dispose();
+    } finally { vi.useRealTimers(); }
+});

@@ -32,7 +32,9 @@ export async function activate(c) { await c.call("notices.raise",{title:"x",text
         {permissions:["notice.write"]},{".env":"A=1"}));
     expect(bad.usable).toBe(false);
     for (const part of ["개인 파일이라 제외: .env","key","kind (completed, failed)","text2","before"]) expect(bad.text).toContain(part);
-    expect((await check(join(home,"none"))).text).toContain("plugin.json 파일이 없습니다");
+    expect((await check(join(home,"none"))).text).toContain("이 경로에 폴더가 없습니다");
+    mkdirSync(join(home,"empty"));
+    expect((await check(join(home,"empty"))).text).toContain("plugin.json 파일이 없습니다");
     // Nothing of it reaches the state of CCC.
     expect(existsSync(join(home,".ccc"))).toBe(false);
 });

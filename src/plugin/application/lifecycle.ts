@@ -255,7 +255,6 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
                 let e = state.plugins.find(e => e.id === id);
                 if (!e) state.plugins.push(e = {id,source,enabled:true,projects:[],follow:true,versions:[]});
                 e.source = source;
-                e.follow = true;
                 delete e.declined;
                 const saved = versionOf(e,revision);
                 if (saved) Object.assign(saved,{at:ports.now(),source,omitted,doubtful});
@@ -264,12 +263,13 @@ export function createLifecycle(ports: LifecyclePorts, registry: Registry) {
             const contained = await exposed(id);
             const plugin = need(id), version = needVersion(plugin,revision);
             if (plugin.active === revision && plugin.enabled && registry.has(id)) {
-                change(id,e => { delete e.waiting; delete e.wanted; delete e.problem; });
+                change(id,e => { e.follow = true; delete e.waiting; delete e.wanted; delete e.problem; });
             } else if (!plugin.enabled || needsReview(plugin,version,contained)) {
                 change(id,e => { e.waiting = revision; readable(e); });
             } else {
                 change(id,e => { versionOf(e,revision)!.approved = true; delete e.waiting; });
                 await load(id,revision);
+                if (find(id)?.active === revision) change(id,e => { e.follow = true; });
             }
             await prune(id);
             follow(id);

@@ -63,6 +63,11 @@ export const parts = {
         await t.settle();
         const changed = async next => { await t.on("pluginList",{answer:plugin(next)}); await t.tell("plugin.changed",{data:{plugin:"kit"}}); await t.settle(); return (await t.calls("pluginOpen")).length; };
         assert.equal(await changed({problem:{code:"activation-failed",message:"x",at:1}}),1);
+        // Failed pluginList during plugin.changed on a stopped plugin view must NOT trigger an extra pluginOpen.
+        await t.on("pluginList",{failure:{code:"offline",kind:"outside",text:"끊김"}});
+        await t.tell("plugin.changed",{data:{plugin:"kit"}});
+        await t.settle();
+        assert.equal((await t.calls("pluginOpen")).length,1,"failed pluginList must not retry stopped pluginOpen");
         assert.equal(await changed({problem:{code:"activation-failed",message:"x",at:1},active:"2"}),2,"another version is worth another try");
     },
     async "the menu key opens the menu of CCC alone"(t) {

@@ -45,12 +45,13 @@ const isAbsent = (error: unknown) => isSystem(error) && ["ENOENT","ENOTDIR"].inc
 /** Only reading a source can fail like this. The same error in the folder of CCC is one of CCC. */
 function unreadable(root: string, error: unknown): unknown {
     if (!isSystem(error)) return error;
-    const inside = error.path?.startsWith(root + sep) ? ": " + relative(root,error.path).split(sep).join("/") : "";
+    const inside = error.path && (process.platform === "win32" ? error.path.toLowerCase().startsWith((root + sep).toLowerCase()) : error.path.startsWith(root + sep))
+        ? ": " + relative(root,error.path).split(sep).join("/") : "";
     return new PluginError("folder-unreadable",
         "플러그인 폴더를 읽지 못했습니다 (" + error.code + ")" + inside + ". 폴더와 권한을 확인한 뒤 다시 시도하세요.");
 }
 /** Version control data and command links of packages. */
-export const isLeftOut = (path: string) => /(^|\/)(\.git|\.DS_Store|node_modules\/\.bin|node_modules\/\.cache)(\/|$)/.test(path);
+export const isLeftOut = (path: string) => /(^|\/)(\.git|\.DS_Store|node_modules\/\.bin|node_modules\/\.cache)(\/|$)/i.test(path);
 /** What a source offers for a copy, and which private files were left out. */
 export interface Content { files: SourceFile[]; omitted: string[] }
 /** A folder the user connected. Version control data, command links of packages and private files are not part of it. */
@@ -159,11 +160,11 @@ export const packageLimit = 12 * 1024 * 1024;
 export function encodePackage(files: readonly SourceFile[]): string {
     const text = JSON.stringify({format:"ccc-plugin",version:1,revision:revisionOf(files),
         files:[...files].map(({path,bytes}) => ({path,sha256:sha256(bytes),content:Buffer.from(bytes).toString("base64")}))});
-    if (text.length > packageLimit) throw new PluginError("package-too-large","패키지 파일은 12MB까지 만들 수 있습니다.");
+    if (Buffer.byteLength(text,"utf8") > packageLimit) throw new PluginError("package-too-large","패키지 파일은 12MB까지 만들 수 있습니다.");
     return text;
 }
 export function decodePackage(text: string): Content {
-    if (text.length > packageLimit) throw new PluginError("package-too-large","패키지 파일은 12MB까지 설치할 수 있습니다.");
+    if (Buffer.byteLength(text,"utf8") > packageLimit) throw new PluginError("package-too-large","패키지 파일은 12MB까지 설치할 수 있습니다.");
     let value;
     try { value = packageFormat.parse(JSON.parse(text)); }
     catch { throw new PluginError("package-invalid","CCC 플러그인 패키지 파일이 아니거나 손상되었습니다."); }

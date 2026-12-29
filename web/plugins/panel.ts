@@ -1,7 +1,7 @@
 import "./panel.css";
 import { RequestError, type App, type Panel, type PanelModule } from "../app/contract";
 import { createDrafts } from "../app/drafts";
-import { explain } from "../app/errors";
+import { explain, ownText, saysWay, textOf } from "../app/errors";
 import { hasAutomation } from "../app/offered";
 import {
     badge, button, checkbox, details, empty, field, form, h, input, loading, notice, restFocus, row, select, setButton, timeText, type Child, type Tone,
@@ -12,6 +12,7 @@ import { isPerProject, type List, type PackageContent, type Plugin, type Project
 import { doubtful, gainsText, paths, projectChoice, review } from "./review";
 
 const states: Record<Plugin["state"],[string,Tone]> = {running:["사용 중","good"],disabled:["꺼짐","off"],review:["확인 필요","wait"],failed:["실행 안 됨","bad"]};
+const builtinNames: Record<string,string> = {automation:"자동화",integrations:"연동",git:"Git"};
 function sourceText({source}: Plugin) {
     if (source.type === "folder") return "폴더 " + source.path;
     if (source.type === "file") return "파일 " + source.name;
@@ -23,8 +24,9 @@ const originOf = ({source}: Plugin) => source.type + (source.type === "folder" ?
 const isNew = ({waiting}: Plugin) => !!waiting && waiting.from === undefined && !waiting.approved;
 
 export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
-    let list: List | undefined, visible = false, disposed = false, stopEvents: (() => void) | undefined, sequence = 0;
-    let composing = false, later = false;
+    let list: List | undefined, visible = false, disposed = false, stopEvents: (() => void) | undefined, sequence = 0, writes = 0, reading: Promise<void> | undefined;
+    let composing = false, later: false | "now" | "late" = false, addingOpen = false;
+    const ending = new AbortController();
     const busy = new Set<string>();
     /** Typed but not saved, by `<plugin>/<key>`, with what it was typed for. Kept while the list is drawn again. */
     const drafts = createDrafts<{value: string | boolean; meant: string} | undefined>({fresh:() => undefined,written:Boolean,join:a => a});
@@ -32,13 +34,19 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
     const wanted = new Map<string,Projects>();
     const cards = new Map<string,{key: string; element: HTMLElement}>();
     const cardList = h("div",{class:"plugin-list"},loading()), unread = h("div",{hidden:true});
-    const adding = button("플러그인 추가",() => { void openAdding(); },{icon:"plus"});
+    const adding = button("플러그인 추가",openAdding,{icon:"plus"});
     root.replaceChildren(h("div",{class:"plugins"},h("div",{class:"plugin-bar"},
         h("p",{class:"ui-quiet"},"플러그인은 에이전트에게 스킬과 도구를, CCC에 화면과 기능을 더합니다. 만든 사람을 믿을 때만 추가하세요."),
         adding),unread,cardList));
     // A new card would end the syllable that is being composed in the old one, close its open list and take the click of a press.
-    const due = () => { if (later) draw(); }, pressed = pressing(cardList,due);
-    const working = () => composing || pressed() || !!cardList.querySelector(".ui-menu:popover-open");
+    const due = () => { if (later) draw(later === "late"); }, pressed = pressing(cardList,due);
+    const working = (late: boolean) => {
+        if (composing || pressed() || !!cardList.querySelector(".ui-menu:popover-open")) return true;
+        if (!late) return false;
+        const at = document.activeElement;
+        return at instanceof HTMLElement && cardList.contains(at)
+            && (at.matches("input:not([type=checkbox],[type=radio],[type=file]),textarea,select") || at.isContentEditable);
+    };
     cardList.addEventListener("compositionstart",() => { composing = true; });
     cardList.addEventListener("compositionend",() => {
         composing = false;
@@ -46,6 +54,7 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
     });
     // The list gives the focus back before the new card looks for it.
     cardList.addEventListener("toggle",() => setTimeout(due),{capture:true});
+    cardList.addEventListener("focusout",() => setTimeout(due));
 
     /** By `<plugin>/<key>`: where the plugin comes from and the kind of value. */
     function meanings({builtin,plugins}: List) {
@@ -62,15 +71,15 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
     }
     /** Every write answers with the new list. */
     async function change(about: string, action: string, params: object, done: (next: List) => string | undefined) {
-        const mine = ++sequence, {value:next,told} = await app.change({about,done,run:send => send<List>(action,params)});
-        if (!disposed && mine === sequence) accept(next);
+        const mine = ++writes, {value:next,told} = await app.change({about,done,run:send => send<List>(action,params)});
+        if (!disposed && mine === writes) { sequence++; accept(next); }
         return {next,told};
     }
     async function act(key: string, action: string, params: object, done?: string | ((next: List) => string)) {
         if (busy.has(key)) return false;
         busy.add(key);
         draw();
-        const id = key.split("/")[0], name = list?.plugins.find(e => e.id === id)?.name ?? id;
+        const id = key.split("/")[0], name = list?.plugins.find(e => e.id === id)?.name ?? builtinNames[id] ?? "플러그인";
         try {
             const end = (next: List) => typeof done === "function" ? done(next) : done;
             const {next,told} = await change("플러그인 ‘" + name + "’",action,params,next => end(next) ?? "처리했습니다.");
@@ -82,9 +91,11 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
             const ended = error instanceof RequestError && error.code === "cancelled";
             const shown = !ended && explain(error);
             // Only settings are entered here. Everything else that is wrong stands in the files of the plugin.
-            if (shown && shown.kind === "input" && action !== "pluginSettings" && error instanceof RequestError)
-                app.failed(new RequestError(error.code,error.original,error.details,{...error,kind:"outside"}),{check:refresh,why:error.original + (/[.!?]$/.test(error.original) ? " " : ". ") + "플러그인을 고친 뒤 다시 시도하세요."});
-            else if (shown) app.failed(error,{check:refresh});
+            if (shown && shown.kind === "input" && action !== "pluginSettings" && error instanceof RequestError) {
+                const raw = textOf(ownText(error,action),error.code,"outside",error.original,(error.details ?? {}) as Record<string,unknown>);
+                const why = saysWay(raw) ? raw : raw + (/[.!?)]$/.test(raw) ? " " : ". ") + "플러그인을 고친 뒤 다시 시도하세요.";
+                app.failed(new RequestError(error.code,raw,error.details,{...error,original:raw,kind:"outside"}),{check:refresh,why});
+            } else if (shown) app.failed(error,{check:refresh});
             return false;
         } finally {
             busy.delete(key);
@@ -94,46 +105,59 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
             }
         }
     }
-    async function refresh() {
-        if (!visible || disposed) return;
+    function refresh(late = false) {
+        if (!visible || disposed) return Promise.resolve();
         const mine = ++sequence;
-        try {
-            const next = await app.request<List>("pluginList");
-            if (disposed || mine !== sequence) return;
-            accept(next);
-            draw();
-        } catch (error) {
-            if (disposed || mine !== sequence) return;
-            const shown = explain(error);
-            if (!shown) return;
-            // It stays in the panel and goes with the next reading that works.
-            const place = list ? unread : cardList;
-            place.replaceChildren(notice(shown,{again:refresh,check:refresh}));
-            place.hidden = false;
-        }
+        let run: Promise<void> | undefined;
+        run = (async () => {
+            try {
+                const next = await app.request<List>("pluginList");
+                if (disposed || mine !== sequence) return;
+                accept(next);
+                draw(late);
+            } catch (error) {
+                if (disposed || mine !== sequence) return;
+                const shown = explain(error);
+                if (!shown) return;
+                // It stays in the panel and goes with the next reading that works.
+                const place = list ? unread : cardList;
+                place.replaceChildren(notice(shown,{again:refresh,check:refresh}));
+                place.hidden = false;
+            } finally {
+                if (reading === run) reading = undefined;
+            }
+        })();
+        return reading = run;
     }
     async function openAdding() {
-        const before = new Set(list?.plugins.map(e => e.id + e.waiting?.revision));
-        const added = await addPlugin(app,{kit:list?.kit,shipped:list?.shipped,add:(action,params) => change("플러그인 추가",action,params,() => undefined),check:refresh});
-        if (!added || disposed) return;
-        draw();
-        const fresh = list?.plugins.find(e => !before.has(e.id + e.waiting?.revision));
-        if (fresh) cards.get(fresh.id)?.element.scrollIntoView({block:"nearest"});
-        void refresh();
+        if (addingOpen) return;
+        addingOpen = true;
+        try {
+            if (!list && reading) await reading;
+            if (disposed || !visible) return;
+            const before = new Set(list?.plugins.map(e => e.id + e.waiting?.revision));
+            const added = await addPlugin(app,{kit:list?.kit,shipped:list?.shipped,signal:ending.signal,add:(action,params) => change("플러그인 추가",action,params,() => undefined),check:refresh});
+            if (!added || disposed) return;
+            draw();
+            const fresh = list?.plugins.find(e => !before.has(e.id + e.waiting?.revision));
+            if (fresh) cards.get(fresh.id)?.element.scrollIntoView({block:"nearest"});
+            void refresh();
+        } finally { addingOpen = false; }
     }
 
     function settingControl(id: string, setting: Setting, changed: () => void) {
         const name = id + "/" + setting.key, {type,title,choices = [],saved} = setting, original = type === "secret" ? "" : setting.value;
         const value = drafts.known(name)?.value ?? original ?? "";
+        let isBad = () => false;
         const keep = (next: string | boolean) => {
-            if (next === (type === "boolean" ? !!original : String(original ?? ""))) drafts.forget(name);
+            if (!isBad() && next === (type === "boolean" ? !!original : String(original ?? ""))) drafts.forget(name);
             else drafts.set(name,{value:next,meant:meanings(list!).get(name)!});
             changed();
         };
         if (type === "boolean") {
             const root = checkbox(title,{checked:value === true,onchange:keep});
             root.querySelector("input")!.name = name;
-            return {root:h("div",{},root,setting.description && h("p",{class:"ui-quiet"},setting.description)),error:() => undefined};
+            return {root:h("div",{},root,setting.description && h("p",{class:"ui-quiet"},setting.description)),error:() => undefined,bad:isBad};
         }
         const known = choices.includes(String(value));
         const control = type === "choice"
@@ -142,10 +166,11 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
                 placeholder:type === "secret" && saved ? "저장됨. 바꾸려면 새 값을 입력하세요" : ""});
         control.name = name;
         if (control instanceof HTMLInputElement) {
+            isBad = () => control.validity.badInput;
             if (type === "number") control.step = "any";
             if (type === "secret") control.autocomplete = "new-password";
         }
-        return field(title,control,{hint:setting.description});
+        return {...field(title,control,{hint:setting.description}),bad:isBad};
     }
     function settings(id: string, items: Setting[]) {
         const name = (s: Setting) => id + "/" + s.key;
@@ -153,8 +178,9 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
         const save = button("설정 저장",undefined,{submit:true,blocked:unchanged(),busy:busy.has(id)});
         const controls = items.map(setting => ({setting,part:settingControl(id,setting,() => setButton(save,{blocked:unchanged()}))}));
         const forget = async (setting: Setting) => {
+            const key = name(setting), before = drafts.known(key)?.value;
             const done = await act(id,"pluginSettings",{plugin:id,values:{},secrets:{[setting.key]:null}},"지웠습니다.");
-            if (done) settle(id,new Map([[name(setting),drafts.known(name(setting))?.value]]));
+            if (done) settle(id,new Map([[key,before]]));
         };
         async function send() {
             const values: Record<string,unknown> = {}, secrets: Record<string,string> = {}, sent = new Map<string,string | boolean>();
@@ -166,15 +192,18 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
                 sent.set(name(setting),draft);
                 if (setting.type === "secret") secrets[setting.key] = draft as string;
                 else if (setting.type !== "number") values[setting.key] = draft;
-                else if (draft !== "") values[setting.key] = Number(draft);
                 else {
-                    part.error("숫자를 입력하세요.");
-                    wrong = true;
+                    const text = String(draft).trim(), parsed = text ? Number(text) : NaN;
+                    if (!part.bad() && Number.isFinite(parsed)) values[setting.key] = parsed;
+                    else {
+                        part.error(text || part.bad() ? "입력할 수 있는 숫자를 입력하세요." : "숫자를 입력하세요.");
+                        wrong = true;
+                    }
                 }
             }
             if (!wrong && await act(id,"pluginSettings",{plugin:id,values,secrets},"설정을 저장했습니다.")) settle(id,sent);
         }
-        return h("form",{class:"plugin-settings",onsubmit(event: SubmitEvent) {
+        return h("form",{class:"plugin-settings",noValidate:true,onsubmit(event: SubmitEvent) {
             event.preventDefault();
             void send();
         }},...controls.map(({setting,part}) => setting.type === "secret" && setting.saved
@@ -190,18 +219,28 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
 
     /** A package is made for others, so its files are listed first. */
     async function pack({id,name}: Plugin, {revision,version}: Version) {
-        let content: PackageContent;
-        try { content = await app.request<PackageContent>("pluginFiles",{plugin:id,revision}); }
-        catch (error) { return app.failed(error); }
-        const {files} = content;
-        await form({title:"파일로 저장: " + name + (version && " " + version),about:id,action:"이 내용으로 저장",wide:true,body:[
-            h("p",{},"받는 사람은 아래 파일의 내용을 모두 볼 수 있습니다. CCC에 저장한 설정은 들어가지 않습니다."),
-            doubtful(files.filter(f => f.doubtful).map(f => f.path)),
-            paths(files.map(f => f.path + " · " + f.size.toLocaleString("ko-KR") + "바이트")),
-        ],submit:() => save(id,revision),failed(error) {
-            const shown = explain(error);
-            return shown && notice(shown);
-        }});
+        const key = id + "/pack/" + revision;
+        if (busy.has(key)) return;
+        busy.add(key);
+        draw();
+        try {
+            let content: PackageContent;
+            try { content = await app.request<PackageContent>("pluginFiles",{plugin:id,revision}); }
+            catch (error) { if (!disposed) app.failed(error); return; }
+            if (disposed) return;
+            const {files} = content;
+            await form({title:"파일로 저장: " + name + (version && " " + version),about:id,action:"이 내용으로 저장",wide:true,signal:ending.signal,body:[
+                h("p",{},"받는 사람은 아래 파일의 내용을 모두 볼 수 있습니다. CCC에 저장한 설정은 들어가지 않습니다."),
+                doubtful(files.filter(f => f.doubtful).map(f => f.path)),
+                paths(files.map(f => f.path + " · " + f.size.toLocaleString("ko-KR") + "바이트")),
+            ],submit:() => save(id,revision),failed(error) {
+                const shown = explain(error);
+                return shown && notice(shown);
+            }});
+        } finally {
+            busy.delete(key);
+            if (!disposed) draw();
+        }
     }
     async function save(plugin: string, revision: string) {
         const {name,content} = await app.request<{name: string; content: string}>("pluginExport",{plugin,revision});
@@ -210,14 +249,20 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
         setTimeout(() => URL.revokeObjectURL(url),10000);
     }
 
-    function problem({problem,active,follow,state}: Plugin): Child {
+    function problem({problem,active,follow,state,versions}: Plugin): Child {
         if (!problem) return undefined;
         // Without a revision the source itself could not be read. After a return that says nothing about the chosen version.
         const refused = problem.revision !== active && (follow || problem.revision !== undefined);
         const kept = follow ? "새 버전을 불러오지 못해 이전 버전을 계속 사용합니다" : "고른 버전을 불러오지 못해 지금 버전을 계속 사용합니다";
         const unread = problem.revision === undefined;
         const title = state !== "running" ? (unread ? "새 버전을 불러오지 못했습니다" : state === "disabled" ? "문제가 있었습니다" : "실행하지 못했습니다") : refused ? kept : unread ? "새 버전을 불러오지 못해 지금 버전을 계속 사용합니다" : "문제가 있었습니다";
-        return h("div",{class:"plugin-problem"},notice({kind:"outside",title,text:problem.message + "\n" + timeText(problem.at)}),
+        const canRollback = versions.some(v => v.ran && v.revision !== active);
+        const guidance = problem.output
+            ? (canRollback ? "출력 내용을 확인하고 다시 시도하거나 이전 버전으로 되돌리세요." : "출력 내용을 확인하고 다시 시도하세요.")
+            : (canRollback ? "다시 시도하거나 이전 버전으로 되돌리세요." : "문제를 확인하고 다시 시도하세요.");
+        const message = !problem.message || saysWay(problem.message) ? problem.message
+            : problem.message + (/[.!?]$/.test(problem.message) ? " " : ". ") + guidance;
+        return h("div",{class:"plugin-problem"},notice({kind:"outside",title,text:message + "\n" + timeText(problem.at)}),
             problem.output && details("실패한 버전의 출력",[h("pre",{class:"plugin-output"},problem.output)]));
     }
     function versionList(e: Plugin, off: boolean) {
@@ -226,14 +271,25 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
             const restore = () => act(e.id,"pluginRestore",{plugin:e.id,revision:v.revision},"이 버전으로 되돌렸습니다.");
             return row({title:(v.version || "번호 없는 버전") + (current ? note : ""),detail:timeText(v.at) + " · 식별값 " + v.revision.slice(0,8),stacked:true,actions:[
                 v.ran && !current && button("되돌리기",restore,{busy:off,data:{acts:"restore/" + v.revision}}),
-                v.ran && button("파일로 저장",() => pack(e,v),{kind:"quiet",data:{acts:"pack/" + v.revision}}),
+                v.ran && button("파일로 저장",() => pack(e,v),{kind:"quiet",busy:busy.has(e.id + "/pack/" + v.revision),data:{acts:"pack/" + v.revision,key:"plugin/pack/" + e.id + "/" + v.revision}}),
             ]});
         }));
     }
     async function remove({id,name,inUse}: Plugin) {
-        const used = inUse ? "실행 중인 작업 " + inUse + "개가 이 플러그인을 사용하고 있습니다. " : "";
-        const text = used + "설정, 저장된 버전과 이 플러그인이 CCC 안에 저장한 모든 데이터를 지웁니다. 연결한 폴더의 파일은 그대로 둡니다.";
-        if (await app.confirm({title:name + " 제거",text,action:"제거",danger:true})) await act(id,"pluginRemove",{plugin:id},"제거했습니다.");
+        const key = id + "/remove";
+        if (busy.has(key) || busy.has(id)) return;
+        busy.add(key);
+        draw();
+        let sure = false;
+        try {
+            const used = inUse ? "실행 중인 작업 " + inUse + "개가 이 플러그인을 사용하고 있습니다. " : "";
+            const text = used + "설정, 저장된 버전과 이 플러그인이 CCC 안에 저장한 모든 데이터를 지웁니다. 연결한 폴더의 파일은 그대로 둡니다.";
+            sure = await app.confirm({title:name + " 제거",text,action:"제거",danger:true,signal:ending.signal});
+        } finally {
+            busy.delete(key);
+            if (!sure && !disposed) draw();
+        }
+        if (sure && !disposed && !await act(id,"pluginRemove",{plugin:id},"제거했습니다.")) draw();
     }
     function actions(e: Plugin, off: boolean, reading: boolean) {
         const {id,state,source} = e, git = source.type === "git", running = state === "running";
@@ -241,7 +297,7 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
             ? "새 버전이 있습니다. 바뀐 내용을 확인한 뒤 적용하세요." : "새 버전이 없습니다.";
         const reload = () => act(id + "/reload","pluginReload",{plugin:id},git ? found : undefined);
         const canStart = !!e.active || state === "disabled" || (state === "failed" && e.versions.some(v => v.approved));
-        const removing = button("제거",() => remove(e),{kind:"quiet",busy:off});
+        const removing = button("제거",() => remove(e),{kind:"quiet",busy:off || busy.has(id + "/remove"),data:{acts:"remove",key:"plugin/remove/" + id}});
         removing.classList.add("plugin-away");
         return h("div",{class:"ui-actions"},
             source.type !== "file" && state !== "disabled" && button(git ? "업데이트 확인" : "다시 불러오기",reload,{busy:off || reading}),
@@ -265,6 +321,7 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
             h("p",{class:"ui-quiet"},sourceText(e)),
             review(e,off,{
                 projects,choice:first ? projectChoice(list!.projects,projects,off,choose) : undefined,
+                pluginTitle:need => list!.plugins.find(p => p.id === need)?.name ?? list!.shipped.find(s => s.id === need)?.title ?? need,
                 approve:() => act(id,"pluginApprove",{...exact,permissions:waiting!.permissions,...(first ? {projects} : {})},
                     waiting!.from === undefined ? "플러그인을 켰습니다." : "업데이트를 적용했습니다."),
                 decline:() => act(id,"pluginDecline",exact!),
@@ -291,7 +348,7 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
         return part;
     }
     const builtinCard = ({id,version,settings:items}: List["builtin"][number]) => h("article",{class:"plugin-card",data:{id}},
-        h("header",{class:"plugin-head"},h("h3",{},id),h("span",{class:"ui-quiet"},version),h("span",{class:"plugin-states"},badge("기본 기능"))),settings(id,items));
+        h("header",{class:"plugin-head"},h("h3",{},builtinNames[id] ?? id),h("span",{class:"ui-quiet"},version),h("span",{class:"plugin-states"},badge("기본 기능"))),settings(id,items));
 
     /** A part that opens. Its label can change with what is in it. */
     const partName = (part: HTMLElement) => part.dataset.part ?? part.parentElement!.className + part.querySelector("summary")!.textContent!.replace(/\d+/g,"");
@@ -311,25 +368,33 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
         const scroll = () => { for (const [name,e] of long(fresh)) e.scrollTop = places.get(name) ?? 0; };
         const focus = document.activeElement;
         if (!(focus instanceof HTMLElement) || !old.contains(focus)) return scroll;
-        const place = focus instanceof HTMLInputElement && ["text","password"].includes(focus.type) ? focus.selectionStart : null, name = focusName(focus);
+        let selection: {start: number; end: number; direction: "forward" | "backward" | "none"} | undefined;
+        if (focus instanceof HTMLInputElement && ["text","password"].includes(focus.type)) try {
+            const {selectionStart: start,selectionEnd: end,selectionDirection: direction} = focus;
+            if (typeof start === "number" && typeof end === "number") selection = {start,end,direction:direction ?? "none"};
+        } catch { /* non-selectable input type */ }
+        const name = focusName(focus);
         return () => {
             scroll();
             const same = [...fresh.querySelectorAll<HTMLElement>("input,select,button,summary")].filter(element => focusName(element) === name);
             // Enter on another button with the same label would act on something the user did not choose.
             const again = same.length === 1 ? same[0] : undefined;
             if (again) again.focus({preventScroll:true}); else restFocus(fresh.querySelector("h3")!);
-            if (place !== null) (again as HTMLInputElement | undefined)?.setSelectionRange(place,place);
+            if (selection && again instanceof HTMLInputElement) try {
+                const limit = again.value.length;
+                again.setSelectionRange(Math.min(selection.start,limit),Math.min(selection.end,limit),selection.direction);
+            } catch { /* non-selectable input type */ }
         };
     }
     /** Unchanged cards stay in place, so focus and an open composition survive an update. */
-    function draw() {
+    function draw(late = false) {
         if (!list || disposed) return;
-        later = working();
-        if (later) return;
+        if (working(late)) { later = later === "now" || !late ? "now" : "late"; return; }
+        later = false;
         const {builtin,plugins} = list, wanted: Node[] = [];
         const after: (() => void)[] = [];
         const add = (id: string, state: unknown, make: () => HTMLElement) => {
-            const key = JSON.stringify([state,busy.has(id),busy.has(id + "/reload")]), old = cards.get(id);
+            const key = JSON.stringify([state,[...busy].filter(k => k === id || k.startsWith(id + "/")).sort()]), old = cards.get(id);
             if (old?.key !== key) {
                 const element = make(), shown = old?.element ?? cardList.querySelector<HTMLElement>(`:scope>[data-id="${CSS.escape(id)}"]`);
                 if (shown) after.push(takeOver(shown,element));
@@ -358,12 +423,13 @@ export const mount: PanelModule["mount"] = (root,app: App, scope): Panel => {
             stopEvents?.();
             stopEvents = undefined;
             if (!visible) return;
-            stopEvents = app.onEvents(["plugin.changed"],() => void refresh());
+            stopEvents = app.onEvents(["plugin.changed"],() => void refresh(true));
             void refresh();
         },
         dirty:() => drafts.written(),
         dispose() {
             disposed = true;
+            ending.abort();
             stopEvents?.();
             drafts.end();
             root.replaceChildren();

@@ -36,7 +36,7 @@ function changes(waiting: Waiting, base: Content | undefined, running: boolean):
     list.push({text:"저장한 설정은 그대로 둡니다."});
     return list;
 }
-function abilities(waiting: Waiting, base: Content | undefined): Effect[] {
+function abilities(waiting: Waiting, base: Content | undefined, pluginTitle?: (id: string) => string): Effect[] {
     const {permissions,provides,domains,servers,main,skills,added,from,automations,needs} = waiting, isUpdate = from !== undefined;
     const marked = (isNew: boolean, text: string): Effect => isUpdate && isNew ? {text:"새로 추가: " + text,tone:"wait"} : {text};
     const runs = (name: string) => base?.servers.find(s => s.name === name)?.runs;
@@ -54,7 +54,7 @@ function abilities(waiting: Waiting, base: Content | undefined): Effect[] {
     list.push(runsCode ? {text:"이 컴퓨터의 파일을 읽고 바꾸거나 인터넷에 연결하는 등 내 계정으로 할 수 있는 모든 일. CCC가 막지 못하니 만든 사람을 믿을 때만 계속하세요.",tone:"wait"}
         : {text:"프로그램을 실행하지 않습니다." + (skills.length ? " 에이전트가 스킬의 지시를 읽고 따릅니다." : "")});
     if (automations.length) list.push({text:"설치만으로는 자동화가 시작되지 않습니다. 빈칸을 채워 만들고 직접 켜야 시작합니다."});
-    if (needs.length) list.push({text:"자동화에 함께 필요한 플러그인: " + needs.map(n => n.plugin).join(", ")});
+    if (needs.length) list.push({text:"자동화에 함께 필요한 플러그인: " + needs.map(n => pluginTitle?.(n.plugin) ?? n.plugin).join(", ")});
     if (skills.length || servers.length) list.push({text:"Claude와 Codex 세션에서 쓸 수 있습니다. Antigravity와 터미널 세션에는 들어가지 않습니다."});
     return list;
 }
@@ -80,9 +80,9 @@ export function projectChoice(projects: {id: string; name: string}[], value: Pro
 const fileLine = (first: boolean) => ({path,change}: FileChange) => first ? path : changeText[change] + " " + path;
 
 /** Everything the user agrees to. */
-export function review(plugin: Plugin, busy: boolean, {choice,projects,approve,decline}: {
+export function review(plugin: Plugin, busy: boolean, {choice,projects,approve,decline,pluginTitle}: {
     /** Shown while it is on nowhere yet. */
-    choice?: HTMLElement; projects: Projects; approve(): unknown; decline(): unknown;
+    choice?: HTMLElement; projects: Projects; approve(): unknown; decline(): unknown; pluginTitle?(id: string): string;
 }): Child {
     const {waiting,versions,active,state} = plugin;
     if (!waiting) return undefined;
@@ -97,7 +97,7 @@ export function review(plugin: Plugin, busy: boolean, {choice,projects,approve,d
         h("div",{class:"plugin-head"},h("h4",{},heading),h("span",{class:"ui-quiet"},step)),
         running && h("p",{},"확인할 때까지 지금 버전" + (running.version && "(" + running.version + ")") + "을 계속 사용합니다."),
         effects(changes(waiting,base,!!running),"바뀌는 점"),
-        effects(abilities(waiting,base),"이 플러그인이 할 수 있는 일"),
+        effects(abilities(waiting,base,pluginTitle),"이 플러그인이 할 수 있는 일"),
         choice && isPerProject(waiting) && h("div",{},h("h4",{},"사용할 프로젝트"),choice),
         doubtful(files?.filter(f => f.doubtful && f.change !== "removed").map(f => f.path) ?? []),
         details(files ? "개발자용 정보와 파일 " + files.length + "개" : "개발자용 정보",more),

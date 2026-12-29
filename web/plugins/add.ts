@@ -6,6 +6,24 @@ import { examplePath } from "../app/folder";
 import { choice as choose, details, field, form, h, input, notice, tabs, type Child, type Field, fileField } from "../ui";
 
 const packageLimit = 12 * 1024 * 1024, part = 90000;
+/** Splits text into UTF-8 byte-bounded chunks without breaking surrogate pairs. */
+export function splitUpload(text: string, limit = part): string[] {
+    const chunks: string[] = [];
+    let start = 0, bytes = 0;
+    for (let i = 0; i < text.length;) {
+        const code = text.codePointAt(i)!, width = code > 0xffff ? 2 : 1;
+        const size = code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+        if (bytes > 0 && bytes + size > limit) {
+            chunks.push(text.slice(start,i));
+            start = i;
+            bytes = 0;
+        }
+        bytes += size;
+        i += width;
+    }
+    if (start < text.length) chunks.push(text.slice(start));
+    return chunks;
+}
 interface Source {
     label: string;
     text: string;
@@ -19,7 +37,7 @@ interface Source {
 }
 
 /** Asks for a new plugin. `add` sends a request that answers with the new list, and rejects with its failure. */
-export function addPlugin(app: App, {kit,shipped = [],add,check}: {kit?: string; shipped?: List["shipped"]; add(action: string, params: object): Promise<unknown>; check(): unknown}) {
+export function addPlugin(app: App, {kit,shipped = [],signal,add,check}: {kit?: string; shipped?: List["shipped"]; signal?: AbortSignal; add(action: string, params: object): Promise<unknown>; check(): unknown}) {
     /** `sent` is the place whose request runs or ran last. The user may look at another one before it ends. */
     let selected = shipped.length ? "shipped" : "folder", sent = selected, main: (state: {blocked?: string}) => void = () => undefined;
     const update = () => main({blocked:sources[selected].blocked()}), getting = createIntent();
@@ -32,10 +50,10 @@ export function addPlugin(app: App, {kit,shipped = [],add,check}: {kit?: string;
     const file = fileField({accept:".cccplugin",name:"file",onchange:() => update()});
 
     async function install(chosen: File) {
-        const content = await chosen.text(), upload = crypto.randomUUID();
+        const content = await chosen.text(), upload = crypto.randomUUID(), chunks = splitUpload(content);
         await app.change({about:"플러그인 파일 " + chosen.name,done:() => undefined,async run(send) {
-            for (let index = 0; index * part < content.length; index++)
-                await send("pluginUpload",{upload,index,data:content.slice(index * part,(index + 1) * part)});
+            for (const [index,data] of chunks.entries())
+                await send("pluginUpload",{upload,index,data});
         }});
         return add("pluginInstallFile",{upload,name:chosen.name});
     }
@@ -64,6 +82,9 @@ export function addPlugin(app: App, {kit,shipped = [],add,check}: {kit?: string;
             blocked() {
                 const chosen = file.file;
                 if (!chosen) return "패키지 파일을 고르세요.";
+                const name = chosen.name.trim();
+                if (!name) return "파일 이름이 비어 있습니다. 다른 파일을 고르세요.";
+                if (name.length > 200) return "파일 이름은 200자까지 쓸 수 있습니다.";
                 if (!chosen.size) return "빈 파일입니다. 다른 파일을 고르세요.";
                 return chosen.size > packageLimit ? "패키지 파일은 12MB까지 설치할 수 있습니다." : "";
             },
@@ -84,7 +105,7 @@ export function addPlugin(app: App, {kit,shipped = [],add,check}: {kit?: string;
     show();
     /** Stands in the open place until the user goes to another one. */
     let elsewhere: HTMLElement | undefined;
-    return form({title:"플러그인 추가",about:"",action:"추가",body:[choice.root,body],opened(change) { main = change; update(); },
+    return form({title:"플러그인 추가",about:"",action:"추가",signal,body:[choice.root,body],opened(change) { main = change; update(); },
         async submit() {
             sent = selected;
             const source = sources[sent];

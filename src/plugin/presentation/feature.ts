@@ -119,7 +119,7 @@ export const pluginFeature = (options: PluginOptions = {}): FeatureFactory => co
                 }
                 if (!uploads.has(upload) && uploads.size >= 3) throw new PluginError("busy","다른 파일을 올리는 중입니다. 잠시 후 다시 시도하세요.");
                 if (index > current.parts.length) throw new PluginError("upload-incomplete","파일의 일부가 빠졌습니다. 다시 선택하세요.");
-                current.size += data.length - (current.parts[index]?.length ?? 0);
+                current.size += Buffer.byteLength(data,"utf8") - (current.parts[index] ? Buffer.byteLength(current.parts[index],"utf8") : 0);
                 if (current.size > packageLimit) { uploads.delete(upload); throw new PluginError("package-too-large","패키지 파일은 12MB까지 설치할 수 있습니다."); }
                 current.parts[index] = data;
                 current.at = Date.now();
@@ -139,7 +139,7 @@ export const pluginFeature = (options: PluginOptions = {}): FeatureFactory => co
             pluginEnable:action(z.strictObject({...one,enabled:z.boolean()}),({plugin,enabled}) => after(lifecycle.enable(plugin,enabled))),
             pluginRestore:action(z.strictObject(exact),({plugin,revision}) => after(lifecycle.restore(plugin,revision))),
             pluginRemove:action(z.strictObject(one),({plugin}) => after(lifecycle.remove(plugin))),
-            pluginSettings:action(z.strictObject({...one,values:z.record(z.string(),z.union([z.string(),z.number(),z.boolean()])),secrets:z.record(z.string(),z.string().min(1).nullable())}),
+            pluginSettings:action(z.strictObject({...one,values:z.record(z.string(),z.union([z.string(),z.number(),z.boolean()])),secrets:z.record(z.string(),typed(z.string().min(1).max(8000),"비밀 값은 1자부터 8,000자까지 쓸 수 있습니다.").nullable())}),
                 ({plugin,values,secrets}) => { lifecycle.configure(plugin,values,secrets); return list(); }),
             /** Shown before a package is saved. */
             pluginFiles:reading(z.strictObject(exact),async ({plugin,revision}) => {

@@ -240,4 +240,101 @@ export const parts = {
         await t.page.waitForFunction(() => globalThis.t.failures.some(s => s.includes("플러그인이 요청을 처리했지만 결과를 받지 못했습니다")));
         assert.equal((await t.failures()).some(s => s.includes("화면에서 오류가 났습니다")),false,"must not report a defect");
     },
+    async "plugins guards secret forget race, non-finite numbers, English error localization, double-pack, upload rules, initial add wait, selection preservation, and narrow layout (Batch 9)"(t) {
+        // 1) Clicking 플러그인 추가 while initial pluginList is held waits and shows CCC 제공 tab + SDK kit.
+        await t.on("pluginList",{held:true});
+        await t.panel("plugins",{});
+        const initialList = await t.open("pluginList");
+        await t.page.getByRole("button",{name:"플러그인 추가"}).click();
+        await t.answer(initialList.number,list([plugin({
+            settings:[{key:"tok",title:"토큰",type:"secret",saved:true},{key:"port",title:"포트",type:"number",value:80}],
+            versions:[version("a")],
+        })],{kit:"/sdk/kit",shipped:[{id:"slack",title:"슬랙 연동",description:"슬랙",path:"/p/slack"}]}));
+        const addDlg = t.page.locator("dialog[open]");
+        await addDlg.waitFor();
+        await addDlg.getByRole("tab",{name:"CCC 제공"}).waitFor();
+        await addDlg.getByRole("tab",{name:"파일"}).click();
+        // Filename > 200 chars refused before upload!
+        await addDlg.locator("input[type=file]").setInputFiles({name:"x".repeat(201) + ".cccplugin",mimeType:"text/plain",buffer:Buffer.from("{}")});
+        assert.match(await addDlg.getByRole("button",{name:"추가",exact:true}).getAttribute("aria-description"),/200자/);
+        // Korean 40k-char file splits into 2 UTF-8 byte-bounded chunks <= 90000 bytes!
+        await t.on("pluginUpload",{answer:{received:1}});
+        await t.on("pluginInstallFile",{answer:list([plugin()])});
+        await addDlg.locator("input[type=file]").setInputFiles({name:"ko.cccplugin",mimeType:"text/plain",buffer:Buffer.from("가".repeat(40000))});
+        await addDlg.getByRole("button",{name:"추가",exact:true}).click();
+        await t.settle();
+        const uploads = await t.calls("pluginUpload");
+        assert.equal(uploads.length,2,"40k Korean chars split into 2 UTF-8 chunks");
+        assert.ok(uploads.every(u => Buffer.byteLength(u.params.data,"utf8") <= 90000));
+        await t.close();
+
+        // 2) Secret forget preserves new draft typed in flight; non-finite number 1e999 rejected; double-click 파일로 저장 sends pluginFiles once; narrow secret button marginTop 0px; review pluginTitle!
+        const secPlugin = plugin({
+            settings:[{key:"tok",title:"토큰",type:"secret",saved:true},{key:"port",title:"포트",type:"number",value:80}],
+            waiting:version("b",{approved:false,ran:false,files:[],needs:[{plugin:"slack"}]}),
+        });
+        const {card,news} = await begin(t,list([secPlugin],{shipped:[{id:"slack",title:"슬랙 연동",description:"슬랙",path:"/p/slack"}]}));
+        await card("notes").getByText("자동화에 함께 필요한 플러그인: 슬랙 연동").waitFor();
+        // Non-finite number refused before sending pluginSettings.
+        await card("notes").locator('input[name="notes/port"]').fill("1e999");
+        await card("notes").getByRole("button",{name:"설정 저장"}).click();
+        await card("notes").getByText("입력할 수 있는 숫자를 입력하세요.").waitFor();
+        assert.equal((await t.calls("pluginSettings")).length,0);
+        await card("notes").locator('input[name="notes/port"]').fill("80");
+        // Forget secret while user types a new secret in flight -> new draft survives!
+        await t.on("pluginSettings",{held:true});
+        await card("notes").getByRole("button",{name:"지우기"}).click();
+        const forgetReq = await t.open("pluginSettings");
+        await card("notes").locator('input[name="notes/tok"]').fill("new-secret");
+        await t.on("pluginList",{answer:list([plugin({settings:[{key:"tok",title:"토큰",type:"secret",saved:false},{key:"port",title:"포트",type:"number",value:80}]})])});
+        await t.answer(forgetReq.number,list([plugin({settings:[{key:"tok",title:"토큰",type:"secret",saved:false},{key:"port",title:"포트",type:"number",value:80}]})]));
+        await t.settle();
+        assert.equal(await card("notes").locator('input[name="notes/tok"]').inputValue(),"new-secret","draft typed while forgetting must survive");
+        await card("notes").locator('input[name="notes/tok"]').blur();
+        // English error.original on pluginApprove localized to Korean.
+        await news(list([fresh()]));
+        await t.on("pluginApprove",{failure:{code:"invalid",kind:"input",text:"Invalid manifest field"}});
+        await card("notes").locator('[name="project/p1"]').click();
+        await card("notes").getByRole("button",{name:"확인하고 켜기"}).click();
+        await t.settle();
+        assert.match((await t.failures()).at(-1),/[가-힣]/,"English error.original localized to Korean");
+        assert.equal((await t.failures()).at(-1).includes("Invalid manifest field"),false);
+        // Double-click 파일로 저장 sends pluginFiles only once.
+        await news(list([plugin()]));
+        await card("notes").getByText("버전 1개").click();
+        await t.on("pluginFiles",{held:true});
+        const packBtn = card("notes").getByRole("button",{name:"파일로 저장"});
+        await packBtn.click();
+        await packBtn.click();
+        await t.settle();
+        assert.equal((await t.calls("pluginFiles")).length,1);
+        await t.answer((await t.open("pluginFiles")).number,{files:[{path:"plugin.json",size:10,doubtful:false}]});
+        await t.page.locator("dialog[open]").waitFor();
+        await t.page.keyboard.press("Escape");
+        // Narrow container (<=320px at 340px viewport): .plugin-secret>.ui-button stacks with marginTop 0px; desktop keeps 23px.
+        await news(list([plugin({settings:[{key:"tok",title:"토큰",type:"secret",saved:true}]})]));
+        await t.page.setViewportSize({width:340,height:600});
+        await t.settle();
+        assert.equal(await card("notes").locator(".plugin-secret>.ui-button").evaluate(el => getComputedStyle(el).marginTop),"0px");
+        await t.page.setViewportSize({width:1024,height:700});
+        await t.settle();
+        assert.equal(await card("notes").locator(".plugin-secret>.ui-button").evaluate(el => getComputedStyle(el).marginTop),"23px");
+        // Background plugin.changed while text is selected in setting input defers until blur and preserves selection; Enter submits immediately.
+        await news(list([plugin({settings:[{key:"label",title:"라벨",type:"text",value:"hello"}]})]));
+        const lbl = card("notes").locator('input[name="notes/label"]');
+        await lbl.focus();
+        await lbl.evaluate(el => el.setSelectionRange(1,4));
+        await news(list([plugin({name:"메모 변경됨",settings:[{key:"label",title:"라벨",type:"text",value:"hello"}]})]));
+        assert.equal(await card("notes").locator("h3").innerText(),"메모","background refresh deferred while text input focused");
+        const sel = await lbl.evaluate(el => ({active:document.activeElement === el,start:el.selectionStart,end:el.selectionEnd}));
+        assert.deepEqual(sel,{active:true,start:1,end:4},"focus and text selection preserved across deferred background refresh");
+        await lbl.blur();
+        await t.settle();
+        assert.equal(await card("notes").locator("h3").innerText(),"메모 변경됨","deferred refresh applied on blur");
+        await t.on("pluginSettings",{answer:list([plugin({name:"메모 변경됨",settings:[{key:"label",title:"라벨",type:"text",value:"updated"}]})])});
+        await lbl.fill("updated");
+        await lbl.press("Enter");
+        await t.settle();
+        assert.equal((await t.calls("pluginSettings")).at(-1)?.params?.values?.label,"updated","Enter inside setting input submits pluginSettings immediately");
+    },
 };

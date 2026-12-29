@@ -5,7 +5,9 @@ import type { StepContext } from "@ccc/plugin-sdk";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { recordContainerFolders } from "../container-folders.js";
 import { allowFolder } from "../folder-access.js";
+import { decodePackage, encodePackage, isLeftOut, packageLimit } from "../plugin/adapters/copies.js";
 import { stateStore } from "../plugin/adapters/state.js";
+import { extendedCommand } from "../plugin/composition/session-command.js";
 import { copySample, edit, serverWith, until, writePlugin } from "./helpers/plugins.js";
 import { alive, gone, temporaryHome } from "./helpers/terminal-owner.js";
 
@@ -164,9 +166,21 @@ it("reloads a saved change, keeps the earlier version after a failure, and waits
     await new Promise(next => setTimeout(next,700));
     expect((await who(s)).version).toBe("b");
     expect((await s.find("test.one")).follow).toBe(false);
-    // Asked for by the user. Permissions beyond the restored version are confirmed again.
+    // Asked for by the user. Permissions beyond the restored version are confirmed again, keeping follow: false until approved.
     await s.call("pluginReload",{plugin:"test.one"});
-    expect(await s.find("test.one")).toMatchObject({follow:true,waiting:{added:{permissions:["session.read"]}}});
+    const pendingReload = await s.find("test.one");
+    expect(pendingReload).toMatchObject({follow:false,waiting:{added:{permissions:["session.read"]}}});
+    // Declining keeps follow: false so later folder edits do NOT auto-reload.
+    await s.call("pluginDecline",{plugin:"test.one",revision:pendingReload.waiting!.revision});
+    expect((await s.find("test.one")).follow).toBe(false);
+    edit(join(folder,"main.mjs"),t => t + "\n// still ignored");
+    await new Promise(next => setTimeout(next,400));
+    expect((await who(s)).version).toBe("b");
+    // Reloading again and approving restores follow: true.
+    await s.call("pluginReload",{plugin:"test.one"});
+    const toApprove = (await s.find("test.one")).waiting!;
+    await s.call("pluginApprove",{plugin:"test.one",revision:toApprove.revision,permissions:toApprove.permissions});
+    expect((await s.find("test.one")).follow).toBe(true);
 });
 
 it("asks before it runs a change that a program in a container could have made", async () => {
@@ -542,4 +556,47 @@ it("built-in modules use the same registry", async () => {
 it("marks exactly the requests that change nothing, so that an error of CCC there does not say that something may have changed", () => {
     const {actions} = server().feature, reading = Object.entries(actions!).filter(([,a]) => a.reads).map(([name]) => name).sort();
     expect(reading).toEqual(["pluginAsk","pluginAutomations","pluginChoices","pluginContributed","pluginExport","pluginFiles","pluginList","pluginOpen","pluginRead","pluginShare","pluginSkills","pluginViews"]);
+});
+
+it("enforces secret validation, preserves setting.required in stateStore v4, counts UTF-8 bytes in packages, ignores case in isLeftOut, and formats missing plugin errors without raw IDs (Batch 9)", async () => {
+    const s = server();
+    s.service.registerBuiltin("ccc.sec","1.0.0",{settings:[{id:"tok",key:"tok",title:"토큰",type:"secret",required:false}]});
+    expect(await s.call("pluginSettings",{plugin:"ccc.sec",values:{},secrets:{tok:""}})).toMatchObject({status:400,code:"invalid"});
+    expect(await s.call("pluginSettings",{plugin:"ccc.sec",values:{},secrets:{tok:"a".repeat(8001)}})).toMatchObject({status:400,code:"invalid"});
+
+    // stateStore preserves manifest.settings[].required across persistence.
+    const store = stateStore();
+    store.update(st => {
+        st.plugins.push({id:"req.test",source:{type:"file",name:"r.cccplugin"},enabled:true,projects:"all",follow:true,versions:[{
+            revision:"a".repeat(64),at:1,approved:true,ran:true,contributions:[],source:{type:"file",name:"r.cccplugin"},omitted:[],doubtful:[],
+            manifest:{name:"req.test",title:"Req",version:"1.0.0",description:"",permissions:[],
+                settings:[{key:"tok",title:"토큰",type:"secret",required:false}],provides:[],views:[],state:[],domains:[],skills:[],automations:[],needs:[],servers:{}},
+        }]});
+    });
+    expect(stateStore().read().plugins[0].versions[0].manifest.settings[0].required).toBe(false);
+
+    // isLeftOut matches case-insensitively on Windows paths.
+    expect(isLeftOut(".GIT/config")).toBe(true);
+    expect(isLeftOut("sub/NODE_MODULES/.BIN/cli")).toBe(true);
+
+    // decodePackage & encodePackage enforce UTF-8 byte length (not UTF-16 code units).
+    const utf8OverLimit = "가".repeat(Math.ceil(packageLimit / 3) + 10);
+    expect(utf8OverLimit.length).toBeLessThan(packageLimit);
+    expect(() => decodePackage(utf8OverLimit)).toThrow(/12MB/);
+    const koreanFiles = [
+        {path:"payload.bin",bytes:new Uint8Array(9_345_000)},
+        ...Array.from({length:500},(_,i) => ({path:"가".repeat(60) + String(i).padStart(4,"0") + ".txt",bytes:new Uint8Array([1])})),
+    ];
+    // Precondition: UTF-16 code-unit length stays below packageLimit while UTF-8 byte length exceeds packageLimit.
+    const roughUtf16 = 123 + Math.ceil(9_345_000 / 3) * 4 + 111 + 500 * 173;
+    expect(roughUtf16).toBeLessThan(packageLimit);
+    expect(roughUtf16 + 500 * 60 * 2).toBeGreaterThan(packageLimit);
+    expect(() => encodePackage(koreanFiles)).toThrow(/12MB/);
+
+    // extendedCommand reports missing runtime/environment without raw <plugin>/<id> and with proper josa.
+    const hold = {take:vi.fn()} as never;
+    await expect(extendedCommand(undefined,{session:"s",project:"p",checkout:"c",path:home,runtime:"my-plug/agent",environment:"local"},hold))
+        .rejects.toThrow("선택한 도구를 제공하는 플러그인이 꺼져 있습니다.");
+    await expect(extendedCommand(undefined,{session:"s",project:"p",checkout:"c",path:home,runtime:"shell",environment:"my-plug/env"},hold))
+        .rejects.toThrow("선택한 실행 환경을 제공하는 플러그인이 꺼져 있습니다.");
 });

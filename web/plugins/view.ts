@@ -24,7 +24,7 @@ const noMethod = -32601, wrongInput = -32602, refusedCode = -32000;
 class Refused extends Error { constructor(readonly code: number, readonly words: string) { super(words); } }
 /** Time that a view has to save what was typed before another version takes its place. */
 const farewell = 1500, slowFrame = 10000, patience = 60000;
-const isLoopback = ({hostname}: URL) => /^(localhost|.*\.localhost|127\.[\d.]+|\[::1\]|0\.0\.0\.0)$/.test(hostname);
+const isLoopback = ({hostname}: URL) => /^(localhost|.*\.localhost|127\.[\d.]+|\[::1?\]|\[::ffff:(?:7f[0-9a-f]{2}:[0-9a-f]{1,4}|0:0|127\.[\d.]+|0\.0\.0\.0)\]|0\.0\.0\.0)$/i.test(hostname);
 
 /** Sends a change once. If its answer is lost, it asks what became of it. It never sends the change again. */
 async function changeOnce(send: Send, call: object): Promise<unknown> {
@@ -47,7 +47,7 @@ async function changeOnce(send: Send, call: object): Promise<unknown> {
 
 /** Shows a view of a plugin (MCP Apps). It runs under another address and reaches the tools of its own plugin only through here. */
 export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}: Choice, first: Scope): Panel {
-    let scope = first, leaving: Promise<void> | undefined, isMoving = false, visible = false, disposed = false, loading = false, again = false, ready = false, typed = false, asking = false, running = 0, asked = 0;
+    let scope = first, leaving: Promise<void> | undefined, isMoving = false, visible = false, disposed = false, loading = false, again = false, ready = false, proxyReady = false, typed = false, asking = false, running = 0, asked = 0;
     const isLeaving = () => leaving !== undefined;
     let current: Shown | undefined, frame: HTMLIFrameElement | undefined, slow = 0, stopEvents: (() => void) | undefined;
     let lifetime = new AbortController(), looking = new AbortController(), recent: number[] = [];
@@ -77,7 +77,7 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
         return {};
     }
     function callTool(shown: Shown, {name,arguments:input = {}}: Record<string,unknown>, signal: AbortSignal) {
-        if (typeof name !== "string" || typeof input !== "object") throw new Refused(wrongInput,"도구 이름과 입력을 확인하세요.");
+        if (typeof name !== "string" || input === null || typeof input !== "object" || Array.isArray(input)) throw new Refused(wrongInput,"도구 이름과 입력을 확인하세요.");
         // A view that is about to be replaced saves its draft with the version that is there now.
         const {project} = shown, call = {project,plugin,...(isLeaving() ? {} : {revision:shown.revision}),tool:name,input};
         if (shown.reading.includes(name)) return app.request("pluginAsk",call,signal);
@@ -111,15 +111,17 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
             default: throw new Refused(noMethod,"CCC가 지원하지 않는 요청입니다.");
         }
     }
-    async function respond(shown: Shown, {id,method,params = {}}: Message) {
+    async function respond(shown: Shown, {id,method,params}: Message) {
         const {signal} = lifetime;
         try {
-            const result = await answer(shown,method,params);
+            if (params !== undefined && (params === null || typeof params !== "object" || Array.isArray(params)))
+                throw new Refused(wrongInput,"요청 형식을 확인하세요.");
+            const result = await answer(shown,method,params ?? {});
             if (!signal.aborted) post({id,result});
         } catch (error) {
             if (signal.aborted) return;
             if (error instanceof RequestError && error.code === "plugin-replaced" && !loading) void load();
-            const shown = explain(error), words = error instanceof RequestError && error.kind !== "defect" && error.original || (shown ? explainLine(shown) : "취소했습니다.");
+            const shown = explain(error), words = shown ? explainLine(shown) : "취소했습니다.";
             post({id,error:error instanceof Refused ? {code:error.code,message:error.words} : {code:refusedCode,message:words,data:{code:(error as {code?: string}).code}}});
         }
     }
@@ -128,12 +130,15 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
         const {id,method} = data;
         if (method === "ui/notifications/sandbox-proxy-ready") {
             // Also after the page moved the frame, which loads it anew.
+            proxyReady = true;
             ready = false;
             clearTimeout(slow);
             tellLoss(true);
             post({method:"ui/notifications/sandbox-resource-ready",params:{html:current.html}});
         } else if (method === "ui/notifications/initialized") {
+            proxyReady = true;
             ready = true;
+            clearTimeout(slow);
             tell("ui/notifications/tool-input",{arguments:{}});
             tell("ui/notifications/tool-result",current.result as object);
         } else if (method === typedNotice) typed = true;
@@ -178,6 +183,7 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
         lifetime = new AbortController();
         clearTimeout(slow);
         ready = false;
+        proxyReady = false;
         running = 0;
         current = frame = undefined;
     }
@@ -190,6 +196,14 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
         const own = shown.kind === "input" ? {...shown,kind:"outside" as const,title:"플러그인 화면을 열지 못했습니다"} : shown;
         root.replaceChildren(h("div",{class:"panel-failed"},notice(own,{again:load,check:load,next})));
     }
+    function armSlow() {
+        clearTimeout(slow);
+        if (!visible || disposed || ready || proxyReady || !frame) return;
+        slow = window.setTimeout(() => {
+            clear();
+            root.replaceChildren(h("div",{class:"panel-failed"},notice({kind:"outside",title:"플러그인 화면을 열지 못했습니다",text:"다시 시도하거나 페이지를 새로고침하세요. CCC 서버가 다시 시작되면서 화면의 주소가 바뀌었을 수 있습니다."},{again:load})));
+        },slowFrame);
+    }
     function show(next: Shown) {
         clear(true);
         current = next;
@@ -200,10 +214,7 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
         frame.title = next.title;
         frame.style.cssText = "display:block;width:100%;height:100%;border:0;background:transparent";
         frame.src = next.address;
-        slow = window.setTimeout(() => {
-            clear();
-            root.replaceChildren(h("div",{class:"panel-failed"},notice({kind:"outside",title:"플러그인 화면을 열지 못했습니다",text:"다시 시도하거나 페이지를 새로고침하세요. CCC 서버가 다시 시작되면서 화면의 주소가 바뀌었을 수 있습니다."},{again:load})));
-        },slowFrame);
+        armSlow();
         dim();
         root.replaceChildren(frame);
     }
@@ -223,8 +234,8 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
         // What it was before has to be known first, or the first failure looks like a change.
         await looked;
         const now = await installed().catch(() => undefined);
-        if (now !== undefined && now === version) return;
-        version = now ?? "";
+        if (now === undefined || now === version) return;
+        version = now;
         if (!disposed && visible) void load();
     }
     async function load() {
@@ -245,6 +256,8 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
                 tell("ui/notifications/tool-result",next.result as object);
                 return;
             }
+            looking.abort();
+            if (visible && !disposed) looking = new AbortController();
             await sayFarewell();
             // What changed meanwhile is read again afterwards. Waiting for quiet could ask the old view forever.
             if (!disposed && !isMoving && visible && project === scope.project) show({...next,project});
@@ -284,8 +297,9 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
             visible = next;
             stopEvents?.();
             stopEvents = undefined;
-            if (!visible) return looking.abort();
+            if (!visible) { clearTimeout(slow); return looking.abort(); }
             looking = new AbortController();
+            armSlow();
             stopEvents = app.onEvents(["plugin.state","plugin.changed"],(events,gap) => {
                 if (gap) return void (stopped ? renew() : load());
                 if (events.some(e => e.type === "plugin.changed" && (e.data?.plugin === undefined || e.data.plugin === plugin))) void renew();
@@ -306,6 +320,8 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
             // Best effort: the page takes the frame away at once.
             if (ready) post({id:--asked,method:"ui/resource-teardown",params:{reason:"closed"}});
             disposed = true;
+            looking.abort();
+            for (const end of [...answers.values()]) end();
             window.removeEventListener("message",receive);
             page.disconnect();
             sizes.disconnect();
