@@ -227,6 +227,14 @@ it("shows steps in a row as one line, and what was sent until the conversation h
     expect(pending(own,{entries:[],entered:["a"],said:[{id:"d",text:"d",at:4,reach:"waiting"}]}).map(o => o.id + o.state)).toEqual(["bunsure","csending","dwaiting"]);
 });
 
+it("keeps a message in sight that its CLI took and could not write down, for example on a full disk", () => {
+    const at = Date.now() - 60_000, own = [{id:"a",text:"가득 찬 동안",at,sent:true}], now = {entered:["a"],said:[],busy:false}, before = {id:"0",kind:"answer" as const,at:at - 1000,text:"앞의 답"};
+    expect(pending(own,{...now,entries:[before]}).map(o => o.state)).toEqual(["unwritten"]);
+    // Something came since then, so it is there in other words. While the CLI works, and right after, it may still come.
+    expect(pending(own,{...now,entries:[before,{...before,id:"1",at:at + 500}]})).toEqual([]);
+    expect(pending(own,{...now,busy:true,entries:[before]})).toEqual([]);
+    expect(pending([{...own[0],at:Date.now()}],{...now,entries:[before]})).toEqual([]);
+});
 it("does not show a message twice when the conversation has it before its CLI says so", () => {
     const own = [{id:"a",text:"같은 말",at:5000,sent:true},{id:"b",text:"같은 말",at:6000,sent:true}], said = own.map(o => ({id:o.id,text:o.text,at:o.at,reach:"handed" as const}));
     expect(pending(own,{entered:[],said,entries:[{id:"0",kind:"user",at:1000,text:"같은 말",files:0},{id:"1",kind:"user",at:5500,text:"같은 말",files:0}]}).map(o => o.id)).toEqual(["b"]);
