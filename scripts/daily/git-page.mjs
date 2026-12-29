@@ -42,7 +42,9 @@ export async function gitOf(page, name) {
     const git = gitIn(page), {panel} = git;
     await page.locator(".tree .project").filter({hasText:new RegExp(spelled(name))}).first().click();
     await page.locator('[data-tool="git"]').filter({visible:true}).click();
-    await panel.getByRole("button",{name:"Git 전체 보기"}).click();
-    await panel.locator(".git-refs [role=option]").first().waitFor();
+    // The page remembers which of the two views the user wanted last.
+    const whole = panel.getByRole("button",{name:"Git 전체 보기"}), simple = panel.getByRole("button",{name:"간단히",exact:true});
+    await whole.or(simple).first().waitFor();
+    if (await whole.isVisible()) { await whole.click(); await panel.locator(".git-refs [role=option]").first().waitFor(); }
     return git;
 }

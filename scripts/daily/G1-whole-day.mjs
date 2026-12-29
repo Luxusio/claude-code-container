@@ -163,7 +163,7 @@ async function day(t) {
         await type(words,"다시 왔어"); await page.keyboard.press("Enter"); await talkLog.getByText("답: 다시 왔어").waitFor(); await shot("goes-on");
     });
     await t.step("the diff of the copy is read and committed, and the copy is merged and pushed",async () => {
-        await page.getByRole("button",{name:"크게 보기"}).click(); await git.row("새-메뉴").waitFor();
+        await page.getByRole("button",{name:"크게 보기",exact:true}).click(); await git.row("새-메뉴").waitFor();
         await git.file("메뉴.md").click(); await git.panel.getByText("김밥 4,000원").first().waitFor(); await shot("copy-diff");
         await git.panel.getByRole("button",{name:"모두 스테이징"}).click(); await git.commit("메뉴를 넣는다",1); await shot("copy-committed");
         await git.menu("가게 shop","이 사본 보기"); await git.row("새-메뉴").waitFor(); await git.rest();
@@ -191,7 +191,7 @@ async function day(t) {
         if (await main.locator("[data-action=threads]").isVisible()) await main.locator("[data-action=threads]").click(); await shot("threads");
         await page.locator(".thread-list").getByText("메뉴 파일을 만들어 줘").first().click({button:"right"}); await shot("thread-menu");
         await page.getByRole("menuitem",{name:/^(닫기|종료)$/}).click(); await delay(1500); await shot("thread-closed");
-        await page.getByRole("button",{name:"크게 보기"}).click(); await git.row("가게 shop--새-메뉴").waitFor(); await git.rest();
+        await page.getByRole("button",{name:"크게 보기",exact:true}).click(); await git.row("가게 shop--새-메뉴").waitFor(); await git.rest();
         await git.menu("가게 shop--새-메뉴","제거"); await delay(2500); await shot("remove-copy");
         if (!here) {
             ofCopy = run("ps","--format","{{.Names}}").split("\n").find(name => name.startsWith("ccc----shop-------")); assert.ok(ofCopy);
@@ -199,7 +199,7 @@ async function day(t) {
             await page.locator("[data-key=stop]").click(); await delay(800); await shot("stop-container"); await dialog.getByRole("button",{name:/중지/}).last().click();
             await until(() => containers(t.home).some(c => c.name === ofCopy && c.state !== "running"),"the container of the copy to stop",30000); await delay(1000); await shot("container-stopped");
             await project("가게 shop").click(); await delay(1500); await shot("git-again");
-            if (!await git.row("가게 shop--새-메뉴").isVisible()) { if (!await git.panel.isVisible()) await page.getByRole("button",{name:"변경",exact:true}).first().click(); await page.getByRole("button",{name:"크게 보기"}).click(); } await git.rest();
+            if (!await git.row("가게 shop--새-메뉴").isVisible()) { if (!await git.panel.isVisible()) await page.getByRole("button",{name:"변경",exact:true}).first().click(); await page.getByRole("button",{name:"크게 보기",exact:true}).click(); } await git.rest();
             await git.menu("가게 shop--새-메뉴","제거"); await delay(2500); await shot("remove-copy-2");
         } else if (!await git.press("제거").isEnabled()) {
             // A closed session goes on for 30 seconds, so that it can be brought back.
@@ -227,7 +227,7 @@ async function day(t) {
             await project(name).click({button:"right"}); if (name === "notes") await shot("project-menu"); await page.getByRole("menuitem",{name:"보관",exact:true}).click();
             await shot("archive-" + (name === "notes" ? "notes" : "shop")); await dialog.getByRole("button",{name:"보관",exact:true}).click(); await until(async () => !await project(name).isVisible(),name + " leaves the list");
         }
-        await delay(1000); await shot("empty"); await server.stop(); await shot("evening-over");
+        await delay(1000); await shot("empty"); await server.stop({all:true}); await shot("evening-over");
     });
     await t.step((here ? "" : "ccc rm removes the containers, and ") + "nothing is left",async () => {
         if (!here) for (const cwd of [shop,notes]) {
