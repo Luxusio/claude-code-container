@@ -40,7 +40,7 @@ export function watchCrashes(link: Link) {
 }
 /** Leads one Android. */
 export function leadAndroid(link: Link, close: () => Promise<void>): Device {
-    let places = new Map<string,Place>(), app: string | undefined, since = "";
+    let places = new Map<string,Place>(), app: string | undefined, since = "", front: string | undefined;
     const crashes = watchCrashes(link);
     const now = async () => (await shell("date '+%m-%d %H:%M:%S.000'")).trim();
     /** What Android says counts, because many of its commands end the same way whether they worked or not. */
@@ -53,8 +53,24 @@ export function leadAndroid(link: Link, close: () => Promise<void>): Device {
         }
         return undefined;
     }
+    /** The window that gets the keys. Between two there is none for a moment. */
+    async function inFront() {
+        for (let tries = 0; tries < 10; tries++) {
+            const id = /mCurrentFocus=Window\{(\w+)/.exec(await shell("dumpsys window displays | grep mCurrentFocus="))?.[1];
+            if (id) return id;
+            await new Promise(end => { setTimeout(end,200); });
+        }
+        return undefined;
+    }
+    /** A place belongs to the window it was seen in. In another one something else lies there. */
+    async function sure(ref: string) {
+        if (!places.has(ref) || !front) return;
+        const now = await inFront();
+        if (now && now !== front) throw new Unfit("Another window is in front now, so nothing was done here. Look again with borrowed_see.");
+    }
     async function see(): Promise<Screen> {
         const picture = await link.bytes("screencap -p",lookMs), found = await read();
+        front = await inFront();
         places = found?.places ?? new Map<string,Place>();
         const crash = await crashes(app ? [app] : [],since);
         return {app:found?.app ?? "",text:(crash ? crash + "\n\n" : "") + (found?.text ?? "Android cannot name what is on the screen while it moves. Tap by the place in the picture, such as ref \"360,800\"."),picture};
@@ -68,9 +84,10 @@ export function leadAndroid(link: Link, close: () => Promise<void>): Device {
     }
     async function carryOut({do:action,ref,text = ""}: Step) {
         switch (action) {
-            case "tap": { const [x,y] = middle(ref!); await shell("input tap " + x + " " + y); return; }
+            case "tap": { const [x,y] = middle(ref!); await sure(ref!); await shell("input tap " + x + " " + y); return; }
             case "type": {
                 const [x,y] = middle(ref!);
+                await sure(ref!);
                 await shell("input tap " + x + " " + y);
                 // Written before the field has the focus, it would be lost. A busy Android takes a while.
                 for (const until = Date.now() + focusMs;;) {
