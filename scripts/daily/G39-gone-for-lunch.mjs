@@ -70,8 +70,8 @@ globalThis.Date = class Date extends Real { constructor(...a) { if (a.length) su
     /** The computer sleeps for so long. Its programs notice only that the clock has moved. */
     async function sleep(ms) {
         // The shell around the server goes first and comes last, or it would see a stopped job.
-        const pids = windows ? [] : [...new Set([server.terminal.pid,...t.programs().map(p => p.pid),...t.running().map(p => p.pid)])], tell = (all, signal) => { for (const pid of all) try { process.kill(pid,signal); } catch { /* ended */ } };
-        tell(pids,"SIGSTOP"); shift(ms); await delay(3000); tell(pids.toReversed(),"SIGCONT");
+        const pids = windows ? [] : [...new Set([...t.programs(),...t.running()].map(p => p.pid))], shell = windows ? [] : [server.terminal.pid], tell = (all, signal) => { for (const pid of all) try { process.kill(pid,signal); } catch { /* ended */ } };
+        tell(shell,"SIGSTOP"); await delay(500); tell(pids,"SIGSTOP"); shift(ms); await delay(3000); tell(pids,"SIGCONT"); await delay(500); tell(shell,"SIGCONT");
     }
     const card = title => log().locator(".thread-card").filter({hasText:title}).last().innerText();
     /** The heading above a thread in the list, and what its line says. */
