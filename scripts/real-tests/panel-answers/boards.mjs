@@ -52,4 +52,12 @@ export const parts = {
         await goes({state:"done",over:true,run:"u"});
         assert.equal(await at(),"A-2");
     },
+    async "a connection without its token is not told as one that does not exist"(t) {
+        const other = {id:"d",name:"다른",kind:"github",token:true,tracks:true};
+        await begin(t,{connections:[{id:"c",name:"Jira",kind:"jira-cloud",token:false,tracks:true},other]});
+        await t.page.getByText("‘Jira’ 연결에 저장한 토큰이 없습니다.").waitFor();
+        await t.on("integrationState",{answer:{connections:[other],watches:[]}});
+        await t.tell("integration.changed");
+        await t.page.getByText("‘Jira’ 연결이 이 컴퓨터에 없습니다.").waitFor();
+    },
 };

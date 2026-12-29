@@ -55,6 +55,15 @@ export const parts = {
         await news(state({watches:[watch("two")]}));
         assert.equal(await query(t).inputValue(),"project = two");
     },
+    async "a mapping that another window changed says how to get at the change"(t) {
+        const {news,tab,press} = await begin(t), field = t.page.getByRole("textbox",{name:"솔루션을 정하는 필드"});
+        await tab("솔루션 매핑");
+        await field.fill("labels");
+        await news(state({mapping:mapping({solutionField:"milestone"}),revision:2}));
+        await press("매핑 저장");
+        await t.page.getByText(/‘되돌리기’를 눌러 바뀐 매핑을 불러온 뒤/).waitFor();
+        assert.deepEqual([(await t.calls("integrationMappingSave")).length,await field.inputValue()],[0,"labels"]);
+    },
     async "the keyboard goes on where it was after every change of a condition and an issue"(t) {
         const waiting = record({state:"waiting",reason:"environment",text:"컨테이너",main:undefined,session:undefined}), first = state({records:[waiting]});
         await begin(t,first);

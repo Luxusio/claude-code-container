@@ -175,6 +175,8 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
     async function save() {
         const wrong = unfinished(draft!);
         if (wrong) return host.wrong(problem,wrong);
+        // The server would refuse it, and reading again alone keeps what is written here.
+        if (state!.revision > revision) return host.wrong(problem,"다른 화면에서 매핑을 바꿨습니다. ‘되돌리기’를 눌러 바뀐 매핑을 불러온 뒤 다시 고치세요. 여기서 고친 내용은 사라집니다.");
         const text = JSON.stringify(draft);
         const request = () => host.carryOut("솔루션 매핑","매핑을 저장했습니다. 대기 중인 이슈를 다시 확인합니다.",
             send => send<{revision: number}>("integrationMappingSave",{mapping:JSON.parse(text) as Mapping,revision}));
