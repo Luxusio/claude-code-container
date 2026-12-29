@@ -187,9 +187,54 @@ export const parts = {
         const top = await place();
         await t.scope({task:done[25].id});
         await t.settle();
-        assert.equal(await at(),"작업 목록");
+        assert.equal(await at(),"일 25","the heading: a second Enter leads nowhere");
         await t.scope({});
         await t.settle();
         assert.deepEqual([await at(),await place()],["일 25",top]);
+        await t.on("taskList",{answer:{tasks:done.slice(0,5)}});
+        await t.tell("task.changed");
+        await t.page.locator('[data-key="task-' + done[25].id + '"]').waitFor({state:"detached"});
+        assert.equal(await at(),"작업");
+    },
+    async "a press counts when the list or the page of a task is drawn anew in the middle of it"(t) {
+        const news = more => async () => { await begin(t,[task(1,{session:"s",...more})]); await t.tell("task.changed"); };
+        await begin(t,[task(1,{session:"s"})]);
+        await t.panel("tasks",{});
+        await t.slowly(t.page.getByRole("button",{name:/작업 1/}),news({title:"작업 1 새 이름"}),"taskList");
+        assert.equal((await t.opened()).length,1);
+        await t.page.getByText("작업 1 새 이름").waitFor();
+        await t.scope({task:id(1)});
+        await t.page.getByLabel("하나").waitFor();
+        await t.slowly(t.page.getByLabel("하나"),news({title:"또 다른 이름",revision:2}),"taskRead");
+        assert.deepEqual((await t.calls("taskChange")).map(c => c.params.steps[0].done),[true]);
+        await t.page.getByRole("heading",{name:"또 다른 이름"}).waitFor();
+        await t.taskLine({project:"p",session:"s"});
+        const line = t.page.locator(".task-line button");
+        await line.waitFor();
+        await t.slowly(line,news({title:"셋째 이름"}),"taskList");
+        assert.equal((await t.opened()).length,2);
+        await line.getByText("셋째 이름").waitFor();
+    },
+    async "the focus never lands on another action when a button of a task is gone, and what did not change stays as it was"(t) {
+        const pieces = [{type:"table",columns:["가","나"],rows:[["1","2"]]}], changed = async more => { await begin(t,[task(1,{pieces,...more})]); await t.tell("task.changed"); };
+        await begin(t,[task(1,{pieces,state:"todo",shown:{state:"todo"}})]);
+        await t.panel("tasks",{task:id(1)});
+        const at = () => t.page.evaluate(() => document.activeElement.tagName + " " + document.activeElement.innerText.split("\n")[0]);
+        const give = t.page.getByRole("button",{name:"맡기기"}), table = t.page.getByRole("region",{name:"표"});
+        await table.focus();
+        await table.evaluate(e => { e.dataset.old = ""; });
+        await changed({state:"todo",shown:{state:"todo"},revision:2,steps:[{id:"s1",title:"새 단계",done:true}]});
+        await t.page.getByLabel("새 단계").waitFor();
+        assert.ok(await table.evaluate(e => e === document.activeElement && "old" in e.dataset));
+        await t.page.getByText("기록",{exact:true}).focus();
+        await changed({state:"todo",shown:{state:"todo"},revision:3,title:"셋째"});
+        await t.page.getByRole("heading",{name:"셋째"}).waitFor();
+        assert.equal(await at(),"SUMMARY 기록");
+        await begin(t,[task(1,{pieces,session:"s"})]);
+        await t.on("taskGive",{answer:{}});
+        await give.press("Enter");
+        await give.waitFor({state:"detached"});
+        assert.equal((await t.calls("taskGive"))[0].params.revision,3);
+        assert.equal(await at(),"H2 작업 1");
     },
 };

@@ -2,7 +2,7 @@ import "./panel.css";
 import { createIntent } from "../app/change";
 import type { App, Panel, PanelModule } from "../app/contract";
 import { createReading } from "../app/reading";
-import { button, field, form, h, input, row, select, textarea, timeText } from "../ui";
+import { button, field, form, h, input, lateDrawing, restFocus, row, select, textarea, timeText } from "../ui";
 import { stepsField } from "./actions";
 import { mountItem } from "./item";
 import { progress, states, whyText, type TaskRow } from "./words";
@@ -13,18 +13,19 @@ const order = ["attention","doing","todo"] as const, keptOpen = 10;
 
 /** What agents and the user do in all projects. Agents report it themselves; CCC only adds what it knows about their sessions. */
 function mountList(root: HTMLElement, app: App, tell: (tasks: ReadonlySet<string>, projects: ReadonlySet<string>) => void): Panel & {
-    /** To the row of this task, or to the top if it is gone. */
+    /** To the row of this task, or to the heading if it is gone. */
     focusOn(task: string): void} {
-    const problem = h("div"), list = h("div"), reading = createReading(app);
+    const problem = h("div"), heading = h("h2",{},"작업"), list = h("div"), reading = createReading(app);
     let allDone = false;
     const add = button("작업 추가",() => void create(),{icon:"plus",kind:"quiet"});
-    root.replaceChildren(h("div",{class:"tasks"},h("header",{},h("h2",{},"작업"),add),problem,list));
+    root.replaceChildren(h("div",{class:"tasks"},h("header",{},heading,add),problem,list));
     const found = reading.reader({of:() => "all",place:problem,events:["task.changed","session.*","agent.*","message.changed","inbox.changed","project.*"],every:30000,
         async read(_all,signal) {
             const [{tasks},{projects}] = await Promise.all([app.request("taskList",{},signal),app.request("projectList",{},signal)]);
             return {tasks,projects:projects.map(({id,name,loose}): Named => ({id,name:loose ? "프로젝트 없음" : name,...(loose ? {loose} : {})}))};
         },
-        draw});
+        draw(now) { if (now) { tell(new Set(now.tasks.map(t => t.id)),new Set(now.projects.map(p => p.id))); drawLater(); } else drawNow(); }});
+    const {now:drawNow,late:drawLater} = lateDrawing(list,draw);
 
     async function create() {
         const projects = (found.value()?.projects ?? []).filter(p => !p.loose), adding = createIntent();
@@ -45,10 +46,9 @@ function mountList(root: HTMLElement, app: App, tell: (tasks: ReadonlySet<string
             state === "done" && timeText(t.changed)].filter(Boolean).join(" · ");
         return [row({title:t.title,detail,tone:states[state].tone,state:states[state].label,data:{task:t.id,key:"task-" + t.id},open:() => app.open("tasks",{task:t.id})})];
     }
-    function draw(now: {tasks: TaskRow[]; projects: Named[]} | undefined) {
-        const focused = list.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.key : undefined;
+    function draw() {
+        const now = found.value(), focused = list.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.key : undefined;
         if (!now) return list.replaceChildren();
-        tell(new Set(now.tasks.map(t => t.id)),new Set(now.projects.map(p => p.id)));
         const names = new Map(now.projects.map(p => [p.id,p.name])), group = (state: string) => now.tasks.filter(t => t.shown.state === state).sort((a,b) => b.changed - a.changed);
         const parts: HTMLElement[] = order.flatMap(state => {
             const own = group(state);
@@ -58,14 +58,14 @@ function mountList(root: HTMLElement, app: App, tell: (tasks: ReadonlySet<string
         if (done.length) parts.push(h("h3",{},states.done.label),...listed.flatMap(t => entry(t,names)));
         if (listed.length < done.length) parts.push(button("이전 작업 " + (done.length - listed.length) + "개 더 보기",() => {
             allDone = true;
-            draw(found.value());
+            drawNow();
             // The button is gone. What it showed comes next.
             focusOn(done[listed.length].id);
-        },{kind:"quiet"}));
+        },{kind:"quiet",data:{key:"more"}}));
         list.replaceChildren(...(parts.length ? parts : [h("p",{class:"ui-quiet"},"작업이 없습니다. AI가 여러 단계로 나눈 일을 시작하면 여기에 표시됩니다. 대화는 홈에 있습니다.")]));
-        if (focused) (list.querySelector<HTMLElement>(`[data-key="${CSS.escape(focused)}"]`) ?? add).focus({preventScroll:true});
+        if (focused) restFocus(rowOf(focused));
     }
-    const focusOn = (task: string) => (list.querySelector<HTMLElement>(`[data-key="task-${CSS.escape(task)}"]`) ?? add).focus({preventScroll:true});
+    const rowOf = (key: string) => list.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`) ?? heading, focusOn = (task: string) => restFocus(rowOf("task-" + task));
     return {...reading.panel({dispose() { root.replaceChildren(); }}),focusOn};
 }
 /** The list of all tasks, or the page of the one that the scope names. */
