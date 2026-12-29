@@ -109,6 +109,8 @@ process.on("SIGUSR2",() => say(20000)); setInterval(() => say(3),700); setInterv
     const typed = [], vimLines = ["첫 줄"]; let words = 0, line = 0;
     /** One line for `cat`, key by key. */
     async function typeLine(page, slow = 15) { const text = "n" + pad(++line,5) + " abcdefghij" + line; typed.push(text); await page.keyboard.type(text,{delay:slow}); await page.keyboard.press("Enter"); return text; }
+    /** The user sees what was not sent, and takes the begun line back. */
+    const lookAgain = async page => { await delay(1500); await page.keyboard.press("Control+u"); await delay(200); };
     const arrived = () => existsSync(typedFile) ? readFileSync(typedFile,"utf8").split("\n").slice(0,-1) : [];
     /** Compares all that was typed with what the program got. `rough`: typed while something was wrong. */
     let checked = 0;
@@ -117,7 +119,7 @@ process.on("SIGUSR2",() => say(20000)); setInterval(() => say(3),700); setInterv
         if (JSON.stringify(got) === JSON.stringify(want)) return;
         const often = got.filter((g,i) => got.indexOf(g) !== i), missing = want.filter(w => !got.includes(w)), broken = got.filter(g => !want.includes(g));
         const text = `typed ${want.length}, twice ${JSON.stringify(often)}, missing ${JSON.stringify(missing)}, broken ${JSON.stringify(broken)}; the page said: ${[...new Set(seen)].join(" // ") || "nothing"}`;
-        if (often.length || !rough || !seen.some(s => /입력/.test(s))) found("INPUT " + rough + ": " + text); else { drops.push(text); console.log("     dropped and told: " + text); }
+        if (often.length || broken.length || !rough || !seen.some(s => /입력/.test(s))) found("INPUT " + rough + ": " + text); else { drops.push(text); console.log("     dropped and told: " + text); }
     }
     /** Watches what the page says while `run` goes on. Short notes are seen too. */
     async function told(page, run) {
@@ -141,6 +143,8 @@ process.on("SIGUSR2",() => say(20000)); setInterval(() => say(3),700); setInterv
             if (now.length) { if (low !== undefined && now.at(-1) < low - 1) { found(`GAP ${what}: between ${now.at(-1)} and ${low}`); await t.picture(page,"gap-" + findings.length); return; }
                 if (low !== undefined && now[0] > low && screens > 1 && now[0] > low + 60) { found(`DOUBLE ${what}: ${now[0]} stands above ${low}`); await t.picture(page,"gap-" + findings.length); return; }
                 low = Math.min(low ?? Infinity,now[0]); }
+            // At the top of all that is kept, a burst takes the oldest lines away under the reader.
+            if (low !== undefined && last - low > 4900) break;
             const text = (await rows(page)).join("\n"); still = text === before ? still + 1 : 0; before = text;
             await page.keyboard.press("Shift+PageUp"); await delay(25);
         }
@@ -156,8 +160,11 @@ process.on("SIGUSR2",() => say(20000)); setInterval(() => say(3),700); setInterv
         await until(async () => { const size = tty(pattern); return size && Number(size.split(" ")[0]) === (await rows(page)).length; },`${what} has the ${(await rows(page)).length} rows of the window, not ${tty(pattern)}`,8000);
         return tty(pattern);
     }
+    const newest = {};
+    /** A window that only watches shows the newest answer as well. */
+    const upToDate = async (page, what) => { await see(page,what); const from = Date.now(); await t.sees(page,"답: " + newest[what],undefined,8000).catch(async () => { found(`OLD ${what}: the newest answer is not shown after 8 s`); await t.picture(page,"old-" + findings.length); }); console.log(`     ${what}: up to date after ${Date.now() - from} ms`); };
     const ask = async (page, what) => {
-        const text = "말" + ++words + "번 " + what; await see(page,what); await hold(page);
+        const text = "말" + ++words + "번 " + what; newest[what] = text; await see(page,what); await hold(page);
         const screen = await t.screen(page); if (/auto mode your default|Make auto mode/.test(screen)) { await page.keyboard.press("Escape"); await delay(800); }
         await page.keyboard.type(text,{delay:10}); await delay(400); await page.keyboard.press("Enter");
         const times = () => t.said[what].map(s => what === "claude" ? s.text : s).filter(s => s.includes(text)).length;
@@ -213,7 +220,7 @@ process.on("SIGUSR2",() => say(20000)); setInterval(() => say(3),700); setInterv
             const seen = await told(typist,async () => {
                 const hands = (async () => { while (on) await typeLine(typist,40 + chance(60)); })();
                 await delay(1000); try { await kinds[kind](); await listening(); await delay(4000); } finally { on = false; await hands; }
-                await typeLine(typist); await delay(1000);
+                await lookAgain(typist); await typeLine(typist); await delay(1000);
             });
             await t.picture(typist,"typing-" + round); await compare(`${kind} while typing (${typist === a ? "desk" : "phone"})`,seen);
         } else { await kinds[kind](); await listening(); }
@@ -231,13 +238,16 @@ process.on("SIGUSR2",() => say(20000)); setInterval(() => say(3),700); setInterv
         // The network of the page, or its window, goes for a while.
         const trouble = ["network","page closed","network while typing","browser anew","reload"][round % 5]; console.log("     then: " + trouble);
         if (trouble === "network") { await see(a,"dev"); await desk.context.setOffline(true); await delay(15000 + chance(60000)); await t.picture(a,"offline"); await desk.context.setOffline(false); await delay(5000); await history(a,"dev","dev","dev.count"); }
-        if (trouble === "network while typing") { await see(a,"typing"); await hold(a); const seen = await told(a,async () => { let on = true; const hands = (async () => { while (on) await typeLine(a,70); })(); await delay(1500); await desk.context.setOffline(true); await delay(6000 + chance(8000)); await desk.context.setOffline(false); await delay(6000); on = false; await hands; await delay(1000); }); await compare("network gone while typing",seen); }
+        if (trouble === "network while typing") { await see(a,"typing"); await hold(a); const seen = await told(a,async () => { let on = true; const hands = (async () => { while (on) await typeLine(a,70); })(); await delay(1500); await desk.context.setOffline(true); await delay(6000 + chance(8000)); await desk.context.setOffline(false); await delay(6000); on = false; await hands; await lookAgain(a); await delay(1000); }); await compare("network gone while typing",seen); }
         if (trouble === "page closed") { await a.close(); await b.close(); await delay(60000 + chance(60000)); a = await watched(desk); b = await watched(hand); }
         if (trouble === "browser anew") { await desk.browser.close(); await hand.browser.close(); await delay(round % 3 ? 60000 + chance(60000) : 300000); desk = await t.browser({width:1100 + chance(400),height:700 + chance(300)}); hand = await t.browser({width:390,height:780,phone:true,other:true}); a = await watched(desk); b = await watched(hand); }
         if (trouble === "reload") { await see(a,"tail"); await a.reload(); await b.reload(); await see(a,"tail"); }
         await delay(1000); await history(a,"tail","log"); await see(a,"vim"); await t.sees(a,vimLines.at(-1),undefined,8000);
+        await upToDate(b,"claude"); await upToDate(b,"codex"); await upToDate(a,"claude");
         await measure(round); await compare("");
         if (round % 6 === 1) { await t.picture(a,"round-" + round); await see(b,"claude"); await t.picture(b,"phone-" + round); }
+        // The checks of this file itself ask at the old address, until the page has found the new one. Other pages of that kind are named above.
+        for (let i; (i = t.problems.findIndex(p => p.includes("status of 404"))) >= 0;) t.problems.splice(i,1);
         for (const p of t.problems.slice(problems)) console.log("     page error: " + p.slice(0,300)); problems = t.problems.length;
     }).then(async () => { if (!serverPid() || !alive(serverPid())) { found("the server was gone after the round"); await freshTerminal().catch(e => found("no new server: " + e.message)); } });
 
