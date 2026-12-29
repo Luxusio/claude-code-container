@@ -231,6 +231,12 @@ it("does not show a message twice when the conversation has it before its CLI sa
     const own = [{id:"a",text:"같은 말",at:5000,sent:true},{id:"b",text:"같은 말",at:6000,sent:true}], said = own.map(o => ({id:o.id,text:o.text,at:o.at,reach:"handed" as const}));
     expect(pending(own,{entered:[],said,entries:[{id:"0",kind:"user",at:1000,text:"같은 말",files:0},{id:"1",kind:"user",at:5500,text:"같은 말",files:0}]}).map(o => o.id)).toEqual(["b"]);
 });
+it("knows by the order what arrived if the clock was set back meanwhile", () => {
+    const entry = (id: string, at: number) => ({id,kind:"user" as const,at,text:"가격",files:0}), own = {id:"a",text:"가격",at:90_000,after:"1",sent:true};
+    expect(pending([own],{entered:[],said:[],entries:[entry("0",1000),entry("1",2000)]}).map(o => o.state)).toEqual(["unsure"]);
+    expect(pending([own],{entered:[],said:[],entries:[entry("0",1000),entry("1",2000),entry("2",3000)]})).toEqual([]);
+    expect(pending([own,{...own,id:"b"}],{entered:[],said:[],entries:[entry("1",2000),entry("2",3000)]}).map(o => o.id)).toEqual(["b"]);
+});
 it("still shows a message that its CLI refused, although an equal one is there", () => {
     const entries = [{id:"0",kind:"user" as const,at:6000,text:"계속",files:0}];
     expect(pending([{id:"a",text:"계속",at:5500,sent:true}],{entered:[],said:[{id:"a",text:"계속",at:5500,reach:"refused"}],entries}).map(o => o.state)).toEqual(["refused"]);
