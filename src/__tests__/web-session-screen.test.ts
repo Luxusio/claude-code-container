@@ -474,4 +474,6 @@ it("leads to a shell whose session is over or is the main conversation, and to o
     const list = [s("talk",undefined,user),s("in talk","talk",shell),s("gone",undefined,{...user,state:"exited",completed:true}),s("left over","gone",shell),s("main",undefined,user),s("beside main","main",shell),s("own",undefined,shell)]
         .map(one => ({...one,refs:{runtime:one.refs?.runtime ?? "claude"}}));
     expect(terminalsOf(list,[{tool:"claude",session:"talk"}]).map(one => one.id)).toEqual(["own","left over","beside main"]);
+    const elsewhere = ["opens","other"].map(id => ({...s(id,undefined,user),source:"external" as const,refs:{runtime:"claude"}}));
+    expect(terminalsOf(elsewhere,[{tool:"claude",session:"opens"}]).map(one => one.id)).toEqual(["other"]);
 });
