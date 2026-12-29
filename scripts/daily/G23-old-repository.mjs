@@ -166,7 +166,7 @@ await task("G23","크고 오래된 저장소의 하루",async t => {
     const apart = {GIT_INDEX_FILE:join(t.home,"index"),GIT_OBJECT_DIRECTORY:join(t.home,"objects"),GIT_ALTERNATE_OBJECT_DIRECTORIES:join(project,".git/objects")};
     mkdirSync(apart.GIT_OBJECT_DIRECTORY); copyFileSync(join(project,".git/index"),apart.GIT_INDEX_FILE);
     const adding = bare(["add","-A"],apart);
-    await quick("all the rest is staged",async () => { await panel.getByRole("listbox",{name:"변경된 파일"}).focus(); await page.keyboard.press("Home"); await panel.getByRole("button",{name:"모두 스테이징"}).click(); await until(() => git("diff","--name-only") === "","all staged",120000); await view.rest(); },10,adding);
+    await quick("all the rest is staged",async () => { await panel.getByRole("listbox",{name:"변경된 파일"}).focus(); await page.keyboard.press("Home"); await panel.getByRole("button",{name:"모두 스테이징"}).click(); await panel.getByText("스테이징 안 됨 0",{exact:true}).waitFor({timeout:120000}); await view.rest(); assert.equal(git("diff","--name-only"),""); },10,adding);
     await t.picture(page,"16-all");
     await quick("and committed",async () => {
         await commit("모든 파일에 새 규칙",git("diff","--cached","--name-only").split("\n").length,true);
@@ -205,16 +205,22 @@ await task("G23","크고 오래된 저장소의 하루",async t => {
     const filter = panel.getByPlaceholder("브랜치 찾기"), target = git("for-each-ref","--format=%(refname:short)","refs/heads").split("\n").find(b => b.endsWith("-150"));
     await quick("a branch is found",async () => { await filter.fill("-150"); await view.row(target).waitFor(); });
     await t.picture(page,"18-branch");
-    // There and back in a clone, which has the same files.
-    const other = ["-c","core.quotePath=false","-C",colleague,"switch","-q"], away = bare([...other,target]), home = bare([...other,"main"]);
+    // There and back in this very folder. A clone has not the commits of today, and so 6,000 files to write instead of 15,000.
+    const away = bare(["switch","-q",target]), home = bare(["switch","-q","main"]);
+    // The page looks at what it has heard of that.
+    await page.waitForTimeout(3000); await view.rest();
+    /** Read from the file: on Windows and on a Mac a question to Git every 50 ms would be half of the work. */
+    const on = branch => readFileSync(join(project,".git/HEAD"),"utf8") === `ref: refs/heads/${branch}\n`;
     looks = 0;
-    await quick("switch to a branch 3,000 commits back",async () => { await view.goTo(target); await until(() => git("branch","--show-current") === target,"switched",120000); await view.rest(); },6,away);
+    const began = performance.now();
+    await quick("switch to a branch 3,000 commits back",async () => { await view.goTo(target); await until(() => on(target),"switched",120000); await view.rest(); },6,away);
     await page.waitForTimeout(500);
     await t.picture(page,"19-switched");
-    await quick("and back",async () => { await filter.fill("main"); await view.goTo("main"); await until(() => git("branch","--show-current") === "main","switched",120000); await view.rest(); },6,home);
-    console.log("     looks during both switches: " + looks);
-    // Every look finds other files while Git is at work. One must not be the reason for the next.
-    assert.ok(looks <= 20,"the page looked " + looks + " times");
+    await quick("and back",async () => { await filter.fill("main"); await view.goTo("main"); await until(() => on("main"),"switched",120000); await view.rest(); },6,home);
+    const lasted = (performance.now() - began) / 1000;
+    console.log(`     looks during both switches: ${looks} in ${lasted.toFixed(0)} s, Git alone ${away.toFixed(1)} s and ${home.toFixed(1)} s`);
+    // Every look finds other files while Git is at work. One must not be the reason for the next: there is one every 3 s, and the page asks once more what it has found.
+    assert.ok(looks <= Math.max(20,10 + lasted * 2 / 3),"the page looked " + looks + " times");
     await filter.fill("");
     await tell("after branches");
     // ---- a pull
@@ -251,7 +257,7 @@ await task("G23","크고 오래된 저장소의 하루",async t => {
         for (let i = 0; i < 300; i++) { await page.keyboard.press(i % 50 ? "ArrowDown" : "PageDown"); if (i % 10 === 0) await page.waitForTimeout(200); }
     });
     await tell("after 300 commits");
-    await quick("scrolling through all",async () => { for (let i = 0; i < 60; i++) { await graph.hover(); await page.mouse.wheel(0,2500); await page.waitForTimeout(30); } },10);
+    await quick("scrolling through all",async () => { await graph.hover(); for (let i = 0; i < 60; i++) { await page.mouse.wheel(0,2500); await page.waitForTimeout(30); } },10);
     await tell("after scrolling");
     await t.step("60 files are opened one after the other",async () => {
         for (let i = 0; i < 60; i++) { await show(sourcePath(77 + i * 6 % 60 + Math.floor(i / 10) * 60 * 6)); await until(async () => (await bar.textContent()).includes(sourcePath(77 + i * 6 % 60 + Math.floor(i / 10) * 60 * 6)),"open"); }

@@ -147,8 +147,21 @@ export async function search(repo: Repository, words: string): Promise<CommitInf
 }
 
 const fileLimit = 2000;
+interface Compared {files: FileChange[]; truncated: boolean}
+/** The last answers, by repository and commits. To find renamed files takes long after 3,000 commits, and a change asks for them in its preview and once more when it runs. */
+const compared = new Map<string,Promise<Compared>>(), keptAnswers = 8;
 /** Files that differ between two commits. Without `from`, everything in `to`. */
-export async function compare(repo: Repository, from: string | undefined, to: string): Promise<{files: FileChange[]; truncated: boolean}> {
+export function compare(repo: Repository, from: string | undefined, to: string): Promise<Compared> {
+    // Only the content of a whole ID stays the same.
+    if (![from,to].every(id => /^[0-9a-f]{40,64}$/.test(id ?? ""))) return comparison(repo,from,to);
+    const key = [repo.commonDir,from,to].join("\0"), answer = compared.get(key) ?? comparison(repo,from,to);
+    compared.delete(key);
+    compared.set(key,answer);
+    if (compared.size > keptAnswers) compared.delete(compared.keys().next().value!);
+    answer.catch(() => { if (compared.get(key) === answer) compared.delete(key); });
+    return answer;
+}
+async function comparison(repo: Repository, from: string | undefined, to: string): Promise<Compared> {
     const base = from ?? (await maybe(repo,["hash-object","-t","tree","--stdin"],{input:""}))!;
     const look = (renames: string, codes: number[]) => read(repo,["diff-tree","-r","-z","--name-status",renames,"--no-ext-diff","--end-of-options",base,to],{limit:2 * 1024 * 1024,codes});
     // To find a renamed file Git reads the content, and a clone made without it (`--filter=blob:none`) may not have that yet.
