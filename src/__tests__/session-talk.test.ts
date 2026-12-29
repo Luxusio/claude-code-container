@@ -17,7 +17,7 @@ import { matching, mention } from "../talk/domain/find.js";
 import { asWords, isCommand, saidWords } from "../slash/domain/index.js";
 import { filesIn, plainName, spoken, withFiles } from "../talk/domain/files.js";
 import { madeBy } from "../../web/threads/model.js";
-import { beganOtherwise, cutOff, doingNow, failureOf, parts, pending, summary, verbOf } from "../../web/talk/model.js";
+import { beganOtherwise, cutOff, doingNow, failureOf, parts, pending, summary, verbOf, answerIsMissing } from "../../web/talk/model.js";
 
 const at = "2026-12-24T01:00:00.000Z", folders: string[] = [];
 afterEach(() => { for (const f of folders.splice(0)) rmSync(f,{recursive:true,force:true}); });
@@ -251,6 +251,11 @@ it("keeps a message in sight that its CLI took and could not write down, for exa
     expect(pending(own,{...now,entries:[before,{...before,id:"1",at:at + 500}]})).toEqual([]);
     expect(pending(own,{...now,busy:true,entries:[before]})).toEqual([]);
     expect(pending([{...own[0],at:Date.now()}],{...now,entries:[before]})).toEqual([]);
+});
+it("tells that an answer is missing once its CLI is done, and not while it can still come", () => {
+    const at = Date.now() - 60_000, said = {id:"1",kind:"user" as const,at,text:"가득 찬 동안",files:0};
+    expect(answerIsMissing([said],true)).toBe(true);
+    expect([answerIsMissing([said],false),answerIsMissing([{...said,at:Date.now()}],true),answerIsMissing([said,{id:"2",kind:"answer",at,text:"답"}],true),answerIsMissing([said,{id:"2",kind:"note",at,what:"stopped"}],true),answerIsMissing([],true)]).toEqual([false,false,false,false,false]);
 });
 it("does not show a message twice when the conversation has it before its CLI says so", () => {
     const own = [{id:"a",text:"같은 말",at:5000,sent:true},{id:"b",text:"같은 말",at:6000,sent:true}], said = own.map(o => ({id:o.id,text:o.text,at:o.at,reach:"handed" as const}));
