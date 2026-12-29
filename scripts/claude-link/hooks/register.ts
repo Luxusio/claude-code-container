@@ -29,6 +29,12 @@ async function tellTools($: EngineInterface) {
   for (const { name } of [...loaded, ...skills]) told.add(name)
 }
 
+/** Ends a turn as Esc does. For a plugin Claude Code writes no mark into the conversation, so the page could not tell that the user stopped it. The model does not read this one. */
+async function stopTurn($: EngineInterface, turnId: string) {
+  await $.turn.abort({ turnId })
+  await $.session.append({ message: { type: 'system', name: 'ccc-link.stopped', content: [{ type: 'text', text: 'Stopped by the user in CCC' }] } })
+}
+
 /** Asks the CCC server of this computer for the next message, and reports how each turn ends. It decides nothing itself.
  *  Loaded only by CCC, for sessions that CCC started. */
 export const register: Register = (on) => {
@@ -81,7 +87,7 @@ export const register: Register = (on) => {
         if (turn === undefined) {
           if (isEntering) isStopped = true
           else isBusy = false
-        } else void $.turn.abort({ turnId: turn }).catch(() => undefined)
+        } else void stopTurn($, turn).catch(() => undefined)
       }
       if (order.op !== 'prompt') return
       const { ids, text, asUser } = order
@@ -122,7 +128,7 @@ export const register: Register = (on) => {
     isEntering = false
     if (isStopped) {
       isStopped = false
-      void $.turn.abort({ turnId: e.turnId }).catch(() => undefined)
+      void stopTurn($, e.turnId).catch(() => undefined)
     }
     return next(e)
   })

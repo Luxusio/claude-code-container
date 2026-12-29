@@ -14,6 +14,7 @@ import { claudeLine } from "../talk/domain/claude.js";
 import { codexLine } from "../talk/domain/codex.js";
 import { talk } from "../talk/domain/entry.js";
 import { matching, mention } from "../talk/domain/find.js";
+import { asWords, saidWords } from "../slash-words.js";
 import { filesIn, plainName, spoken, withFiles } from "../talk/domain/files.js";
 import { madeBy } from "../../web/threads/model.js";
 import { beganOtherwise, cutOff, doingNow, parts, pending, summary, verbOf } from "../../web/talk/model.js";
@@ -34,6 +35,9 @@ describe("a line of a conversation file", () => {
         expect(claude("user",[{type:"tool_result",tool_use_id:"t1",is_error:true}])).toEqual([{ends:"t1",failed:true}]);
         expect(claude("user",[{type:"text",text:"봐 줘"},{type:"image"}])).toMatchObject([{kind:"user",text:"봐 줘",files:1}]);
         expect(claude("user",[{type:"text",text:"[Request interrupted by user for tool use]"}])).toMatchObject([{kind:"note",what:"stopped"}]);
+        // As Claude Code 2.1.358 keeps the row of the plugin. Rows of others say nothing.
+        const row = (name: string) => claudeLine({type:"system",subtype:"informational",uuid:"u1",timestamp:at,content:"Stopped by the user in CCC",pluginRow:{plugin:name.split(".")[0],name}});
+        expect(row("ccc-link.stopped")).toMatchObject([{kind:"note",what:"stopped"}]); expect(row("notes.stopped")).toEqual([]);
     });
     it("of Claude that only fills a turn without an answer is none, but a failure is", () => {
         const own = (more = {}) => claudeLine({type:"assistant",uuid:"u1",timestamp:at,message:{model:"<synthetic>",content:[{type:"text",text:"No response requested."}]},...more});
@@ -222,6 +226,12 @@ it("knows that the message arrived with which a session was opened, also after i
     expect(pending([own],long).map(o => o.state)).toEqual(["unsure"]); expect(beganOtherwise(own,long)).toBe(true);
     expect(beganOtherwise(own,{entries:[other],more:true})).toBe(false); expect(pending([own],{...now,more:true})).toEqual([]);
     expect(pending([own],{entered:[],said:[{...own,reach:"waiting"}],entries:[step]}).map(o => o.state)).toEqual(["waiting"]);
+});
+it("knows words again that got something before their slash", () => {
+    expect(saidWords(asWords("/tmp/shop.log 봐 줘"))).toBe("/tmp/shop.log 봐 줘"); expect(saidWords("Message: 안녕")).toBe("Message: 안녕");
+    // Otherwise the page would say of what arrived that nobody knows it, and offer to send it again.
+    const own = {id:"o",text:"/tmp/shop.log 봐 줘",at:5000,sent:true}, entry = {id:"1",kind:"user" as const,at:6000,text:"Message: /tmp/shop.log 봐 줘"};
+    expect(pending([own],{entered:[],said:[],entries:[entry]})).toEqual([]);
 });
 it("names a tool of CCC only if it is one", () => {
     expect(["mcp__ccc_agent__thread_start","mcp__other__thread_start","mcp__notes__file_show","Read"].map(verbOf)).toEqual(["스레드에 맡기기","other · thread_start","notes · file_show","파일 읽기"]);

@@ -60,7 +60,8 @@ function answerTo(request, script) {
     if (text.includes("골라")) return {text,out:[use("AskUserQuestion",{questions:[question]})]};
     return {text,out:[{type:"text",text:"답: " + text.split("\n").at(-1).slice(0,60)}]};
 }
-/** `script`: answers for one test. It gets the last words, the results of tools and `use(name,input)`, and returns a text, uses of tools or nothing. */
+/** `script`: answers for one test. It gets the last words, the results of tools and `use(name,input)`, and returns a text, uses of tools or nothing.
+ *  A text with `slow` comes line by line, two in a second. */
 export async function model(script) {
     let last = "", isOffline = false;
     const server = createServer((req,res) => {
@@ -77,13 +78,14 @@ export async function model(script) {
             if (out.status) return json(out.status,{type:"error",error:{type:"api_error",message:out.message}});
             const stop_reason = out.some(c => c.type === "tool_use") ? "tool_use" : "end_turn";
             const message = {id:"msg_" + Date.now(),type:"message",role:"assistant",model:request.model,content:[],stop_reason:null,stop_sequence:null,usage:{input_tokens:10,output_tokens:1}};
+            const slow = out.some(c => c.slow), said = c => c.slow ? c.text.match(/[^\n]*\n|[^\n]+$/g) : [c.text];
             const events = [["message_start",{message}],...out.flatMap((c,index) => [["content_block_start",{index,content_block:c.type === "text" ? {type:"text",text:""} : {...c,input:{}}}],
-                ["content_block_delta",{index,delta:c.type === "text" ? {type:"text_delta",text:c.text} : {type:"input_json_delta",partial_json:JSON.stringify(c.input)}}],["content_block_stop",{index}]]),
+                ...(c.type === "text" ? said(c).map(text => ({type:"text_delta",text})) : [{type:"input_json_delta",partial_json:JSON.stringify(c.input)}]).map(delta => ["content_block_delta",{index,delta}]),["content_block_stop",{index}]]),
                 ["message_delta",{delta:{stop_reason,stop_sequence:null},usage:{output_tokens:5}}],["message_stop",{}]];
-            setTimeout(() => {
+            setTimeout(async () => {
                 if (!request.stream) return json(200,{...message,content:out,stop_reason});
                 res.writeHead(200,{"content-type":"text/event-stream"});
-                for (const [type,data] of events) res.write(`event: ${type}\ndata: ${JSON.stringify({type,...data})}\n\n`);
+                for (const [type,data] of events) { if (slow && data.delta?.type === "text_delta") await new Promise(done => setTimeout(done,500)); if (res.destroyed) return; res.write(`event: ${type}\ndata: ${JSON.stringify({type,...data})}\n\n`); }
                 res.end();
             },text.includes("오래") && request.tools?.length ? text.includes("할 일: ") && Number(process.env.STAND_IN_LONG) || 8000 : 50);
         });
