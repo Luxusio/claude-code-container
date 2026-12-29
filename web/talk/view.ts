@@ -27,7 +27,7 @@ import { details } from "../ui/molecules/layout";
 import { borrowedPicture } from "../borrow/picture";
 import { answerAsk, askCard } from "./ask";
 import { openFile, openPictures, pinMark, type Receiver } from "./viewer";
-import { parts, beganOtherwise, cutOff, doingNow, failureOf, pending, summary, verbOf, type Answer, type Own, type Part } from "./model";
+import { awaited, awaitedWords, parts, beganOtherwise, cutOff, doingNow, failureOf, pending, summary, verbOf, type Answer, type Own, type Part } from "./model";
 import { wrapped } from "./wrapped";
 import "../assistant/panel.css";
 import "./view.css";
@@ -167,6 +167,13 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     let session: Session | undefined, opening: Opening | undefined, visible = false, takesWords = false, shut = false, asking: AbortController | undefined;
     const log = h("div",{class:"talk-log",tabIndex:0,attrs:{role:"log","aria-label":"대화"}}), status = h("span",{class:"talk-status",attrs:{role:"status"}});
     const stop = button("멈추기",() => act("멈추기","talkStop",{}),{kind:"quiet"}), look = button("터미널에서 답하기",acts.terminal);
+    const others = () => session ? awaited(page().store.sessions(session.project),session.id) : [];
+    /** The others answer all the same, and the conversation goes on with what they said. */
+    const enough = button("그만 기다리기",async () => {
+        for (const {id,project} of others()) try { await app.change({about:"그만 기다리기",of:{project,session:id},done:() => undefined,run:send => send("delegateCancel",{project,session:id})}); }
+            // It has ended by itself meanwhile.
+            catch (error) { if (!(error instanceof RequestError && error.code === "not-owner")) app.failed(error); }
+    },{kind:"quiet"});
     const files = h("div",{class:"talk-files",hidden:true});
     const field = textarea({rows:1,label:"세션에 할 말",placeholder:"무엇을 할까요?",oninput() { room().draft = field.value; rooms.save(); ready(); void suggest(); }});
     const names = h("div",{class:"talk-names",id:"talk-names",hidden:true,attrs:{role:"listbox","aria-label":"프로젝트 파일"}});
@@ -178,7 +185,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     const why = h("span",{class:"ui-quiet"},""), typeThere = button("터미널에서 입력하기",acts.terminal), ways = h("span",{class:"talk-ways"}), closed = h("div",{class:"talk-closed",hidden:true,data:{clear:""}},why,typeThere,ways);
     const over = h("p",{class:"ui-problem",hidden:true,attrs:{role:"status"}});
     const compose = h("div",{class:"talk-compose",data:{clear:""}},names,files,over,h("div",{class:"talk-write"},add,field,tools,submit),chosen);
-    const root = h("div",{class:"session-talk",hidden:true},h("div",{class:"talk-page"},log,h("div",{class:"talk-now talk-doing",data:{clear:""}},status,look,stop),acts.above,compose,acts.below,closed));
+    const root = h("div",{class:"session-talk",hidden:true},h("div",{class:"talk-page"},log,h("div",{class:"talk-now talk-doing",data:{clear:""}},status,look,stop,enough),acts.above,compose,acts.below,closed));
 
     const hereId = () => opening?.key ?? (session ? keyOfSession(session.id) : ""), room = () => rooms.of(hereId());
     const at = () => ({project:session!.project,session:session!.id}), target = (): Target => ({mine:rooms.hold(hereId()),of:about(),open:opening}), about = () => session ? at() : {project:opening!.project};
@@ -468,7 +475,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         const mine = room(), wanted: HTMLElement[] = [], used = new Set<string>();
         // What a session showed stays while no session does.
         const now = mine.answer ?? (opening?.entries && {state:"",entries:opening.entries,more:opening.more,shown:opening.shown,listens:false,busy:false,said:[],entered:[]});
-        if (!now) { shutTo(false); if (!log.querySelector(".ui-loading")) { log.replaceChildren(loading("대화를 불러오는 중","talk")); setText(status,""); } look.hidden = stop.hidden = true; return; }
+        if (!now) { shutTo(false); if (!log.querySelector(".ui-loading")) { log.replaceChildren(loading("대화를 불러오는 중","talk")); setText(status,""); } look.hidden = stop.hidden = enough.hidden = true; return; }
         const put = (id: string, key: string, build: () => HTMLElement) => {
             if (cards.get(id)?.key !== key) {
                 const isOpen = cards.get(id)?.element.querySelector("details")?.open, element = h("article",{class:"talk-entry talk-turn",data:{entry:id}},build());
@@ -529,7 +536,9 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         for (const element of [...log.children]) if (!wanted.includes(element as HTMLElement)) element.remove();
         for (const [i,element] of wanted.entries()) if (log.children[i] !== element) keepPut(log,element,log.children[i] ?? null);
         if (back !== undefined) { stuck = false; log.scrollTop = back; back = undefined; } else toLast();
-        setText(status,!runs ? !session || opening ? "" : sessionState(session).label : waits ? now.entries?.length || now.asks?.length ? "승인이나 답변을 기다립니다" : "시작하기 전에 답할 것이 있습니다. 로그인, 폴더 확인, 도구 설정일 수 있습니다" : (now.listens ? now.busy : session!.activity?.state === "working")
+        const jobs = runs && !waits && !now.busy ? others() : [];
+        enough.hidden = !jobs.length;
+        setText(status,jobs.length ? awaitedWords(jobs) : !runs ? !session || opening ? "" : sessionState(session).label : waits ? now.entries?.length || now.asks?.length ? "승인이나 답변을 기다립니다" : "시작하기 전에 답할 것이 있습니다. 로그인, 폴더 확인, 도구 설정일 수 있습니다" : (now.listens ? now.busy : session!.activity?.state === "working")
             && !open.some(isHeld) ? doingNow(now.entries?.at(-1)) : "");
         look.hidden = !waits || !runs || !!now.asks?.length;
         stop.hidden = !now.busy || waits || !runs;

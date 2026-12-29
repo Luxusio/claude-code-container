@@ -51,6 +51,14 @@ export interface Session extends Beginning {
     unconfirmed?: true;
     /** Runs one task and ends, in a process of the terminal owner. Otherwise it is a terminal the user can open. */
     job?: boolean;
+    /** A question to another AI: the job only answers. */
+    reads?: boolean;
+    /** Those that were asked the same have the same one. */
+    question?: string;
+    /** Whoever asked has read its answer, or why there is none. */
+    heard?: boolean;
+    /** The middle of `result` is left out. In memory only. */
+    cut?: boolean;
     /** Work of CCC itself that runs in its terminal. */
     assigned?: Assignment;
     /** Lets a repeated request find its child instead of starting another. */
@@ -71,7 +79,7 @@ export interface Session extends Beginning {
     turn?: "given" | "user" | "other";
 }
 /** What survives a server. Task and result texts are left out on purpose. */
-export type SavedSession = Omit<Session, "result" | "answered" | "subagents" | "unconfirmed">;
+export type SavedSession = Omit<Session, "result" | "answered" | "cut" | "subagents" | "unconfirmed">;
 
 /** Reasons a request of an agent or the page was refused. The message tells an agent what to do.
  *  `not-saved` is the exception: what the request takes back applies already. */

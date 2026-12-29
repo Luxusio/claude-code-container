@@ -143,7 +143,8 @@ export function agentCommand(request: AgentCommand): Command {
     const conversation = resume === undefined ? [] : resumeArguments(provider,resume,fork);
     // A container sees only the folder it was created with.
     if (environment !== "local" && folders.length) throw new ServerError("unsupported",oneFolder);
-    const env = terminalEnvironment(cwd);
+    // A limit or a missing sign-in would otherwise look for minutes as if it worked. Nobody sees here that it tries again.
+    const env = {...(provider === "claude" && prompt?.reads ? {CLAUDE_CODE_MAX_RETRIES:"3"} : {}),...terminalEnvironment(cwd)};
     const mode = task === undefined && prompt?.mode !== "job" ? "pty" as const : "pipe" as const;
     if (environment === "local") {
         // A host CLI uses the host login. Silently ignoring a profile would use the wrong account.

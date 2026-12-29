@@ -61,6 +61,8 @@ type Launch = Parameters<typeof coordinator>[0];
 
 /** Goes with a question of one AI to others, the same for each of them. */
 const answerRule = "\n\n(Another AI asks you this for the user, and may ask others the same. Your last message is your answer: complete, from your own judgment, in the language of the question. You may read the project, but change nothing and start no other work.)";
+/** The AI that asked says it to the user in its own words. */
+const howToInstall = " The user can install it on the page of CCC under 계정 및 설정 > AI 도구.";
 /** Starts and follows the work that sessions, the user and other parts of CCC delegate. */
 export function delegation(ports: DelegationPorts) {
     const {projects,events,client,report,names,commits} = ports;
@@ -125,7 +127,8 @@ export function delegation(ports: DelegationPorts) {
                 // Work for an agent of the user's own terminal starts there as before, through the ordinary command.
                 const joins = inherited || work !== undefined;
                 const prompt = work || request?.reads ? {text:work ? task : delegatedLine + "\n" + task + answerRule,mode:"job" as const,...(request?.reads ? {reads:true as const} : {})} : undefined;
-                const prepared = await prepareAgent(ports,{project,provider,...at,parent,origin:request?.origin ?? "agent",account:work?.account,prompt,runs:true,joins});
+                const prepared = await prepareAgent(ports,{project,provider,...at,parent,origin:request?.origin ?? "agent",account:work?.account,prompt,runs:true,joins})
+                    .catch((error: unknown) => { throw request?.reads && error instanceof ServerError && error.code === "runtime-missing" ? new ServerError(error.code,error.message + howToInstall,error.details) : error; });
                 const {refs} = prepared;
                 if (!work?.title) names?.given(project,session,task);
                 coordinated().registry.placed(session,placeOf(refs));

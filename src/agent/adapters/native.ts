@@ -68,6 +68,8 @@ export const unasked = ["task_list","task_add","task_update","automation_guide",
     "folder_request","device_borrow","borrowed_see","borrowed_act","borrowed_log","borrowed_install","borrowed_run","borrowed_return",
     // They may ask other AIs, which can only read, and hear the answers.
     "ask_agents","get_agent_result","list_child_agents",
+    // It ends only what this session has started itself.
+    "cancel_agent",
     // They read the session's own messages, say what became of one, and tell the user something. A question would stop a session that was woken for a message.
     "read_agent_inbox","report_agent_message","notify_operator",
     // It is a question to the user itself.
@@ -107,7 +109,7 @@ export interface AgentPlugins { plugins?: readonly string[]; skills?: readonly s
     /** How the CLI runs a hook of CCC, where it runs. */ hooks?: HookCommands }
 /** `folders`: further folders the CLI may use besides the one it starts in. `plugins`: names of the plugin servers it can reach.
  *  `skills`: of plugins, a folder each for Claude and `<plugin>@<marketplace>` for Codex. */
-export function nativeArguments(provider: Provider, url: string, task?: string, given?: Prompt, folders: string[] = [], {plugins = [], skills = [], main, readable, conversation = [], hooks = packagedHooks}: AgentPlugins = {}) {
+export function nativeArguments(provider: Provider, url: string, task?: string, given?: Prompt, folders: string[] = [], {plugins = [], skills = [], main, readable, conversation = [], hooks = packagedHooks}: AgentPlugins = {}, windows = process.platform === "win32") {
     // `=` keeps the option of Claude from also taking the arguments that follow.
     const more = folders.map(folder => "--add-dir=" + folder);
     const prompt = given?.text ?? (task && delegatedLine + "\n" + task);
@@ -125,7 +127,9 @@ export function nativeArguments(provider: Provider, url: string, task?: string, 
     }
     if (provider === "codex") {
         return ["codex", ...(job ? ["exec", "--json", // Without the last one it refuses to start in a folder without Git, which is there to protect files from changes.
-            ...(given?.reads ? ["--sandbox=read-only","--skip-git-repo-check"] : [])] : []), ...more,
+            ...(given?.reads ? ["--sandbox=read-only","--skip-git-repo-check",
+                // Windows has no sandbox of Codex unless one is chosen, and then it refuses every command, also those that only read. This one needs no administrator.
+                ...(windows ? ["-c",'windows.sandbox="unelevated"'] : [])] : [])] : []), ...more,
             // Its offer would stand before the conversation, and Enter would install another version for all of the user's terminals.
             "-c", "check_for_update_on_startup=false",
             "-c", 'mcp_servers.ccc_agent.url="' + url + '/mcp"',

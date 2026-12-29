@@ -17,13 +17,19 @@ import { matching, mention } from "../talk/domain/find.js";
 import { asWords, isCommand, saidWords } from "../slash/domain/index.js";
 import { filesIn, plainName, spoken, withFiles } from "../talk/domain/files.js";
 import { madeBy } from "../../web/threads/model.js";
-import { beganOtherwise, cutOff, doingNow, parts, pending, summary, verbOf } from "../../web/talk/model.js";
+import { awaited, awaitedWords, beganOtherwise, cutOff, doingNow, parts, pending, summary, verbOf } from "../../web/talk/model.js";
 
 const at = "2026-12-24T01:00:00.000Z", folders: string[] = [];
 afterEach(() => { for (const f of folders.splice(0)) rmSync(f,{recursive:true,force:true}); });
 const claude = (type: string, content: unknown, more = {}) => claudeLine({type,uuid:"u1",timestamp:at,message:{content},...more});
 
 describe("a line of a conversation file", () => {
+    it("names those whose answers a conversation waits for, and how long already",() => {
+        const job = (id: string, runtime: string, more = {}) => ({id,parent:"a",state:"running",createdAt:1000,refs:{runtime},agent:{job:true},...more});
+        const jobs = awaited([job("1","codex"),job("2","antigravity",{createdAt:90_000}),job("3","claude",{state:"exited"}),job("4","claude",{parent:"b"}),job("5","claude",{agent:{}})],"a");
+        expect([awaitedWords(jobs,30_000),awaitedWords(jobs,125_000)]).toEqual(["Codex, Antigravity의 답을 기다리는 중","Codex, Antigravity의 답을 기다리는 중 · 2분"]);
+        expect(verbOf("mcp__ccc_agent__ask_agents")).toBe("다른 AI에게 묻기");
+    });
     it("tells no number of a thread as what the agent does now", () => {
         const step = (about: string) => doingNow({id:"s",at:1,kind:"step",tool:"mcp__ccc_agent__thread_message",about,state:"running"});
         expect(step(randomUUID())).toBe("스레드에 맡기기"); expect(step("영수증")).toBe("스레드에 맡기기 · 영수증");

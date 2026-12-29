@@ -131,6 +131,57 @@ it("asks several AIs the same once each, and wakes the one that asked when all h
     expect(host.registry.notifications()).toEqual([]);
 });
 
+const ask = async (key: string, n: number, more = {}) => ((await tool(key,"ask_agents",{agents:["codex"],question:"x",request_id:"019a0b6e-3c1f-7d20-9a55-0242ac1200" + (30 + n),...more})) as {asked: {agent: string; id: string; not_asked?: string}[]}).asked;
+const prompted = (key: string) => fetch(url + "/inbox",{method:"POST",headers:{Authorization:"Bearer " + key},body:JSON.stringify({confirm:true})}).then(async r => (await r.json()) as {context: string; ids: string[]});
+const took = (key: string, ids: string[]) => fetch(url + "/received",{method:"POST",headers:{Authorization:"Bearer " + key},body:JSON.stringify({ids})});
+
+it("gives the answers of other AIs a turn of their own, and again until they are read", async () => {
+    const {a,next} = await awake(); expect(await next()).toBe("nothing");
+    const [{id}] = await ask(a.key,1); jobs[0].finish(true,"서버");
+    // The user wrote just then. Among their words the news would be passed over.
+    expect((await prompted(a.key)).ids).toEqual([]);
+    expect(await next()).toBe("prompt"); const first = await prompted(a.key);
+    expect(first).toMatchObject({ids:["ended:" + id],context:expect.stringContaining("tell them in this turn")}); await took(a.key,first.ids);
+    // CCC stopped before the answer was read.
+    expect(await next()).toBe("prompt"); expect((await prompted(a.key)).ids).toEqual(first.ids);
+    await tool(a.key,"get_agent_result",{id}); await vi.waitFor(() => { expect(host.registry.waiting(a.id)).toEqual([]); });
+    expect(await next()).toBe("nothing");
+});
+
+it("does not hold one question back for another one, nor the answers for one that takes long", async () => {
+    const now = vi.spyOn(Date,"now"); let at = 1e12; now.mockImplementation(() => at);
+    try {
+        const {a,next} = await awake(); expect(await next(100)).toBe("nothing");
+        const [slow] = await ask(a.key,2,{agents:["antigravity"]}), [quick] = await ask(a.key,3); jobs[1].finish(true,"빠른 답");
+        expect(await next()).toBe("prompt"); await tool(a.key,"get_agent_result",{id:quick.id}); jobs[0].finish(true,"x"); expect(await next()).toBe("prompt"); await tool(a.key,"get_agent_result",{id:slow.id});
+        const both = await ask(a.key,4,{agents:["antigravity","codex"]}); jobs[3].finish(true,"답"); at += 80_000; expect(await next(100)).toBe("nothing");
+        at += 10_000; expect(await next()).toBe("prompt"); await tool(a.key,"get_agent_result",{id:both[1].id}); expect(host.registry.result(a.id,both[0].id).phase).toBe("running");
+    } finally { now.mockRestore(); }
+});
+
+it("says at once who could not be asked, and takes a question of several pages", async () => {
+    const {a} = await awake(), asked = ask(a.key,5,{agents:["codex","claude"],question:"가".repeat(20_000)}); await vi.waitFor(() => { expect(jobs).toHaveLength(2); });
+    jobs[0].finish(false,"codex is not installed on this computer.");
+    expect(await asked).toEqual([{agent:"codex",not_asked:"codex is not installed on this computer."},{agent:"claude",id:expect.any(String)}]);
+    await vi.waitFor(() => { expect(host.registry.waiting(a.id)).toEqual([]); });
+});
+
+it("shows a session that only waits for other AIs as working, not as something to look at", async () => {
+    const {a} = await awake(), state = () => host.registry.list().find(s => s.id === a.id)!.activity?.state;
+    await ask(a.key,6); host.registry.heard(a.id,"UserPromptSubmit",undefined,true); host.registry.heard(a.id,"Stop"); expect(state()).toBe("working");
+    jobs[0].finish(true,"답"); expect(state()).toBe("ready");
+});
+
+it("hands what was asked on to the session that goes on with the conversation", async () => {
+    const {a} = await awake(), [read] = await ask(a.key,7), [unread] = await ask(a.key,8), [late] = await ask(a.key,9);
+    jobs[0].finish(true,"gelesen"); await tool(a.key,"get_agent_result",{id:read.id}); await vi.waitFor(() => { expect(host.registry.waiting(a.id)).toEqual([]); });
+    host.close(a.id); jobs[1].finish(true,"서버");
+    const b = await open(); host.registry.carry(a.id,b.id); jobs[2].finish(undefined,"x");
+    expect(host.registry.waiting(b.id).map(m => m.id)).toEqual(["ended:" + unread.id,"ended:" + late.id]);
+    expect(await tool(b.key,"get_agent_result",{id:unread.id})).toMatchObject({result:"서버"});
+    expect(await tool(b.key,"get_agent_result",{id:late.id})).toMatchObject({phase:"unknown",result:expect.stringContaining("interrupted")});
+});
+
 it("begins no turn for an end that the session knows already, nor for a terminal that was closed", async () => {
     const {a,next} = await awake(), start = async (more = {}) => (await tool(a.key,"spawn_agent",{provider:"codex",task:"일",...more}) as {id: string}).id;
     expect(await next()).toBe("nothing");
@@ -140,7 +191,7 @@ it("begins no turn for an end that the session knows already, nor for a terminal
     const {id} = host.open("codex",a.id); host.close(id); expect(await next()).toBe("nothing");
     // The answer came before the end that was asked for.
     const late = await start(); await tool(a.key,"cancel_agent",{id:late}); jobs[2].finish(true,"가".repeat(40000)); expect(await next()).toBe("prompt");
-    expect(await tool(a.key,"get_agent_result",{id:late})).toMatchObject({phase:"completed",note:expect.stringContaining("only its end")});
+    expect(await tool(a.key,"get_agent_result",{id:late})).toMatchObject({phase:"completed",note:expect.stringContaining("left out its middle")});
 });
 
 it("tells a session that nothing will wake to wait for the answers", async () => {
@@ -190,6 +241,7 @@ it("reads the answer, the conversation and the reason of a failure from what eac
 it("lets a run that is only asked change no files", () => {
     const given = {text:"묻기",mode:"job",reads:true} as const;
     expect(nativeArguments("codex","http://x",undefined,given)).toEqual(expect.arrayContaining(["--sandbox=read-only","--skip-git-repo-check"]));
+    expect(nativeArguments("codex","http://x",undefined,given,[],{},true)).toContain('windows.sandbox="unelevated"'); expect(nativeArguments("codex","http://x",undefined,given,[],{},false).join(" ")).not.toContain("windows.sandbox");
     expect(nativeArguments("codex","http://x",undefined,{text:"일",mode:"job"})).not.toContain("--skip-git-repo-check");
     expect(nativeArguments("claude","http://x",undefined,given)).toEqual(expect.arrayContaining(["--permission-mode=dontAsk","--disallowedTools=Edit,Write,NotebookEdit"]));
     expect(nativeArguments("claude","http://x",undefined,{text:"일",mode:"job"}).join(" ")).not.toContain("--disallowedTools");

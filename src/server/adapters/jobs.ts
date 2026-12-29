@@ -9,7 +9,11 @@ import type { OwnerRequests } from "../../terminal/adapters/protocol.js";
 
 /** How often a reading of finished output may fail in a row. */
 const rereads = 20;
-const missing = "No confirmed final provider output. Check the CLI login and project setup.";
+const silent = "It ended without an answer.";
+const crashed = (exitCode?: number) => "Its program ended with an error" + (exitCode === undefined ? "" : " (exit code " + exitCode + ")") + " before it had answered. Ask it again. If that happens again, the user should open it in a terminal and look what it says.";
+/** Antigravity then waits for ever, although nobody can sign in where there is no terminal. */
+const signIn = "It is not signed in, so it did not answer. The user has to sign in to it once: open a session or terminal in CCC, start it there and follow its sign-in.";
+const asksToSignIn = (output: string) => /https:\/\/accounts\.google\.com\//.test(output.split("{")[0]);
 class Uncertain extends Error {
     constructor() { super("CCC cannot tell whether this job was started. Check for changes before you run it again."); }
 }
@@ -107,8 +111,12 @@ export function delegatedJobs(owner: OwnerClient, project: string, client: strin
     /** Undefined: still open, or this server is closing. */
     interface Handle { cancelled(): Promise<boolean | undefined> | undefined; cancel(): void }
     async function follow(id: string, provider: Provider, finish: Finish, job: Handle) {
+        let isOver = false, isSignedOut = false;
+        if (provider === "antigravity") void signsIn(id,() => isOver).then(async asks => { if (asks && !job.cancelled()) { isSignedOut = true; await stop(id); } }).catch(() => undefined);
         const end = await sessionEnd(owner,project,id);
+        isOver = true;
         if (!end) return;
+        if (isSignedOut && end.exitCode !== 0) return finish(false,signIn);
         const cancelled = job.cancelled();
         if (cancelled) {
             const confirmed = await cancelled;
@@ -118,7 +126,7 @@ export function delegatedJobs(owner: OwnerClient, project: string, client: strin
             if (!confirmed && !end.known) return finish(undefined,"CCC could not confirm that this job ended. Check its session.");
         }
         if (!end.known) return finish(undefined,"CCC lost track of this job. Check its changes before running it again.");
-        if (end.exitCode !== 0) return finish(false,failureIn(provider,await outputOf(owner,{project,id,client},again).catch(() => "")) ?? missing);
+        if (end.exitCode !== 0) return finish(false,failureIn(provider,await outputOf(owner,{project,id,client},again).catch(() => "")) ?? crashed(end.exitCode));
         let text: string;
         try { text = await outputOf(owner,{project,id,client},again); }
         catch (error) {
@@ -128,7 +136,24 @@ export function delegatedJobs(owner: OwnerClient, project: string, client: strin
         }
         let result: string | undefined;
         try { result = finalText(provider,text); } catch { /* it is no answer */ }
-        finish(result !== undefined,result ?? failureIn(provider,text) ?? missing);
+        // Nothing but spaces is no answer either.
+        finish(!!result?.trim(),result?.trim() ? result : failureIn(provider,text) ?? silent);
+    }
+    /** Whether its program asks for a sign-in instead of working. */
+    async function signsIn(id: string, isOver: () => boolean) {
+        const reader = randomUUID();
+        for (let after = 0, text = ""; !isOver();) try {
+            const part = await owner.call("read",{project,id,client:reader,after,wait:5000});
+            after = part.cursor;
+            text += part.data;
+            if (asksToSignIn(text)) return true;
+            if (part.exited || text.includes("{")) return false;
+            if (!part.data) await pause(500);
+        } catch (error) {
+            if (["closing","owner-absent"].includes(String(code(error)))) return false;
+            await pause(1000); // it may only be starting
+        }
+        return false;
     }
     /** Ends the process. Throws if its end is not confirmed. */
     async function stop(id: string) {
