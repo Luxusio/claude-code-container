@@ -68,7 +68,7 @@ async function together() {
         await new Promise(done => app.listen(0,"127.0.0.1",done));
         const local = await weak.api("computerPort",{id,url:"http://localhost:" + app.address().port + "/"});
         // Browsers know the name by themselves. Not every system does.
-        const {host,port} = new URL(local.url), answer = await new Promise((done,fail) => { get({host:"127.0.0.1",port,headers:{Host:host},agent:false},done).on("error",fail); });
+        const {host,port:here} = new URL(local.url), answer = await new Promise((done,fail) => { get({host:"127.0.0.1",port:here,headers:{Host:host},agent:false},done).on("error",fail); });
         assert.equal(String(Buffer.concat(await answer.toArray())),"made there");
         const known = await lookup(host.replace(/:\d+$/,"")).then(() => true,() => false);
         console.log("the system knows the name of the programs there: " + known);
