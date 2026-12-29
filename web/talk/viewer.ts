@@ -160,9 +160,20 @@ export function openPictures(app: App, all: Picture[], at: number, to: Receiver 
             notifySending(of.draft,sent);
         }
         if (!sent || !box.open) return;
+        // The user moved to another photo while this one was sending: stay there without closing or stealing focus.
+        if (picture !== of) {
+            app.say(of.draft.some(d => d.text.trim()) ? "보냈습니다. 다른 사진에 아직 보내지 않은 코멘트가 남아 있습니다." : "보냈습니다.");
+            return;
+        }
         // What was written about the others goes with a press of its own, and is not forgotten here.
-        const next = all.findIndex(p => p.draft.some(d => d.text.trim()));
-        if (next < 0) return box.close();
+        const next = of.draft.some(d => d.text.trim()) ? at : all.findIndex(p => p.draft.some(d => d.text.trim()));
+        if (next < 0) {
+            if (document.activeElement instanceof HTMLTextAreaElement && list.contains(document.activeElement)) {
+                app.say("보냈습니다.");
+                return;
+            }
+            return box.close();
+        }
         const same = next === at;
         picture = all[at = next];
         if (!same) { draw(); restFocus(name); }

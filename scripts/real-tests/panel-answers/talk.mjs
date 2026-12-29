@@ -755,27 +755,82 @@ export const parts = {
         const mid = Math.round(maxTop * 0.4);
         await log.evaluate((e,y) => { e.scrollTop = y; },mid);
         await t.settle();
-        // Part 1: Switch away, hide the log (0 height like narrow threads view), switch back, then restore height -> restores to mid.
+        // Part 1: Switch away to a LONG second conversation (60 entries), hide the log, switch back, unhide with browser clamping scroll (no user gesture) -> restores to mid!
+        const longB = Array.from({length:60},(_,i) => ({kind:"answer",id:"b" + i,at:i + 1,text:"다른 대화 " + i + "\n\n긴 문장 ".repeat(8)}));
         await other("b");
-        await hear({entries:[]});
+        await hear({entries:longB});
+        await t.settle();
+        assert.ok(await log.evaluate(e => e.scrollTop) > 800,"second conversation is scrolled deep");
         await log.evaluate(e => { e.style.display = "none"; });
         await other("a");
         await hear({entries});
-        await log.evaluate(e => { e.style.display = ""; });
+        await log.evaluate(e => { e.style.display = ""; e.scrollTop = e.scrollHeight; e.dispatchEvent(new Event("scroll")); });
         await t.settle();
         await t.page.waitForFunction(target => Math.abs(document.querySelector('[role="log"]').scrollTop - target) < 60,mid,{timeout:2000});
-        // Part 2: Hide again with saved `back` STILL PENDING; unhide AND immediately user-scroll to `moved` before ResizeObserver fires -> cancels pending `back`!
+        // Part 2: Hide again with saved `back` STILL PENDING; unhide AND real user wheel gesture + scroll to `moved` before ResizeObserver fires -> cancels pending `back`!
         await other("b");
-        await hear({entries:[]});
+        await hear({entries:longB});
         await log.evaluate(e => { e.style.display = "none"; });
         await other("a");
         await hear({entries});
         const moved = Math.round(maxTop * 0.85);
-        await log.evaluate((e,y) => { e.style.display = ""; e.scrollTop = y; e.dispatchEvent(new Event("scroll")); },moved);
+        await log.evaluate((e,y) => { e.style.display = ""; e.dispatchEvent(new WheelEvent("wheel",{deltaY:100})); e.scrollTop = y; e.dispatchEvent(new Event("scroll")); },moved);
         await t.settle();
         await hear({entries:[...entries,{kind:"answer",id:"a40",at:41,text:"새 답"}]});
         const after = await log.evaluate(e => e.scrollTop);
         assert.ok(Math.abs(after - moved) < 60,"pending restore cancelled by user scroll: " + after + " vs " + moved);
+    },
+    async "picture viewer stays on navigated photo when earlier photo finishes sending (R5 L9 & L10)"(t) {
+        const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII=","base64").toString("base64");
+        await t.on("talkPicture",{answer:{data:png}});
+        await t.on("talkMark",{answer:{}});
+        await t.on("talkSay",{answer:{}});
+        const {hear} = await begin(t);
+        await hear({entries:[{kind:"answer",id:"e1",at:1,text:"두 장"}],shown:[{id:"g1",at:2,files:[{id:"f1",name:"one.png"},{id:"f2",name:"two.png"}]}]});
+        const viewer = t.page.locator(".talk-viewer");
+        const area = viewer.locator(".talk-area");
+        const sendBtn = viewer.getByRole("button",{name:"보내기",exact:true});
+
+        // L9: 2 pins on photo 1, send pin 1 (upload held), fill pin 2 on photo 1, go to photo 2 and type -> resolving upload stays on 2/2 and keeps focus!
+        await t.on("file",{held:true});
+        await t.page.locator(".talk-shown .talk-picture").first().click();
+        await area.press("Enter");
+        await t.page.getByLabel("1번 코멘트").fill("첫째 코멘트");
+        await area.press("Enter");
+        await sendBtn.click();
+        const upload1 = await t.open("file");
+        await t.page.getByLabel("2번 코멘트").fill("남겨둔 코멘트");
+        await viewer.getByRole("button",{name:"다음 사진"}).click();
+        await viewer.getByText("2/2").waitFor();
+        await area.press("Enter");
+        const p2Field = t.page.getByLabel("1번 코멘트");
+        await p2Field.click();
+        await t.page.keyboard.type("사진2 ");
+        await t.answer(upload1.number,{path:"/files/1/one-marked.png"});
+        await t.settle();
+        assert.equal(await viewer.getByText("2/2").count(),1,"stays on photo 2 even though photo 1 still has draft");
+        await t.page.keyboard.type("계속");
+        assert.equal(await p2Field.inputValue(),"사진2 계속","typing continues in photo 2 without losing focus");
+        await viewer.getByRole("button",{name:"닫기"}).click();
+        await viewer.waitFor({state:"detached"});
+
+        // L10: photo 1 has only 1 pin (no draft left after send); user moves to photo 2 and clicks a spot (empty textarea focused) -> resolving upload must NOT close viewer!
+        await t.page.locator(".talk-shown .talk-picture").first().click();
+        await viewer.getByText("1/2").waitFor();
+        await sendBtn.click();
+        const upload2 = await t.open("file");
+        await viewer.getByRole("button",{name:"다음 사진"}).click();
+        await viewer.getByText("2/2").waitFor();
+        // Clear previous photo 2 text so photo 2 only has an empty focused textarea!
+        const emptyField = t.page.getByLabel("1번 코멘트");
+        await emptyField.fill("");
+        await emptyField.focus();
+        await t.answer(upload2.number,{path:"/files/2/one-marked.png"});
+        await t.settle();
+        assert.equal(await viewer.count(),1,"viewer must not close while user is on photo 2");
+        assert.equal(await viewer.getByText("2/2").count(),1);
+        await t.page.keyboard.type("안 닫힘");
+        assert.equal(await emptyField.inputValue(),"안 닫힘");
     },
     async "failed talk toast 세션 열기 switches terminal back to conversation view and disk attachment error includes title (R3 L1 & L2)"(t) {
         const s = {...session("a"),title:"주문 정리"};

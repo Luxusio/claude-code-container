@@ -1,4 +1,4 @@
-import { claim, isSafe, keep as keepWritten, leave, leaveValue, onLeft, rename, take } from "./written";
+import { claim, dropLeftIf, isSafe, keep as keepWritten, leave, leaveValue, onLeft, rename, take } from "./written";
 
 /** What the user wrote and has not sent, by the id of the thing it is for. It is never kept anywhere else in the page: a panel that turns to another
  *  thing shows the draft of that one, and what comes late changes the draft it was started for, not the one on screen. */
@@ -12,8 +12,8 @@ export interface Drafts<T> {
     /** The draft of this thing for who works on it for longer. Ask each time: when two turn out to be one, it is the joined one from then on. */
     hold(id: string): () => T;
     set(id: string, draft: T): void;
-    /** The user has sent it or thrown it away. */
-    forget(id: string): void;
+    /** The user has sent it or thrown it away. With `same`, only forgets if the current draft still matches (including in a living store of the same kind after `end()`). */
+    forget(id: string, same?: (draft: T) => boolean): void;
     /** Forgets those of all other things. */
     keep(which: (id: string, draft: T) => boolean): void;
     /** The thing has another id from now on. */
@@ -45,7 +45,12 @@ interface Kind<T> {
         unkept?(draft: T): boolean;
     };
 }
-const everywhere = new Set<Pick<Drafts<unknown>,"move">>();
+interface Live {
+    move(from: string, to: string): void;
+    kind?: string;
+    dropIf(id: string, same: (draft: unknown) => boolean): void;
+}
+const everywhere = new Set<Live>();
 /** What goes on under another id, from the old to the new one. Panels load later than the list that tells it, and the words of an earlier page may
  *  come even later, so it is remembered for them. */
 const goesOn = new Map<string,string>();
@@ -105,10 +110,18 @@ export function createDrafts<T>({fresh,written,join,moved,kept}: Kind<T>): Draft
         }
         for (const [id,draft] of all) keepOne(id,kept.out(draft));
     }
-    function drop(id: string) {
+    function drop(id: string, same?: (draft: T) => boolean) {
+        if (same) {
+            const current = ended ? all.get(id) : found(id);
+            if (current !== undefined && !same(current)) return;
+        }
         all.delete(id);
         if (ended) {
             if (kept && handed.delete(id)) leaveValue(nameOf(id),undefined,drafts,true);
+            if (kept && same) {
+                dropLeftIf(nameOf(id),value => { const d = kept.in(value); return d !== undefined && same(d); });
+                for (const other of everywhere) if (other.kind === kept.name) other.dropIf(id,same as (draft: unknown) => boolean);
+            }
             return;
         }
         if (kept && take(nameOf(id)).length) own.add(id);
@@ -165,7 +178,7 @@ export function createDrafts<T>({fresh,written,join,moved,kept}: Kind<T>): Draft
         each(run) { all.forEach(draft => { run(draft); }); },
         end() {
             ended = true;
-            everywhere.delete(drafts);
+            everywhere.delete(live);
             off?.();
             if (kept) {
                 for (const id of own) {
@@ -176,7 +189,18 @@ export function createDrafts<T>({fresh,written,join,moved,kept}: Kind<T>): Draft
             }
         },
     };
-    everywhere.add(drafts);
+    const live: Live = {
+        move:drafts.move,
+        kind:kept?.name,
+        dropIf(id,same) {
+            if (!all.has(id)) return;
+            const current = found(id);
+            if (current === undefined || !same(current)) return;
+            drop(id);
+            moved?.(id,id);
+        },
+    };
+    everywhere.add(live);
     if (kept) follow();
     return drafts;
 }

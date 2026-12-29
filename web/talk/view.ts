@@ -5,6 +5,7 @@ import { markedName, pinsIn, withPins, type Pin, type ShownFile } from "../../sr
 import { withoutWords } from "../../src/slash/domain/index.js";
 import { orderIn } from "../../src/board/domain/handed.js";
 import { isPicture, nameOf, spoken, withFiles, filesIn } from "../../src/talk/domain/files.js";
+import { mayBeDone } from "../app/change";
 import type { App, Send } from "../app/contract";
 import { keepPut, setText } from "../app/dom";
 import { createDrafts, joinTexts } from "../app/drafts";
@@ -104,6 +105,14 @@ function createRooms() {
         // The viewer writes into the list that it was given.
         join(a,b) { b.unshift(...a); return b; },
         kept:{name:"pins",out(all) { const some = all.filter(p => p.text.trim()).map(p => ({...p})); return some.length ? some : undefined; },in:value => value as Pin[]}});
+    const pinWishes = createDrafts<{meaning: string; id: string; copy?: string; open?: boolean}>({
+        fresh:() => ({meaning:"",id:""}),
+        written:() => false,
+        join:(_,b) => b,
+        kept:{name:"pin-wish",
+            out:w => w.id ? {meaning:w.meaning,id:w.id,...(w.copy !== undefined ? {copy:w.copy} : {})} : undefined,
+            in:v => { const w = v as Partial<{meaning: string; id: string; copy?: string}>; return w?.meaning && w.id ? {meaning:w.meaning,id:w.id,copy:w.copy,open:true} : undefined; }},
+    });
     const rooms: typeof store = {...store,save() { store.save(); names.save(); }};
     /** By session: the conversation that it shows, if the page has another key for that. A session that goes on with it takes this along.
      *  Kept as long as something of the user is kept there, or the page of the session would not find that after a reload. */
@@ -124,7 +133,7 @@ function createRooms() {
     }
     const failedToasts = new Map<string,() => void>();
     const clearFailed = (id: string) => { failedToasts.get(id)?.(); failedToasts.delete(id); };
-    return {rooms,pins,views,keyOfSession,failedToasts,clearFailed,
+    return {rooms,pins,pinWishes,views,keyOfSession,failedToasts,clearFailed,
         /** This session shows the conversation with that key now, and the one before it does no longer. */
         shows(session: string, key: string) {
             if (keyOfSession(session) === key) return;
@@ -137,7 +146,7 @@ function createRooms() {
             delete rooms.known(key)?.project;
         },
         move(from: string, to: string) { laterKeys.set(from,to); names.each(name => { if (name.key === from) name.key = to; }); rooms.move(from,to); },
-        end() { for (const close of failedToasts.values()) close(); failedToasts.clear(); rooms.each(r => { r.files.forEach(release); }); rooms.end(); pins.end(); names.end(); }};
+        end() { for (const close of failedToasts.values()) close(); failedToasts.clear(); rooms.each(r => { r.files.forEach(release); }); rooms.end(); pins.end(); pinWishes.end(); names.end(); }};
 }
 let shared: ReturnType<typeof createRooms> | undefined, talks = 0;
 function release(f: Given) { f.stop.abort(); if (f.url && !f.path) URL.revokeObjectURL(f.url); }
@@ -172,7 +181,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     /** Shown below steps that did something elsewhere. `key` changes with what they say. */ cards?(steps: Extract<Part,{kind: "steps"}>["steps"]): {key: string; elements(): HTMLElement[]} | undefined;
     /** The conversation that a file shown here came from. What the user says about it goes there. */ source?(session: string): Source | undefined;
     /** Looks up a session by ID across the project family (including worktree projects). */ session?(id: string): Session | undefined}) {
-    const conversations = shared ??= createRooms(), {rooms,pins:drafts,keyOfSession,failedToasts,clearFailed} = conversations;
+    const conversations = shared ??= createRooms(), {rooms,pins:drafts,pinWishes,keyOfSession,failedToasts,clearFailed} = conversations;
     const shownIds = new Set<string>(), inFlightChecks = new Set<string>(), checkedOnce = new Set<string>(), checkedExited = new Set<string>();
     const lookupSession = (id: string) => acts.session?.(id) ?? (session || opening ? page().store.session(about().project,id) : undefined);
     function flushMark(own: Own | undefined, of: Target["of"]) {
@@ -207,7 +216,17 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     const tools = h("span",{class:"talk-tools",hidden:true});
     const why = h("span",{class:"ui-quiet"},""), typeThere = button("터미널에서 입력하기",acts.terminal), ways = h("span",{class:"talk-ways"}), closed = h("div",{class:"talk-closed",hidden:true,data:{clear:""}},why,typeThere,ways);
     const over = h("p",{class:"ui-problem",hidden:true,attrs:{role:"status"}});
-    const compose = h("div",{class:"talk-compose",data:{clear:""}},names,files,over,h("div",{class:"talk-write"},add,field,tools,submit),chosen);
+    const writeRow = h("div",{class:"talk-write"},add,field,tools,submit);
+    const compose = h("div",{class:"talk-compose",data:{clear:""}},names,files,over,writeRow,chosen);
+    /** Keeps the main AI picker reachable even when `compose` is hidden behind a `cannot` notice (e.g. missing file). */
+    function placeTools() {
+        const inClosed = compose.hidden && !closed.hidden && !!opening?.tools;
+        const host = inClosed ? closed : writeRow, before = inClosed ? null : submit;
+        if (tools.parentElement === host) return;
+        const active = document.activeElement, held = active && tools.contains(active) ? active as HTMLElement : undefined;
+        keepPut(host,tools,before);
+        if (held && document.activeElement !== held) held.focus({preventScroll:true});
+    }
     const root = h("div",{class:"session-talk",hidden:true},h("div",{class:"talk-page"},log,h("div",{class:"talk-now talk-doing",data:{clear:""}},status,look,stop),acts.above,compose,acts.below,closed));
 
     /** What is drawn anew under a press never gets its click, so what nobody pressed for waits until that has come. */
@@ -537,15 +556,27 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         const source = from === undefined ? undefined : acts.source?.(from), {of} = to;
         if (!source && !takesWords) return undefined;
         return {label:source ? "‘" + source.title + "’ 스레드에 보냅니다" : "이 대화에 보냅니다",async send(picture,pins,marked) {
-            const {key} = picture, copy = marked && (await page().connection.file(of.project,markedName(picture.name),marked)).path;
-            const text = withPins(pins,"/shown/" + key,copy), id = crypto.randomUUID();
-            const mark = picture.shown ? {file:key.split("/")[0],pins} : undefined;
-            if (source) {
+            const {key} = picture, mark = picture.shown ? {file:key.split("/")[0],pins} : undefined;
+            const wishKey = source ? of.project + " " + from + " " + key : undefined, meaning = source ? JSON.stringify(pins) : "";
+            const earlier = wishKey ? await pinWishes.fetched(wishKey) : undefined;
+            const same = earlier?.meaning === meaning ? earlier : undefined;
+            const copy = same ? same.copy : marked ? (await page().connection.file(of.project,markedName(picture.name),marked)).path : undefined;
+            const id = same?.id ?? crypto.randomUUID(), text = withPins(pins,"/shown/" + key,copy);
+            if (!source) { void say(id,text,to,mark); return; }
+            const current = {meaning,id,copy,open:same?.open};
+            pinWishes.set(wishKey!,current);
+            await settled();
+            try {
                 await source.say(id,text);
+                if (pinWishes.known(wishKey!) === current) pinWishes.forget(wishKey!);
                 app.say("‘" + source.title + "’ 스레드에 보냈습니다.");
                 if (mark) await app.change({about:"그림에 단 의견",of,done:() => undefined,run:send => send("talkMark",{project:of.project,...mark})}).catch(() => undefined);
-            } else {
-                void say(id,text,to,mark);
+            } catch (error) {
+                const stays = mayBeDone(error) && (error as {code?: string}).code !== "uncertain";
+                const offline = error instanceof RequestError && error.code === "offline";
+                if (stays) { current.open = true; pinWishes.save(); }
+                else if (!(offline && same?.open) && pinWishes.known(wishKey!) === current) pinWishes.forget(wishKey!);
+                throw error;
             }
         }};
     }
@@ -657,17 +688,28 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         log.scrollTop += belowEdge(there) - back.below;
         top = log.scrollTop;
         back = undefined;
+        gestured = false;
         seen = reading();
         return true;
     }
     // A picture that grows leaves the size of the page as it is, so both are watched.
     const sizes = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => {
+        if (!log.clientHeight) gestured = false;
         if (back) { if (!applyBack()) toLast(); } else toLast();
     });
     sizes?.observe(log);
     const isAtEnd = () => log.scrollHeight - log.scrollTop - log.clientHeight < 60;
     /** The place where the user was reading, until the conversation is drawn that they came back to. */
     let back: Room["at"];
+    /** True only after a real user scroll gesture while `back` is pending, so layout/clamping scroll events do not cancel `back`. */
+    let gestured = false;
+    const scrollKeys = new Set(["ArrowUp","ArrowDown","PageUp","PageDown","Home","End"," "]);
+    log.addEventListener("wheel",() => { if (back && log.clientHeight) gestured = true; },{passive:true});
+    log.addEventListener("touchmove",() => { if (back && log.clientHeight) gestured = true; },{passive:true});
+    log.addEventListener("pointerdown",event => {
+        if (back && log.clientHeight && event.target === log && (event.offsetX < 0 || event.offsetX >= log.clientWidth || event.offsetY < 0 || event.offsetY >= log.clientHeight)) gestured = true;
+    },{passive:true});
+    log.addEventListener("keydown",event => { if (back && log.clientHeight && scrollKeys.has(event.key)) gestured = true; });
     /** The same, noted while it can be measured: whoever hides this may do it without a word. */
     let seen: Room["at"];
     const belowEdge = (e: Element) => e.getBoundingClientRect().top - log.getBoundingClientRect().top;
@@ -746,6 +788,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             look.hidden = stop.hidden = true;
             compose.hidden = !canSay && !isWritten(mine);
             closed.hidden = !opening?.cannot;
+            placeTools();
             typeThere.hidden = !!opening;
             if (opening?.cannot) setText(why,opening.cannot);
             drawWays();
@@ -800,6 +843,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         if (!applyBack()) {
             toLast();
             back = undefined;
+            gestured = false;
         }
         seen = reading();
         setText(status,!runs ? !session || opening ? "" : sessionState(session).label : waits ? now.entries?.length || now.asks?.length ? "승인이나 답변을 기다립니다" : "시작하기 전에 답할 것이 있습니다. 로그인, 폴더 확인, 도구 설정일 수 있습니다" : (now.listens ? now.busy : session!.activity?.state === "working")
@@ -810,6 +854,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         // What was typed stays in sight, also if it cannot be sent now.
         compose.hidden = !canSay && !isWritten(mine);
         closed.hidden = opening ? !opening.cannot : now.listens || !takes;
+        placeTools();
         typeThere.hidden = !!opening;
         if (opening?.cannot) setText(why,opening.cannot);
         drawWays();
@@ -823,7 +868,10 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             : runtimeLabel ? `이 ${runtimeLabel} 세션에는 여기서 말을 보낼 수 없습니다.` : "이 세션에는 여기서 말을 보낼 수 없습니다.");
     }
     log.addEventListener("scroll",() => {
-        if (back && log.clientHeight && Math.abs(log.scrollTop - top) > 1) { back = undefined; stuck = isAtEnd(); }
+        if (back) {
+            if (!gestured) { top = log.scrollTop; return; }
+            if (log.clientHeight && Math.abs(log.scrollTop - top) > 1) { back = undefined; gestured = false; stuck = isAtEnd(); }
+        }
         // The first movement up counts, however small. A page that got shorter also moves up, and stands at its end then.
         const isUp = log.scrollTop < top && log.scrollHeight - log.scrollTop - log.clientHeight > 1;
         if (isUp) stuck = false; else if (log.clientHeight && isAtEnd()) stuck = true;
@@ -898,7 +946,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             tools.hidden = !as?.tools;
             root.hidden = !shown || !next && !as;
             if (other || root.hidden) seen = undefined;
-            if (root.hidden) back = undefined;
+            if (root.hidden) { back = undefined; gestured = false; }
             if (other) {
                 shownIds.clear();
                 cards.clear();
@@ -907,7 +955,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             }
             sync();
             drawOwn();
-            if (other || appears) back = room().at;
+            if (other || appears) { back = room().at; gestured = false; }
             if (other || appears) draw(back === undefined); else if (next || as) late(redraw);
             if (focus && shown && !compose.hidden) field.focus();
         },

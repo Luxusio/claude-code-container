@@ -93,6 +93,57 @@ it("does not double or resurrect handed-over drafts when known()/forget()/set() 
     msgB.end();
 });
 
+it("forgets a matching draft in a reopened living store of the same kind without touching edited text (R5 L6)", () => {
+    const moved = vi.fn();
+    const first = createTexts("commit-r5-l6");
+    first.set("c1","dritter");
+    first.end();
+
+    // Tab reopened before commit finished -> takes "dritter".
+    const second = createTexts("commit-r5-l6",moved);
+    expect(second.known("c1")).toBe("dritter");
+    // Ended first store forgets "dritter" with predicate -> living second store drops it and notifies moved!
+    first.forget("c1",t => t === "dritter");
+    expect(moved).toHaveBeenCalledWith("c1","c1");
+    expect(second.known("c1")).toBeUndefined();
+    second.end();
+
+    // Counter-case: user edited second store to "next" before first's commit finished -> second keeps "next"!
+    const third = createTexts("commit-r5-l6-keep");
+    third.set("c1","dritter");
+    third.end();
+    const fourth = createTexts("commit-r5-l6-keep");
+    expect(fourth.known("c1")).toBe("dritter");
+    fourth.set("c1","next");
+    third.forget("c1",t => t === "dritter");
+    expect(fourth.known("c1")).toBe("next");
+    fourth.end();
+
+    // Close -> reopen -> close again -> first store finishes commit: handed-over row left by second store is dropped if unchanged, kept if edited!
+    const a1 = createTexts("commit-r5-l6-double-close");
+    a1.set("c1","dritter");
+    a1.end();
+    const a2 = createTexts("commit-r5-l6-double-close");
+    expect(a2.known("c1")).toBe("dritter");
+    a2.end();
+    a1.forget("c1",t => t === "dritter");
+    const a3 = createTexts("commit-r5-l6-double-close");
+    expect(a3.known("c1")).toBeUndefined();
+    a3.end();
+
+    const b1 = createTexts("commit-r5-l6-double-close-edit");
+    b1.set("c1","dritter");
+    b1.end();
+    const b2 = createTexts("commit-r5-l6-double-close-edit");
+    expect(b2.known("c1")).toBe("dritter");
+    b2.set("c1","edited");
+    b2.end();
+    b1.forget("c1",t => t === "dritter");
+    const b3 = createTexts("commit-r5-l6-double-close-edit");
+    expect(b3.known("c1")).toBe("edited");
+    b3.end();
+});
+
 const lost = () => new RequestError("unconfirmed","",undefined,{kind:"unsure"}), offline = () => new RequestError("offline",""), refused = () => new RequestError("refused","");
 /** Asks for each of these in turn, and answers the numbers of the ids that were sent. */
 async function ids(asks: [meaning: unknown, end?: () => Error][]) {

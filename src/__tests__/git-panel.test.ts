@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Preview, Row, Status } from "../git/domain/model.js";
 import { RequestError, type App } from "../../web/app/contract.js";
+import { createChange } from "../../web/app/change.js";
 import { BranchActions } from "../../web/git/branch-actions.js";
 import { Changes } from "../../web/git/changes.js";
 import { Choices } from "../../web/git/choices.js";
@@ -811,6 +812,79 @@ it("keeps recovery notice in message.returned across offline poll errors and rec
     retryBtn.press();
     await new Promise(done => setTimeout(done,10));
     expect(panel.message.returned.hidden).toBe(true);
+    panel.dispose();
+});
+
+it("clears reopened CommitBox textarea when closed tab's commit finishes (R5 L6) and swallows offline gitCancel inside run (R5 L7)", async () => {
+    // R5 L6: box1 starts commit with "dritter", box1 ends, box2 opens on same checkout showing "dritter", box1 forgets -> box2 clears!
+    const mkGit = () => ({
+        full:true,
+        folder:{checkout:"c1",scope:{project:"p",checkout:"c1"},status:state("s",{head:"1".repeat(40)}),blocked:"",busy:false},
+        choices:{change:() => undefined,now:() => () => true},
+        held:(w: () => void) => { w(); },
+    });
+    const box1 = new CommitBox(mkGit() as unknown as Git);
+    box1.draw();
+    const place1 = (box1 as unknown as {place: string}).place;
+    (box1 as unknown as {message: HTMLTextAreaElement}).message.value = "dritter";
+    (box1 as unknown as {drafts: {set(id: string, v: string): void}}).drafts.set(place1,"dritter");
+    box1.end();
+
+    const box2 = new CommitBox(mkGit() as unknown as Git);
+    box2.draw();
+    expect((box2 as unknown as {message: HTMLTextAreaElement}).message.value).toBe("dritter");
+    (box1 as unknown as {forget(place: string, msg: string): void}).forget(place1,"dritter");
+    expect((box2 as unknown as {message: HTMLTextAreaElement}).message.value).toBe("");
+    box2.end();
+
+    // R5 L7: aborting preview while away and offline swallows gitCancel inside change.run so createChange never toasts "취소"!
+    vi.stubGlobal("HTMLElement",StandInElement);
+    vi.stubGlobal("ResizeObserver",class { observe() {} disconnect() {} });
+    vi.stubGlobal("cancelAnimationFrame",() => undefined);
+    vi.stubGlobal("window",{setTimeout:() => 0});
+    Object.assign(document,{removeEventListener:() => undefined});
+    Object.defineProperty(StandInElement.prototype,"removeEventListener",{value:() => undefined,configurable:true,writable:true});
+    const toldToasts: unknown[] = [];
+    const failed = vi.fn();
+    let rejectPreview: ((e: unknown) => void) | undefined;
+    const rawChange = createChange({
+        allow:async () => false,
+        isRead:() => false,
+        failed,
+        say:vi.fn(),
+        tell:(content: unknown) => { toldToasts.push(content); },
+        projectName:() => "one",
+        send:(async (action: string) => {
+            if (action === "gitCancel") throw new RequestError("offline","offline",undefined,{kind:"outside",action:"gitCancel"});
+            if (action === "gitPreview") return new Promise((_,no) => { rejectPreview = no; });
+            return {};
+        }) as never,
+    });
+    const app = {request:async () => ({}),change:rawChange,onEvents:() => () => undefined,failed,say:vi.fn(),open:vi.fn()} as unknown as App;
+    const root = document.createElement("div");
+    Object.assign(root,{prepend:(...nodes: Node[]) => root.append(...nodes)});
+    const panel = mountGitPanel(root,app,{project:"p",checkout:"c1"}) as unknown as {
+        folder: Folder;
+        ask(o: SheetOptions): Promise<void>;
+        dispose(): void;
+    };
+    const abort = new AbortController();
+    const asking = panel.ask({
+        title:"커밋",action:"커밋",quick:true,
+        target:{project:"p",checkout:"c1",name:"one"},
+        before:state("s",{head:"1".repeat(40)}),
+        signal:abort.signal,
+        request:() => ({kind:"commit",message:"m"}),
+    });
+    await vi.waitFor(() => { expect(rejectPreview).toBeDefined(); });
+    // User leaves folder before preview answers, aborting preview while gitCancel fails offline!
+    panel.folder.checkout = "c2";
+    abort.abort();
+    rejectPreview!(new RequestError("aborted","aborted"));
+    await asking;
+    await new Promise(done => setTimeout(done,20));
+    expect(toldToasts).toEqual([]);
+    expect(failed).not.toHaveBeenCalled();
     panel.dispose();
 });
 

@@ -253,3 +253,26 @@ it("persists in-place draft mutations saved after end() across reload without di
     const three = await tab("three");
     expect(await makeNotes(three.createDrafts).fetched("repo")).toBeUndefined();
 });
+
+it("forgets committed draft in reopened store and stays empty after reload (R5 L6)", async () => {
+    const one = await tab("one");
+    const first = one.createDrafts<string>({fresh:() => "",written:t => !!t.trim(),join:(a,b) => a + b,
+        kept:{name:"commit",out:t => t.trim() ? t : undefined,in:v => String(v)}});
+    first.set("c1","dritter");
+    await settled();
+    first.end();
+
+    const moved = vi.fn();
+    const second = one.createDrafts<string>({fresh:() => "",written:t => !!t.trim(),join:(a,b) => a + b,moved,
+        kept:{name:"commit",out:t => t.trim() ? t : undefined,in:v => String(v)}});
+    expect(second.known("c1")).toBe("dritter");
+    first.forget("c1",t => t === "dritter");
+    expect(moved).toHaveBeenCalledWith("c1","c1");
+    expect(second.known("c1")).toBeUndefined();
+    await crash();
+
+    const two = await tab("two");
+    const reopened = two.createDrafts<string>({fresh:() => "",written:t => !!t.trim(),join:(a,b) => a + b,
+        kept:{name:"commit",out:t => t.trim() ? t : undefined,in:v => String(v)}});
+    expect(await reopened.fetched("c1")).toBeUndefined();
+});

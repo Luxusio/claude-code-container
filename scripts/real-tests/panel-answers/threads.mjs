@@ -661,6 +661,62 @@ export const parts = {
         await cardInMain.waitFor({state:"detached"});
         assert.equal(await t.page.evaluate(() => document.activeElement?.closest(".thread-main") !== null && document.activeElement?.getAttribute("role") === "log"),true);
     },
+    async "gone main keeps AI picker visible when empty (R5 L5) and thread picture comment reuses requestId and copy across unconfirmed retries (R5 L11)"(t) {
+        const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII=","base64").toString("base64");
+        const mGone = {id:"m-gone",project:"p",title:"메인 대화",state:"exited",source:"ccc",refs:{runtime:"codex",environment:"local",profile:"default",cwdRef:"cp"}};
+        const thA = thread("a",{title:"스레드 A",runs:true,session:"sa"});
+        const sA = {id:"sa",project:"p",title:"스레드 A",state:"running",source:"ccc",refs:{runtime:"claude",environment:"local",profile:"default",cwdRef:"cp"}};
+        const {news} = await begin(t,read([thA],{main:{session:"m-gone",conversation:"c-gone",tool:"codex",runs:false,gone:true}}));
+        await t.state({projects:[project("p")],sessions:[mGone,sA],options:{defaultTool:"claude",missing:[]}});
+        await t.changed();
+        const main = t.page.locator(".thread-main"), picker = main.locator(".ui-select");
+        // R5 L5: gone main with EMPTY field hides compose, shows .talk-closed, and STILL keeps 메인 대화의 AI picker visible!
+        await main.getByText("이 메인 대화의 기록 파일이 없어 이어갈 수 없습니다. 새 대화를 시작하세요.").waitFor();
+        assert.equal(await main.locator(".talk-compose").isVisible(),false);
+        assert.equal(await picker.isVisible(),true,"AI picker must stay visible in .talk-closed when field is empty");
+        // Switching picker to Claude unlocks compose and moves picker back into .talk-write!
+        await picker.click();
+        await t.page.locator('.ui-menu[role="listbox"]:popover-open').getByRole("option",{name:"Claude"}).click();
+        await main.locator(".talk-compose").waitFor();
+        assert.equal(await main.locator(".talk-write .ui-select").isVisible(),true);
+
+        // R5 L11: picture shown from thread a in main -> comment fails unconfirmed -> retry sends SAME requestId & SAME text without re-uploading file!
+        const sMain = {id:"sm",project:"p",title:"메인 대화",state:"running",source:"ccc",refs:{runtime:"claude",environment:"local",profile:"default",cwdRef:"cp"}};
+        await t.state({projects:[project("p")],sessions:[sMain,sA],options:{defaultTool:"claude",missing:[]}});
+        await t.on("talkPicture",{answer:{data:png}});
+        await t.on("file",{answer:"=>({path:'/files/' + (globalThis.__u = (globalThis.__u || 0) + 1) + '/shot-marked.png'})"});
+        await t.on("talkMark",{answer:{}});
+        await news(read([thA],{main:{session:"sm",conversation:"cm",tool:"claude",runs:true}}));
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "talkRead" && c.params.session === "sm" && c.open && !c.gone));
+        const smRead = (await t.calls("talkRead")).find(c => c.params.session === "sm" && c.open && !c.gone);
+        await t.answer(smRead.number,{state:"1",entries:[{id:"e1",at:1,kind:"answer",text:"사진입니다"}],shown:[{id:"g1",at:2,by:"sa",files:[{id:"pic1",name:"shot.png"}]}],listens:true,busy:false,said:[],entered:[]});
+        const thumb = main.locator(".talk-shown .talk-picture").first();
+        await thumb.locator("img").waitFor();
+        await thumb.click();
+        await t.page.locator(".talk-area").press("Enter");
+        const comment = t.page.getByLabel("1번 코멘트");
+        await comment.fill("고쳐 줘");
+        await t.on("threadSay",{failure:{code:"unconfirmed",kind:"unsure",text:"확인 필요"}});
+        const sendBtn = t.page.locator(".talk-viewer").getByRole("button",{name:"보내기",exact:true});
+        await sendBtn.click();
+        await t.page.waitForFunction(() => globalThis.t.calls.filter(c => c.action === "threadSay").length === 1);
+        // Retry with exact same text -> SAME requestId, SAME text, NO second file upload!
+        await sendBtn.click();
+        await t.page.waitForFunction(() => globalThis.t.calls.filter(c => c.action === "threadSay").length === 2);
+        const says1 = await t.calls("threadSay");
+        assert.ok(typeof says1[0].params.requestId === "string" && says1[0].params.requestId.length > 0,"requestId is generated");
+        assert.equal(says1[1].params.requestId,says1[0].params.requestId,"unconfirmed retry reuses requestId");
+        assert.equal(says1[1].params.text,says1[0].params.text,"unconfirmed retry reuses exact text & uploaded copy");
+        assert.equal((await t.calls("file")).length,1,"no duplicate upload on retry");
+        // Edit text -> NEW file upload and NEW requestId!
+        await comment.fill("다른 수정");
+        await t.on("threadSay",{answer:{session:"sa",project:"p"}});
+        await sendBtn.click();
+        await t.page.locator(".talk-viewer").waitFor({state:"detached"});
+        const says2 = await t.calls("threadSay");
+        assert.notEqual(says2[2].params.requestId,says2[0].params.requestId,"edited comment gets new requestId");
+        assert.equal((await t.calls("file")).length,2,"edited comment uploads new marked copy");
+    },
     async "unarrived main words stay with 다시 보내기 across same-conversation restart, AI switch, and other-window updates while arrived ones clear (R5 H1)"(t) {
         const s1 = {id:"s1",project:"p",source:"ccc",title:"메인 대화",state:"exited",refs:{runtime:"claude"}};
         const s2 = {id:"s2",project:"p",source:"ccc",title:"메인 대화",state:"running",refs:{runtime:"claude"}};

@@ -374,7 +374,7 @@ class GitPanel implements Panel, Git {
             if (signal.aborted) return Promise.reject(new RequestError("aborted","Aborted"));
             return createIntent().run("",requestId => {
                 // Else Git would still wait for the remote, perhaps with a question to sign in.
-                const stop = () => void folder.change("취소",() => undefined,send => send("gitCancel",{project,requestId}),undefined,target).catch(() => undefined);
+                const stop = () => void folder.change("취소",() => undefined,send => send("gitCancel",{project,requestId}).catch(() => undefined),undefined,target).catch(() => undefined);
                 if (!raceAbort) {
                     signal.addEventListener("abort",stop,{once:true});
                     return ask(request,requestId,signal);

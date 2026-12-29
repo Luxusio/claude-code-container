@@ -328,7 +328,7 @@ export class CommitBox {
     }
     private forget(place: string, message: string) {
         const isSent = (this.drafts.known(place) ?? message) === message;
-        if (isSent) this.drafts.forget(place);
+        if (isSent) this.drafts.forget(place,text => text === message);
         if (this.place !== place) return;
         if (isSent) this.message.value = "";
         this.amend.checked = false;

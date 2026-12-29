@@ -114,6 +114,22 @@ export function leaveValue(name: string, value: unknown, owner?: object, onlyOwn
     void write();
     if (!onlyOwned) tell();
 }
+/** Removes handed-over rows matching `match` regardless of which ended store left them. */
+export function dropLeftIf(name: string, match: (value: unknown) => boolean) {
+    const existing = left.get(name);
+    if (!existing?.length) return;
+    const kept: Kept[] = [];
+    let dropped = false;
+    for (const entry of existing) {
+        let value: unknown;
+        try { value = JSON.parse(entry.value); } catch { kept.push(entry); continue; }
+        if (match(value)) { waiting.set(entry.key,{at:0,text:undefined}); dropped = true; }
+        else kept.push(entry);
+    }
+    if (!dropped) return;
+    if (kept.length) left.set(name,kept); else left.delete(name);
+    void write();
+}
 /** What was left for a thing that has another name now, and that nobody has looked at yet. */
 export function rename(from: string, to: string) {
     void claim(from,to);
