@@ -75,6 +75,7 @@ it("leads from a refused container to the environments of the session", async ()
 });
 
 async function overview() {
+    vi.stubGlobal("window",new EventTarget());
     const root = inPage(document.createElement("div"));
     const host = createHost({id:"session",load:async () => view},root as unknown as HTMLElement,app,{project:"p1"});
     host.setVisible(true);

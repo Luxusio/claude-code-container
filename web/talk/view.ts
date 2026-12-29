@@ -61,17 +61,34 @@ function roomOut({draft,files,own,since}: Room) {
     const given = files.flatMap(({name,path}) => path ? [{name,path}] : []), said = [...own.values()].filter(o => !(o.sent || o.arrived) || o.opens).map(({next:_,arrived,left:_left,goesOn:_goesOn,...o}) => ({...o,sent:o.sent || arrived === true}));
     return draft.trim() || given.length || said.length ? {draft,files:given,own:said,since} : undefined;
 }
-/** The user only loaded the page anew, and did not come back to it later. */
-const wasReloaded = () => (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type === "reload";
-function roomIn(value: unknown): Room | undefined {
+const leftHere = "보내는 중에 페이지가 닫혔습니다.", onTheWay = "ccc-on-the-way";
+/** The page is about to end: what of the user is still on its way. Only this tab reads it, and only right after a reload. */
+function leaveTold(all: readonly Own[]) {
+    const ids = all.filter(o => !o.sent && !o.arrived && o.failed === undefined).map(o => o.id);
+    try { if (ids.length) sessionStorage.setItem(onTheWay,JSON.stringify({at:Date.now(),ids})); else sessionStorage.removeItem(onTheWay); } catch { /* no storage: the user sends it again */ }
+}
+/** What was on its way when the user loaded this page anew, and until when it goes on by itself. Words from longer ago, or of another window,
+ *  are never sent without the user: they may not want that any more. */
+function wereOnTheWay() {
+    try {
+        const text = sessionStorage.getItem(onTheWay);
+        sessionStorage.removeItem(onTheWay);
+        const {at,ids} = JSON.parse(text ?? "") as {at: number; ids: string[]}, [how] = performance.getEntriesByType("navigation") as PerformanceNavigationTiming[], began = performance.timeOrigin;
+        if (how?.type === "reload" && Math.abs(began - at) < 10_000) return {ids:new Set(ids),until:began + 15_000};
+    } catch { /* there was nothing */ }
+    return {ids:new Set<string>(),until:0};
+}
+function roomIn(value: unknown, {ids,until}: ReturnType<typeof wereOnTheWay>): Room | undefined {
     const {draft = "",files = [],own = [],since} = (value ?? {}) as Partial<{since: number; draft: string; files: {name: string; path: string}[]; own: Own[]}>;
     return {since,draft,files:files.map(f => ({...f,id:f.path,stop:new AbortController()})),
-        own:new Map(own.map(o => [o.id,{...o,left:true,...(o.sent || o.failed !== undefined ? {} : wasReloaded() ? {goesOn:true} : {failed:"보내는 중에 페이지가 닫혔습니다."})}]))};
+        own:new Map(own.map(o => [o.id,{...o,left:true,...(o.sent || o.failed !== undefined ? {} : ids.has(o.id) ? {goesOn:until} : {failed:leftHere})}]))};
 }
 type Moved = (from: string, to: string) => void;
 /** What the user wrote in each conversation, and what is known of it. One for all places of the page that show conversations: the same one can be the main one of its
  *  project, a thread beside that, and a session by itself. */
 function createRooms() {
+    const before = wereOnTheWay(), leave = () => { const all: Own[] = []; rooms.each(r => { all.push(...r.own.values()); }); leaveTold(all); };
+    window.addEventListener("pagehide",leave);
     const views = new Set<Moved>(), store = createDrafts<Room>({fresh:() => ({draft:"",files:[],own:new Map<string,Own>()}),
         written:isLeft,
         join(a,b) {
@@ -79,7 +96,7 @@ function createRooms() {
             b.files.unshift(...a.files);
             return Object.assign(b,{...a,...b,answer:b.answer ?? a.answer,listened:a.listened || b.listened,since:Math.max(a.since ?? 0,b.since ?? 0) || undefined,draft:joinTexts(a.draft,b.draft)});
         },
-        kept:{name:"talk",out:roomOut,in:roomIn,unkept:r => r.files.some(f => !f.path)},
+        kept:{name:"talk",out:roomOut,in:value => roomIn(value,before),unkept:r => r.files.some(f => !f.path)},
         moved(from,to) {
             // Words that an earlier page kept under a session can come in when its conversation is known already.
             const key = from === to ? keyOfSession(to) : to;
@@ -128,7 +145,7 @@ function createRooms() {
             rooms.save();
         },
         move(from: string, to: string) { laterKeys.set(from,to); names.each(name => { if (name.key === from) name.key = to; }); rooms.move(from,to); },
-        end() { rooms.each(r => { r.files.forEach(release); }); rooms.end(); pins.end(); names.end(); }};
+        end() { window.removeEventListener("pagehide",leave); rooms.each(r => { r.files.forEach(release); }); rooms.end(); pins.end(); names.end(); }};
 }
 let shared: ReturnType<typeof createRooms> | undefined;
 function release(f: Given) { f.stop.abort(); if (f.url && !f.path) URL.revokeObjectURL(f.url); }
@@ -547,14 +564,16 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         const isDead = (own: (typeof open)[number]) => (own.state === "sending" || own.state === "unsure") && own.session !== undefined && own.session === session?.id && (session.state === "exited" || session.state === "lost");
         const isLate = (own: (typeof open)[number]) => own.state === "unsure" && !session && opening?.stale === true;
         // The page was loaded anew while these were on their way. With the same ID nothing is said twice.
-        const goOn = canSay ? open.filter(o => o.goesOn && o.state === "sending") : [];
-        for (const {id} of goOn) delete mine.own.get(id)?.goesOn;
-        if (goOn.length) { for (const {id,text} of goOn) void say(id,text,target()); return; }
-        for (const own of open) put("own:" + own.id,own.state + isDead(own) + isHeld(own) + canSay + begins + waits + slow + opening?.held + opening?.here + isLate(own) + (own.failed ?? ""),() => {
+        const halted = [...mine.own.values()].filter(o => o.goesOn !== undefined), goOn = halted.filter(o => canSay && isOpen.has(o.id) && Date.now() < o.goesOn!);
+        for (const o of halted) { delete o.goesOn; if (!goOn.includes(o)) o.failed = leftHere; }
+        for (const {id,text} of goOn.sort((a,b) => a.at - b.at)) void say(id,text,target());
+        // The rest is drawn as something that the user can send again.
+        if (halted.length) { rooms.save(); draw(toEnd); return; }
+        for (const own of open) put("own:" + own.id,own.state + isDead(own) + isHeld(own) + canSay + begins + waits + slow + opening?.held + opening?.here + opening?.tool + isLate(own) + (own.failed ?? ""),() => {
             // Whoever sees it go and closes the page at once must not find it again.
             const drop = button("지우기",async () => { if (await takeBack(own,target(),isDead(own))) { await settled(); draw(); } },{kind:"quiet"});
             const again = canSay && button(own.state === "kept" ? "보내기" : "다시 보내기",() => repeat(own,target(),isDead(own)),{kind:"quiet"});
-            const here = canSay && opening?.here !== undefined && !own.here && own.failed !== notSent && button(opening.here,() => repeat(own,target(),isDead(own),true),{kind:"quiet"});
+            const here = canSay && opening?.here !== undefined && !own.here && (own.tool ?? opening.tool) === opening.tool && own.failed !== notSent && button(opening.here,() => repeat(own,target(),isDead(own),true),{kind:"quiet"});
             const note = own.state === "failed" ? [own.failed!,!own.isCommand && nextButton(app,own.next,place()),own.isCommand ? !!session && button("터미널 열기",acts.terminal,{kind:"quiet"}) : again,!own.isCommand && here,drop] : isLate(own) ? [] : isDead(own) ? ["답하기 전에 프로그램이 끝났습니다" + (session!.exitCode ? " (종료 코드 " + session!.exitCode + ")" : "") + ". 터미널에 까닭이 남아 있습니다.",button("까닭 보기",acts.terminal,{kind:"quiet"}),again,here,drop] : (own.state === "unsure" || own.state === "sending") && begins ? slow ? ["아직 시작하는 중입니다. 도구를 처음 설치하면 몇 분 걸릴 수 있습니다. 시작하면 전달합니다.",button("터미널 열기",acts.terminal,{kind:"quiet"})] : [waits ? "터미널에서 먼저 답하면 전달됩니다." : "시작하면 전달합니다."] : own.state === "unsure" ? ["전달됐는지 확인하지 못했습니다.",again,drop]
                 : own.state === "refused" ? ["세션이 이 말을 받지 않았습니다. 직접 만든 훅이 막았다면 터미널에 까닭이 있습니다.",button("까닭 보기",acts.terminal,{kind:"quiet"}),again,drop]
                 : own.state === "kept" ? ["앞의 일이 끊겨 보내지 않았습니다.",again,drop]
