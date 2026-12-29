@@ -34,9 +34,10 @@ async function awake() {
     host.server.listen(0,"127.0.0.1"); await once(host.server,"listening");
     url = "http://127.0.0.1:" + (host.server.address() as {port:number}).port;
     const a = await open();
-    return {a,next:(ms = 300) => fetch(url + "/link/next",{method:"POST",headers:{Authorization:"Bearer " + a.key,"Content-Type":"application/json"},body:JSON.stringify({busy:false}),signal:AbortSignal.timeout(ms)})
-        .then(async r => ((await r.json()) as {op: string}).op,() => "nothing")};
+    return {a,next:(ms = 300) => nextFor(a.key,ms)};
 }
+const nextFor = (key: string, ms: number) => fetch(url + "/link/next",{method:"POST",headers:{Authorization:"Bearer " + key,"Content-Type":"application/json"},body:JSON.stringify({busy:false}),signal:AbortSignal.timeout(ms)})
+    .then(async r => ((await r.json()) as {op: string}).op,() => "nothing");
 async function open() { return await (await post("open", {provider: "claude"})).json() as {id:string;key:string}; }
 async function tool(key:string,name:string,args:object) {
     const res = await post("mcp",{jsonrpc:"2.0",id:1,method:"tools/call",params:{name,arguments:args}},key);
@@ -153,9 +154,28 @@ it("does not go on for its jobs without end while the user is away", async () =>
         const {a,next} = await awake();
         for (let i = 0; i < 22; i++) { await tool(a.key,"spawn_agent",{provider:"codex",task:"일"}); jobs[i].finish(true,"끝"); at += 10_000; if (await next(100) === "prompt") woken++; await tool(a.key,"read_agent_inbox",{}); }
         expect(woken).toBe(20);
-        host.registry.heard(a.id,"UserPromptSubmit",undefined,true);
-        await tool(a.key,"spawn_agent",{provider:"codex",task:"일"}); jobs[22].finish(true,"끝"); expect(await next()).toBe("prompt");
+        const next20 = async (n: number) => (await tool(a.key,"ask_agents",{agents:["codex"],question:"x",request_id:"019a0b6e-3c1f-7d20-9a55-0242ac12000" + n}) as {next: string}).next;
+        expect(await next20(6)).toContain("wait"); jobs[22].finish(true,"끝");
+        host.registry.heard(a.id,"UserPromptSubmit",undefined,true); expect(await next20(7)).toContain("wakes"); jobs[23].finish(true,"끝");
+        await tool(a.key,"spawn_agent",{provider:"codex",task:"일"}); jobs[24].finish(true,"끝"); expect(await next()).toBe("prompt");
     } finally { now.mockRestore(); }
+});
+
+it("lets the session of an automation go on for its jobs as often as any other", async () => {
+    const now = vi.spyOn(Date,"now"); let at = 1e12, woken = 0; now.mockImplementation(() => at);
+    try {
+        await awake(); const {key} = host.open("claude",undefined,"local",undefined,undefined,{origin:"automation"});
+        for (let i = 0; i < 22; i++) { await tool(key,"spawn_agent",{provider:"codex",task:"일"}); jobs[i].finish(true,"끝"); at += 10_000; if (await nextFor(key,100) === "prompt") woken++; await tool(key,"read_agent_inbox",{}); }
+        expect(woken).toBe(20);
+    } finally { now.mockRestore(); }
+});
+
+it("does not take the answer that a job still runs for one about its end", async () => {
+    const {a,next} = await awake(), {id} = await tool(a.key,"spawn_agent",{provider:"codex",task:"일"}) as {id: string}, read = host.registry.result.bind(host.registry);
+    // It ends while that answer is on its way.
+    const result = vi.spyOn(host.registry,"result").mockImplementationOnce((...given) => { const running = {...read(...given)}; jobs[0].finish(true,"끝"); return running; });
+    expect(await tool(a.key,"get_agent_result",{id})).toMatchObject({phase:"running"}); result.mockRestore();
+    expect(await next()).toBe("prompt");
 });
 
 it("reads the answer, the conversation and the reason of a failure from what each CLI writes", () => {

@@ -1,4 +1,4 @@
-import { lstatSync, readFileSync } from "node:fs";
+import { lstatSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { CccError } from "../../failure/domain/index.js";
@@ -25,10 +25,11 @@ export function isTrustedByClaude(folder: string) {
         || process.platform === "win32" && [...known].some(([noted,is]) => is && sameSpelling(noted,path));
     for (let path = own, last = ""; path !== last; last = path, path = dirname(path)) {
         if (isNoted(path)) return true;
-        if (!lstatSync(join(path,".git"),{throwIfNoEntry:false})) continue;
+        const entry = join(path,".git");
+        try { if (!statSync(entry,{throwIfNoEntry:false})) continue; } catch { return false; }
         // The answer for its working trees stands at the main folder, and without one at the repository itself.
         const link = readLink(path);
-        return link.kind === "worktree" && isOwnDirectory(link.directory,link.common) && isNoted(basename(link.common) === ".git" ? dirname(link.common) : link.common);
+        return lstatSync(entry).isFile() && link.kind === "worktree" && isOwnDirectory(link.directory,link.common) && isNoted(basename(link.common) === ".git" ? dirname(link.common) : link.common);
     }
     return false;
 }

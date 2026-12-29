@@ -34,6 +34,12 @@ it("asks about a task that stopped again if the question could not be stored", a
     expect(registry.notifications()).toMatchObject([{kind:"input",own:true,status:"new"}]);
 });
 
+it("shows the user a task without a result each time it stops, also one that went on for its jobs", async () => {
+    const {registry,id} = await working(), open = () => registry.notifications().filter(n => n.status === "new").length;
+    registry.stopping(id,false,undefined,fits); registry.stopping(id,false,undefined,fits); expect(open()).toBe(1);
+    for (let i = 0; i < 3; i++) { registry.heard(id,"UserPromptSubmit"); expect(open()).toBe(0); registry.stopping(id,false,undefined,fits); expect(open()).toBe(1); }
+});
+
 it("tells an agent that stops to read an answer that is too long to be handed over, once", async () => {
     const {registry,id} = await working("codex"), question = registry.attention(id,"input","무엇을 할까요?");
     expect(registry.stopping(id,false,undefined,fits)).toEqual({wait:question});

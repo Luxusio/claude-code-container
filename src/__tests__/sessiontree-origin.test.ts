@@ -263,8 +263,8 @@ it("says that the text of a finished task is still being read, until it is there
     const job: SavedSession = {id:"j",provider:"codex",phase:"completed",retrieved:0,peers:[],job:true}, fact = vi.fn();
     const registry = createRegistry({id:randomUUID,now:Date.now,launch:() => () => undefined,notify:() => undefined,fact,
         resume:(_id: string, _provider: string, finish: Finish) => { read = finish; return () => undefined; }} as never,[job]);
-    expect(registry.result(undefined,"j")).toEqual({id:"j",phase:"completed",result:undefined,reading:true});
+    expect(registry.result(undefined,"j")).toEqual({id:"j",provider:"codex",phase:"completed",result:undefined,reading:true});
     read!(true,"THE ANSWER");
-    expect(registry.result(undefined,"j")).toEqual({id:"j",phase:"completed",result:"THE ANSWER"});
+    expect(registry.result(undefined,"j")).toEqual({id:"j",provider:"codex",phase:"completed",result:"THE ANSWER"});
     expect(fact).toHaveBeenCalledWith({kind:"session",id:"j"});
 });

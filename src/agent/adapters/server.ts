@@ -306,20 +306,25 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
     /** So often a session goes on by itself for the ends of its jobs before the user writes there again. */
     const mostResumed = 20, resumed = new Map<string, {wrote: number; times: number}>();
     const wakings = new Map<string, {waits: string; times: number}>();
+    /** How often it went on so since the user wrote there. */
+    function goneOn(id: string) {
+        const ends = resumed.get(id);
+        return ends?.wrote === (registry.wrote(id) ?? 0) ? ends.times : 0;
+    }
     function mayWake(id: string) {
         const waits = registry.waiting(id);
         if (!waits.length) { wakings.delete(id); return false; }
         // Answers of several jobs are worth one turn, not one each.
-        const wrote = registry.wrote(id) ?? 0, ends = resumed.get(id), goneOn = ends?.wrote === wrote ? ends.times : 0, isOfAutomation = registry.list().some(s => s.id === id && s.origin === "automation");
-        const areReady = registry.rests(id, patience) && (isOfAutomation || goneOn < mostResumed), worth = areReady ? waits : waits.filter(m => !isEnd(m.id));
+        // The user has the question of a task that goes no further: it stands since the last turn ended without a result.
+        const areReady = registry.rests(id, patience) && goneOn(id) < mostResumed, worth = areReady ? waits : waits.filter(m => !isEnd(m.id));
         if (!worth.length) return false;
         // Another first message: a turn took some. Another last one: there is a new one.
         const now = waits[0].id + " " + waits[waits.length - 1].id, before = wakings.get(id), times = before?.waits === now ? before.times : 0;
         if (times >= 2) return false;
         let may = false;
         try { may = threads?.wakes(id, worth) === true; } catch (error) { continuity?.report?.(error); }
-        may ||= isOfAutomation;
-        if (may && areReady) resumed.set(id, {wrote, times: goneOn + 1});
+        may ||= registry.list().some(s => s.id === id && s.origin === "automation");
+        if (may && areReady) resumed.set(id, {wrote: registry.wrote(id) ?? 0, times: goneOn(id) + 1});
         if (may) wakings.set(id, {waits: now, times: times + 1});
         return may;
     }
@@ -390,7 +395,7 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
                     (isMain ? main! : tasks)?.tools(server, caller);
                     if (!isMain) threads?.tools(server, caller);
                     if (isMain || registry.mayAutomate(caller)) automations?.tools(server, caller, isMain);
-                }, isMain, said.read(caller).listens && threads?.goesOn(caller) === true);
+                }, isMain, said.read(caller).listens && threads?.goesOn(caller) === true && goneOn(caller) < mostResumed);
                 return save();
             }
             if (caller && req.url?.startsWith("/link/")) {

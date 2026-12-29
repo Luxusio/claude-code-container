@@ -1,8 +1,8 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { checkTrustedByClaude, isTrustedByClaude } from "../server/composition/claude-trust.js";
+import { checkTrustedByClaude, isTrustedByClaude } from "../server/adapters/claude-trust.js";
 import { temporaryHome } from "./helpers/terminal-owner.js";
 
 // Real files and the real Git. What Claude Code 2.1.358 itself asks about was tried in a terminal for each of these cases.
@@ -31,6 +31,7 @@ it("counts the answer about a repository for its other working trees", () => {
     noted([shop]); expect(isTrustedByClaude(join(home,"away","tree"))).toBe(true);
     const bare = join(home,"shop.git"); execFileSync("git",["clone","-q","--bare",shop,bare],{stdio:"ignore"}); execFileSync("git",["-C",bare,"worktree","add","-q",join(home,"away","own")],{stdio:"ignore"});
     expect(isTrustedByClaude(join(home,"away","own"))).toBe(false); noted([bare]); expect(isTrustedByClaude(join(home,"away","own"))).toBe(true);
+    symlinkSync(join(home,"away","tree",".git"),join(home,"away",".git")); noted([shop]); expect([join(home,"away"),join(home,"away","tree")].map(isTrustedByClaude)).toEqual([false,true]); rmSync(join(home,"away",".git"));
     // One about a folder above the repository says nothing about them.
     noted([join(home,"work")]); expect(isTrustedByClaude(join(home,"away","tree"))).toBe(false);
 });
@@ -38,6 +39,7 @@ it("counts the answer about a repository for its other working trees", () => {
 it("asks about each repository by itself", () => {
     const git = (cwd: string) => execFileSync("git",["init","-q"],{cwd,stdio:"ignore"}), inner = join(shop,"inner"), tree = join(home,"away","tree");
     git(shop); noted([join(home,"work")]); expect([shop,join(shop,"src")].map(isTrustedByClaude)).toEqual([false,false]);
+    const lost = join(home,"work","lost"); mkdirSync(lost); symlinkSync(join(home,"nowhere"),join(lost,".git")); expect(isTrustedByClaude(lost)).toBe(true);
     mkdirSync(inner); git(inner); noted([shop]); expect([shop,join(shop,"src"),inner].map(isTrustedByClaude)).toEqual([true,true,false]);
     // Its own files name another repository, which does not know it.
     mkdirSync(join(tree,"fake"),{recursive:true}); writeFileSync(join(tree,".git"),"gitdir: ./fake\n");

@@ -22,7 +22,7 @@ import { ServerError } from "../adapters/errors.js";
 import { startOf } from "../../tool/adapters/local.js";
 import type { Program } from "../../tool/domain/index.js";
 import type { AccountAssignment, AccountService, PluginService } from "../presentation/services.js";
-import { checkTrustedByClaude } from "./claude-trust.js";
+import { checkTrustedByClaude } from "../adapters/claude-trust.js";
 import { referencesOf, type Folders } from "./session-place.js";
 
 export type FindContainer = (root: string, cwd: string, profile?: string) => PreparedDocker | Promise<PreparedDocker>;

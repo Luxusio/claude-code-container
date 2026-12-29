@@ -233,11 +233,11 @@ A command that the user has allowed Claude before can still run. Because of this
 They can start no sessions themselves. No inbox entry tells of their end, because the conversation does.
 
 When its jobs have ended, an idle session goes on by itself, once for all of them. An end that it has learned already, through `get_agent_result` or because it cancelled the job, starts no turn. If one takes longer than five
-minutes more than the first, it goes on without it. After 20 such turns it waits until the user writes there again. Where the user has turned off that the main
-conversation goes on by itself, `ask_agents` tells it to wait for the answers in the same turn. The main conversation does not take a thread that waits for its jobs for one that stopped without a report.
+minutes more than the first, it goes on without it. After 20 such turns it waits until the user writes there again, also the session of an automation, whose
+user then has the question about a task without a result. After those turns, and where the user has turned off that the main conversation goes on by itself, `ask_agents` tells it to wait for the answers in the same turn. The main conversation does not take a thread that waits for its jobs for one that stopped without a report.
 
-`scripts/daily/B16-ask-several.mjs` does this with the real Claude Code and Codex, stand-in models and a stand-in `agy`.
-Not tried: real models, a real `agy`, containers. Whether Google's terms allow another program to call a signed-in `agy -p` has no
+`scripts/daily/B16-ask-several.mjs` does this with the real Claude Code and Codex, stand-in models and a stand-in `agy`, `B16-container-ask.mjs` from inside of a container.
+Not tried: real models, a real `agy`. Whether Google's terms allow another program to call a signed-in `agy -p` has no
 official answer ([question](https://discuss.ai.google.dev/t/is-a-local-single-user-orchestrator-allowed-to-invoke-the-official-agy-p-cli/179013)).
 
 ## Limits
