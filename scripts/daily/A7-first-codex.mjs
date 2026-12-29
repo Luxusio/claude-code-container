@@ -23,7 +23,7 @@ await task("A7","Codex를 처음 열기",async t => {
         await t.session(page,"가게 shop","codex"); await folder.waitFor(); await press("Enter");
         // Windows only, once: Codex asks for a sandbox after its first question about the hooks. Without one it would ask before every change of a file.
         if (windows) {
-            await hooks.waitFor(); await press("3"); await sandbox.waitFor(); await delay(300); await t.picture(page,"sandbox"); await press("2");
+            await hooks.waitFor(); await press("3"); await sandbox.waitFor(); await delay(300); await t.picture(page,"sandbox"); await press("2"); await press("Enter");
             await until(() => /^sandbox = "unelevated"/m.test(readFileSync(config,"utf8")),"Codex keeps the answer"); await sandbox.waitFor({state:"hidden"});
         }
         await hooks.waitFor(); await delay(300); await t.picture(page,"hooks");
