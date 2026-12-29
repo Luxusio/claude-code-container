@@ -323,6 +323,8 @@ export async function requireCommit(repo: Repository, name: string) {
     return sha;
 }
 /** A clone of only the newest commits (`--depth`). Git takes the oldest of them for first commits, with every file as their own. */
+/** A clone that gets the content of files only when somebody needs it (`--filter=blob:none`). Questions contact nobody, so there it can be missing. */
+export const isWithoutContent = ({settings}: Repository) => settings.own.some(([key]) => key === "extensions.partialclone" || /^remote\..*\.promisor$/s.test(key));
 export const isShallow = (repo: Repository) => existsSync(join(repo.commonDir,"shallow"));
 export const isCutOff = (repo: Repository, sha: string) => isShallow(repo) && fileText(join(repo.commonDir,"shallow"),16 * 1024 * 1024).split("\n").includes(sha);
 export const isAncestor = async (repo: Repository, older: string, newer: string) =>
