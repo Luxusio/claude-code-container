@@ -310,6 +310,9 @@ export async function requireCommit(repo: Repository, name: string) {
     if (!sha) throw new ServerError("missing","커밋이나 브랜치가 더 이상 없습니다. 현재 상태를 다시 확인하세요.");
     return sha;
 }
+/** A clone of only the newest commits (`--depth`). Git takes the oldest of them for first commits, with every file as their own. */
+export const isShallow = (repo: Repository) => existsSync(join(repo.commonDir,"shallow"));
+export const isCutOff = (repo: Repository, sha: string) => isShallow(repo) && fileText(join(repo.commonDir,"shallow"),16 * 1024 * 1024).split("\n").includes(sha);
 export const isAncestor = async (repo: Repository, older: string, newer: string) =>
     (await read(repo,["merge-base","--is-ancestor",older,newer],{codes:[0,1]})).code === 0;
 /** Known to be on a remote, as of the last fetch or push. */

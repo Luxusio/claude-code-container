@@ -136,7 +136,7 @@ it("gives back what was typed for a conflict that is gone, unless it is in the f
     const conflict = {id:"a",seen:"1",path:"src/a.ts",kind:"",base:side,ours:side,theirs:side,result:{...side,text:"old",editable:true,crlf:false}} satisfies Conflict;
     let leave = () => { /* stays */ };
     const folder = {checkout:"c",status:undefined,read:async () => conflict,poll:async () => undefined,write:async () => { leave(); return {told:false}; }};
-    const conflicts = new Conflicts({folder,message:{giveBack,done() { /* nothing was said before */ }},app:{confirm},compare:{close() { /* nothing is drawn */ }},choices:{now:() => () => true}} as never);
+    const conflicts = new Conflicts({folder,message:{giveBack,refusal:() => () => { /* nothing was said before */ },done() { /* nothing was said before */ }},app:{confirm},compare:{close() { /* nothing is drawn */ }},choices:{now:() => () => true}} as never);
     const type = async (text: string) => {
         await conflicts.load({id:"a"} as Row,() => true);
         Object.assign(inPage(conflicts.root).querySelector("textarea")!,{value:text});

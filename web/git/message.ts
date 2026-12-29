@@ -87,6 +87,8 @@ export class Message {
         const {count} = this;
         return () => { if (this.count === count) this.clear(); };
     }
+    /** The same, but what is said about something stays as long as that is so. */
+    refusal() { return this.about ? () => undefined : this.present(); }
     fail(error: unknown, {about = "",again,choice = () => true,repeat = false,why,next:step}: Reading = {}) {
         const shown = explain(error,"",why);
         if (!shown || (repeat && this.told.has(about))) return;

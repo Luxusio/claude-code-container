@@ -1,9 +1,11 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { existsSync } from "node:fs";
 import { devNull } from "node:os";
+import { join } from "node:path";
 import { foreseen } from "../../failure/adapters/incidents.js";
 import { ServerError } from "../../server/adapters/errors.js";
 import type { Outcome } from "../domain/model.js";
-import { names } from "./files.js";
+import { names, slashes } from "./files.js";
 import { freeze, type Seen } from "./frozen.js";
 import { closed, type Stray } from "./links.js";
 import { change, ruleOf, type Args, type WriteOptions } from "./process.js";
@@ -49,6 +51,13 @@ export const strayText = ({path,to}: Stray) => to === undefined
         + "Git 패널에서 다시 실행하면 링크를 확인하고 허용할 수 있습니다: " + path + " → " + to;
 /** The outcome of the change that runs now names the hooks that were left out. */
 export const finish = (frozen: {done(): string[]}) => frozen.done().forEach(name => changes.getStore()?.skipped.add(name));
+/** Git names the file, but `git stash` stops at the index without a word. */
+function lockOf({gitDir,commonDir}: Source, output: string, place?: string) {
+    const named = /Unable to create '(.+\.lock)': File exists/.exec(output)?.[1];
+    // To Git the private folder was the shared one.
+    const file = named === undefined ? output ? undefined : join(gitDir,"index.lock") : place === undefined ? named : named.replace(slashes(place) + "/",() => slashes(commonDir) + "/");
+    return file !== undefined && existsSync(file) ? file : undefined;
+}
 async function begin(source: Source, args: Writing, options: WriteOptions, hooks: boolean) {
     const {cwd,commonDir} = source, state = changes.getStore(), isNote = ruleOf(args).kind === "note";
     // A note is for the real settings and starts nothing.
@@ -58,7 +67,8 @@ async function begin(source: Source, args: Writing, options: WriteOptions, hooks
         if (state) state.begun = true;
         const written = await change(cwd,args,{...options,closed:look,started:frozen?.started,env:{...(frozen?.env ?? {GIT_DIR:source.gitDir,GIT_COMMON_DIR:commonDir}),...options.env},
             config:[...(frozen ? [] : ["core.hooksPath=" + devNull]),...(options.config ?? [])]});
-        return frozen ? {...written,output:frozen.said(written.output)} : written;
+        const lock = written.code === 0 ? undefined : lockOf(source,written.output,frozen?.place);
+        return {...written,...(frozen ? {output:frozen.said(written.output)} : {}),...(lock ? {lock} : {})};
     } finally {
         if (frozen) finish(frozen);
     }

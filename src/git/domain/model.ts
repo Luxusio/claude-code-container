@@ -141,7 +141,7 @@ export type Request =
     | {kind: "stage" | "unstage"; files: string[]}
     | {kind: "stage-lines" | "unstage-lines"; file: string; lines: number[]}
     | {kind: "commit"; message: string; amend?: boolean; rewrite?: boolean}
-    | {kind: "fetch"; remote: string}
+    | {kind: "fetch"; remote: string; /** A branch there that the user wants to have. */ branch?: string}
     /** `unattended`: nobody looks at it. No hook of this repository runs then, because a session can write hooks. The page cannot ask for it. */
     | {kind: "push"; remote: string; target: string; upstream?: boolean; rewrite?: boolean; unattended?: boolean}
     /** `track`: begins at this remote branch and follows it. `follow`: begins at `from` and follows this remote branch. `restore`: what
