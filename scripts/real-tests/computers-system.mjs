@@ -90,7 +90,9 @@ async function atLogin() {
     if (isWindows) {
         const said = execFileSync("reg.exe",["query","HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run","/v","CCC"],{encoding:"utf8"}), command = /REG_SZ\s+(.*?)\s*$/m.exec(said)[1];
         console.log("command of " + command.length + " characters");
-        spawn(command,{shell:true,detached:true,stdio:"ignore",cwd:"C:\\Windows\\System32"}).unref();
+        // Like the Explorer: without any input or output. With closed ones conhost starts nothing.
+        const [,file,args] = /^"([^"]+)" (.*)$/.exec(command);
+        await run("powershell.exe",["-NoProfile","-NonInteractive","-Command","Start-Process -FilePath $env:LOGIN_FILE -ArgumentList $env:LOGIN_ARGS"],{cwd:"C:\\Windows\\System32",env:{...process.env,LOGIN_FILE:file,LOGIN_ARGS:args}});
     } else if (system === "linux") {
         // A unit that systemd understands differently would start something else.
         console.log((await run("systemd-analyze",["verify","--user",join(homedir(),".config/systemd/user/ccc-server.service")]).catch(e => e)).stderr);

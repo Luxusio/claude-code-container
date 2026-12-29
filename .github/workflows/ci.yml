@@ -1,18 +1,18 @@
 name: CI
 on:
   push:
-    branches: [claude/try-other-computers]
+    branches: [claude/try-other-computers-2]
 permissions:
   contents: read
 concurrency:
-  group: try-other-computers
+  group: try-other-computers-2
   cancel-in-progress: true
 jobs:
   try:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-15-intel]
+        os: [windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     defaults:
