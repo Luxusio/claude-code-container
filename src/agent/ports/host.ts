@@ -19,7 +19,7 @@ export interface WorkPlace extends Place { account?: string; /** Only a name for
     /** The task is the input of this skill. */ skill?: SkillCall;
     /** The ended session whose conversation goes on. */ continues?: string;
     /** The user wrote the task on the page. */ said?: boolean }
-export interface LaunchRequest { id?: string; work?: WorkPlace; origin: NonNullable<Beginning["origin"]> }
+export interface LaunchRequest { id?: string; work?: WorkPlace; origin: NonNullable<Beginning["origin"]>; /** Only an answer is wanted, so it may not change files. */ reads?: true }
 
 /** What the coordinator of one project does for those of the user's other projects. Each project keeps the messages to its own sessions
  *  and its own side of a link, so both sides have to name each other before anything goes through. */

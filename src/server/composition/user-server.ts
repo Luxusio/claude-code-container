@@ -1,3 +1,4 @@
+import { useProxy } from "../../local-connections.js";
 import { realPath } from "../../real-path.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -19,11 +20,12 @@ import { CLI_VERSION } from "../../utils.js";
 import { withSharedMutationLockAsync } from "@ccc/device-lab/device-lab-shared-state.js";
 import { agentsDirectory, openFolder, publishServer, republishServer, runningServer, serverDirectory, serverLock, withdrawServer } from "../adapters/state.js";
 import { removeOldBackups } from "../adapters/json-store.js";
-import { endKey } from "../../inbox/adapters/agents.js";
 import { closedSessions, laterArchives, restoredSessions } from "../adapters/closed.js";
 import { sessionNames } from "../adapters/names.js";
-import { sessionEnd } from "../adapters/jobs.js";
+import { outputOf, sessionEnd } from "../adapters/jobs.js";
+import { conversationIn } from "../../agent/adapters/native.js";
 import { createEvents } from "../application/events.js";
+import { endKey } from "../presentation/services.js";
 import { sessionApi } from "../presentation/api.js";
 import { askBeforeDisconnect, type Feature, type FeatureContext } from "../presentation/feature.js";
 import { earlierContainers } from "../../folders-of-containers.js";
@@ -36,8 +38,9 @@ import { attachedFile } from "../../talk/presentation/attach.js";
 import { pastedImage } from "../../web/presentation/images.js";
 import { startPage } from "../../web/presentation/server.js";
 import { agentHosts } from "./agent-hosts.js";
+import { createComputerFeature } from "./computers.js";
 import { delegation } from "./delegation.js";
-import { offered, withAutomation } from "./features.js";
+import { offered, withAutomation } from "../../features.js";
 import { nativeOperations } from "./operations.js";
 import { outsideRequests } from "./outside-requests.js";
 import { sessionClosing } from "./closing.js";
@@ -58,6 +61,8 @@ function buildOf(entry: string): {build?: string} {
 /** Without a folder it serves the projects that are already connected. `findable`: from now on others can find it, so it must end in order. */
 async function become(entry: string, folder: string | undefined, findable: (end: () => void) => void) {
     const startedAt = Date.now();
+    // Before the first request to a service.
+    useProxy();
     const id = randomUUID(), client = randomUUID(), key = randomBytes(32).toString("hex");
     const projects = nativeProjects();
     projects.keep();
@@ -75,10 +80,21 @@ async function become(entry: string, folder: string | undefined, findable: (end:
     function observe(project: string, session: string, runtime: string) {
         if (watched.has(session)) return;
         watched.add(session);
-        void sessionEnd(owner,project,session).then(end => {
+        void sessionEnd(owner,project,session).then(async end => {
+            // Whoever hears of the end finds the conversation.
+            if (!closing && end) await noteRun(project,session,runtime).catch(report);
             watched.delete(session);
             if (!closing && end) events.publish({type:"session.ended",project,session,data:{runtime,known:end.known,...(end.exitCode === undefined ? {} : {exitCode:end.exitCode})}});
         }).catch(report);
+    }
+    /** A run of Antigravity names its conversation only in what it wrote, see `conversationIn`. */
+    async function noteRun(project: string, id: string, runtime: string) {
+        const {accounts} = services;
+        if (runtime !== "antigravity" || !accounts?.conversation || accounts.conversationsOf?.([id]).has(id)) return;
+        const found = (await sessions.list(project)).sessions.find(s => s.id === id && s.source === "ccc");
+        if (!found || !("mode" in found) || found.mode !== "pipe") return;
+        const conversation = conversationIn(await outputOf(owner,{project,id,client}));
+        if (conversation !== undefined) accounts.conversation(id,conversation,{runtime:"antigravity",...(found.refs.environment === "docker" ? {profile:found.refs.profile} : {})});
     }
     const services: FeatureContext["services"] = {};
     const names = sessionNames({enabled:namesFromPrompt,report}), closed = closedSessions(), later = laterArchives(), restored = restoredSessions();
@@ -90,8 +106,8 @@ async function become(entry: string, folder: string | undefined, findable: (end:
         events.publish({type:"session.started",project,session:id,data:{runtime,checkouts,...(requestId ? {requestId} : {}),...(parent ? {parent} : {})}});
         observe(project,id,runtime);
     }
-    const accounts = () => services.accounts, plugins = () => services.plugins, tasks = () => services.tasks, assistant = () => services.assistant, threads = () => services.threads, talk = () => services.talk, environments = () => services.environments, automations = () => services.automations, applets = () => services.applets;
-    const work = delegation({projects,events,entry,client,sessions:() => sessions,accounts,plugins,tasks,assistant,threads,talk,environments,automations,applets,started,report,names,commits:agentsCommit,
+    const accounts = () => services.accounts, plugins = () => services.plugins, tasks = () => services.tasks, assistant = () => services.assistant, threads = () => services.threads, talk = () => services.talk, environments = () => services.environments, borrow = () => services.borrow, automations = () => services.automations, applets = () => services.applets;
+    const work = delegation({projects,events,entry,client,sessions:() => sessions,accounts,plugins,tasks,assistant,threads,talk,environments,borrow,automations,applets,started,report,names,commits:agentsCommit,
         usualProfile:project => services.environments?.standard(project).profile});
     const hosts = agentHosts({projects,owner,client,sessions:() => sessions,inbox:() => services.inbox,coordinate:work.coordinate,report});
     const {refresh,hosted,hosting} = hosts;
@@ -114,7 +130,7 @@ async function become(entry: string, folder: string | undefined, findable: (end:
         },
         holdFolder:sessions.holdFolder,
     };
-    const features: Feature[] = [createPageFeature(),createFileFeature,...offered()].map(create => create(context));
+    const features: Feature[] = [createPageFeature(),createFileFeature,createComputerFeature({page}),...offered()].map(create => create(context));
     // Somebody archived it while it ran. Its CLI can be told only now.
     events.subscribe(({type,project,session}) => {
         if (type !== "session.ended" || !project || !session || closing) return;
@@ -139,7 +155,7 @@ async function become(entry: string, folder: string | undefined, findable: (end:
         await changed();
         return sessions.startTyped(session,project.id,checkout.id);
     }});
-    page.serve({api,happened:() => events.since(Infinity).sequence,image:pastedImage(projects,sessions),file:attachedFile(projects),outside});
+    page.serve({api:(request,from) => api(request,from !== undefined),happened:() => events.since(Infinity).sequence,image:pastedImage(projects,sessions),file:attachedFile(projects),outside});
 
     const descriptor = {id,port:page.port,key,url:page.url,release:CLI_VERSION};
     /** The server's own address and saved links, wherever they were deleted. */
@@ -179,14 +195,19 @@ async function become(entry: string, folder: string | undefined, findable: (end:
         if (unwanted) return;
         unwanted = true;
         // No server follows that could end what the user has closed.
-        void Promise.race([ends.endAll().catch(report),new Promise(done => { setTimeout(done,5000); })]).then(stop).finally(over);
+        let limit: ReturnType<typeof setTimeout> | undefined;
+        void Promise.race([ends.endAll().catch(report),new Promise(done => { limit = setTimeout(done,5000); })]).finally(() => { clearTimeout(limit); }).then(stop).finally(over);
     }
     try {
         await refresh();
         // The page and other folders must stay usable even if one list cannot be read now.
         // Sessions that an earlier server started are watched again. Nothing is started for this.
         for (const project of projects.list(true)) try {
-            for (const s of (await sessions.list(project.id)).sessions) if (s.source === "ccc" && s.state === "running") observe(project.id,s.id,s.refs.runtime);
+            for (const s of (await sessions.list(project.id)).sessions) {
+                if (s.source === "ccc" && s.state === "running") observe(project.id,s.id,s.refs.runtime);
+                // It ended while no server did.
+                else if (s.source === "ccc" && s.state === "exited") void noteRun(project.id,s.id,s.refs.runtime).catch(report);
+            }
         } catch (error) { report(error); }
         // A feature that cannot recover its own state must not keep the terminals unreachable.
         for (const feature of features) try { await feature.start?.(); } catch (error) { report(error); }

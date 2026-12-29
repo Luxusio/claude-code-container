@@ -64,8 +64,10 @@ export const unasked = ["task_list","task_add","task_update","automation_guide",
     "thread_list","thread_read","thread_start","thread_message","thread_done","decision_list","decision_add",
     // It gives the user a copy of a file of the session's own folders. Nothing leaves this computer.
     "file_show",
-    // It asks the user itself.
-    "folder_request",
+    // They ask the user themselves, wherever something needs a yes.
+    "folder_request","device_borrow","borrowed_see","borrowed_act","borrowed_log","borrowed_install","borrowed_run","borrowed_return",
+    // They may ask other AIs, which can only read, and hear the answers.
+    "ask_agents","get_agent_result","list_child_agents",
     // They read the session's own messages, say what became of one, and tell the user something. A question would stop a session that was woken for a message.
     "read_agent_inbox","report_agent_message","notify_operator",
     // It is a question to the user itself.
@@ -96,7 +98,7 @@ const codexSettings = ({line,settingsFile}: HookCommands, hooks: Record<string, 
 ].flatMap(setting => ["-c",setting]);
 
 /** Text that CCC or the user wrote. `terminal` opens the usual screen with it, `job` ends with the answer. */
-export interface Prompt { text: string; mode: "terminal" | "job"; /** The session has a task and reports its result with a tool of CCC. */ reports?: boolean }
+export interface Prompt { text: string; mode: "terminal" | "job"; /** Only for an answer: the CLI may not change files, whatever the settings of the user allow. */ reads?: true; /** The session has a task and reports its result with a tool of CCC. */ reports?: boolean }
 
 /** `main`: what the main agent is told. It gets no tools but those of CCC, so it cannot touch a file. Claude only. */
 export interface AgentPlugins { plugins?: readonly string[]; skills?: readonly string[]; main?: string;
@@ -119,10 +121,11 @@ export function nativeArguments(provider: Provider, url: string, task?: string, 
         const settings = main === undefined ? claudeSettings(hooks,reports,!job,readable) : {...claudeSettings(hooks,reports), permissions: {allow: ["mcp__ccc_agent"]}};
         const limits = main === undefined ? [] : ["--tools=", "--strict-mcp-config", "--no-chrome", "--append-system-prompt=" + main];
         return ["claude", ...more, ...limits, ...skills.map(folder => "--plugin-dir=" + folder), "--mcp-config", JSON.stringify({mcpServers}),
-            "--settings", JSON.stringify(settings), ...conversation, ...(job ? ["-p", "--output-format", "json", prompt] : opening)];
+            "--settings", JSON.stringify(settings), ...conversation, ...(job ? [...(given?.reads ? ["--permission-mode=dontAsk","--disallowedTools=Edit,Write,NotebookEdit"] : []), "-p", "--output-format", "json", prompt] : opening)];
     }
     if (provider === "codex") {
-        return ["codex", ...(job ? ["exec", "--json"] : []), ...more,
+        return ["codex", ...(job ? ["exec", "--json", // Without the last one it refuses to start in a folder without Git, which is there to protect files from changes.
+            ...(given?.reads ? ["--sandbox=read-only","--skip-git-repo-check"] : [])] : []), ...more,
             // Its offer would stand before the conversation, and Enter would install another version for all of the user's terminals.
             "-c", "check_for_update_on_startup=false",
             "-c", 'mcp_servers.ccc_agent.url="' + url + '/mcp"',
@@ -137,13 +140,33 @@ export function nativeArguments(provider: Provider, url: string, task?: string, 
     return ["agy", ...more, ...(job ? ["--output-format", "json", "-p", prompt] : []), ...conversation];
 }
 
-export function finalText(provider: Provider, stdout: string): string | undefined {
-    for (const line of stdout.split("\n").reverse()) {
-        try {
-            const event = JSON.parse(line);
-            const text = provider === "codex" ? event.type === "item.completed" && event.item?.type === "agent_message" && event.item.text
-                : provider === "claude" ? event.type === "result" && !event.is_error && event.result : event.result ?? event.response;
-            if (typeof text === "string") return text;
-        } catch { /* Ignore CLI setup chatter. */ }
+/** What a job wrote as JSON, the last first: an object in each line, or a single one over several lines. */
+function* objectsIn(stdout: string) {
+    for (const text of [...stdout.split("\n").reverse(),stdout.slice(stdout.indexOf("{"),stdout.lastIndexOf("}") + 1)]) {
+        let value: unknown;
+        try { value = JSON.parse(text); } catch { continue; } // CLI setup chatter
+        if (typeof value === "object" && value !== null) yield value as Record<string,any>;
     }
+}
+/** The conversation of a run of Antigravity, which names it only here, together with its answer. */
+export function conversationIn(stdout: string): string | undefined {
+    for (const {conversation_id:id} of objectsIn(stdout)) if (typeof id === "string" && /^[\w-]{1,200}$/.test(id)) return id;
+    return undefined;
+}
+/** Why a job has no answer, in the words of its CLI. */
+export function failureIn(provider: Provider, stdout: string): string | undefined {
+    for (const event of objectsIn(stdout)) {
+        const found = provider === "claude" ? event.is_error && (event.result ?? event.errors?.[0]) : provider === "codex" ? event.type === "turn.failed" ? event.error : event.type === "error" && event.message : event.error;
+        const text = typeof found === "object" && found !== null ? found.message : found;
+        if (typeof text === "string" && text.trim()) return text.trim().slice(0,1000);
+    }
+    return undefined;
+}
+export function finalText(provider: Provider, stdout: string): string | undefined {
+    for (const event of objectsIn(stdout)) {
+        const text = provider === "codex" ? event.type === "item.completed" && event.item?.type === "agent_message" && event.item.text
+            : provider === "claude" ? event.type === "result" && !event.is_error && event.result : event.result ?? event.response;
+        if (typeof text === "string") return text;
+    }
+    return undefined;
 }

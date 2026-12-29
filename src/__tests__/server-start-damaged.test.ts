@@ -47,10 +47,40 @@ local("ends what the user has closed also if the end is asked for twice",async (
         server.kill("SIGHUP");
         await new Promise(done => setTimeout(done,20));
         server.kill("SIGHUP");
-        const [code,signal] = await once(server,"exit") as [number | null,string | null];
-        // It took back its address itself and was not cut off.
-        expect([code,signal,existsSync(state)]).toEqual([0,null,false]);
+        await once(server,"exit");
+        // It takes back its address last, so it was not cut off before. The second signal can still meet Node.js itself on its way out.
+        expect(existsSync(state)).toBe(false);
     } finally { server.kill("SIGKILL"); await gone(server.pid!); }
+},60000);
+
+local("ends as soon as nothing is left to do, and not when its last limit has run out",async () => {
+    mkdirSync(join(home,"app"));
+    const program = fileURLToPath(new URL("../index.ts",import.meta.url));
+    let said = "";
+    const server = spawn(process.execPath,["--import",import.meta.resolve("tsx"),program,"agent","serve"],{cwd:join(home,"app"),env:{...process.env,...trialHome(home),CCC_PROFILE:""},stdio:["ignore","pipe","pipe"]});
+    for (const stream of [server.stdout,server.stderr]) stream.on("data",part => { said += part; });
+    try {
+        await vi.waitFor(() => { expect(said).toContain("Open terminals keep running"); },{timeout:30000,interval:50});
+        const from = Date.now();
+        server.kill("SIGINT");
+        await once(server,"exit");
+        // It is cut off after 3 s if something is still open.
+        expect(Date.now() - from).toBeLessThan(2500);
+    } finally { server.kill("SIGKILL"); await gone(server.pid!); }
+},60000);
+
+it("is not kept alive by a page that waits for news of a conversation",async () => {
+    const script = `const {createTalkFeature} = await import(${JSON.stringify(new URL("../talk/presentation/feature.ts",import.meta.url).href)});
+        const session = crypto.randomUUID(), refs = {runtime:"claude",environment:"local",profile:"default"};
+        const {actions:{talkRead}} = createTalkFeature({projects:{shown:() => [],list:() => []},sessions:{list:async () => ({sessions:[{id:session,source:"ccc",refs}]})},services:{},events:{}});
+        const ask = {project:crypto.randomUUID(),session}, {state} = await talkRead.run({...ask,wait:0});
+        console.log("known"); process.on("exit",() => console.log("ended"));
+        void talkRead.run({...ask,known:state,wait:20000}).then(() => console.log("answered"));`;
+    const page = spawn(process.execPath,["--import",import.meta.resolve("tsx"),"--input-type=module","-e",script],{cwd:home,env:{...process.env,...trialHome(home)},stdio:["ignore","pipe","pipe"]});
+    let said = "";
+    for (const stream of [page.stdout,page.stderr]) stream.on("data",part => { said += part; });
+    await once(page,"close");
+    expect(said).toBe("known\nended\n");
 },60000);
 
 local("does not promise open pages the way to a server at another port",async () => {

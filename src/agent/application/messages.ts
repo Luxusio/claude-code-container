@@ -142,6 +142,11 @@ export function createMessages(host: AgentHost, saved: SavedMessages, received: 
             if (list.length) received(to,list.length);
             settle(list,"received");
         },
+        /** Its receiver learned in another way what it says. */
+        needless(to: string, id: string) {
+            const m = records.find(r => r.id === id && r.to === to && r.state === "queued");
+            if (m) { received(to,1); settle([m],"received"); }
+        },
         /** What the receiver says about its own work. */
         report(to: string, id: string, outcome: "processed" | "failed") {
             const m = records.find(r => r.id === id && r.to === to);

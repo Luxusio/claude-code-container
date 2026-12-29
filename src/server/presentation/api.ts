@@ -254,7 +254,8 @@ export function sessionApi(ports: {
         folderBrowse:({path}) => browseFolders(projects.list(true),path),
     };
     let lookedAt = 0;
-    return async (request: unknown): Promise<{status: number; body: unknown}> => {
+    /** `remote`: another computer shows the page that asks. */
+    return async (request: unknown, remote = false): Promise<{status: number; body: unknown}> => {
         // A name that CCC does not know came from outside and is not written to the log.
         const attempt: Attempt = {action:"unknown"};
         try {
@@ -263,6 +264,7 @@ export function sessionApi(ports: {
             if (!feature && !Object.hasOwn(schemas,action)) throw new ServerError("bad-request",
                 "The page asked for something that this server does not offer.");
             attempt.action = action;
+            if (remote && (feature?.here || action === "folderReveal")) throw new ServerError("only-there","Only the page of the computer itself can do this.");
             const input = understood(feature?.input ?? schemas[action as keyof Input],params,attempt);
             if (input && typeof input === "object" && "project" in input && typeof input.project === "string") known(input.project);
             // Nobody waits for this one. It is for whatever looks at the folders next, and that also says if the list cannot be read.

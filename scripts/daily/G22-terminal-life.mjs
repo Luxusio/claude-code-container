@@ -62,7 +62,8 @@ await task("G22","터미널에서 사는 사람",async t => {
         await page.getByRole("button",{name:"사이드바 접기"}).click(); await until(async () => await fills() > before,"vim uses the room of the side bar",5000); await t.picture(page,"vim-wide");
         await page.setViewportSize({width:900,height:500}); await until(async () => (await lines()).length < 30 && (await t.screen(page)).includes("한글 abc"),"vim in a small window",5000); await t.picture(page,"vim-small");
         await page.setViewportSize({width:1360,height:900}); await page.locator("[data-tip^='사이드바']:visible").first().click(); await until(async () => await fills() === before,"vim as before",5000);
-        await screen.click(); await k.press("Control+z"); await t.sees(page,"Stopped"); await enter("fg"); await t.sees(page,"한글 abc"); await enter(":wq"); await prompt();
+        await screen.click(); await k.press("Control+z"); await t.sees(page,/Stopped|suspended/); // bash and zsh
+        await enter("fg"); await t.sees(page,"한글 abc"); await enter(":wq"); await prompt();
         assert.match(readFileSync(join(project,"글.txt"),"utf8"),/^한글 abc$/m);
     });
     await t.also("less and git log turn their pages with the wheel, the keys and a search",async () => {
@@ -75,7 +76,7 @@ await task("G22","터미널에서 사는 사람",async t => {
         await k.type("ab "); await compose(["ㅎ","하","한"],["ㄱ","그","글"]); await k.press("Backspace"); await compose(["ㄱ","구","국"]); await k.press("Enter"); await line("[ab 한국]"); await prompt();
     });
     await t.also("a line that the window broke is copied as one, and a double click takes a word",async () => {
-        await enter("clear; seq -s, 400; echo '가나다라 마바사'"); await line("가나다라 마바사");
+        await enter("clear; seq -s, 400; echo; echo '가나다라 마바사'"); await line("가나다라 마바사"); // On a Mac seq ends without a new line.
         await page.mouse.move(...await cell(0,0)); await page.mouse.down(); await page.mouse.move(...await cell(60,5),{steps:6}); await page.mouse.up(); await t.picture(page,"selected");
         const text = await copied(); assert.ok(text.length > 500 && Array.from({length:400},(_,i) => i + 1).join(",").startsWith(text),JSON.stringify(text));
         await page.mouse.dblclick(...await cell(2,(await lines()).indexOf("가나다라 마바사"))); assert.equal(await copied(),"가나다라");
@@ -89,7 +90,13 @@ await task("G22","터미널에서 사는 사람",async t => {
     await t.also("a program hears every key",async () => {
         await enter("clear; python3 keys.py"); await line("KEYS");
         const keys = {"Alt+b":"1b62","Alt+.":"1b2e","Control+r":"12","Control+w":"17","Control+k":"0b","Control+l":"0c","Control+Space":"00","Control+d":"04","Control+z":"1a","Shift+Tab":"1b5b5a","Control+ArrowLeft":"1b5b313b3544","F5":"1b5b31357e","Alt+Backspace":"1b7f","Escape":"1b"};
-        for (const key of Object.keys(keys)) { await k.press(key); await delay(80); }
+        // On a Mac, Option with a letter writes another letter, as in its own Terminal.
+        const letters = process.platform === "darwin" ? {"Alt+b":["∫","KeyB",66],"Alt+.":["≥","Period",190]} : {};
+        for (const [key,[text]] of Object.entries(letters)) keys[key] = Buffer.from(text).toString("hex");
+        for (const key of Object.keys(keys)) {
+            if (!letters[key]) await k.press(key); else { const [text,code,windowsVirtualKeyCode] = letters[key], event = {key:text,code,windowsVirtualKeyCode,modifiers:1}; await ime.send("Input.dispatchKeyEvent",{type:"keyDown",text,...event}); await ime.send("Input.dispatchKeyEvent",{type:"keyUp",...event}); }
+            await delay(80);
+        }
         await until(async () => (await heard()).length === Object.keys(keys).length,"all keys",5000).catch(() => undefined); const got = await heard();
         await k.type("q"); await prompt(); assert.deepEqual(got,Object.values(keys));
     });

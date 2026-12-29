@@ -2,7 +2,7 @@
 import { strict as assert } from "node:assert";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { delay, task, until } from "./kit.mjs";
+import { delay, task, until, windows } from "./kit.mjs";
 
 await task("A7","Codex를 처음 열기",async t => {
     const project = t.folder("가게 shop",{git:true,files:{".codex/hooks.json":JSON.stringify({hooks:{Stop:[{hooks:[{type:"command",command:"echo hi"}]}]}})}});
@@ -12,7 +12,7 @@ await task("A7","Codex를 처음 열기",async t => {
     mkdirSync(join(t.home,".codex"),{recursive:true}); writeFileSync(join(t.home,".codex/version.json"),JSON.stringify({latest_version:"99.0.0",last_checked_at:new Date().toISOString()}));
     const server = await t.serve(project), {open} = await t.browser(), page = await open(server.url);
     const screen = page.locator('[data-panel="session"] .term-screen:not([hidden])'), field = page.locator(".term").getByLabel("세션에 할 말");
-    const folder = page.getByText("Codex가 이 폴더를 믿어도 되는지 묻습니다"), hooks = page.getByText("Codex가 훅을 실행해도 되는지 묻습니다");
+    const folder = page.getByText("Codex가 이 폴더를 믿어도 되는지 묻습니다"), sandbox = page.getByText("Codex가 이 컴퓨터를 어떻게 보호할지 묻습니다"), hooks = page.getByText("Codex가 훅을 실행해도 되는지 묻습니다");
     const press = async key => { await delay(700); await screen.click({position:{x:300,y:20}}); await page.keyboard.press(key); };
     await t.step("the first question is about the folder, not about an update, and is explained",async () => {
         await t.session(page,"가게 shop","codex"); await folder.waitFor(); await delay(300); await t.picture(page,"folder");
@@ -20,7 +20,13 @@ await task("A7","Codex를 처음 열기",async t => {
     });
     await t.step("a folder that is not trusted stays so",async () => { await press("Control+c"); await folder.waitFor({state:"hidden"}); assert.equal(trusted(),false); await t.picture(page,"left"); });
     await t.step("a trusted one leads to the question about its hooks",async () => {
-        await t.session(page,"가게 shop","codex"); await folder.waitFor(); await press("Enter"); await hooks.waitFor(); await delay(300); await t.picture(page,"hooks");
+        await t.session(page,"가게 shop","codex"); await folder.waitFor(); await press("Enter");
+        // Windows only, once: Codex asks for a sandbox after its first question about the hooks. Without one it would ask before every change of a file.
+        if (windows) {
+            await hooks.waitFor(); await press("3"); await sandbox.waitFor(); await delay(300); await t.picture(page,"sandbox"); await press("2"); await press("Enter");
+            await until(() => /^sandbox = "unelevated"/m.test(readFileSync(config,"utf8")),"Codex keeps the answer"); await sandbox.waitFor({state:"hidden"});
+        }
+        await hooks.waitFor(); await delay(300); await t.picture(page,"hooks");
         assert.equal(trusted(),true);
     });
     await t.step("the user can look at the hooks first and go on to the conversation",async () => {

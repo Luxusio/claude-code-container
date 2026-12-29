@@ -1,5 +1,6 @@
 import type { App } from "../app/contract";
 import { explain } from "../app/errors";
+import { holds } from "../app/search";
 import { button, dialog, h, input, loading, notice, row, type Option } from "../ui";
 import type { JsonObject } from "./model";
 
@@ -50,7 +51,7 @@ export function pick(title: string, from: string, given: JsonObject, names: Name
         search.classList.add("auto-find");
         const again = button("새로고침",() => load(0),{kind:"quiet"});
         function show() {
-            const wanted = search.value.trim().toLowerCase(), found = options.filter(o => o.label.toLowerCase().includes(wanted));
+            const wanted = search.value.trim(), found = options.filter(o => holds(o.label,wanted));
             list.replaceChildren(...found.slice(0,most).map(o => row({title:o.label,open:() => close(o.value)})),
                 ...(found.length > most ? [h("p",{class:"ui-quiet"},`${found.length - most}개가 더 있습니다. 이름을 적어 좁히세요.`)] : []),
                 ...(found.length ? [] : [h("p",{class:"ui-quiet"},options.length ? "맞는 이름이 없습니다." : "고를 것이 없습니다.")]));

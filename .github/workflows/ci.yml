@@ -1,22 +1,25 @@
 name: CI
-on: push
-permissions:
-  contents: read
+on: {push: {branches: [claude/try-broker-windows]}}
+permissions: {contents: read}
 jobs:
-  try:
-    strategy:
-      fail-fast: false
-      matrix:
-        n: [1, 2]
+  look:
+    strategy: {fail-fast: false, matrix: {sandbox: [as-it-is, allowed]}}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: {node-version: 24, cache: npm}
+      - run: npm ci
       - run: |
-          sudo apt-get update
-          sudo apt-get install -y podman uidmap slirp4netns fuse-overlayfs
-          df -h / | tail -1
-          set -o pipefail
-          podman build -t ccc -f Containerfile . 2>&1 | while IFS= read -r line; do printf 'AT %(%H:%M:%S)T %s\n' -1 "$line"; done
-      - if: always()
-        run: df -h / | tail -1
+          mkdir -p "$RUNNER_TEMP/pw" && cd "$RUNNER_TEMP/pw"
+          npm init -y > /dev/null
+          npm install playwright-core
+          npx playwright-core install --with-deps chromium
+          echo "PW=$RUNNER_TEMP/pw/node_modules/playwright-core" >> "$GITHUB_ENV"
+          echo "BIN=$(node -p "require('playwright-core').chromium.executablePath()")" >> "$GITHUB_ENV"
+      - if: matrix.sandbox == 'allowed'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: node scripts/real-tests/borrow-page.mjs
+      - if: matrix.sandbox == 'allowed'
+        run: node scripts/real-tests/web-panels.cjs && node scripts/real-tests/dashboard-failures.mjs && node scripts/real-tests/messages-delegation.mjs

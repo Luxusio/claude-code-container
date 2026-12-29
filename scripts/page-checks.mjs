@@ -7,7 +7,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 
 const all = `account-page account-panel assistant-page assistant-repeat automation-ask automation-blocks automation-page automation-panel automation-setup automation-share
-automation-slow automation-start boards dashboard-changes dashboard-failures dashboard-page dashboard-panels dashboard-widgets environment-page environment-panel failure-page
+automation-slow automation-start boards borrow-page dashboard-changes dashboard-failures dashboard-page dashboard-panels dashboard-widgets environment-page environment-panel failure-page
 first-question git-copies git-direct git-faults git-page git-panel git-review git-simple git-trust hidden-child-processes home-apps home-page homes messages-delegation
 messages-folders messages-page messages-panel messages-projects messages-unsaved page-faults page-moves page-steady panel-connection panel-late past-talks plugin-cards
 plugin-install plugin-page repository-lists repository-panel repository-removal session-close session-loose session-talk sessiontree-page system-page-build system-slow-git

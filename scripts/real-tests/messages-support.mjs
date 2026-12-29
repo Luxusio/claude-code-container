@@ -5,7 +5,7 @@ import { once } from "node:events";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { trialHome } from "./trial-home.cjs";
+import { trialHome, trustFolders } from "./trial-home.cjs";
 
 const dist = join(process.cwd(),"dist");
 export const alive = pid => { try { process.kill(pid,0); return true; } catch { return false; } };
@@ -70,6 +70,7 @@ export async function sandbox(run) {
     const env = {...trialHome(home),CCC_PROGRAM_FOLDERS:"given",PATH:bin + ":/usr/bin:/bin:/usr/sbin:/sbin",SHELL:"/bin/sh",LANG:"en_US.UTF-8",CCC_AUTOMATION:process.env.CCC_AUTOMATION ?? "1",CCC_PROFILE:"default",CCC_DEVICE_BROKER_AUTO_START:"0",DOCKER_HOST:"unix://" + home + "/no-docker.sock"};
     const root = join(home,"work/app");
     mkdirSync(root,{recursive:true});
+    trustFolders(home,root,join(home,"work/lib"));
     async function serve() {
         const child = spawn(process.execPath,[join(dist,"index.js"),"agent","serve"],{cwd:root,env,stdio:["ignore","pipe","pipe"]});
         servers.add(child);
@@ -115,19 +116,19 @@ export function terminals(current, project) {
         const target = {project,id,client};
         await current().api("sessionClaim",target);
         const typed = [];
-        const until_ = (pattern,what = String(pattern)) => until(async () => {
+        const until_ = (pattern,what = String(pattern),timeout) => until(async () => {
             const part = await current().api("sessionRead",{...target,after:cursor,wait:100});
             output += part.data; cursor = part.cursor;
             const found = pattern.exec(output);
             if (found) output = output.slice(found.index + found[0].length);
             return found;
-        },(name ?? id) + " output " + what);
+        },(name ?? id) + " output " + what,timeout);
         const t = {id,name,typed,wait:until_,
             async type(data) { typed.push(data); await current().api("sessionInput",{...target,data}); },
             /** Everything the terminal shows between << and >> as the answer to one line. */
-            async line(text) { await t.type(text + "\r"); return (await until_(/<<((?!ready).*?)>>/s,text))[1].replace(/\r?\n/g,""); },
-            async tool(tool,input) {
-                const answer = (await t.line("!" + tool + " " + JSON.stringify(input))).slice(tool.length + 1);
+            async line(text, timeout) { await t.type(text + "\r"); return (await until_(/<<((?!ready).*?)>>/s,text,timeout))[1].replace(/\r?\n/g,""); },
+            async tool(tool,input,timeout) {
+                const answer = (await t.line("!" + tool + " " + JSON.stringify(input),timeout)).slice(tool.length + 1);
                 if (answer.startsWith("refused ")) throw new Error(answer.slice(8));
                 return JSON.parse(answer);
             },

@@ -102,9 +102,10 @@ export async function commits(repo: Repository, args: string[], count = 50): Pro
 
 /** One page of the history. `id` names the history that the page already shows. */
 export async function graphPage(repo: Repository, {graph:wanted,scope = "all",from,count,locate}: {graph?: string; scope?: "all" | "head"; from: number; count: number; locate?: string}): Promise<GraphPage> {
-    let graph = wanted ? graphs.find(g => g.id === wanted) : undefined;
+    let graph = wanted ? graphs.find(g => g.id === wanted) : undefined, head: string | undefined;
     if (!graph) {
         const start = await tips(repo,scope);
+        head = start.head ?? "";
         graph = await build(repo,digest(repo.common,scope,start.head ?? "",...start.from,"stashes",...start.stashes),start);
     }
     const at = locate ? position(graph,locate) : undefined;
@@ -117,7 +118,7 @@ export async function graphPage(repo: Repository, {graph:wanted,scope = "all",fr
         if (i >= from) rows.push({sha,parents,...placed});
     }
     const [details,names] = await Promise.all([info(repo,rows.map(r => r.sha)),labels(repo)]);
-    return {graph:graph.id,total:graph.total,capped:graph.capped,from,...(at === undefined ? {} : {at}),...(graph.work === undefined ? {} : {work:graph.work}),...(wanted && wanted !== graph.id ? {reset:true} : {}),
+    return {graph:graph.id,total:graph.total,capped:graph.capped,from,...(head === undefined ? {} : {head}),...(at === undefined ? {} : {at}),...(graph.work === undefined ? {} : {work:graph.work}),...(wanted && wanted !== graph.id ? {reset:true} : {}),
         rows:rows.map(r => ({...r,...(details.get(r.sha) ?? {subject:"",author:"",at:0}),refs:names.get(r.sha) ?? []}))};
 }
 async function labels(repo: Repository) {
@@ -146,8 +147,21 @@ export async function search(repo: Repository, words: string): Promise<CommitInf
 }
 
 const fileLimit = 2000;
+interface Compared {files: FileChange[]; truncated: boolean}
+/** The last answers, by repository and commits. To find renamed files takes long after 3,000 commits, and a change asks for them in its preview and once more when it runs. */
+const compared = new Map<string,Promise<Compared>>(), keptAnswers = 8;
 /** Files that differ between two commits. Without `from`, everything in `to`. */
-export async function compare(repo: Repository, from: string | undefined, to: string): Promise<{files: FileChange[]; truncated: boolean}> {
+export function compare(repo: Repository, from: string | undefined, to: string): Promise<Compared> {
+    // Only the content of a whole ID stays the same.
+    if (![from,to].every(id => /^[0-9a-f]{40,64}$/.test(id ?? ""))) return comparison(repo,from,to);
+    const key = [repo.commonDir,from,to].join("\0"), answer = compared.get(key) ?? comparison(repo,from,to);
+    compared.delete(key);
+    compared.set(key,answer);
+    if (compared.size > keptAnswers) compared.delete(compared.keys().next().value!);
+    answer.catch(() => { if (compared.get(key) === answer) compared.delete(key); });
+    return answer;
+}
+async function comparison(repo: Repository, from: string | undefined, to: string): Promise<Compared> {
     const base = from ?? (await maybe(repo,["hash-object","-t","tree","--stdin"],{input:""}))!;
     const look = (renames: string, codes: number[]) => read(repo,["diff-tree","-r","-z","--name-status",renames,"--no-ext-diff","--end-of-options",base,to],{limit:2 * 1024 * 1024,codes});
     // To find a renamed file Git reads the content, and a clone made without it (`--filter=blob:none`) may not have that yet.

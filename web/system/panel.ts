@@ -20,11 +20,11 @@ const logins: Record<State["login"], string> = {
     on:"다음 로그인부터 CCC 서버가 자동으로 시작됩니다. 지금 실행 중인 서버는 그대로 둡니다.",
     off:"꺼져 있습니다. 필요할 때 프로젝트 폴더에서 ccc agent serve로 시작합니다.",
     other:"다른 위치에 설치된 CCC를 시작하도록 저장되어 있습니다. 껐다가 다시 켜면 지금 CCC로 바뀝니다.",
-    blocked:"macOS 시스템 설정에서 꺼져 있습니다. 껐다가 다시 켜거나 시스템 설정의 로그인 항목을 확인하세요.",
+    blocked:"컴퓨터의 시작 프로그램 설정에서 꺼져 있습니다. 껐다가 다시 켜세요.",
     stale:"저장된 Node.js가 없어져 다음 로그인에 시작되지 않습니다. 껐다가 다시 켜면 지금 Node.js로 바뀝니다.",
     outdated:"다음 로그인부터 자동으로 시작되지만, 저장된 Docker나 AI 도구의 위치가 지금과 다릅니다. 껐다가 다시 켜면 지금 위치로 바뀝니다.",
     unknown:"현재 설정을 읽지 못했습니다.",
-    unsupported:"이 운영체제에서는 아직 지원하지 않습니다.",
+    unsupported:"이 컴퓨터에는 로그인할 때 프로그램을 시작하는 systemd가 없습니다. 컴퓨터를 켠 뒤 ccc agent serve로 시작하세요.",
 };
 function duration(milliseconds: number) {
     const minutes = Math.max(0,Math.floor(milliseconds / 60000)), hours = Math.floor(minutes / 60), days = Math.floor(hours / 24);
@@ -195,31 +195,43 @@ export const mount: PanelModule["mount"] = (root, app) => {
         if (!state || busy) return;
         busy = true;
         draw();
-        await server.during(() => replaceServer(state));
+        const done = await server.during(() => replaceServer(state));
         busy = false;
         draw();
+        // The version below is that of the new server now, and no longer the one of before.
+        if (done) { if (visible) say(done); else clear(); }
     }
-    async function replaceServer({id,release,sessions,update,ended}: State) {
+    /** Gives what to say once the new server was read. Everything else it says itself. */
+    async function replaceServer({id,release,sessions,update,ended}: State): Promise<string | undefined> {
         const text = (sessions.length ? "실행 중인 세션 " + sessions.length + "개는 계속됩니다. " : "")
             + "이 화면은 잠시 끊겼다가 다시 연결됩니다."
             + (update && !sessions.length && ended ? " 끝난 세션의 화면 기록은 지워질 수 있습니다." : "");
-        if (!await app.confirm({title:"서버를 다시 시작할까요?",text,action:"다시 시작"})) return;
+        if (!await app.confirm({title:"서버를 다시 시작할까요?",text,action:"다시 시작"})) return undefined;
         say("다시 시작하는 중입니다.");
         // The footer tells wherever the user is that the server is gone, and that it is back.
         const run = (send: Send) => createIntent().run(id,requestId => send("systemRestart",{requestId}));
         try { await app.change({about:"서버 다시 시작",done:() => undefined,run}); }
-        catch (error) { if (!lost(error)) return failed(error); }
+        catch (error) {
+            if (!lost(error)) {
+                failed(error);
+                return undefined;
+            }
+        }
         let next: State | undefined;
         for (const end = Date.now() + 40000; Date.now() < end && visible; await pause(500)) {
             next = await app.request<State>("systemState").catch(() => undefined);
             if (next && next.id !== id) break;
         }
-        if (!visible) return clear();
+        if (!visible) {
+            clear();
+            return undefined;
+        }
         if (next) told = next.id;
         const newer = next && next.release !== release ? " 새 버전의 화면을 쓰려면 이 페이지를 새로고침하세요." : "";
-        if (next && next.id !== id) return say("서버를 다시 시작했습니다." + newer);
-        if (next) return tell({kind:"state",title:"서버가 바뀌지 않았습니다",text:"지금 서버는 계속 실행 중입니다."});
-        tell({kind:"unsure",title:"서버가 다시 연결되지 않습니다",text:startAgain + " 그리고 출력된 링크를 여세요. 세션은 계속 실행 중입니다."});
+        if (next && next.id !== id) return "서버를 다시 시작했습니다." + newer;
+        if (next) tell({kind:"state",title:"서버가 바뀌지 않았습니다",text:"지금 서버는 계속 실행 중입니다."});
+        else tell({kind:"unsure",title:"서버가 다시 연결되지 않습니다",text:startAgain + " 그리고 출력된 링크를 여세요. 세션은 계속 실행 중입니다."});
+        return undefined;
     }
     return reading.panel({
         setVisible(next) { visible = next; },

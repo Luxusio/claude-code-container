@@ -85,6 +85,14 @@ it("makes a tag only under a free and valid name", async () => {
     await expect(f.preview({kind:"tag-create",name:"a..b",from:at})).rejects.toMatchObject({code:"invalid-name"});
 });
 
+it.runIf(process.platform === "linux")("says in plain words that a Korean name is too long for the disk", async () => {
+    const at = save("a","1\n"), long = "가".repeat(100), refusal = {code:"invalid-name",message:expect.stringContaining("한글은 80자") as string};
+    await expect(f.go({kind:"branch-create",name:long,from:at})).rejects.toMatchObject(refusal);
+    await expect(f.go({kind:"tag-create",name:long,from:at})).rejects.toMatchObject(refusal);
+    await f.go({kind:"branch-create",name:"가".repeat(80),from:at});
+    await expect(f.go({kind:"branch-rename",branch:"refs/heads/" + "가".repeat(80),name:long})).rejects.toMatchObject(refusal);
+});
+
 it("takes a stash out of the list only once it is applied completely", async () => {
     save("a","1\n");
     const put = async (text: string) => {

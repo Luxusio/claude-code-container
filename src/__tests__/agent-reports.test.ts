@@ -34,6 +34,12 @@ it("asks about a task that stopped again if the question could not be stored", a
     expect(registry.notifications()).toMatchObject([{kind:"input",own:true,status:"new"}]);
 });
 
+it("shows the user a task without a result each time it stops, also one that went on for its jobs", async () => {
+    const {registry,id} = await working(), open = () => registry.notifications().filter(n => n.status === "new").length;
+    registry.stopping(id,false,undefined,fits); registry.stopping(id,false,undefined,fits); expect(open()).toBe(1);
+    for (let i = 0; i < 3; i++) { registry.heard(id,"UserPromptSubmit"); expect(open()).toBe(0); registry.stopping(id,false,undefined,fits); expect(open()).toBe(1); }
+});
+
 it("tells an agent that stops to read an answer that is too long to be handed over, once", async () => {
     const {registry,id} = await working("codex"), question = registry.attention(id,"input","무엇을 할까요?");
     expect(registry.stopping(id,false,undefined,fits)).toEqual({wait:question});
@@ -169,7 +175,7 @@ it("gives Claude a path as words, and says before anything is sent that a comman
 it("tells tasks and decisions each for itself, and notes only what went out", async () => {
     const heard: string[] = [], long = "일".repeat(9000);
     let tasks = long;
-    const {host,post} = await serve({tasks:{tools() {},briefing:() => tasks},threads:{tools() {},wakes:() => false,briefing:(_s,_first,room) => { if (!room("결정")) return undefined; heard.push("결정"); return "결정"; }}});
+    const {host,post} = await serve({tasks:{tools() {},briefing:() => tasks},threads:{tools() {},wakes:() => false,goesOn:() => false,briefing:(_s,_first,room) => { if (!room("결정")) return undefined; heard.push("결정"); return "결정"; }}});
     try {
         const {key} = host.open("codex"), prompt = async () => (await (await post(key,"/inbox",{confirm:true})).json() as {context: string}).context;
         expect(await prompt()).toBe("결정");

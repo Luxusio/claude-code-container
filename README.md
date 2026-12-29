@@ -424,7 +424,7 @@ ccc runtime                # e.g. runtime=podman version=5.2.3 flavor=podman-roo
 - **Podman socket** (opt-in only): `$XDG_RUNTIME_DIR/podman/podman.sock` (rootless) or
   `/run/podman/podman.sock` (rootful) is substituted for `/var/run/docker.sock`
   on the host side; containers still see `/var/run/docker.sock`. Start it
-  with `systemctl --user start podman.socket` if tools inside the container
+  with `systemctl --user enable --now podman.socket` if tools inside the container
   need to talk to the runtime. Override the path with
   `CCC_RUNTIME_SOCKET=/custom/socket` when needed.
 

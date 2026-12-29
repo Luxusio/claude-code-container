@@ -4,7 +4,7 @@ A feature owns `src/<area>` and `web/<area>`. It connects at three points and ed
 
 | Point | File | Rule |
 | --- | --- | --- |
-| Requests | `src/<area>/presentation/feature.ts` | Export the factory that `src/server/composition/features.ts` already lists. Each action has a zod schema. Names start with the area prefix, such as `gitCommit`. |
+| Requests | `src/<area>/presentation/feature.ts` | Export the factory that `src/features.ts` already lists. Each action has a zod schema. Names start with the area prefix, such as `gitCommit`. |
 | Services | `src/server/presentation/services.ts` | Set your own field of `context.services`. Read another field when you use it and handle its absence. |
 | Panel | `web/<area>/panel.ts` | Export `mount` from `web/app/contract.ts`. The page loads it when first shown. |
 

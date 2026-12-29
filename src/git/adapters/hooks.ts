@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { clear, slashes, within } from "./files.js";
+import { clear, namedFrom, slashes, within } from "./files.js";
 import type { Setting, Settings } from "./settings.js";
 
 /** Every hook that Git looks for by name while it works here. */
@@ -213,8 +213,10 @@ export const pointers = ["HEAD","ORIG_HEAD","CHERRY_PICK_HEAD","REVERT_HEAD","RE
 /** What Git starts instead of a program: `line` runs that one with the variables that Git itself would give, and begins with what it is given. */
 export function starter(line: (start: string) => string, {place,common,directory,cwd,state}: Surroundings) {
     const at = quoted(slashes(place)), to = quoted(slashes(common)), its = quoted(slashes(directory)), main = directory === common && basename(common) === ".git" ? quoted(slashes(dirname(common))) : undefined;
-    const private_ = state && quoted(slashes(state));
+    const private_ = state && quoted(slashes(state)), given = slashes(namedFrom(cwd,state ?? directory));
     return ["#!/bin/sh","unset GIT_COMMON_DIR " + Object.keys(alsoInside("")).join(" "),...(state ? itsOwn() : []),
+        // Git was given a long path in another way (process.ts). A program that works elsewhere needs the whole one.
+        ...(given === slashes(state ?? directory) ? [] : [`case $GIT_DIR in ${quoted(given)}) GIT_DIR=${private_ ?? its};; esac`]),
         ...(private_ ? [`case $GIT_DIR in ${private_}) GIT_DIR=${its};; esac`,`case $GIT_INDEX_FILE in ${private_}/index) GIT_INDEX_FILE=${its}/index;; esac`] : []),
         // The path from the top of the working copy, as Git gives it there. In another repository it then names the one of that.
         ...(main && dirname(common) === cwd ? [`case $GIT_INDEX_FILE in ${its}/index) GIT_INDEX_FILE=.git/index;; esac`] : []),

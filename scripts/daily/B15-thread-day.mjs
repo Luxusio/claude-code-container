@@ -1,4 +1,5 @@
 // B15: a long day with one main conversation and ten threads, Claude and Codex mixed. Every message is there once and in order, every end is told once.
+import { leaveNone } from "./containers.mjs";
 import { strict as assert } from "node:assert";
 import { delay, task, until } from "./kit.mjs";
 
@@ -118,8 +119,10 @@ await task("B15","스레드 열 개와 보내는 하루",async t => {
         const before = toldOf("결제"); await say("전해: 결제: 금액 고치기");
         await until(() => toldOf("결제") === before + 1,"its second end"); await shot("more");
     });
+    // The program that a session consists of. That of Codex is the one of CCC, which starts an app server and a screen.
+    const program = {claude:/(?:^|[/\\ ])claude(?:\.exe)?"?(?: |$)/,codex:/[/\\]codex-link[/\\]run\.mjs/};
     for (const title of ["오래 후기","오래 검색"]) await t.also("the program of " + title + " ends right after its start: the message says so and can be sent again",async () => {
-        const text = title + " 다시 볼까요", tools = () => t.programs().filter(p => new RegExp("(?:^|[/\\\\ ])" + toolOf[title] + "(?:\\.exe)?\"?(?: |$)").test(p.command)).map(p => p.pid);
+        const text = title + " 다시 볼까요", tools = () => t.programs().filter(p => program[toolOf[title]].test(p.command)).map(p => p.pid);
         const all = tools().length; await doing(title,"close"); await delay(500);
         // It asks only if something of the session was not looked at yet.
         if (await page.locator("dialog[open]").isVisible()) await page.locator("dialog[open]").getByRole("button",{name:"닫기",exact:true}).last().click();
@@ -127,12 +130,22 @@ await task("B15","스레드 열 개와 보내는 하루",async t => {
         await until(() => tools().length < all,"its program ends",35000).catch(() => undefined); await show(title); await shot("closed"); const before = new Set(tools());
         await type(words,text); tell(title,text);
         const [pid] = await until(() => { const fresh = tools().filter(p => !before.has(p)); return fresh.length && fresh; },"its program"); process.kill(pid,"SIGKILL");
-        const again = beside.getByRole("button",{name:"다시 보내기"}); await again.waitFor(); await shot("died");
+        const again = beside.getByRole("button",{name:"다시 보내기"}); await again.waitFor(); await shot("died"); await beside.getByText(/프로그램이 끝났습니다 \(종료 코드 \d+\)/).waitFor({timeout:1000});
         assert.equal(await beside.getByText("보내는 중").count(),0); await again.click(); await answered(title,text); await shot("said-again");
+    });
+    await t.also("the app server of Codex ends beside its screen: the session ends too, and the next words go on with the conversation",async () => {
+        const title = "오래 검색", text = "서버가 죽은 뒤에도 되나요", of = words => t.programs().filter(p => words.test(p.command)).map(p => p.pid), servers = () => of(/[\\/]codex(?:\.exe)?"? app-server .*--ws-auth/), screens = () => of(/[\\/]codex(?:\.exe)?"? .*--remote-auth-token-env/);
+        // The one of this thread is started anew.
+        const all = servers().length; await doing(title,"close"); await delay(500); if (await page.locator("dialog[open]").isVisible()) await page.locator("dialog[open]").getByRole("button",{name:"닫기",exact:true}).last().click();
+        await until(() => servers().length < all,"its server ends",35000).catch(() => undefined); const before = new Set([...servers(),...screens()]), fresh = pids => pids.filter(p => !before.has(p));
+        await goOn(title,"잘 되나요"); await answered(title,"잘 되나요"); await stop.waitFor({state:"hidden"});
+        assert.equal(fresh(servers()).length,1); assert.ok(fresh(screens()).length); process.kill(fresh(servers())[0],"SIGKILL");
+        await until(() => !fresh(screens()).length,"its screen ends too",10000); await delay(1000); await shot("server-died"); assert.equal(await side.getByText(/답변 필요|승인이나 답변/).count(),0);
+        await goOn(title,text); await answered(title,text); await shot("goes-on");
     });
     await t.step("everything is there once and in order, and nothing is on its way",async () => {
         for (const [title,texts] of Object.entries(said)) {
-            await show(title); await delay(500);
+            await show(title); await its.locator(".talk-bubble").first().waitFor({timeout:10000}); await delay(500);
             const bubbles = (await its.locator(".talk-bubble").allInnerTexts()).map(b => b.trim().split("\n")[0]);
             assert.deepEqual(bubbles,texts,title); assert.equal(await beside.getByText(/보내는 중|보내지 못했습니다|끝나면 전달/).count(),0,title);
             for (const text of texts) assert.equal(given(title,text),1,title + ": " + text);
@@ -140,5 +153,5 @@ await task("B15","스레드 열 개와 보내는 하루",async t => {
         assert.equal(await main.getByText(/보내는 중|보내지 못했습니다|끝나면 전달/).count(),0); await shot("end");
         for (const title of Object.keys(said)) assert.equal(toldOf(title),title === "결제" ? 2 : 1,"the ends of " + title + "\n" + reports.join("\n---\n"));
     });
-    await server.stop();
+    await server.stop(); leaveNone(t.home);
 },{claude,codex});

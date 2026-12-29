@@ -4,6 +4,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { computerStore, identityStore } from "../server/composition/computer-store.js";
 import { z } from "zod";
 import "../account/adapters/store.js";
 import * as queue from "../agent/adapters/queue-file.js";
@@ -18,6 +19,7 @@ import { fileRuns } from "../automation/adapters/run-store.js";
 import * as automation from "../automation/adapters/state.js";
 import "../automation/adapters/webhook.js";
 import { startStore } from "../board/adapters/store.js";
+import { browserStore, noteStore, phoneStore } from "../borrow/adapters/store.js";
 import { documentStore } from "../dashboard/adapters/store.js";
 import * as environment from "../environment/adapters/state.js";
 import "../git/adapters/points.js";
@@ -54,9 +56,11 @@ vi.mock("../server/adapters/json-store.js",async original => {
 const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", now = () => 0, report = (error: unknown) => { throw error; };
 /** Stores that exist only once somebody asks for them. The others are made when their source is loaded. */
 function makeStores() {
-    for (const make of [appletStore,proposalStore,automation.ruleStore,automation.sessionStore,automation.beforeStore,startStore,documentStore,environment.settingsStore,
+    for (const make of [appletStore,proposalStore,automation.ruleStore,automation.sessionStore,automation.beforeStore,startStore,browserStore,noteStore,phoneStore,documentStore,environment.settingsStore,
         environment.operationStore,environment.requestStore,noticeStore,integration.settingsStore,integration.roomStore,integration.recordStore,integration.secretStore,
         plugin.stateStore,plugin.secretStore,runningServers,nativeStore,archivedTalks,closedSessions,laterArchives,restoredSessions,readOperations]) make();
+    computerStore();
+    identityStore();
     assistantState(0);
     taskStore(id);
     threadStore(id);

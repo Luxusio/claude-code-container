@@ -235,7 +235,7 @@ it("notices imports that go up and circles", () => {
 });
 
 it("names the pages as the user knows them", () => {
-    expect(panels.filter(p => p.entry === "page" && !p.within).map(p => p.title)).toEqual(["홈"]);
+    expect(panels.filter(p => p.entry === "page" && !p.within && !p.hidden).map(p => p.title)).toEqual(["홈"]);
     expect(panels.filter(p => p.within).map(p => [p.title,p.within]).sort()).toEqual([["대시보드","home"],["알림","home"],["자동화","home"],["작업","home"]]);
     // It belongs to a session. The page about all of them is reached from the dashboard.
     expect(panels.filter(p => p.overview).map(p => [p.title,p.entry])).toEqual([["세션 관계","session"]]);

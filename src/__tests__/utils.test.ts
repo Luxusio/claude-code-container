@@ -444,9 +444,9 @@ describe('collectForwardedEnv', () => {
     });
 
     it('keeps the proxy of the user away from connections to this computer', () => {
-        const local = '127.0.0.1,::1,localhost,host.docker.internal', of = (env: NodeJS.ProcessEnv) => Object.fromEntries(collectForwardedEnv(env).forwarded);
+        const local = '127.0.0.1,::1,[::1],localhost,host.docker.internal', of = (env: NodeJS.ProcessEnv) => Object.fromEntries(collectForwardedEnv(env).forwarded);
         expect(of({ HTTP_PROXY: 'http://proxy:1' })).toEqual({ HTTP_PROXY: 'http://proxy:1', NO_PROXY: local, no_proxy: local });
-        expect(of({ https_proxy: 'http://proxy:1', NO_PROXY: '.corp, localhost' })).toMatchObject({ NO_PROXY: '.corp,localhost,127.0.0.1,::1,host.docker.internal', no_proxy: '.corp,localhost,127.0.0.1,::1,host.docker.internal' });
+        expect(of({ https_proxy: 'http://proxy:1', NO_PROXY: '.corp, localhost' })).toMatchObject({ NO_PROXY: '.corp,localhost,127.0.0.1,::1,[::1],host.docker.internal', no_proxy: '.corp,localhost,127.0.0.1,::1,[::1],host.docker.internal' });
         expect(of({ ALL_PROXY: 'http://proxy:1', no_proxy: '*' })).toMatchObject({ NO_PROXY: '*', no_proxy: '*' });
         for (const env of [{ NO_PROXY: '.corp' }, { HTTP_PROXY: '' }]) expect(of(env)).toEqual(env);
     });

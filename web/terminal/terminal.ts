@@ -5,11 +5,12 @@ import "@xterm/xterm/css/xterm.css";
 import "./terminal.css";
 import { openTabs } from "../app/client";
 import type { App, RequestError } from "../app/contract";
-import { isLetter, windows } from "../app/keys";
+import { isLetter, mac, windows } from "../app/keys";
 import { ask } from "../app/questions";
 import { onTheme } from "../app/theme";
+import { openPage } from "../app/within";
 import { h, type NoticeContent } from "../ui";
-import { automaticAnswer, createInput, droppedPath, isImage, lineAfter, movedMouse, pastedContent, pastedText, type Line } from "./input";
+import { automaticAnswer, byWord, createInput, droppedPath, isImage, lineAfter, movedMouse, pastedContent, pastedText, type Line } from "./input";
 import { inputProblem, readProblem, withDropped } from "./texts";
 import { terminalTheme } from "./theme";
 
@@ -44,7 +45,7 @@ const askEvery = 4000;
 /** A program chose the text of the link, so the user sees where it leads. xterm would ask in English, and its way to open a page fails in the desktop app. */
 async function openLink(address: string, signal: AbortSignal) {
     const {href} = new URL(address);
-    if (await ask({title:"링크를 열까요?",text:"터미널의 프로그램이 표시한 주소입니다.\n" + href,action:"열기",signal})) window.open(href,"_blank","noopener,noreferrer");
+    if (await ask({title:"링크를 열까요?",text:"터미널의 프로그램이 표시한 주소입니다.\n" + href,action:"열기",signal})) openPage(href);
 }
 const wait = (ms: number) => new Promise<void>(done => setTimeout(done,ms));
 
@@ -128,7 +129,8 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         },
         ask:() => { abort?.abort(); schedule(0); },
     });
-    term.onData(data => {
+    term.onData(key => {
+        const data = mac ? byWord(key) : key;
         // A composition without a text ends with an empty input. The server refuses that, and the keys behind it would be lost with it.
         if (!data) return;
         const tellsCursor = cursorAsked;

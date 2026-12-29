@@ -12,7 +12,9 @@ await task("G24","꼬인 Git 풀기",async t => {
     const put = (name, text) => { mkdirSync(dirname(at(name)),{recursive:true}); writeFileSync(at(name),text); }, read = name => readFileSync(at(name),"utf8").replaceAll("\r\n","\n");
     const save = (name, text, message) => { put(name,text); git("add","-A"); git("commit","-qm",message); return git("rev-parse","HEAD"); };
     /** A command that Git is meant to stop in. */
-    const stops = (...args) => assert.throws(() => git(...args)), stashes = () => git("stash","list").split("\n").filter(Boolean).length;
+    const stops = (...args) => assert.throws(() => git(...args));
+    /** How many there are. Git fails if the page takes the last one away while it lists them. */
+    const stashes = () => { try { return git("stash","list").split("\n").filter(Boolean).length; } catch (error) { if (existsSync(at(".git/refs/stash"))) throw error; return 0; } };
     t.git(remote,"init","-q","--bare","-b","main"); git("remote","add","origin",remote); git("push","-qu","origin","main");
     for (let i = 2; i < 6; i++) { writeFileSync(join(source,"가.md"),i + "\n"); t.git(source,"commit","-qam","큰 " + i); }
 
@@ -226,6 +228,8 @@ await task("G24","꼬인 Git 풀기",async t => {
         await press("되돌리기");
         await says("커밋을 취소했습니다");
         assert.deepEqual([await message.inputValue(),git("show",":귀한 것.md"),read("귀한 것.md")],["첫 이름","귀한 새 파일","그 뒤에 고침\n"]);
+        // It is said before the page has read the new state, and until then the page asks to wait.
+        await view.rest();
         await press("파일 1개 커밋");
         await until(() => git("log","-1","--format=%s") === "첫 이름","the commit again");
         await view.rest();
