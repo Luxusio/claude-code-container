@@ -164,7 +164,7 @@ export async function task(id, title, run, options = {}) {
         /** A terminal window with the shell of this system. */
         terminal(cwd = home, {cols = 160,rows = 40,shell = windows ? "powershell.exe" : process.platform === "darwin" ? "/bin/zsh" : "/bin/bash",env:more = {}} = {}) {
             const screen = new Terminal({cols,rows,allowProposedApi:true,scrollback:20000,...windows ? {windowsPty:{backend:"conpty",buildNumber:Number(release().split(".")[2])}} : {}});
-            const child = pty.spawn(shell,windows ? ["-NoLogo","-NoProfile","-ExecutionPolicy","Bypass"] : shell.endsWith("zsh") ? ["-f"] : ["--norc","--noprofile"],{cwd,env:{...env,...more},cols,rows,name:"xterm-256color"});
+            const child = pty.spawn(shell,windows ? ["-NoLogo","-NoProfile","-ExecutionPolicy","Bypass"] : shell.endsWith("zsh") ? ["-f"] : ["--norc","--noprofile"],{cwd,env:{...env,...more},cols,rows,name:"xterm-256color",useConptyDll:process.env.TRY_OWN === "1"});
             let ended = false, raw = "";
             child.onData(data => { raw += data; screen.write(data); });
             // Programs ask their terminal where the cursor is, and some wait for the answer.
