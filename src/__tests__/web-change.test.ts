@@ -90,6 +90,13 @@ describe("a change that outlives its panel", () => {
         expect(explain(error)?.kind).toBe("unsure");
         expect([say,failed,tell].map(f => f.mock.calls.length)).toEqual([0,0,0]);
     });
+    it("does not take the container of a session for another place", async () => {
+        await open(base,{project:"p1",checkout:"c1",session:"s1"} as {project: string});
+        const here = change({of:{project:"p1",checkout:"c1",session:"s1",profile:"default"}}), there = change({of:{project:"p1",session:"s2",profile:"default"}});
+        answers[0].done(1);
+        answers[1].done(2);
+        expect([await here,await there]).toEqual([{value:1,told:false},{value:2,told:true}]);
+    });
     it.each([["closed",(host: Awaited<ReturnType<typeof open>>) => host.dispose()],["hidden",host => host.setVisible(false)],
         ["at another project",host => host.setScope({project:"p2"})],
         ["hidden and at another project",host => { host.setVisible(false); host.setScope({project:"p2"}); }]] as

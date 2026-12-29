@@ -4,6 +4,9 @@ import { engines } from "../environments/words";
 /** What the main button says, and why it cannot be pressed now. */
 export interface Main { label: string; blocked: string }
 
+/** Where a session or a conversation works that is opened again. */
+export interface Place { project: string; checkout?: string; environment: string; profile?: string }
+
 /** Answer of `environmentReady`. */
 export interface Ready { ready: boolean; reason?: string; code?: string }
 /** What a start in Docker would find now. `label` stands behind the choice, `text` below it, if the user has to know it before the start. */

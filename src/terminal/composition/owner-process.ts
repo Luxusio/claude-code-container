@@ -12,12 +12,13 @@ import { noted } from "../../failure/adapters/incidents.js";
 import { terminalSessions, type TerminalSessions } from "../application/sessions.js";
 import { lastingAbsence } from "../domain/absence.js";
 import { recovered, type SessionRecord } from "../domain/session.js";
-import { keepWindowsLibrary, nativeTerminalHost, survivor } from "../adapters/node-pty.js";
+import { nativeTerminalHost, survivor } from "../adapters/node-pty.js";
 import { libraryMissing, ownerStatus } from "../adapters/owner-client.js";
 import { heldPorts } from "../adapters/held-ports.js";
 import { ownerHttp, ownerListener } from "../adapters/owner-server.js";
 import { helperFile, journalFile, journalOwner, lockFile, ownerDirectory, preparePrivateDirectory, publishDescriptor, readDescriptor, readJournal,
     removeStaleSockets, setJournalAside, showLife, endLife, withdrawDescriptor, writeJournal } from "../adapters/state.js";
+import { keepWindowsLibrary } from "../adapters/windows-console.js";
 
 const emptyMs = 5000;           // nothing to keep
 const finishedMs = 30 * 60000;  // only ended sessions, kept for reading

@@ -68,7 +68,7 @@ const all=a.join(" ");fs.appendFileSync(home+"/docker.log",all+"\\n");
 let c;try{c=JSON.parse(fs.readFileSync(home+"/container.json","utf8"))}catch{}
 if(a[0]==="--version")console.log("Docker version 27.0.0");
 else if(all.includes("context inspect"))console.log(JSON.stringify({Name:"default",Endpoints:{docker:{Host:"unix:///none"}}}));
-else if(a[0]==="info")console.log("{}");
+else if(a[0]==="info")console.log(JSON.stringify({ServerVersion:"27.0.0"}));
 else if(a[0]==="ps")console.log(c?c.Id:"");
 else if(a[0]==="images")console.log("sha256:"+"1".repeat(64));
 else if(a[0]==="inspect"&&all.includes("cli.version"))console.log("0.0.1");
@@ -267,7 +267,70 @@ else{console.error("Error: No such object");process.exit(1)}`);
     const log = t.content("docker.log");
     // It got as far as joining the container.
     assert.match(log,/^exec a{64} /m);
-    assert.doesNotMatch(log,/^(pull|tag|build|run|create|start|stop|rm|rmi) /m);
+    // Only the helper that looks at its folders runs beside it, from the image that is there.
+    assert.doesNotMatch(log,/^(pull|tag|build|create|start|stop|rm|rmi) |^run (?!--rm --pull never )/m);
     assert.doesNotMatch(await t.screen(page,center),/Pulling|mismatch \(have/);
     console.log("PASS an agent joins a running container without downloading an image");
+
+    // Its conversation goes on in a new session, also when the container has stopped meanwhile. Only the starts are a stand-in.
+    const opened = [], asked = [];
+    let runs = true, preparing = null;
+    await page.route("**/api",async route => {
+        const {action,...params} = route.request().postDataJSON() ?? {};
+        if (action === "sessionList" && params.project === project.id) {
+            const response = await route.fetch(), answer = await response.json();
+            answer.sessions = [...answer.sessions.map(s => ({...s,resumable:true,fork:"ready"})),...opened];
+            return route.fulfill({response,json:answer});
+        }
+        if (action === "sessionStart") {
+            asked.push(params);
+            if (!runs) return route.fulfill({status:409,json:{code:"environment-not-ready",kind:"state",message:"The container is not running."}});
+            opened.push({...session,id:randomUUID(),title:"went on " + opened.length,state:"exited"});
+            return route.fulfill({json:opened.at(-1)});
+        }
+        if (action === "environmentPrepare") { preparing = {id:params.requestId,action:"prepare",state:"running",phase:"image",at:1}; return route.fulfill({json:{operation:params.requestId}}); }
+        if (action === "environmentOperation") return route.fulfill({json:{operation:preparing}});
+        if (action === "environmentReady") return route.fulfill({json:{environment:"docker",profile:"default",...(runs ? {ready:true} : {ready:false,reason:preparing?.state === "running" ? "busy" : "stopped"})}});
+        return route.continue();
+    });
+    await page.reload();
+    const at = async id => { await t.until(() => page.url().includes(id),"the page shows " + id); }, again = l(center + " [data-action=resume]");
+    const old = page.url();
+    assert.ok(old.includes(session.id),"the ended session is on the screen: " + old);
+    await again.click();
+    await t.until(() => opened.length === 1,"it goes on");
+    await at(opened[0].id);
+    assert.equal(asked[0].resumeOf,session.id);
+    // Stopped, for example because the computer was started again.
+    await page.goto(old);
+    [runs,preparing] = [false,null];
+    await again.click();
+    await box.getByText(/컨테이너를 준비하는 중입니다/).waitFor();
+    if (process.env.SHOTS) await page.screenshot({path:join(process.env.SHOTS,"resume-preparing.png")});
+    assert.equal(opened.length,1);
+    [runs,preparing] = [true,{...preparing,state:"done"}];
+    await t.until(() => opened.length === 2,"it goes on after the preparation");
+    await at(opened[1].id);
+    assert.equal(await l("dialog").count(),0);
+    assert.equal(asked.at(-1).resumeOf,session.id);
+    // Whoever closes the dialog stays where they are.
+    await page.goto(old);
+    [runs,preparing] = [false,null];
+    await again.click();
+    await box.getByText(/컨테이너를 준비하는 중입니다/).waitFor();
+    await page.keyboard.press("Escape");
+    await l("dialog").waitFor({state:"detached"});
+    [runs,preparing] = [true,{...preparing,state:"done"}];
+    await again.waitFor();
+    assert.equal(page.url(),old);
+    assert.equal(opened.length,2);
+    // A copy of the conversation prepares it as well.
+    [runs,preparing] = [false,null];
+    await t.inMenu(page,"fork").click();
+    await l("dialog button[type=submit]:not([aria-disabled=true])").click();
+    await box.getByText(/컨테이너를 준비하는 중입니다/).waitFor();
+    [runs,preparing] = [true,{...preparing,state:"done"}];
+    await at((await t.until(() => opened[2],"the copy is opened")).id);
+    assert.equal(asked.at(-1).forkOf,session.id);
+    console.log("PASS a conversation in a container goes on, and its stopped container is prepared first");
 },{without:["docker","podman"]});

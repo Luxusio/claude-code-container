@@ -21,7 +21,7 @@ await task("D2","컨테이너에서 Claude와 Codex",async t => {
         writeFileSync(join(profile,"claude.json"),JSON.stringify({...json(join(profile,"claude.json")),...claude.settled(folder)}));
         writeFileSync(join(profile,"claude/settings.json"),JSON.stringify({skipDangerousModePermissionPrompt:true}));
         writeFileSync(join(profile,"codex/config.toml"),codex.settings(t.models.codex.port,folder));
-        const server = await t.step("ccc agent serve shows an address",() => t.serve(project));
+        let server = await t.step("ccc agent serve shows an address",() => t.serve(project));
         const {open} = await t.browser(), page = await open(server.url);
         const log = page.getByRole("log",{name:"대화"}), field = page.locator(".term:visible").getByLabel("세션에 할 말");
         const say = async text => { await field.click(); await page.keyboard.insertText(text); await page.keyboard.press("Enter"); };
@@ -46,7 +46,8 @@ await task("D2","컨테이너에서 Claude와 Codex",async t => {
             });
         }
         await t.step("closing the page and opening it again keeps the talk",async () => {
-            await page.close();
+            // The app is closed and opened again.
+            if (t.app) { await server.stop(); server = await t.serve(project); } else await page.close();
             const again = await open(server.url);
             await again.waitForTimeout(1500);
             await t.picture(again,"again");
