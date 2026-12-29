@@ -45,6 +45,7 @@ await task("G47","쓰던 CCC에 다음 판을 설치하고 이어서 쓰기",asy
     });
     let server = await t.step("ccc agent serve shows an address",() => t.serve(shop));
     const {open} = await t.browser(), page = await open(server.url), dialog = page.locator("dialog[open]"); let shots = 0;
+    page.on("response",async r => { if (r.status() === 404 || r.status() === 500) log("answer " + r.status() + " " + new Date().toISOString(),new URL(r.url()).pathname.slice(49) + " " + (r.request().postData() ?? "").slice(0,300) + "\n" + await r.text().catch(String)); });
     const shot = async name => { await delay(500); await t.picture(page,String(++shots).padStart(2,"0") + "-" + name); };
     const project = name => page.locator(".tree .project").filter({hasText:name}).first(), press = (name, where = page) => where.getByRole("button",{name,exact:typeof name === "string"}).first().click();
     const term = page.locator(".term:visible"), field = term.getByLabel("세션에 할 말").first(), talk = page.getByRole("log",{name:"대화"}).filter({visible:true}).first();
