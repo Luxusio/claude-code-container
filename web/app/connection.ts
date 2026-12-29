@@ -22,6 +22,14 @@ function refusal(action: string, {code = "invalid",message = "",details,kind,inc
 const text = new TextEncoder();
 const hex = (bytes: Uint8Array) => Array.from(bytes,b => b.toString(16).padStart(2,"0")).join("");
 const fromHex = (value: string) => Uint8Array.from(value.match(/../g) ?? [],pair => parseInt(pair,16));
+/** The browser cannot read a folder, or a file that is gone by now. In a request that would look like a server that does not answer. */
+async function contentOf(file: Blob, action: "file" | "image") {
+    try { return await file.arrayBuffer(); }
+    catch {
+        await loadTexts();
+        throw refused(action === "file" ? "attachment-unreadable" : "image-unreadable","input",action);
+    }
+}
 export const maxImageBytes = 20 * 1024 * 1024;
 export const maxFileBytes = 30 * 1024 * 1024;
 
@@ -150,7 +158,7 @@ export function createConnection({key,build}: {key: string; build: string}) {
                 await loadTexts();
                 throw refused("image-large","input","image");
             }
-            return send<{path: string}>("image","/image/" + project + "/" + session,/^image\/[a-z]+$/.test(image.type) ? image.type : "image/png",image,{project});
+            return send<{path: string}>("image","/image/" + project + "/" + session,/^image\/[a-z]+$/.test(image.type) ? image.type : "image/png",await contentOf(image,"image"),{project});
         },
         /** CCC keeps it. It goes to an agent along with the words that name it. */
         async file(project: string, name: string, file: Blob, signal?: AbortSignal) {
@@ -158,7 +166,7 @@ export function createConnection({key,build}: {key: string; build: string}) {
                 await loadTexts();
                 throw refused("attachment-large","input","file");
             }
-            return send<{path: string}>("file","/file/" + project + "/" + encodeURIComponent(name),"application/octet-stream",file,{project},signal);
+            return send<{path: string}>("file","/file/" + project + "/" + encodeURIComponent(name),"application/octet-stream",await contentOf(file,"file"),{project},signal);
         },
         onChange(listener: (change: Change) => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     };

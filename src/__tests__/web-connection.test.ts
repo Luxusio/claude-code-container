@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, openAsBlob, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -173,6 +173,16 @@ it("takes no request that is meant to wait for a line that stands still", async 
         expect(await asked).toEqual({ok:true});
         expect(changes.length).toBe(news);
     } finally { vi.useRealTimers(); }
+});
+
+it("says that a file cannot be read, and does not take that for a server that is away", async () => {
+    const {connection,changes} = await visit(await serve()), path = join(home,"gone.txt"), before = sent.length;
+    writeFileSync(path,"gone soon");
+    const file = await openAsBlob(path), known = changes.length;
+    rmSync(path);
+    const refusals = await Promise.all([connection.file("p","gone.txt",file),connection.image("p","s",file)].map(task => task.then(() => undefined,error => [error.code,explain(error)?.text])));
+    expect(refusals).toEqual([["attachment-unreadable",expect.stringContaining("폴더라면")],["image-unreadable",expect.stringContaining("다시 넣으세요")]]);
+    expect([connection.online(),changes.length,sent.length]).toEqual([true,known,before]);
 });
 
 it("says when a limit ends, if the server knows it", async () => {
