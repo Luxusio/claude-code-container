@@ -17,6 +17,8 @@ import { homes as shared } from "./homes";
 
 interface Named { id: string; name: string; loose?: true }
 const shown = 8, nowhere = "none";
+/** The field itself says what is wrong. */
+const silent = new Error("The field says it.");
 /** What the user wrote down for later. One press gives it to a session. */
 export function mount(root: HTMLElement, app: App, tell?: Tell): Panel {
     const homes = shared(), count = h("span",{class:"home-count"}), problem = h("div"), list = h("div"), reading = createReading(app);
@@ -41,9 +43,11 @@ export function mount(root: HTMLElement, app: App, tell?: Tell): Panel {
     const {give} = taskActions(app,found);
     async function create() {
         const projects = (found.value()?.projects ?? []).filter(p => !p.loose), adding = createIntent(), making = createStep<{id: string}>();
-        const title = input({max:200}), place = select([...projects.filter(p => homes.shows(p.id)).map(p => ({value:p.id,label:p.name})),{value:nowhere,label:"프로젝트 없음"}]);
+        const title = input({max:200,oninput:() => titled.error()}), titled = field("할 일",title), place = select([...projects.filter(p => homes.shows(p.id)).map(p => ({value:p.id,label:p.name})),{value:nowhere,label:"프로젝트 없음"}]);
         title.required = true;
-        await form({title:"할 일 추가",about:"",action:"추가",failed:error => failure(app,error),body:[field("할 일",title).root,field("프로젝트",place).root],
+        await form({title:"할 일 추가",about:"",action:"추가",failed:error => error === silent ? undefined : failure(app,error),body:[titled.root,field("프로젝트",place).root],
+            // The browser takes spaces for a title, the server does not.
+            prepare() { if (!title.value.trim()) { titled.error("할 일을 입력하세요."); title.focus(); throw silent; } },
             async submit() {
                 await app.change({about:"할 일 ‘" + title.value + "’",done:() => "추가했습니다.",run:send => found.during(async () => {
                     const project = place.value === nowhere ? (await making("",() => looseFolder(send))).id : place.value;

@@ -1,6 +1,6 @@
 import { addWidget, updateWidget, type DashboardDocument } from "../../src/dashboard/domain/index.js";
 import type { App } from "../app/contract";
-import { keepPut } from "../app/dom";
+import { keepFocus, keepPut } from "../app/dom";
 import { createGrid } from "../dashboard/live";
 import { askWidget, firstSize } from "../dashboard/widget-form";
 import { askWhose, theirsOf } from "../dashboard/conflict";
@@ -24,6 +24,8 @@ export async function editHome({app,page,foot,parts,saved}: Place): Promise<void
     const chosen = homes.current()!, home = page.parentElement!;
     // The standard widgets repeat what the page shows anyway, so an own page begins without them.
     let doc: DashboardDocument = chosen.builtin ? {...chosen.doc,title:"내 홈",widgets:[]} : chosen.doc;
+    /** Where the user began. The focus goes back there with the editor. */
+    const began = document.activeElement;
     const before = JSON.stringify(doc), ids = parts.map(p => p.id);
     const now = () => { const wanted = settingsOf(doc); return {...wanted,order:ordered(ids,wanted)}; };
 
@@ -118,7 +120,9 @@ export async function editHome({app,page,foot,parts,saved}: Place): Promise<void
     const tools = new Map(parts.map(part => {
         const {id,title} = part, up = iconButton("up",title + " 위로",() => step(id,-1)), down = iconButton("down",title + " 아래로",() => step(id,1));
         const hide = button("숨기기",() => {
+            const list = seen(), at = list.indexOf(id), next = list[at + 1] ?? list[at - 1];
             glide(parts.map(p => p.element),() => set({hidden:[...now().hidden,id]}));
+            (tools.get(next)?.hide ?? done).focus();
             live.textContent = title + " 숨김. 추가에서 다시 넣을 수 있습니다.";
         },{kind:"quiet",icon:"hide",data:{hide:id}});
         const head = h("div",{class:"home-tools"},h("span",{class:"home-grip",attrs:{"aria-hidden":"true"}},iconButton("grip","끌어서 옮기기",() => undefined)),h("b",{},title),up,down,hide);
@@ -138,7 +142,8 @@ export async function editHome({app,page,foot,parts,saved}: Place): Promise<void
             setButton(up,{blocked:fixed(id) ? placed : list[0] === id ? "맨 위입니다." : ""});
             setButton(down,{blocked:fixed(id) ? placed : list.at(-1) === id ? "맨 아래입니다." : ""});
         }
-        grid.draw(doc,catalog);
+        // A widget with other settings is made anew.
+        keepFocus(own,done,() => { grid.draw(doc,catalog); });
         page.dataset.changed = String(JSON.stringify(doc) !== before);
     }
     let ended!: () => void;
@@ -158,12 +163,13 @@ export async function editHome({app,page,foot,parts,saved}: Place): Promise<void
         } catch (error) {
             const theirs = theirsOf(error);
             if (!theirs) return app.failed(error);
-            const choice = await askWhose(theirs);
+            const choice = await askWhose(theirs,true);
             if (choice === "mine") return finish(true,theirs.revision ?? 0);
             if (!choice) return;
             await homes.load().catch(app.failed);
             await saved()?.catch(app.failed);
         }
+        const inside = page.contains(document.activeElement);
         for (const {id,element} of parts) {
             for (const child of element.children) (child as HTMLElement).inert = false;
             tools.get(id)!.head.remove();
@@ -174,6 +180,7 @@ export async function editHome({app,page,foot,parts,saved}: Place): Promise<void
         adding.remove();
         home.classList.remove("home-editing");
         delete page.dataset.changed;
+        if (inside && began instanceof HTMLElement) began.focus({preventScroll:true});
         ended();
     }
     for (const {id,element} of parts) {

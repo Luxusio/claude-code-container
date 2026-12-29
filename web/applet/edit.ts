@@ -33,14 +33,18 @@ export function editApplet(app: App, given: AppletDraft, {title,about,action,ope
             const choices = input({label:i.name + " 고를 값",placeholder:"쉼표로 나눠 적기",value:(i.choices ?? []).join(", "),oninput() { take(); redraw(); }});
             const take = () => { i.choices = choices.value.split(",").map(v => v.trim()).filter(Boolean); };
             choices.hidden = i.kind !== "choice";
+            const optional = checkbox("비워 둘 수 있음",{checked:!!i.optional,onchange(on) { if (on) i.optional = true; else delete i.optional; redraw(); }});
             return h("div",{class:"applet-edit"},input({label:"입력칸 이름",value:i.name,max:60,oninput(value) { i.name = value.trim(); redraw(); }}),
                 select(Object.entries(kinds).map(([value,label]) => ({value,label})),{value:i.kind,label:i.name + " 종류",onchange(value) {
                     i.kind = value as AppletInput["kind"];
                     if (i.kind === "choice") take(); else delete i.choices;
                     choices.hidden = i.kind !== "choice";
                     redraw();
-                }}),iconButton("close",i.name + " 빼기",() => { draft.inputs.splice(at,1); drawInputs(); }),choices,
-                checkbox("비워 둘 수 있음",{checked:!!i.optional,onchange(on) { if (on) i.optional = true; else delete i.optional; redraw(); }}));
+                }}),iconButton("close",i.name + " 빼기",() => {
+                    draft.inputs.splice(at,1);
+                    drawInputs();
+                    (list.querySelectorAll<HTMLElement>("[data-away]")[Math.min(at,draft.inputs.length - 1)] ?? more).focus();
+                },{data:{away:""}}),h("div",{class:"applet-more"},choices,optional));
         }));
         more.hidden = draft.inputs.length >= maximumInputs;
         redraw();
@@ -52,7 +56,7 @@ export function editApplet(app: App, given: AppletDraft, {title,about,action,ope
             field("버튼",input({value:draft.action ?? "",max:20,placeholder:"실행",oninput:value => put("action",value)})).root,
             field("AI",select([{value:"claude",label:"Claude"},{value:"codex",label:"Codex"}],{value:draft.runtime,onchange(value) { draft.runtime = value as AppletDraft["runtime"]; }})).root),
         h("h3",{},"입력칸"),list,more,
-        "skill" in work ? h("p",{class:"ui-quiet"},"누르면 스킬 " + skillName(work.skill) + "을(를) 실행합니다.") : field("맡길 일",textarea({rows:7,max:16000,value:work.task,oninput(value) { work.task = value; }})).root];
+        "skill" in work ? h("p",{class:"ui-quiet"},"누르면 실행하는 스킬: " + skillName(work.skill)) : field("맡길 일",textarea({rows:7,max:16000,value:work.task,oninput(value) { work.task = value; }})).root];
     return form({title,about,action,body:[shown,...(open ? parts : [details("고치기",parts)])],
         prepare() {
             const wrong = !draft.name ? "이름을 입력하세요." : draft.inputs.some(i => !i.name) ? "입력칸의 이름을 입력하세요." : "task" in work && !work.task.trim() ? "맡길 일을 입력하세요." : problemOf(draft);
