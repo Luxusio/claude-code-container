@@ -341,4 +341,25 @@ export const parts = {
         await changed(t);
         assert.equal(await key(),"run one");
     },
+    async "the way to the session of the agent keeps the keyboard and a press while the agent works on"(t) {
+        await begin(t,{scope:{create:true},answers:{automationSetup:{session:"s"},automationSetupState:{state:"running"}}});
+        const {page} = t, see = page.getByRole("button",{name:"세션 보기"});
+        await page.getByRole("textbox",{name:"무엇을 자동으로 할까요?"}).fill("가게 프로젝트의 일을 매일 정리해 줘");
+        await page.getByRole("button",{name:"만들기",exact:true}).press("Enter");
+        await see.focus();
+        await t.on("automationSetupState",{answer:{state:"running",waiting:true}});
+        await t.tell("delegate.changed");
+        await page.getByText("AI가 확인을 기다립니다.").waitFor();
+        assert.equal(await page.evaluate(() => document.activeElement.textContent),"세션 보기");
+        const {x,y,width,height} = await see.boundingBox();
+        await page.mouse.move(x + width / 2,y + height / 2);
+        await page.mouse.down();
+        await t.on("automationSetupState",{answer:{state:"failed",reason:"중단"}});
+        await t.tell("delegate.changed");
+        await t.settle();
+        await page.mouse.up();
+        await t.settle();
+        assert.deepEqual((await t.opened()).at(-1),["select",{project:"p",session:"s"}]);
+        await page.getByText("자동화를 만들지 않았습니다").waitFor();
+    },
 };

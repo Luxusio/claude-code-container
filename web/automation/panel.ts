@@ -218,7 +218,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         const wish = readWish(text,projects,zone), {mentions} = wish, isOpen = mentions !== undefined && mentions !== project;
         // A name that may be an ordinary word starts nothing in another project without a question.
         alone(setupView({text,...(isOpen ? {likely:project ?? mentions} : {}),project:wish.project ?? (isOpen ? undefined : project) ?? only(),runtime:wish.tool ?? (ground.tool === "codex" ? "codex" : "claude")},
-            {app,starting:settingUp,projects,made(rule) { wished = ""; close(); void open(rule); },again:openStart,back:toList,alone:text => { wished = ""; void make(wish,text); }}));
+            {app,calm,starting:settingUp,projects,made(rule) { wished = ""; close(); void open(rule); },again:openStart,back:toList,alone:text => { wished = ""; void make(wish,text); }}));
     }
     /** Something before there is a rule, over the whole width. */
     function alone(view: NonNullable<typeof asking> & {root: HTMLElement}) {

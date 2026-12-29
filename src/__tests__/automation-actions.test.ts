@@ -206,3 +206,16 @@ it("asks before a start by hand with what the user has to know, and not with wha
     expect(told.tell).toHaveBeenLastCalledWith(expect.stringContaining("홈의 이슈 목록에서"),expect.anything());
     confirm.mockResolvedValue(true);
 });
+
+it("offers to save a name again that did not arrive, because no button does that", async () => {
+    const actions = setup(), w = onScreen = saved("a");
+    w.name = "b";
+    const saving = actions.rename(w);
+    (await next("automationRename")).refuse(new RequestError("offline","",undefined,{kind:"outside"}));
+    await saving;
+    failed.mock.calls[0][1].again();
+    const again = await next("automationRename",1);
+    expect(again.params).toEqual({rule:"a",revision:1,name:"b"});
+    again.answer(rule("a",{name:"b",revision:2}));
+    await vi.waitFor(() => expect(w.saved).toContain('"b"'));
+});

@@ -78,7 +78,8 @@ export function ruleActions(ports: ActionPorts) {
         catch (error) {
             const problems = error instanceof RequestError ? (error.details as {problems?: Problem[]} | undefined)?.problems : undefined;
             if (problems) ports.showProblems(w,problems,free(w));
-            failed(error,{check:refresh});
+            // Of what CCC saves by itself there is no button to press again.
+            failed(error,{check:refresh,...(quiet ? {again:() => { if (onScreen(w)) void (quiet === "name" ? rename(w) : keep(w)); }} : {})});
         } finally {
             running.delete(w);
             end();
