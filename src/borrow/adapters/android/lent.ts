@@ -222,7 +222,7 @@ export async function leadPhone(link: Link, may: May, owns: Owns): Promise<Runni
             }
             places = now.places;
             const crash = await crashes();
-            return {address:now.app,title:"",text:(crash ? crash + "\n\n" : "") + (now.text ?? "The phone cannot name what is on the screen while it moves. Tap by the place in the picture, such as ref \"360,800\"."),picture,pictureType:"image/png"};
+            return {address:now.app,title:"",text:(crash ? crash + "\n\n" : "") + (now.text ?? "The phone cannot name what is on the screen while it moves. Tap by the place in the picture, such as ref \"360,800\".") + (now.over.some(isKeyboard) ? "\n(The keyboard is open. The picture leaves out the place where it is.)" : ""),picture,pictureType:"image/png"};
         },
         plan,
         async install(path) {
