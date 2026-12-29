@@ -156,4 +156,20 @@ export const parts = {
         await t.page.getByRole("button",{name:"플러그인 설정 열기"}).click();
         assert.equal((await t.opened()).at(-1)[0],"plugins");
     },
+    async "switching projects while pluginOpen is in flight keeps a loading state and shows only the new project"(t) {
+        await t.on("pluginList",{answer:list([plugin()])});
+        await t.on("pluginOpen",{held:true});
+        await t.pluginView("notes",{project:"p0"});
+        const first = await t.open("pluginOpen",0);
+        await t.scope({project:"p1"});
+        await t.settle();
+        assert.equal(await t.page.locator(".ui-loading").count(),1,"keeps loading indicator while waiting for superseded open");
+        await t.answer(first.number,{html:"<p>p0</p>",tool:{name:"open"},result:{},state:[],reading:[],revision:"1",title:"화면",address:"http://localhost/p0"});
+        await t.settle();
+        const second = await t.open("pluginOpen",0);
+        assert.equal(second.params.project,"p1");
+        assert.equal(await t.page.locator("iframe").count(),0,"old project iframe must not mount");
+        await t.answer(second.number,{html:"<p>p1</p>",tool:{name:"open"},result:{},state:[],reading:[],revision:"1",title:"화면",address:"http://localhost/p1"});
+        await t.page.locator('iframe[src="http://localhost/p1"]').waitFor();
+    },
 };

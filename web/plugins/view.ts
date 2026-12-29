@@ -27,11 +27,16 @@ const farewell = 1500, slowFrame = 10000, patience = 60000;
 const isLoopback = ({hostname}: URL) => /^(localhost|.*\.localhost|127\.[\d.]+|\[::1\]|0\.0\.0\.0)$/.test(hostname);
 
 /** Sends a change once. If its answer is lost, it asks what became of it. It never sends the change again. */
-async function changeOnce(send: Send, call: object): Promise<unknown> {
+async function changeOnce(send: Send, call: object, signal: AbortSignal): Promise<unknown> {
     try { return await send("pluginChange",call); }
     catch (error) {
         if (!(error instanceof RequestError && error.code === "unconfirmed")) throw error;
-        for (const end = Date.now() + patience; Date.now() < end; await new Promise(next => setTimeout(next,500))) {
+        const sleep = () => new Promise<void>(next => {
+            const done = () => { clearTimeout(timer); signal.removeEventListener("abort",done); next(); };
+            const timer = setTimeout(done,500);
+            signal.addEventListener("abort",done,{once:true});
+        });
+        for (const end = Date.now() + patience; !signal.aborted && Date.now() < end; await sleep()) {
             try { await send("pluginOutcome",call); }
             catch (later) {
                 if (later instanceof RequestError && later.code === "cancelled") throw later;
@@ -46,7 +51,8 @@ async function changeOnce(send: Send, call: object): Promise<unknown> {
 
 /** Shows a view of a plugin (MCP Apps). It runs under another address and reaches the tools of its own plugin only through here. */
 export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}: Choice, first: Scope): Panel {
-    let scope = first, isLeaving = false, isMoving = false, visible = false, disposed = false, loading = false, again = false, ready = false, typed = false, asking = false, running = 0, asked = 0;
+    let scope = first, leaving: Promise<void> | undefined, isMoving = false, visible = false, disposed = false, loading = false, again = false, ready = false, typed = false, asking = false, running = 0, asked = 0;
+    const isLeaving = () => leaving !== undefined;
     let current: Shown | undefined, frame: HTMLIFrameElement | undefined, slow = 0, stopEvents: (() => void) | undefined;
     let lifetime = new AbortController(), looking = new AbortController(), recent: number[] = [];
     const answers = new Map<number,() => void>();
@@ -63,6 +69,7 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
             app.say("이 링크는 작업 컴퓨터에서만 열립니다: " + url.href,"error");
             throw new Refused(refusedCode,"작업 컴퓨터에서만 열립니다.");
         }
+        if (isLeaving() || isMoving) throw new Refused(refusedCode,"숨은 화면은 요청할 수 없습니다.");
         // A second question would take the key that was meant for the first.
         if (asking) throw new Refused(refusedCode,"다른 링크를 열지 묻고 있습니다. 답한 뒤 다시 시도하세요.");
         asking = true;
@@ -76,16 +83,16 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
     function callTool(shown: Shown, {name,arguments:input = {}}: Record<string,unknown>, signal: AbortSignal) {
         if (typeof name !== "string" || typeof input !== "object") throw new Refused(wrongInput,"도구 이름과 입력을 확인하세요.");
         // A view that is about to be replaced saves its draft with the version that is there now.
-        const {project} = shown, call = {project,plugin,...(isLeaving ? {} : {revision:shown.revision}),tool:name,input};
+        const {project} = shown, call = {project,plugin,...(isLeaving() ? {} : {revision:shown.revision}),tool:name,input};
         if (shown.reading.includes(name)) return app.request("pluginAsk",call,signal);
         return app.change({about:title,of:{project},shown:() => !signal.aborted,done:() => undefined,
-            run:send => createIntent().run("",requestId => changeOnce(send,{...call,requestId}))}).then(({value}) => value);
+            run:send => createIntent().run("",requestId => changeOnce(send,{...call,requestId},signal))}).then(({value}) => value);
     }
     async function limited<T>(work: () => Promise<T>): Promise<T> {
         const now = Date.now(), {signal} = lifetime;
         recent = recent.filter(at => now - at < 1000);
         // One that is asked to save what was typed may be out of sight already.
-        if (!visible && !isLeaving) throw new Refused(refusedCode,"숨은 화면은 요청할 수 없습니다.");
+        if (!visible && !isLeaving()) throw new Refused(refusedCode,"숨은 화면은 요청할 수 없습니다.");
         if (running >= 8 || recent.length >= 30) throw new Refused(refusedCode,"요청이 너무 많습니다. 잠시 후 다시 시도하세요.");
         recent.push(now);
         running++;
@@ -152,17 +159,16 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
     sizes.observe(root);
 
     /** Lets the view save what was typed. It gets an answer to calls that it makes meanwhile. */
-    async function sayFarewell() {
-        if (!ready) return;
+    function sayFarewell() {
+        if (leaving) return leaving;
+        if (!ready) return Promise.resolve();
         const id = --asked;
-        isLeaving = true;
-        await new Promise<void>(done => {
-            answers.set(id,done);
-            setTimeout(done,farewell);
+        return leaving = new Promise<void>(done => {
+            const end = () => { clearTimeout(timer); answers.delete(id); done(); };
+            const timer = setTimeout(end,farewell);
+            answers.set(id,end);
             post({id,method:"ui/resource-teardown",params:{reason:"replaced"}});
-        });
-        answers.delete(id);
-        isLeaving = false;
+        }).finally(() => { leaving = undefined; });
     }
     /** Only the view knows whether it saved what was typed. `isBack`: it is there again, so the user can look. */
     function tellLoss(isBack: boolean) {
@@ -199,7 +205,7 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
         frame.src = next.address;
         slow = window.setTimeout(() => {
             clear();
-            root.replaceChildren(h("div",{class:"panel-failed"},notice({kind:"outside",title:"플러그인 화면을 열지 못했습니다",text:"페이지를 새로고침하세요. CCC 서버가 다시 시작되면서 화면의 주소가 바뀌었을 수 있습니다."})));
+            root.replaceChildren(h("div",{class:"panel-failed"},notice({kind:"outside",title:"플러그인 화면을 열지 못했습니다",text:"다시 시도하거나 페이지를 새로고침하세요. CCC 서버가 다시 시작되면서 화면의 주소가 바뀌었을 수 있습니다."},{again:load})));
         },slowFrame);
         dim();
         root.replaceChildren(frame);
@@ -244,7 +250,7 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
             }
             await sayFarewell();
             // What changed meanwhile is read again afterwards. Waiting for quiet could ask the old view forever.
-            if (!disposed && project === scope.project) show({...next,project});
+            if (!disposed && !again && !isMoving && visible && project === scope.project) show({...next,project});
         } catch (error) {
             // A lost connection is no reason to take away what the user reads or types. The page says that it is lost.
             stopped = error instanceof RequestError && ["activation-failed","crashed"].includes(error.code);
@@ -261,6 +267,8 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
         again = loading;
         if (isMoving) return;
         isMoving = true;
+        looking.abort();
+        if (visible && !disposed) looking = new AbortController();
         if (frame) {
             frame.style.display = "none";
             root.append(loadingPart());
@@ -269,7 +277,8 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
         isMoving = false;
         if (disposed) return;
         clear();
-        root.replaceChildren();
+        if (visible && scope.project !== undefined) root.replaceChildren(loadingPart());
+        else root.replaceChildren();
         void load();
     }
     return {
@@ -283,7 +292,7 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
             stopEvents = app.onEvents(["plugin.state","plugin.changed"],(events,gap) => {
                 if (gap) return void (stopped ? renew() : load());
                 if (events.some(e => e.type === "plugin.changed" && (e.data?.plugin === undefined || e.data.plugin === plugin))) void renew();
-                const uris = new Set(events.filter(e => e.data?.plugin === plugin).map(e => String(e.data?.uri)));
+                const uris = new Set(events.filter(e => e.type === "plugin.state" && e.data?.plugin === plugin).map(e => String(e.data?.uri)));
                 for (const uri of uris) if (current?.state.includes(uri)) tell("io.github.luxusio.ccc/notifications/state-changed",{uri});
             });
             // Something may have changed while nobody looked.
