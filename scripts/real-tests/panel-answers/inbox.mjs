@@ -31,4 +31,20 @@ export const parts = {
         await past.press("Enter");
         assert.deepEqual(await active(),[undefined,"inbox-list"]);
     },
+    async "a long question and its choices stay inside of a narrow window"(t) {
+        const words = "운영 서버에 먼저 배포하고 문제가 없으면 나머지 서버에도 차례대로 배포합니다 ".repeat(2), name = "공백없이이어지는긴이름".repeat(8);
+        await t.page.setViewportSize({width:380,height:700});
+        const outside = () => t.page.evaluate(() => [...document.querySelectorAll("article *")].filter(e => e.checkVisibility() && e.getBoundingClientRect().right > innerWidth).map(e => e.tagName + "." + e.className));
+        await begin(t,[notice("a",{kind:"question",answerable:true,reply:true,title:name,text:name,choices:[{id:"1",label:words},{id:"2",label:name}]})]);
+        assert.deepEqual(await outside(),[]);
+        const [talk] = await t.page.evaluate(([text,choice]) => {
+            const ask = document.createElement("article");
+            ask.innerHTML = '<div class="ui-group talk-ask"><strong></strong><div class="ui-actions"><button class="ui-button main"><span class="ui-label"></span></button></div></div>';
+            ask.querySelector("strong").textContent = text;
+            ask.querySelector("span").textContent = choice;
+            document.querySelector(".inbox-list").replaceChildren(ask);
+            return [ask.scrollWidth - ask.clientWidth];
+        },[name,words]);
+        assert.equal(talk,0,"the same question in the conversation with the main agent");
+    },
 };

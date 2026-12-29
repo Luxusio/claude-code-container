@@ -12,7 +12,7 @@
 .talk-answer blockquote{padding-left:12px;border-left:2px solid var(--border-strong);color:var(--text-soft);white-space:pre-wrap}
 .talk-answer a{color:var(--focus)}
 .talk-table{overflow:auto}.talk-table :is(td,th){padding:4px 12px 4px 0;text-align:left;vertical-align:top}
-.talk-ask{display:grid;gap:12px;justify-items:start}
+.talk-ask{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;justify-items:start;overflow-wrap:anywhere}/* A choice can be a whole sentence. */.talk-ask .ui-actions>.ui-button{max-width:100%;white-space:normal}
 .talk-ask strong{color:var(--text-strong);font-weight:600;white-space:pre-wrap}.talk-why{display:grid;gap:4px;line-height:1.5}.talk-why p{margin:0}.talk-why code{margin-bottom:4px;font-family:var(--mono);font-size:var(--size-small);overflow-wrap:anywhere}.talk-ask .ui-actions{margin:0}
 .talk-other{display:flex;align-items:end;gap:8px;justify-self:stretch}.talk-other[hidden]{display:none}
 /* Below the text of the row that it belongs to. */
