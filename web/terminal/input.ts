@@ -38,9 +38,12 @@ export function createInput(ports: InputPorts) {
     let refusesBytes = false;
     /** Something typed was dropped, and the user types on without having seen it. Behind the gap it would be another command. */
     let unseen = false, pressed = -look;
+    /** When the user was last told of something that did not arrive. It can come long after the key. */
+    let told = -look;
     /** The newest claim that this window knows of. */
     let newest = 0;
 
+    function problem(...what: Parameters<InputPorts["problem"]>) { told = performance.now(); ports.problem(...what); }
     const typedWaits = () => items.some(item => item.typed);
     function next(): Item {
         if (typeof items[0].data !== "string") return items.shift()!;
@@ -78,15 +81,15 @@ export function createInput(ports: InputPorts) {
     }
     /** Nobody will answer about this request any more. */
     function giveUp(about: Doubt) {
-        if (about.typed) ports.problem("undecided");
-        else if (about.dropped) ports.problem("undelivered");
+        if (about.typed) problem("undecided");
+        else if (about.dropped) problem("undelivered");
     }
     async function deliver(data: string, typed: boolean, bytes?: boolean) {
         const now = {lease:lease!,sequence:++sequence};
         try {
             if (!(await ports.send(data,now.lease,now.sequence,...(bytes ? [true] : []))).duplicate) return true;
             // An earlier request that looked lost arrived first and used this number.
-            if (typed || typedWaits()) ports.problem("undelivered");
+            if (typed || typedWaits()) problem("undelivered");
         } catch (error) {
             const {code = "",uncertain} = error as {code?: string; uncertain?: boolean};
             // It was refused before it was counted. What was typed after such a report of the mouse does not depend on it.
@@ -101,10 +104,10 @@ export function createInput(ports: InputPorts) {
             unseen ||= dropped;
             if (uncertain || kindOf(code) === "unsure") {
                 doubt = {...now,typed,dropped};
-                if (concerned) ports.problem("unknown");
+                if (concerned) problem("unknown");
             } else if (concerned) {
                 unseen = true;
-                ports.problem(code === "offline" ? "offline" : "undelivered",error);
+                problem(code === "offline" ? "offline" : "undelivered",error);
             }
         }
         items = [];
@@ -133,16 +136,16 @@ export function createInput(ports: InputPorts) {
                 }
                 if (data instanceof Promise) {
                     const images = await data;
-                    if (!images) { if (dropBehind()) ports.problem("undelivered"); }
+                    if (!images) { if (dropBehind()) problem("undelivered"); }
                     else if (lease !== undefined) items.unshift(...images.map(image => ({data:image,typed})));
-                    else if (images.length) ports.problem("undelivered");
+                    else if (images.length) problem("undelivered");
                     continue;
                 }
                 let text: string;
                 try { text = await ports.image(data); }
-                catch (error) { ports.problem("image",error,dropBehind()); continue; }
+                catch (error) { problem("image",error,dropBehind()); continue; }
                 if (lease === undefined) {
-                    ports.problem("undelivered");
+                    problem("undelivered");
                     break;
                 }
                 if (!await deliver(text,typed)) break;
@@ -169,14 +172,15 @@ export function createInput(ports: InputPorts) {
         push(data: string | Blob | Awaited, bytes?: boolean) {
             const now = performance.now();
             // Ctrl+C and Ctrl+U take the line back, whatever is on it.
-            if (now - pressed >= look || data === "\x03" || data === "\x15") unseen = false;
+            if (now - Math.max(pressed,told) >= look || data === "\x03" || data === "\x15") unseen = false;
             pressed = now;
             if (!ready || unseen) {
                 unseen = true;
                 if (doubt) doubt.dropped = true;
-                return ports.problem("offline");
+                // The terminal may be there again. Then only the gap is the reason.
+                return problem(ready ? "undelivered" : "offline");
             }
-            if (typeof data === "string" && !fits(data)) return ports.problem("too-large");
+            if (typeof data === "string" && !fits(data)) return problem("too-large");
             add({data,typed:true,bytes});
         },
         /** What the terminal sends by itself. If it cannot be sent, it is dropped without a word. */
@@ -199,7 +203,7 @@ export function createInput(ports: InputPorts) {
         revoke(mark: number) {
             if (mark < since) return;
             if (doubt) giveUp(doubt);
-            else if (typedWaits()) ports.problem("undelivered");
+            else if (typedWaits()) problem("undelivered");
             unseen ||= typedWaits();
             lease = undefined;
             items = [];
@@ -219,7 +223,7 @@ export function createInput(ports: InputPorts) {
                 return false;
             }
             const all = (arrived === true || !about.typed) && !about.dropped;
-            if (!all) ports.problem("undelivered");
+            if (!all) problem("undelivered");
             unseen ||= !all;
             claimed(next,false);
             return all;
