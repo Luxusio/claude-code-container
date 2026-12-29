@@ -36,8 +36,15 @@ it("reports the end of a turn again before it asks for the next message", async 
     await c.event("turn.start",{turnId:"t1"});
     c.away(true); await c.event("turn.complete",{turnId:"t1",answer:"답",reason:"answer"}); await c.tick();
     c.away(false); await c.tick();
-    expect(c.sent).toEqual([{path:"ended",data:{turn:"t1",answer:"답",reason:"answer"}},{path:"next",data:{busy:false}}]);
+    expect(c.sent).toEqual([{path:"begun",data:{}},{path:"ended",data:{turn:"t1",answer:"답",reason:"answer"}},{path:"next",data:{busy:false}}]);
     await c.tick(); expect(c.sent.filter(s => s.path === "ended")).toHaveLength(1);
+});
+
+it("tells at once that a turn has begun which CCC did not hand over", async () => {
+    const c = await claude(), begun = () => c.sent.filter(s => s.path === "begun").length;
+    await c.event("turn.start",{turnId:"typed"}); expect(begun()).toBe(1);
+    await c.event("turn.complete",{turnId:"typed",answer:"",reason:"answer"});
+    c.order(prompt); await c.tick(); c.enter(); await c.event("turn.start",{turnId:"given"}); expect(begun()).toBe(1);
 });
 
 it("stops a turn that the user stopped before it began, and only that one", async () => {

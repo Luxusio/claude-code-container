@@ -89,6 +89,8 @@ export function createSaid(now: () => number, wake: (session: string) => void, s
             one.busy = true;
             return {op:"prompt" as const,ids:[next.id],text:next.text,asUser:true};
         },
+        /** A turn has begun that nothing said here began. */
+        begun(session: string) { of(session).busy = true; },
         /** Its question stays open until the result is called. So long it listens, also if the computer slept meanwhile and the clock went on by hours. */
         holds(session: string) {
             const one = of(session), held = {};

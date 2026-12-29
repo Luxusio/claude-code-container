@@ -42,6 +42,8 @@ const schemas = {
     checkoutDisconnect:z.strictObject(checkout),
     eventList:z.strictObject({after:z.int().nonnegative(),wait:z.int().min(0).max(25000).optional()}),
     sessionList:z.strictObject(project),
+    /** The same of several projects, for a page that looks whether anything has changed. One that cannot be read is missing. */
+    sessionLists:z.strictObject({projects:z.array(project.project).max(1000)}),
     /** Conversations that the CLIs keep for the folders of a project, and that no listed session has. */
     conversationList:z.strictObject(project),
     /** All of them by folder, whether it is a project or not. */
@@ -77,7 +79,7 @@ const schemas = {
 /** So long a folder without a project waits for the window that got it. */
 const reserved = 3600000;
 /** They change nothing. After a defect in any other request the user has to look at the present state. */
-const reads: ReadonlySet<string> = new Set<keyof typeof schemas>(["projectList","eventList","sessionList","conversationList","conversationFolders","sessionRead","sessionSeen","folderBrowse","folderReveal"]);
+const reads: ReadonlySet<string> = new Set<keyof typeof schemas>(["projectList","eventList","sessionList","sessionLists","conversationList","conversationFolders","sessionRead","sessionSeen","folderBrowse","folderReveal"]);
 /** What each request of the page does. The page treats a change in another way than a reading, and a test compares both. */
 export const requestKinds = (features: Feature[]) => new Map([
     ...Object.keys(schemas).map(name => [name,reads.has(name) ? "reading" : "action"] as const),
@@ -206,6 +208,10 @@ export function sessionApi(ports: {
             } finally { release?.(); }
         },
         sessionList:({project}) => sessions.list(project),
+        async sessionLists({projects:wanted}) {
+            const lists = await Promise.allSettled(wanted.map(async project => ({project,...await sessions.list(project)})));
+            return {lists:lists.flatMap(l => l.status === "fulfilled" ? [l.value] : [])};
+        },
         conversationList:({project}) => { known(project); return sessions.past(project); },
         conversationFolders:() => sessions.pastFolders(),
         conversationArchive:({runtime,environment,profile,conversation,archived}) => sessions.archiveTalk({runtime,environment,profile},conversation,archived),

@@ -489,6 +489,21 @@ describe("what a CLI asks", () => {
     });
 });
 
+it("knows at once that an idle CLI has begun a turn by itself, although its question is still open",async () => {
+    const host = coordinator(() => { throw new Error("nothing starts"); },20000), {id,key} = host.open("claude");
+    try {
+        host.server.listen(0,"127.0.0.1");
+        await once(host.server,"listening");
+        const url = "http://127.0.0.1:" + (host.server.address() as {port: number}).port + "/link/";
+        const post = (path: string, data: object) => fetch(url + path,{method:"POST",headers:{Authorization:"Bearer " + key},body:JSON.stringify(data)}).then(r => r.json());
+        const open = post("next",{busy:false});
+        await vi.waitFor(() => { expect(host.said.read(id).listens).toBe(true); });
+        await post("begun",{});
+        expect(host.said.read(id).busy).toBe(true);
+        expect(await Promise.race([open,new Promise(done => setTimeout(done,2000,"still open"))]),"it asks again as a busy one, so that it can be stopped").toEqual({op:"none"});
+    } finally { host.shutdown(); }
+});
+
 it("wakes a CLI that asked again while its question before was given up",async () => {
     const host = coordinator(() => { throw new Error("nothing starts"); },20000), {id,key} = host.open("codex");
     try {

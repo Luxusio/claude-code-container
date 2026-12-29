@@ -7,10 +7,10 @@ import { getProjectId } from "@ccc/device-lab/project-identity.js";
 const day = 86400000, stamp = at => new Date(at).toISOString();
 /** The colours of a photograph do not get smaller in a file, so a picture is as large as a real one. */
 const picture = Buffer.concat([Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mNk+M9Qz0AEYBxVSF+FAAhKDveksOjmAAAAAElFTkSuQmCC","base64"),Buffer.alloc(300_000,7)]).toString("base64");
-const place = (path, text, at) => { mkdirSync(dirname(path),{recursive:true}); writeFileSync(path,text,{mode:0o600}); utimesSync(path,new Date(at),new Date(at)); return path; };
+export const place = (path, text, at) => { mkdirSync(dirname(path),{recursive:true}); writeFileSync(path,text,{mode:0o600}); utimesSync(path,new Date(at),new Date(at)); return path; };
 
 /** Two lines for each turn. `turns`: what was asked and answered, the oldest first. */
-function claudeLines({id,cwd,at,turns,image,old}) {
+export function claudeLines({id,cwd,at,turns,image,old}) {
     let parent = null, time = at - turns.length * 60_000;
     const common = () => ({parentUuid:parent,isSidechain:false,userType:"external",cwd,sessionId:id,version:old ? "1.0.44" : "2.1.300",gitBranch:"main",...(old ? {} : {entrypoint:"cli"})});
     const lines = old ? [] : [{type:"mode",mode:"normal",sessionId:id}];
@@ -35,9 +35,9 @@ function codexLines({id,cwd,at,turns,image,old}) {
     });
     return lines;
 }
-const text = lines => lines.map(l => JSON.stringify(l) + "\n").join("");
+export const text = lines => lines.map(l => JSON.stringify(l) + "\n").join("");
 /** Claude names the folder of a project after its path, and every letter that is not Latin becomes the same sign. */
-const claudeName = path => path.replace(/[^a-zA-Z0-9]/g,"-");
+export const claudeName = path => path.replace(/[^a-zA-Z0-9]/g,"-");
 /** What containers call the folder of a project. */
 const inside = path => "/project/" + getProjectId(path);
 

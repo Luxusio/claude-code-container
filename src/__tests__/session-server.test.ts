@@ -324,5 +324,7 @@ it.skipIf(process.platform === "win32")("starts explicit sessions once, keeps pa
     expect(await call("sessionForget",{project:a.id,id:child.id})).toMatchObject({code:"invalid"});
     expect((await call("sessionList",{project:a.id})).sessions).toMatchObject([{id:child.id,parent:parent.id,state:"running",completed:true}]);
     expect((await call("sessionList",{project:b.id})).sessions).toEqual([]);
+    const several = await handle({action:"sessionLists",projects:[a.id,randomUUID(),b.id]});
+    expect(several.body,"one that is not there takes nothing from the others").toMatchObject({lists:[{project:a.id,sessions:[{id:child.id}]},{project:b.id,sessions:[]}]});
     expect(await call("sessionStop",{...at(child.id),project:b.id})).toMatchObject({code:"not-found"});
 });
