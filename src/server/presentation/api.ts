@@ -55,7 +55,7 @@ const schemas = {
     /** `open`: only if the window that holds the input is gone. These are the open tabs of the browser that asks. */
     sessionClaim:z.strictObject({...holder,open:z.array(z.uuid()).max(1000).optional()}),
     sessionFence:z.strictObject({...holder,lease:z.int().positive(),sequence:z.int().positive()}),
-    sessionInput:z.strictObject({...holder,data:z.string().min(1).max(16384),...lease,sequence:z.int().positive().optional()}),
+    sessionInput:z.strictObject({...holder,data:z.string().min(1).max(16384),...lease,sequence:z.int().positive().optional(),bytes:z.literal(true).optional()}),
     sessionResize:z.strictObject({...holder,...size,...lease}),
     sessionStop:z.strictObject({...holder,...lease}),
     /** Takes it out of the list. Its program ends a little later, and until then `sessionReopen` brings it back. */

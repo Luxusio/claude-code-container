@@ -103,7 +103,7 @@ function keepDarwinHelper(directory: string) {
  *  number to another file or terminal. It writes in a thread of its own and tries again without a pause while the program reads nothing.
  *  So input is written here, and nothing goes to a terminal that is closed. Its number is free only after `destroyed` is set. */
 function whileOpen(pty: IPty): Pick<Shell,"write" | "resize"> {
-    if (windows) return {write:text => { pty.write(text); },resize:(cols,rows) => { pty.resize(cols,rows); }};
+    if (windows) return {write:(text,bytes) => { pty.write(bytes ? Buffer.from(text,"latin1") : text); },resize:(cols,rows) => { pty.resize(cols,rows); }};
     const {fd,_socket:socket} = pty as unknown as {fd: number; _socket: {destroyed: boolean}};
     let left: Buffer[] = [], timer: NodeJS.Timeout | undefined, pause = 1;
     /** How much the terminal took. It never waits for the program. */
@@ -132,8 +132,8 @@ function whileOpen(pty: IPty): Pick<Shell,"write" | "resize"> {
         left = [];
     }
     return {
-        write(text) {
-            if (text) left.push(Buffer.from(text));
+        write(text,bytes) {
+            if (text) left.push(Buffer.from(text,bytes ? "latin1" : "utf8"));
             if (!timer) flush();
         },
         resize(cols,rows) { if (!socket.destroyed) pty.resize(cols,rows); },
