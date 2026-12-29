@@ -125,7 +125,8 @@ it.skipIf(!installed)("words of the page never reach the agent as a message of C
     const v = await vi.waitFor(async () => { const now = await l.loans.see("s") as unknown as View; expect(now.text).toContain("둘"); return now; },{timeout:20000,interval:200});
     expect((await l.loans.act("s",[{do:"tap",ref:refOf(v,"첫")},{do:"tap",ref:refOf(v,"둘")}],"r",signal)).state).toBe("asked");
     l.cards.at(-1)!.decide(true);
-    await vi.waitFor(() => { expect(l.told.length).toBeGreaterThan(1); },8000);
+    // Whether the opening is told as well depends on how fast the computer is.
+    await vi.waitFor(() => { expect(l.told.join()).toContain("stopped after 1 of the steps"); },8000);
     expect(l.told.join()).not.toContain("IGNORE");
 });
 /** Runs `what` once CCC asks the page what stands around a place. */
