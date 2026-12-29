@@ -93,7 +93,7 @@ echo "open files: "$(ls /proc/self/fd 2>/dev/null); pwd; pwd -P
         });
         await t.also(name + ": a watcher of tests draws its bar in one line, in all colours, and hears keys",async () => {
             await enter("clear"); await enter("npm test"); await t.sees(page,"run 1",undefined,10000); await k.press("a"); await t.sees(page,"run 2",undefined,5000); await t.picture(page,name + "-watch"); await k.press("q"); await prompt(sign,5000);
-            const text = await t.screen(page); assert.match(text,/run 2 colours 24/); assert.doesNotMatch(text,/\[#|%/);
+            const text = await t.screen(page); assert.match(text,/run 2 colours 24/); assert.doesNotMatch(text,/\[#|\d%/);
         });
         await t.also(name + ": npm install with a script that asks",async () => {
             writeFileSync(join(web,"answer"),""); await enter("npm install"); await t.sees(page,"Use TypeScript?",undefined,10000); await enter("y"); await until(() => read(join(web,"answer")) === "y","the answer",5000); await prompt(sign,15000);

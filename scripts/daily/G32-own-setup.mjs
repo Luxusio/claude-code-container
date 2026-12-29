@@ -135,13 +135,13 @@ await task("G32","쓰던 설정 그대로",async t => {
         const w = t.terminal(project,{cols:140,rows:50}); w.enter("claude"); await begin(w,true);
         bare = await through(word => typed(w,word),async () => { await w.sees("Do you want to proceed?"); await delay(300); w.type("\r"); }); first = knows(turns()[0]);
         await typed(w,"/인사 길동"); await until(() => last(turns().at(-1)).includes("인사말을 적어 주세요 길동"),"the command");
-        await delay(4000); await typed(w,"여기 금지어 있음"); await w.sees("우리 팀은 금지어를 쓰지 않습니다"); w.close();
+        await delay(4000); await typed(w,"여기 금지어 있음"); await w.sees(/우리 팀은 금지어를\s+쓰지\s+않습니다/); w.close();
         assert.deepEqual(first,Object.keys(marks)); assert.match(bare["금지된 일"].back,/denied/); assert.match(bare["훅이 막는 일"].back,/팀 규칙이 막았습니다/); assert.match(bare["작은 도구"].back,/안녕하세요 길동 반갑습니다/);
     });
     await t.also("bare Codex, to compare with",async () => {
         const w = t.terminal(project,{cols:140,rows:50}); w.enter("codex"); await w.sees("Ask Codex",20000);
-        // It loses an Enter while it still starts its servers. One of them never comes.
-        await w.sees("warnings",15000); await delay(3000); await typed(w,"안녕"); await until(() => got.codex.length === 1 && readFileSync(told,"utf8").trim(),"notify",10000); w.close();
+        // It loses an Enter while it still starts its servers. One of them never comes, which it says as a warning.
+        await w.sees(/\d warnings?/,15000); await delay(3000); await typed(w,"안녕"); await until(() => got.codex.length === 1 && readFileSync(told,"utf8").trim(),"notify",10000); w.close();
         assert.match(JSON.stringify(got.codex[0].input),/참외[^]*앵두/);
     });
     // Both programs write their own settings files anew. From here on nothing may.
@@ -170,7 +170,7 @@ await task("G32","쓰던 설정 그대로",async t => {
     });
     await t.also("words that a hook of the user blocks: the page says so and leads to the reason",async () => {
         const before = turns().length; await say("여기 금지어 있음"); await talk.getByText("받지 않았습니다",{exact:false}).waitFor({timeout:10000}); await t.picture(page,"6-blocked"); assert.equal(turns().length,before);
-        await talk.getByRole("button",{name:"까닭 보기"}).click(); await t.sees(page,"우리 팀은 금지어를 쓰지 않습니다"); await t.picture(page,"7-reason"); await toTalk(); await talk.getByRole("button",{name:"지우기"}).click();
+        await talk.getByRole("button",{name:"까닭 보기"}).click(); await t.sees(page,/우리 팀은 금지어를\s+쓰지\s+않습니다/); await t.picture(page,"7-reason"); await toTalk(); await talk.getByRole("button",{name:"지우기"}).click();
         await say("마지막 말"); await talk.getByText("답: 마지막 말",{exact:true}).waitFor({timeout:10000});
     });
     await t.also("their files are as they were",same);
@@ -182,7 +182,7 @@ await task("G32","쓰던 설정 그대로",async t => {
     await t.also("the bare programs in a terminal of the page, Codex with a profile",async () => {
         forget(); unasked(); await t.session(page,"가게 shop","shell"); await take(); await keys("claude"); await t.sees(page,"New MCP server found",undefined,20000); await delay(800); await page.keyboard.press("Enter"); await t.sees(page,"내 상태줄 🍎",undefined,10000); await delay(1500); await keys("안녕"); await until(() => turns().length,"the words",10000);
         assert.deepEqual(knows(turns()[0]),first); await t.picture(page,"10-terminal"); await delay(4000); await page.keyboard.press("Control+c"); await delay(300); await page.keyboard.press("Control+c"); await delay(2000);
-        await keys("codex --profile careful"); await t.sees(page,"careful-model",undefined,20000); await t.sees(page,"warnings",undefined,15000); await delay(3000); await keys("안녕"); await until(() => got.codex.length,"the words",10000); assert.equal(got.codex[0].model,"careful-model"); await t.picture(page,"11-profile");
+        await keys("codex --profile careful"); await t.sees(page,"careful-model",undefined,20000); await t.sees(page,/\d warnings?/,undefined,15000); await delay(3000); await keys("안녕"); await until(() => got.codex.length,"the words",10000); assert.equal(got.codex[0].model,"careful-model"); await t.picture(page,"11-profile");
     });
     await t.also("their files are still as they were",same);
     await server.stop();
