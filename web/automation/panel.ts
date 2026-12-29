@@ -3,6 +3,7 @@ import { questions } from "../accounts/parts/question";
 import { createIntent } from "../app/change";
 import { RequestError, type App, type PanelModule, type Scope, type Send } from "../app/contract";
 import { explain } from "../app/errors";
+import { keepScope } from "../app/last";
 import { h, lateDrawing, loading, notice, toast } from "../ui";
 import { pressing } from "../ui/organisms/late";
 import { ruleActions } from "./actions";
@@ -221,6 +222,16 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         alone(setupView({text,...(isOpen ? {likely:project ?? mentions} : {}),project:wish.project ?? (isOpen ? undefined : project) ?? only(),runtime:wish.tool ?? (ground.tool === "codex" ? "codex" : "claude")},
             {app,calm,starting:settingUp,projects,made(rule) { wished = ""; close(); void open(rule); },again:openStart,back:toList,alone:text => { wished = ""; void make(wish,text); }}));
     }
+    /** Keeps the current history entry in sync with the open rule or run without pushing new entries. */
+    function syncPlace() {
+        if (!visible || disposed) return;
+        const next: Scope = {};
+        if (project) next.project = project;
+        if (run) next.run = run;
+        else if (work?.rule?.id) next.automation = work.rule.id;
+        else if (opening) next.automation = opening.id;
+        keepScope(next,false);
+    }
     /** Something before there is a rule, over the whole width. */
     function alone(view: NonNullable<typeof asking> & {root: HTMLElement}) {
         const back = keepPlace(split,() => body.querySelector("h2"));
@@ -228,6 +239,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         turn++;
         main.inert = body.inert = false;
         asking = view;
+        syncPlace();
         layOut();
         head.root.replaceChildren();
         body.replaceChildren(view.root);
@@ -279,6 +291,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         view = "runs";
         run = undefined;
         history.forget();
+        syncPlace();
         layOut();
         drawList();
         head.draw();
@@ -296,6 +309,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         view = at;
         run = undefined;
         turn++;
+        syncPlace();
         layOut();
         drawList();
         show("main");
@@ -311,6 +325,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     /** A slower answer for something the user already left is dropped. */
     async function open(id: string) {
         const mine = opening = {id}, back = placeKept();
+        syncPlace();
         // Nothing may be typed into what is about to be replaced.
         main.inert = true;
         try {
@@ -327,6 +342,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         } catch (error) {
             if (disposed || opening !== mine) return;
             opening = undefined;
+            syncPlace();
             main.inert = false;
             // An answer for the rule on screen may have come meanwhile.
             head.draw();
@@ -340,6 +356,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     function stored(w: Work, rule: RuleDetail, sent: string) {
         const first = !w.rule;
         answered(w,rule,sent);
+        if (first && work === w) syncPlace();
         calm(() => {
             if (!onScreen(w)) return;
             drawHead(true);
@@ -369,6 +386,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         const back = next === "runs" && (view === "runs" || !work) ? undefined : keepPlace(main,() => run === undefined && head.root.querySelector<HTMLElement>("[role=tab][aria-selected=true]") || head.root);
         view = next;
         run = opened;
+        syncPlace();
         layOut();
         head.draw();
         void draw();
@@ -399,6 +417,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         close();
         importing = true;
         turn++;
+        syncPlace();
         // A rule may still have been opening.
         main.inert = body.inert = false;
         drawList();
@@ -517,7 +536,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     function asked({automation,run:wanted,create:fresh,list:every}: Scope) {
         if (fresh) void create();
         else if (every) { if (work || importing || run !== undefined || asking && rules.length) void toList(); }
-        else if (wanted) void leave(() => { close(); show("main"); choose("runs",wanted); });
+        else if (wanted && run !== wanted) void leave(() => { close(); show("main"); choose("runs",wanted); });
         else if (automation && (opening?.id ?? work?.rule?.id) !== automation) void leave(() => { void open(automation); });
     }
     drawList();

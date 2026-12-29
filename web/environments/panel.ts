@@ -6,6 +6,7 @@ import type { Project } from "../app/store";
 import { createIntent } from "../app/change";
 import { RequestError, type App, type Panel, type PanelModule, type Scope, type ServerEvent } from "../app/contract";
 import { explain } from "../app/errors";
+import { keepScope } from "../app/last";
 import { folderName } from "../app/dom";
 import { createReading, type Reader } from "../app/reading";
 import { button, details, dot, field, form, h, iconButton, notice, restFocus, section, select, setButton, setOptions, toggle, type Option, type Tone } from "../ui";
@@ -61,7 +62,11 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     const chosen = () => projects.find(p => p.id === project);
     const question = questions();
     /** The project that the open question is about. None for a container that has no project any more. */
-    let asked: string | undefined;
+    let asked: string | undefined, visible = false;
+    const syncScope = () => {
+        if (!visible) return;
+        keepScope({...(project ? {project} : {}),...(checkout ? {checkout} : {}),...(profile ? {profile} : {})},false);
+    };
     const nextQuestion = (about?: string) => {
         asked = about;
         return question.next();
@@ -89,11 +94,11 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         reading.moved();
     };
     const showProject = (id?: string) => {
-        if (id !== project) move(() => { project = id; checkout = undefined; profile = undefined; });
+        if (id !== project) { move(() => { project = id; checkout = undefined; profile = undefined; }); syncScope(); }
     };
     const pickProject = select([],{onchange:showProject});
-    const pickCheckout = select([],{onchange:id => move(() => { checkout = id; })});
-    const pickProfile = profilePicker([],{onchange:name => move(() => { profile = name; })});
+    const pickCheckout = select([],{onchange:id => { move(() => { checkout = id; }); syncScope(); }});
+    const pickProfile = profilePicker([],{onchange:name => { move(() => { profile = name; }); syncScope(); }});
     const status = containerStatus(), problem = h("div",{class:"ui-stack"}), wrong = h("div",{class:"ui-stack"});
     const facts = h("ul",{class:"env-facts"}), calm = h("ul",{class:"env-facts"}), notes = h("div",{class:"env-body"}), engine = h("div",{class:"ui-stack"}), nothing = h("div",{});
     const prepare = button("준비",() => start(),{kind:"main",data:{key:"prepare"}}), keep = button("세션이 끝나도 계속 실행",() => start(),{data:{key:"keep"}});
@@ -422,9 +427,10 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         catch (error) { app.failed(error,{check}); }
     }
     return reading.panel({
-        setVisible:question.setVisible,
+        setVisible(next) { visible = next; question.setVisible(next); },
         setScope:turnTo,
         dispose() {
+            visible = false;
             question.dispose();
             root.replaceChildren();
         },

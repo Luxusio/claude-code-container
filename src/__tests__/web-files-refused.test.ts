@@ -286,3 +286,156 @@ it("offers 다시 시도 on busy fileRead/fileWrite and handles Ctrl+S from the 
     expect(writes).toBe(2);
     panel.dispose();
 });
+
+it("protects clean files on folder-missing/folder-replaced (not folder-away) and uses unverified wording for unreadable files (R5 M9 & M12)", async () => {
+    vi.stubGlobal("window",{setTimeout:() => 0,clearTimeout:() => undefined});
+    const at = {project:"p",checkout:"c"};
+    let mode: "ok" | "folder-away" | "folder-missing" | "folder-replaced" | "file-unreadable" | "folder-unreadable" | "file-large" | "file-missing" | "different" = "ok";
+    const confirmed: {title: string; text: string; action: string}[] = [];
+    setPage({store:{scope:() => at,project:() => ({id:"p",name:"가게",checkouts:[{id:"c",path:"/w/shop",state:"ready"}]}),on:() => () => undefined},connection:{reachable:async () => true}} as never);
+    const request = async (_action: string, {path,known}: {path?: string; known?: string}) => {
+        if (path === "b.txt") return {revision:"b1",mode:0o644,text:"other"};
+        if (mode === "ok") return known === "r1" ? {revision:"r1",mode:0o644} : {revision:"r1",mode:0o644,text:"original"};
+        if (mode === "different") return {revision:"r2",mode:0o644,text:"changed"};
+        throw new RequestError(mode,"",undefined,{kind:"state",action:"fileRead"});
+    };
+    const root = inPage(document.createElement("div"));
+    const app = {request,failed:vi.fn(),confirm:vi.fn(async (q: {title: string; text: string; action: string}) => { confirmed.push(q); return false; })};
+    const panel = mount(root as unknown as HTMLElement,app as unknown as App,at);
+    panel.setVisible(true);
+    openFile({...at,path:"a.txt",from:at});
+    await settle();
+    const notices = () => root.all.filter(e => (e as unknown as {className?: string}).className?.includes("ui-notice")).map(e => e.textContent).join("\n");
+
+    // M9: folder-away does NOT mark lost.
+    mode = "folder-away";
+    panel.setVisible(true);
+    await settle();
+    expect(panel.dirty!()).toBe(false);
+
+    // M9: folder-missing and folder-replaced DO mark lost and dirty!
+    for (const code of ["folder-missing","folder-replaced"] as const) {
+        mode = code;
+        panel.setVisible(true);
+        await settle();
+        expect(panel.dirty!(),code).toBe(true);
+        expect(notices(),code).toContain("사라져 에디터에만 남아 있습니다");
+        mode = "ok";
+        panel.setVisible(true);
+        await settle();
+        expect(panel.dirty!(),code + " recovered").toBe(false);
+    }
+
+    // M12: file-unreadable / folder-unreadable / file-large say "확인하지 못했습니다" (NOT "사라져")!
+    for (const code of ["file-unreadable","folder-unreadable","file-large"] as const) {
+        mode = code;
+        panel.setVisible(true);
+        await settle();
+        expect(panel.dirty!(),code).toBe(true);
+        expect(notices(),code).toContain("확인하지 못했습니다");
+        expect(notices(),code).not.toContain("사라져 에디터에만 남아 있습니다");
+    }
+    openFile({...at,path:"b.txt",from:at});
+    await settle();
+    expect(confirmed.at(-1)).toMatchObject({title:"디스크 내용을 확인하지 못했습니다",action:"내용을 버리고 열기"});
+    // Matching revision clears unverified cleanly.
+    mode = "ok";
+    panel.setVisible(true);
+    await settle();
+    expect(panel.dirty!()).toBe(false);
+    // Unverified -> different content escalates to conflict!
+    mode = "file-unreadable";
+    panel.setVisible(true);
+    await settle();
+    mode = "different";
+    panel.setVisible(true);
+    await settle();
+    expect(notices()).toContain("다른 프로그램이 이 파일을 바꿨습니다");
+
+    // lost dominates unverified: file-missing -> file-unreadable stays lost ("사라져")!
+    mode = "ok";
+    panel.setVisible(true);
+    await settle();
+    mode = "file-missing";
+    panel.setVisible(true);
+    await settle();
+    mode = "file-unreadable";
+    panel.setVisible(true);
+    await settle();
+    expect(notices()).toContain("사라져 에디터에만 남아 있습니다");
+    panel.dispose();
+});
+
+it("checks covered untouched files via beforeClose() and background polling, and surfaces unsettled files of other connected folders (R5 M10 & M11)", async () => {
+    const realSetTimeout = globalThis.setTimeout;
+    const timers: (() => void)[] = [];
+    vi.stubGlobal("setTimeout",(fn: () => void, ms?: number) => {
+        if (ms && ms >= 1000) { timers.push(fn); return timers.length as unknown as ReturnType<typeof setTimeout>; }
+        return realSetTimeout(fn,ms);
+    });
+    vi.stubGlobal("clearTimeout",() => undefined);
+    let hidden = false;
+    Object.defineProperty(document,"hidden",{get:() => hidden,configurable:true});
+    const opened: unknown[][] = [];
+    const checkouts = [{id:"c1",path:"/w/one",state:"ready"},{id:"c2",path:"/w/two",state:"ready"}];
+    let scope = {project:"p",checkout:"c1"};
+    setPage({
+        store:{scope:() => scope,project:() => ({id:"p",name:"가게",checkouts}),on:() => () => undefined},
+        connection:{reachable:async () => true},
+        open:(...args: unknown[]) => { opened.push(args); },
+    } as never);
+    let missing = false;
+    const request = async (_action: string, {path}: {path?: string}) => {
+        if (path === "c1.txt" && missing) throw new RequestError("file-missing","",undefined,{kind:"state",action:"fileRead"});
+        return {revision:"r1",mode:0o644,text:"원본"};
+    };
+    const root = inPage(document.createElement("div"));
+    const panel = mount(root as unknown as HTMLElement,{request,failed:vi.fn(),confirm:vi.fn(async () => false)} as unknown as App,scope);
+    panel.setVisible(true);
+    openFile({...scope,path:"c1.txt",from:scope});
+    await settle();
+    expect(panel.dirty!()).toBe(false);
+
+    // M10: cover editor (visible=false), delete c1.txt on disk -> beforeClose() checks and marks dirty() true!
+    panel.setVisible(false);
+    missing = true;
+    expect(panel.dirty!()).toBe(false);
+    await panel.beforeClose!();
+    expect(panel.dirty!()).toBe(true);
+
+    // M10 background poll while covered: opens clean file on c2, hides tab -> timer runs while !document.hidden and skips when document.hidden.
+    missing = false;
+    await panel.beforeClose!();
+    expect(panel.dirty!()).toBe(false);
+    timers.length = 0;
+    hidden = true;
+    panel.setVisible(false);
+    expect(timers).toHaveLength(0);
+    hidden = false;
+    panel.setVisible(false);
+    expect(timers.length).toBeGreaterThan(0);
+    missing = true;
+    timers.pop()!();
+    await settle();
+    expect(panel.dirty!()).toBe(true);
+
+    // M11: switch editor scope to c2 while c1 has unsettled c1.txt -> left shows "다른 폴더" notice with "열기" button!
+    scope = {project:"p",checkout:"c2"};
+    panel.setScope!(scope);
+    panel.setVisible(true);
+    await settle();
+    const leftNotices = root.all.filter(e => (e as unknown as {className?: string}).className?.includes("ui-notice")).map(e => e.textContent).join("\n");
+    expect(leftNotices).toContain("다른 폴더");
+    expect(leftNotices).toContain("c1.txt");
+    // Open a missing file in c2 so a refusal banner appears, then click "열기" -> refusal clears cleanly!
+    missing = true;
+    openFile({...scope,path:"c1.txt",from:scope});
+    await settle();
+    expect(root.all.some(e => e.textContent.includes("파일을 여기서 열지 못했습니다"))).toBe(true);
+    const openBtn = root.all.find(e => e.tag === "button" && e.textContent === "열기")!;
+    openBtn.press();
+    expect(opened.at(-1)).toEqual(["editor",{project:"p",checkout:"c1"}]);
+    expect(root.querySelector("strong")!.textContent).toBe("c1.txt");
+    expect(root.all.some(e => e.textContent.includes("파일을 여기서 열지 못했습니다"))).toBe(false);
+    panel.dispose();
+});

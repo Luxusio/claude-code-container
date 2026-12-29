@@ -27,7 +27,8 @@ import { placeOf } from "./where";
 import { panels } from "./panels";
 import { ask, prepare } from "./questions";
 import { createSidebar } from "./sidebar";
-import { firstPlace, keepScope, remember, remembered, sameScope, scopeKept, stateWithScope } from "./last";
+import { firstPlace, remember, remembered } from "./last";
+import { createPageScope } from "./page-scope";
 import { createStore, type Session } from "./store";
 import type { TaskRow } from "../tasks/words";
 import { startTheme } from "./theme";
@@ -49,9 +50,6 @@ window.addEventListener("focus",() => void findWritten());
 setBuild(build);
 const connection = createConnection({key,build});
 const events = createEvents(connection);
-/** Set on explicit `app.open(..., scope)` or browser `popstate` so `draw()` pushes the restored scope into the active page host. */
-let forceScope = false;
-window.addEventListener("popstate",() => { forceScope = true; });
 
 /** What the page reads by itself fails again with every poll. That is told once, and taken back when all of it can be read. */
 let closeLast: (() => void) | undefined, closeUnread: (() => void) | undefined;
@@ -61,6 +59,8 @@ const store = createStore(connection,events,error => {
     app.failed(error);
     closeUnread = closeLast;
 });
+const pageScope = createPageScope(store,id => isSetting(id));
+window.addEventListener("popstate",() => { pageScope.onPopState(); });
 store.on(() => {
     if (store.failing()) return;
     closeUnread?.();
@@ -91,16 +91,7 @@ const app: App = {
             return;
         }
         if (panel === "settings" || isPage(panel) && !(scope?.session && tools.some(t => t.id === panel)) || isSetting(panel)) {
-            const replace = !!options?.replace;
-            const current = store.view();
-            const samePage = "page" in current && current.page === panel;
-            if (scope !== undefined) forceScope = true;
-            if (replace) return store.show({page:panel},true,stateWithScope(scope));
-            if (samePage && !store.isFresh()) {
-                if (scope !== undefined && !sameScope(scopeKept(),scope)) keepScope(scope,true);
-                return store.show({page:panel});
-            }
-            return store.show({page:panel},false,scope !== undefined ? stateWithScope(scope) : null);
+            return pageScope.open(panel,scope,!!options?.replace);
         }
         const view = store.view(), here = "project" in view ? view : undefined;
         // A panel of the project the user already works in does not close the session.
@@ -295,26 +286,24 @@ function dismissOverlays() {
 }
 function draw() {
     const used = document.activeElement, view = store.view();
-    const currentScope = "page" in view ? scopeKept() ?? {} : {};
-    const ask = forceScope;
-    forceScope = false;
+    const asked = "page" in view ? view.page : undefined;
+    const known = store.known(), empty = known && store.projects().every(p => p.archived || p.loose && store.known(p.id) && !store.sessions(p.id).length), fresh = store.isFresh();
+    // Nothing to do here yet, and no notice either: the start screen says more than an empty list.
+    const starting = empty && asked === "home" && (!attention || fresh);
+    const opening = fresh && !empty && asked === "home";
+    const page = starting || opening ? undefined : asked;
+    // All settings sections are one page.
+    const shownPage = page !== undefined && isSetting(page) ? "settings" : page;
+    const {scope:currentScope,ask} = pageScope.take(shownPage);
     const choice = JSON.stringify([store.visits(),view,currentScope]);
     if (chosen !== choice) {
         dismissOverlays();
         uncover();
     }
     chosen = choice;
-    const asked = "page" in view ? view.page : undefined;
-    const known = store.known(), empty = known && store.projects().every(p => p.archived || p.loose && store.known(p.id) && !store.sessions(p.id).length), fresh = store.isFresh();
-    // Nothing to do here yet, and no notice either: the start screen says more than an empty list.
-    const starting = empty && asked === "home" && (!attention || fresh);
-    const opening = fresh && !empty && asked === "home";
     drawStart(starting);
     if (opening && known) openLast();
-    const page = starting || opening ? undefined : asked;
     const project = "project" in view ? store.project(view.project) : undefined, session = "project" in view ? store.session(view.project,view.session) : undefined;
-    // All settings sections are one page.
-    const shownPage = page !== undefined && isSetting(page) ? "settings" : page;
     const entry = shownPage === "settings" ? {title:"계정 및 설정"} : panels.find(p => p.id === shownPage && isPage(p.id));
     const pageName = starting ? "시작하기" : page !== undefined ? (page === "home" && store.home().title || entry?.title) ?? "" : undefined;
     const sessionName = session?.source === "external" ? runtimes[session.refs.runtime] : session?.title;
@@ -378,10 +367,8 @@ function draw() {
 const syncAttention = () => sidebar.attention(attentionNotices.length + unnoticedWaiting(attentionNotices,everySession(store)).length);
 store.on(() => { syncAttention(); draw(); });
 for (const moved of ["popstate","hashchange"]) window.addEventListener(moved,() => {
-    const view = store.view();
     // Same-hash page back/forward (store.ts did not see a hash change, so draw() did not run yet).
-    if (moved === "popstate" && forceScope && "page" in view) draw();
-    else forceScope = false;
+    if (moved === "popstate" && pageScope.needsPopDraw()) draw();
     dismissOverlays();
 });
 /** Notices that wait for the user. The list itself belongs to the Inbox. */

@@ -18,9 +18,14 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     let scope: Scope = first, visible = false, disposed = false, drawn = "";
     const chosen = new Map<string,string>(), wanted = new Map<string,() => Promise<Session>>();
     const opening = new Set<string>(), closing = new Set<string>();
-    const closingOwners = new Map<string,string>();
+    const closingOwners = new Map<string,string>(), inputSeq = new Map<string,number>();
+    const closed = new AbortController();
+    let tabPicks = 0;
     const {store} = page();
     const surface = createSurface(app);
+    const stage = surface.nodes[0];
+    const markInput = () => { if (scope.session) inputSeq.set(scope.session,(inputSeq.get(scope.session) ?? 0) + 1); };
+    for (const type of ["keydown","beforeinput","compositionstart","paste"]) stage.addEventListener(type,markInput,{capture:true,signal:closed.signal});
     const tabs = h("div",{class:"tabs",ariaLabel:"이 세션의 터미널"});
     const add = button("새 터미널",() => { void open(); },{icon:"plus",data:{action:"start"}});
     // Distinct buttons per action so a closing/exited transition never morphs "닫기" into "제거" under the user's key or pointer.
@@ -46,7 +51,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         if (state !== drawn) {
             drawn = state;
             const heldTab = tabs.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.session : undefined;
-            tabs.replaceChildren(...list.map(s => button(s.title + ending(s),() => { if (owner) chosen.set(owner,s.id); draw(true); },
+            tabs.replaceChildren(...list.map(s => button(s.title + ending(s),() => { tabPicks++; if (owner) chosen.set(owner,s.id); draw(true); },
                 {kind:"quiet",data:{session:s.id},pressed:s.id === activeId})));
             if (heldTab !== undefined && !focus) {
                 const again = tabs.querySelector<HTMLElement>(`[data-session="${CSS.escape(heldTab)}"]`);
@@ -81,15 +86,22 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             run = startSession({project,checkout,environment:"local",runtime:"shell",parent:session});
             wanted.set(key,run);
         }
-        const before = store.visits();
+        const before = store.visits(), beforeTab = chosen.get(session), beforePicks = tabPicks, beforeInput = inputSeq.get(session) ?? 0;
         const stillHere = () => !disposed && visible && scope.project === project && scope.session === session && store.visits() === before;
         try {
             const {value:started,told} = await app.change({about:"새 터미널",of:{project,session},shown:stillHere,done:() => "열었습니다.",run});
             if (wanted.get(key) === run) wanted.delete(key);
             if (disposed) return;
-            chosen.set(session,started.id);
-            const focus = !told && stillHere() && !document.querySelector("dialog[open]") && (!document.activeElement || document.activeElement === document.body || root.contains(document.activeElement));
-            if (scope.project === project && scope.session === session) draw(focus);
+            const sameView = scope.project === project && scope.session === session;
+            const nowChosen = chosen.get(session);
+            const switchedTab = tabPicks !== beforePicks || (nowChosen !== beforeTab && nowChosen !== started.id);
+            const typedSince = (inputSeq.get(session) ?? 0) !== beforeInput || (sameView && !!beforeTab && surface.typing(beforeTab));
+            const activeEl = document.activeElement;
+            const inTerminal = sameView && !!activeEl && stage.contains(activeEl);
+            const stayPut = switchedTab || typedSince || inTerminal;
+            if (!stayPut || !nowChosen) chosen.set(session,started.id);
+            const focus = !stayPut && !told && stillHere() && !document.querySelector("dialog[open]") && (!activeEl || activeEl === document.body || root.contains(activeEl));
+            if (sameView) draw(focus);
         } catch (error) { if (!disposed) app.failed(error); }
         finally { opening.delete(key); draw(); }
     }
@@ -116,6 +128,6 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     return {
         setVisible(next) { visible = next; surface.setVisible(next); draw(); },
         setScope(next) { scope = next; draw(); },
-        dispose() { disposed = true; visible = false; off(); opening.clear(); closing.clear(); closingOwners.clear(); wanted.clear(); surface.dispose(); },
+        dispose() { disposed = true; visible = false; closed.abort(); off(); opening.clear(); closing.clear(); closingOwners.clear(); inputSeq.clear(); wanted.clear(); surface.dispose(); },
     };
 };

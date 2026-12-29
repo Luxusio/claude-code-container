@@ -469,4 +469,43 @@ export const parts = {
         assert.equal(await t.page.evaluate(() => document.activeElement?.tagName),"SUMMARY");
         await t.page.getByRole("button",{name:"취소"}).click();
     },
+    async "delayed 새 터미널 adds tab silently when user switches tabs or types meanwhile, and still focuses when undisturbed (R5 M15)"(t) {
+        const s1a = {id:"a1",project:"p",source:"ccc",title:"터미널 1",state:"running",mode:"pty",parent:"s1",refs:{runtime:"shell",environment:"local",cwdRef:"c"}};
+        const s1b = {id:"a2",project:"p",source:"ccc",title:"터미널 2",state:"running",mode:"pty",parent:"s1",refs:{runtime:"shell",environment:"local",cwdRef:"c"}};
+        const s1c = {id:"a3",project:"p",source:"ccc",title:"터미널 3",state:"running",mode:"pty",parent:"s1",refs:{runtime:"shell",environment:"local",cwdRef:"c"}};
+        const s1d = {id:"a4",project:"p",source:"ccc",title:"터미널 4",state:"running",mode:"pty",parent:"s1",refs:{runtime:"shell",environment:"local",cwdRef:"c"}};
+        await t.on("sessionRead",{held:true});
+        await t.on("sessionStart",{held:true});
+        await t.state({projects:[project],sessions:[s1a,s1b]});
+        await t.panel("terminal",{project:"p",checkout:"c",session:"s1"});
+        await t.settle();
+
+        // 1) Click 새 터미널 (held), then switch tab to a1 and type into stage -> when a3 resolves, a1 stays active!
+        const addBtn = t.page.locator('[data-action="start"]');
+        await addBtn.click();
+        const firstStart = await t.open("sessionStart",0);
+        await t.page.locator('[data-session="a1"]').click();
+        assert.equal(await t.page.locator('[data-session="a1"]').getAttribute("aria-pressed"),"true");
+        await t.page.evaluate(() => {
+            const stage = document.querySelector(".shells .term");
+            stage?.dispatchEvent(new KeyboardEvent("keydown",{key:"a",bubbles:true}));
+        });
+        await t.state({sessions:[s1a,s1b,s1c]});
+        await t.answer(firstStart.number,s1c);
+        await t.changed();
+        await t.page.locator('[data-session="a3"]').waitFor();
+        await t.settle();
+        assert.equal(await t.page.locator('[data-session="a1"]').getAttribute("aria-pressed"),"true","switched tab stays active when delayed shell arrives");
+        assert.equal(await t.page.locator('[data-session="a3"]').getAttribute("aria-pressed"),"false","delayed shell does not steal selection");
+
+        // 2) Normal undisturbed click on 새 터미널 still switches to the new shell a4!
+        await addBtn.click();
+        const secondStart = await t.open("sessionStart",0);
+        await t.state({sessions:[s1a,s1b,s1c,s1d]});
+        await t.answer(secondStart.number,s1d);
+        await t.changed();
+        await t.page.locator('[data-session="a4"]').waitFor();
+        await t.settle();
+        assert.equal(await t.page.locator('[data-session="a4"]').getAttribute("aria-pressed"),"true","undisturbed 새 터미널 still activates the new tab");
+    },
 };

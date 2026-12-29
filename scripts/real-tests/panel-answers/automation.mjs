@@ -388,4 +388,39 @@ export const parts = {
         await t.page.keyboard.type("하세요");
         assert.equal(await t.page.getByRole("textbox",{name:"답변"}).inputValue(),"안녕하세요");
     },
+    async "automation syncs history.state to the open rule or run without create/list flags and ignores same-run re-scope (R5 M13)"(t) {
+        const run = {id:"x",rule:"r",name:"아침 정리",version:1,createdAt:1,event:{type:"manual",data:{}},status:"answer",
+            steps:[{id:"a",type:"approve",title:"질문",activity:{state:"waiting",attempts:[],input:{},wait:{id:"w1",reason:"answer",question:"무엇을 할까요?",fixed:false}}}]};
+        await begin(t,{scope:{create:true},answers:{automationRun:run}});
+        await t.page.getByRole("button",{name:"빈 자동화로 직접 만들기"}).click();
+        await t.settle();
+        assert.equal(await t.page.evaluate(() => history.state),null,"unsaved new rule leaves history.state clean without create:true");
+        // Calling setScope({}) (as browser Back now delivers) must keep the unsaved new rule open!
+        await t.scope({});
+        await t.settle();
+        await name(t).waitFor();
+        // Open list, then open rule r -> history.state records {scope:{automation:"r"}}; back to list clears it.
+        await t.page.getByRole("button",{name:"← 자동화 목록"}).click();
+        await t.page.getByRole("button",{name:/아침 정리/}).click();
+        await t.page.locator("[data-block]").first().waitFor();
+        await t.settle();
+        assert.deepEqual(await t.page.evaluate(() => history.state),{scope:{automation:"r"}});
+        // Failing to open another rule restores history.state back to rule r (R5 M13 Cold-Eyes #3).
+        await t.on("automationRead",{failure:{code:"not-found"}});
+        await t.scope({automation:"missing-rule"});
+        await t.settle();
+        assert.deepEqual(await t.page.evaluate(() => history.state),{scope:{automation:"r"}});
+        await t.page.getByRole("button",{name:"← 자동화 목록"}).click();
+        await t.settle();
+        assert.equal(await t.page.evaluate(() => history.state),null);
+        // Open run x, type in reply, re-scope to same run x -> reply must stay untouched!
+        await t.scope({run:"x"});
+        const reply = t.page.getByRole("textbox",{name:"답변"});
+        await reply.waitFor();
+        assert.deepEqual(await t.page.evaluate(() => history.state),{scope:{run:"x"}});
+        await reply.fill("쓰던 답");
+        await t.scope({run:"x"});
+        await t.settle();
+        assert.equal(await reply.inputValue(),"쓰던 답");
+    },
 };

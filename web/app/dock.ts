@@ -22,8 +22,17 @@ const shape = (node?: LayoutNode): string => !node ? "" : "tabs" in node ? node.
 export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], focus: (id: string) => void) {
     const list = (items: PanelEntry[]) => new Map([sessionPanel as PanelEntry,...items].map(e => [e.id,e]));
     let known = list(entries);
-    /** A panel opened for a certain folder keeps it until the user moves to another project or session. */
-    const own = new Map<string,Scope>();
+    /** A panel opened for a certain folder keeps it per `(project, session)` so returning to that session restores its folder. */
+    const scopeKey = (s: Scope) => (s.project ?? "") + "\0" + (s.session ?? "");
+    const ownByScope = new Map<string,Map<string,Scope>>();
+    const ownOf = (id: string, s = scope) => ownByScope.get(scopeKey(s))?.get(id);
+    const setOwn = (id: string, at: Scope, s = scope) => {
+        const key = scopeKey(s);
+        let map = ownByScope.get(key);
+        if (!map) { map = new Map(); ownByScope.set(key,map); }
+        map.set(id,at);
+    };
+    const clearOwn = (id: string, s = scope) => { ownByScope.get(scopeKey(s))?.delete(id); };
     const parts = new Map<string,{root: HTMLElement; host: Host}>();
     /** Dockview throws its elements away when it is arranged anew. The panels lie in these places and wait in `aside`
      *  meanwhile, so that they never leave the document. */
@@ -42,7 +51,7 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
         const existing = parts.get(id);
         if (existing) return existing;
         const element = h("div",{class:"dock-panel",data:{panel:id}});
-        const made = {root:element,host:createHost(known.get(id)!,element,{...app,enlarge:want => enlarge(id,want)},own.get(id) ?? scope)};
+        const made = {root:element,host:createHost(known.get(id)!,element,{...app,enlarge:want => enlarge(id,want)},ownOf(id) ?? scope)};
         parts.set(id,made);
         return made;
     }
@@ -64,9 +73,12 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
         if (closing.has(id)) return;
         closing.add(id);
         try {
-            const host = parts.get(id)?.host, lost = host?.unsaved() ?? [];
+            const host = parts.get(id)?.host;
+            if (host) await host.beforeClose();
+            if (parts.get(id)?.host !== host || (!parts.has(id) && !dock.getPanel(id))) return;
+            const lost = host?.unsaved() ?? [];
             if (host?.dirty() && !await app.confirm({title:"저장하지 않은 변경이 있습니다",text:"이 탭을 닫으면 저장하지 않은 변경을 잃습니다." + lost.map(name => "\n" + name).join(""),action:"변경을 버리고 닫기",danger:true})) return;
-            if (!parts.has(id) && !dock.getPanel(id)) return;
+            if (parts.get(id)?.host !== host || (!parts.has(id) && !dock.getPanel(id))) return;
             const had = document.activeElement;
             remove(id);
             if (narrow) edited(removePanel(desktop,id));
@@ -83,7 +95,7 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
         parts.get(id)?.root.remove();
         parts.delete(id);
         places.delete(id);
-        own.delete(id);
+        for (const map of ownByScope.values()) map.delete(id);
     }
     const dock = createDockview(root,{
         // A covered panel stays in the document too. Otherwise a frame in it would load anew with every change of the tab.
@@ -190,7 +202,7 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
         settlePlaces();
         for (const [id,{host}] of parts) {
             const visible = active && !document.hidden && dock.getPanel(id)?.api.isVisible === true;
-            if (visible) host.setScope(own.get(id) ?? scope);
+            if (visible) host.setScope(ownOf(id) ?? scope);
             host.setVisible(visible);
         }
     }
@@ -210,7 +222,7 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
     function open(id: string, at?: Scope, inactive = false) {
         if (!known.has(id)) return;
         const existing = dock.getPanel(id);
-        if (at) own.set(id,at); else if (!existing && !parts.has(id)) own.delete(id);
+        if (at) setOwn(id,at); else if (!existing && !parts.has(id)) clearOwn(id);
         if (existing) { activate(existing); return settle(); }
         const {panel,side} = narrow ? {panel:sessionPanel.id,side:"center" as const} : position(id,dock.panels.map(p => p.id)), direction = side === "center" ? "within" : side;
         const target: AddPanelPositionOptions | undefined = id === sessionPanel.id ? undefined : panel ? {referencePanel:panel,direction} : {direction:"right"};
@@ -269,7 +281,7 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
                     changing = true;
                     try {
                         for (const panel of [...dock.panels]) if (panel.id !== sessionPanel.id && !groupOf(next,panel.id)) dock.removePanel(panel);
-                        for (const id of panelsOf(next)) if (!dock.getPanel(id)) open(id,own.get(id),true);
+                        for (const id of panelsOf(next)) if (!dock.getPanel(id)) open(id,ownOf(id),true);
                     } finally { changing = false; }
                 });
                 settle();
@@ -310,8 +322,8 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
                     dock.clear();
                     if (!narrow) load();
                     open(sessionPanel.id);
-                    for (const id of ids) if (!dock.getPanel(id)) open(id,own.get(id));
-                    if (selected) open(selected,own.get(selected));
+                    for (const id of ids) if (!dock.getPanel(id)) open(id,ownOf(id));
+                    if (selected) open(selected,ownOf(selected));
                 } finally { changing = false; }
             });
         }
@@ -383,7 +395,6 @@ export function mountDock(root: HTMLElement, app: App, entries: PanelEntry[], fo
         dirty: () => [...parts.values()].some(p => p.host.dirty()),
         /** `front`: the user chose a session, so bring it forward, also when a file covers it. */
         show(next: Scope, front: boolean) {
-            if (next.project !== scope.project || next.session !== scope.session) own.clear();
             scope = next;
             const first = !active;
             active = true;

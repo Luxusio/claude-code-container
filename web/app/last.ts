@@ -14,17 +14,13 @@ export function remembered(): Partial<Place> {
     } catch { return {}; }
 }
 const stringScopeKeys = ["project","checkout","session","profile","automation","run","task","merge","tool"] as const;
-const flagScopeKeys = ["create","list"] as const;
-/** Keeps only defined, non-empty page-scope fields. Undefined when empty. */
+/** Keeps only defined, non-empty place fields (drops one-shot orders like `create` and `list`). Undefined when empty. */
 export function normalizeScope(scope?: Scope): Scope | undefined {
     if (!scope || typeof scope !== "object") return undefined;
     const out: Record<string,unknown> = {};
     for (const k of stringScopeKeys) {
         const value = (scope as Record<string,unknown>)[k];
         if (typeof value === "string" && value.length > 0) out[k] = value;
-    }
-    for (const k of flagScopeKeys) {
-        if ((scope as Record<string,unknown>)[k] === true) out[k] = true;
     }
     return Object.keys(out).length ? out as Scope : undefined;
 }
@@ -35,11 +31,11 @@ export function sameScope(a?: Scope, b?: Scope): boolean {
     if (!na && !nb) return true;
     if (!na || !nb) return false;
     for (const k of stringScopeKeys) if (na[k] !== nb[k]) return false;
-    for (const k of flagScopeKeys) if (na[k] !== nb[k]) return false;
     return true;
 }
 /** Reads the page scope from `history.state`, including legacy `{task}` entries. */
 export function scopeKept(): Scope | undefined {
+    if (typeof history === "undefined") return undefined;
     const state = history.state as Record<string,unknown> | null | undefined;
     if (!state || typeof state !== "object") return undefined;
     if (state.scope && typeof state.scope === "object") return normalizeScope(state.scope as Scope);
@@ -55,6 +51,7 @@ export function stateWithScope(scope?: Scope, base: unknown = null): Record<stri
 }
 /** The address names a page and not what it shows. The entry of the history, which outlives a reload, holds the scope that is open. */
 export function keepScope(scope: Scope | undefined, push = false) {
+    if (typeof history === "undefined") return;
     if (sameScope(scopeKept(),scope)) return;
     const state = stateWithScope(scope,history.state);
     if (push) history.pushState(state,""); else history.replaceState(state,"");

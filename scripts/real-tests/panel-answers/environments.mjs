@@ -104,4 +104,17 @@ export const parts = {
         await t.page.getByText("컨테이너 없음").waitFor();
         assert.equal(await asked.count(),0);
     },
+    async "picking another project updates history.state via replaceState so browser Back restores it (R5 M14)"(t) {
+        await t.on("projectList",{answer:{projects:[{id:"p",name:"가게",checkouts:[{id:"c",path:"/p",state:"ready"}]},{id:"q",name:"창고",checkouts:[{id:"d",path:"/q",state:"ready"}]}]}});
+        await t.on("environmentList",{answer:list});
+        await t.on("environmentLeft",{answer:{containers:[]}});
+        await t.on("environmentState",{answer:state(null)});
+        await t.panel("environments",{project:"p"});
+        await t.settle();
+        const picker = t.page.getByRole("combobox",{name:"프로젝트",exact:true});
+        await picker.click();
+        await t.page.getByRole("option",{name:"창고"}).click();
+        await t.settle();
+        assert.deepEqual(await t.page.evaluate(() => history.state),{scope:{project:"q"}});
+    },
 };

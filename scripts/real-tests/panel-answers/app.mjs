@@ -424,4 +424,42 @@ export const parts = {
         await t.settle();
         assert.deepEqual(await t.page.evaluate(() => globalThis.t.dockScopes.two),{project:"p",checkout:"c1"});
     },
+    async "dock awaits beforeClose() before closing a covered tab and remembers per-session checkout scopes (R5 M10 & M11)"(t) {
+        const saved = {id:"standard",revision:1,builtin:false,doc:{schemaVersion:1,id:"standard",title:"배치",root:{split:"row",sizes:[.5,.5],children:[{tabs:["session"]},{tabs:["one","two"],active:"two"}]}}};
+        await t.on("dashboardList",{answer:{items:[saved],selected:"standard"}});
+        await t.on("dashboardSave",{answer:{...saved,revision:2}});
+        await t.dock(["one","two"]);
+        await t.settle();
+        // Activate "one" briefly so its host mounts, then cover it with "two".
+        await t.page.locator('[data-tab="one"]').click();
+        await t.page.locator('[data-tab="two"]').click();
+        await t.settle();
+        // M10: beforeClose() discovers a deleted file asynchronously and flips dirty() -> true before close() asks!
+        await t.page.evaluate(() => {
+            globalThis.t.dockBeforeClose.one = async () => {
+                await new Promise(done => setTimeout(done,20));
+                globalThis.t.dockUnsaved.one = ["c1.txt"];
+            };
+        });
+        await t.agrees(false);
+        await t.page.getByRole("button",{name:"one 닫기"}).click();
+        await t.page.waitForFunction(() => globalThis.t.questions.length > 0);
+        assert.match(await t.page.evaluate(() => globalThis.t.questions[0]),/c1\.txt/);
+        assert.equal(await t.page.locator('[data-tab="one"]').count(),1,"declining confirm keeps covered tab open");
+
+        // M11: checkout scope set on session s1 survives leaving to project page / session s2 and returning to s1!
+        await t.dockShow({project:"p",checkout:"c1",session:"s1"},false);
+        await t.dockOpen("two",{project:"p",checkout:"c2"});
+        await t.settle();
+        assert.deepEqual(await t.page.evaluate(() => globalThis.t.dockScopes.two),{project:"p",checkout:"c2"});
+        // Leave to project view, then switch to session s2 (must see default checkout c1, not s1's c2).
+        await t.dockShow({project:"p",checkout:"c1"},false);
+        await t.dockShow({project:"p",checkout:"c1",session:"s2"},false);
+        await t.settle();
+        assert.equal(await t.page.evaluate(() => globalThis.t.dockScopes.two.checkout),"c1");
+        // Return to session s1 -> restores explicit checkout c2!
+        await t.dockShow({project:"p",checkout:"c1",session:"s1"},false);
+        await t.settle();
+        assert.deepEqual(await t.page.evaluate(() => globalThis.t.dockScopes.two),{project:"p",checkout:"c2"});
+    },
 };

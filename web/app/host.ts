@@ -26,7 +26,7 @@ export function createHost(entry: Pick<PanelEntry,"id" | "load">, root: HTMLElem
     const removals = new Set<() => void>();
     let panel: Panel | undefined, body: HTMLElement | undefined;
     /** `visible` is also false while the user looks at another tab of the browser, but then they come back to this panel. */
-    let visible = false, inFront = false, loading = false, wanted = scope, given = "";
+    let visible = false, inFront = false, loading = false, explicit = false, wanted = scope, given = "";
     let settled!: () => void;
     const ready = new Promise<void>(done => { settled = done; });
     const missed = new Set<(events: never[], gap: boolean) => void>();
@@ -58,7 +58,8 @@ export function createHost(entry: Pick<PanelEntry,"id" | "load">, root: HTMLElem
     function sync() {
         if (!panel) return;
         const {setScope,setVisible} = panel, key = JSON.stringify(wanted);
-        if (visible && key !== given) { given = key; safely(() => setScope?.call(panel,wanted)); }
+        if (visible && key !== given) { given = key; explicit = false; safely(() => setScope?.call(panel,wanted)); }
+        else if (visible) explicit = false;
         safely(() => setVisible.call(panel,visible));
         if (!visible) return;
         const late = [...missed];
@@ -86,6 +87,7 @@ export function createHost(entry: Pick<PanelEntry,"id" | "load">, root: HTMLElem
             body = h("div",{class:"panel-body"});
             root.replaceChildren(body);
             given = JSON.stringify(wanted);
+            explicit = false;
             panel = module.mount(body,own,wanted);
             // Out of sight it already has its size, so nothing moves when it appears.
             const drawn = body, waiting = h("div",{class:"settling-note"},loadingPart());
@@ -110,9 +112,14 @@ export function createHost(entry: Pick<PanelEntry,"id" | "load">, root: HTMLElem
         /** When the panel can be looked at for the first time. */
         ready,
         /** `asked`: the user asked for exactly this, so the panel hears it also after an own change of its place. */
-        setScope(next: Scope, asked = false) { wanted = next; if (asked) given = ""; if (visible) sync(); },
+        setScope(next: Scope, asked = false) {
+            if (!asked && explicit) return;
+            wanted = next;
+            if (asked) { given = ""; explicit = true; }
+            if (visible) sync();
+        },
         setVisible(next: boolean) {
-            if (!document.hidden) inFront = next;
+            if (!document.hidden) { inFront = next; if (!next) explicit = false; }
             if (next === visible) return;
             visible = next;
             if (panel) sync(); else if (visible) void load();
@@ -120,6 +127,7 @@ export function createHost(entry: Pick<PanelEntry,"id" | "load">, root: HTMLElem
         enlarged(large: boolean) { safely(() => panel?.enlarged?.(large)); },
         dirty: () => panel?.dirty?.() ?? false,
         unsaved: () => panel?.unsaved?.() ?? [],
+        beforeClose: () => panel?.beforeClose?.(),
         dispose() {
             if (life.signal.aborted) return;
             visible = false;

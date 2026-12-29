@@ -119,7 +119,7 @@ export interface App {
     confirm(question: {title: string; text: string; action: string; /** The other answer, where “취소” could be taken for the action. */ keep?: string; danger?: boolean; sudden?: boolean; signal?: AbortSignal}): Promise<boolean>;
 }
 export interface Panel {
-    /** While hidden a panel must not draw, poll or keep a request open. */
+    /** While hidden a panel must not draw, poll or keep a request open, except low-frequency checks of covered open files needed to keep synchronous unload warnings accurate. */
     setVisible(visible: boolean): void;
     /** The user moved to another project or session. Drop answers for the earlier one. */
     setScope?(scope: Scope): void;
@@ -132,6 +132,8 @@ export interface Panel {
     dirty?(): boolean;
     /** The names of what would be lost, for that question. Not all of it has to be in sight. */
     unsaved?(): string[];
+    /** Verifies disk/unsaved state before the panel tab closes (e.g. checking a covered open file). */
+    beforeClose?(): Promise<void> | void;
     /** Remove listeners, timers and frames. */
     dispose(): void;
 }

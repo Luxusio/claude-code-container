@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createStore, type Project, type Session } from "../../web/app/store.js";
-import { keepScope, scopeKept, stateWithScope } from "../../web/app/last.js";
+import { keepScope, normalizeScope, scopeKept, stateWithScope } from "../../web/app/last.js";
+import { createPageScope } from "../../web/app/page-scope.js";
+import { createHost } from "../../web/app/host.js";
+import { setPage } from "../../web/app/page.js";
+import { standInPage } from "./helpers/page-elements.js";
 
 describe("web/app/store & last", () => {
     let historyState: unknown = null;
@@ -109,5 +113,90 @@ describe("web/app/store & last", () => {
         await loading;
         expect(store.session("p1","s1")?.source).toBe("ccc");
         expect(store.session("p1","s1")?.title).toBe("Rich Title");
+    });
+
+    it("store.loadOptions notifies listeners when options arrive (R5 M1)", async () => {
+        const connection = {
+            online:() => true,
+            request:vi.fn(async (action: string) => {
+                if (action === "pageOptions") return {defaultTool:"codex",missing:["claude"],profiles:[]};
+                return {projects:[],sessions:[]};
+            }),
+        };
+        const store = createStore(connection as never,{on:() => () => undefined} as never,() => undefined);
+        const notified = vi.fn();
+        store.on(notified);
+        await store.loadOptions();
+        expect(store.options().defaultTool).toBe("codex");
+        expect(notified).toHaveBeenCalledTimes(1);
+        // Re-fetching identical options does not trigger redundant redraws.
+        await store.loadOptions();
+        expect(notified).toHaveBeenCalledTimes(1);
+    });
+
+    it("createPageScope drops one-shot create/list flags from history.state and restores picker scope on popstate (R5 M13 & M14)", () => {
+        expect(normalizeScope({create:true,list:true,project:"p1"})).toEqual({project:"p1"});
+        expect(normalizeScope({create:true})).toBeUndefined();
+
+        const connection = {online:() => true,request:vi.fn()};
+        const store = createStore(connection as never,{on:() => () => undefined} as never,() => undefined);
+        const pageScope = createPageScope(store,id => id === "environments" || id === "general");
+
+        // M13: opening automation with {create:true} delivers {create:true} ONCE, keeps history.state clean (null), and Back does NOT replay create:true!
+        pageScope.open("automation",{create:true});
+        expect(historyState).toBeNull();
+        expect(pageScope.take("automation")).toEqual({scope:{create:true},ask:true});
+        // Subsequent take / Back after visiting a project delivers {} without create:true.
+        pageScope.onPopState();
+        expect(pageScope.take("automation")).toEqual({scope:{},ask:true});
+
+        // M14: opening environments with {project:"p1"}, changing picker via keepScope({project:"p2"}, false), visiting another page, then Back restores {project:"p2"}!
+        pageScope.open("environments",{project:"p1"});
+        expect(pageScope.take("settings")).toEqual({scope:{project:"p1"},ask:true});
+        keepScope({project:"p2"},false);
+        expect(scopeKept()).toEqual({project:"p2"});
+        // Simulate Back returning to this history entry:
+        pageScope.onPopState();
+        expect(pageScope.needsPopDraw()).toBe(true);
+        expect(pageScope.take("settings")).toEqual({scope:{project:"p2"},ask:true});
+    });
+
+    it("createHost preserves an undelivered explicit one-shot scope across intervening draw() calls during async mount or hidden tab (R5 M13 Cold-Eyes #1)", async () => {
+        standInPage();
+        setPage({connection:{reachable:async () => true,onChange:() => () => undefined}} as never);
+        let hidden = false;
+        Object.defineProperty(document,"hidden",{get:() => hidden,configurable:true});
+        let resolveChunk!: (mod: {mount: (root: HTMLElement, app: unknown, scope: unknown) => {setVisible(): void; setScope(s: unknown): void; dispose(): void}}) => void;
+        const mounted: unknown[] = [], updated: unknown[] = [];
+        const root = document.createElement("div");
+        const app = {request:vi.fn(),change:vi.fn(),onEvents:() => () => undefined,failed:vi.fn(),say:vi.fn(),open:vi.fn()};
+        const chunk = new Promise<{mount: (root: HTMLElement, app: unknown, scope: unknown) => {setVisible(): void; setScope(s: unknown): void; dispose(): void}}>(done => { resolveChunk = done; });
+        const host = createHost({id:"automation",load:() => chunk as never},root,app as never,{create:true});
+        // Explicit ask arrives before chunk resolves; intervening non-asked draw() passes {}.
+        host.setScope({create:true},true);
+        host.setVisible(true);
+        host.setScope({},false);
+        resolveChunk({mount:(_r,_a,first) => { mounted.push(first); return {setVisible() {},setScope(s) { updated.push(s); },dispose() {}}; }});
+        await host.ready;
+        expect(mounted).toEqual([{create:true}]);
+
+        // Also preserved while document.hidden is true across non-asked draw(), then delivered when tab returns.
+        hidden = true;
+        host.setVisible(false);
+        host.setScope({list:true},true);
+        host.setScope({},false);
+        hidden = false;
+        host.setScope({},false);
+        host.setVisible(true);
+        expect(updated).toEqual([{list:true}]);
+
+        // Navigating away (setVisible(false) while !document.hidden) clears undelivered explicit scope.
+        host.setVisible(false);
+        host.setScope({create:true},true);
+        host.setVisible(false);
+        host.setScope({},false);
+        host.setVisible(true);
+        expect(updated.at(-1)).toEqual({});
+        host.dispose();
     });
 });
