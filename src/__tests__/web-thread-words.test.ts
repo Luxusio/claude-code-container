@@ -24,7 +24,7 @@ it("takes words for Antigravity only while no terminal has its conversation", ()
     expect([of({}),of({runs:true,asked:true}),of({runs:true})]).toEqual([[true,true],[true,true],[false,false]]);
 });
 
-async function projectPage(threads: ShownThread[], more: {session?: object; send?(action: string): Promise<unknown>} = {}) {
+async function projectPage(threads: ShownThread[], more: {session?: object; send?(action: string, params?: object): Promise<unknown>; /** Of its conversation. */ talk?(isFirst: boolean): unknown} = {}) {
     standInPage();
     vi.stubGlobal("Node",StandInElement);
     vi.stubGlobal("window",Object.assign(new EventTarget(),{setTimeout,clearTimeout}));
@@ -35,7 +35,11 @@ async function projectPage(threads: ShownThread[], more: {session?: object; send
     setPage({store:{on:() => () => undefined,projects:() => [project],project:(id: string) => id === "other" ? undefined : project,session:(_project: string, id?: string) => id === undefined ? undefined : more.session,sessions:() => [],rows:() => ({active:[],archived:[]}),options:() => ({defaultTool:"claude",missing:[]})}} as never);
     const failed = vi.fn(), asked: string[] = [], change = createChange({allow:async () => false,failed,say() {},send:more.send as never,tell() {},projectName:() => undefined});
     const app = {select,failed,change:(wanted: Change<unknown>) => change({...wanted,shown:() => view.root.isConnected && (wanted.shown?.() ?? true)}),onEvents:(_types: string[],react: typeof changed) => { changed = react; return () => undefined; },
-        request:async (action: string) => { asked.push(action); return action === "threadRead" ? structuredClone(answer) : {entries:[],more:false,readable:true}; }} as unknown as App;
+        request:async (action: string) => {
+            asked.push(action);
+            // The server answers once, and then only when something is new.
+            if (action === "talkRead") return more.talk ? more.talk(asked.filter(a => a === "talkRead").length === 1) : asked.filter(a => a === "talkRead").length > 1 ? new Promise(() => { /* nothing is new */ }) : {state:"1",entries:[],listens:true,busy:false,said:[],entered:[]};
+            return action === "threadRead" ? structuredClone(answer) : {entries:[],more:false,readable:true}; }} as unknown as App;
     const view = createProjectTalk(app,() => document.createElement("div")), root = view.root as unknown as StandInElement;
     view.show(project as never,false); view.setVisible(true);
     const row = await vi.waitFor(() => { const found = root.all.find(e => e.dataset.thread === "t" && e.className.includes("thread-main-button")); expect(found).toBeDefined(); return found!; });
@@ -55,6 +59,21 @@ it("keeps a thread on screen that another window archived while the user was wri
     answer.threads = []; read();
     await vi.waitFor(() => { expect(open.textContent).toContain("닫혔거나 보관되었습니다"); });
     expect([open.hidden,box.hidden,field.value]).toEqual([false,false,"반쯤 쓴 글"]);
+    view.dispose();
+});
+it("drops a message that another window took back, instead of asking whether it arrived", async () => {
+    const now = {state:"1",entries:[],listens:true,busy:true,said:[] as object[],entered:[] as string[],taken:[] as string[]};
+    let id = "", changed = () => { /* until the page asks */ };
+    const session = {id:"s",project:"p",source:"ccc",title:"x",state:"running",refs:{runtime:"claude"}};
+    const {root,row,view} = await projectPage([thread({runs:true,session:"s"})],{session,talk:first => first ? now : new Promise(done => { changed = () => { done(structuredClone(now)); }; }),
+        send:async (action,params) => { if (action === "threadSay") id = (params as {requestId: string}).requestId; return {session:"s",project:"p"}; }});
+    row.press();
+    const open = write(root,"보낸 말");
+    await vi.waitFor(() => { expect(id).not.toBe(""); });
+    Object.assign(now,{state:"2",said:[{id,text:"보낸 말",at:Date.now(),reach:"waiting"}]}); changed();
+    await vi.waitFor(() => { expect(open.textContent).toContain("지금 하는 일이 끝나면 전달합니다"); });
+    Object.assign(now,{state:"3",said:[],taken:[id]}); changed();
+    await vi.waitFor(() => { expect(open.textContent).not.toContain("보낸 말"); });
     view.dispose();
 });
 const kept = {runtime:"claude",environment:"local" as const,profile:"default",checkout:"c"};

@@ -352,6 +352,14 @@ describe("what the user said to a session whose CLI is gone", () => {
         expect(said.read("s").said).toHaveLength(2);
         expect(said.unsay("s","3")).toBe(true);
     });
+    it("tells every window what the user took back, also after a restart and in the session that goes on", () => {
+        const {said,kept} = cut();
+        said.unsay("s","3");
+        expect(said.read("s")).toMatchObject({said:[{id:"2"}],taken:["3"]});
+        const after = createSaid(() => 101_000,() => {},kept,() => true);
+        after.asked("next",false); after.carry("s","next");
+        expect(after.read("next").taken).toEqual(["3"]);
+    });
     it("goes on with the conversation and is never sent by itself", () => {
         const {said,kept} = cut();
         said.end("s"); said.asked("next",false); said.carry("s","next");

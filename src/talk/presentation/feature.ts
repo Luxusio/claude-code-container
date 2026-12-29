@@ -91,7 +91,7 @@ export const createTalkFeature: FeatureFactory = ({projects,sessions,services,ev
                 const state = [conversation ?? "",talk?.version ?? 0,said?.listens ?? false,said?.busy ?? false,given.length,given.reduce((n,s) => n + s.files.reduce((m,f) => m + (f.pins?.length ?? 0),0),0),...asksOf(project,id).map(a => a.id.slice(0,8)),...said?.said.map(s => s.id.slice(0,8) + s.reach[0]) ?? []].join(" ").slice(0,4000);
                 if (state === known && Date.now() < until) { await pause(lookMs); continue; }
                 return {state,...(state === known ? {} : {entries:talk?.entries ?? [],more:talk?.more ?? false,missed:talk?.missed ?? 0,shown:given,asks:asksOf(project,id)}),
-                    listens:said?.listens ?? false,busy:said?.busy ?? false,said:said?.said ?? [],entered:said?.entered ?? []};
+                    listens:said?.listens ?? false,busy:said?.busy ?? false,said:said?.said ?? [],entered:said?.entered ?? [],taken:said?.taken ?? []};
             }
         }),
         /** A conversation as its tool keeps it, wherever it was held. Needs no session, no project and no sign-in. */
