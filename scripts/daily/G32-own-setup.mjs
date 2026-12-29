@@ -37,7 +37,8 @@ const put = (root, files) => { for (const [name,text] of Object.entries(files)) 
 const node = process.execPath;
 /** Windows PowerShell reads a file without this mark in the old code page of the country. */
 const ps1 = text => "\ufeff" + text.replaceAll("\n","\r\n"), inPowershell = file => `powershell -NoProfile -ExecutionPolicy Bypass -File "${file}"`;
-/** Claude Code runs hooks and the status line in Git Bash there, so people name a program for each: Node, PowerShell, or PowerShell as the shell of the hook. */
+const status = `#!/bin/sh\ncat > /dev/null\nprintf '내 상태줄 🍎 %s\\n둘째 줄' "$(basename "$PWD")"\n`;
+/** Claude Code runs hooks and the status line in Git Bash there. So hooks are for Node, for PowerShell, or for PowerShell as their shell, and the status line is the script with `~` of its guide. */
 const windowsFiles = () => ({
     "hooks/log.mjs":`import { appendFileSync, readFileSync } from "node:fs";
 const input = readFileSync(0,"utf8"), [,,event] = process.argv, no = why => { console.error(why); process.exit(2); };
@@ -48,16 +49,12 @@ if (event === "PreToolUse" && input.includes("never-this")) no("팀 규칙이 �
 if (event === "Stop" && !input.includes('"stop_hook_active":true') && input.includes("한 번 더")) console.log('{"decision":"block","reason":"검사도 돌리세요"}');
 `,
     "hooks/slow.ps1":ps1("$null = [Console]::In.ReadToEnd()\nStart-Sleep -Seconds 3\n"),
-    "status.ps1":ps1(`[Console]::InputEncoding = [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false
-$session = [Console]::In.ReadToEnd() | ConvertFrom-Json
-Write-Host "내 상태줄 🍎 $(Split-Path $session.workspace.current_dir -Leaf)"
-Write-Host -NoNewline "둘째 줄"
-`),
+    "status.sh":status,
 });
 const unixFiles = at => ({
     "hooks/log.sh":`#!/bin/sh\ninput=$(cat)\necho "$1" >> "${at}/hooks.log"\ncase "$1" in\nSessionStart) echo "시작 맥락 사과";;\nUserPromptSubmit) case "$input" in *금지어*) echo "우리 팀은 금지어를 쓰지 않습니다" >&2; exit 2;; esac; echo "질문 맥락 포도";;\nPreToolUse) case "$input" in *never-this*) echo "팀 규칙이 막았습니다" >&2; exit 2;; esac;;\nStop) case "$input" in *'"stop_hook_active":true'*) ;; *"한 번 더"*) echo '{"decision":"block","reason":"검사도 돌리세요"}';; esac;;\nesac\nexit 0\n`,
     "hooks/slow.sh":"#!/bin/sh\ncat > /dev/null\nsleep 3\n","hooks/fails.sh":"#!/bin/sh\ncat > /dev/null\necho 고장난 훅 >&2\nexit 1\n",
-    "status.sh":`#!/bin/sh\ncat > /dev/null\nprintf '내 상태줄 🍎 %s\\n둘째 줄' "$(basename "$PWD")"\n`,
+    "status.sh":status,
 });
 /** `at`: the folder of these files as the CLI sees it. */
 const claudeFiles = (at,onWindows = windows) => {
@@ -69,7 +66,7 @@ const claudeFiles = (at,onWindows = windows) => {
   // mine
   "permissions": {"defaultMode": "default", "allow": ["Bash(echo allowed-one)", "mcp__mini__hello"], "deny": ["Bash(curl:*)"], "ask": ["Bash(echo asked-one)"]},
   "outputStyle": "사투리",
-  "statusLine": {"type": "command", "command": ${JSON.stringify(onWindows ? inPowershell(at + "\\status.ps1") : at + "/status.sh")}, "padding": 2},
+  "statusLine": {"type": "command", "command": ${JSON.stringify(onWindows ? "~/.claude/status.sh" : at + "/status.sh")}, "padding": 2},
   "env": {"MY_OWN": "내값"},
   "hooks": {${["SessionStart","UserPromptSubmit","PreToolUse","Stop"].map(e => `"${e}": ${JSON.stringify([{hooks:[log(e),...others[e] ?? []]}])}`).join(", ")}}
 }
