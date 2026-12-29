@@ -3,6 +3,8 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, writ
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { References, Request } from "../git/domain/model.js";
+import { namedFrom } from "../git/adapters/files.js";
+import { starter } from "../git/adapters/hooks.js";
 import { ask } from "../git/adapters/process.js";
 import { openRepository } from "../git/adapters/repository.js";
 import { readRepository } from "../plugin/adapters/git-source.js";
@@ -297,4 +299,24 @@ it.skipIf(process.platform === "win32")("rejects a question and a change with th
     const ended = spawnSync("/bin/sh",["-c",'ulimit -n 256; exec "$@"',"sh",process.execPath,"--import",import.meta.resolve("tsx"),script],
         {encoding:"utf8",cwd:process.cwd()});
     expect(ended).toMatchObject({status:0,stdout:"still here: EMFILE,EMFILE"});
+});
+
+it("names a Git directory from the folder when Git for Windows would find its whole path too long", () => {
+    // 175 letters, and more than 220 bytes.
+    const folder = join(box.home,"깊은 폴더/".repeat(25),"앱"), directory = join(folder,".git"), copy = join(directory,"worktrees/copy");
+    expect([namedFrom(folder,directory,true),namedFrom(directory,directory,true),namedFrom(join(folder,"copy"),copy,true)]).toEqual([".git",".",join("..",".git/worktrees/copy")]);
+    expect([namedFrom(folder,directory,false),namedFrom("/a","/a/.git",true)]).toEqual([directory,"/a/.git"]);
+    // A hook gets the way that it knows, so it can work in another repository.
+    vi.spyOn(process,"platform","get").mockReturnValue("win32");
+    const hook = (cwd: string) => starter(() => "exit",{place:"/place",common:join(cwd,".git"),directory:join(cwd,".git"),cwd});
+    try { expect([hook(folder).includes(`case $GIT_DIR in '.git') GIT_DIR='${directory}';; esac`),hook("/a").includes("'.git')")]).toEqual([true,false]); }
+    finally { vi.restoreAllMocks(); }
+});
+it("reads a repository at a long path", async () => {
+    const folder = join(box.home,"깊은 폴더 ".repeat(8).trim(),"깊은 폴더 ".repeat(8).trim(),"앱"), git = at(folder);
+    mkdirSync(folder,{recursive:true});
+    git("init","-q");
+    writeFileSync(join(folder,"a"),"1\n");
+    const {code,out,err} = await ask(["status","--porcelain"],{cwd:folder,env:{GIT_DIR:join(folder,".git"),GIT_WORK_TREE:folder}});
+    expect([code,out.toString(),err]).toEqual([0,"?? a\n",""]);
 });
