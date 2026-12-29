@@ -4,7 +4,7 @@ import { forUserOnly, meaningOf, orderIn, quiet, standingOf, startup, type Seen,
 import { CccError } from "../../failure/domain/index.js";
 import type { PlacedFolder } from "../../project/domain/index.js";
 import { finder, withFiles, type KeptPlace, type KeptTalk } from "../../talk/domain/index.js";
-import { automaticTurns, briefing, catchUp, contradicted, drop, dropGone, give, inWords, isBehind, isOver, know, limits, mainTitle, mark, noteOf, owesNothing, pageOf, quietMs, rest, sent, settle, sinceThen, stampOf as wordsNow, takeBack, wordsOf,
+import { automaticTurns, briefing, catchUp, contradicted, drop, dropGone, give, inWords, isBehind, isOver, know, limits, mark, noteOf, owesNothing, pageOf, quietMs, rest, sent, settle, sinceThen, stampOf as wordsNow, takeBack, wordsOf,
     type Decision, type Note, type Reach, type State, type Thread, type ThreadState, type Wish, type Words, type Work } from "../domain/index.js";
 
 export class ThreadError extends CccError {
@@ -88,7 +88,7 @@ const startedAs = (known: Note | undefined, title: string | undefined) => known?
 /** `work`: what its session has from the main one. */
 interface Found extends Thread { work?: Work; keys: string[]; from: {session?: ListedSession; talk?: PastTalk}; standing?: Standing; activity?: ListedSession["activity"] }
 /** `talk`: no session shows the main conversation any more, but it goes on from its record. */
-interface Look { main?: {tool: string} & ({session: ListedSession; talk?: undefined; runs: boolean} | {session?: undefined; talk: PastTalk; runs: false}); threads: Found[]; /** Every session, also those that are no threads. */ sessions: ListedSession[]; incomplete: boolean; older: boolean }
+interface Look { main?: {tool: string} & ({session: ListedSession; talk?: undefined; runs: boolean; empty?: true} | {session?: undefined; talk: PastTalk; runs: false; empty?: undefined}); threads: Found[]; /** Every session, also those that are no threads. */ sessions: ListedSession[]; incomplete: boolean; older: boolean }
 
 export function createThreads(ports: Ports) {
     const {now,report} = ports, words = new Map<string,{at: number; words: Words}>(), looking = new Map<string,{again: boolean}>(), filling = new Set<string>();
@@ -127,10 +127,8 @@ export function createThreads(ports: Ports) {
         }
         const chosen = [...groups].flatMap(([key,all]) => {
             const best = all.sort((a,b) => Number(runs(b)) - Number(runs(a)) || (b.createdAt ?? 0) - (a.createdAt ?? 0))[0];
-            // A main conversation that ended before anything was said, for example at the sign-in. There is nothing to go on with.
-            const isEmpty = !runs(best) && nameOf(best) === mainTitle && !talks.has(best.id);
             // Closing ends the program. The conversation can go on, like the ones of before.
-            return best.completed || isEmpty || isShut(best) && !talks.has(best.id) ? [] : [{key,best,session:best.id,keys:[...new Set([key,...all.flatMap(s => [s.id,s.restored ?? s.id])])]}];
+            return best.completed || isShut(best) && !talks.has(best.id) ? [] : [{key,best,session:best.id,keys:[...new Set([key,...all.flatMap(s => [s.id,s.restored ?? s.id])])]}];
         });
         // First, because a session that was opened again takes over only what still counts.
         if (state.notes.some(n => n.work?.old)) state = store(project).update(s => { dropGone(s,new Set(chosen.flatMap(c => c.keys))); return structuredClone(s); });
@@ -140,7 +138,7 @@ export function createThreads(ports: Ports) {
         const held = new Map(past.talks.flatMap(t => t.open ? [[t.id,t] as const] : []));
         const seen = await ports.work(project,chosen.map(c => c.best));
         const asked = [...new Set([project,...chosen.map(c => c.best.project ?? project)])].flatMap(p => ports.registry(p)?.notifications().filter(n => n.status === "new" && inbox.has(n.kind)) ?? []);
-        const threads = chosen.map(({key,best:s,keys},i): Found => {
+        const threads = chosen.flatMap(({key,best:s,keys},i): Found[] => {
             const known = noteOf(state,keys), work = known?.work?.session === s.id ? known.work : undefined, at = Math.max(s.createdAt ?? 0,s.activity?.since ?? 0,ports.registry(s.project ?? project)?.prompted(s.id) ?? 0);
             // One that was opened again got no prompt, so its silence says nothing about its screen.
             const placed = standingOf({project:s.project ?? project,session:s.id,...(work && work.moved === undefined ? {at:work.at} : {})},seen[i],now()), standing = work ? sinceThen(placed,work,runs(s)) : placed;
@@ -148,13 +146,15 @@ export function createThreads(ports: Ports) {
             const works = runs(s) && (isRun(s) || activity === "working" || isNew || s.subagents?.some(a => a.state === "running") === true);
             // Whoever closed it wants to answer nothing there any more. A question of its agent stays one after the session ended. The answer opens it again.
             const waits = runs(s) && s.closed === undefined && (activity === "waiting" || standing.state === "attention") || standing.state === "attention" && standing.why === "blocked";
+            // A session that ended before any conversation began (e.g. exited at trust/sign-in) has nothing to continue unless an agent question still waits.
+            if (!runs(s) && !talks.has(s.id) && !waits) return [];
             const done = known?.done && at <= known.done.at ? known.done.is : known?.byMain === true && standing.state === "done" || now() - at > quietMs;
             const stateNow: ThreadState = waits ? "waiting" : works ? "working" : done ? "done" : "resting";
             const text = waits ? asked.find(n => n.session === s.id)?.text ?? standing.text : standing.state === "done" ? standing.text : works ? standing.next : undefined;
             const said = words.get(key)?.words, isCut = (s.restored !== undefined || s.state === "lost") && said?.unanswered === true && !works && !waits;
             const by = runs(s) ? undefined : held.get(key);
-            return {id:key,title:nameOf(s),tool:s.refs.runtime,at,state:stateNow,session:s.id,runs:runs(s),keys,from:{session:s},standing,activity:s.activity,...(work ? {work} : {}),...(s.project === undefined ? {} : {project:s.project}),
-                ...(known?.byMain ? {byMain:true} : {}),...startedAs(known,nameOf(s)),...(text ? {text} : {}),...(standing.steps ? {steps:standing.steps} : {}),...(said ? {words:said} : {}),...(isCut ? {cut:true} : {}),...(isShut(s) ? {closed:true} : {}),...(by ? {open:true,talk:{runtime:by.runtime,environment:by.environment,profile:by.profile,checkout:by.checkout},...(by.folder ? {folder:by.folder} : {})} : {}),...(isRun(s) && runs(s) ? {asked:true} : {}),...(isRun(s) && !runs(s) && s.exitCode ? {failed:true} : {})};
+            return [{id:key,title:nameOf(s),tool:s.refs.runtime,at,state:stateNow,session:s.id,runs:runs(s),keys,from:{session:s},standing,activity:s.activity,...(work ? {work} : {}),...(s.project === undefined ? {} : {project:s.project}),
+                ...(known?.byMain ? {byMain:true} : {}),...startedAs(known,nameOf(s)),...(text ? {text} : {}),...(standing.steps ? {steps:standing.steps} : {}),...(said ? {words:said} : {}),...(isCut ? {cut:true} : {}),...(isShut(s) ? {closed:true} : {}),...(by ? {open:true,talk:{runtime:by.runtime,environment:by.environment,profile:by.profile,checkout:by.checkout},...(by.folder ? {folder:by.folder} : {})} : {}),...(isRun(s) && runs(s) ? {asked:true} : {}),...(isRun(s) && !runs(s) && s.exitCode ? {failed:true} : {})}];
         });
         for (const talk of past.talks) {
             if (talk.archived || talk.id === mainTalk || open.has(talk.id)) continue;
@@ -165,8 +165,8 @@ export function createThreads(ports: Ports) {
             threads.push({id:talk.id,title:talk.title ?? "",tool:runtime,at:talk.at,state:done ? "done" : "resting",runs:false,keys:[talk.id],from:{talk},talk:{runtime,environment,profile,checkout},...(talk.project === undefined ? {} : {project:talk.project}),...(talk.folder ? {folder:talk.folder} : {}),
                 ...(known?.byMain ? {byMain:true} : {}),...startedAs(known,talk.title),...(talk.app ? {app:true} : {}),...(talk.unopenable ? {unopenable:true} : {}),...(talk.open ? {open:true} : {}),...(said ? {words:said} : {})});
         }
-        const kept = main ? undefined : past.talks.find(t => t.id === mainTalk && !t.archived);
-        return {...(main ? {main:{session:main,tool:main.refs.runtime,runs:runs(main)}} : kept ? {main:{talk:kept,tool:kept.runtime,runs:false as const}} : {}),threads:threads.sort((a,b) => b.at - a.at),sessions:all,incomplete:past.incomplete,older:past.older === true};
+        const kept = main ? undefined : past.talks.find(t => t.id === mainTalk && !t.archived), mainEmpty = main ? !runs(main) && !talks.has(main.id) : false;
+        return {...(main ? {main:{session:main,tool:main.refs.runtime,runs:runs(main),...(mainEmpty ? {empty:true as const} : {})}} : kept ? {main:{talk:kept,tool:kept.runtime,runs:false as const}} : {}),threads:threads.sort((a,b) => b.at - a.at),sessions:all,incomplete:past.incomplete,older:past.older === true};
     }
     const placeOf = ({session,talk}: Found["from"]): KeptPlace => talk ?? {runtime:session!.refs.runtime,environment:session!.refs.environment ?? "local",profile:session!.refs.profile ?? "default"};
     /** Another one after something was said, and after a run has ended, which has no later time of its own. */
@@ -250,10 +250,12 @@ export function createThreads(ports: Ports) {
             if (!work || work.news || threads.some(t => t.session === work.session && !(t.from.session && isShut(t.from.session)))) continue;
             // Another one may have gone on with it before it was closed.
             const session = sessions.find(s => s.id === work.session) ?? sessions.find(s => s.restored === work.session) ?? sessions.find(s => talks.get(s.id) === key), isClosed = session !== undefined && (session.completed === true || session.closed !== undefined);
-            if (session ? !isClosed || runs(session) && !session.completed : incomplete || now() - (work.moved ?? work.at) < startup + quiet) continue;
+            const isUnlistedEnd = session !== undefined && !runs(session) && !talks.has(session.id);
+            if (session ? !isClosed && !isUnlistedEnd || runs(session) && !session.completed : incomplete || now() - (work.moved ?? work.at) < startup + quiet) continue;
             if (isOver(work)) { store(project).update(s => { drop(s,work.session); }); continue; }
             const thread = threads.find(t => t.keys.includes(key)), title = thread?.title ?? (session ? nameOf(session) : "");
             await tell(work.session,{id:thread?.id ?? key,title},isClosed ? {meaning:"closed|",what:"was closed by the user before it reported its task. Do not start its task again by yourself"}
+                : isUnlistedEnd ? {meaning:"ended|",what:"ended without a report"}
                 : {meaning:"gone|",what:"is no longer open and did not report its task. Look what it did (thread_read) before you give its task to another one"});
         }
     }
@@ -320,7 +322,7 @@ export function createThreads(ports: Ports) {
             }
             const names = new Map(threads.flatMap(t => t.keys.map(k => [k,t.title] as const)));
             const asks = new Map(threads.flatMap(t => t.state === "waiting" && t.session !== undefined ? [[t.id,ports.asks(t.project ?? project,t.session)] as const] : []));
-            return {main:main && {...(main.session ? {session:main.session.id} : {talk:{id:main.talk.id,runtime:main.talk.runtime,environment:main.talk.environment,profile:main.talk.profile,checkout:main.talk.checkout}}),tool:main.tool,runs:main.runs},had:state.main !== undefined,turns:state.turns,stopped:state.stopped === true,most:state.most,...(incomplete ? {incomplete:true} : {}),...(older ? {older:true} : {}),
+            return {main:main && {...(main.session ? {session:main.session.id,...(main.empty ? {empty:true as const} : {})} : {talk:{id:main.talk.id,at:main.talk.at,runtime:main.talk.runtime,environment:main.talk.environment,profile:main.talk.profile,checkout:main.talk.checkout}}),tool:main.tool,runs:main.runs},had:state.main !== undefined,turns:state.turns,stopped:state.stopped === true,most:state.most,...(incomplete ? {incomplete:true} : {}),...(older ? {older:true} : {}),
                 threads:threads.map(({keys:_keys,from:_from,standing,activity:_activity,work:_work,...t}) => ({...t,...(standing?.why ? {why:standing.why} : {}),...(asks.get(t.id)?.length ? {asks:asks.get(t.id)} : {})})),
                 decisions:state.decisions.filter(d => !d.over).reverse().map(({over:_over,inside:_inside,...d}) => ({...d,...(names.has(d.by) ? {thread:names.get(d.by)} : {})}))};
         },

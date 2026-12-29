@@ -350,7 +350,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     }
     /** The same ID is the same message, so sending it again never makes two of it. */
     async function say(id: string, text: string, {mine,of,open}: Target, tool = mine().own.get(id)?.tool ?? open?.tool) {
-        const own: Own = {id,text,at:Date.now(),sent:false,...(open ? {opens:true,tool} : {})};
+        const own: Own = {id,text,at:Date.now(),sent:false,...(open ? {opens:true,...(tool ? {tool} : {})} : {})};
         mine().own.set(id,own);
         rooms.save();
         draw(room() === mine());
@@ -401,7 +401,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
      *  Otherwise it is a new message, and the old one goes first: if it cannot be taken back, nothing is said. */
     async function repeat(own: ReturnType<typeof pending>[number], to: Target, ended: boolean) {
         if (own.state === "failed") return say(own.id,own.text,to);
-        if (await takeBack(own,to,ended)) await sayNew(own.text,to,own.tool);
+        if (await takeBack(own,to,ended)) await sayNew(own.text,to,own.tool ?? to.open?.tool);
     }
     const bytesOf = (data: string) => Uint8Array.from(atob(data),c => c.charCodeAt(0));
     const urlOf = (path: string) => {
@@ -505,18 +505,6 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         const mine = room(), wanted: HTMLElement[] = [], used = new Set<string>(), held = document.activeElement, isHere = !!held && root.contains(held);
         // What a session showed stays while no session does.
         const now = mine.answer ?? (opening?.entries && {state:"",entries:opening.entries,more:opening.more,shown:opening.shown,listens:false,busy:false,said:[],entered:[]});
-        if (!now) {
-            shutTo(false);
-            // What was said meanwhile is not lost.
-            const said = [...mine.own.values()], key = JSON.stringify(said.map(o => [o.id,o.failed]));
-            if (!log.querySelector(".ui-loading") || log.dataset.said !== key) {
-                log.dataset.said = key;
-                log.replaceChildren(loading("대화를 불러오는 중","talk"),...said.map(o => h("article",{class:"talk-entry talk-turn",ariaLabel:"내 말"},h("div",{class:"talk-own"},...words(o.text),h("div",{class:"talk-note"},h("span",{class:"ui-quiet"},o.failed ?? "보내는 중"))))));
-                setText(status,"");
-            }
-            look.hidden = stop.hidden = true;
-            return;
-        }
         let kept: HTMLElement | undefined;
         const put = (id: string, key: string, build: () => HTMLElement, who?: string) => {
             if (cards.get(id)?.key !== key) {
@@ -528,6 +516,49 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             used.add(id);
             wanted.push(cards.get(id)!.element);
         };
+        const putOwn = (own: ReturnType<typeof pending>[number], {canSay,begins,waits,runs,listens,busy,loaded = true,starting = false}: {canSay: boolean; begins: boolean; waits: boolean; runs: boolean; listens: boolean; busy: boolean; loaded?: boolean; starting?: boolean}) => {
+            // Its program may end before it says a word, for example because it could not be installed. Then nothing more comes of what was said.
+            const dead = (own.state === "sending" || own.state === "unsure") && own.session !== undefined && own.session === session?.id && (session.state === "exited" || session.state === "lost");
+            put("own:" + own.id,own.state + dead + canSay + begins + waits + (runs && listens) + loaded + starting + opening?.held + (own.failed ?? ""),() => {
+                const drop = button("지우기",async () => { if (await takeBack(own,target(),dead)) draw(); },{kind:"quiet",data:{key:"drop " + own.id}});
+                const again = canSay && button(own.state === "kept" ? "보내기" : "다시 보내기",() => repeat(own,target(),dead),{kind:"quiet",data:{key:"again " + own.id}});
+                const note = own.state === "failed" ? [own.failed!,!own.isCommand && nextButton(app,own.next,place()),own.isCommand ? !!session && button("터미널 열기",acts.terminal,{kind:"quiet",data:{key:"terminal " + own.id}}) : again,drop] : dead ? ["답하기 전에 프로그램이 끝났습니다. 터미널에 까닭이 남아 있습니다.",button("까닭 보기",acts.terminal,{kind:"quiet",data:{key:"terminal " + own.id}}),again,drop] : (own.state === "unsure" || own.state === "sending") && begins ? [waits ? "터미널에서 먼저 답하면 전달됩니다." : "시작하면 전달합니다."] : own.state === "unsure" ? (loaded ? ["전달됐는지 확인하지 못했습니다.",again,drop] : ["보내는 중"])
+                    : own.state === "refused" ? session?.refs.runtime === "claude" ? ["세션이 이 말을 받지 않았습니다. 터미널에서 일을 멈췄다면, 터미널에서 한 번 입력한 뒤에 다시 받습니다.",button("터미널 열기",acts.terminal,{kind:"quiet",data:{key:"terminal " + own.id}}),again,drop] : ["세션이 이 말을 받지 않았습니다.",again,drop]
+                    : own.state === "kept" ? ["앞의 일이 끊겨 보내지 않았습니다.",again,drop]
+                    : own.state === "waiting" && busy ? ["지금 하는 일이 끝나면 전달합니다",drop] : own.state === "sending" ? [opening?.held ? "아직 보내지 않았습니다. 아래에서 고르면 보냅니다." : (loaded || starting) && own.opens && !(runs && listens) ? "대화를 시작하는 중입니다. 처음에는 조금 걸릴 수 있습니다." : "보내는 중"] : [];
+                return h("div",{class:"talk-own"},...words(own.text),note.length > 0 && h("div",{class:"talk-note"},h("span",{class:"ui-quiet"},note[0]),...note.slice(1)));
+            },"내 말");
+        };
+        const drawWays = () => {
+            const offered = opening?.cannot ? opening.ways ?? [] : [], key = opening?.key + " " + offered.map(w => w.label).join();
+            if (ways.dataset.shown !== key) {
+                ways.dataset.shown = key;
+                ways.replaceChildren(...offered.map(({label,title},i) => { const made = button(label,() => opening?.ways?.[i]?.run(),{kind:i ? "quiet" : "plain"}); setTip(made,title); return made; }));
+            }
+        };
+        if (!now) {
+            const canSay = opening ? !opening.cannot : true;
+            takesWords = canSay;
+            shutTo(!canSay);
+            const open = pending(mine.own.values(),{said:[],entered:[]});
+            const isStartingNew = !!session && open.some(o => o.opens && !o.left && o.session === session!.id);
+            if (!isStartingNew) put("loading","",() => loading("대화를 불러오는 중","talk"));
+            for (const own of open) putOwn(own,{canSay,begins:false,waits:false,runs:session?.state === "running",listens:false,busy:false,loaded:false,starting:isStartingNew});
+            stuck ||= toEnd || !log.childElementCount;
+            for (const id of cards.keys()) if (!used.has(id)) cards.delete(id);
+            for (const element of [...log.children]) if (!wanted.includes(element as HTMLElement)) element.remove();
+            for (const [i,element] of wanted.entries()) if (log.children[i] !== element) keepPut(log,element,log.children[i] ?? null);
+            toLast();
+            setText(status,"");
+            look.hidden = stop.hidden = true;
+            compose.hidden = !canSay && !isWritten(mine);
+            closed.hidden = !opening?.cannot;
+            typeThere.hidden = !!opening;
+            if (opening?.cannot) setText(why,opening.cannot);
+            drawWays();
+            if (isHere && (!held.isConnected || held.closest("[hidden]"))) { if (kept) kept.focus({preventScroll:true}); else goOn(held,log,log); }
+            return;
+        }
         if (now.missed) put("missed","",() => h("div",{class:"talk-mark"},"이 버전의 CCC가 알아보지 못한 내용이 있습니다. ",button("터미널에서 보기",acts.terminal,{kind:"quiet"})));
         if (now.more) put("more","",() => h("div",{class:"talk-mark"},"더 앞의 대화는 터미널에 있습니다"));
         const files = [...now.shown ?? []];
@@ -559,17 +590,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         // It had arrived before the earlier page ended.
         for (const own of arrived) mine.own.delete(own.id);
         if (arrived.length) rooms.save();
-        // Its program may end before it says a word, for example because it could not be installed. Then nothing more comes of what was said.
-        const isDead = (own: (typeof open)[number]) => (own.state === "sending" || own.state === "unsure") && own.session !== undefined && own.session === session?.id && (session.state === "exited" || session.state === "lost");
-        for (const own of open) put("own:" + own.id,own.state + isDead(own) + canSay + begins + waits + (runs && now.listens) + opening?.held + (own.failed ?? ""),() => {
-            const drop = button("지우기",async () => { if (await takeBack(own,target(),isDead(own))) draw(); },{kind:"quiet",data:{key:"drop " + own.id}});
-            const again = canSay && button(own.state === "kept" ? "보내기" : "다시 보내기",() => repeat(own,target(),isDead(own)),{kind:"quiet",data:{key:"again " + own.id}});
-            const note = own.state === "failed" ? [own.failed!,!own.isCommand && nextButton(app,own.next,place()),own.isCommand ? !!session && button("터미널 열기",acts.terminal,{kind:"quiet"}) : again,drop] : isDead(own) ? ["답하기 전에 프로그램이 끝났습니다. 터미널에 까닭이 남아 있습니다.",button("까닭 보기",acts.terminal,{kind:"quiet"}),again,drop] : (own.state === "unsure" || own.state === "sending") && begins ? [waits ? "터미널에서 먼저 답하면 전달됩니다." : "시작하면 전달합니다."] : own.state === "unsure" ? ["전달됐는지 확인하지 못했습니다.",again,drop]
-                : own.state === "refused" ? session?.refs.runtime === "claude" ? ["세션이 이 말을 받지 않았습니다. 터미널에서 일을 멈췄다면, 터미널에서 한 번 입력한 뒤에 다시 받습니다.",button("터미널 열기",acts.terminal,{kind:"quiet"}),again,drop] : ["세션이 이 말을 받지 않았습니다.",again,drop]
-                : own.state === "kept" ? ["앞의 일이 끊겨 보내지 않았습니다.",again,drop]
-                : own.state === "waiting" && now.busy ? ["지금 하는 일이 끝나면 전달합니다",drop] : own.state === "sending" ? [opening?.held ? "아직 보내지 않았습니다. 아래에서 고르면 보냅니다." : own.opens && !(runs && now.listens) ? "대화를 시작하는 중입니다. 처음에는 조금 걸릴 수 있습니다." : "보내는 중"] : [];
-            return h("div",{class:"talk-own"},...words(own.text),note.length > 0 && h("div",{class:"talk-note"},h("span",{class:"ui-quiet"},note[0]),...note.slice(1)));
-        },"내 말");
+        for (const own of open) putOwn(own,{canSay,begins,waits,runs,listens:now.listens,busy:now.busy});
         for (const ask of now.asks ?? []) put("ask:" + ask.id,"",() => cardOf(ask));
         if (!wanted.length) put("empty","",() => h("div",{class:"talk-mark" + (opening ? " talk-first" : "")},opening?.empty ?? (session?.forkOf ? "앞의 대화를 이어받은 사본입니다. 말을 하면 여기서 이어집니다." : "아직 나눈 대화가 없습니다")));
         stuck ||= toEnd || !log.childElementCount;
@@ -590,11 +611,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         closed.hidden = opening ? !opening.cannot : now.listens || !takes;
         typeThere.hidden = !!opening;
         if (opening?.cannot) setText(why,opening.cannot);
-        const offered = opening?.cannot ? opening.ways ?? [] : [], key = opening?.key + " " + offered.map(w => w.label).join();
-        if (ways.dataset.shown !== key) {
-            ways.dataset.shown = key;
-            ways.replaceChildren(...offered.map(({label,title},i) => { const made = button(label,() => opening?.ways?.[i]?.run(),{kind:i ? "quiet" : "plain"}); setTip(made,title); return made; }));
-        }
+        drawWays();
         // What was pressed can be gone with that, and the next key would do nothing.
         if (isHere && (!held.isConnected || held.closest("[hidden]"))) { if (kept) kept.focus({preventScroll:true}); else goOn(held,log,log); }
         if (!session || opening) return;
@@ -677,6 +694,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             tools.hidden = !as?.tools;
             root.hidden = !shown || !next && !as;
             if (other) {
+                seen = undefined;
                 cards.clear();
                 log.replaceChildren();
                 refresh();

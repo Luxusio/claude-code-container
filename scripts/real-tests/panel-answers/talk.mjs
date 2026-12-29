@@ -490,4 +490,20 @@ export const parts = {
             assert.equal(await first(),was);
         }
     },
+    async "while talkRead is still loading, an arrived message does not expose duplicate retry or delete buttons"(t) {
+        await t.state({projects:[{id:project,name:"p",checkouts:[{id:"c"}]}],sessions:[session("a")]});
+        await t.on("talkRead",{held:true});
+        await t.on("talkSay",{held:true});
+        await t.talk();
+        await t.talkOf(project,"a");
+        await t.page.getByLabel("세션에 할 말").fill("확인 전 말");
+        await t.page.locator(".talk-send").click();
+        const sent = await t.open("talkSay");
+        await t.answer(sent.number,{});
+        await t.page.waitForTimeout(1700);
+        await t.settle();
+        await row(t,"확인 전 말").getByText("보내는 중").waitFor();
+        assert.equal(await row(t,"확인 전 말").getByRole("button",{name:"다시 보내기"}).count(),0);
+        assert.equal(await row(t,"확인 전 말").getByRole("button",{name:"지우기"}).count(),0);
+    },
 };

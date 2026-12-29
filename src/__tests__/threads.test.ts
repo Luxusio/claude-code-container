@@ -576,3 +576,45 @@ it("shows the user what a thread was asked, without what CCC adds for the agent"
     expect(orderIn("고쳐 줘" + howToReport.main)).toEqual({text:"고쳐 줘",from:"main"}); expect(orderIn("고쳐 줘")).toEqual({text:"고쳐 줘"});
     expect(wordsOf({entries:[said("user",withFiles("고쳐 줘" + howToReport.main,[]))],unanswered:true}).said).toBe("고쳐 줘");
 });
+
+it("marks an exited main session without a conversation as empty and hides empty exited non-main threads while still reporting delegated ends", async () => {
+    const t = withMain();
+    session("empty-thread",{title:"신뢰 질문에서 끝남",state:"exited"});
+    session("spoken-thread",{title:"말한 스레드",state:"exited"}); talks.set("spoken-thread","t-spoken");
+    await t.start(project,"main",{title:"위임 스레드",task:"일",tool:"claude",requestId:"r-empty"});
+    // Exits before any conversation starts (e.g., trust exit).
+    sessions.find(s => s.id === "new1")!.state = "exited";
+    const before = await t.read(project);
+    expect(before.main?.empty).toBeUndefined();
+    expect(before.threads.map(th => th.id)).toEqual(["t-spoken"]);
+    // Delegated empty thread still reports to main that it ended without a report.
+    await news(t);
+    expect(told).toHaveBeenCalledOnce();
+    expect(lastNews()).toMatch(/ended without a report/);
+    // Now main itself exits without ever having a conversation.
+    sessions[0].state = "exited";
+    const after = await t.read(project);
+    expect(after.main).toMatchObject({session:"main",runs:false,empty:true});
+});
+
+it("uses the existing Codex main conversation when threadSay omits tool, and allows Codex slash prompts", async () => {
+    const started: unknown[] = [];
+    const shared = {sessions:[{...session("m1"),refs:{runtime:"codex",environment:"local",profile:"default"}}],begins:[] as string[]};
+    threadStore(project).update(state => { state.main = {session:"m1",tool:"codex",since:now}; });
+    const saidIn: unknown[] = [];
+    const context = {projects:{list:() => [{id:project,name:"p",archived:false,checkouts:[{id:"c1",path:"/w/p",state:"ready"}]}],shown:() => context.projects.list()},report,
+        services:{tasks:{work:async (of: string, ids: string[]) => ids.map(id => ({session:id,project:of,runs:true,asks:false,tasks:[]}))},environments:{standard:() => ({environment:"local",profile:"default"})},
+            delegation:{registry:() => ports().registry(project),asks:() => undefined,said:() => ({read:() => ({listens:true}),say:(...args: unknown[]) => { saidIn.push(args); }})}},
+        events:{publish() {},subscribe:() => () => undefined},
+        sessions:{list:async () => ({sessions:shared.sessions}),pastFolders:async () => ({incomplete:false,folders:[]}),start:async (req: unknown) => { started.push(req); return {id:"s2"}; }}} as unknown as FeatureContext;
+    const made = createThreadFeature(context);
+    const result = await made.actions!.threadSay.run({project,text:"/compact",requestId:randomUUID()} as never);
+    expect(result).toEqual({session:"m1",project});
+    expect(started).toEqual([]);
+    expect(saidIn).toHaveLength(1);
+    // Retrying with the same requestId after a session was already created preserves the session's actual runtime.
+    const rid = randomUUID();
+    shared.sessions.push({...session("m2"),requestId:rid,refs:{runtime:"claude",environment:"local",profile:"default"}} as ListedSession);
+    await made.actions!.threadSay.run({project,tool:"codex",text:"다시",requestId:rid} as never);
+    expect(threadStore(project).read().main).toMatchObject({session:"m2",tool:"claude"});
+});

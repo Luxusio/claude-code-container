@@ -185,7 +185,7 @@ export const createThreadFeature: FeatureFactory = context => {
         return undefined;
     }
     /** One after the other: the second message must not open a second main session. */
-    function say(project: string, thread: string | undefined, tool: "claude" | "codex", text: string, requestId: string, here = false) {
+    function say(project: string, thread: string | undefined, tool: "claude" | "codex" | undefined, text: string, requestId: string, here = false) {
         const known = done.get(requestId);
         if (known) return known;
         const place = project + " " + (thread ?? "");
@@ -198,7 +198,7 @@ export const createThreadFeature: FeatureFactory = context => {
         for (const old of [...turns.keys()].slice(0,-200)) turns.delete(old);
         return own;
     }
-    async function sayOnce(project: string, thread: string | undefined, tool: "claude" | "codex", text: string, requestId: string, here: boolean): Promise<{session: string; project: string}> {
+    async function sayOnce(project: string, thread: string | undefined, tool: "claude" | "codex" | undefined, text: string, requestId: string, here: boolean): Promise<{session: string; project: string}> {
         const made = await openedBy(project,requestId);
         if (made) {
             const {session} = made;
@@ -206,15 +206,17 @@ export const createThreadFeature: FeatureFactory = context => {
             const words = await handover(project,placeOf(made.project,{session}),text);
             // It ended before it took them. Sent again, they open another session.
             if (isOver(session) && session.mode !== "pipe" && !await threads.took(session,words)) return sayOnce(project,thread,tool,text,nextId(requestId),here);
-            if (thread === undefined && !threads.isMain(project,session.id)) threads.setMain(project,session.id,tool);
+            const chosen: "claude" | "codex" = session.refs.runtime === "codex" ? "codex" : session.refs.runtime === "claude" ? "claude" : (tool ?? threads.toolOf(project));
+            if (thread === undefined && !threads.isMain(project,session.id)) threads.setMain(project,session.id,chosen);
             if (session.state === "running" && !fitsCommand(words)) await enter(made.project,session.id,words,requestId);
             return {session:session.id,project:made.project};
         }
         if (thread !== undefined) return inThread(project,thread,text,requestId);
-        noCommand(tool,text);
         const earlier = await threads.earlier(project);
-        if (earlier?.session && earlier.runs && earlier.tool === tool) { await enter(project,earlier.session.id,await handover(project,placeOf(project,earlier),text),requestId); return {session:earlier.session.id,project}; }
-        const session = await begin(project,tool,text,requestId,earlier,here);
+        const chosen: "claude" | "codex" = tool ?? (earlier?.tool === "codex" ? "codex" : earlier?.tool === "claude" ? "claude" : threads.toolOf(project));
+        noCommand(chosen,text);
+        if (earlier?.session && earlier.runs && earlier.tool === chosen) { await enter(project,earlier.session.id,await handover(project,placeOf(project,earlier),text),requestId); return {session:earlier.session.id,project}; }
+        const session = await begin(project,chosen,text,requestId,earlier,here);
         return {session,project};
     }
     let stop: (() => void) | undefined;
@@ -223,7 +225,7 @@ export const createThreadFeature: FeatureFactory = context => {
             /** The main session, all threads and the decisions of one project. */
             threadRead:reading(z.strictObject({project}),({project}) => threads.read(project)),
             /** What the user writes in the main conversation. The first words open its session, so looking at a project costs nothing. */
-            threadSay:action(z.strictObject({project,thread:thread.optional(),tool:z.enum(["claude","codex"]).default("claude"),text:words,requestId:z.uuid(),
+            threadSay:action(z.strictObject({project,thread:thread.optional(),tool:z.enum(["claude","codex"]).optional(),text:words,requestId:z.uuid(),
                 /** A new main session runs on this computer, because the user chose that when its container was not ready. */ here:z.boolean().optional()}),({project,thread,tool,text,requestId,here}) => say(project,thread,tool,text,requestId,here)),
             /** What was said in a thread that is not open. */
             threadTalk:reading(z.strictObject({project,thread}),async ({project,thread}) => {

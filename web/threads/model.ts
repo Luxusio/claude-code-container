@@ -7,8 +7,8 @@ import { ownTool, type TalkEntry } from "../talk/model";
 
 export interface ShownThread extends Thread { /** Why it waits. */ why?: string; /** What its CLI wants to know now. */ asks?: Ask[] }
 export interface Read {
-    /** `talk`: no session shows the main conversation now. The next words open it again. */
-    main?: {session?: string; talk?: Thread["talk"] & {id: string; at: number}; tool: string; runs: boolean};
+    /** `talk`: no session shows the main conversation now. The next words open it again. `empty`: ended before a conversation began. */
+    main?: {session?: string; talk?: Thread["talk"] & {id: string; at: number}; tool: string; runs: boolean; empty?: true};
     turns: number;
     stopped: boolean;
     most: number;
@@ -19,6 +19,8 @@ export interface Read {
     older?: true;
     decisions: (Omit<Decision,"over"> & {thread?: string})[];
 }
+/** Whether the main entry represents a real conversation that would be continued (not a session that exited before any conversation started). */
+export const continuesMain = (main: Read["main"]) => !!main && !main.empty;
 export type State = Thread["state"];
 /** `running`: its program is open and waits for the next words. A thread that rests has none, and the next words open one. */
 type Place = State | "elsewhere" | "running" | "lost";

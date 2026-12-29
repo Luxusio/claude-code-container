@@ -236,4 +236,73 @@ export const parts = {
         await next(of("또 다른 이름","a"));
         assert.equal(await t.page.evaluate(() => document.activeElement.className),"thread-about");
     },
+    async "words sent before threadRead answers go to the real Codex main conversation, and retries keep retry controls and the right tool"(t) {
+        await t.state({projects:[project("p"),project("q")],options:{defaultTool:"claude",missing:[]}});
+        await t.on("threadRead",{held:true});
+        await t.on("threadSay",{held:true});
+        await t.on("talkRead",{held:true});
+        await t.on("environmentList",{answer:{effective:{profile:"default"}}});
+        await t.threads("p");
+        const main = t.page.locator(".thread-main"), field = main.getByLabel("세션에 할 말");
+        // While threadRead has not answered yet, the tool picker is hidden so it cannot mislead with Claude.
+        assert.equal(await main.locator(".ui-select").isVisible(),false);
+        await field.fill("먼저 보낸 말");
+        await field.press("Enter");
+        await main.getByText("먼저 보낸 말").waitFor();
+        await main.getByText("보내는 중").waitFor();
+        // Nothing goes out to threadSay with a guessed Claude tool before threadRead answers.
+        await t.settle();
+        assert.equal((await t.calls("threadSay")).length,0);
+        const firstRead = await t.open("threadRead");
+        await t.on("threadRead",{answer:read([],{main:{talk:{id:"m",at:1,runtime:"codex",environment:"local",profile:"default",checkout:"cp"},tool:"codex",runs:false}})});
+        await t.on("threadTalk",{held:true});
+        await t.answer(firstRead.number,read([],{main:{talk:{id:"m",at:1,runtime:"codex",environment:"local",profile:"default",checkout:"cp"},tool:"codex",runs:false}}));
+        const sent = await t.open("threadSay");
+        assert.equal(sent.params.tool,"codex");
+        // If that send fails while conversation entries are still loading (!now), retry and delete buttons appear and retry still targets Codex.
+        await t.fail(sent.number,{code:"offline",kind:"outside",text:"연결이 끊겼습니다."});
+        const retry = main.getByRole("button",{name:"다시 보내기"});
+        await retry.waitFor();
+        assert.equal(await main.getByRole("button",{name:"지우기"}).count(),1);
+        await retry.click();
+        const second = await t.open("threadSay");
+        assert.equal(second.params.tool,"codex");
+    },
+    async "after a main session exits before starting a conversation, this computer can still be chosen and conversation-unknown is explained"(t) {
+        await begin(t,read([],{main:{session:"m0",tool:"claude",runs:false,empty:true}}));
+        const main = t.page.locator(".thread-main"), field = main.getByLabel("세션에 할 말"), here = main.getByRole("button",{name:"이 컴퓨터에서 실행"});
+        // Switching tool warns nothing when the earlier main session never had a conversation.
+        await main.locator(".ui-select").click();
+        await t.page.locator('.ui-menu[role="listbox"]:popover-open').getByRole("option",{name:"Codex"}).click();
+        assert.equal(await main.getByText(/스레드로 남습니다/).isVisible(),false);
+        await main.locator(".ui-select").click();
+        await t.page.locator('.ui-menu[role="listbox"]:popover-open').getByRole("option",{name:"Claude"}).click();
+        await t.on("threadSay",{failure:{code:"engine-unavailable",text:"Docker가 꺼져 있습니다."}});
+        await t.on("environmentReady",{answer:{ready:false,reason:"unavailable",code:"engine-unavailable"}});
+        await field.fill("다시 시작");
+        await field.press("Enter");
+        await here.waitFor();
+        assert.equal(await here.isVisible(),true);
+        await main.getByRole("button",{name:"보내지 않기"}).click();
+        await t.on("threadSay",{failure:{code:"conversation-unknown",kind:"state",text:"Unknown"}});
+        await field.fill("다른 말");
+        await field.press("Enter");
+        await main.getByText(/대화가 시작되기 전에 종료되어 이어갈 수 없습니다/).waitFor();
+    },
+    async "while thread history is still loading, stale ways buttons from an earlier thread do not stay"(t) {
+        await t.state({projects:[project("p")],options:{defaultTool:"claude",missing:[]}});
+        await t.on("threadRead",{answer:read([
+            thread("open-other",{title:"다른 곳 열림",open:true,talk}),
+            thread("asked-one",{title:"물어본 스레드",tool:"antigravity",asked:true,runs:true,talk}),
+        ],{main:{talk:{id:"m",at:1,runtime:"claude",environment:"local",profile:"default",checkout:"cp"},tool:"claude",runs:false}})});
+        await t.on("threadTalk",{held:true});
+        await t.threads("p");
+        const side = t.page.locator(".thread-side");
+        await side.locator('[data-thread="open-other"]').click();
+        await side.getByRole("button",{name:"사본으로 이어가기"}).waitFor();
+        await side.locator(".thread-head").getByRole("button",{name:"스레드 목록"}).click();
+        await side.locator('[data-thread="asked-one"]').click();
+        await side.getByText("답을 기다리는 중입니다.").waitFor();
+        assert.equal(await side.getByRole("button",{name:"사본으로 이어가기"}).count(),0);
+    },
 };
