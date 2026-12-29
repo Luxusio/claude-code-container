@@ -1,13 +1,25 @@
-import type { FileChange, Outcome, Preview, Request } from "../../src/git/domain/model";
+import type { FileChange, Outcome, Preview, Request, Status } from "../../src/git/domain/model";
 import { RequestError } from "../app/contract";
 import { explain } from "../app/errors";
 import { button, checkbox, details, dialog, draftOf, field, h, input, leaveDialog, loading, marked, notice, restFocus, setButton } from "../ui";
 import { factsOf, fileText, newsOf, tinted, type Seen } from "./facts";
-import { isCancelled, maybeDone } from "./folder";
+import { isCancelled, maybeDone, type Target } from "./folder";
 
 export interface Said { text: string; next?: {label: string; run(): unknown} }
+/** Why a quick action could not complete without asking the user. */
+export interface DirectResult {
+    reason: "need-input" | "preview-failed" | "blocked" | "confirm" | "warning" | "untrusted" | "unknown-remote" | "over" | "changed";
+    shown?: Seen;
+    text?: string;
+}
 export interface SheetOptions {
     title: string;
+    /** The repository this action belongs to. Defaults to the shown one. */
+    target?: Target;
+    /** The repository state before this action, used for undo attribution when the panel switched away. */
+    before?: Status;
+    /** Short action name for unseen notifications. Defaults to `title`. */
+    what?: string;
     /** The commit or branch that it starts from, if the title does not name it. What was typed for one does not appear for another. */
     about?: string;
     action: string;
@@ -34,8 +46,8 @@ export interface SheetOptions {
     says?(outcome: Outcome): Said | undefined;
     /** After a lost answer and a new look: tells whether it was carried out all the same. Then nothing is left to decide. */
     lost?(): Promise<boolean>;
-    /** Nothing more follows: it was carried out, or the user left it. */
-    ended?(): unknown;
+    /** Nothing more follows: it was carried out, or the user left it. `unsure`: the run failed with an unconfirmed/timeout outcome. */
+    ended?(unsure?: boolean): unknown;
 }
 export interface SheetHost {
     /** The folder. */
@@ -67,20 +79,28 @@ const contentOf = ({facts,warnings,confirm,untrusted}: Preview) => JSON.stringif
 
 /** Looks at a request like the dialog does and runs exactly that, if there is nothing to read first. `known`: the user has agreed to
  *  this address before. Answers what the dialog has to point out if it is needed after all, or nothing if it is not. */
-export async function runDirectly(host: SheetHost, options: SheetOptions, known: (preview: Preview) => boolean): Promise<{shown?: Seen} | undefined> {
+export async function runDirectly(host: SheetHost, options: SheetOptions, known: (preview: Preview) => boolean): Promise<DirectResult | undefined> {
     const {shown} = options, request = options.request();
-    if (!request) return {shown};
+    if (!request) return {reason:"need-input",shown};
     // The dialog looks again and tells why it could not be read.
     const preview = await host.preview(request,options.signal).catch(() => undefined);
     if (options.signal?.aborted) return undefined;
-    if (!preview || !plain(preview) || !known(preview) || options.over?.(preview) || (shown && newsOf(shown,preview))) return {shown};
+    if (!preview) return {reason:"preview-failed",shown};
+    if (preview.untrusted) return {reason:"untrusted",shown};
+    if (preview.blocked) return {reason:"blocked",shown,text:preview.blocked.message};
+    const over = options.over?.(preview);
+    if (over) return {reason:"over",shown,text:over};
+    if (!known(preview)) return {reason:"unknown-remote",shown};
+    if (preview.confirm) return {reason:"confirm",shown};
+    if (!plain(preview)) return {reason:"warning",shown};
+    if (shown && newsOf(shown,preview)) return {reason:"changed",shown};
     try {
         const outcome = await host.run(request,preview.ids);
         options.done?.(outcome);
         await host.after();
     } catch (error) {
         await host.after();
-        if (error instanceof RequestError && error.code === "changed") return {shown:{ids:preview.ids,files:preview.facts.files}};
+        if (error instanceof RequestError && error.code === "changed") return {reason:"changed",shown:{ids:preview.ids,files:preview.facts.files}};
         if (!maybeDone(error) || !await options.lost?.().catch(() => false)) host.failed(error);
     }
     return undefined;
@@ -146,11 +166,13 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
             setButton(save,{busy:true});
             try {
                 await host.author(name.value,email.value);
+                if (!open) return;
                 const looked = look();
                 restFocus(body);
                 await looked;
             }
             catch (error) {
+                if (!open) return host.failed(error);
                 setButton(save,{busy:false});
                 const shown = explain(error);
                 if (shown) message.replaceChildren(notice(shown));
@@ -187,6 +209,7 @@ export function openSheet(host: SheetHost, options: SheetOptions) {
         }
         const {untrusted} = preview;
         if (request && untrusted) body.append(h("div",{class:"ui-actions"},button("내용 보기…",() => void host.allow(request,untrusted).then(() => {
+            if (!open) return;
             const looked = look();
             // The button is gone. The keys go on where the answer will stand.
             restFocus(body);

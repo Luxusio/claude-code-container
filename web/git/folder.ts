@@ -1,4 +1,4 @@
-import type { Outcome, Preview, References, RepositorySummary, Request, Row, Status } from "../../src/git/domain/model";
+import type { CommitDetail, Outcome, Preview, References, RepositorySummary, Request, Row, Status } from "../../src/git/domain/model";
 import { RequestError, type App, type Change, type Scope, type Send } from "../app/contract";
 import { createIntent, mayBeDone } from "../app/change";
 import type { Choices } from "./choices";
@@ -6,6 +6,14 @@ import { isPartial } from "./facts";
 import type { Git } from "./git";
 import { requests } from "./words";
 
+/** Immutable identity of the repository an action began on, preserved across folder switches and panel hides. */
+export interface Target {
+    readonly project: string;
+    readonly checkout: string;
+    readonly name?: string;
+    /** Common git dir captured at action start (for `isAgreed` / `agreedTo`). */
+    readonly common?: string;
+}
 /** A command that a plugin adds. */
 export interface PluginAction { id: string; title: string; target: "checkout" | "commit"; effect: "read" | "write"; plugin: {id: string} }
 /** Requests that only read. They end with the panel, so nothing that changes something may be sent like this. */
@@ -43,6 +51,8 @@ export class Folder {
     refs: References | undefined;
     actions: PluginAction[] = [];
     visible = false;
+    /** Whether the panel is in front of the user (not hidden inside CCC; stays true when only the browser tab is hidden). */
+    private front = false;
     /** What waits for a remote, in all folders, by request ID. A remote may never answer, so the user can end these. */
     private readonly waiting = new Map<string,{checkout?: string; kind: "fetch" | "push"; remote: string}>();
     /** The branches could not be read. */
@@ -57,18 +67,34 @@ export class Folder {
     /** Numbers of the last look and of the newest one that was answered. */
     private looks = 0;
     private seen = 0;
-    constructor(private readonly app: App, public scope: Scope, private readonly choices: Choices, private readonly host: Host) {}
+    private readonly onVisibility = () => { if (!document.hidden) this.front = this.visible; };
+    constructor(private readonly app: App, public scope: Scope, private readonly choices: Choices, private readonly host: Host) {
+        document.addEventListener("visibilitychange",this.onVisibility);
+    }
 
     /** Aborted as soon as the panel is hidden or shows another folder. */
     get signal() { return this.reads.signal; }
     get busy() { return this.working.has(this.checkout); }
-    /** Running ones of the shown folder: request ID and remote. */
-    waits(kind: "fetch" | "push") { return new Map([...this.waiting].flatMap(([id,one]) => one.checkout === this.checkout && one.kind === kind ? [[id,one.remote] as const] : [])); }
+    isBusy(target?: Target) { return this.working.has(target ? target.checkout : this.checkout); }
+    /** Captures the shown repository so multi-step changes keep acting on it even if the user leaves. */
+    target(): Target | undefined {
+        const {checkout} = this, {project} = this.scope;
+        if (!project || !checkout) return undefined;
+        return {project,checkout,name:this.repositories.find(r => r.checkout === checkout)?.name,common:this.status?.common};
+    }
+    /** Whether the panel still shows this repository (regardless of visibility). */
+    isAt(target: Target) { return this.scope.project === target.project && this.checkout === target.checkout; }
+    /** Whether the user is currently looking at this repository in the Git panel. */
+    isShown(target: Target) { return this.isAt(target) && this.front; }
+    /** Names the repository and what was done for unseen notices. */
+    about(what: string, target: Target) { return (target.name ? "‘" + target.name + "’ 저장소의 " : "") + what; }
+    /** Running ones of `checkout` (default: the shown folder): request ID and remote. */
+    waits(kind: "fetch" | "push", checkout = this.checkout) { return new Map([...this.waiting].flatMap(([id,one]) => one.checkout === checkout && one.kind === kind ? [[id,one.remote] as const] : [])); }
     /** Whether this one still runs, whichever folder is shown by now. */
     isWaiting(requestId: string) { return this.waiting.has(requestId); }
     /** Answers the end of the work. */
-    private work() {
-        const {checkout} = this, count = (by: number) => {
+    private work(checkout = this.checkout) {
+        const count = (by: number) => {
             const now = (this.working.get(checkout) ?? 0) + by;
             if (now) this.working.set(checkout,now); else this.working.delete(checkout);
             this.host.draw();
@@ -88,29 +114,29 @@ export class Folder {
     read<T>(action: Question, params: object = {}): Promise<T> {
         return this.app.request<T>(action,{project:this.scope.project,checkout:this.checkout,...params},this.reads.signal);
     }
-    /** Changes something in the shown folder. It goes on when the panel is closed or shows another folder. Then the page tells the
-     *  end (`told`), and nothing here says it again. `at` is the folder of now, for everything that `run` sends. */
-    async change<T>(what: string, done: Change<T>["done"], run: (send: Send, at: {project: string; checkout: string}) => Promise<T>, why?: Change<T>["why"]) {
-        const {checkout} = this, {project} = this.scope;
+    /** Changes something in `target` (default: the shown folder). It goes on when the panel is closed or shows another folder.
+     *  Then the page tells the end (`told`), and nothing here says it again. `at` is the target folder for everything `run` sends. */
+    async change<T>(what: string, done: Change<T>["done"], run: (send: Send, at: {project: string; checkout: string}) => Promise<T>, why?: Change<T>["why"], target = this.target()) {
         // Without a folder the server would take the first one of the project.
-        if (!project || !checkout) throw new RequestError("unknown-checkout","No folder is shown.");
-        const name = this.repositories.find(r => r.checkout === checkout)?.name;
+        if (!target) throw new RequestError("unknown-checkout","No folder is shown.");
+        const {project,checkout} = target;
         return this.app.change<T>({
-            about:(name ? "‘" + name + "’ 저장소의 " : "") + what,
-            of:{project},
-            shown:() => this.checkout === checkout && this.scope.project === project,
+            about:this.about(what,target),
+            of:{project,checkout},
+            shown:() => this.isAt(target),
             done,
             why,
             run:send => run(send,{project,checkout}),
         });
     }
-    /** One change of one or more steps, all in the folder that is shown now. The first failure ends it. Answers the last outcome. */
-    async write(steps: Step[], {done,why,went}: Write) {
+    /** One change of one or more steps, all in `target` (default: the shown folder). The first failure ends it. Answers the last outcome. */
+    async write(steps: Step[], {done,why,went}: Write, target = this.target()) {
+        if (!target) throw new RequestError("unknown-checkout","No folder is shown.");
         const what = [...new Set(steps.map(({request}) => requests[request.kind]))].join(", ");
         // Nothing in this folder waits for a remote that may never answer.
         const holds = steps.some(({request}) => request.kind !== "fetch");
-        if (holds) this.own.add(this.checkout);
-        const end = holds ? this.work() : undefined;
+        if (holds) this.own.add(target.checkout);
+        const end = holds ? this.work(target.checkout) : undefined;
         try {
             return await this.change<Outcome>(what,done,async (send,at) => {
                 let outcome: Outcome = {state:"done"};
@@ -119,10 +145,15 @@ export class Folder {
                     went?.(outcome);
                 }
                 return outcome;
-            },why);
+            },why,target);
         } finally {
             if (end) end(); else this.host.draw();
         }
+    }
+    /** Runs one `gitRun` step inside an ongoing `change(...)`, surviving panel hide/disposal. */
+    runStep(step: Step, send: Send, at: {project: string; checkout: string}) {
+        if (step.request.kind !== "fetch") this.own.add(at.checkout);
+        return this.step(step,send,at);
     }
     /** Never sent twice: every press is a new request ID, and a lost answer leads to a new look instead. */
     private step({request,seen}: Step, send: Send, at: {checkout: string}) {
@@ -134,14 +165,16 @@ export class Folder {
         });
     }
 
-    /** Nothing else can be changed while a change is being prepared. */
-    async hold<T>(work: () => Promise<T>) {
-        const end = this.work();
+    /** Nothing else can be changed in `target` while a change is being prepared. */
+    async hold<T>(work: () => Promise<T>, target?: Target) {
+        const end = this.work(target ? target.checkout : this.checkout);
         try { return await work(); }
         finally { end(); }
     }
 
     show(visible: boolean) {
+        if (!document.hidden) this.front = visible;
+        if (visible === this.visible) return;
         this.visible = visible;
         clearTimeout(this.timer);
         if (!visible) {
@@ -151,6 +184,12 @@ export class Folder {
         }
         this.reads = new AbortController();
         void (this.stale || !this.status ? this.loadRepositories() : this.poll());
+    }
+    dispose() {
+        this.front = false;
+        this.visible = false;
+        document.removeEventListener("visibilitychange",this.onVisibility);
+        this.leave();
     }
     /** From here on every answer for the earlier folder is dropped. */
     leave(checkout?: string) {
@@ -199,7 +238,8 @@ export class Folder {
         else if (!signal.aborted) this.host.none(listed ? "연결된 폴더가 없습니다." : undefined);
     }
     /** Reads the real state. While the panel is visible it asks again, slower for repositories that need long to answer. */
-    async poll() {
+    async poll(target?: Target) {
+        if (target && !this.isAt(target)) return;
         clearTimeout(this.timer);
         if (!this.visible || !this.checkout) return;
         const here = this.choices.now("folder"), {signal} = this, started = performance.now(), {checkout} = this, own = this.own.has(checkout), turn = ++this.looks;
@@ -217,13 +257,22 @@ export class Folder {
         clearTimeout(this.timer);
         this.timer = window.setTimeout(() => void this.poll(),Math.min(60000,Math.max(3000,(performance.now() - started) * 8)));
     }
-    /** The state of now, also while the panel is hidden and reads nothing for itself. */
-    now() { return this.app.request<Status>("gitStatus",{project:this.scope.project,checkout:this.checkout}); }
+    /** The state of now, also while the panel is hidden or showing another folder. */
+    now(target = this.target()) {
+        if (!target) return Promise.reject(new RequestError("unknown-checkout","No folder is shown."));
+        return this.app.request<Status>("gitStatus",{project:target.project,checkout:target.checkout});
+    }
     /** Which of these staged files nobody could stage again, because Git ignores them. */
-    async onlyStaged(rows: Row[]): Promise<Set<string>> {
+    async onlyStaged(rows: Row[], target = this.target()): Promise<Set<string>> {
         if (!rows.some(r => ["A","C","R"].includes(r.code))) return new Set();
-        const {facts:{ignored = []}} = await this.app.request<Preview>("gitPreview",{project:this.scope.project,checkout:this.checkout,request:{kind:"unstage",files:rows.map(r => r.id)}});
+        if (!target) throw new RequestError("unknown-checkout","No folder is shown.");
+        const {facts:{ignored = []}} = await this.app.request<Preview>("gitPreview",{project:target.project,checkout:target.checkout,request:{kind:"unstage",files:rows.map(r => r.id)}});
         return new Set(ignored);
+    }
+    /** Details of one commit on `target`, unabortable by switching folders or hiding the panel. */
+    commitDetail(commit: string, target = this.target()) {
+        if (!target) return Promise.reject(new RequestError("unknown-checkout","No folder is shown."));
+        return this.app.request<CommitDetail>("gitCommitDetail",{project:target.project,checkout:target.checkout,commit});
     }
     private apply(next: Status) {
         const before = this.status, listed = this.repositories.find(r => r.checkout === this.checkout);

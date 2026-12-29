@@ -1,6 +1,9 @@
 import type { Requests } from "./answers";
 import type { Kind } from "../../src/failure/domain/index.js";
-import type { NoticeContent } from "../ui/molecules/notice";
+import type { NoticeContent, NoticeStep } from "../ui/molecules/notice";
+
+/** What `Change.done` can leave as a persistent toast when the user has moved away. */
+export type ChangeNotice = NoticeContent & { next?: NoticeStep };
 
 /** What the page offers to every panel. Panels never talk to the server any other way. */
 export interface Scope {
@@ -73,7 +76,7 @@ export interface Change<T> {
     /** Whether the panel still shows the object. Without it: as long as the page shows what `of` names. */
     shown?(): boolean;
     /** How it ended, for a user who looks at something else by then. A notice stays until it is closed. Nothing if they need not know. */
-    done(value: T): string | NoticeContent | undefined;
+    done(value: T): string | ChangeNotice | undefined;
     /** Says better than the page why it failed, because it knows the object. Without an answer the page uses its own text. */
     why?(error: unknown): string | undefined;
     /** Everything that belongs to it, also what it has to read. `send` is not cancelled with the panel. */

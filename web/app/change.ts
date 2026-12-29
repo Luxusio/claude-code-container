@@ -1,5 +1,4 @@
-import type { NoticeContent } from "../ui/molecules/notice";
-import { RequestError, type App, type Change, type Send } from "./contract";
+import { RequestError, type App, type Change, type ChangeNotice, type Send } from "./contract";
 import { markTold } from "./errors";
 import { fetched, keep, settled } from "./written";
 
@@ -83,7 +82,7 @@ export interface ChangePorts extends Pick<App,"failed" | "say"> {
     /** The name of a project, if it is known. */
     projectName(id: string): string | undefined;
     /** Shows it until the user closes it, in place of an earlier one about the same object. */
-    tell(content: NoticeContent, object: string): void;
+    tell(content: ChangeNotice, object: string): void;
 }
 /** Carries out what the user asked for, and tells the end wherever they are by then. Panels get there through their host,
  *  which knows whether they are still there. */

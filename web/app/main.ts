@@ -127,7 +127,18 @@ const app: App = {
     sessionName:(project,session) => store.session(project,session)?.title,
 };
 const changing = createChange({...app,send:connection.request,allow:async (send,refusal) => (await import("../automation/trust")).askTrust(app,send,refusal),projectName:id => { const own = store.project(id); return own?.loose ? undefined : own?.name; },
-    tell(content,key) { toast(notice(content),{stay:true,key}); }});
+    tell(content,key) {
+        const {next,...rest} = content;
+        let close: () => void = () => undefined;
+        const made: HTMLElement = notice(rest,{
+            next:next && {label:next.label,data:next.data,run() {
+                if (!leaveDialog(made)) return;
+                close();
+                return next.run();
+            }},
+        });
+        close = toast(made,{stay:true,key});
+    }});
 const isPage = (id: string) => panels.some(p => p.id === id && (p.entry === "page" || p.overview)), isSetting = (id: string) => panels.some(p => p.id === id && p.entry === "settings");
 const creating = () => load(() => import("../sessions/create"));
 const failed = (error: unknown) => app.failed(error);

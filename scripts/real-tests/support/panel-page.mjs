@@ -22,7 +22,7 @@ import { createStore } from "./web/app/store";
 import { homes } from "./web/home/homes";
 import { createProjectTalk } from "./web/threads/view";
 import { h } from "./web/ui/element";
-import { toast } from "./web/ui";
+import { leaveDialog, notice, toast } from "./web/ui";
 
 const calls = [], said = [], failures = [], named = [], listeners = new Set(), rules = new Map(), opened = [], connected = new Set(), drawn = new Set();
 let number = 0;
@@ -44,7 +44,17 @@ const say = text => { said.push(text); };
 const fail = (error,more = {}) => { const shown = explain(error); if (shown) { failures.push(more.why ?? shown.text ?? String(error)); named.push(more.about); } };
 const app = {request:send,say,failed:fail,confirm:async question => { said.push("? " + question.title); globalThis.t.questions.push(question.text); return globalThis.t.agrees; },select:scope => opened.push(["select",scope]),
     open:(panel,scope) => opened.push([panel,scope]),onEvents(types,handle) { const one = {types,handle}; listeners.add(one); return () => listeners.delete(one); },
-    change:createChange({send,allow:async () => false,failed:fail,say,projectName:id => id,tell:content => said.push(content.text)})};
+    change:createChange({send,allow:async () => false,failed:fail,say,projectName:id => id,tell(content,key) {
+        said.push(content.text);
+        const {next,...rest} = content;
+        let close = () => undefined;
+        const made = notice(rest,{next:next && {label:next.label,data:next.data,run() {
+            if (!leaveDialog(made)) return;
+            close();
+            return next.run();
+        }}});
+        close = toast(made,{stay:true,key});
+    }})};
 const connection = {request:send,start() {},reachable:async () => true,online:() => true,onChange(listener) { connected.add(listener); return () => connected.delete(listener); },
     file:(project,name,blob,signal) => send("file",{project,name},signal)};
 let state = {projects:[],sessions:[],options:{defaultTool:"claude",missing:[]}};

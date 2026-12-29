@@ -1,5 +1,6 @@
 import type { Operation as Running, Request, Status } from "../../src/git/domain/model";
 import { button, h, lateDrawing } from "../ui";
+import type { Target } from "./folder";
 import type { Git } from "./git";
 import { joined, operations, short } from "./words";
 
@@ -49,19 +50,23 @@ export class Operation {
         return this.git.ask({title:operations[operation!.kind] + " " + action,action,danger:kind !== "continue",request:() => ({kind}),shown:{ids:{index,head}}});
     }
     private async forget(id: string) {
-        const {folder} = this.git;
-        try { await folder.change("알림",() => "알림을 지웠습니다.",(send,at) => send("gitKeptForget",{...at,id})); } catch (error) { this.git.failed(error); }
-        await folder.poll();
+        const {folder} = this.git, target = folder.target();
+        if (!target) return;
+        try { await folder.change("알림",() => "알림을 지웠습니다.",(send,at) => send("gitKeptForget",{...at,id}),undefined,target); }
+        catch (error) { this.git.failed(error,target,"알림"); }
+        await folder.poll(target);
     }
     private async askTrust() {
-        const {folder} = this.git, wanted = folder.status?.untrusted;
-        if (!wanted) return;
-        try { await this.trust(wanted); } catch (error) { this.git.failed(error); }
-        await folder.poll();
+        const {folder} = this.git, target = folder.target(), wanted = folder.status?.untrusted;
+        if (!target || !wanted) return;
+        try { await this.trust(wanted,undefined,target); }
+        catch (error) { this.git.failed(error,target,"허용"); }
+        await folder.poll(target);
     }
     /** `request`: only that one asks for it. */
-    async trust(wanted: NonNullable<Status["untrusted"]>, request?: Request) {
-        const {app,folder} = this.git, here = this.git.choices.now("folder");
+    async trust(wanted: NonNullable<Status["untrusted"]>, request?: Request, target?: Target) {
+        const {app,folder} = this.git, at = target ?? folder.target(), here = this.git.choices.now("folder");
+        if (!at) return;
         const has = (start: string) => wanted.commands.some(command => command.startsWith(start));
         const text = "컨테이너나 다른 프로그램이 이 저장소에 적었을 수 있는 내용입니다. 직접 만든 것이 맞을 때만 허용하세요. 내용이 바뀌면 다시 묻습니다.\n\n"
             + (has("링크 ") ? "링크: 허용하면 Git이 화살표가 가리키는 곳의 파일을 바꿉니다.\n" : "")
@@ -72,6 +77,6 @@ export class Operation {
                 + "Git 로그인이 다른 서버로 전달될 수 있습니다. •••는 숨긴 로그인 정보입니다.\n" : "")
             + "\n" + wanted.commands.join("\n");
         if (!await app.confirm({title:"이 컴퓨터에서 허용할 내용",text,action:"허용",danger:true}) || !here()) return;
-        await folder.change("허용",() => "허용했습니다.",(send,at) => send("gitTrust",{...at,id:wanted.id,...(request ? {request} : {})}));
+        await folder.change("허용",() => "허용했습니다.",(send,place) => send("gitTrust",{...place,id:wanted.id,...(request ? {request} : {})}),undefined,at);
     }
 }

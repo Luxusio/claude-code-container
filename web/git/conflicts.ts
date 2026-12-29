@@ -5,7 +5,9 @@ import { withParticle } from "../app/particle";
 import { h } from "../ui";
 import type { Choice } from "./choices";
 import { ConflictView, type Resolution } from "./conflict";
+import type { Target } from "./folder";
 import type { Git } from "./git";
+import { toward } from "./words";
 
 /** `rest`: what other windows left for the same file. The user has not seen that yet. */
 interface Edit { path: string; seen: string; text: string; rest?: string[] }
@@ -73,21 +75,26 @@ export class Conflicts {
         if (rest.length) this.git.message.giveBack(fits ? "이 파일을 다른 창에서도 고치고 있었습니다. 마지막에 고친 내용을 넣었습니다. 나머지는 필요하면 아래에서 복사하세요."
             : "이 파일이 그 사이 바뀌어 이전 편집 내용을 자동으로 넣지 않았습니다. 아래에서 복사하세요.",rest.join("\n\n"));
     }
-    private async resolve(conflict: Conflict, how: Resolution): Promise<void> {
+    private async resolve(conflict: Conflict, how: Resolution, target = this.git.folder.target()): Promise<void> {
         const {app,folder,message,compare} = this.git, here = this.git.choices.now("folder");
+        if (!target) return;
         // What was typed is in no file yet, and a resolved conflict does not open again.
         let after: Element | null = null;
-        const key = this.key(conflict.id), shown = () => this.view.id === conflict.id, before = shown() ? this.view.edit.text : undefined;
+        const key = target.checkout + conflict.id, shown = () => this.view.id === conflict.id, before = shown() ? this.view.edit.text : undefined;
         const typed = how.choice !== "content" && this.view.dirty ? this.view.edit.text : undefined;
         if (typed !== undefined && !how.markers) {
             const instead = how.choice === "file" ? "작업 폴더에 있는 파일" : "선택한 쪽의 내용";
-            const sure = await app.confirm({title:"직접 고친 내용을 쓰지 않습니다",text:`결과 칸에서 고친 내용 대신 ${instead}로 해결합니다. 계속할까요?`,
+            const sure = await app.confirm({title:"직접 고친 내용을 쓰지 않습니다",text:`결과 칸에서 고친 내용 대신 ${toward(instead)} 해결합니다. 계속할까요?`,
                 action:"계속",danger:true});
             if (!sure || !here()) return;
         }
         this.solving.add(key);
         try {
-            await folder.write([{request:{kind:"resolve",file:conflict.id,...how},seen:{[conflict.id]:conflict.seen}}],{done:() => "해결했습니다."});
+            await folder.write([{request:{kind:"resolve",file:conflict.id,...how},seen:{[conflict.id]:conflict.seen}}],{
+                done:() => "해결했습니다.",
+                why:error => error instanceof RequestError && error.code === "confirm"
+                    ? `${conflict.path} 파일에 충돌 표시가 남아 있어 확인이 필요하므로 해결하지 않았습니다. Git 화면에서 확인한 뒤 다시 실행하세요.` : undefined,
+            },target);
             // The user can have gone to another file or folder, and the edit was put aside.
             const aside = this.edits.known(key)?.text;
             if (aside === before) this.edits.forget(key);
@@ -105,13 +112,13 @@ export class Conflicts {
             else if (typed !== undefined) message.giveBack(`${conflict.path}의 결과 칸에서 고친 내용은 쓰지 않았습니다. 필요하면 아래에서 복사하세요.`,typed);
         } catch (error) {
             const marked = error instanceof RequestError && error.code === "confirm";
-            if (!marked || !here() || !folder.visible) this.git.failed(error);
+            if (!marked || !here() || !folder.isShown(target)) this.git.failed(error,target,"충돌 해결");
             else if (await app.confirm({title:"충돌 표시가 남아 있습니다",text:"파일에 <<<<<<< 같은 표시가 남아 있습니다. 그대로 해결로 처리할까요?",
-                action:"그대로 처리",danger:true}) && here()) return await this.resolve(conflict,{...how,markers:true});
+                action:"그대로 처리",danger:true}) && here()) return await this.resolve(conflict,{...how,markers:true},target);
         } finally { this.solving.delete(key); }
         // Another folder shows its own files, and only when the user asks.
         if (!here()) return;
-        await folder.poll();
+        await folder.poll(target);
         // Looks that came meanwhile left this file alone.
         if (here() && folder.status) await compare.follow(folder.status,folder.status,false);
         const next = folder.status?.changes.find(r => r.layer === "conflict");

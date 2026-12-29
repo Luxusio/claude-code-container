@@ -1,4 +1,4 @@
-import type { Request } from "../../src/git/domain/model";
+import type { Request, Status } from "../../src/git/domain/model";
 import type { App } from "../app/contract";
 import type { MenuItem } from "../ui";
 import type { BranchActions } from "./branch-actions";
@@ -10,7 +10,7 @@ import type { Compare } from "./compare";
 import type { Detail } from "./detail";
 import type { Drag } from "./drag";
 import type { PluginActions } from "./plugin-actions";
-import type { Folder, Step } from "./folder";
+import type { Folder, Step, Target } from "./folder";
 import type { History } from "./history";
 import type { Message, Reading } from "./message";
 import type { Review } from "./review";
@@ -55,13 +55,15 @@ export interface Git {
      *  Answers when it ran, or when the user is asked. */
     ask(options: SheetOptions): Promise<void>;
     /** Runs at once. True if it went well. */
-    run(request: Request, seen: Record<string,string>, done?: string): Promise<boolean>;
-    /** The same for several requests that belong together. They all run in the folder that is shown now, one after the other,
+    run(request: Request, seen: Record<string,string>, done?: string, target?: Target): Promise<boolean>;
+    /** The same for several requests that belong together. They all run in `target` (default: the shown folder), one after the other,
      *  until one fails. `missed` adds to the failure what is said about the requests that did not go well. */
-    runAll(steps: Step[], options?: {done?: string; missed?(left: Request[]): string}): Promise<boolean>;
+    runAll(steps: Step[], options?: {done?: string; missed?(left: Request[]): string; target?: Target; before?: Status}): Promise<boolean>;
     openFolder(checkout: string): void;
-    /** Of a change. For what only reads there is `attempt`. */
-    failed(error: unknown): void;
+    /** Of a change. For what only reads there is `attempt`. Routes to page toast when the user left `target`. */
+    failed(error: unknown, target?: Target, what?: string): void;
+    /** Tells the user something about `target`: in-panel when looking at it, or a page notice/toast when away. */
+    tell(target: Target, what: string, text: string, options?: {kind?: "info" | "state"; open?: boolean; output?: string}): void;
     /** Reads something for the shown folder. A failure is shown with a way to read it again, by default the same `work`.
      *  `current` tells the work whether its answer still counts: nobody asked for the same again, and the user did not turn to
      *  something else than `choice`, by default the folder. False if it is still wanted and missing. */

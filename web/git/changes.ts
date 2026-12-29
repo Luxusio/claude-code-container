@@ -1,6 +1,7 @@
 import { rowLimit } from "../../src/git/domain/limits";
-import type { Row } from "../../src/git/domain/model";
+import type { Row, Status } from "../../src/git/domain/model";
 import { button, h, icon, iconButton, setButton, setTip } from "../ui";
+import type { Target } from "./folder";
 import type { Git } from "./git";
 import { isPartial, isWork } from "./facts";
 import { codeSign, codeWord, pathLine, tree, type Line } from "./files";
@@ -103,7 +104,8 @@ export class Changes {
         this.show();
     }
     private show() {
-        this.list.keep(this.items.map(keyOf),key => this.moving.has(key));
+        const prefix = (this.git.folder.checkout ?? "") + ":";
+        this.list.keep(this.items.map(keyOf),key => this.moving.has(prefix + key));
         this.list.reset(this.items.length);
     }
     private drawItem(i: number) {
@@ -226,30 +228,35 @@ export class Changes {
     }
     /** All of these files, also those that the list has no room for: they move up as soon as the ones before them are done. */
     private async stageAll(wanted: (row: Row) => boolean) {
-        const here = this.git.choices.now("folder"), done = new Set<string>();
+        const target = this.git.folder.target(), here = this.git.choices.now("folder"), done = new Set<string>();
+        if (!target) return;
         for (let more = true; more;) {
-            // The panel can be hidden by now, and then it reads nothing for itself.
-            const now = done.size && !this.git.folder.visible ? await this.git.folder.now().catch(error => { this.git.failed(error); return undefined; }) : this.git.folder.status;
+            // The panel can be hidden or showing another folder by now, so read the target directly.
+            const now = done.size && !this.git.folder.isShown(target) || !this.git.folder.isAt(target)
+                ? await this.git.folder.now(target).catch(error => { this.git.failed(error,target,"스테이징"); return undefined; })
+                : this.git.folder.status;
             const rows = now?.changes.filter(r => wanted(r) && !done.has(r.id)) ?? [];
-            if (!rows.length || !await this.stage(rows) || !here()) return;
+            if (!rows.length || !await this.stage(rows,target,now,here)) return;
             for (const {id} of rows) done.add(id);
             more = (["staged","unstaged","untracked"] as const).some(layer => rows.filter(r => r.layer === layer).length >= rowLimit);
         }
     }
     /** Whether it was done. */
-    private async stage(rows: Row[]) {
-        const usable = this.git.folder.locked() ? [] : rows.filter(r => r.layer !== "conflict"), here = this.git.choices.now("folder");
+    private async stage(rows: Row[], target = this.git.folder.target(), status?: Status, here = this.git.choices.now("folder")) {
+        if (!target) return false;
+        const current = status ?? (this.git.folder.isAt(target) ? this.git.folder.status : undefined);
+        const usable = this.git.folder.locked(current) ? [] : rows.filter(r => r.layer !== "conflict"), key = (id: string) => target.checkout + ":" + id;
         // Of a file that is picked with both of its parts, the rest is staged too. Taking out the first part would change the second.
         const whole = new Set(usable.filter(r => r.layer !== "staged").map(r => r.path));
         const steps = (["unstage","stage"] as const).flatMap(kind => {
             const some = usable.filter(r => kind === "unstage" ? r.layer === "staged" && !whole.has(r.path) : r.layer !== "staged");
             return some.length ? [{request:{kind,files:some.map(r => r.id)},seen:Object.fromEntries(some.map(r => [r.id,r.seen]))}] : [];
         });
-        for (const {id} of usable) this.moving.add(id);
-        try { if (steps.length && !await this.git.runAll(steps)) return false; }
-        finally { for (const {id} of usable) this.moving.delete(id); }
+        for (const {id} of usable) this.moving.add(key(id));
+        try { if (steps.length && !await this.git.runAll(steps,{target,before:current})) return false; }
+        finally { for (const {id} of usable) this.moving.delete(key(id)); }
         // What is picked now belongs to another folder.
-        if (here()) {
+        if (here() && this.git.folder.isAt(target)) {
             this.picked.clear();
             this.ranged = undefined;
             this.draw();

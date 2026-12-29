@@ -1,10 +1,10 @@
 import "../ui/tokens/work-tokens.css";
 import "./panel.css";
 import type { DiffResult, Outcome, Preview, Request, Status } from "../../src/git/domain/model";
-import { RequestError, type App, type Panel, type PanelModule, type Scope } from "../app/contract";
+import { RequestError, type App, type ChangeNotice, type Panel, type PanelModule, type Scope } from "../app/contract";
 import { createIntent } from "../app/change";
 import { explain, stateByCode } from "../app/errors";
-import { button, h, iconButton, restFocus, select, setButton, setOptions, tabs, setTip } from "../ui";
+import { button, h, iconButton, leaveDialog, notice, restFocus, select, setButton, setOptions, tabs, setTip, toast, type NoticeStep } from "../ui";
 import { BranchActions } from "./branch-actions";
 import { Branches } from "./branches";
 import { Changes } from "./changes";
@@ -15,7 +15,7 @@ import { Detail } from "./detail";
 import { withoutLines } from "./diff";
 import { Drag } from "./drag";
 import { PluginActions } from "./plugin-actions";
-import { Folder, isCancelled, maybeDone, type Step } from "./folder";
+import { Folder, isCancelled, maybeDone, type Step, type Target } from "./folder";
 import type { Git, Tab } from "./git";
 import { History } from "./history";
 import { createMenu } from "./menu";
@@ -23,11 +23,11 @@ import { Message } from "./message";
 import { Operation } from "./operation";
 import { Review } from "./review";
 import { Remotes } from "./remotes";
-import { openSheet, runDirectly, type Said, type SheetHost, type SheetOptions } from "./sheet";
+import { openSheet, runDirectly, type DirectResult, type Said, type SheetHost, type SheetOptions } from "./sheet";
 import { Stashes } from "./stash";
 import { agreedTo, isAgreed } from "./agreed";
 import { Undo } from "./undo";
-import { joined, operations, short } from "./words";
+import { joined, operations, requests, short } from "./words";
 import "./icons";
 
 /** The repository further up that has this folder. */
@@ -41,9 +41,9 @@ function resultOf({altered,state,note = ""}: Outcome, said?: Said): Said & {kind
     return said && {kind:"info",...said};
 }
 /** The same for the page, when the user looks at something else. */
-function toldOf(outcome: Outcome, said?: Said) {
+function toldOf(outcome: Outcome, said?: Said, open?: NoticeStep): string | ChangeNotice {
     const {kind,text = "마쳤습니다."} = resultOf(outcome,said) ?? {};
-    return kind === "state" ? {kind,text} : text;
+    return kind === "state" ? {kind,text,...(open ? {next:open} : {})} : text;
 }
 /** Whether the user works with all of Git. Kept for this browser. */
 const level = "ccc-git-level";
@@ -225,7 +225,35 @@ class GitPanel implements Panel, Git {
         this.history.graph.redraw();
     }
     menu: Git["menu"] = (at,items) => this.rowMenu.open(at,items);
-    failed(error: unknown) {
+    private openGit(target: Target): NoticeStep {
+        return {label:"Git 열기",run:() => this.app.open("git",{project:target.project,checkout:target.checkout})};
+    }
+    tell(target: Target, what: string, text: string, {kind = "state",open = kind === "state",output}: {kind?: "info" | "state"; open?: boolean; output?: string} = {}) {
+        if (this.folder.isShown(target)) return void this.message.say(text,{kind,output});
+        const full = this.folder.about(what,target) + ": " + text;
+        if (kind === "info" && !open && !output) return void this.app.say(full);
+        let close: () => void = () => undefined;
+        const next = open ? {label:"Git 열기",run:() => {
+            if (!leaveDialog(made)) return;
+            close();
+            this.app.open("git",{project:target.project,checkout:target.checkout});
+        }} : undefined;
+        const made: HTMLElement = notice({kind,text:full,...(output ? {output} : {})},{next});
+        close = toast(made,{stay:true,...(output ? {} : {key:"git:" + target.project + ":" + target.checkout + ":" + what})});
+    }
+    private needConfirm(target: Target, what: string, asked: DirectResult) {
+        const text = asked.text ? asked.text.replace(/이 창을 닫고 /g,"")
+            : asked.reason === "preview-failed" ? "실행할 내용을 확인하지 못해 완료하지 않았습니다. Git 화면에서 상태를 확인한 뒤 다시 시도하세요."
+            : asked.reason === "changed" ? "그 사이 저장소 상태가 바뀌어 확인이 필요하므로 완료하지 않았습니다. Git 화면에서 확인한 뒤 다시 실행하세요."
+            : "확인이 필요해 완료하지 않았습니다. Git 화면에서 내용을 확인한 뒤 다시 실행하세요.";
+        this.tell(target,what,text);
+    }
+    failed(error: unknown, target?: Target, what?: string) {
+        if (target && !this.folder.isShown(target)) {
+            if (isCancelled(error)) this.tell(target,what ?? "Git",error.original,{kind:"info",open:false});
+            else this.app.failed(error,{about:what ? this.folder.about(what,target) + ":" : undefined,scope:{project:target.project,checkout:target.checkout}});
+            return;
+        }
         // The user wanted it to end.
         if (isCancelled(error)) this.message.say(error.original); else this.message.fail(error);
     }
@@ -247,16 +275,17 @@ class GitPanel implements Panel, Git {
     }
     /** Git keeps the changes of this folder from now on. `inside`: although a repository further up does already. */
     private async begin(inside = false) {
-        const {app,folder} = this, {checkout} = folder, {project} = folder.scope;
-        const shown = () => folder.scope.project === project && folder.checkout === checkout;
+        const {app,folder} = this, target = folder.target();
+        if (!target) return;
+        const {project,checkout} = target, shown = () => folder.isAt(target);
         try {
-            await app.change({about:"Git 시작",of:{project},shown,done:() => "이제 Git이 변경을 기록합니다.",run:send => send("gitInit",{project,checkout,...(inside ? {inside} : {})})});
-            if (!shown()) return;
+            await app.change({about:"Git 시작",of:{project,checkout},shown,done:() => "이제 Git이 변경을 기록합니다.",run:send => send("gitInit",{project,checkout,...(inside ? {inside} : {})})});
+            if (!folder.isShown(target)) return;
             this.message.done("state");
             this.message.clear();
             await folder.loadRepositories();
         } catch (error) {
-            if (!shown()) return;
+            if (!folder.isShown(target)) return;
             // Nobody knows whether Git has begun. The next look says it, and offers it again if not.
             if (maybeDone(error)) { this.message.done("state"); this.message.fail(error); }
             else this.message.fail(error,{next:inside ? {label:"다시 시도",run:() => this.begin(true)} : this.start});
@@ -291,30 +320,42 @@ class GitPanel implements Panel, Git {
         }
         return resumed;
     }
-    run(request: Request, seen: Record<string,string>, done?: string) { return this.runAll([{request,seen}],{done}); }
-    async runAll(steps: Step[], {done,missed}: {done?: string; missed?(left: Request[]): string} = {}) {
-        const {status:before,checkout} = this.folder;
+    run(request: Request, seen: Record<string,string>, done?: string, target?: Target) { return this.runAll([{request,seen}],{done,target}); }
+    async runAll(steps: Step[], {done,missed,target,before}: {done?: string; missed?(left: Request[]): string; target?: Target; before?: Status} = {}) {
+        const at = target ?? this.folder.target();
+        if (!at) return false;
+        const prev = before ?? (this.folder.isAt(at) ? this.folder.status : undefined);
         const here = this.choices.now("folder"), said = done ? {text:done} : undefined, left = steps.map(({request}) => request);
         const more = (text = "") => missed && text + " " + missed(left), why = (error: unknown) => more(explain(error)?.text);
-        const settled = this.message.present();
+        const settled = this.message.present(), what = [...new Set(steps.map(({request}) => requests[request.kind]))].join(", ");
         try {
-            const {value,told} = await this.folder.write(steps,{done:outcome => toldOf(outcome,said),why,went:outcome => this.undo.note(checkout,left.shift()!,before,outcome)});
-            if (!told) this.report(value,settled,said);
+            const {value,told} = await this.folder.write(steps,{done:outcome => toldOf(outcome,said,this.openGit(at)),why,went:outcome => this.undo.note(at.checkout,left.shift()!,prev,outcome)},at);
+            if (!told && this.folder.isShown(at)) this.report(value,settled,said);
             return true;
         } catch (error) {
             // The user wanted it to end.
             const cancelled = "가져오기를 취소했습니다.";
-            if (here() && isCancelled(error)) this.message.say(more(cancelled) ?? cancelled);
-            else this.message.fail(error,{why:why(error)});
+            if (isCancelled(error)) {
+                const text = more(cancelled) ?? cancelled;
+                if (here() && this.folder.isShown(at)) this.message.say(text); else this.tell(at,what,text,{kind:"info",open:false});
+            } else if (this.folder.isShown(at)) this.message.fail(error,{why:why(error)});
+            else this.failed(error,at,what);
             return false;
-        } finally { await this.folder.poll(); }
+        } finally { await this.folder.poll(at); }
     }
     async ask(options: SheetOptions) {
-        const {app,folder} = this, {checkout} = folder, {project} = folder.scope;
-        let told = false;
-        if (options.quick && folder.busy) return this.message.say("다른 변경을 처리하는 중입니다. 끝난 뒤 다시 누르세요.");
+        const {app,folder} = this, target = options.target ?? folder.target();
+        if (!target) return;
+        const {project,checkout} = target, what = options.what ?? options.title, here = this.choices.now("folder");
+        const before = options.before ?? (folder.isAt(target) ? folder.status : undefined);
+        let told = false, unsure = false;
+        if (options.quick && folder.isBusy(target)) {
+            await options.ended?.(false);
+            return this.tell(target,what,"다른 변경을 처리하는 중입니다. 끝난 뒤 다시 누르세요.",{kind:"info",open:false});
+        }
         // Not what is said while it runs, for example that another click has to wait.
         const settled = this.message.present(), pressed = document.activeElement, goOn = pressed instanceof HTMLElement && pressed !== document.body ? this.returning(pressed) : undefined;
+        const common = target.common ?? (folder.isAt(target) ? folder.status?.common : undefined);
         const host: SheetHost = {
             about:project + " " + checkout,
             // Not bound to what the panel reads: the dialog stays open while the panel is hidden.
@@ -328,43 +369,53 @@ class GitPanel implements Panel, Git {
                 });
             },
             run:async (request,seen) => {
-                // The folder that was looked at is not connected any more, and the panel went on to another one.
-                if (folder.checkout !== checkout) throw new RequestError("changed","확인한 폴더가 더 이상 연결되어 있지 않습니다. 저장소를 다시 선택하세요.");
-                const before = folder.status, ended = await folder.write([{request,seen}],{done:outcome => toldOf(outcome,options.says?.(outcome))});
-                ({told} = ended);
-                this.undo.note(checkout,request,before,ended.value);
-                return ended.value;
+                const prev = folder.isAt(target) ? folder.status : before;
+                try {
+                    const ended = await folder.write([{request,seen}],{done:outcome => toldOf(outcome,options.says?.(outcome),this.openGit(target))},target);
+                    ({told} = ended);
+                    this.undo.note(checkout,request,prev,ended.value);
+                    return ended.value;
+                } catch (error) {
+                    if (maybeDone(error)) unsure = true;
+                    throw error;
+                }
             },
-            agreed:preview => { if (folder.status) agreedTo(folder.status.common,preview); },
-            allow:(request,wanted) => this.operation.trust(wanted,request),
-            author:(name,email) => app.change({about:"커밋에 쓸 이름",of:{project},done:() => "저장했습니다.",run:send => send("gitAuthor",{project,checkout,name,email})}),
-            after:() => folder.poll(),
-            failed:error => this.failed(error),
+            agreed:preview => { if (common) agreedTo(common,preview); },
+            allow:(request,wanted) => this.operation.trust(wanted,request,target),
+            author:(name,email) => app.change({about:"커밋에 쓸 이름",of:{project,checkout},shown:() => folder.isAt(target),done:() => "저장했습니다.",run:send => send("gitAuthor",{project,checkout,name,email})}),
+            after:() => folder.poll(target),
+            failed:error => this.failed(error,target,what),
             async diff({id}) {
                 const diff = await app.request<DiffResult>("gitDiff",{project,checkout,id}), without = diff.binary ? "바이너리 파일" : withoutLines(diff);
                 return without ? [without] : diff.lines.slice(diff.lines.findIndex(line => line.startsWith("@@ ")));
             },
         };
         const all = {...options,done:(outcome: Outcome) => {
-            if (!told) this.report(outcome,settled,options.says?.(outcome));
+            if (!told && folder.isShown(target)) this.report(outcome,settled,options.says?.(outcome));
             options.done?.(outcome);
         },ended:() => {
             // What was pressed can be gone by now, and the dialog had no one to give the focus back to.
-            goOn?.();
-            return options.ended?.();
+            if (here()) goOn?.();
+            return options.ended?.(unsure);
         }};
         if (options.quick) {
-            const here = this.choices.now("folder"), known = (preview: Preview) => !!folder.status && isAgreed(folder.status.common,preview);
+            const known = (preview: Preview) => !!common && isAgreed(common,preview);
             const open = await folder.hold(async () => {
                 const asked = await runDirectly(host,all,known);
-                // Another folder is shown by now, so nobody waits for the question any more.
-                if (asked && here()) return asked;
-                // Until this is done as well, the way back would start from something half done.
-                await options.ended?.();
+                // Only open the modal dialog if the user is still looking at this folder.
+                if (asked && here() && folder.isShown(target)) return asked;
+                // Run cleanup while the target lock is still held, then notify if confirmation was needed.
+                await options.ended?.(unsure);
+                if (asked) this.needConfirm(target,what,asked);
                 return undefined;
-            });
+            },target);
             if (!open) return;
             all.shown = open.shown;
+        }
+        if (!here() || !folder.isShown(target)) {
+            await options.ended?.(unsure);
+            this.needConfirm(target,what,{reason:"confirm"});
+            return;
         }
         this.sheet = openSheet(host,all);
     }
@@ -380,8 +431,9 @@ class GitPanel implements Panel, Git {
 
     // What is shown ---------------------------------------------------------------
     setVisible(visible: boolean) {
-        if (visible === this.folder.visible) return;
+        const was = this.folder.visible;
         this.folder.show(visible);
+        if (visible === was) return;
         if (visible) void this.review.refresh(); else this.rowMenu.close();
     }
     setScope(scope: Scope) {
@@ -515,7 +567,7 @@ class GitPanel implements Panel, Git {
     dirty() { return this.compare.conflicts.dirty || this.commit.written || this.review.dirty; }
     dispose() {
         this.setVisible(false);
-        this.folder.leave();
+        this.folder.dispose();
         this.sheet?.close();
         this.stopEvents();
         this.root.removeEventListener("pointerenter",this.enter);

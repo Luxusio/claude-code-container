@@ -1145,4 +1145,229 @@ export const parts = {
             await told.waitFor({state:"hidden",timeout:8000});
         }
     },
+    async "a quick commit still runs on its own folder after the user switches away during preview"(t) {
+        const {message,commit,turn} = await begin(t);
+        await t.on("gitPreview",{held:true});
+        await message.fill("떠나기 전 커밋");
+        await commit.click();
+        const preview = await t.open("gitPreview");
+        await turn("two");
+        await message.fill("다른 폴더 글");
+        await t.answer(preview.number,{ids:{},warnings:[],facts:{files:[row("a.txt")]}});
+        const run = await t.open("gitRun");
+        assert.deepEqual([run.params.checkout,run.params.request.kind],["one","commit"]);
+        await t.answer(run.number,done);
+        await t.settle();
+        assert.equal(await message.inputValue(),"다른 폴더 글");
+        await turn("one");
+        assert.equal(await message.inputValue(),"");
+    },
+    async "a quick action that needs confirmation after leaving does not pop a dialog, cleans up, and offers to open Git"(t) {
+        // Sub-case A: full commit preview returns warnings after switching away.
+        const {message,commit,turn} = await begin(t);
+        await t.on("gitPreview",{held:true});
+        await message.fill("경고 커밋");
+        await commit.click();
+        const preview = await t.open("gitPreview");
+        await turn("two");
+        await t.answer(preview.number,{ids:{},warnings:["주의할 점이 있습니다."],facts:{files:[row("a.txt")]}});
+        await t.settle();
+        assert.equal(await t.page.locator("dialog[open]").count(),0);
+        assert.equal((await t.calls("gitRun")).length,0);
+        const toast = t.page.locator(".ui-toast",{hasText:/확인이 필요해 완료하지 않았습니다/});
+        await toast.waitFor();
+        await toast.getByRole("button",{name:"Git 열기"}).click();
+        assert.deepEqual((await t.opened()).at(-1),["git",{project,checkout:"one"}]);
+        await t.close();
+        // Sub-case B: simple mode "변경 저장" unstages what it staged when confirmation is needed after leaving.
+        const {now,turn:turn2} = await begin(t,{one:status("one",{changes:[row("a.txt","unstaged")]})});
+        await simple(t);
+        await t.page.locator(".git-commit textarea").fill("간단 저장");
+        await t.page.getByRole("button",{name:"변경 저장",exact:true}).click();
+        const stage = await t.open("gitRun");
+        assert.equal(stage.params.request.kind,"stage");
+        await turn2("two");
+        await now({one:status("one",{changes:[row("a.txt","staged")]})});
+        await t.on("gitPreview",{answer:{ids:{},warnings:["주의할 점이 있습니다."],facts:{files:[row("a.txt","staged")]}}});
+        await t.answer(stage.number,{state:"done"});
+        const unstage = await t.open("gitRun");
+        assert.deepEqual([unstage.params.checkout,unstage.params.request],["one",{kind:"unstage",files:["stageda.txt"]}]);
+        await t.answer(unstage.number,{state:"done"});
+        await t.settle();
+        assert.equal(await t.page.locator("dialog[open]").count(),0);
+        await t.page.locator(".ui-toast",{hasText:/확인이 필요해 완료하지 않았습니다/}).getByRole("button",{name:"Git 열기"}).waitFor();
+    },
+    async "taking back a file still restores other staged files when the user switches folder or hides the panel"(t) {
+        for (const leave of ["switch","hide"]) {
+            const kept = row("b.txt"), mine = row("a.txt","unstaged"), {now,turn} = await begin(t,{one:status("one",{changes:[kept,mine]})});
+            await t.page.getByText("a.txt",{exact:true}).first().click({button:"right"});
+            await t.page.getByRole("menuitem",{name:/되돌리기/}).click();
+            const unstage = await t.open("gitRun");
+            assert.deepEqual([unstage.params.checkout,unstage.params.request],["one",{kind:"unstage",files:[kept.id]}]);
+            if (leave === "switch") await turn("two"); else await t.visible(false);
+            const loose = row("b.txt","unstaged");
+            await now({one:status("one",{changes:[loose,mine]})});
+            await t.answer(unstage.number,{state:"done"});
+            const stash = await t.open("gitRun");
+            assert.deepEqual([stash.params.checkout,stash.params.request.kind,stash.params.request.files],["one","stash",[mine.id]]);
+            await now({one:status("one",{changes:[loose]})});
+            await t.answer(stash.number,done);
+            const restage = await t.open("gitRun");
+            assert.deepEqual([restage.params.checkout,restage.params.request],["one",{kind:"stage",files:[loose.id]}]);
+            await t.answer(restage.number,{state:"done"});
+            await t.settle();
+            await t.close();
+        }
+    },
+    async "a simple save whose commit answer is lost does not unstage the files"(t) {
+        const {now} = await begin(t,{one:status("one",{changes:[row("a.txt","unstaged")]})});
+        await simple(t);
+        await t.page.locator(".git-commit textarea").fill("잃어버린 저장");
+        await t.page.getByRole("button",{name:"변경 저장",exact:true}).click();
+        const stage = await t.open("gitRun");
+        await now({one:status("one",{changes:[row("a.txt","staged")]})});
+        await t.answer(stage.number,{state:"done"});
+        const commitRun = await t.open("gitRun");
+        assert.equal(commitRun.params.request.kind,"commit");
+        await t.fail(commitRun.number,{code:"unconfirmed",kind:"unsure"});
+        await t.settle();
+        assert.deepEqual((await t.calls("gitRun")).map(c => c.params.request.kind),["stage","commit"]);
+    },
+    async "uncommitting after leaving during detail lookup still recovers the commit message and unstages in simple view"(t) {
+        const next = "2".repeat(40), {now,turn} = await begin(t,{one:status("one",{changes:[row("a.txt","unstaged")]})});
+        await simple(t);
+        await t.page.locator(".git-commit textarea").fill("복구할 글");
+        await t.page.getByRole("button",{name:"변경 저장",exact:true}).click();
+        const stage = await t.open("gitRun");
+        await now({one:status("one",{changes:[row("a.txt","staged")]})});
+        await t.answer(stage.number,{state:"done"});
+        const saved = await t.open("gitRun");
+        await now({one:status("one",{head:next,changes:[]})});
+        await t.answer(saved.number,{state:"done",head:next});
+        await t.settle();
+        await t.on("gitCommitDetail",{held:true});
+        await t.page.getByRole("button",{name:"마지막 저장 취소"}).click();
+        const detail = await t.open("gitCommitDetail");
+        await turn("two");
+        await t.answer(detail.number,{sha:next,parents:["1".repeat(40)],subject:"복구할 글",body:"",files:[]});
+        const uncommit = await t.open("gitRun");
+        assert.deepEqual([uncommit.params.checkout,uncommit.params.request],["one",{kind:"uncommit",commit:next}]);
+        await now({one:status("one",{head:"1".repeat(40),changes:[row("a.txt","staged")]})});
+        await t.answer(uncommit.number,{state:"done",head:"1".repeat(40)});
+        const unstage = await t.open("gitRun");
+        assert.deepEqual([unstage.params.checkout,unstage.params.request],["one",{kind:"unstage",files:["stageda.txt"]}]);
+        await now({one:status("one",{head:"1".repeat(40),changes:[row("a.txt","unstaged")]})});
+        await t.answer(unstage.number,{state:"done"});
+        await turn("one");
+        assert.equal(await t.page.locator(".git-commit textarea").inputValue(),"복구할 글");
+    },
+    async "a pull continues to merge on its own folder after switching away during fetch, and notifies instead of opening a dialog when a choice is needed"(t) {
+        const refs = {branches:[],remotes:[],tags:[],stashes:[],worktrees:[],remoteNames:["origin"],truncated:false}, tracked = {upstream:"origin/main",ahead:0,behind:0};
+        // Case A: ahead 0, behind 2 -> merges on "one" after switching to "two", conflict toast offers "Git 열기".
+        const {now,turn} = await begin(t,{one:status("one",tracked)});
+        await t.on("gitReferences",{answer:refs});
+        await turn("two");
+        await turn("one");
+        await t.on("gitPreview",{answer:{ids:{head:"1".repeat(40),branch:"main"},warnings:[],facts:{}}});
+        await t.page.getByRole("button",{name:"Pull",exact:true}).click();
+        const fetch1 = await t.open("gitRun");
+        await turn("two");
+        await now({one:status("one",{...tracked,behind:2})});
+        await t.answer(fetch1.number,{state:"done"});
+        const merge1 = await t.open("gitRun");
+        assert.deepEqual([merge1.params.checkout,merge1.params.request.kind],["one","merge"]);
+        await t.answer(merge1.number,{state:"conflict"});
+        const conflictToast = t.page.locator(".ui-toast",{hasText:/충돌이 있습니다/});
+        await conflictToast.waitFor();
+        await conflictToast.getByRole("button",{name:"Git 열기"}).click();
+        assert.deepEqual((await t.opened()).at(-1),["git",{project,checkout:"one"}]);
+        await t.close();
+        // Case B: ahead 1, behind 2 -> choice needed, no modal over "two", toast offers "Git 열기".
+        const {now:now2,turn:turn2} = await begin(t,{one:status("one",tracked)});
+        await t.on("gitReferences",{answer:refs});
+        await turn2("two");
+        await turn2("one");
+        const before = (await t.calls("gitRun")).length;
+        await t.page.getByRole("button",{name:"Pull",exact:true}).click();
+        const fetch2 = await t.open("gitRun");
+        await turn2("two");
+        await now2({one:status("one",{...tracked,ahead:1,behind:2})});
+        await t.answer(fetch2.number,{state:"done"});
+        await t.settle();
+        assert.equal(await t.page.locator("dialog[open]").count(),0);
+        assert.equal((await t.calls("gitRun")).length,before + 1);
+        await t.page.locator(".ui-toast",{hasText:/확인이 필요해 완료하지 않았습니다/}).getByRole("button",{name:"Git 열기"}).waitFor();
+    },
+    async "pushing a diverged branch after leaving notifies instead of opening a modal over another screen"(t) {
+        const refs = {branches:[],remotes:[],tags:[],stashes:[],worktrees:[],remoteNames:["origin"],truncated:false};
+        const {now,turn} = await begin(t,{one:status("one",{upstream:"origin/main",ahead:1,behind:1})});
+        await t.on("gitReferences",{answer:refs});
+        await turn("two");
+        await turn("one");
+        await t.on("gitStatus",{held:true});
+        await t.page.getByRole("button",{name:"Push",exact:true}).click();
+        const check = await t.open("gitStatus");
+        await turn("two");
+        await t.answer(check.number,status("one",{upstream:"origin/main",ahead:1,behind:1}));
+        await t.settle();
+        assert.equal(await t.page.locator("dialog[open]").count(),0);
+        await t.page.locator(".ui-toast",{hasText:/원격에 새 커밋이 있어 확인이 필요하므로 보내지 않았습니다/}).getByRole("button",{name:"Git 열기"}).waitFor();
+        await now({});
+    },
+    async "cancelling fetch on another folder does not abort a quick push waiting on the first folder"(t) {
+        const refs = {branches:[],remotes:[],tags:[],stashes:[],worktrees:[],remoteNames:["origin"],truncated:false};
+        const tracked = {upstream:"origin/main",ahead:1,behind:0};
+        const {turn} = await begin(t,{one:status("one",tracked),two:status("two",tracked)});
+        await t.on("gitReferences",{answer:refs});
+        await turn("two");
+        await turn("one");
+        await t.on("gitPreview",{held:true});
+        await t.page.getByRole("button",{name:"Push",exact:true}).click();
+        const preview = await t.open("gitPreview");
+        await turn("two");
+        await t.page.getByRole("button",{name:"Fetch",exact:true}).click();
+        const fetch = await t.open("gitRun");
+        await t.on("gitCancel",{answer:{stopped:true}});
+        await t.page.getByRole("button",{name:"origin 가져오기 취소"}).click();
+        await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "gitCancel"));
+        const cancels = await t.calls("gitCancel");
+        assert.deepEqual(cancels.map(c => c.params.requestId),[fetch.params.requestId]);
+        await t.fail(fetch.number,{code:"cancelled",message:"취소"});
+        // Folder one's push preview is still alive and completes normally.
+        await t.answer(preview.number,{ids:{head:"1".repeat(40),branch:"main"},warnings:[],facts:{}});
+        const pushRun = await t.open("gitRun");
+        assert.deepEqual([pushRun.params.checkout,pushRun.params.request.kind],["one","push"]);
+        await t.answer(pushRun.number,done);
+        await t.settle();
+    },
+    async "closing an unconfirmed save sheet while polling does not unstage files, and blocked preview keeps its reason when away"(t) {
+        // Case A: simple-save opens sheet -> unconfirmed -> switch away while gitStatus poll is held -> must NOT unstage.
+        const {now,turn} = await begin(t,{one:status("one",{changes:[row("a.txt","unstaged")]})});
+        await simple(t);
+        await t.page.locator(".git-commit textarea").fill("확인 전 저장");
+        await t.on("gitPreview",{answer:{ids:{},warnings:["경고 확인"],facts:{files:[row("a.txt","staged")]}}});
+        await t.page.getByRole("button",{name:"변경 저장",exact:true}).click();
+        const stage = await t.open("gitRun");
+        await now({one:status("one",{changes:[row("a.txt","staged")]})});
+        await t.answer(stage.number,done);
+        await t.page.locator("dialog[open]").waitFor();
+        await t.page.getByRole("button",{name:"저장",exact:true}).click();
+        const commitRun = await t.open("gitRun");
+        await t.on("gitStatus",{held:true});
+        await t.fail(commitRun.number,{code:"unconfirmed",kind:"unsure"});
+        // Switch away immediately while host.after()'s gitStatus poll is still pending.
+        await turn("two");
+        await t.settle();
+        assert.equal((await t.calls("gitRun")).some(c => c.params.request.kind === "unstage"),false);
+        await t.close();
+        // Case B: blocked preview when away preserves its specific Korean reason in the toast.
+        const {message,commit,turn:turn2} = await begin(t);
+        await t.on("gitPreview",{held:true});
+        await message.fill("차단 커밋");
+        await commit.click();
+        const blocked = await t.open("gitPreview");
+        await turn2("two");
+        await t.answer(blocked.number,{ids:{},warnings:[],blocked:{code:"no-author",message:"커밋할 이름이 설정되어 있지 않습니다."},facts:{files:[row("a.txt")]}});
+        await t.page.locator(".ui-toast",{hasText:/커밋할 이름이 설정되어 있지 않습니다/}).getByRole("button",{name:"Git 열기"}).waitFor();
+    },
 };

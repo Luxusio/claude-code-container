@@ -1,7 +1,9 @@
-import type { CommitDetail, Status } from "../../src/git/domain/model";
+import type { CommitDetail, Preview, Row, Status } from "../../src/git/domain/model";
+import { RequestError } from "../app/contract";
 import { createTexts } from "../app/drafts";
 import { button, checkbox, h, iconButton, setButton, textarea } from "../ui";
 import { isPartial, isWork } from "./facts";
+import type { Target } from "./folder";
 import type { Git } from "./git";
 import { short } from "./words";
 
@@ -133,49 +135,87 @@ export class CommitBox {
     private detail(commit: string) { return this.git.folder.read<CommitDetail>("gitCommitDetail",{commit}); }
     /** Everything that is listed, for who does not choose with Git what goes in. */
     private async save() {
-        const {folder} = this.git, asked = folder.status!, paths = new Set(asked.changes.map(r => r.path)), here = this.git.choices.now("folder");
+        const {folder} = this.git, target = folder.target(), asked = folder.status;
+        if (!target || !asked) return;
+        const place = this.place, message = this.message.value, paths = new Set(asked.changes.map(r => r.path));
         // A file that was changed a moment ago is not in the list yet, or stands there with what it was before.
-        await folder.hold(() => folder.poll());
-        if (!here()) return;
-        const rest = folder.status!.changes.filter(r => r.layer !== "staged" && isWork(r) && paths.has(r.path));
-        if (rest.length && !await this.git.runAll([{request:{kind:"stage",files:rest.map(r => r.id)},seen:Object.fromEntries(rest.map(r => [r.id,r.seen]))}])) return;
+        let current = await folder.hold(() => folder.now(target),target).catch(error => { this.git.failed(error,target,"변경 저장"); return undefined; });
+        if (!current) return;
+        const rest = current.changes.filter(r => r.layer !== "staged" && isWork(r) && paths.has(r.path));
         // A file that had a staged part before cannot get back the border between both.
         const before = new Set(asked.changes.filter(r => r.layer === "staged").map(r => r.path)), fresh = new Set(rest.map(r => r.path).filter(path => !before.has(path)));
-        const own = new Map(folder.status!.changes.filter(r => r.layer === "staged" && fresh.has(r.path)).map(r => [r.id,r.seen]));
+        if (rest.length) {
+            if (!await this.git.runAll([{request:{kind:"stage",files:rest.map(r => r.id)},seen:Object.fromEntries(rest.map(r => [r.id,r.seen]))}],{target,before:current})) return;
+            const after = await folder.hold(() => folder.now(target),target).catch(async error => {
+                if (fresh.size && !(error instanceof RequestError && error.code === "offline"))
+                    await this.unstageMatching(r => r.layer === "staged" && fresh.has(r.path),target,false);
+                this.git.failed(error,target,"변경 저장");
+                return undefined;
+            });
+            if (!after) return;
+            current = after;
+        }
+        const own = new Map(current.changes.filter(r => r.layer === "staged" && fresh.has(r.path)).map(r => [r.id,r.seen]));
+        let unsure = false;
         // Something that was not in the list has to be read first.
-        if (here()) await this.commit(folder.status!.changes.some(r => r.layer === "staged" && !paths.has(r.path)),asked,() => this.unstage(own,here));
+        await this.commit(current.changes.some(r => r.layer === "staged" && !paths.has(r.path)),{
+            asked,status:current,target,place,message,amend:false,full:false,
+            ended:lost => unsure || lost ? undefined : this.unstage(own,target),
+            onDone:() => { own.clear(); },
+            onLost:() => { unsure = true; },
+        });
     }
     /** Who does not see what is staged must not leave anything there. `own`: what was staged only for a save that did not happen. */
-    private async unstage(own: Map<string,string>, here: () => boolean) {
-        const {folder} = this.git;
-        if (!own.size || !here()) return;
-        await folder.poll();
-        const left = folder.status?.changes.filter(r => own.get(r.id) === r.seen) ?? [];
-        if (!left.length || !here() || folder.locked()) return;
-        try { await folder.write([{request:{kind:"unstage",files:left.map(r => r.id)},seen:Object.fromEntries(left.map(r => [r.id,r.seen]))}],{done:() => undefined}); }
-        catch (error) { this.git.failed(error); }
-        await folder.poll();
+    private unstage(own: Map<string,string>, target: Target) {
+        if (!own.size) return Promise.resolve();
+        const putBack = new Map(own);
+        own.clear();
+        return this.unstageMatching(r => putBack.get(r.id) === r.seen,target,true);
     }
-    /** `asked`: what the user saw when they pressed the button, if something was staged for them since. */
-    private commit(look = false, asked?: Status, ended?: () => unknown) {
-        const {amended} = this, status = this.git.folder.status!, {head,branch} = asked ?? status, place = this.place, message = this.message.value, amend = this.amend.checked;
+    private async unstageMatching(match: (row: Row) => boolean, target: Target, report: boolean) {
+        const {folder} = this.git;
+        await folder.hold(async () => {
+            try {
+                await folder.change("스테이징 해제",() => undefined,async (send,at) => {
+                    try {
+                        const fresh = await send<Status>("gitStatus",at);
+                        const left = fresh.changes.filter(match);
+                        if (!left.length || folder.locked(fresh)) return;
+                        await folder.runStep({request:{kind:"unstage",files:left.map(r => r.id)},seen:Object.fromEntries(left.map(r => [r.id,r.seen]))},send,at);
+                    } catch (error) { if (report) throw error; }
+                },undefined,target);
+            } catch (error) { if (report) this.git.failed(error,target,"스테이징 해제"); }
+            await folder.poll(target);
+        },target);
+    }
+    /** `ctx`: captured context when `save()` already staged files before committing. */
+    private commit(look = false, ctx?: {asked: Status; status: Status; target: Target; place: string; message: string; amend: boolean; full: boolean; ended: (lost?: boolean) => unknown; onDone: () => void; onLost: () => void}) {
+        const target = ctx?.target ?? this.git.folder.target(), status = ctx?.status ?? this.git.folder.status;
+        if (!target || !status) return Promise.resolve();
+        const {amended} = this, {head,branch} = ctx?.asked ?? status, place = ctx?.place ?? this.place, message = ctx?.message ?? this.message.value;
+        const amend = ctx?.amend ?? this.amend.checked, full = ctx?.full ?? this.git.full;
         const staged = status.changes.filter(r => r.layer === "staged");
+        const title = amend ? "마지막 커밋 고치기" : full ? "커밋" : "변경 저장";
         this.unanswered = undefined;
         return this.git.ask({
             // Not every file could be listed, so the user has not seen them all.
             quick:!look && !isPartial(status),
-            ended,
-            title:amend ? "마지막 커밋 고치기" : this.git.full ? "커밋" : "변경 저장",
-            action:this.git.full ? "커밋" : "저장",
-            ...(this.git.full ? {} : {says:() => ({text:"변경을 이 컴퓨터에 저장했습니다."
+            target,
+            before:status,
+            what:title,
+            ended:ctx?.ended,
+            title,
+            action:full ? "커밋" : "저장",
+            ...(full ? {} : {says:() => ({text:"변경을 이 컴퓨터에 저장했습니다."
                 + (status.unlisted ? ` 이름을 읽을 수 없는 파일 ${status.unlisted}개는 제외했습니다. 터미널에서 저장하세요.` : "")})}),
             request:() => ({kind:"commit",message,...(amend ? {amend} : {})}),
             shown:{ids:{index:status.index,head:amend ? amended : head,branch},...(isPartial(status) ? {} : {files:staged})},
             // The message is about that commit, and to replace another one would lose it.
             over:({ids}) => amend && ids.head !== undefined && ids.head !== amended
                 ? "그 사이 마지막 커밋이 바뀌었습니다. 적은 메시지는 그 전 커밋에 대한 것이라 고치지 않습니다. 이 창을 닫고 ‘마지막 커밋 고치기’를 다시 켜세요." : undefined,
-            done:() => this.forget(place,message),
+            done:() => { ctx?.onDone(); this.forget(place,message); },
             lost:() => {
+                ctx?.onLost();
                 this.unanswered = {place,message,amend,head:status.head};
                 return this.recall();
             },
@@ -184,14 +224,14 @@ export class CommitBox {
     /** Undoes the last commit. Its message comes back into the box, unless the user has begun with another one. */
     async takeBack(commit: string) {
         let words = "", isBack = true;
-        const {place} = this, {folder,full} = this.git, staged = (status = folder.status) => status?.changes.filter(r => r.layer === "staged") ?? [];
-        const own = staged().length > 0, here = this.git.choices.now("folder");
-        const known = await this.git.attempt("last message",async current => {
-            const last = await this.detail(commit);
-            if (current()) words = messageOf(last);
-        });
-        if (!known) return;
-        await this.git.ask({title:full ? "마지막 커밋 취소" : "마지막 저장 취소",action:full ? "커밋 취소" : "저장 취소",quick:true,request:() => ({kind:"uncommit",commit}),
+        const {place} = this, {folder,full} = this.git, target = folder.target();
+        if (!target) return;
+        const before = folder.status, own = (before?.changes.filter(r => r.layer === "staged").length ?? 0) > 0;
+        const title = full ? "마지막 커밋 취소" : "마지막 저장 취소";
+        const last = await folder.hold(() => folder.commitDetail(commit,target),target).catch(error => { this.git.failed(error,target,title); return undefined; });
+        if (!last) return;
+        words = messageOf(last);
+        await this.git.ask({title,what:title,target,before,action:full ? "커밋 취소" : "저장 취소",quick:true,request:() => ({kind:"uncommit",commit}),
             says:() => {
                 // The last message, put there to be corrected, makes room.
                 const isHere = this.place === place, now = isHere ? this.filled && this.message.value === this.filled ? "" : this.message.value : this.drafts.known(place) ?? "";
@@ -202,20 +242,41 @@ export class CommitBox {
                 const isHere = this.place === place;
                 // It was about the commit that is gone now, and its message comes back below.
                 if (isHere && this.amend.checked) this.untick();
-                if (!isBack) return this.git.message.giveBack("취소한 커밋의 메시지입니다. 입력란에 쓰던 글이 있어 넣지 않았습니다. 필요하면 아래에서 복사하세요.",words);
-                if ((isHere ? this.message.value : this.drafts.known(place) ?? "").trim()) return;
-                this.drafts.set(place,words);
-                if (!isHere) return;
-                this.message.value = words;
-                this.git.choices.change("draft");
-                this.draw();
+                if (!isBack) {
+                    const note = "취소한 커밋의 메시지입니다. 입력란에 쓰던 글이 있어 넣지 않았습니다. 필요하면 아래에서 복사하세요.";
+                    if (this.git.folder.isShown(target)) this.git.message.giveBack(note,words);
+                    else this.git.tell(target,title,note,{output:words,kind:"state"});
+                }
+                else if (!(isHere ? this.message.value : this.drafts.known(place) ?? "").trim()) {
+                    this.drafts.set(place,words);
+                    if (isHere) {
+                        this.message.value = words;
+                        this.git.choices.change("draft");
+                        this.draw();
+                    }
+                }
+                // Who does not see what is staged must not leave anything there. What was there before stays.
+                if (!full && !own) void this.unstageUndone(target,commit);
             }});
-        // Who does not see what is staged must not leave anything there. What was there before stays.
-        if (full || own || !staged().length || folder.status?.head === commit || !here()) return;
-        const fixed = await folder.onlyStaged(staged()).catch(error => { this.git.failed(error); return undefined; });
-        const files = staged().filter(r => !fixed?.has(r.path));
-        if (fixed && files.length && here())
-            await this.git.run({kind:"unstage",files:files.map(r => r.id)},Object.fromEntries(files.map(r => [r.id,r.seen])),isBack ? saved : kept);
+    }
+    /** Unstages files left behind by a simple-view uncommit, surviving folder switches and panel hides. */
+    private async unstageUndone(target: Target, commit: string) {
+        const {folder} = this.git;
+        await folder.hold(async () => {
+            try {
+                await folder.change("스테이징 해제",() => undefined,async (send,at) => {
+                    const fresh = await send<Status>("gitStatus",at), rows = fresh.changes.filter(r => r.layer === "staged");
+                    if (!rows.length || fresh.head === commit || folder.locked(fresh)) return;
+                    const fixed = rows.some(r => ["A","C","R"].includes(r.code))
+                        ? new Set((await send<Preview>("gitPreview",{...at,request:{kind:"unstage",files:rows.map(r => r.id)}})).facts.ignored ?? [])
+                        : new Set<string>();
+                    const files = rows.filter(r => !fixed.has(r.path));
+                    if (!files.length) return;
+                    await folder.runStep({request:{kind:"unstage",files:files.map(r => r.id)},seen:Object.fromEntries(files.map(r => [r.id,r.seen]))},send,at);
+                },undefined,target);
+            } catch (error) { this.git.failed(error,target,"스테이징 해제"); }
+            await folder.poll(target);
+        },target);
     }
     private forget(place: string, message: string) {
         const isSent = (this.drafts.known(place) ?? message) === message;

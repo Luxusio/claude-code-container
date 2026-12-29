@@ -20,7 +20,7 @@ export class Drag {
         if (b.current) return [{label:`${withParticle(a.name,"을","를")} ${b.name}에 병합`,run:() => act.merge(a.ref,a.name)},
             {label:`${withParticle(b.name,"을","를")} ${a.name} 위로 rebase`,run:() => act.rebase(a.ref)}];
         const onto = {label:`${withParticle(a.name,"을","를")} ${b.name} 위로 rebase`,run:() => act.rebase(b.ref)};
-        const into = {label:`${toward(b.name)} 전환한 뒤 ${a.name} 병합`,run:() => act.switchTo(b,() => act.merge(a.ref,a.name))};
+        const into = {label:`${toward(b.name)} 전환한 뒤 ${a.name} 병합`,run:() => act.switchTo(b,target => act.merge(a.ref,a.name,undefined,undefined,{target}))};
         return [...(to.remote ? [] : [into]),...(a.current ? [onto] : [])];
     }
     /** Makes an element that stands for a branch a part of this. The branch is looked up when it is needed. */

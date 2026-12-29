@@ -2,6 +2,7 @@ import { withParticle } from "../app/particle";
 import type { Branch, Followed, RepositorySummary, Request, Status, Worktree } from "../../src/git/domain/model";
 import { placeOfNext, steps } from "../app/errors";
 import { checkbox, field, h, input, select, type MenuItem } from "../ui";
+import type { Target } from "./folder";
 import type { Git } from "./git";
 import { toward } from "./words";
 import type { SheetOptions } from "./sheet";
@@ -18,9 +19,9 @@ export const otherBranch = ({branch}: Record<string,string>, {branch:old}: Statu
 export class BranchActions {
     constructor(private readonly git: Git) {}
     /** `then`: what follows on the other branch. */
-    switchTo(branch: Branch, then?: () => unknown) {
-        const here = this.git.choices.now("folder");
-        return this.git.ask({title:"브랜치 전환: " + branch.name,action:"전환",quick:true,request:() => ({kind:"switch",branch:branch.ref}),done:() => { if (here()) then?.(); }});
+    switchTo(branch: Branch, then?: (target: Target) => unknown) {
+        const target = this.git.folder.target();
+        return this.git.ask({title:"브랜치 전환: " + branch.name,what:"브랜치 전환",target,action:"전환",quick:true,request:() => ({kind:"switch",branch:branch.ref}),done:() => { if (target) then?.(target); }});
     }
     /** Works on a remote branch: on the local one of that name, or on a new one that follows it. */
     follow(remote: Branch) {
@@ -111,14 +112,18 @@ export class BranchActions {
         });
     }
     /** `pull`: the state of the folder that this is a pull for. `way`: the user has chosen it already. */
-    merge(source: string, name: string, pull?: Status, way?: string, {note,says}: {note?: Node; says?: SheetOptions["says"]} = {}) {
+    merge(source: string, name: string, pull?: Status, way?: string, {note,says,target}: {note?: Node; says?: SheetOptions["says"]; target?: Target} = {}) {
         const ahead = !!pull?.ahead;
         const how = select(pull ? pullWays : mergeWays,{value:way ?? (ahead ? "ff" : undefined)});
+        const title = pull ? "Pull: " + name : "병합: " + name;
         return this.git.ask({
             // There is only one way as long as nothing was committed here.
             quick:!!pull && (!ahead || way !== undefined),
+            target,
+            before:pull,
+            what:title,
             ...(pull ? {shown:{ids:{head:pull.head,branch:pull.branch}},over:({ids}) => otherBranch(ids,pull,"합치지","Pull을")} : {}),
-            title:pull ? "Pull: " + name : "병합: " + name,
+            title,
             action:pull ? "적용" : "병합",
             request:(): Request => how.value === "rebase" ? {kind:"rebase",onto:source} : {kind:"merge",source,mode:how.value as MergeMode},
             fields:refresh => {
@@ -135,10 +140,11 @@ export class BranchActions {
             {label:`${withParticle(own,"을","를")} 이 위로 rebase`,run:() => this.rebase(ref)}];
     }
     addWorktree(from: string, branch = "") {
-        const {folder} = this.git;
+        const {folder} = this.git, target = folder.target();
         let wanted = branch;
         return this.git.ask({
             title:"새 작업 사본",
+            target,
             about:from,
             action:"만들기",
             request:() => ({kind:"worktree-add",from,...(wanted.trim() ? {branch:wanted.trim()} : {detach:true})}),
@@ -148,27 +154,30 @@ export class BranchActions {
             }}),{hint:"비우면 브랜치 없이 커밋만 엽니다."}).root],
             says:() => ({text:"작업 사본을 만들고 프로젝트에 연결했습니다. 거기서 AI와 일하려면 새 스레드를 만들 때 ‘작업 사본’에서 고르세요."}),
             done:({checkout}) => {
+                if (target && !folder.isAt(target)) return;
                 if (checkout) void folder.loadRepositories();
                 void folder.loadReferences();
             },
         });
     }
     removeWorktree(tree: Worktree) {
-        const {folder,app} = this.git;
-        return this.git.ask({title:"작업 사본 제거",action:"제거",danger:true,request:() => ({kind:"worktree-remove",worktree:tree.id}),
+        const {folder,app} = this.git, target = folder.target();
+        return this.git.ask({title:"작업 사본 제거",target,action:"제거",danger:true,request:() => ({kind:"worktree-remove",worktree:tree.id}),
             way(code) {
                 const next = code === "environment-running" ? steps[code] : undefined;
                 return typeof next === "object" ? {label:next.label,run:() => app.open(next.panel,placeOfNext(next,{project:tree.project ?? folder.scope.project,checkout:tree.checkout}))} : undefined;
             },
             done:() => {
+                if (target && !folder.isAt(target)) return;
                 void folder.loadRepositories();
                 void folder.loadReferences();
             },
         });
     }
     async lockWorktree({id,path,locked}: Worktree) {
-        await this.git.run({kind:"worktree-lock",worktree:id,locked:locked === undefined},{worktree:path,locked:locked ?? "open"});
-        await this.git.folder.loadReferences();
+        const target = this.git.folder.target();
+        await this.git.run({kind:"worktree-lock",worktree:id,locked:locked === undefined},{worktree:path,locked:locked ?? "open"},undefined,target);
+        if (!target || this.git.folder.isAt(target)) await this.git.folder.loadReferences();
     }
     connectWorktree({id,path}: Worktree) { return this.git.run({kind:"worktree-connect",worktree:id},{worktree:path},"작업 사본을 연결했습니다."); }
 }

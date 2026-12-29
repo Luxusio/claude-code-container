@@ -130,6 +130,11 @@ describe("a change that outlives its panel", () => {
         await quiet;
         expect(tell.mock.calls).toEqual([[{kind:"state",title:"정리할 수 없습니다",text:about.about + " 세션이 있습니다."},about.about + " "]]);
         expect(say).not.toHaveBeenCalled();
+        const step = {label:"Git 열기",run:vi.fn()};
+        const withNext = change({done:() => ({kind:"state",text:"충돌이 있습니다.",next:step})});
+        answers[2].done(1);
+        await withNext;
+        expect(tell.mock.calls.at(-1)).toEqual([{kind:"state",text:about.about + " 충돌이 있습니다.",next:step},about.about + " "]);
     });
     it("counts also the host around the host, as in the settings", async () => {
         const outer = await open(), around = panel;

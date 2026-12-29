@@ -137,6 +137,7 @@ export class Message {
     }
     /** Another folder is shown. */
     reset() {
+        this.count++;
         this.told.clear();
         this.said.clear();
         this.standing = undefined;
