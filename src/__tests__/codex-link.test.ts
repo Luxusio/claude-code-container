@@ -163,3 +163,23 @@ it("tells CCC when a turn failed, because Codex runs no hook then", async () => 
         await vi.waitFor(() => { expect(told).toEqual([{event:"StopFailure",type:""}]); },{timeout:20000});
     } finally { child.kill(); await once(child,"exit"); server.closeAllConnections(); server.close(); rmSync(root,{recursive:true,force:true}); }
 },30000);
+
+it("ends with a reason when the app server that holds the conversation has ended, instead of a screen that waits for it for ever", async () => {
+    const root = temporaryHome(), program = join(root,"codex.cjs");
+    // Its usual screen stays, as that of Codex does.
+    writeFileSync(program,`require("node:fs").writeFileSync(process.argv[2] === "app-server" ? "server" : "screen",String(process.pid));` + codex([]));
+    const server = createServer((req,res) => { if (req.url !== "/link/next") res.end("{}"); }).listen(0,"127.0.0.1");
+    await once(server,"listening");
+    const child = spawn(process.execPath,[resolve("scripts/codex-link/run.mjs"),program],{cwd:root,stdio:["ignore","ignore","pipe"],env:{...process.env,CCC_AGENT_URL:"http://127.0.0.1:" + (server.address() as AddressInfo).port,CCC_AGENT_KEY:"k"}});
+    let said = "";
+    child.stderr.on("data",(part: Buffer) => { said += part.toString(); });
+    const ended = new Promise<number | null>(done => child.once("exit",done)), pid = (name: string) => Number(readFileSync(join(root,name),"utf8"));
+    try {
+        await vi.waitFor(() => { expect(pid("screen")).toBeGreaterThan(0); },{timeout:20000});
+        const screen = pid("screen");
+        process.kill(pid("server"),"SIGKILL");
+        expect(await Promise.race([ended,new Promise(done => setTimeout(() => { done("still there"); },8000))])).toBe(1);
+        expect(said).toContain("다시 보내");
+        expect(() => process.kill(screen,0)).toThrow();
+    } finally { child.kill(); await ended; server.closeAllConnections(); server.close(); rmSync(root,{recursive:true,force:true}); }
+},30000);
