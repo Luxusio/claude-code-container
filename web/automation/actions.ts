@@ -108,9 +108,9 @@ export function ruleActions(ports: ActionPorts) {
             throw error;
         }
     }
-    async function save(w: Work, send: Send) {
+    async function save(w: Work, send: Send, base = w.rule) {
         const now = snapshot(w);
-        let {rule} = w, has: string | undefined;
+        let rule = base, has: string | undefined;
         if (!rule) {
             const asked = w.asked ??= {...now,others:ports.listed()};
             const made = {others:asked.others,done:create(w,asked,send)};
@@ -178,7 +178,7 @@ export function ruleActions(ports: ActionPorts) {
         // A time says nothing to the user. An example of an event does, because the blocks work with it.
         const plain = JSON.stringify(input) === "{}" || w.sample === undefined && w.draft.trigger.type === "schedule";
         const text = "연습이 아니라 실제로 실행합니다." + (plain ? "" : "\n\n시작할 때 받은 것으로 칠 예시 내용:\n" + event.slice(0,2000));
-        const sure = await app.confirm({title:"지금 한 번 실행할까요?",text,action:"실행"});
+        const sure = await app.confirm({title:"지금 한 번 실행할까요?",text,action:"실행",signal:question.next()});
         if (!sure) return undefined;
         const place = rule.needsProject ? {project:w.startIn} : {};
         const asked = {rule:rule.id,input,...place,...(rule.enabled ? {} : {off:true})};
@@ -187,7 +187,7 @@ export function ruleActions(ports: ActionPorts) {
         return {there:"직접 시작했습니다. 전체 기록에서 볼 수 있습니다."};
     }
     async function remove(w: Work, rule: RuleDetail, send: Send): Promise<End | undefined> {
-        const sure = await app.confirm({title:"자동화 삭제",text:"새 이벤트를 받지 않습니다. 이미 시작한 실행과 기록은 남습니다.",action:"삭제",danger:true});
+        const sure = await app.confirm({title:"자동화 삭제",text:"새 이벤트를 받지 않습니다. 이미 시작한 실행과 기록은 남습니다.",action:"삭제",danger:true,signal:question.next()});
         if (!sure) return undefined;
         await send("automationDelete",{rule:rule.id});
         await ports.removed(w,rule.id,send);
@@ -207,7 +207,7 @@ export function ruleActions(ports: ActionPorts) {
     }
     async function renew(w: Work, {id,webhook}: RuleDetail, send: Send) {
         const sure = !webhook!.ready
-            || await app.confirm({title:"비밀 값 다시 만들기",text:"지금 쓰는 비밀 값은 바로 무효가 됩니다.",action:"다시 만들기",danger:true});
+            || await app.confirm({title:"비밀 값 다시 만들기",text:"지금 쓰는 비밀 값은 바로 무효가 됩니다.",action:"다시 만들기",danger:true,signal:question.next()});
         if (!sure) return undefined;
         const {url,secret} = await send<{url: string; secret: string}>("automationWebhook",{rule:id});
         // Whoever gets the new secret gets the new address with it. The server sees it the same way.
@@ -252,9 +252,9 @@ export function ruleActions(ports: ActionPorts) {
     async function kept(w: Work) { for (let now = running.get(w); now?.quiet; now = running.get(w)) await now.done; }
     /** With a complete draft only. */
     const whole = (act: (w: Work, send: Send) => Promise<End | undefined>, quiet: false | "all" = false) => (w: Work) => once(w,async send => refused(w) ? undefined : act(w,send),quiet);
-    const stores = async (w: Work, send: Send) => {
+    const stores = async (w: Work, send: Send, base?: RuleDetail) => {
         w.sent = snapshot(w).text;
-        await save(w,send);
+        await save(w,send,base);
         return {there:"저장했습니다."};
     };
     const keeping = whole(stores,"all");
@@ -273,7 +273,7 @@ export function ruleActions(ports: ActionPorts) {
         },
         /** A request about it runs. */
         busy:(w: Work) => running.has(w),
-        keep,kept,rename,save:whole(stores),
+        keep,kept,rename,save:(w: Work, base?: RuleDetail) => once(w,async send => refused(w) ? undefined : stores(w,send,base)),
         apply:whole(apply),
         attempt:whole(attempt),
         start:current(start),remove:current(remove),undo:current(undo),

@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { assignmentId, checkMapping, decide, emptyMapping, expandPrompt, hostOf, issueBranch, issueKey, issueUrl, matches, nextDelay, repositoryAt, targetBranch, type Connection, type Mapping } from "../integration/domain/index.js";
+import { fieldsOf } from "../../web/integrations/model.js";
 import { work } from "./helpers/limits.js";
 
 const mapping: Mapping = {...emptyMapping(),prompt:"/talos:develop {{issue.key}}",solutions:[
@@ -92,4 +93,13 @@ it("names the field and the value that no solution or more than one fits", () =>
     expect(why("QMS 2","X")).toBe("이 값에 연결된 솔루션이 없습니다: fixVersions \"QMS 2\", \"X\".");
     expect(why("TMF 1")).toBe("솔루션이 여러 개라 하나로 정할 수 없습니다: fixVersions \"TMF 1\" → 하나, 둘.");
     expect(why("y".repeat(5000))!.length).toBeLessThan(200);
+});
+it("fieldsOf returns strictly solutionField and cycleField without leaking the full Mapping object", () => {
+    const withOverride = {...mapping,fields:[{connection:"c1",solutionField:"custom",cycleField:"sprint"}]};
+    const fallback = fieldsOf(withOverride as never,"unknown-conn");
+    expect(Object.keys(fallback).sort()).toEqual(["cycleField","solutionField"]);
+    expect(fallback).toEqual({solutionField:mapping.solutionField,cycleField:mapping.cycleField});
+    const own = fieldsOf(withOverride as never,"c1");
+    expect(Object.keys(own).sort()).toEqual(["cycleField","solutionField"]);
+    expect(own).toEqual({solutionField:"custom",cycleField:"sprint"});
 });

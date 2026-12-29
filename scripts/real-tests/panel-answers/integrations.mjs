@@ -455,4 +455,51 @@ export const parts = {
         await t.page.getByText("이슈 탭에서 조건을 먼저 저장하세요.").waitFor();
         assert.equal((await t.calls("integrationPreview")).length,beforeStale,"empty watches blocks stale 실제 이슈로 확인 without crashing");
     },
+    async "per-connection non-Git field overrides stay non-circular and superseded search or preview failures stay silent (Step 4 C#1 & C#3)"(t) {
+        // C#1: Adding per-connection overrides for two non-Git (Jira) connections must not create a circular reference or leak Mapping fields.
+        const c1 = connection({id:"j1",kind:"jira-cloud",name:"회사 Jira"});
+        const c2 = connection({id:"j2",kind:"jira-server",name:"사내 Jira"});
+        const {tab,press} = await begin(t,state({connections:[c1,c2],watches:[watch("one",{connection:"j1"}),watch("two",{connection:"j1",query:"project = two"})]}));
+        await tab("솔루션 매핑");
+        await press("회사 Jira 따로 정하기");
+        await press("사내 Jira 따로 정하기");
+        assert.equal(await t.dirty(),true,"dirty() serializes draft without circular-reference error");
+        await t.on("integrationMappingSave",{answer:{revision:2}});
+        await press("매핑 저장");
+        const saveCall = (await t.calls("integrationMappingSave")).at(-1);
+        assert.deepEqual(saveCall.params.mapping.fields.map(f => Object.keys(f).sort()),[
+            ["connection","cycleField","solutionField"],
+            ["connection","cycleField","solutionField"],
+        ]);
+
+        // C#3 (preview): failing superseded integrationPreview must NOT fire a global failure toast.
+        const failuresBeforePreview = (await t.failures()).length;
+        await t.on("integrationPreview",{held:true});
+        await t.page.getByLabel("솔루션 필드 값").fill("3.0");
+        await press("실제 이슈로 확인");
+        const prev1 = await t.open("integrationPreview",0);
+        await press("미리보기");
+        const prev2 = await t.open("integrationPreview",1);
+        await t.answer(prev2.number,{samples:[{solution:["3.0"],cycle:[],decision:{state:"waiting",explanation:["최신 미리보기"]}}],issues:[]});
+        await t.page.getByText("최신 미리보기").waitFor();
+        await t.fail(prev1.number,{code:"offline",kind:"outside",text:"끊김"});
+        await t.settle();
+        assert.equal((await t.failures()).length,failuresBeforePreview,"superseded preview failure must not show global toast");
+
+        // C#3 (issues search): failing superseded integrationIssues must NOT fire a global failure toast or overwrite newer results.
+        await tab("이슈");
+        const failuresBeforeSearch = (await t.failures()).length;
+        await t.on("integrationIssues",{held:true});
+        await press("조회");
+        const search1 = await t.open("integrationIssues",0);
+        await t.page.getByRole("combobox",{name:"조건"}).click();
+        await t.page.getByRole("option",{name:/project = two/}).click();
+        const search2 = await t.open("integrationIssues",1);
+        await t.answer(search2.number,{issues:[{key:"S-2",title:"최신 검색",status:"open",fields:{},decision:{state:"ready",explanation:[]}}],complete:true});
+        await t.page.getByText("최신 검색").waitFor();
+        await t.fail(search1.number,{code:"offline",kind:"outside",text:"끊김"});
+        await t.settle();
+        assert.equal((await t.failures()).length,failuresBeforeSearch,"superseded search failure must not show global toast");
+        assert.equal(await t.page.getByText("최신 검색").count(),1);
+    },
 };

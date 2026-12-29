@@ -16,6 +16,7 @@ export interface RunPorts {
     leave(): void;
     /** Answers that are written but not sent, by run and wait. They survive a new drawing. */
     replies: Map<string,string>;
+    ask?(): AbortSignal;
 }
 type Shown = RunDetail["steps"][number];
 
@@ -55,14 +56,14 @@ const attempt = (t: Activity["attempts"][number]) => {
     return `${exactly(t.at)}${t.endedAt ? " – " + exactly(t.endedAt) : ""} ${result} ${t.message ?? ""}`;
 };
 
-export function runDetail(r: RunDetail, {app,title,startedBy,act,leave,replies}: RunPorts) {
+export function runDetail(r: RunDetail, {app,title,startedBy,act,leave,replies,ask}: RunPorts) {
     let main = !r.endedAt;
     /** Only the first thing that the run needs is the main one. */
     const first = (): ButtonOptions => { const kind = main ? "main" : "plain"; main = false; return {kind}; };
 
     async function cancel() {
         const sure = await app.confirm({title:"이 실행을 취소할까요?",action:"실행 취소",keep:"계속 실행",danger:true,
-            text:"다음 단계를 실행하지 않고, 맡긴 작업이 아직 진행 중이면 끝냅니다. 이미 연 터미널 세션과 외부 작업은 그대로 남습니다."});
+            text:"다음 단계를 실행하지 않고, 맡긴 작업이 아직 진행 중이면 끝냅니다. 이미 연 터미널 세션과 외부 작업은 그대로 남습니다.",...(ask ? {signal:ask()} : {})});
         if (sure) await act("automationCancel");
     }
     function answers(wait: NonNullable<Activity["wait"]>): Child[] {

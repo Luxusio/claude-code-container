@@ -7,7 +7,7 @@ export const skillName = ({plugin,skill}: ChosenSkill, known: Skill[] = []) =>
     "/" + (plugin ? plugin + ":" + (known.find(s => s.plugin === plugin && s.skill === skill)?.command ?? skill) : skill);
 
 /** Chooses the skill that a block calls. One of the user's own agent has no plugin, so its name is written. */
-export function askSkill(skills: () => Promise<Skill[]>, ports: {plugins(): void; failed(error: unknown): void}): Promise<ChosenSkill | undefined> {
+export function askSkill(skills: () => Promise<Skill[]>, ports: {plugins(): void; failed(error: unknown): void; signal?: AbortSignal}): Promise<ChosenSkill | undefined> {
     return dialog<ChosenSkill>("어떤 스킬을 실행할까요?",close => {
         const list = h("div",{class:"auto-skills"},loading()), name = input({code:true,max:65,placeholder:"예: code-review"});
         const own = field("목록에 없는 내 스킬",name,{hint:"이 컴퓨터의 AI에 직접 넣어 둔 스킬의 이름입니다. / 없이 적으세요."});
@@ -23,5 +23,5 @@ export function askSkill(skills: () => Promise<Skill[]>, ports: {plugins(): void
             if (!/^[^\s/:$"'`<>-][^\s/:$"'`<>]{0,63}$/.test(skill)) return own.error("스킬의 이름만 적으세요. 띄어쓰기와 / : $ 같은 기호는 쓸 수 없습니다.");
             close({skill});
         }},own.root,h("div",{class:"ui-actions end"},button("취소",() => close()),button("이 이름으로 추가",undefined,{submit:true})))];
-    },{wide:true});
+    },{wide:true,signal:ports.signal});
 }

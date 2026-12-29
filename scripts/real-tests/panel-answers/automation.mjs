@@ -502,4 +502,42 @@ export const parts = {
         const padTop = await t.page.locator(".auto-split[data-alone] .auto-top").evaluate(el => getComputedStyle(el).paddingTop);
         assert.equal(padTop,"8px","narrow [data-alone] .auto-top uses 8px top padding");
     },
+    async "automation preserves open header menu across live updates, keeps conflict banner on failed overwrite, and aborts flow dialog on scope change (Step 4 C#11, C#12, C#13)"(t) {
+        // C#11: open header menu ("자동화 메뉴") survives background automation.rules + automationRead and flushes once closed.
+        await begin(t);
+        await t.page.getByRole("button",{name:"자동화 메뉴"}).click();
+        const menu = t.page.locator(".ui-menu:popover-open");
+        await menu.waitFor();
+        await t.on("automationRead",{answer:rule({revision:4,name:"새 이름으로 바뀜"})});
+        await changed(t);
+        assert.equal(await menu.count(),1,"open header menu must remain open across live automation.rules event");
+        await t.page.keyboard.press("Escape");
+        await menu.waitFor({state:"hidden"});
+        await t.page.waitForFunction(() => document.querySelector('input[aria-label="자동화 이름"]')?.value === "새 이름으로 바뀜");
+
+        // C#12: conflict overwrite ("내 내용으로 저장") keeps conflict banner and both buttons when automationSave fails!
+        await name(t).fill("내 수정");
+        await t.on("automationRead",{answer:rule({revision:5,name:"다른 곳 수정"})});
+        await changed(t);
+        await t.page.getByText("다른 곳에서 이 자동화를 바꿨습니다").waitFor();
+        await t.on("automationSave",{failure:{code:"offline",kind:"outside",text:"끊김"}});
+        await t.page.getByRole("button",{name:"내 내용으로 저장"}).click();
+        await t.settle();
+        assert.equal(await t.page.getByText("다른 곳에서 이 자동화를 바꿨습니다").count(),1,"conflict banner stays when overwrite save fails");
+        assert.equal(await t.page.getByRole("button",{name:"저장된 내용으로 바꾸기"}).count(),1);
+        assert.equal(await t.page.getByRole("button",{name:"내 내용으로 저장"}).count(),1);
+
+        // Retry overwrite and succeed -> banner clears.
+        await t.on("automationSave",{answer:rule({revision:6,name:"내 수정"})});
+        await t.page.getByRole("button",{name:"내 내용으로 저장"}).click();
+        await t.page.getByText("다른 곳에서 이 자동화를 바꿨습니다").waitFor({state:"detached"});
+
+        // C#13: open flow condition dialog closes automatically when panel is hidden or scope switches!
+        await t.page.locator('[data-block="when"] .auto-face').click();
+        await t.page.getByRole("button",{name:"조건 추가"}).click();
+        await t.page.locator("dialog[open]").waitFor();
+        await t.visible(false);
+        await t.page.locator("dialog[open]").waitFor({state:"detached"});
+        await t.visible(true);
+    },
 };

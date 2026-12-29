@@ -216,3 +216,86 @@ it("pauses slowFrame timeout while hidden and never kills an initialized iframe 
         panel.dispose();
     } finally { vi.useRealTimers(); }
 });
+it("resets stopped when switching project while hidden and avoids poisoning from stale project errors", async () => {
+    const asked: [string,Record<string,unknown>][] = [];
+    let releaseP0!: (err: Error) => void;
+    let failP0 = true;
+    const app = {say:vi.fn(),onEvents:() => () => undefined,
+        request:async (action: string, params: Record<string,unknown>) => {
+            asked.push([action,params]);
+            if (action === "pluginOpen" && params.project === "p0" && failP0) {
+                return new Promise((_r,rej) => { releaseP0 = rej; });
+            }
+            if (action === "pluginOpen") return {html:"",tool:{name:"open"},result:{},state:[],reading:[],revision:"1",title:"t",address};
+            return {plugins:[]};
+        }} as unknown as App;
+    const root = new StandInElement("div"), panel = mountPluginView(root as unknown as HTMLElement,app,{plugin:"p",view:"v",title:"t"},{project:"p0"});
+    panel.setVisible(true);
+    await vi.waitFor(() => expect(releaseP0).toBeDefined());
+    // 1) p0 fails with crashed -> hide -> switch to p1 while hidden -> show -> p1 MUST load!
+    releaseP0(new RequestError("crashed","crash"));
+    await settle();
+    expect(inPage(root).querySelector("iframe")).toBeNull();
+    expect(root.textContent).toContain("crashed");
+    panel.setVisible(false);
+    panel.setScope!({project:"p1"});
+    panel.setVisible(true);
+    await settle();
+    expect(asked.filter(([a,p]) => a === "pluginOpen" && p.project === "p1")).toHaveLength(1);
+    expect(inPage(root).querySelector("iframe")).toBeTruthy();
+
+    // 2) In-flight crashed for p0 settling AFTER hidden switch to p2 must NOT poison stopped for p2!
+    panel.setScope!({project:"p0"});
+    await vi.waitFor(() => expect(asked.filter(([a,p]) => a === "pluginOpen" && p.project === "p0")).toHaveLength(2));
+    panel.setVisible(false);
+    panel.setScope!({project:"p2"});
+    releaseP0(new RequestError("crashed","late crash"));
+    await settle();
+    panel.setVisible(true);
+    await settle();
+    expect(asked.filter(([a,p]) => a === "pluginOpen" && p.project === "p2")).toHaveLength(1);
+    expect(inPage(root).querySelector("iframe")).toBeTruthy();
+    panel.dispose();
+});
+it("omits revision on resources/read during teardown and ignores plugin-replaced while leaving", async () => {
+    const asked: [string,Record<string,unknown>][] = [], sent: {id: number; method?: string}[] = [];
+    let failReadReplaced = false;
+    const app = {say:vi.fn(),onEvents:() => () => undefined,
+        request:async (action: string, params: Record<string,unknown>) => {
+            asked.push([action,params]);
+            if (action === "pluginRead" && failReadReplaced) throw new RequestError("plugin-replaced","replaced");
+            if (action === "pluginRead") return {contents:[]};
+            if (action === "pluginOpen") return {html:"",tool:{name:"open"},result:{},state:[],reading:["save"],revision:"rev-1",title:"t",address};
+            return {plugins:[]};
+        }} as unknown as App;
+    const root = new StandInElement("div"), panel = mountPluginView(root as unknown as HTMLElement,app,{plugin:"p",view:"v",title:"t"},{project:"home"});
+    panel.setVisible(true);
+    await settle();
+    const source = {postMessage:(msg: {id: number; method?: string}) => { sent.push(msg); }};
+    Object.assign(inPage(root).querySelector("iframe")!,{contentWindow:source});
+    const hear = async (data: object) => {
+        page.dispatchEvent(Object.assign(new Event("message"),{source,origin:new URL(address).origin,data:{jsonrpc:"2.0",...data}}));
+        await settle();
+    };
+    await hear({method:"ui/notifications/initialized"});
+    await hear({method:typedNotice});
+    // Start teardown by switching project.
+    panel.setScope!({project:"other"});
+    await settle();
+    const opensBefore = asked.filter(([a]) => a === "pluginOpen").length;
+    const farewell = sent.find(m => m.method === "ui/resource-teardown")!;
+    expect(farewell).toBeDefined();
+    // resources/read during teardown omits revision.
+    await hear({id:31,method:"resources/read",params:{uri:"ui://doc"}});
+    const readCall = asked.find(([a]) => a === "pluginRead")!;
+    expect(readCall[1]).toEqual({project:"home",plugin:"p",uri:"ui://doc"});
+    expect("revision" in readCall[1]).toBe(false);
+    // plugin-replaced error during teardown does NOT trigger a duplicate pluginOpen.
+    failReadReplaced = true;
+    await hear({id:32,method:"resources/read",params:{uri:"ui://doc"}});
+    expect(asked.filter(([a]) => a === "pluginOpen")).toHaveLength(opensBefore);
+    // Complete teardown cleanly.
+    await hear({id:farewell.id,result:{}});
+    expect(asked.filter(([a,p]) => a === "pluginOpen" && p.project === "other")).toHaveLength(1);
+    panel.dispose();
+});

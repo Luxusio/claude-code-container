@@ -579,6 +579,11 @@ it("starts Git for a folder only while something in it may be unfinished", async
         rmSync(join(tree,".git")); // Git hides it on Windows, and there no hidden file is created anew.
         writeFileSync(join(tree,".git"),"unclear");
         expect(maybeUnfinished(tree)).toBe(true);
+        // Windows CRLF .git file pointing to a clean gitdir must NOT be treated as unfinished.
+        const cleanDir = join(home,"crlf-clean-gitdir");
+        mkdirSync(cleanDir,{recursive:true});
+        writeFileSync(join(tree,".git"),`gitdir: ${cleanDir}\r\n`);
+        expect(maybeUnfinished(tree)).toBe(false);
     } finally { box.close(); }
 });
 

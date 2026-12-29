@@ -219,3 +219,48 @@ it("offers to save a name again that did not arrive, because no button does that
     again.answer(rule("a",{name:"b",revision:2}));
     await vi.waitFor(() => expect(w.saved).toContain('"b"'));
 });
+
+it("keeps w.rule and w.theirs intact until overwrite save succeeds, then clears w.theirs", async () => {
+    const actions = setup(), w = onScreen = saved("a");
+    const theirs = rule("a",{revision:5,name:"theirs"});
+    w.name = "mine";
+    w.theirs = theirs;
+
+    // 1) Refused due to unread invalid JSON -> does not send or clobber w.rule/w.theirs.
+    w.unread = "{";
+    await actions.save(w,theirs);
+    expect(calls).toHaveLength(0);
+    expect(w.rule!.revision).toBe(1);
+    expect(w.theirs).toBe(theirs);
+
+    // 2) Rejected save -> w.rule stays rev 1 and w.theirs stays visible for retry.
+    w.unread = undefined;
+    const failedSave = actions.save(w,theirs);
+    const first = await next("automationSave");
+    expect(first.params.revision).toBe(5);
+    first.refuse(new RequestError("offline","",undefined,{kind:"outside"}));
+    await failedSave;
+    expect(w.rule!.revision).toBe(1);
+    expect(w.theirs).toBe(theirs);
+
+    // 3) Succeeding save -> sends theirs.revision, updates w.rule, clears w.theirs.
+    const okSave = actions.save(w,theirs);
+    const second = await next("automationSave",1);
+    expect(second.params.revision).toBe(5);
+    second.answer(rule("a",{revision:6,name:"mine"}));
+    await okSave;
+    expect(w.rule!.revision).toBe(6);
+    expect(w.theirs).toBeUndefined();
+});
+
+it("passes question.next() AbortSignal to start, remove, and renew confirm dialogs", async () => {
+    const actions = setup(), w = onScreen = saved("a",{enabled:true,webhook:{url:"u",ready:true}});
+    confirm.mockResolvedValue(false);
+    await actions.start(w,w.rule!);
+    await actions.remove(w,w.rule!);
+    await actions.renew(w);
+    expect(confirm).toHaveBeenCalledTimes(3);
+    for (const [opts] of confirm.mock.calls as unknown as [{signal?: AbortSignal}][]) expect(opts.signal).toBeInstanceOf(AbortSignal);
+    expect(calls).toHaveLength(0);
+    confirm.mockResolvedValue(true);
+});

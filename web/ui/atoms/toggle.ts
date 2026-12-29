@@ -3,10 +3,12 @@ import "./toggle.css";
 
 /** Makes a control one that applies at once. It shows the old value again if `apply` fails or answers false, which means that the
  *  failure was told. Until then it takes no other press. */
-export function atOnce(box: HTMLInputElement, apply: (checked: boolean) => unknown) {
-    let running = false;
+export function atOnce(box: HTMLInputElement, apply: (checked: boolean) => unknown, busy = false) {
+    let running = busy;
+    if (busy) box.setAttribute("aria-busy","true");
     box.onclick = event => { if (running) event.preventDefault(); };
     box.onchange = async () => {
+        if (running) return;
         const wanted = box.checked;
         running = true;
         box.setAttribute("aria-busy","true");

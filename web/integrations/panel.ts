@@ -15,6 +15,8 @@ export interface Attempt {
     /** What the form around `place` is about, for example the draft in it. When the user has turned to another one meanwhile, the page
      *  shows the failure instead, and nothing is offered that would act on the new one. */
     about?(): unknown;
+    /** When false at the time of a failure, the request was superseded and its failure is ignored. */
+    current?(): boolean;
     /** Only for reading and for requests that carry their ID. */
     again?(): unknown;
     /** Leads to the place for a new token, where the service refused the stored one. */
@@ -71,7 +73,7 @@ export const mount: PanelModule["mount"] = (root, app) => {
             attempt?.place?.replaceChildren();
             const about = attempt?.about?.();
             try { return await work(); }
-            catch (error) { failed(error,attempt?.about?.() === about ? attempt : {}); }
+            catch (error) { if (attempt?.current?.() === false) return; failed(error,attempt?.about?.() === about ? attempt : {}); }
         },
         wrong:(place,text) => place.replaceChildren(notice({kind:"input",text})),
         reload,show,explain(solution,cycle) { show("mapping"); mapping.sample(solution,cycle); },

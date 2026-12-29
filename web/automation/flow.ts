@@ -38,6 +38,7 @@ export interface FlowPorts {
     attempt(w: Work): Promise<unknown>;
     /** Draws for a late answer once the user presses nothing. */
     calm(draw: () => void): void;
+    ask?(): AbortSignal;
     failed(error: unknown): void;
 }
 const placeText = (environment: string) => environment === "docker" ? "Docker 컨테이너에서 실행" : "이 컴퓨터에서 실행, 내 권한 전체";
@@ -51,6 +52,8 @@ const taskLabel = (skill: boolean) => skill ? "스킬에 함께 줄 내용" : "�
 /** One start and the blocks below it, from top to bottom. A block opens in its place. */
 export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
     const root = h("div",{class:"auto-flow"}), foot = h("div",{class:"auto-foot"}), {catalog} = ports;
+    const life = new AbortController();
+    const askSignal = () => ports.ask ? AbortSignal.any([life.signal,ports.ask()]) : life.signal;
     /** `when`, `crew` or the ID of a step. */
     let open: string | undefined, form: {dispose(): void} | undefined, before = "", problems = w.problems, skills: Skill[] = [], gone = false, held: string | undefined;
     /** A condition that has no block yet. The engine knows none without one. */
@@ -136,17 +139,17 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
         // An open block closes with the choice. Drawing anew now would take away the button that the menu belongs to.
         menu(made,() => {
             return offers(catalog,{failed:place === "failed",inside:!!group,issue:d().trigger.type.startsWith("issue."),add:put,skill() { void chooseSkill().then(s => { if (s) put(job,s); }); },condition() { void addCondition(); },others(rest) {
-                void dialog("어떤 블록을 추가할까요?",close => rest.map(({title,items}) => section(title,items.map(i => row({title:i.label,detail:i.detail,lead:icon(i.icon!),open() { close(); i.run(); }})))));
+                void dialog("어떤 블록을 추가할까요?",close => rest.map(({title,items}) => section(title,items.map(i => row({title:i.label,detail:i.detail,lead:icon(i.icon!),open() { close(); i.run(); }})))),{signal:askSignal()});
             }});
         });
         return h("div",{class:"auto-adder"},made);
     }
-    const chooseSkill = () => askSkill(() => ports.skills(w.project).then(found => skills = found),{plugins:() => ports.open("plugins"),failed:ports.failed}).then(s => gone ? undefined : s);
+    const chooseSkill = () => askSkill(() => ports.skills(w.project).then(found => skills = found),{plugins:() => ports.open("plugins"),failed:ports.failed,signal:askSignal()}).then(s => gone ? undefined : s);
 
     /** Asks for a condition. What an agent decides is asked at the nearest one before. */
     async function condition(title: string, earlier: StepDefinition[], next: StepDefinition | undefined, given?: Group["when"]) {
         const [judge] = blocks.judges(earlier), {from,words} = look(next,"steps"), said = given && blocks.judgement(d(),given), by = said?.step ?? judge;
-        const found = await askCondition(title,{from,words,...(by ? {judge:titleOf(catalog,by)} : {}),...(given ? {now:{when:given,...(said ? {phrase:said.phrase} : {})}} : {}),about:w,advanced:ports.advanced});
+        const found = await askCondition(title,{from,words,...(by ? {judge:titleOf(catalog,by)} : {}),...(given ? {now:{when:given,...(said ? {phrase:said.phrase} : {})}} : {}),about:w,advanced:ports.advanced,signal:askSignal()});
         if (!found || gone) return undefined;
         if (found.phrase === undefined) return {title:blocks.sentence(found.when,from,words),when:found.when};
         return {title:found.phrase,when:blocks.judged(by!,found.phrase)};
@@ -317,7 +320,7 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
             return [host,only && h("p",{class:"ui-quiet"},"이 조건에 맞을 때만 시작합니다: " + only),h("div",{class:"ui-actions"},button(only ? "조건 고치기" : "조건 추가",async () => {
                 // Another start may have been chosen since this was drawn, and it brings other values.
                 const values = blocks.known(d(),d().steps[0],"steps",catalog).filter(s => !s.path.startsWith("steps.")), {when} = d();
-                const next = await askCondition("어떤 때만 시작할까요?",{none:"이렇게 시작할 때는 비교할 값이 없습니다. 다른 시작 조건을 고르거나, 블록을 추가한 뒤 그 앞에 조건을 두세요.",from:values,words:lookOf(d(),values,catalog,skills).words,...(when?.length ? {now:{when}} : {}),about:w,advanced:ports.advanced});
+                const next = await askCondition("어떤 때만 시작할까요?",{none:"이렇게 시작할 때는 비교할 값이 없습니다. 다른 시작 조건을 고르거나, 블록을 추가한 뒤 그 앞에 조건을 두세요.",from:values,words:lookOf(d(),values,catalog,skills).words,...(when?.length ? {now:{when}} : {}),about:w,advanced:ports.advanced,signal:askSignal()});
                 if (next?.when && !gone) { d().when = next.when; kept(); before = now(); draw(); }
             },{kind:"quiet",icon:only ? "edit" : "plus"}),only && button("조건 없애기",() => { delete d().when; kept(); before = now(); draw(); },{kind:"quiet"}))];
         }),room(p => !p.step && p.text !== noSteps));
@@ -388,6 +391,6 @@ export function flowView(w: Work, bar: HTMLElement, ports: FlowPorts) {
             // The card with the project offers what belongs to it. Nothing is typed there.
             if (!open || open === "crew" && !root.querySelector(".ui-menu:popover-open")) draw();
         },
-        dispose() { gone = true; form?.dispose(); },
+        dispose() { gone = true; life.abort(); form?.dispose(); },
     };
 }

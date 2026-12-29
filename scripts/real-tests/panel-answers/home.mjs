@@ -932,4 +932,56 @@ export const parts = {
         await t.settle();
         assert.equal(await t.page.evaluate(() => document.activeElement?.className),"home-side","focus moves to home-side when last notice leaves");
     },
+    async "dashboard code edits flush before leave and undo, and narrow home-edit keeps grip non-focusable and bar buttons inside viewport (Step 4 C#6, C#7, C#8)"(t) {
+        // C#6: dashboard code-view debounce flush before leave() and undo (step(true)).
+        const baseDoc = {schemaVersion:1,id:"one",title:"대시보드 1",columns:12,widgets:[],home:{order:[],hidden:[]}};
+        const cat = {widgets:[{id:"ccc.usage",title:"사용량",minimum:[3,2],settings:[],source:{query:"usage"},available:true}],automations:[],projects:[],panels:[]};
+        await t.on("dashboardList",{answer:{items:[{id:"one",revision:1,builtin:false,doc:baseDoc}],selected:"one",standard:baseDoc}});
+        await t.on("dashboardCatalog",{answer:cat});
+        await t.panel("dashboard",{});
+        await t.page.getByRole("button",{name:"편집",exact:true}).click();
+        await t.page.getByRole("button",{name:"코드",exact:true}).click();
+        const codeArea = t.page.getByRole("textbox",{name:"대시보드 코드"});
+        await codeArea.waitFor();
+        const original = await codeArea.inputValue();
+
+        // (a) Type an edit and immediately (<50ms) click 편집 끝내기 -> MUST prompt discard confirm instead of silently dropping!
+        const edited1 = original.replace("대시보드 1","바꾼 이름 1");
+        await t.agrees(false);
+        const questionsBefore = await t.page.evaluate(() => globalThis.t.questions.length);
+        await codeArea.fill(edited1);
+        await t.page.getByRole("button",{name:"편집 끝내기"}).click();
+        await t.settle();
+        assert.equal(await t.page.evaluate(() => globalThis.t.questions.length),questionsBefore + 1,"leave() must flush pending debounced code edit and ask confirm");
+        assert.equal(await codeArea.isVisible(),true,"declining confirm keeps code editor open");
+
+        // (b) Let edit 1 settle (>300ms), then type edit 2 and immediately (<50ms) click 실행 취소 -> MUST undo ONLY edit 2 (back to edit 1, NOT original!).
+        await t.page.waitForTimeout(320);
+        const edited2 = edited1.replace("바꾼 이름 1","바꾼 이름 2");
+        await codeArea.fill(edited2);
+        await t.page.getByRole("button",{name:"실행 취소"}).click();
+        await t.settle();
+        assert.match(await codeArea.inputValue(),/바꾼 이름 1/,"immediate undo after debounced edit 2 must restore edit 1, not double-undo to original");
+
+        // C#7 & C#8: automation="off" Home Edit at 380x500 -> .home-grip has zero focusable buttons/tabindex, and .home-bar buttons stay inside 380px even with .home-said text.
+        await t.close();
+        await t.page.setViewportSize({width:380,height:500});
+        await t.page.evaluate(() => { document.documentElement.dataset.automation = "off"; });
+        await begin(t,{homes:[home("one",{doc:doc("one",{widgets:[]})})],applets:[]});
+        await t.edit();
+        await t.page.locator(".home-editing").waitFor();
+        const gripFocusables = await t.page.evaluate(() => document.querySelectorAll(".home-grip button, .home-grip [tabindex]").length);
+        assert.equal(gripFocusables,0,".home-grip must not contain focusable buttons or tabindex");
+        // Hide a part so .home-said populates with status text.
+        await t.page.locator('.home-editing .home-tools button[data-hide]:not([aria-disabled="true"])').first().click();
+        await t.settle();
+        const barCheck = await t.page.evaluate(() => {
+            const bar = document.querySelector(".home-bar");
+            const out = [...bar.querySelectorAll("button")].filter(b => b.checkVisibility() && b.getBoundingClientRect().right > 380.5).map(b => b.textContent);
+            return {overflow:bar.scrollWidth > bar.clientWidth + 1,out,said:document.querySelector(".home-said")?.textContent ?? ""};
+        });
+        assert.ok(barCheck.said.length > 0,"status text populated in .home-said");
+        assert.equal(barCheck.overflow,false,".home-bar must not overflow horizontally at 380px");
+        assert.deepEqual(barCheck.out,[],"all .home-bar buttons stay within 380px viewport");
+    },
 };

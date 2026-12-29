@@ -72,8 +72,12 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
         covered.set(by,new Set(sessions));
         for (const id of ["notices","work"]) tiles.get(id)?.host.setScope(scope,true);
     }
+    async function runChunk<T>(part: () => Promise<T>, act: (mod: T) => unknown) {
+        try { const mod = await load(part); if (!disposed) await act(mod); }
+        catch (error) { if (!disposed) app.failed(error); }
+    }
     const invite = () => h("div",{class:"tile-invite"},h("p",{},"Jira, GitHub, GitLab의 할 일을 버튼 하나로 시작합니다."),
-        button("목록 만들기",async () => (await import("../boards/form")).editBoard(app),{data:{key:"make-board"}}));
+        button("목록 만들기",() => runChunk(() => import("../boards/form"),({editBoard}) => editBoard(app)),{data:{key:"make-board"}}));
     const parts: Record<string,() => Promise<Mount>> = {
         async notices() {
             const {mountNotices} = await import("../inbox/panel");
@@ -94,7 +98,9 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
     };
     const covers = (start: string) => new Set([...covered].filter(([by]) => by.startsWith(start)).flatMap(([,s]) => [...s]));
     async function configureWidget(entry: WidgetEntry, home: string | undefined) {
-        const {askWidget} = await import("../dashboard/widget-form");
+        let askWidget: typeof import("../dashboard/widget-form").askWidget;
+        try { ({askWidget} = await load(() => import("../dashboard/widget-form"))); }
+        catch (error) { if (!disposed) app.failed(error); return; }
         if (disposed || !catalog) return;
         const next = await askWidget(entry,catalog,home ?? "",{inHome:true});
         if (!next || disposed) return;
@@ -147,12 +153,11 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
             catch (error) { app.failed(error); }
             draw();
         }
-        async function edit() {
-            const {editApplet} = await import("../applet/edit"), {name,icon,action,project,runtime,work,inputs,id,revision} = applet!;
-            const saving = createSave({id,revision});
-            await editApplet(app,{name,icon,...(action ? {action} : {}),project,runtime,work,inputs},{title:"앱 설정",about:id,action:"저장",open:true,
+        const edit = () => runChunk(() => import("../applet/edit"),({editApplet}) => {
+            const {name,icon,action,project,runtime,work,inputs,id,revision} = applet!, saving = createSave({id,revision});
+            return editApplet(app,{name,icon,...(action ? {action} : {}),project,runtime,work,inputs},{title:"앱 설정",about:id,action:"저장",open:true,
                 save:draft => app.change({about:"앱 ‘" + draft.name + "’",done:() => "저장했습니다.",run:send => saving(send,draft)})});
-        }
+        });
         return (root,app,_scope,tell) => mountApplet(root,app,applet,{open:() => open(id),covers:sessions => cover(id,sessions),edit:() => void edit(),remove:() => void remove(),tell});
     }
 
@@ -334,11 +339,12 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
             return kind ? [{label:kind.title,icon:kind.icon,run:() => put(d => last(d,id,kind.size),() => id)}] : [];
         });
         const offered = (catalog?.widgets ?? []).filter(w => w.available && !(w.id === "ccc.issues" && draft)), one = !hasList && !draft && !offered.some(w => w.id === "ccc.issues");
-        const kept = applets.filter(a => !shownApplets(doc).has(a.id) && homes.shows(a.project)), make = async () => { turn(false); await (await import("../applet/make")).makeApplet(app); draw(); };
+        const kept = applets.filter(a => !shownApplets(doc).has(a.id) && homes.shows(a.project));
+        const make = () => runChunk(() => import("../applet/make"),async ({makeApplet}) => { turn(false); await makeApplet(app); if (!disposed) draw(); });
         const again = (a: Applet) => put(d => { const next = addWidget(d,widgetType,[6,3]), id = next.widgets.at(-1)!.id; return last(updateWidget(next,id,{settings:{applet:a.id}}),widgetTile(id),"medium"); },d => widgetTile(d.widgets.at(-1)!.id));
-        return [...(draft ? [] : [{label:"앱 만들기",icon:"spark",data:{action:"make-applet"},run:make}]),...kept.map((a): MenuItem => ({label:a.name,icon:a.icon,data:{applet:a.id},run:() => again(a)})),...back,...(one ? [{label:"이슈",icon:"issues",run:async () => (await import("../boards/form")).editBoard(app)}] : []),
+        return [...(draft ? [] : [{label:"앱 만들기",icon:"spark",data:{action:"make-applet"},run:make}]),...kept.map((a): MenuItem => ({label:a.name,icon:a.icon,data:{applet:a.id},run:() => again(a)})),...back,...(one ? [{label:"이슈",icon:"issues",run:() => runChunk(() => import("../boards/form"),({editBoard}) => editBoard(app))}] : []),
             ...offered.map((w): MenuItem => ({label:w.title,icon:widgetKind(w.id).icon,data:{widget:w.id},async run() {
-                if (w.id === "ccc.issues") return (await import("../boards/form")).editBoard(app);
+                if (w.id === "ccc.issues") return runChunk(() => import("../boards/form"),({editBoard}) => editBoard(app));
                 const newest = (doc: DashboardDocument) => widgetTile(doc.widgets.at(-1)!.id);
                 const pin = "view" in w.source && catalog!.projects.length === 1 ? {project:catalog!.projects[0].id} : undefined;
                 await put(doc => {

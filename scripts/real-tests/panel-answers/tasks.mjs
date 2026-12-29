@@ -428,4 +428,60 @@ export const parts = {
         await t.page.waitForFunction(() => globalThis.t.calls.some(c => c.action === "taskChange" && c.params.id.endsWith("2")));
         await t.answer(firstTick.number,{});
     },
+    async "task item clears waiting notice immediately on switch or delete and keeps queued step checkbox busy across redraws (Step 4 C#2 & C#4)"(t) {
+        const noticeFor = (session,text) => ({id:"n-" + session,revision:1,kind:"question",state:"open",title:"질문",text,at:1,project:"p",session,feature:"session",attention:true,answerable:true,reply:true,choices:[{id:"yes",label:"예"}],read:false});
+        const t1 = task(1,{session:"s1",steps:[{id:"s1",title:"하나",done:false},{id:"s2",title:"둘",done:false}]});
+        const t2 = task(2,{title:"작업 2"});
+        await begin(t,[t1,t2]);
+        await t.on("inboxList",{answer:{notices:[noticeFor("s1","작업 1 질문 내용")]}});
+        await t.panel("tasks",{task:id(1)});
+        await t.page.getByText("작업 1 질문 내용").waitFor();
+
+        // C#2 (a): switching to task 2 while taskRead is held clears task 1's waiting notice immediately.
+        await t.on("taskRead",{held:true});
+        await t.on("inboxList",{answer:{notices:[]}});
+        await t.scope({task:id(2)});
+        const read2 = await t.open("taskRead");
+        await t.settle();
+        assert.equal(await t.page.getByText("작업 1 질문 내용").count(),0,"stale waiting notice must disappear immediately on task switch");
+        await t.answer(read2.number,{task:t2});
+        await t.page.getByRole("heading",{name:"작업 2"}).waitFor();
+
+        // C#2 (b): task deleted while open clears waiting notice immediately alongside "삭제된 작업입니다".
+        await t.on("taskRead",{answer:{task:t1}});
+        await t.on("inboxList",{answer:{notices:[noticeFor("s1","작업 1 질문 내용")]}});
+        await t.scope({task:id(1)});
+        await t.page.getByText("작업 1 질문 내용").waitFor();
+        await t.on("taskRead",{answer:{}});
+        await t.tell("task.changed",{project:"p"});
+        await t.page.getByRole("heading",{name:"삭제된 작업입니다"}).waitFor();
+        assert.equal(await t.page.getByText("작업 1 질문 내용").count(),0,"deleted task must clear its waiting notice immediately");
+
+        // C#4: queued second step keeps aria-busy="true" after step 1 finishes and redraws steps.
+        await t.on("taskRead",{answer:{task:t1}});
+        await t.tell("task.changed",{project:"p"});
+        const step1 = t.page.getByLabel("하나"), step2 = t.page.getByLabel("둘");
+        await step2.waitFor();
+        await t.on("taskChange",{held:true});
+        await step1.click();
+        const call1 = await t.open("taskChange",0);
+        await step2.click();
+        assert.equal(await step2.getAttribute("aria-busy"),"true");
+        // Answer step 1 -> steps redraw while step 2 starts its own taskChange; step 2 MUST stay aria-busy="true"!
+        const afterStep1 = {...t1,revision:2,steps:[{id:"s1",title:"하나",done:true},{id:"s2",title:"둘",done:false}]};
+        await t.on("taskRead",{answer:{task:afterStep1}});
+        await t.answer(call1.number,{task:afterStep1});
+        const call2 = await t.open("taskChange",0);
+        await t.settle();
+        assert.equal(await step2.getAttribute("aria-busy"),"true","queued step must stay aria-busy across steps redraw");
+        // Clicking step 2 while busy must NOT queue a 3rd taskChange.
+        await step2.click();
+        await t.settle();
+        assert.equal((await t.calls("taskChange")).length,2,"clicking busy second step must not send duplicate taskChange");
+        const afterStep2 = {...t1,revision:3,steps:[{id:"s1",title:"하나",done:true},{id:"s2",title:"둘",done:true}]};
+        await t.on("taskRead",{answer:{task:afterStep2}});
+        await t.answer(call2.number,{task:afterStep2});
+        await t.settle();
+        assert.equal(await step2.getAttribute("aria-busy"),null,"aria-busy clears once step 2 finishes");
+    },
 };

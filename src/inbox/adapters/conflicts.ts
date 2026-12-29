@@ -23,7 +23,7 @@ export function maybeUnfinished(folder: string): boolean | undefined {
         }
         const link = join(at,".git");
         // A worktree or submodule has a file that names its Git folder.
-        const named = statSync(link).isDirectory() ? link : /^gitdir: (.+)$/m.exec(readFileNow(link,longestLink).toString("utf8"))?.[1];
+        const named = statSync(link).isDirectory() ? link : /^gitdir: ([^\r\n]+)\r?$/m.exec(readFileNow(link,longestLink).toString("utf8"))?.[1];
         const directory = named && namedPlace(at,named);
         return !directory || !existsSync(directory) || unfinished.some(name => existsSync(join(directory,name)));
     } catch { return true; }

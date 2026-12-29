@@ -64,6 +64,7 @@ export function begin(value: Opened, before?: Work): Work {
 /** `sent` is what the server has now. Typing may have gone on meanwhile. */
 export function answered(w: Work, rule: RuleDetail, sent: string) {
     w.rule = rule;
+    w.theirs = undefined;
     w.problems = rule.problems;
     w.saved = sent;
 }

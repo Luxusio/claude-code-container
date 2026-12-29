@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { splitUpload } from "../../web/plugins/add.js";
+import type { App } from "../../web/app/contract.js";
+import { addPlugin, splitUpload } from "../../web/plugins/add.js";
 import type { Plugin } from "../../web/plugins/model.js";
 import { review } from "../../web/plugins/review.js";
 import { StandInElement, standInPage } from "./helpers/page-elements.js";
@@ -40,5 +41,35 @@ describe("review pluginTitle resolution",() => {
         } as unknown as Plugin;
         const node = review(plugin,false,{projects:"all",approve:() => undefined,decline:() => undefined,pluginTitle:id => id === "slack" ? "슬랙 연동" : id}) as unknown as StandInElement;
         expect(node.textContent).toContain("자동화에 함께 필요한 플러그인: 슬랙 연동, other-kit");
+    });
+});
+
+describe("addPlugin unreadable file handling",() => {
+    beforeEach(() => {
+        standInPage();
+        vi.stubGlobal("HTMLElement",StandInElement);
+        vi.stubGlobal("window",new EventTarget());
+    });
+    afterEach(() => { vi.unstubAllGlobals(); });
+
+    it("shows an inline input error instead of an internal defect notice when File.text() rejects", async () => {
+        const app = {change:vi.fn()} as unknown as App;
+        const add = vi.fn(async () => ({}));
+        const abort = new AbortController();
+        const done = addPlugin(app,{add,check:vi.fn(),signal:abort.signal});
+        const dlg = (document.body as unknown as StandInElement).querySelector("dialog")!;
+        const fileTab = dlg.querySelectorAll("button").find(b => b.textContent === "파일")!;
+        fileTab.press();
+        const fileInput = dlg.querySelectorAll("input").find(i => (i as unknown as {type?: string}).type === "file") as unknown as StandInElement & {files: unknown[]; onchange?: (e: Event) => void};
+        const unreadable = {name:"broken.cccplugin",size:64,text:() => Promise.reject(new DOMException("read failed","NotReadableError"))};
+        fileInput.files = [unreadable];
+        fileInput.onchange?.({target:fileInput} as unknown as Event);
+        const submitForm = dlg.querySelector("form") as unknown as {onsubmit?: (e: Event) => void};
+        submitForm.onsubmit?.(new Event("submit"));
+        await vi.waitFor(() => expect(dlg.textContent).toContain("패키지 파일을 읽지 못했습니다. 파일을 다시 고르세요."));
+        expect(dlg.textContent).not.toContain("CCC 내부 오류");
+        expect(add).not.toHaveBeenCalled();
+        abort.abort();
+        await done;
     });
 });

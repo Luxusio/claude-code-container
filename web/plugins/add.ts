@@ -1,5 +1,5 @@
 import { createIntent } from "../app/change";
-import type { App } from "../app/contract";
+import { RequestError, type App } from "../app/contract";
 import type { List } from "./model";
 import { explain } from "../app/errors";
 import { examplePath } from "../app/folder";
@@ -50,7 +50,10 @@ export function addPlugin(app: App, {kit,shipped = [],signal,add,check}: {kit?: 
     const file = fileField({accept:".cccplugin",name:"file",onchange:() => update()});
 
     async function install(chosen: File) {
-        const content = await chosen.text(), upload = crypto.randomUUID(), chunks = splitUpload(content);
+        let content: string;
+        try { content = await chosen.text(); }
+        catch { throw new RequestError("not-readable","패키지 파일을 읽지 못했습니다. 파일을 다시 고르세요.",undefined,{kind:"input"}); }
+        const upload = crypto.randomUUID(), chunks = splitUpload(content);
         await app.change({about:"플러그인 파일 " + chosen.name,done:() => undefined,async run(send) {
             for (const [index,data] of chunks.entries())
                 await send("pluginUpload",{upload,index,data});

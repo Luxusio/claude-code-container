@@ -146,6 +146,7 @@ export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean)
             for (const part of [meta,body,steps,ways,log]) part.replaceChildren();
             told = "";
             steps.hidden = true;
+            waiting.setScope?.({});
             return makeNeeds(),drawWrite();
         }
         const {origin = {},session,files,project} = now, runtime = session && runtimes[session.refs.runtime], {link} = origin;
@@ -156,10 +157,11 @@ export function mountItem(root: HTMLElement, app: App, back: (replace?: boolean)
         if (wanted !== told) drawBody(t,isFree,files?.paths);
         told = wanted;
         steps.hidden = !t.steps.length;
-        const doneOf = (s: Opened["steps"][number]) => ticks.get(tickKey(t.id,s.id)) ?? s.done;
+        const keyOf = (s: Opened["steps"][number]) => tickKey(t.id,s.id);
+        const doneOf = (s: Opened["steps"][number]) => ticks.get(keyOf(s)) ?? s.done;
         steps.replaceChildren(h("h3",{},"단계",h("span",{},t.steps.filter(doneOf).length + "/" + t.steps.length)),...t.steps.map(s => {
             const box = checkbox(s.title,{checked:doneOf(s)});
-            atOnce(box.querySelector("input")!,done => tick(t,s.id,done)).dataset.key = "step-" + s.id;
+            atOnce(box.querySelector("input")!,done => tick(t,s.id,done),ticks.has(keyOf(s))).dataset.key = "step-" + s.id;
             return box;
         }));
         const at = t.session ? {project:t.project,session:t.session} : undefined;

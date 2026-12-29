@@ -17,9 +17,10 @@ export interface HistoryPorts {
     /** Ends when the user presses nothing. */
     released(): Promise<void>;
     failed(error: unknown, actions: Parameters<App["failed"]>[1]): void;
+    ask?(): AbortSignal;
 }
 /** The runs of one rule or of all, or one run, in `body`. */
-export function runHistory(body: HTMLElement, {app,title,startedBy,named,again,open,released,failed}: HistoryPorts) {
+export function runHistory(body: HTMLElement, {app,title,startedBy,named,again,open,released,failed,ask}: HistoryPorts) {
     const replies = new Map<string,string>();
     /** What is on screen as it was read, so that an unchanged state is not drawn again. */
     let shown = "";
@@ -71,7 +72,7 @@ export function runHistory(body: HTMLElement, {app,title,startedBy,named,again,o
                     } finally { acting.delete(r.id); }
                 };
                 const content = Array.isArray(answer) ? [runList(answer,!rule,startedBy,open)]
-                    : runDetail(answer,{app,title,startedBy,replies,act:act(answer),leave:() => open()});
+                    : runDetail(answer,{app,title,startedBy,replies,act:act(answer),leave:() => open(),ask});
                 const restore = back ?? keepPlace(body);
                 body.replaceChildren(...content.filter(c => !!c));
                 for (const d of body.querySelectorAll("details")) if (opened.includes(d.dataset.key ?? "")) d.open = true;

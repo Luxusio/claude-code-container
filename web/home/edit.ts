@@ -5,7 +5,7 @@ import { createGrid } from "../dashboard/live";
 import { askWidget, firstSize } from "../dashboard/widget-form";
 import { askWhose, theirsOf } from "../dashboard/conflict";
 import type { Catalog } from "../dashboard/widgets";
-import { button, h, iconButton, menu, restFocus, setButton, type MenuItem } from "../ui";
+import { button, h, icon, iconButton, menu, restFocus, setButton, type MenuItem } from "../ui";
 import { glide } from "../ui/motion";
 import "./edit.css";
 import { homes as shared } from "./homes";
@@ -104,7 +104,7 @@ export async function editHome({app,page,foot,parts,signal:outer,saved}: Place):
         live.textContent = parts.find(p => p.id === id)!.title + ": " + (at + by + 1) + "번째";
     }
     function follow(event: PointerEvent, {id,element}: HomePart) {
-        if (event.button || (event.target as Element).closest("button:not(.home-grip)") || fixed(id)) return;
+        if (event.button || (event.target as Element).closest("button") || fixed(id)) return;
         event.preventDefault();
         activeDrag?.();
         const handle = event.currentTarget as HTMLElement, start = doc, end = new AbortController(), {signal} = end;
@@ -155,7 +155,7 @@ export async function editHome({app,page,foot,parts,signal:outer,saved}: Place):
             restFocus(heading);
             live.textContent = title + " 숨김. 추가에서 다시 넣을 수 있습니다.";
         },{kind:"quiet",icon:"hide",data:{hide:id}});
-        const head = h("div",{class:"home-tools"},h("span",{class:"home-grip",attrs:{"aria-hidden":"true"}},iconButton("grip","끌어서 옮기기",() => undefined)),h("b",{},title),up,down,hide);
+        const head = h("div",{class:"home-tools"},h("span",{class:"home-grip",attrs:{"aria-hidden":"true"}},icon("grip")),h("b",{},title),up,down,hide);
         head.addEventListener("pointerdown",event => follow(event,part));
         return [id,{head,up,down,hide}] as const;
     }));

@@ -107,7 +107,7 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
                     timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone,platform:"web",userAgent:"ccc"}};
             case "ui/open-link": return limited(() => confirmLink(params.url,signal));
             case "tools/call": return limited(async () => callTool(shown,params,signal));
-            case "resources/read": return limited(() => app.request("pluginRead",{project:shown.project,plugin,revision:shown.revision,uri:params.uri},signal));
+            case "resources/read": return limited(() => app.request("pluginRead",{project:shown.project,plugin,...(isLeaving() ? {} : {revision:shown.revision}),uri:params.uri},signal));
             default: throw new Refused(noMethod,"CCC가 지원하지 않는 요청입니다.");
         }
     }
@@ -120,7 +120,7 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
             if (!signal.aborted) post({id,result});
         } catch (error) {
             if (signal.aborted) return;
-            if (error instanceof RequestError && error.code === "plugin-replaced" && !loading) void load();
+            if (error instanceof RequestError && error.code === "plugin-replaced" && !loading && !isLeaving()) void load();
             const shown = explain(error), words = shown ? explainLine(shown) : "취소했습니다.";
             post({id,error:error instanceof Refused ? {code:error.code,message:error.words} : {code:refusedCode,message:words,data:{code:(error as {code?: string}).code}}});
         }
@@ -263,7 +263,7 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
             if (!disposed && !isMoving && visible && project === scope.project) show({...next,project});
         } catch (error) {
             // A lost connection is no reason to take away what the user reads or types. The page says that it is lost.
-            stopped = error instanceof RequestError && ["activation-failed","crashed"].includes(error.code);
+            if (!disposed && !again && project === scope.project) stopped = error instanceof RequestError && ["activation-failed","crashed"].includes(error.code);
             const isLost = error instanceof RequestError && error.code === "offline";
             if (!disposed && !again && !(isLost && current)) failed(error);
         } finally {
@@ -274,6 +274,7 @@ export function mountPluginView(root: HTMLElement, app: App, {plugin,view,title}
     /** The user has gone to another project. The view of the earlier one is out of sight at once, but saves what was typed as it does for
      *  another version. */
     async function move() {
+        stopped = false;
         again = loading;
         if (isMoving) return;
         isMoving = true;

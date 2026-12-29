@@ -179,9 +179,10 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
     function step(back: boolean) {
         if (!draft) return;
         typing = false;
+        applyCode();
         // Unreadable code was never a step of its own. Undo returns to the last readable text.
         const next = back && draft.broken ? draft.doc : (back ? draft.past : draft.future).pop();
-        if (!next) return;
+        if (!next) return draw();
         if (next !== draft.doc) (back ? draft.future : draft.past).push(draft.doc);
         draft.doc = next;
         draft.text = formatDocument(next);
@@ -195,9 +196,11 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         draw();
     }
     async function leave(ask = true) {
+        if (ask && draft?.view === "code") { applyCode(); draw(); }
         const question = {title:"저장하지 않은 변경이 있습니다",text:"편집을 끝내면 저장하지 않은 변경을 잃습니다.",action:"변경 버리기",danger:true,signal:closed.signal};
         if (ask && changed() && !await app.confirm(question)) return false;
         if (disposed) return false;
+        clearTimeout(codeTimer);
         draft = undefined;
         await renew();
         return true;

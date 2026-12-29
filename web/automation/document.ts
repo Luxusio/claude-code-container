@@ -3,20 +3,27 @@ import { parsed, type Definition } from "./model";
 import { unreadIn, type Work } from "./work";
 
 /** The whole document as text. `current` says whether this view is still wanted once the editor was loaded. */
-export function codeView(w: Work, {current,made,failed}: {current(): boolean; made(editor: {dispose(): void}): void; failed(error: unknown): void}) {
+export function codeView(w: Work, {current,made}: {current(): boolean; made(editor: {dispose(): void}): void; failed?(error: unknown): void}) {
     const problem = h("div"), host = h("div",{class:"auto-code whole"});
     const mark = () => problem.replaceChildren(...w.unread !== undefined ? [notice({kind:"input",text:unreadIn(w)!})] : []);
+    const update = (source: string) => {
+        const next = parsed(source), before = w.unread;
+        if (next) w.draft = next;
+        w.unread = next ? undefined : source;
+        if ((before === undefined) !== !!next) mark();
+    };
     mark();
-    import("../editor").then(({edit}) => {
+    const initial = w.unread ?? JSON.stringify(w.draft,null,2);
+    void import("../editor").then(({edit}) => {
         if (!current() || !host.isConnected) return;
-        const editor = edit(host,"automation.json",w.unread ?? JSON.stringify(w.draft,null,2),() => {
-            const source = editor.text(), next = parsed(source), before = w.unread;
-            if (next) w.draft = next;
-            w.unread = next ? undefined : source;
-            if ((before === undefined) !== !!next) mark();
-        });
+        const editor = edit(host,"automation.json",initial,() => update(editor.text()));
         made(editor);
-    }).catch(failed);
+    },() => {
+        if (!current() || !host.isConnected) return;
+        host.style.height = "auto";
+        host.replaceChildren(notice({kind:"outside",text:"코드 편집기를 불러오지 못했습니다. 아래 입력란에서 바로 고칠 수 있습니다."}),
+            textarea({rows:16,code:true,label:"전체 코드",value:initial,oninput:update}));
+    });
     return [h("p",{class:"ui-quiet"},"화면 편집과 같은 문서입니다. 여기서 복사하거나 고칠 수 있습니다."),problem,host];
 }
 export function importView(open: (draft: Definition) => void) {

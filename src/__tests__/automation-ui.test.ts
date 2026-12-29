@@ -9,6 +9,8 @@ import { askSkill } from "../../web/automation/skills.js";
 import { begin, blank } from "../../web/automation/work.js";
 import { workHead } from "../../web/automation/head.js";
 import { askCondition } from "../../web/automation/condition.js";
+import { visualEditor } from "../../web/automation/editor.js";
+import { flowView } from "../../web/automation/flow.js";
 import { runHistory } from "../../web/automation/history.js";
 import { StandInElement, standInPage } from "./helpers/page-elements.js";
 
@@ -32,6 +34,18 @@ describe("automation UI regressions (Batch 6)",() => {
         };
         proto.focus = function(this: StandInElement) { (document as unknown as {activeElement: unknown}).activeElement = this; };
         proto.checkVisibility = () => true;
+        Object.defineProperty(StandInElement.prototype,"classList",{
+            configurable:true,
+            get(this: StandInElement) {
+                const names = () => this.className.split(" ").filter(Boolean);
+                return {
+                    add:(...more: string[]) => { this.className = [...names(),...more].join(" "); },
+                    remove:(...less: string[]) => { this.className = names().filter(n => !less.includes(n)).join(" "); },
+                    toggle:(name: string, on: boolean) => { this.className = [...names().filter(n => n !== name),...(on ? [name] : [])].join(" "); },
+                    contains:(name: string) => names().includes(name),
+                };
+            },
+        });
     });
     afterEach(() => { vi.unstubAllGlobals(); });
 
@@ -338,5 +352,118 @@ describe("automation UI regressions (Batch 6)",() => {
         body.dispatchEvent(new Event("click"));
         await settle();
         expect(body.textContent).toContain("질문 3");
+    });
+
+    it("visualEditor value-connector resets select to empty on each pick and ignores empty selection", () => {
+        const root = new StandInElement("div");
+        const catalog: Catalog = {
+            triggers:[{id:"manual",title:"직접",settings:[],output:{type:"object",properties:{title:{type:"string",title:"제목"}}}}],
+            events:[],
+            operations:[{id:"say",title:"알림",effect:"write",input:{type:"object",properties:{text:{type:"string",title:"내용"}}},output:{}}],
+            codeError:null,
+        };
+        const d: Definition = {trigger:{type:"manual",settings:{}},steps:[{id:"s1",type:"say",input:{text:"처음 "}} as StepDefinition],limit:1};
+        const ed = visualEditor(root as unknown as HTMLElement,d,{catalog,choices:{checkouts:[],repositories:[],profiles:[],accounts:[]},problems:[],formats:new Map(),changed:vi.fn()});
+        const area = root.querySelector("textarea") as unknown as StandInElement & {value: string; selectionStart: number; selectionEnd: number; setRangeText(t: string, s: number, e: number, mode?: string): void; oninput?: (ev: Event) => void};
+        area.selectionStart = area.selectionEnd = area.value.length;
+        area.setRangeText = (t: string, s: number, e: number) => {
+            area.value = area.value.slice(0,s) + t + area.value.slice(e);
+            area.selectionStart = area.selectionEnd = s + t.length;
+        };
+        area.addEventListener("input",() => area.oninput?.({target:area} as unknown as Event));
+        const connector = root.querySelectorAll("button").find(b => b.className.includes("auto-connect")) as unknown as StandInElement & {value: string; offered: readonly {value: string; label: string}[]; onchange?: (ev: Event) => void};
+        expect(connector).toBeDefined();
+        const firstValue = connector.offered.find(o => o.value !== "")?.value;
+        expect(firstValue).toBeDefined();
+        connector.value = firstValue!;
+        connector.onchange?.(new Event("change"));
+        expect(connector.value).toBe("");
+        connector.value = firstValue!;
+        connector.onchange?.(new Event("change"));
+        expect(connector.value).toBe("");
+        const afterTwo = area.value;
+        expect(afterTwo.match(/〔/g)?.length).toBe(2);
+        // Selecting empty "" must NOT insert 〔없어진 값〕.
+        connector.value = "";
+        connector.onchange?.(new Event("change"));
+        expect(area.value).toBe(afterTwo);
+        expect(area.value).not.toContain("없어진 값");
+        ed.dispose();
+    });
+
+    it("askSkill, askCondition, and flowView block-picker dialog close cleanly when signal aborts or flow disposes", async () => {
+        const sAbort = new AbortController();
+        const skillP = askSkill(() => new Promise(() => undefined),{plugins:() => undefined,failed:() => undefined,signal:sAbort.signal});
+        expect((document.body as unknown as StandInElement).querySelectorAll("dialog")).toHaveLength(1);
+        sAbort.abort();
+        expect(await skillP).toBeUndefined();
+        expect((document.body as unknown as StandInElement).querySelectorAll("dialog")).toHaveLength(0);
+
+        const cAbort = new AbortController();
+        const condP = askCondition("언제 할까요?",{
+            from:[{path:"event.data.x",label:"값",schema:{type:"string"}}],
+            words:{told:v => v,name:p => p,shown:v => v,stored:v => v},
+            about:{},advanced:() => undefined,signal:cAbort.signal,
+        });
+        expect((document.body as unknown as StandInElement).querySelectorAll("dialog")).toHaveLength(1);
+        cAbort.abort();
+        expect(await condP).toBeUndefined();
+        expect((document.body as unknown as StandInElement).querySelectorAll("dialog")).toHaveLength(0);
+
+        // flowView dispose aborts askCondition/other dialogs spawned from it.
+        const w = begin({name:"r",draft:blank()});
+        const bar = new StandInElement("div") as unknown as HTMLElement;
+        const catalog: Catalog = {triggers:[{id:"manual",title:"직접",settings:[],output:{}}],events:[],operations:[],codeError:null};
+        const askAbort = new AbortController();
+        const flow = flowView(w,bar,{
+            catalog,choices:() => ({checkouts:[],repositories:[],profiles:[],accounts:[]}),projects:[],
+            crew:() => ({runtime:"claude",environment:"docker"}),title:t => t,lacks:() => undefined,ran:() => false,
+            skills:async () => [],moved:() => undefined,open:() => undefined,advanced:() => undefined,
+            history:() => undefined,preview:() => undefined,keep:() => undefined,apply:async () => undefined,
+            attempt:async () => undefined,calm:fn => fn(),ask:() => askAbort.signal,failed:() => undefined,
+        });
+        // Open trigger card and click 조건 추가 -> opens askCondition wired with askSignal().
+        const rootEl = flow.root as unknown as StandInElement;
+        const whenFace = rootEl.querySelectorAll("button").find(b => b.className.includes("auto-face") && b.textContent.includes("직접"))!;
+        whenFace.press();
+        const addCondBtn = rootEl.querySelectorAll("button").find(b => b.textContent === "조건 추가")!;
+        addCondBtn.press();
+        expect((document.body as unknown as StandInElement).querySelectorAll("dialog")).toHaveLength(1);
+        flow.dispose();
+        await settle();
+        expect((document.body as unknown as StandInElement).querySelectorAll("dialog")).toHaveLength(0);
+    });
+
+    it("codeView renders a working fallback textarea when the lazy code editor chunk fails to load", async () => {
+        vi.resetModules();
+        vi.doMock("../../web/editor/index.js",() => { throw new Error("chunk failed"); });
+        try {
+            const {codeView} = await import("../../web/automation/document.js");
+            const w = begin({name:"r",draft:blank()});
+            const failed = vi.fn();
+            const nodes = codeView(w,{current:() => true,made:() => undefined,failed}) as unknown as StandInElement[];
+            const [ , problem, host ] = nodes;
+            document.body.append(...nodes as unknown as Node[]);
+            for (const n of nodes) n.isConnected = true;
+            await vi.waitFor(() => expect(host.querySelector("textarea")).not.toBeNull());
+            expect(failed).not.toHaveBeenCalled();
+            expect(host.textContent).toContain("코드 편집기를 불러오지 못했습니다");
+            const area = host.querySelector("textarea") as unknown as StandInElement & {value: string; oninput?: (ev: Event) => void};
+            // Invalid JSON sets w.unread and shows notice.
+            area.value = "{bad";
+            area.oninput?.({target:area} as unknown as Event);
+            expect(w.unread).toBe("{bad");
+            expect(problem.textContent).toContain("JSON을 확인하세요");
+            // Valid JSON updates w.draft and clears w.unread & notice.
+            const updated = {...blank(),limit:7};
+            area.value = JSON.stringify(updated);
+            area.oninput?.({target:area} as unknown as Event);
+            expect(w.unread).toBeUndefined();
+            expect(w.draft.limit).toBe(7);
+            expect(problem.textContent).toBe("");
+        } finally {
+            vi.doUnmock("../../web/editor/index.js");
+            vi.resetModules();
+        }
     });
 });

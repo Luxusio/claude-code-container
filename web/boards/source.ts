@@ -2,6 +2,7 @@ import type { Progress } from "../../src/board/domain/index.js";
 import type { WidgetEntry } from "../../src/dashboard/domain/index.js";
 import type { App } from "../app/contract";
 import { register } from "../app/errors";
+import { load } from "../app/page";
 import { createReading } from "../app/reading";
 import type { Catalog } from "../dashboard/widgets";
 import { isAdded, trackers } from "../integrations/model";
@@ -74,5 +75,11 @@ export function createIssues(app: App, entry: WidgetEntry, catalog: Catalog, pro
             now = new Map(Object.entries(found.progress));
             show();
         }});
-    return {reading,label,blocked,start,open,refresh:source.refresh,edit:async () => (await import("./form")).editBoard(app,entry,home),stop() { disposed = true; closed.abort(); }};
+    async function edit() {
+        try {
+            const {editBoard} = await load(() => import("./form"));
+            if (!disposed) await editBoard(app,entry,home);
+        } catch (error) { if (!disposed) app.failed(error); }
+    }
+    return {reading,label,blocked,start,open,refresh:source.refresh,edit,stop() { disposed = true; closed.abort(); }};
 }

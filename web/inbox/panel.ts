@@ -67,7 +67,15 @@ export function mountNotices(root: HTMLElement, app: App, brief?: Brief): Panel 
             return {notices,projects,asking:rows.filter(waits)};
         },
         draw(now) {
-            if (!now) return;
+            if (!now) {
+                notices = [];
+                asking = [];
+                cards.clear();
+                list.replaceChildren();
+                all.hidden = true;
+                brief?.count(0,[],0);
+                return;
+            }
             notices = now.notices;
             asking = now.asking;
             drafts.keep(id => notices.some(n => n.id === id && n.answerable));

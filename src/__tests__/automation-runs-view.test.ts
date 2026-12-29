@@ -49,3 +49,16 @@ it("ignores IME keyCode 229 Enter in reply input and falls back from null output
     field.dispatchEvent(Object.assign(new Event("keydown"),{key:"Enter",isComposing:false,keyCode:13}));
     expect(act).toHaveBeenCalledWith("automationAnswer",{wait:"w1",text:"가"});
 });
+
+it("passes ask() AbortSignal to run cancel confirmation", async () => {
+    const confirm = vi.fn(async () => false), act = vi.fn(async () => undefined), root = new StandInElement("div");
+    const signal = new AbortController().signal;
+    const run = {id:"r",rule:"a",name:"a",version:1,project:"p",createdAt:0,event:{type:"manual",at:0,data:{}},status:"running",retried:false,steps:[]} as unknown as RunDetail;
+    const nodes = runDetail(run,{app:{confirm} as unknown as App,title:t => t,startedBy:t => t,act,leave() { /* noop */ },replies:new Map(),ask:() => signal});
+    root.append(...nodes.filter(n => !!n) as never[]);
+    const cancelBtn = root.querySelectorAll("button").find(b => b.textContent.includes("실행 취소"))!;
+    cancelBtn.press();
+    await vi.waitFor(() => expect(confirm).toHaveBeenCalledOnce());
+    expect((confirm.mock.calls as unknown as [{signal?: AbortSignal}][])[0][0].signal).toBe(signal);
+    expect(act).not.toHaveBeenCalled();
+});

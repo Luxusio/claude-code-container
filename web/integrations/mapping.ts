@@ -135,7 +135,7 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
         const given = samples.filter(s => s.solution || s.cycle).map(s => ({solution:split(s.solution),cycle:split(s.cycle)}));
         type Answer = Found & {samples: {solution: string[]; cycle: string[]; decision: Decision}[]};
         const answer = await host.act(() => host.request<Answer>("integrationPreview",{mapping:draft,
-            ...(real ? {issues:{connection:watch.connection,query:watch.query}} : {samples:given})}),{place:previewProblem,again:() => preview(real),about:() => previewTurn});
+            ...(real ? {issues:{connection:watch.connection,query:watch.query}} : {samples:given})}),{place:previewProblem,again:() => preview(real),current:() => mine === previewTurn});
         if (!answer || mine !== previewTurn || !host.alive()) return;
         const rows = [...answer.samples.map(s => ({title:s.solution.join(", ") + " · " + (s.cycle.join(", ") || "주기 없음"),decision:s.decision})),
             ...answer.issues.map(i => ({title:i.key + " " + i.title,decision:i.decision}))];
@@ -153,7 +153,8 @@ export function mappingView(host: Host): View & {sample(solution: string[], cycl
         }
         function add(c: State["connections"][number]) {
             const git = c.kind === "github" || c.kind === "gitlab";
-            (m.fields ??= []).push({connection:c.id,...(git ? {solutionField:"milestone",cycleField:"labels"} : fieldsOf(m,c.id))});
+            const {solutionField,cycleField} = git ? {solutionField:"milestone",cycleField:"labels"} : fieldsOf(m,c.id);
+            (m.fields ??= []).push({connection:c.id,solutionField,cycleField});
             draw("fields:" + c.id);
         }
         const rows = own.map(({c,fields}) => h("div",{class:"ig-base"},

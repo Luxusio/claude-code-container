@@ -57,7 +57,7 @@ export function issuesView(host: Host): View {
         if (!draft) return;
         const {connection,query} = draft, mine = ++turn;
         searchFailed = false;
-        const answer = await host.act(() => host.request<Found>("integrationIssues",{connection,query}),{place:problem,again:search,about:() => turn});
+        const answer = await host.act(() => host.request<Found>("integrationIssues",{connection,query}),{place:problem,again:search,current:() => mine === turn});
         // A later search, or another condition, owns the list now.
         if (mine !== turn || !host.alive()) return;
         if (!answer) { searchFailed = true; return; }

@@ -80,7 +80,10 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
 
     /** Offers the values of the event and of earlier steps beside the name of a field. */
     function connector(label: string, fitting: Source[], connect: (path: string) => void) {
-        const made = select([{value:"",label:"값 연결"},...fitting.map(s => ({value:s.path,label:s.label}))],{label:label + " 연결",onchange:connect});
+        const made = select([{value:"",label:"값 연결"},...fitting.map(s => ({value:s.path,label:s.label}))],{label:label + " 연결",onchange(path) {
+            made.value = "";
+            if (path) connect(path);
+        }});
         made.classList.add("auto-connect");
         return made;
     }

@@ -31,7 +31,10 @@ export interface Repositories { fork: boolean; repositories: {id: string; name: 
 export interface MergeRequest { id: string; url: string; state: "open" | "merged" | "closed"; source: string; target: string }
 export interface Linked { checkout: string; repository?: string; source?: string; target?: string; connection?: string; service?: string; kind?: Kind; note?: string; requests?: MergeRequest[] }
 
-export const fieldsOf = (mapping: Mapping, connection: string): Fields => mapping.fields?.find(f => f.connection === connection) ?? mapping;
+export const fieldsOf = (mapping: Mapping, connection: string): Fields => {
+    const {solutionField,cycleField} = mapping.fields?.find(f => f.connection === connection) ?? mapping;
+    return {solutionField,cycleField};
+};
 export const kindNames: Record<BuiltinKind,string> = {"jira-cloud":"Jira Cloud","jira-server":"Jira Server / Data Center",github:"GitHub",gitlab:"GitLab"};
 export const isAdded = (kind: Kind): kind is AddedKind["kind"] => kind.includes("/");
 export const kindName = (kind: Kind, added: AddedKind[]) => isAdded(kind) ? added.find(k => k.kind === kind)?.title ?? "꺼진 플러그인" : kindNames[kind];

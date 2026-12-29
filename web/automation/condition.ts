@@ -21,6 +21,7 @@ export interface ConditionPorts {
     about: object;
     /** For conditions that this dialog cannot show. */
     advanced(): void;
+    signal?: AbortSignal;
 }
 const kindOf = (schema: Schema | undefined) => schema?.enum ? "choice" : Array.isArray(schema?.type) ? schema.type[0] : schema?.type;
 const readable = (s: Source) => s.path !== "event.id" && s.path !== "project" && (["choice","string","number","integer","boolean"] as unknown[]).includes(kindOf(s.schema));
@@ -39,7 +40,7 @@ interface Left { ai: boolean; phrase: string; tests: Comparison[] }
 const leftBy = new WeakMap<object,Map<string,Left>>();
 
 /** Asks when something is done. Nobody has to write a value or a rule by its name. */
-export function askCondition(title: string, {judge,none = "아직 비교할 값이 없습니다. 먼저 AI에게 맡기는 블록을 추가하세요.",now,from,words,about,advanced}: ConditionPorts): Promise<Condition | undefined> {
+export function askCondition(title: string, {judge,none = "아직 비교할 값이 없습니다. 먼저 AI에게 맡기는 블록을 추가하세요.",now,from,words,about,advanced,signal}: ConditionPorts): Promise<Condition | undefined> {
     const usable = from.filter(readable), written0 = now?.when ?? [];
     const kept = leftBy.get(about) ?? new Map<string,Left>(), name = JSON.stringify([title,judge,now,usable.map(s => s.path)]), left = kept.get(name);
     leftBy.set(about,kept);
@@ -108,5 +109,5 @@ export function askCondition(title: string, {judge,none = "아직 비교할 값�
         }
         return [h("form",{method:"dialog",onsubmit(event: SubmitEvent) { event.preventDefault(); done(); }},h("div",{class:"ui-stack"},judge !== undefined && which.root,said.root,list),problem,
             h("div",{class:"ui-actions end"},button("취소",() => close()),button("확인",undefined,{kind:"main",submit:true})))];
-    },{wide:true,draft:() => keep => { if (keep && present) kept.set(name,present()); }});
+    },{wide:true,signal,draft:() => keep => { if (keep && present) kept.set(name,present()); }});
 }

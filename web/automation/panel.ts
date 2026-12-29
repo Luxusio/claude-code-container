@@ -35,7 +35,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     let rules: RuleSummary[] = [], listed = false, projects: {id: string; name: string}[] = [], catalog: Catalog | undefined;
     /** What the fields offer, and the project it belongs to. */
     let choices = noChoices, choicesOf: string | undefined;
-    let work: Work | undefined, view: View = "edit", run: string | undefined, importing = false;
+    let work: Work | undefined, view: View = "runs", run: string | undefined, importing = false;
     /** The rule that the user chose, until it was read. What finishes meanwhile must not take its place. */
     let opening: {id: string} | undefined;
     let editor: {dispose(): void; show?(problems: Problem[]): void; renew?(): void; follow?(): void} | undefined, hook: {show(): void} | undefined;
@@ -63,10 +63,15 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     /** Where there is no room for both, only one of the list and the opened thing is shown. */
     const split = h("div",{class:"auto-split",data:{show:"list"}},side,main);
     root.replaceChildren(h("div",{class:"auto"},split));
-    /** Drawings for an answer that came while the user presses something. What is drawn anew under a press never gets the click. */
+    /** Drawings for an answer that came while the user presses something or holds a menu open. What is drawn anew under a press never gets the click. */
     const waits: (() => void)[] = [];
-    const pressed = pressing(split,() => { if (!pressed()) for (const draw of waits.splice(0)) draw(); });
-    const calm = (draw: () => void) => { if (pressed()) waits.push(draw); else draw(); };
+    const openMenu = () => !!split.querySelector(".ui-menu:popover-open");
+    const flush = () => { if (!disposed && !pressed() && !openMenu()) for (const draw of waits.splice(0)) draw(); };
+    const pressed = pressing(split,flush);
+    split.addEventListener("toggle",event => {
+        if ((event as ToggleEvent).newState === "closed") setTimeout(flush);
+    },true);
+    const calm = (draw: () => void) => { if (pressed() || openMenu()) waits.push(draw); else draw(); };
     const released = () => new Promise<void>(calm);
     const show = (part: "list" | "main") => { split.dataset.show = part; };
     /** What a block is called, also in its runs and in the preview. */
@@ -90,20 +95,14 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     });
     const actions = ruleActions({app,head:{...head,draw:drawHead},question,onScreen,used:() => used,listed:() => rules.map(r => r.id),stored,showProblems,started,
         renewed,moved:w => { calm(() => { if (onScreen(w)) hook?.show(); }); },removed,replaced:rule => { void open(rule); },list,refresh,failed});
-    const history = runHistory(body,{app,title,startedBy,named:() => !!catalog,again:() => draw(false),open:id => choose("runs",id),released,failed});
+    const history = runHistory(body,{app,title,startedBy,named:() => !!catalog,again:() => draw(false),open:id => choose("runs",id),released,failed,ask:question.next});
 
     function drawOrigin() {
         const w = work, rule = w?.rule;
         if (w?.gone) return origin.replaceChildren(notice({kind:"state",title:"다른 곳에서 이 자동화를 삭제했습니다",text:"여기서 바꾼 내용은 더 이상 저장할 수 없습니다."},
             {next:{label:"자동화 목록 보기",run:toList}}));
         origin.replaceChildren(w?.theirs ? notice({kind:"state",title:"다른 곳에서 이 자동화를 바꿨습니다",text:"아직 저장하지 않은 내 변경이 있습니다. 어느 내용을 쓸지 고르세요."},
-            {next:[{label:"저장된 내용으로 바꾸기",run:() => leave(() => { if (w.theirs && onScreen(w)) replace(w.theirs); })},{label:"내 내용으로 저장",run() {
-                if (!w.theirs) return;
-                w.rule = w.theirs;
-                w.theirs = undefined;
-                drawHead();
-                return actions.save(w);
-            }}]}) : "",w && rule && madeByAgent(rule,{off:() => actions.enable(w,rule,false),remove:() => actions.remove(w,rule),
+            {next:[{label:"저장된 내용으로 바꾸기",run:() => leave(() => { if (w.theirs && onScreen(w)) replace(w.theirs); })},{label:"내 내용으로 저장",run:() => w.theirs ? actions.save(w,w.theirs) : undefined}]}) : "",w && rule && madeByAgent(rule,{off:() => actions.enable(w,rule,false),remove:() => actions.remove(w,rule),
             undo:() => leave(() => { void actions.undo(w,rule); })}) || "",rule && newerOf(rule,prepared,use) || "");
     }
     const replace = (rule: RuleDetail) => openWork({rule,name:rule.name,project:rule.project,draft:structuredClone(rule.definition ?? blank()),problems:rule.problems},view);
@@ -387,6 +386,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     }
 
     function choose(next: View, opened?: string) {
+        question.end();
         // Among the runs the history finds the place itself, because they come later.
         const back = next === "runs" && (view === "runs" || !work) ? undefined : keepPlace(main,() => run === undefined && head.root.querySelector<HTMLElement>("[role=tab][aria-selected=true]") || head.root);
         view = next;
@@ -450,7 +450,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
                 lacks:() => w.draft.trigger.type.startsWith("issue.") && ground.connections === 0 ? "연결 필요: 설정의 연동에서 이슈 서비스를 연결하세요" : undefined,
                 ran:() => rules.find(r => r.id === w.rule?.id)?.last !== undefined,skills:async project => (await app.request<{skills: Skill[]}>("pluginSkills",project ? {project} : {})).skills,
                 moved,open:panel => app.open(panel),advanced:() => { void turnTo("edit"); },history:() => choose("runs"),preview:() => { void turnTo("preview"); },
-                keep:w => actions.keep(w),apply:w => actions.apply(w),attempt:w => actions.attempt(w),failed});
+                keep:w => actions.keep(w),apply:w => actions.apply(w),attempt:w => actions.attempt(w),ask:question.next,failed});
             return body.replaceChildren(shown.root,webhook.root);
         }
         body.replaceChildren(webhook.root,catalog ? form : loading(undefined,"form"));
@@ -475,8 +475,12 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         const [page,links] = await Promise.all([app.request("pageOptions").catch(() => undefined),
             app.request<{connections: unknown[]; mapping: {solutions: unknown[]}}>("integrationState").catch(() => undefined)]);
         if (disposed) return;
-        ground = {environment:ground.environment,tool:page?.defaultTool === "codex" ? "codex" : "claude",...(links ? {connections:links.connections.length,solutions:links.mapping.solutions.length} : {})};
-        drawAsking();
+        ground = {
+            ...ground,
+            ...(page ? {tool:page.defaultTool === "codex" ? "codex" : "claude"} : {}),
+            ...(links ? {connections:links.connections.length,solutions:links.mapping.solutions.length} : {}),
+        };
+        if (page || links) drawAsking();
     }
     let reading = Promise.resolve();
     function refresh() { return reading = read(); }
@@ -533,9 +537,11 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
     const stopAccounts = app.onEvents(["account.changed"],() => { offers.forgetAccounts(); stale = true; });
     function update() {
         if (!visible) return;
-        // The place in an answer that is being typed must not be lost.
+        // The place in an answer that is being typed, or an open menu/select, must not be lost.
         const at = document.activeElement;
-        if (view === "runs" && at instanceof HTMLElement && body.contains(at) && (at.matches("input:not([type=checkbox],[type=radio],[type=file]),textarea") || at.isContentEditable || at.ariaExpanded === "true" || !!at.closest(".ui-menu:popover-open"))) timer = setTimeout(update,1000);
+        const inRuns = (view === "runs" || !work) && at instanceof HTMLElement && body.contains(at)
+            && (at.matches("input:not([type=checkbox],[type=radio],[type=file]),textarea") || at.isContentEditable || at.ariaExpanded === "true" || !!at.closest(".ui-menu:popover-open"));
+        if (inRuns || openMenu() || at instanceof HTMLElement && head.root.contains(at) && at.ariaExpanded === "true") timer = setTimeout(update,1000);
         else void refresh();
     }
     /** Another page leads to a new rule, one rule or one run. */
@@ -563,6 +569,7 @@ export const mount: PanelModule["mount"] = (root, app: App, scope) => {
         dirty,
         dispose() {
             disposed = true;
+            waits.length = 0;
             ending.abort();
             asking?.dispose?.();
             ended(work);
