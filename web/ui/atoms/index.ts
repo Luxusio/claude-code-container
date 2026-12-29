@@ -13,3 +13,4 @@ export { setTip } from "./tip";
 export { meter } from "./meter";
 export { time, timeText } from "./time";
 export { toggle } from "./toggle";
+export { restFocus } from "./rest";
