@@ -362,6 +362,10 @@ it("lets the user leave the end of a conversation in small steps while more is d
     talk.setVisible(true); draw();
     const log = Object.assign(root.all.find(e => e.attributes.get("role") === "log")!,{scrollHeight:1000,clientHeight:400,scrollTop:600,childElementCount:1}), to = (top: number, ...events: string[]) => { log.scrollTop = top; for (const e of events) log.dispatchEvent(new Event(e)); };
     draw(); to(600,"scroll","scrollend");
+    draw(); expect(log.scrollTop,"nothing moves at the end").toBe(600);
+    // Drawn between the movement and its event.
+    to(570); draw(); expect(log.scrollTop).toBe(570); to(600,"scroll","scrollend");
+    to(599,"scroll"); draw(); expect(log.scrollTop).toBe(599); to(600,"scroll","scrollend");
     to(580,"scroll"); draw(); expect(log.scrollTop).toBe(580);
     to(300,"scroll","scrollend"); draw(); expect(log.scrollTop).toBe(300);
     // Back near the end it follows again, and a small nudge does not end that.
