@@ -169,3 +169,10 @@ it("lists the codes without a text of their own", () => {
     expect(Object.values(codes).flat().filter(code => !onlyInLog.includes(code) && code !== "aborted" && kindOf(code) !== "defect" && !hasText(code)).sort()).toEqual(withoutText);
     expect(withoutText.length).toBeLessThanOrEqual(76);
 });
+
+it("says the one reason why a folder cannot be disconnected", () => {
+    const refused = (code: string, message: string) => explain(new RequestError(code,message,undefined,{action:"checkoutDisconnect"}))?.text;
+    expect(refused("in-use","End the sessions in this folder first.")).toBe("이 폴더에서 실행 중인 세션을 먼저 종료하세요.");
+    expect(refused("in-use","이 폴더에서 세션이 시작되고 있습니다. 먼저 끝내세요.")).toBe("이 폴더에서 세션이 시작되고 있습니다. 먼저 끝내세요.");
+    expect(refused("last-folder","Archive the project instead of removing its last folder.")).toMatch(/^프로젝트의 마지막 폴더라 .*보관하세요\.$/);
+});

@@ -32,12 +32,14 @@ describe("the screens that people look at", () => {
         expect(await local.list("p","s1")).toEqual({screens:[],reason:"local"});
     });
     it("says that a session has ended, and refuses only one that does not exist", async () => {
-        const refs = {environment:"docker",profile:"default"}, list = vi.fn();
-        const {actions} = liveFeature({list,connect:vi.fn()},vi.fn())({sessions:{list:async () => ({sessions:[{id:"s1",source:"ccc",state:"ended",refs}]})}} as never);
-        const ask = (session: string) => (actions!.liveList.run as (params: object) => Promise<unknown>)({project:"p",session});
-        expect(await ask("s1")).toEqual({screens:[],reason:"ended"});
-        await expect(ask("s2")).rejects.toMatchObject({code:"not-found"});
+        const refs = {environment:"docker",profile:"default"}, list = vi.fn(async () => []);
+        const ask = (state: string, session = "s1") => (liveFeature({list,connect:vi.fn()},vi.fn(async () => ({})) as never)({projects:{resolve:() => ({checkout:{path:"/p"}})},
+            sessions:{list:async () => ({sessions:[{id:"s1",source:"ccc",state,refs}]})}} as never).actions!.liveList.run as (params: object) => Promise<unknown>)({project:"p",session});
+        for (const state of ["exited","lost"]) expect(await ask(state)).toEqual({screens:[],reason:"ended"});
+        await expect(ask("exited","s2")).rejects.toMatchObject({code:"not-found"});
         expect(list).not.toHaveBeenCalled();
+        // Nobody knows whether it still runs, so its container is asked.
+        expect(await ask("unknown")).toEqual({screens:[]});
     });
     it("does not open a screen of another session", async () => {
         listed = [screen("a",{session:"s2"})];

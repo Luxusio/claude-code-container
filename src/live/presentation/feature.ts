@@ -15,7 +15,8 @@ export const liveFeature = (screens = {list:listScreens,connect:connectScreen}, 
         async place(project,id) {
             const found = (await sessions.list(project)).sessions.find(s => s.id === id);
             if (!found || found.source !== "ccc") throw new ServerError("not-found","Refresh the session list.");
-            if (found.state !== "running") return "ended";
+            // `unknown`: the program of the terminals does not answer, and the session may well run.
+            if (found.state === "exited" || found.state === "lost") return "ended";
             const {environment,profile,cwdRef} = found.refs;
             if (environment !== "docker") return "local";
             const root = projects.resolve(project,cwdRef).checkout.path;
