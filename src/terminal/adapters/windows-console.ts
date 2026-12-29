@@ -16,6 +16,8 @@ const library = "conpty.node", consoleFiles = ["conpty/conpty.dll","conpty/OpenC
 const wrapsAgain = 21376;
 /** How long the output is silent before a terminal whose program has ended is closed. node-pty does the same for the console of Windows. */
 const silentMs = 1000;
+/** After this time it is closed all the same. A program that the shell left behind can go on printing for ever. */
+const lastWordsMs = 5000;
 
 let found: {folder: string; files: string[]} | undefined;
 /** What node-pty has for this computer. It is looked for once, because npm can replace the files while the owner runs. */
@@ -78,10 +80,11 @@ interface Agent {
     _$onProcessExit(code: number): void;
 }
 let ends = false;
-/** Two things that node-pty 1.1.0 for Windows does at the end of a terminal.
+/** Three things that node-pty 1.1.0 for Windows does at the end of a terminal.
  *  With the console of Windows it asks a further program which processes use that console. That program opens a visible console window, and if
  *  it does not answer, node-pty ends whatever has the number of the shell five seconds later. Closing the console already ends every
  *  process in it, and `hangUp` looks after the shell. So nobody asks.
+ *  With either console it waits for as long as something is printed, also by a program that the ended shell left behind.
  *  With the newer console it waits until the last program in it has ended, also when that is a server which the ended shell left behind,
  *  and it keeps the thread that read the output. */
 export function endLikeOtherTerminals() {
@@ -91,8 +94,12 @@ export function endLikeOtherTerminals() {
     agent._getConsoleProcessList = () => Promise.resolve([]);
     agent._$onProcessExit = function(code) {
         exited.call(this,code);
-        if (!this._useConptyDll) return;
         const output = this._outSocket, reader = this._conoutSocketWorker, close = () => { output.destroy(); };
+        if (!output.destroyed) {
+            const limit = setTimeout(close,lastWordsMs);
+            output.once("close",() => { clearTimeout(limit); });
+        }
+        if (!this._useConptyDll) return;
         let timer = setTimeout(close,silentMs);
         output.on("data",() => {
             clearTimeout(timer);

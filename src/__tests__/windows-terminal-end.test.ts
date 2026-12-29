@@ -41,3 +41,14 @@ it.runIf(process.platform === "win32")("tells an end by Ctrl+C like other system
     open(["/d","/c","exit","-1073741510"],ended);
     await vi.waitFor(() => expect(ended).toHaveBeenCalledWith(130),{timeout:20000});
 },30000);
+
+it.runIf(process.platform === "win32")("tells the end of a shell although a program that it left behind goes on printing, and takes another size meanwhile", async () => {
+    const ended = vi.fn(), script = join(home,"noise.cjs"), batch = join(home,"noise.cmd");
+    writeFileSync(script,"setInterval(() => { console.log('noise'); },100); setTimeout(() => process.exit(),30000);");
+    writeFileSync(batch,`@start "" /b "${process.execPath}" "${script}"\r\n@ping -n 3 127.0.0.1 >nul\r\n@exit 0\r\n`);
+    const shell = open(["/d","/c",batch],ended);
+    await vi.waitFor(() => { expect(alive(shell.pid)).toBe(false); },{timeout:20000});
+    expect(ended).not.toHaveBeenCalled();
+    shell.resize(100,30);
+    await vi.waitFor(() => { expect(ended).toHaveBeenCalledWith(0); },{timeout:8000});
+},60000);
