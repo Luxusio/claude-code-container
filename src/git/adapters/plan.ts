@@ -28,7 +28,9 @@ export interface Surroundings {
     disconnecting(repo: Repository, path: string): Promise<() => string | undefined>;
 }
 export type Of<K extends Request["kind"]> = Extract<Request,{kind: K}>;
-export interface Context { repo: Trusted<Repository>; now: Snapshot; around: Surroundings; signal?: AbortSignal }
+export interface Context { repo: Trusted<Repository>; now: Snapshot; around: Surroundings; signal?: AbortSignal;
+    /** Only a look before the change itself follows at once, which then asks everything. What takes long and can only refuse is left to that. */
+    direct?: boolean }
 
 export const plan = (ids: Preview["ids"], facts: Preview["facts"], run: () => Promise<Outcome>, {blocked,...more}: Partial<Preview> = {}): Plan =>
     blocked ? {preview:{ids,facts,warnings:[],...more,blocked}} : {preview:{ids,facts,warnings:[],...more},run};
@@ -94,7 +96,9 @@ export async function merged<T>(repo: Repository, args: string[], use: (tree: st
     const folder = temporaryPlace("merge");
     try {
         const env = {GIT_OBJECT_DIRECTORY:folder,GIT_ALTERNATE_OBJECT_DIRECTORIES:join(repo.commonDir,"objects")};
-        const {code,out} = await read(repo,["merge-tree","--write-tree","--no-messages","-z",...args],{codes:[0,1,128,129],limit:64 * 1024 * 1024,timeout:15000,env});
+        const {code,out} = await read(repo,["merge-tree","--write-tree","--no-messages","-z",...args],{codes:[0,1,128,129],limit:64 * 1024 * 1024,timeout:15000,env,
+            // Nobody needs the folder after a loss of power, and on Windows and a Mac Git would wait for the disk after each file in it.
+            config:["core.fsync=none"]});
         if (code !== 0 && code !== 1) return undefined;
         const [tree,...entries] = out.toString("utf8").split("\0").filter(Boolean);
         return await use(tree,[...new Set(entries.map(entry => entry.slice(entry.indexOf("\t") + 1)))],env,entries.map(entry => entry + "\0").join(""));

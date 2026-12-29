@@ -233,10 +233,11 @@ async function waitingSubmodules(repo: Repository, rows: Unseen[]) {
     return new Set(found.filter((_,i) => behind[i]).map(row => row.id));
 }
 /** Where the user has told Git to send a branch. An address in place of a name is nothing that the panel can show. */
-export function pushRemote({settings}: Repository, branch: string, names: string[]) {
-    const name = lastValue(settings,"branch." + branch + ".pushremote") ?? lastValue(settings,"remote.pushdefault");
+export function pushRemote(repo: Repository, branch: string, names: string[]) {
+    const name = pushName(repo,branch);
     return name !== undefined && names.includes(name) ? name : undefined;
 }
+const pushName = ({settings}: Repository, branch: string) => lastValue(settings,"branch." + branch + ".pushremote") ?? lastValue(settings,"remote.pushdefault");
 export const remoteNames = async (repo: Repository) => (await text(repo,["remote"])).split("\n").filter(Boolean);
 
 /** Adds what identifies the present content of each row. */
@@ -299,7 +300,9 @@ export async function snapshot(repo: Repository, again = 3): Promise<Snapshot> {
             if (code[1] !== ".") add("unstaged",code[1],code[1] === "R" || code[1] === "C" ? from : undefined);
         }
     }
-    const waiting = await waitingSubmodules(repo,rows), sent = status.branch ? pushRemote(repo,status.branch,await remoteNames(repo)) : undefined;
+    const waiting = await waitingSubmodules(repo,rows),
+        // Few have such a setting, and every look at the folder would ask for the names.
+        sent = status.branch && pushName(repo,status.branch) !== undefined ? pushRemote(repo,status.branch,await remoteNames(repo)) : undefined;
     const changes = (await identify(repo,rows)).map(row => waiting.has(row.id) ? {...row,behind:true} : row), running = surviving(repo.commonDir)?.cwd === repo.cwd, {untrusted} = repo;
     const active = await operation(repo,status.branch);
     const refsHash = digest(refs.out,config,status.head,status.branch);

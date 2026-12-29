@@ -107,14 +107,16 @@ export function commandsIn({own,user}: Settings): Setting[] {
     return [...found.values()];
 }
 
-const known = new Map<string,{state: string; paths: string[]}>();
+const known = new Map<string,{state: string; paths: Promise<string[]>}>();
 /** Submodules in the index of a working tree. */
 async function submodulesOf(cwd: string, gitDir: string) {
     const state = await fileState(gitDir,"index"), last = known.get(gitDir);
     if (last?.state === state) return last.paths;
-    const rows = (await answer({cwd},["ls-files","--stage","-z"],{limit:1024 * 1024 * 1024,timeout:60000})).split("\0");
-    const paths = rows.filter(row => row.startsWith("160000 ")).map(row => row.slice(row.indexOf("\t") + 1));
+    // After a change several questions come at once, and one list is enough for them.
+    const paths = answer({cwd},["ls-files","--stage","-z"],{limit:1024 * 1024 * 1024,timeout:60000})
+        .then(list => list.split("\0").filter(row => row.startsWith("160000 ")).map(row => row.slice(row.indexOf("\t") + 1)));
     known.set(gitDir,{state,paths});
+    paths.catch(() => { if (known.get(gitDir)?.paths === paths) known.delete(gitDir); });
     return paths;
 }
 function suspicious(common: string) {

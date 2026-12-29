@@ -93,11 +93,11 @@ export async function held(repo: Repository, all: Target[]) {
     await Promise.all(Array.from({length:16},async () => { for (let path; (path = open.pop()) !== undefined;) if (await isHeld(join(repo.cwd,path))) found.push(path); }));
     return found.sort();
 }
-/** Stops a change that would destroy the only copy of a file. `kept`: this change stores that file itself. */
-export async function protect(repo: Repository, all: Target[], kept?: (path: string) => boolean) {
+/** Stops a change that would destroy the only copy of a file. `kept`: this change stores that file itself. `direct`: see `Context`. */
+export async function protect(repo: Repository, all: Target[], kept?: (path: string) => boolean, direct = false) {
     const files = (await replaced(repo,all)).filter(path => !kept?.(path));
     if (files.length) return blocked("overwrites","Git에 저장되지 않은 파일을 덮어쓰게 됩니다. 먼저 다른 곳으로 옮기거나 이름을 바꾸세요: " + names(files));
-    const busy = await held(repo,all);
+    const busy = direct ? [] : await held(repo,all);
     return busy.length ? blocked("files-open","다른 프로그램이 열고 있어 바꿀 수 없는 파일이 있습니다. 그 프로그램에서 닫은 뒤 다시 시도하세요: " + names(busy)) : undefined;
 }
 
