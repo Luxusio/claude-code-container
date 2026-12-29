@@ -170,7 +170,7 @@ export class Folder {
         this.missed = false;
     }
     /** `listed`: folders or sessions of the project may be different. `touched`: this repository is. `how`: what to do about it now, see `askedBy`. */
-    news(listed: boolean, touched: boolean, how: ReturnType<typeof askedBy> = touched ? "look" : undefined) {
+    news(listed: boolean, touched: boolean, how: ReturnType<typeof askedBy>) {
         this.stale ||= listed || touched;
         if (!this.visible) return;
         if (listed) {
