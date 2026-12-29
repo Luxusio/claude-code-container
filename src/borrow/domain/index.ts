@@ -10,7 +10,7 @@ export const actions = ["tap","type","key","choose","scroll","back","answer"] as
 /** `ref`: a place of the page as `see` named it. `text`: what to type, the key, the option, "up" or "down", "yes" or "no". */
 export interface Step { do: typeof actions[number]; ref?: string; text?: string }
 /** One step as the user sees it before they decide. `at`: its place in a picture, in percent. */
-export interface Planned { do: Step["do"]; name?: string; text?: string; at?: {picture: number; x: number; y: number; width: number; height: number} }
+export interface Planned { do: Step["do"]; name?: string; text?: string; /** The words of its row, which tell one ‘담기’ from the next. */ row?: string; /** The site of the part of the page where it happens, if it is another one. */ site?: string; at?: {picture: number; x: number; y: number; width: number; height: number} }
 
 /** Undefined for what is no address of a web page. A user name in it could make another site look like the one that is meant. */
 export function siteOf(address: string): string | undefined {
@@ -41,6 +41,7 @@ export function isClipboard(key: string) {
 
 /** Looking around changes nothing, so nobody is asked. */
 export const isLooking = (steps: Step[]) => steps.every(s => s.do === "scroll");
+const asking = new Set<Step["do"]>(["tap","key","choose","back","answer"]);
 const needsRef = new Set<Step["do"]>(["tap","type","choose"]), needsText = new Set<Step["do"]>(["type","key","choose","scroll","answer"]);
 /** Why these steps cannot be carried out, whatever the page shows. */
 export function wrongIn(steps: Step[]): string | undefined {
@@ -49,6 +50,7 @@ export function wrongIn(steps: Step[]): string | undefined {
         if (needsRef.has(action) && !ref) return where + action + " needs the ref of a place on the page.";
         if (needsText.has(action) && text === undefined) return where + action + " needs text.";
         if (action === "scroll" && text !== "up" && text !== "down") return where + "scroll goes \"up\" or \"down\".";
+        if (action === "answer" && steps[i - 1] && !asking.has(steps[i - 1].do)) return where + "an answer comes first, or right after the step that makes the page ask.";
         if (action === "answer" && text !== "yes" && text !== "no") return where + "answer is \"yes\" or \"no\".";
     }
     return undefined;

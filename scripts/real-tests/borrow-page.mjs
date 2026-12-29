@@ -90,6 +90,7 @@ await sandbox(async ({serve,home,env}) => {
         assert.ok(seen.text.includes("홍길동 님"),"the sign-in is still there");
         assert.ok(cookies.every(c => c === "who=kim"));
         assert.ok(!JSON.stringify(seen).includes("who=kim"));
+        await ui.getByText("브라우저를 AI에게 빌려준 상태입니다.").waitFor();
         const ref = name => new RegExp('"' + name + '"[^\\n]*\\[ref=(\\w+)\\]').exec(seen.text)[1];
         const act = one.tool("borrowed_act",{reason:"메모가 저장되는지 확인합니다.",steps:[{do:"type",ref:ref("배송 메모"),text:"문 앞에 놓아 주세요"},{do:"tap",ref:ref("메모 저장")}]});
         await ui.locator(".borrow-shot img[src]").waitFor();

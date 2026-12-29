@@ -6,17 +6,17 @@ import { createBorder, placeOf } from "./border.js";
 const navigationMs = 30_000, stepMs = 10_000, lookMs = 15_000, settleMs = 3000;
 const longest = 60_000;
 /** What a place is, so that a yes counts for this place only. */
-interface Place { name: string; kind: string; /** What tells it from others like it: the words of its row or card. */ row: string; /** What the user reads with it: also those of its form or dialog. */ around: string }
+interface Place { name: string; /** What a list without a name shows now. */ now?: string; kind: string; /** What tells it from others like it: the words of its row or card. */ row: string; /** What the user reads with it: also those of its form or dialog. */ around: string }
 type Spot = ElementHandle<Element>;
-interface Fixed { step: Step; element?: Spot; place?: Place; /** A key goes where this step was. */ after?: Fixed }
+interface Fixed { step: Step; element?: Spot; place?: Place; /** Of the part of the page that it is in, if that is of another site. */ site?: string; /** A key goes where this step was. */ after?: Fixed }
 
 /** Runs in the page. */
 function describe(element: Element): Place {
     // Nothing has the focus.
     if (element === document.body || element === document.documentElement) return {name:"",kind:"",row:"",around:""};
-    const labels = (element as HTMLInputElement).labels, text = (e: Element) => (e as HTMLElement).innerText?.trim() ?? "";
+    const isList = element instanceof HTMLSelectElement, labels = (element as HTMLInputElement).labels, text = (e: Element) => (e as HTMLElement).innerText?.trim() ?? "";
     const by = element.getAttribute("aria-labelledby")?.split(/\s+/).map(id => document.getElementById(id)).filter(e => e !== null).map(text).join(" ");
-    const name = by || element.getAttribute("aria-label") || (labels?.length ? text(labels[0]) : "") || text(element) || element.getAttribute("placeholder") || element.getAttribute("title") || element.querySelector("img[alt]")?.getAttribute("alt") || element.getAttribute("alt")
+    const name = by || element.getAttribute("aria-label") || (labels?.length ? text(labels[0]) : "") || (isList ? "" : text(element)) || element.getAttribute("placeholder") || element.getAttribute("title") || element.querySelector("img[alt]")?.getAttribute("alt") || element.getAttribute("alt")
         || (element instanceof HTMLInputElement && ["submit","button","reset"].includes(element.type) ? element.value : "");
     const parents: Element[] = [], called = (e: Element) => e.getAttribute("aria-label") + "\n" + text(e);
     for (let e = element.parentElement; e && e !== document.body; e = e.parentElement) parents.push(e);
@@ -30,7 +30,12 @@ function describe(element: Element): Place {
     // Each holds the ones before it, so the last one that counts says it all.
     const row = Math.max(parents.findIndex(e => e.matches("tr,li,article,[role=row],[role=listitem],[role=article]")),twins.length ? parents.filter(e => !twins.some(t => e.contains(t))).length - 1 : -1);
     const around = Math.max(row,parents.findIndex(e => e.matches("form,dialog,[role=dialog],[role=alertdialog]")),parents.findIndex(says));
-    return {name:name.replace(/\s+/g," ").slice(0,200),kind:[element.tagName,element.getAttribute("role"),element.getAttribute("type"),element.getAttribute("href"),element.getAttribute("formaction")].join(" "),row:row < 0 ? "" : text(parents[row]),around:around < 0 ? "" : text(parents[around])};
+    return {name:name.replace(/\s+/g," ").slice(0,200),...(isList ? {now:element.selectedOptions[0]?.label ?? ""} : {}),kind:[element.tagName,element.getAttribute("role"),element.getAttribute("type"),element.getAttribute("href"),element.getAttribute("formaction")].join(" "),row:row < 0 ? "" : text(parents[row]),around:around < 0 ? "" : text(parents[around])};
+}
+/** What is written beside the place, as far as the user can read it at a glance. */
+function rowOf(place?: Place) {
+    const row = place?.row.replace(/\s+/g," ").trim() ?? "", rest = place?.name && row.endsWith(place.name) ? row.slice(0,-place.name.length).trim() : row;
+    return rest && rest.length <= 80 && rest !== place?.name ? {row:rest} : {};
 }
 /** Runs in the page. What a tap in the middle of the element really meets: a button in it, or the innermost thing that has a name. */
 function met(element: Element): Element {
@@ -107,13 +112,12 @@ export function lead(context: BrowserContext, may: May, close: () => Promise<voi
         const pages = context.pages();
         if (tab !== undefined) {
             if (question()) throw new Unfit("The page asks something. Answer it first.");
-            // The numbers are those of the last list, in which the current page came first.
-            const wanted = [current,...pages.filter(p => p !== current)][tab];
+            const wanted = pages.at(tab);
             if (!wanted) throw new Unfit("There is no such tab.");
             current = wanted;
             await current.bringToFront();
         }
-        const page = current, tabs = pages.length > 1 ? {tabs:[page,...pages.filter(p => p !== page)].map((p,i) => i + ": " + border.address(p))} : {};
+        const page = current, tabs = pages.length > 1 ? {tabs:pages.map((p,i) => i + ": " + border.address(p) + (p === page ? " (this one)" : ""))} : {};
         try {
             const asks = questions.get(page);
             if (asks) { border.check(page); return {address:bare(page.url()),title:"",text:"",dialog:asks.message(),...tabs}; }
@@ -122,7 +126,7 @@ export function lead(context: BrowserContext, may: May, close: () => Promise<voi
             return {address:bare(page.url()),title,text:text.length > longest ? text.slice(0,longest) + "\n(cut)" : text,picture,...tabs};
         } catch (error) {
             // Tabs that opened each other can share one program, and that waits for the answer.
-            if (!(error instanceof Elsewhere) && [...questions.keys()].some(p => p !== page)) throw new Unfit("The page does not answer, because another tab asks something and waits. See that tab first: " + tabs.tabs?.filter((_t,i) => i && questions.has([page,...pages.filter(p => p !== page)][i])).join(", "));
+            if (!(error instanceof Elsewhere) && [...questions.keys()].some(p => p !== page)) throw new Unfit("The page does not answer, because another tab asks something and waits. See that tab first: " + tabs.tabs?.filter((_t,i) => pages[i] !== page && questions.has(pages[i])).join(", "));
             throw error instanceof Elsewhere ? new Elsewhere(error.place,tabs.tabs) : error;
         }
     }
@@ -175,13 +179,24 @@ export function lead(context: BrowserContext, may: May, close: () => Promise<voi
         if (!pictures.length && !question()) pictures.push(await shoot());
         return {pictures,at,size:{width,height}};
     }
+    /** The browser can lay a window of its own over the page, such as a warning. That takes the presses, and nobody else says so. */
+    async function reaching(element: Spot | undefined, event: "pointerdown" | "keydown", press: () => Promise<void>) {
+        const came = await element?.evaluateHandle((e,event) => {
+            const seen = {yes:false,page:e.ownerDocument};
+            e.ownerDocument.defaultView?.addEventListener(event,() => { seen.yes = true; },{capture:true,once:true});
+            return seen;
+        },event);
+        await press();
+        // One in a frame of its own has the focus then. A page that is gone was reached.
+        if (await came?.evaluate(s => !s.yes && !s.page.activeElement?.matches("iframe,object,embed")).catch(() => false)) throw new Unfit("The page did not get it. The browser probably shows a window of its own over the page. Ask the user to look at the browser window and close that.");
+    }
     async function carryOut({step,element}: Fixed) {
         const {text = ""} = step;
         switch (step.do) {
-            case "tap": return element!.click({timeout:stepMs});
+            case "tap": return reaching(element,"pointerdown",() => element!.click({timeout:stepMs}));
             case "type": return element!.fill(text,{timeout:stepMs});
             case "choose": { await element!.selectOption({label:text},{timeout:stepMs}); return; }
-            case "key": return current.keyboard.press(text);
+            case "key": return reaching(element,"keydown",() => current.keyboard.press(text));
             case "scroll": return current.evaluate(by => { scrollBy({top:by * innerHeight * 0.8,behavior:"instant"}); },text === "up" ? -1 : 1);
             case "back": { await current.goBack({timeout:navigationMs,waitUntil:"domcontentloaded"}); return; }
             case "answer": { const open = question()!; questions.delete(current); return text === "yes" ? open.accept() : open.dismiss(); }
@@ -213,12 +228,13 @@ export function lead(context: BrowserContext, may: May, close: () => Promise<voi
             if (!element || !frame || !border.isOpen(frame)) throw new Unfit("Step " + (i + 1) + ": the page has no place " + step.ref + " any more. Look again with borrowed_see.");
             const stranger = await strangerIn(element);
             if (stranger) throw new Unfit("Step " + (i + 1) + ": this place has a part of " + stranger + " in it, which the user has not agreed to. Take a smaller place" + (stranger.includes("//") ? ", or ask for it with device_borrow." : "."));
-            fixed.push({step,element,place:await element.evaluate(describe)});
+            const site = placeOf(frame);
+            fixed.push({step,element,place:await element.evaluate(describe),...(site !== placeOf(page.mainFrame()) ? {site} : {})});
         }
         const {pictures,at,size} = await picture(fixed);
         // A key after other steps goes to where the last of them was.
-        for (const one of fixed) if (one.after) { one.element = one.after.element; one.place = one.after.place; const spot = at.get(one.after); if (spot) at.set(one,spot); }
-        const planned = fixed.map((one): Planned => ({do:one.step.do,...(one.place ? {name:one.place.name} : one.step.do === "answer" ? {name:asks} : {}),...(one.step.text === undefined ? {} : {text:one.step.text}),...(at.get(one) ? {at:at.get(one)} : {})}));
+        for (const one of fixed) if (one.after) { one.element = one.after.element; one.place = one.after.place; one.site = one.after.site; const spot = at.get(one.after); if (spot) at.set(one,spot); }
+        const planned = fixed.map((one): Planned => ({do:one.step.do,...(one.place ? {name:one.place.name || one.place.now} : one.step.do === "answer" && one === fixed[0] ? {name:asks} : {}),...rowOf(one.place),...(one.site === undefined ? {} : {site:one.site}),...(one.step.text === undefined ? {} : {text:one.step.text}),...(at.get(one) ? {at:at.get(one)} : {})}));
         return {steps:planned,pictures,size,address,async run() {
             const changed = "The page is not the same any more as when you asked. Look again with borrowed_see.";
             const still = async ({element,place}: Fixed, around: boolean) => !element || await element.evaluate(e => e.isConnected).catch(() => false) && isSame(await element.evaluate(describe),place!,around);
@@ -228,8 +244,9 @@ export function lead(context: BrowserContext, may: May, close: () => Promise<voi
             if (current !== page || page.url() !== address || questions.get(page)?.message() !== asks) return {done:0,stopped:changed};
             if (!questions.has(page)) for (const one of fixed) if (!await still(one,true) || !one.after && !await isThere(one)) return {done:0,stopped:changed};
             for (const [done,one] of fixed.entries()) {
-                if (done && question()) return {done,stopped:askedBy(current,question()!.message())};
+                if (done && question() && one.step.do !== "answer") return {done,stopped:askedBy(current,question()!.message())};
                 if (done && (current !== page || !border.isOpen(page.mainFrame()) || !await still(one,false))) return {done,stopped:changed};
+                if (done && one.step.do === "answer" && !question()) return {done,stopped:"Step " + (done + 1) + ": the page asked nothing."};
                 if (done && !await isThere(one)) return {done,stopped:"Step " + (done + 1) + ": the focus is somewhere else now, so the key was not pressed. Look again with borrowed_see."};
                 // It could have come meanwhile. Where a key goes was asked just now.
                 if (one.element && one.step.do !== "key" && await strangerIn(one.element).catch(() => "")) return {done,stopped:changed};
@@ -246,6 +263,6 @@ export function lead(context: BrowserContext, may: May, close: () => Promise<voi
             if (asks) { questions.delete(current); await asks.dismiss(); }
             await unlessAsked(current.goto(address,{timeout:navigationMs,waitUntil:"load"}));
         },
-        shows:site => current.frames().some(f => placeOf(f) === site),see,plan,log:border.log,close,
+        shows:site => placeOf(current.mainFrame()) === site ? "front" : current.frames().some(f => placeOf(f) === site) ? "part" : undefined,see,plan,log:border.log,close,
     };
 }

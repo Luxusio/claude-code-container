@@ -41,13 +41,15 @@ export function readWindows(said: string): {all: Window[]; front?: Window} | und
 export const meet = (a: Box, b: Box) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
 const system = "com.android.systemui";
 /** Which app the agent may see now, and what lies over it. Throws if the user has not agreed to what is there. */
-export function lookOf({all,front}: NonNullable<ReturnType<typeof readWindows>>, may: May): {app: string; seen: Window[]; over: Window[]} {
-    if (!front || front.app === system) throw new Unfit("The phone is locked, or its notifications are open. Ask the user to unlock it.");
+export function lookOf({all,front}: NonNullable<ReturnType<typeof readWindows>>, may: May): {app: string; seen: Window[]; over: Window[]; all: Window[]} {
+    if (!front) throw new Unfit("The phone does not say which window is in front. Try again in a moment. If it stays so, ask the user to look at the phone.");
+    if (front.app === system) throw new Unfit("The phone is locked, or its notifications are open. Ask the user to unlock it.");
     if (!may(front.app)) throw new Elsewhere(front.app);
     // Through an app that is not opaque the ones behind it can be seen.
     for (const [i,own] of all.entries()) if (may(own.app)) {
-        const behind = all.slice(i + 1).find(w => !may(w.app) && meet(own,w));
+        // A keyboard stays behind a dialog that was opened while somebody typed. The picture has none of it.
+        const behind = all.slice(i + 1).find(w => !may(w.app) && w.kind !== "INPUT_METHOD" && meet(own,w));
         if (behind) throw new Elsewhere(behind.app);
     }
-    return {app:front.app,seen:all.filter(w => may(w.app)),over:all.filter(w => !may(w.app))};
+    return {app:front.app,seen:all.filter(w => may(w.app)),over:all.filter(w => !may(w.app)),all};
 }

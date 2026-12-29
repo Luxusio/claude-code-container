@@ -78,8 +78,8 @@ export function createBorder(may: May) {
     const lines: {site?: string; line: string}[] = [], longestLog = 200;
     /** Pages that held a part of another site since they were opened. */
     const mixed = new WeakSet<Page>();
-    const note = (site: string | undefined, line: string) => { lines.push({site,line:line.replace(/\bhttps?:\/\/[^\s"'<>]+/g,bare).slice(0,1000)}); if (lines.length > longestLog) lines.shift(); };
-    const leftOut = (site: string | undefined) => { if (lines.at(-1)?.line !== unclear) note(site,unclear); };
+    const note = (site: string | undefined, line: string) => { lines.push({site,line:new Date().toLocaleTimeString("en-GB") + " " + line.replace(/\bhttps?:\/\/[^\s"'<>]+/g,bare).slice(0,1000)}); if (lines.length > longestLog) lines.shift(); };
+    const leftOut = (site: string | undefined) => { if (!lines.at(-1)?.line.endsWith(unclear)) note(site,unclear); };
     return {
         check,looking,text,picture,isOpen,note,
         /** A part of another site can run a script of the agreed one. What it wrote knows in which part that was. */

@@ -60,6 +60,9 @@ try {
     pass("notifications are never shown");
 
     await act(phone,{do:"tap",ref:ref(await phone.see(),"Crash")});
+    // It can be told with what is there, or with the app that is in front now.
+    let told = ""; for (let i = 0; i < 10 && !told.includes("crashed"); i++) told += await phone.see().then(v => v.text,error => error.message);
+    assert.match(told,/The app t\.app crashed: [^\n]*boom/);
     assert.match((await phone.log()).join("\n"),/RuntimeException: boom/);
     await shell("settings put system screen_off_timeout 15000; sleep 40");
     assert.match(await shell("dumpsys power | grep mWakefulness="),/Awake/);

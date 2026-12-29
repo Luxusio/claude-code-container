@@ -1,9 +1,9 @@
 # Carries out in a new Windows what an agent asks for. It reads one file for each request from a folder that this Windows cannot change, and answers in another one.
 param([Parameter(Mandatory)][string]$Requests,[Parameter(Mandatory)][string]$Answers)
 $ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.Drawing,UIAutomationClient,UIAutomationTypes
+Add-Type -AssemblyName System.Drawing,System.IO.Compression.FileSystem,WindowsBase,UIAutomationClient,UIAutomationTypes
 Add-Type -ReferencedAssemblies UIAutomationClient,UIAutomationTypes,WindowsBase -TypeDefinition @'
-using System; using System.Windows.Automation; using System.Runtime.InteropServices; using System.Text;
+using System; using System.Collections.Generic; using System.Windows.Automation; using System.Runtime.InteropServices; using System.Text;
 public static class Guest {
     [StructLayout(LayoutKind.Sequential)] public struct Mouse { public int X, Y; public int Data; public uint Flags, Time; public IntPtr Extra; }
     [StructLayout(LayoutKind.Sequential)] public struct Key { public ushort Code, Scan; public uint Flags, Time; public IntPtr Extra; }
@@ -16,7 +16,25 @@ public static class Guest {
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr window, StringBuilder text, int most);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+    delegate bool Each(IntPtr window, IntPtr extra);
+    [DllImport("user32.dll")] static extern bool EnumWindows(Each each, IntPtr extra);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr window);
+    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr window, int how);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
     static Guest() { SetProcessDPIAware(); }
+    // Opened menus and lists are windows of their own. They lie over the window in front and belong to the same program.
+    public static IntPtr[] Above(IntPtr front) {
+        var all = new List<IntPtr>(); uint own, other; GetWindowThreadProcessId(front, out own); bool found = false;
+        EnumWindows(delegate(IntPtr one, IntPtr extra) { if (one == front) { found = true; return false; } GetWindowThreadProcessId(one, out other); if (other == own && IsWindowVisible(one)) all.Add(one); return true; }, IntPtr.Zero);
+        return found ? all.ToArray() : new IntPtr[0];
+    }
+    // Windows lets only the program that had the last input change what is in front. The key means nothing to any program.
+    public static bool Front(IntPtr window) {
+        if (IsIconic(window)) ShowWindow(window, 9);
+        for (int i = 0; i < 20 && GetForegroundWindow() != window; i++) { Keys(new ushort[] { 0xE8 }); SetForegroundWindow(window); System.Threading.Thread.Sleep(50); }
+        return GetForegroundWindow() == window;
+    }
     // Older programs do not say themselves what their parts are. What knows that instead is loaded at the first use, and only if that comes from a program and not from a script.
     // Therefore on a thread of its own, where nothing of the script lies below.
     static void Load() { ClientSettings.RegisterClientSideProviders(new ClientSideProviderDescription[0]); GC.KeepAlive(typeof(Guest)); }
@@ -59,6 +77,36 @@ $ui = [Windows.Automation.AutomationElement]
 $wanted = [Windows.Automation.CacheRequest]::new()
 foreach ($one in $ui::NameProperty,$ui::ControlTypeProperty,$ui::AutomationIdProperty,$ui::BoundingRectangleProperty,$ui::IsEnabledProperty,$ui::IsOffscreenProperty,$ui::HasKeyboardFocusProperty,$ui::IsPasswordProperty,[Windows.Automation.ValuePattern]::ValueProperty) { $wanted.Add($one) }
 $wanted.TreeScope = [Windows.Automation.TreeScope]::Element -bor [Windows.Automation.TreeScope]::Children
+function Get-Chosen($box) {
+    $chosen = @($box.GetCurrentPattern([Windows.Automation.SelectionPattern]::Pattern).Current.GetSelection())
+    if ($chosen.Count) { return [string]$chosen[0].Current.Name }
+}
+function Get-Windows { return @(Get-Process | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero -and $_.MainWindowTitle }) }
+# Nothing says when a program is ready. Its first window does. One without a window is not waited for longer.
+function Wait-Window($before) {
+    $old = [Guest]::GetForegroundWindow()
+    for ($time = [Diagnostics.Stopwatch]::StartNew(); $time.ElapsedMilliseconds -lt 10000; Start-Sleep -Milliseconds 200) {
+        $new = @(Get-Windows | ForEach-Object { $_.MainWindowHandle } | Where-Object { $_ -notin $before })
+        if ($new.Count) { [void][Guest]::Front($new[0]) } elseif ([Guest]::GetForegroundWindow() -in $old,[IntPtr]::Zero) { continue }
+        # What only starts the program, such as a script, has a window that goes at once.
+        Start-Sleep -Milliseconds 600
+        $front = [Guest]::GetForegroundWindow()
+        if ($front -in $new -or (-not $new.Count -and $front -notin $old,[IntPtr]::Zero)) { return }
+    }
+}
+function Select-One($ask) {
+    $type = [Windows.Automation.ControlType]; $walk = [Windows.Automation.TreeWalker]::ControlViewWalker
+    $box = $ui::FromPoint([Windows.Point]::new($ask.x,$ask.y))
+    while ($box -and $box.Current.ControlType -notin $type::ComboBox,$type::List) { $box = $walk.GetParent($box) }
+    if (-not $box) { throw 'There is no list to choose from. Tap it instead.' }
+    $open = $null
+    if ($box.TryGetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern,[ref]$open)) { $open.Expand(); Start-Sleep -Milliseconds 300 }
+    $all = @($box.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.PropertyCondition]::new($ui::ControlTypeProperty,$type::ListItem)))
+    $one = $all | Where-Object { $_.Current.Name.Trim() -eq $ask.text.Trim() } | Select-Object -First 1
+    if ($one) { $one.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select(); Start-Sleep -Milliseconds 100 }
+    if ($open) { try { $open.Collapse() } catch { } }
+    if (-not $one) { throw "There is no option $($ask.text). There are: $(($all | Select-Object -First 50 | ForEach-Object { $_.Current.Name }) -join ', ')" }
+}
 # Everything of one window as flat lines with their depth. The host decides what an agent reads.
 # A long list has thousands that nobody sees. Each has to be asked, and that takes time, so the time ends it too.
 function Read-Window($element,[int]$depth,$lines,$time) {
@@ -69,6 +117,13 @@ function Read-Window($element,[int]$depth,$lines,$time) {
         # A password has none, and Windows refuses to tell it.
         $value = if ($at.IsPassword) { $null } else { try { $own.GetCachedPropertyValue([Windows.Automation.ValuePattern]::ValueProperty,$true) } catch { $null } }
         if ($value -isnot [string]) { $value = $null }
+        # Larger texts and lists to choose from tell it in ways of their own.
+        if (-not $value -and -not $at.IsPassword) {
+            try {
+                if ($at.ControlType -eq [Windows.Automation.ControlType]::ComboBox) { $value = Get-Chosen $element }
+                elseif ($at.ControlType -in [Windows.Automation.ControlType]::Document,[Windows.Automation.ControlType]::Edit) { $value = $element.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(5000) }
+            } catch { }
+        }
         $line = [ordered]@{depth=$depth;kind=($at.ControlType.ProgrammaticName -replace '^ControlType\.','');name=[string]$at.Name;id=[string]$at.AutomationId;value=$value
             left=[int]$box.Left;top=[int]$box.Top;right=[int]$box.Right;bottom=[int]$box.Bottom;isFocused=[bool]$at.HasKeyboardFocus;isOff=(-not $at.IsEnabled);isPassword=[bool]$at.IsPassword}
         $lines.Add($line)
@@ -82,15 +137,20 @@ function Get-Picture {
     return [ordered]@{width=$width;height=$height;data=[Convert]::ToBase64String($out.ToArray())}
 }
 function Invoke-One($ask) {
+    # A place belongs to the window it was seen in. In another one something else lies there.
+    if ($ask.window -and $ask.do -ne 'front' -and $ask.window -ne [string][Guest]::GetForegroundWindow()) { throw 'Another window is in front now, so nothing was done here. Look again with borrowed_see.' }
     switch ($ask.do) {
         'see' {
             $front = [Guest]::GetForegroundWindow(); $lines = [Collections.Generic.List[object]]::new(); $process = [uint32]0; $script:isCut = $false
             [void][Guest]::GetWindowThreadProcessId($front,[ref]$process)
-            if ($front -ne [IntPtr]::Zero) { try { Read-Window ($ui::FromHandle($front)) 0 $lines ([Diagnostics.Stopwatch]::StartNew()) } catch { } }
-            $others = @(Get-Process | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero -and $_.MainWindowHandle -ne $front -and $_.MainWindowTitle } | ForEach-Object { $_.MainWindowTitle })
+            $time = [Diagnostics.Stopwatch]::StartNew()
+            if ($front -ne [IntPtr]::Zero) { foreach ($one in @($front) + [Guest]::Above($front)) { try { Read-Window ($ui::FromHandle($one)) 0 $lines $time } catch { } } }
+            $others = @(Get-Windows | Where-Object { $_.MainWindowHandle -ne $front } | ForEach-Object { [ordered]@{title=$_.MainWindowTitle;window=[string]$_.MainWindowHandle} })
             $name = if ($process) { (Get-Process -Id $process -ErrorAction SilentlyContinue).ProcessName } else { '' }
-            return [ordered]@{app=[string]$name;title=[Guest]::Title($front);lines=$lines.ToArray();others=$others;isCut=$script:isCut;picture=(Get-Picture)}
+            return [ordered]@{app=[string]$name;window=[string]$front;title=[Guest]::Title($front);lines=$lines.ToArray();others=$others;isCut=$script:isCut;picture=(Get-Picture)}
         }
+        'front' { if (-not [Guest]::Front([IntPtr][long]$ask.window)) { throw 'That window did not come to the front. It may be closed.' } }
+        'choose' { Select-One $ask }
         'tap' { [Guest]::Tap($ask.x,$ask.y) }
         'write' { [Guest]::Write($ask.text) }
         'keys' { [Guest]::Keys([uint16[]]@($ask.keys | ForEach-Object { Get-Code $_ })) }
@@ -100,7 +160,8 @@ function Invoke-One($ask) {
             Copy-Item -LiteralPath $ask.from -Destination $file -Force
             if ($ask.name -match '\.zip$') {
                 $folder = $file -replace '\.zip$',''
-                Expand-Archive -LiteralPath $file -DestinationPath $folder -Force
+                if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }
+                [IO.Compression.ZipFile]::ExtractToDirectory($file,$folder)
                 return @{at=$folder;started=$false}
             }
             if ($ask.name -match '\.msi$') {
@@ -108,18 +169,26 @@ function Invoke-One($ask) {
                 if ($code -notin 0,3010) { throw "Windows did not install it. The code of msiexec is $code." }
                 return @{at=$file;started=$false}
             }
+            $before = @(Get-Windows | ForEach-Object { $_.MainWindowHandle })
             Start-Process -FilePath $file -WorkingDirectory (Split-Path $file)
+            Wait-Window $before
             return @{at=$file;started=$true}
         }
         'run' {
             # In a program of its own, so that it can be ended and leaves this one as it was.
             $name = [IO.Path]::GetTempFileName(); $script = $name + '.ps1'; $said = $name + '.txt'
+            # It would not even start, and say so where nobody reads it.
+            $faults = $null; [void][Management.Automation.Language.Parser]::ParseInput($ask.command,[ref]$null,[ref]$faults)
+            if ($faults) { return [ordered]@{text=(@($faults | ForEach-Object { "Line $($_.Extent.StartLineNumber): $($_.Message)" }) -join "`n");code=1} }
             [IO.File]::WriteAllText($script,"`$ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=[Text.UTF8Encoding]::new(`$false); `$global:LASTEXITCODE=0`n& {`n$($ask.command)`n} *>&1 | Out-String -Stream -Width 300 | ForEach-Object { [Console]::WriteLine(`$_) }`nexit `$LASTEXITCODE",[Text.UTF8Encoding]::new($true))
-            $child = Start-Process powershell.exe -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',"`"$script`"" -RedirectStandardOutput $said -WindowStyle Hidden -PassThru
-            $null = $child.Handle
+            $how = [Diagnostics.ProcessStartInfo]::new('powershell.exe',"-NoProfile -ExecutionPolicy Bypass -File `"$script`""); $how.UseShellExecute = $false; $how.CreateNoWindow = $true; $how.RedirectStandardOutput = $true
+            # Windows takes milliseconds for each line that a program writes into a file. So it writes to us, and we write much at once.
+            $child = [Diagnostics.Process]::Start($how); $to = [IO.FileStream]::new($said,'Create','Write','Read',65536); $copied = $child.StandardOutput.BaseStream.CopyToAsync($to)
             $ended = $child.WaitForExit($ask.limit)
             if (-not $ended) { & taskkill.exe /T /F /PID $child.Id *> $null }
-            Start-Sleep -Milliseconds 50
+            # Something that it started and that goes on can still hold the way open.
+            try { [void]$copied.Wait(500) } catch { }
+            $to.Flush()
             $file = [IO.FileStream]::new($said,'Open','Read','ReadWrite,Delete'); $reader = [IO.StreamReader]::new($file,$utf8)
             try { $text = $reader.ReadToEnd() } finally { $reader.Dispose() }
             return [ordered]@{text=if ($text.Length -gt 100000) { $text.Substring($text.Length - 100000) } else { $text };code=if ($ended) { $child.ExitCode } else { $null }}

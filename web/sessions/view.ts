@@ -21,6 +21,7 @@ import { reopens, reopenSession } from "./stop";
 import { createWork } from "./work";
 import { createProjectTalk } from "../threads/view";
 import { createTalk } from "../talk/view";
+import { createLent } from "../borrow/lent";
 import { choose, choice, offer, watchChoice } from "../talk/choice";
 import "./view.css";
 
@@ -74,7 +75,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     const bar = h("div",{class:"bar",hidden:true},about,next), body = h("div",{class:"session-info",hidden:true});
     const path = h("div",{hidden:true}), work = createWork(app);
     const talk = createTalk(app,{terminal:() => { const s = store.session(scope.project,scope.session); if (s) choose(s.id,"terminal"); },changed:() => draw()});
-    const terminal = h("div",{class:"term"},path,bar,work.root,body,talk.own,talk.root,...surface.nodes);
+    const lent = createLent(app), terminal = h("div",{class:"term"},path,bar,work.root,lent.root,body,talk.own,talk.root,...surface.nodes);
     const talks = (s: Session) => s.source === "ccc" && s.mode !== "pipe" && (s.refs.runtime === "claude" || s.refs.runtime === "codex");
     /** The conversation comes first wherever its CLI listens to it. Before that it can ask something that only its terminal shows.
      *  One that ended listens no more. After the page was opened anew its conversation is still what the user wants to see, not the last lines of its program.
@@ -122,6 +123,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         shown = id;
         visit = store.visits();
         terminal.hidden = !scope.session;
+        lent.show(scope.session);
         project.hidden = !!scope.session;
         if (!scope.session || !s) { talk.show(undefined,false); offer(undefined); }
         if (!scope.session) {
@@ -170,6 +172,6 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         setVisible(next) { visible = next; surface.setVisible(next); talk.setVisible(next); if (next) draw(); else threads.setVisible(false); },
         setScope(next) { scope = next; draw(); },
         dirty:() => talk.dirty() || threads.dirty(),
-        dispose() { off(); offChoice(); talk.dispose(); work.dispose(); threads.dispose(); surface.dispose(); },
+        dispose() { off(); offChoice(); lent.dispose(); talk.dispose(); work.dispose(); threads.dispose(); surface.dispose(); },
     };
 };

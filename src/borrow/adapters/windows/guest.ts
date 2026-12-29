@@ -13,7 +13,7 @@ export const inside = {give:"C:\\ccc\\give",take:"C:\\ccc\\take",tools:"C:\\ccc\
 
 const answerMs = 30_000, runMs = 60_000, installMs = 180_000, largest = 60_000_000, mostSaid = 30_000, longest = 40_000;
 const line = z.object({depth:z.number(),kind:z.string(),name:z.string(),id:z.string(),value:z.string().nullable(),left:z.number(),top:z.number(),right:z.number(),bottom:z.number(),isFocused:z.boolean(),isOff:z.boolean(),isPassword:z.boolean()});
-const seen = z.object({app:z.string(),title:z.string(),lines:z.array(line),others:z.array(z.string()),isCut:z.boolean(),picture:z.object({width:z.number(),height:z.number(),data:z.string()})});
+const seen = z.object({app:z.string(),title:z.string(),lines:z.array(line),window:z.string(),others:z.array(z.object({title:z.string(),window:z.string()})),isCut:z.boolean(),picture:z.object({width:z.number(),height:z.number(),data:z.string()})});
 type Line = z.infer<typeof line>;
 const answered = z.union([z.object({ok:z.literal(true),got:z.unknown().optional()}),z.object({ok:z.literal(false),why:z.string()})]);
 const wait = (ms: number) => new Promise<void>(done => { setTimeout(done,ms); });
@@ -39,7 +39,7 @@ export function readLines(all: Line[]): {text: string; places: Map<string,Line>}
 
 /** Leads one new Windows through its folders. */
 export function leadWindows({give,take}: Folders, stop: () => Promise<void>, there = inside.give) {
-    let places = new Map<string,Line>(), size = {width:0,height:0}, over = false;
+    let places = new Map<string,Line>(), others = new Map<string,string>(), front = "", size = {width:0,height:0}, over = false;
     /** Undefined as long as there is none. The file is opened without following links. */
     async function read(name: string): Promise<unknown> {
         const file = await openFile(join(take,name),take).catch((error: unknown) => { if (["ENOENT","EBUSY","EPERM","EACCES"].includes((error as {code?: string}).code ?? "")) return undefined; throw error; });
@@ -71,11 +71,12 @@ export function leadWindows({give,take}: Folders, stop: () => Promise<void>, the
         const point = /^(\d{1,5}),(\d{1,5})$/.exec(ref), place = places.get(ref);
         if (point) return {x:Number(point[1]),y:Number(point[2])};
         if (!place) throw new Unfit("There is no place " + ref + " on the screen. Look again with borrowed_see.");
-        return {x:Math.round((place.left + place.right) / 2),y:Math.round((place.top + place.bottom) / 2)};
+        return {x:Math.round((place.left + place.right) / 2),y:Math.round((place.top + place.bottom) / 2),window:front};
     }
     async function carryOut({do:action,ref,text = ""}: Step) {
         switch (action) {
-            case "tap": await ask({do:"tap",...middle(ref!)}); return;
+            case "tap": await ask(others.has(ref!) ? {do:"front",window:others.get(ref!)} : {do:"tap",...middle(ref!)}); return;
+            case "choose": await ask({do:"choose",...middle(ref!),text}); return;
             case "type":
                 await ask({do:"tap",...middle(ref!)});
                 // Everything that is there. Older programs do not know Control+A.
@@ -84,15 +85,17 @@ export function leadWindows({give,take}: Folders, stop: () => Promise<void>, the
                 await ask(text ? {do:"write",text} : {do:"keys",keys:["Delete"]},answerMs + text.length * 10); return;
             case "key": await ask({do:"keys",keys:text.split("+").map(k => k.trim())}); return;
             case "scroll": await ask({do:"scroll",...(ref ? middle(ref) : {x:Math.round(size.width / 2),y:Math.round(size.height / 2)}),amount:text === "up" ? 480 : -480}); return;
-            default: throw new Unfit("Windows knows tap, type, key and scroll.");
+            default: throw new Unfit("Windows knows tap, type, key, choose and scroll.");
         }
     }
     const device: Device = {
         async see(): Promise<Screen> {
-            const {app,title,lines,others,isCut,picture} = seen.parse(await ask({do:"see"})), found = readLines(lines);
+            const {app,title,window,lines,others:more,isCut,picture} = seen.parse(await ask({do:"see"})), found = readLines(lines);
             ({places} = found);
+            front = window;
+            others = new Map(more.map((o,i) => ["o" + (i + 1),o.window]));
             size = picture;
-            return {app,text:(title ? "Window " + JSON.stringify(title) + "\n" : "No window is in front. Tap by the place in the picture, such as ref \"360,800\".\n") + found.text + (isCut ? "\n(cut: this window has more than CCC can name in time. The picture shows it. Tap by the place in the picture, such as ref \"360,800\".)" : "") + (others.length ? "\nOther windows: " + others.map(o => JSON.stringify(o)).join(", ") : ""),picture:Buffer.from(picture.data,"base64")};
+            return {app,text:(title ? "Window " + JSON.stringify(title) + "\n" : "No window is in front. Tap by the place in the picture, such as ref \"360,800\".\n") + found.text + (isCut ? "\n(cut: this window has more than CCC can name in time. The picture shows it. Tap by the place in the picture, such as ref \"360,800\".)" : "") + (more.length ? "\nOther windows (tap one to bring it to the front): " + more.map((o,i) => JSON.stringify(o.title) + " [ref=o" + (i + 1) + "]").join(", ") : ""),picture:Buffer.from(picture.data,"base64")};
         },
         async act(steps) {
             for (const [done,step] of steps.entries()) {

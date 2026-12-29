@@ -2,6 +2,7 @@ import type { Browser, Phone } from "../../src/borrow/domain/index.js";
 import { testPlace } from "../../src/borrow/domain/index.js";
 import type { PanelModule } from "../app/contract";
 import { failure } from "../app/failure";
+import { rename } from "../app/rename";
 import { createReading } from "../app/reading";
 import { button, details, empty, field, form, h, input, row, section } from "../ui";
 import { texts } from "./words";
@@ -9,7 +10,7 @@ import "./parts/card.css";
 
 /** `missing`: what the user has to do before there is one. */
 interface Fresh { missing?: "android-missing" | "android-image-missing" | "windows-missing"; running: {project: string; session: string; waits?: true}[] }
-interface Holder { project: string; session: string; waits?: true }
+interface Holder { project: string; session: string; has?: true; waits?: true }
 interface Shown extends Browser { holder?: Holder; signingIn?: true }
 type Handy = Omit<Phone,"serial"> & {holder?: Holder}
 
@@ -39,7 +40,7 @@ export const mount: PanelModule["mount"] = (root,app) => {
     async function ask() {
         const address = input({label:"테스트할 사이트 주소",placeholder:"예: example.com"});
         await form({title:"브라우저 추가",about:"borrow",action:"로그인 창 열기",failed:error => failure(app,error),
-            body:[field("테스트할 사이트 주소",address).root,h("p",{class:"ui-quiet"},"새 창이 열리면 사이트에 로그인하세요. 다 되면 여기로 돌아와 ‘로그인 마침’을 누르거나 창을 닫으면 됩니다.")],
+            body:[field("테스트할 사이트 주소",address).root,h("p",{class:"ui-quiet"},"새 창이 열리면 사이트에 로그인하세요. 다 되면 여기로 돌아와 ‘로그인 마침’을 누르거나 창을 닫으면 됩니다. 로그인이 됐는지는 CCC가 알 수 없습니다. 다 못 했으면 나중에 ‘다시 로그인’을 누르세요.")],
             submit:() => change("브라우저 추가","borrowAdd",{address:address.value})});
     }
     async function askPhone() {
@@ -48,10 +49,9 @@ export const mount: PanelModule["mount"] = (root,app) => {
             submit:() => change("휴대폰 추가","borrowAddPhone",{})});
     }
     /** `of`: what a kept yes is about, in the words of the user. */
-    function agreed(agreed: Browser["agreed"], of: (address: string) => string, forget: (project: string) => Promise<unknown>) {
-        const projects = [...new Set(agreed.map(a => a.project))];
-        return !!projects.length && details("항상 허락한 프로젝트 " + projects.length + "개",projects.map(project => row({title:projectName(project),detail:[...new Set(agreed.filter(a => a.project === project).map(a => of(a.address)))].join(", "),
-            actions:[button("허락 취소",() => forget(project).then(() => undefined,app.failed),{kind:"quiet"})]})));
+    function agreed(agreed: Browser["agreed"], of: (address: string) => string, forget: (one: Browser["agreed"][number]) => Promise<unknown>) {
+        return !!agreed.length && details("묻지 않고 빌려주는 곳 " + agreed.length + "개",agreed.map(one => row({title:of(one.address),detail:projectName(one.project) + " 프로젝트",
+            actions:[button("허락 취소",() => forget(one).then(() => undefined,app.failed),{kind:"quiet"})]})));
     }
     const names = new Map<string,string>(), projectName = (id: string) => names.get(id) ?? "프로젝트";
     void app.request("projectList").then(({projects}) => { for (const {id,name} of projects) names.set(id,name); }).catch(() => undefined);
@@ -71,19 +71,20 @@ export const mount: PanelModule["mount"] = (root,app) => {
             holder && button("돌려받기",() => run("돌려받기","borrowTakeBackPhone"),{data:{key:"borrow-back-" + id}}),
             !holder && button("삭제",async () => {
                 if (await app.confirm({title:name + " 휴대폰을 목록에서 뺄까요?",text:"AI가 설치한 앱은 휴대폰에 남습니다. 필요 없으면 휴대폰에서 지우세요.",action:"삭제",danger:true})) await run("삭제","borrowRemovePhone");
-            },{kind:"quiet",data:{key:"borrow-remove-" + id}})]}),agreed(kept,app => app === testPlace ? "AI가 만든 앱" : app,project => run("허락 취소","borrowForgetPhone",{project})));
+            },{kind:"quiet",data:{key:"borrow-remove-" + id}})]}),agreed(kept,app => app === testPlace ? "AI가 만든 앱" : app,one => run("허락 취소","borrowForgetPhone",one)));
     }
     function entry(shown: Shown) {
         const {id,name,holder,signingIn} = shown, run = (about: string, action: string, params = {}) => change(about,action,{browser:id,...params}).then(() => undefined,app.failed);
-        const state = holder ? lent(holder) : signingIn ? {tone:"wait" as const,state:"로그인 중",detail:"열린 창에서 로그인하세요"} : {detail:"빌려줄 수 있음"};
+        const state = holder ? lent(holder) : signingIn ? {tone:"wait" as const,state:"로그인 중",detail:"열린 창에서 로그인하세요"} : {detail:(name === new URL(shown.address).host ? "" : new URL(shown.address).host + " · ") + "빌려줄 수 있음"};
         return h("div",{class:"ui-stack"},row({title:name,...state,data:{browser:id},stacked:true,actions:[
             holder && visit(holder),
             holder && button("돌려받기",() => run("돌려받기","borrowTakeBack"),{data:{key:"borrow-back-" + id}}),
             !holder && signingIn && button("로그인 마침",() => run("로그인 마침","borrowFinish"),{kind:"main",data:{key:"borrow-finish-" + id}}),
             !holder && !signingIn && button("다시 로그인",() => run("다시 로그인","borrowSignIn"),{data:{key:"borrow-in-" + id}}),
+            !holder && button("이름 바꾸기",event => void rename(app,{title:"브라우저 이름 바꾸기",about:id,name,back:event.currentTarget as HTMLElement,submit:async name => { await change("이름 바꾸기","borrowRename",{browser:id,name}); }}),{kind:"quiet",data:{key:"borrow-name-" + id}}),
             !holder && button("삭제",async () => {
                 if (await app.confirm({title:name + " 브라우저를 삭제할까요?",text:"이 브라우저에 저장된 로그인이 이 컴퓨터에서 지워집니다. 사이트의 계정은 그대로입니다.",action:"삭제",danger:true})) await run("삭제","borrowRemove");
-            },{kind:"quiet",data:{key:"borrow-remove-" + id}})]}),agreed(shown.agreed,address => new URL(address).host,project => run("허락 취소","borrowForget",{project})));
+            },{kind:"quiet",data:{key:"borrow-remove-" + id}})]}),agreed(shown.agreed,address => address,one => run("허락 취소","borrowForget",{...one})));
     }
     return reading.panel({});
 };

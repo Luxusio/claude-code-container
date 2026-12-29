@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { emulator } from "../borrow/adapters/android/emulator.js";
+import { leadAndroid } from "../borrow/adapters/android/phone.js";
 import { newestImage } from "../borrow/adapters/android/sdk.js";
 import { readScreen } from "../borrow/adapters/android/screen.js";
 import { withCopy } from "../borrow/adapters/files.js";
@@ -33,6 +34,26 @@ it("reads a screen as lines with a ref for every place, without passwords", () =
     expect(places.get("a3")).toMatchObject({left:0,top:300,right:720,bottom:400});
 });
 
+it("touches a named place only in the window it was seen in, and says what crashed", async () => {
+    const asked: string[] = []; let front = "a1", crash = "";
+    const shell = (command: string) => {
+        if (command.startsWith("uiautomator")) return `<hierarchy rotation="0"><node class="android.widget.Button" text="Delete" clickable="true" bounds="[0,0][20,10]" package="t.app" /></hierarchy>`;
+        if (command.includes("mCurrentFocus")) return "  mCurrentFocus=Window{" + front + " u0 t.app/.Main}\n";
+        if (command.startsWith("logcat -d -b crash")) return crash;
+        if (command.startsWith("input tap")) { asked.push(command); front = "d1"; }
+        if (command.startsWith("pm list")) return asked.includes("put") ? "package:/data/app/x/base.apk=t.app" : "";
+        if (command.startsWith("pm install")) return "Success";
+        return command.startsWith("cmd package") ? "t.app/.Main" : command.startsWith("date") ? "12-29 01:00:00.000" : "";
+    };
+    const device = leadAndroid({shell:async c => shell(c),bytes:async () => Buffer.from("p"),put:async () => { asked.push("put"); },keep:() => Promise.reject(new Error("no")),open:() => Promise.reject(new Error("no")),close:async () => undefined},async () => undefined);
+    await device.install("/tmp/a.apk");
+    await device.see();
+    expect(await device.act([{do:"tap",ref:"a1"},{do:"tap",ref:"a1"}])).toEqual({done:1,stopped:expect.stringContaining("Another window")});
+    expect(await device.act([{do:"tap",ref:"5,5"}])).toEqual({done:1});
+    crash = "Process: t.app, PID: 8\njava.lang.IllegalStateException: empty title\n";
+    expect((await device.see()).text).toMatch(/^The app t\.app crashed: java\.lang\.IllegalStateException: empty title\n/);
+    expect(asked).toEqual(["put","input tap 10 5","input tap 5 5"]);
+});
 const holder = (session: string) => ({project:"p1",session,local:false}), never = new AbortController().signal;
 function setUp(start: (left: AbortSignal) => Promise<void> = async () => undefined, faults: unknown[] = []) {
     const told: string[] = [], notes: string[] = [], ran: string[] = [];

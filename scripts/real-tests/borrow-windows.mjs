@@ -23,6 +23,7 @@ try {
 
     assert.match(await device.run("'한글 ' + (1 + 1); Write-Error 'oh'; cmd /c exit 3"),/한글 2[^]*oh[^]*\[ended with 3\]/);
     assert.match(await device.run("Get-Date -Format yyyy"),/^20\d\d\n\[ended with 0\]$/);
+    assert.match(await device.run("if (1 {"),/Line 1: [^]*\[ended with 1\]$/);
     pass("commands answer with their words and their code");
 
     const program = join(home,"form.ps1"), starter = join(home,"가게 앱.cmd");
@@ -44,6 +45,44 @@ $l = [Windows.Forms.Label]::new(); $l.Text = 'Signed out'; $l.Top = 100; $l.Widt
     await device.act([{do:"key",text:"Alt+F4"}]);
     await until(s => !/Window "가게"/.test(s.text),"Alt+F4 closes it");
     pass("a program of the project is opened, written into, tapped and closed");
+
+    const second = join(home,"list.ps1"), list = join(home,"목록.cmd");
+    writeFileSync(second,"\ufeff" + `Add-Type -AssemblyName System.Windows.Forms; $f = [Windows.Forms.Form]::new(); $f.Text = '목록'; $f.Width = 400; $f.Height = 300
+$c = [Windows.Forms.ComboBox]::new(); $c.AccessibleName = 'Kind'; $c.DropDownStyle = 'DropDownList'; [void]$c.Items.AddRange(@('지출','수입')); $c.SelectedIndex = 0; $c.Top = 60; $l = [Windows.Forms.Label]::new(); $l.Top = 100; $l.Width = 300; $c.Add_SelectedIndexChanged({ $l.Text = 'Now ' + $c.Text })
+$m = [Windows.Forms.MenuStrip]::new(); $i = [Windows.Forms.ToolStripMenuItem]::new('File'); [void]$i.DropDownItems.Add('Save it',$null,{ $l.Text = 'Saved' }); [void]$m.Items.Add($i); $f.Controls.AddRange(@($c,$l,$m)); [void]$f.ShowDialog()`);
+    writeFileSync(list,`@start "" powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "${second}"\r\n`);
+    await device.install(list);
+    seen = await device.see();
+    if (!/^Window "목록"/.test(seen.text)) { await until(s => /Other windows.*"목록"/.test(s.text),"it is among the others"); seen = await device.see(); assert.deepEqual(await device.act([{do:"tap",ref:ref(seen,'"목록"')}]),{done:1}); }
+    seen = await until(s => /^Window "목록"/.test(s.text),"the list is in front");
+    assert.match(seen.text,/"Kind" = "지출"/);
+    assert.deepEqual(await device.act([{do:"choose",ref:ref(seen,'"Kind"'),text:"수입"}]),{done:1});
+    seen = await until(s => /"Kind" = "수입"[^]*Now 수입/.test(s.text),"it is chosen, and the program knows");
+    assert.match((await device.act([{do:"choose",ref:ref(seen,'"Kind"'),text:"빚"}])).stopped,/There are: 지출, 수입/);
+    assert.deepEqual(await device.act([{do:"tap",ref:ref(seen,'"File"')}]),{done:1});
+    seen = await until(s => /"Save it"/.test(s.text),"the opened menu can be read");
+    save("w4-menu",seen);
+    assert.deepEqual(await device.act([{do:"tap",ref:ref(seen,'"Save it"')}]),{done:1});
+    seen = await until(s => /Saved/.test(s.text),"the entry of the menu is carried out");
+    const late = await device.act([{do:"key",text:"Alt+F4"},{do:"tap",ref:ref(seen,'"Kind"')}]);
+    assert.equal(late.done,1); assert.match(late.stopped,/Another window/);
+    pass("lists and menus work, and a place of a closed window is not touched");
+
+    await device.run("Set-Content $env:TEMP\\note.txt x; Compress-Archive $env:TEMP\\note.txt '" + join(home,"묶음.zip") + "' -Force");
+    const unpacked = await device.install(join(home,"묶음.zip"));
+    assert.match(await device.run("Get-ChildItem '" + unpacked.app + "' -Name"),/note\.txt/);
+    await device.run("Start-Process notepad");
+    seen = await until(s => /Notepad"/.test(s.text.split("\n")[0]) && /(Document|Edit) "/.test(s.text),"the editor is in front");
+    await device.act([{do:"type",ref:/(?:Document|Edit) "[^\n]*ref=(\w+)/.exec(seen.text)[1],text:"첫 줄\n둘째 {x} +^%"}]);
+    save("w5-editor",await until(s => /= "첫 줄[^"]*둘째 \{x\} \+\^%/.test(s.text),"the written text can be read"));
+    await device.run("Stop-Process -Name notepad -Force");
+    pass("a zip is unpacked, and larger texts can be read");
+    let slow;
+    assert.match(await device.run("'ready'; Start-Process cmd '/c timeout 9' -WindowStyle Hidden; Start-Sleep 90"),/ready\n\[stopped after 60 seconds\]$/);
+    pass("what a command said before it was stopped is there");
+    slow = Date.now();
+    assert.match(await device.run("1..20000 | ForEach-Object { \"줄 $_\" }"),/줄 20000\n\[ended with 0\]$/);
+    pass("20000 lines in " + Math.round((Date.now() - slow) / 1000) + " s");
     assert.ok(Array.isArray(await device.log()));
     pass("the log can be read");
 } finally {

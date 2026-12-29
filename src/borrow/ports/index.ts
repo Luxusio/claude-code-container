@@ -1,6 +1,6 @@
 import type { Browser, Note, Planned, Step } from "../domain/index.js";
 
-export interface View { address: string; title: string; /** Every place with its ref. */ text: string; picture?: Buffer; /** JPEG if nothing is said. */ pictureType?: string; /** The page waits for this answer and shows nothing else. */ dialog?: string; /** Of the open tabs, this one first. */ tabs?: string[] }
+export interface View { address: string; title: string; /** Every place with its ref. */ text: string; picture?: Buffer; /** JPEG if nothing is said. */ pictureType?: string; /** The page waits for this answer and shows nothing else. */ dialog?: string; /** Of all that are open. */ tabs?: string[] }
 /** Steps that belong to the page as it is now. */
 export interface Plan { steps: Planned[]; /** Nothing of the user is where they happen, so nobody is asked. */ isFree?: boolean; pictures: Buffer[]; /** Of every picture. */ size: {width: number; height: number}; address: string;
     /** Carries them out. Stops at the first one whose place is not what it was. */
@@ -10,8 +10,8 @@ export type May = (place: string) => boolean;
 /** A browser that runs. */
 export interface Running {
     open(address: string): Promise<void>;
-    /** Whether a page or a part of the one in front is of this site. */
-    shows(site: string): boolean;
+    /** Whether the page in front is of this site, or only a part of it. */
+    shows(site: string): "front" | "part" | undefined;
     see(tab?: number): Promise<View>;
     /** Throws `Unfit` with words for the agent if a step has no place on the page. */
     plan(steps: Step[]): Promise<Plan>;
@@ -39,10 +39,12 @@ export interface Kind {
 /** The agent can do something about it. */
 export class Unfit extends Error {}
 /** The device shows a place that the user has not agreed to. Only its name may be told. */
-export class Elsewhere extends Unfit { constructor(readonly place: string, readonly tabs?: string[]) { super("It is now at " + place + ", which the user has not agreed to. Nothing of it is shown."); } }
+export class Elsewhere extends Unfit { constructor(readonly place: string, readonly tabs?: string[], first = "") { super(first + "It is now at " + place + ", which the user has not agreed to. Nothing of it is shown."); } }
 
 /** Something of the user that can be lent. */
 export type Lendable = Pick<Browser,"id" | "name" | "agreed"> & {address?: string};
+/** Beyond the one address: every address of its site in this loan, or this address in every loan of the project. */
+export type Keep = "site" | "project";
 export interface LoanPorts {
     browsers(): Lendable[];
     agree(browser: string, project: string, address: string): void;
@@ -51,7 +53,7 @@ export interface LoanPorts {
     /** `gone`: the user closed it, or it ended by itself. */
     start(browser: string, may: May, gone: () => void): Promise<Running>;
     /** Shows a card in the session. False: nobody can be asked now. */
-    ask(of: Holder, id: string, tool: string, about: Record<string,string>, decided: (allow: boolean, keep: boolean) => void): boolean;
+    ask(of: Holder, id: string, tool: string, about: Record<string,string>, decided: (allow: boolean, keep?: Keep) => void): boolean;
     withdraw(of: Holder, id: string): void;
     tell(of: Holder, text: string, id: string): void;
     note(note: Note): void;
