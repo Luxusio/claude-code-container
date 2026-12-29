@@ -66,10 +66,10 @@ export function createSaid(now: () => number, wake: (session: string) => void, s
             one.stop = one.busy;
             wake(session);
         },
-        /** `listens`: what is said here reaches the CLI. `entered`: what its conversation has now. */
+        /** `listens`: what is said here reaches the CLI. `known`: it listens, or it did before. `entered`: what its conversation has now. */
         read(session: string) {
             const one = sessions.get(session);
-            return {listens:listens(one),busy:one?.busy ?? false,said:one?.said.map(s => ({...s})) ?? [],entered:[...one?.entered ?? []]};
+            return {listens:listens(one),known:!!one?.heard,busy:one?.busy ?? false,said:one?.said.map(s => ({...s})) ?? [],entered:[...one?.entered ?? []]};
         },
         /** The CLI asks. An idle one has nothing of what it took and never entered. */
         asked(session: string, busy: boolean) {
