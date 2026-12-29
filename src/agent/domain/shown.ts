@@ -75,6 +75,8 @@ function closed({exitCode,runtime}: SessionFacts) {
     if (!exitCode) return words("ended","ended","종료됨","프로그램이 끝났습니다.");
     // A shell passes on the result of its last command.
     if (exitCode === interrupted || runtime === "shell") return words("ended","ended","종료됨 (코드 " + exitCode + ")","프로그램이 끝났습니다 (종료 코드 " + exitCode + ").");
+    if (exitCode === 137) return words("ended","failed","강제로 종료됨","메모리가 부족하거나 외부에서 중단해 프로그램이 강제로 종료되었습니다.");
+    if (exitCode === 143 || exitCode === 129) return words("ended","failed","외부에서 종료됨","외부 종료 신호를 받아 프로그램이 종료되었습니다.");
     return words("ended","failed","오류로 종료됨 (코드 " + exitCode + ")","프로그램이 오류로 끝났습니다 (종료 코드 " + exitCode + ").");
 }
 /** Whoever reports in a shell is no agent. */

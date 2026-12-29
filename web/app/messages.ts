@@ -1,7 +1,7 @@
 import { blockedBy, blockedReasons } from "../../src/account/domain/index.js";
 import { engineCauseCodes, forCauses } from "../../src/environment/domain/engine-causes.js";
 import { accountProblem, accountsNext } from "../accounts/parts/blocked";
-import { common, steps, titlesByCode, useless, type Next } from "./errors";
+import { common, retryable, steps, titlesByCode, useless, type Next } from "./errors";
 import { installNext, lacking } from "./installs";
 import { hasAutomation } from "./offered";
 
@@ -147,14 +147,15 @@ Object.assign(common,{
     "attachment-undelivered":"파일을 컨테이너로 복사하지 못했습니다. 컨테이너가 꺼져 있으면 세션을 다시 시작한 뒤 파일을 다시 보내세요.",
     "image-undelivered":"이미지를 컨테이너로 복사하지 못했습니다. 컨테이너가 꺼져 있으면 세션을 다시 시작한 뒤 이미지를 다시 붙여넣으세요.",
 });
-titlesByCode.push(["engine-","Docker를 사용할 수 없습니다"],["account-","계정을 사용할 수 없습니다"],["git-missing","Git이 없습니다"],["git-","Git이 작업을 끝내지 못했습니다"],
+titlesByCode.push(["engine-","Docker를 사용할 수 없습니다"],["account-","계정을 사용할 수 없습니다","outside"],["git-missing","Git이 없습니다"],["git-","Git이 작업을 끝내지 못했습니다"],
     ["remote-","원격 저장소에 연결하지 못했습니다"],
-    ["login-","원격 저장소에 로그인하지 못했습니다"],["host-","서버를 확인하지 못했습니다"],["push-","Push하지 못했습니다"],["fetch-","원격 저장소에서 가져오지 못했습니다"],["disk","디스크에 저장하지 못했습니다"],["runtime-missing","필요한 도구가 없습니다"],["state-unreadable","저장한 상태를 읽지 못했습니다"],["not-responding","CCC 서버가 응답하지 않습니다"],
-    ["terminals-exhausted","터미널을 더 열 수 없습니다"],["archive-refused","보관하지 못했습니다"],["folder-not-shown","폴더를 열지 못했습니다"],["attachment-","파일을 전달하지 못했습니다"],["image-undelivered","이미지를 전달하지 못했습니다"],
-    ["environment-","실행 환경을 확인하지 못했습니다"],["prepare-","컨테이너를 준비하지 못했습니다"],["not-recreated","컨테이너를 다시 만들지 못했습니다"],["undelivered","터미널에 연결하지 못했습니다"],["time","시간 안에 끝나지 않았습니다"],
-    ["stage-","변경을 고르지 못했습니다"],["unstage-","변경을 빼지 못했습니다"],["commit-","커밋하지 못했습니다"],["branch-","Git이 작업을 끝내지 못했습니다"],["job-","맡긴 일을 끝내지 못했습니다"],["login","로그인이 필요합니다"],["limited","요청이 잠시 제한되었습니다"],["unreachable","서비스에 연결하지 못했습니다"],["refused","서비스가 거부했습니다"],["not-saved","저장하지 못했습니다"],["not-readable","읽지 못했습니다"],["switch-","브랜치를 바꾸지 못했습니다"],["stash-partial","변경을 모두 되돌리지 못했습니다"],["stash-","Git이 작업을 끝내지 못했습니다"],
+    ["login-","원격 저장소에 로그인하지 못했습니다"],["host-","서버를 확인하지 못했습니다"],["push-","Push하지 못했습니다"],["fetch-failed","원격 저장소에서 가져오지 못했습니다"],["disk","디스크에 저장하지 못했습니다"],["runtime-missing","필요한 도구가 없습니다"],["state-unreadable","저장한 상태를 읽지 못했습니다"],["not-responding","CCC 서버가 응답하지 않습니다"],
+    ["terminals-exhausted","터미널을 더 열 수 없습니다"],["archive-refused","보관하지 못했습니다"],["folder-not-shown","폴더를 열지 못했습니다"],["attachment-","파일을 전달하지 못했습니다","outside"],["image-undelivered","이미지를 전달하지 못했습니다"],
+    ["file-readonly","파일을 저장할 수 없습니다"],["folder-readonly","폴더에 저장할 수 없습니다"],["file-unreadable","파일이나 폴더를 읽을 수 없습니다"],["folder-missing","폴더가 없습니다"],["folder-unreadable","폴더에 접근할 수 없습니다"],["folder-replaced","다른 폴더로 바뀌었습니다"],["folder-away","드라이브가 응답하지 않습니다"],
+    ["environment-unknown","실행 환경을 확인하지 못했습니다"],["prepare-","컨테이너를 준비하지 못했습니다"],["not-recreated","컨테이너를 다시 만들지 못했습니다"],["undelivered","터미널에 연결하지 못했습니다"],["time","시간 안에 끝나지 않았습니다"],
+    ["stage-","변경을 고르지 못했습니다"],["unstage-","변경을 빼지 못했습니다"],["commit-","커밋하지 못했습니다"],["branch-failed","Git이 작업을 끝내지 못했습니다"],["job-","맡긴 일을 끝내지 못했습니다"],["login","로그인이 필요합니다"],["limited","요청이 잠시 제한되었습니다"],["unreachable","서비스에 연결하지 못했습니다"],["refused","서비스가 거부했습니다","outside"],["not-saved","저장하지 못했습니다"],["not-readable","읽지 못했습니다"],["switch-","브랜치를 바꾸지 못했습니다"],["stash-partial","변경을 모두 되돌리지 못했습니다"],["stash-","Git이 작업을 끝내지 못했습니다"],
     ["tag-","태그를 만들지 못했습니다"],["worktree-","작업 사본을 바꾸지 못했습니다"],["resolve-","충돌을 해결하지 못했습니다"],["activation-","플러그인을 켜지 못했습니다"],["crashed","프로그램이 꺼졌습니다"],["hang","프로그램이 응답하지 않습니다"],["flood","프로그램이 멈췄습니다"],["protocol","응답을 이해하지 못했습니다"],["redirected","서비스의 주소가 바뀌었습니다"],["permission-denied","권한이 없습니다"],["unknown-operation","지원하지 않는 기능입니다"],["abort-","작업을 중단하지 못했습니다"],["cancel-ignored","취소되지 않았습니다"],["events-","일부 변화를 놓쳤습니다"],
-    ["owner-","터미널 프로세스를 사용할 수 없습니다"],["provider-","저장소 서비스가 응답하지 않습니다"],["plugin-","플러그인이 요청을 끝내지 못했습니다"]);
+    ["owner-","터미널 프로세스를 사용할 수 없습니다","outside"],["provider-","저장소 서비스가 응답하지 않습니다"],["plugin-error","플러그인이 요청을 끝내지 못했습니다"]);
 
 for (const code of blockedReasons.map(reason => "account-" + reason)) {
     common[code] = details => accountProblem(blockedBy(code,details)!,"이 프로필에 연결된 계정").text;
@@ -165,3 +166,4 @@ Object.assign(steps,{"runtime-missing":({tool}: Record<string,unknown>) => insta
     "replace-needed":environments,"folder-missing":{label:"저장소 열기",panel:"repositories"},...Object.fromEntries(["engine-missing","engine-unavailable",...engineCauseCodes].map(code => [code,environments])),"restart-needed":{label:"서버 설정 열기",panel:"system"},login:() => hasAutomation() ? {label:"연동 설정 열기",panel:"integrations"} : undefined,
     "conversation-open":({project,session}: Record<string,unknown>) => typeof session === "string" ? {label:"열린 세션으로 이동",panel:"session",scope:{...(typeof project === "string" ? {project} : {}),session}} : undefined} satisfies typeof steps);
 for (const code of ["account-limit","engine-unsupported","events-dropped","folder-not-shown","permission-denied","protocol","redirected","stash-partial","state-unreadable","time-limit","unknown-operation"]) useless.add(code);
+for (const code of ["busy","changing"]) retryable.add(code);

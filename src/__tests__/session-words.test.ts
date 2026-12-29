@@ -31,7 +31,7 @@ const table: Record<typeof states[number],{terminal: string[]; job: string[]}> =
 };
 const everything = function* (): Generator<SessionFacts> {
     for (const state of states) for (const phase of phases) for (const job of [false,true])
-        for (const exitCode of [undefined,0,1,130]) for (const runtime of ["shell","codex"]) for (const completed of [false,true])
+        for (const exitCode of [undefined,0,1,130,137,143]) for (const runtime of ["shell","codex"]) for (const completed of [false,true])
             for (const activity of [undefined,...activityStates]) for (const outside of [false,true])
                 yield {state,phase,job,exitCode,runtime,completed,activity,outside};
 };
@@ -43,8 +43,9 @@ describe("the words for a session",() => {
 
     it.each([
         ["codex",0,"종료됨","off"],["codex",1,"오류로 종료됨 (코드 1)","bad"],["codex",130,"종료됨 (코드 130)","off"],
+        ["codex",137,"강제로 종료됨","bad"],["codex",143,"외부에서 종료됨","bad"],
         // The result of its last command.
-        ["shell",0,"종료됨","off"],["shell",1,"종료됨 (코드 1)","off"],["shell",130,"종료됨 (코드 130)","off"],
+        ["shell",0,"종료됨","off"],["shell",1,"종료됨 (코드 1)","off"],["shell",130,"종료됨 (코드 130)","off"],["shell",137,"종료됨 (코드 137)","off"],
     ] as const)("%s that ended with %i",(runtime,exitCode,label,tone) => {
         expect(sessionWords({state:"exited",runtime,exitCode})).toMatchObject({label,tone,life:"ended"});
         // The user has seen it and put it away.
@@ -78,7 +79,7 @@ describe("the words for a session",() => {
             if (label.includes("결과")) expect(facts,about).toMatchObject({job:true,state:"exited"});
             expect(sessionWords({...facts,outside:!facts.outside}).label,about).toBe(label);
         }
-        expect(count).toBe(4 * 8 * 2 * 4 * 2 * 2 * 5 * 2);
+        expect(count).toBe(4 * 8 * 2 * 6 * 2 * 2 * 5 * 2);
     });
 
     it("says of a session without a terminal here where its screen is, or that its output is gone",() => {

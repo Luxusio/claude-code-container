@@ -63,6 +63,8 @@ export interface Attempt {
     changes?: boolean;
     /** Which fields of the request the server could not read. Names of the schema only. */
     fields?: string[];
+    /** The server is shutting down, so `closing` refusals are expected and not logged. */
+    closing?: boolean;
 }
 export interface IncidentPorts { now(): Date; number(): string; log(line: string): void }
 const native: IncidentPorts = {
@@ -85,11 +87,12 @@ export const reporter = (closing: () => boolean, ports: IncidentPorts = native) 
 
 /** The answer to a request that failed. The only place that writes failures of requests to the output of the server:
  *  one line for `outside` and `unsure`, everything that helps to find it for a defect. No parameters, no message, no foreign paths. */
-export function failed(error: unknown, {action,changes = false,fields = []}: Attempt, ports: IncidentPorts = native): {status: number; body: FailureAnswer} {
+export function failed(error: unknown, {action,changes = false,fields = [],closing = false}: Attempt, ports: IncidentPorts = native): {status: number; body: FailureAnswer} {
     const known = foreseen(error);
     const body = known ? answerOf(known) : {code:"internal",kind:"defect" as const,message:"CCC failed because of an internal error."};
     const head = ports.now().toISOString() + " " + action + " " + body.code;
-    if (body.kind === "outside" || body.kind === "unsure") ports.log(head + (known?.cause === undefined ? "" : " " + (systemCode(known.cause) ?? "")));
+    if ((body.kind === "outside" || body.kind === "unsure") && !(closing && body.code === "closing"))
+        ports.log(head + (known?.cause === undefined ? "" : " " + (systemCode(known.cause) ?? "")));
     if (body.kind !== "defect") return {status:statusOf(body.kind),body};
     const incident = ports.number();
     ports.log("Incident " + incident + " " + [head,...fields].join(" ") + "\n  " + described(error));

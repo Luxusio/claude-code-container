@@ -2,7 +2,7 @@ import type { DiffResult, FileChange, Row, Status } from "../../src/git/domain/m
 import { button, h, iconButton, setButton, setTip } from "../ui";
 import type { Choice } from "./choices";
 import { Conflicts } from "./conflicts";
-import { DiffView, lineEnds, withoutLines, type DiffActions } from "./diff";
+import { DiffView, lineEnds, spotsOf, withoutLines, type DiffActions } from "./diff";
 import type { Git } from "./git";
 import { codeWord } from "./files";
 import { joined, layerName, pathText } from "./words";
@@ -155,7 +155,11 @@ export class Compare {
             try { await this.git.run({kind:staged ? "unstage-lines" : "stage-lines",file:row.id,lines},{patch:data.patch}); }
             finally { running = false; }
         };
-        if (!this.git.full) return this.draw(name,data,this.remarks("아직 커밋하지 않은 변경",row.path));
+        const uncommitted = "아직 커밋하지 않은 변경";
+        if (!this.git.full) {
+            this.git.review.relocate(uncommitted,row.path,() => spotsOf(data));
+            return this.draw(name,data,this.remarks(uncommitted,row.path));
+        }
         this.draw(name,data,folder.locked() ? {} : {verb:staged ? "스테이징 해제" : "스테이징",apply});
     }
     private async loadFile({from,to,file}: CommitFile, current: Choice) {

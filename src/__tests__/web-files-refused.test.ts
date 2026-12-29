@@ -5,7 +5,7 @@ import { setPage } from "../../web/app/page.js";
 import "../../web/app/messages.js";
 import { mount } from "../../web/files/editor-panel.js";
 import { openFile } from "../../web/files/selection.js";
-import { inPage, standInPage } from "./helpers/page-elements.js";
+import { inPage, StandInElement, standInPage } from "./helpers/page-elements.js";
 
 vi.mock("../../web/editor",() => ({edit:(_root: HTMLElement, _path: string, text: string) => ({text:() => text,replace() {},focus() {},dispose() {}})}));
 beforeEach(standInPage);
@@ -201,5 +201,88 @@ it("disambiguates detached unsaved notices with folder path and ordinal across r
     expect(notices[1]).toContain("(2/2)");
     expect(notices[1]).toContain("/w/second");
     expect(panel.unsaved!()).toEqual(["a.txt (/w/second)","a.txt (/w/second)"]);
+    panel.dispose();
+});
+
+it("offers 다시 시도 on busy fileRead/fileWrite and handles Ctrl+S from the editor dock tab (R4 L13 & L15)", async () => {
+    vi.stubGlobal("window",{setTimeout:() => 0,clearTimeout:() => undefined});
+    vi.stubGlobal("Element",StandInElement);
+    const at = {project:"p",checkout:"c"};
+    const listeners = new Map<string,Set<(e: unknown) => void>>();
+    const origAdd = document.addEventListener?.bind(document);
+    Object.assign(document,{
+        addEventListener(type: string, fn: (e: unknown) => void) {
+            const set = listeners.get(type) ?? new Set();
+            set.add(fn);
+            listeners.set(type,set);
+            origAdd?.(type,fn);
+        },
+        removeEventListener(type: string, fn: (e: unknown) => void) { listeners.get(type)?.delete(fn); },
+        querySelector:() => null,
+    });
+    setPage({store:{scope:() => at,project:() => undefined,on:() => () => undefined},connection:{reachable:async () => true}} as never);
+    let readBusy = true, writeBusy = true, writes = 0, current = "처음", onChange: (() => void) | undefined;
+    const editorMod = await import("../../web/editor");
+    vi.spyOn(editorMod,"edit").mockImplementation(((_root: HTMLElement, _path: string, text: string, changed: () => void) => {
+        current = text;
+        onChange = changed;
+        return {text:() => current,replace(next: string) { current = next; },focus() {},dispose() {}};
+    }) as never);
+    const request = async (action: string, params?: Record<string,unknown>) => {
+        if (action === "fileRead") {
+            if (readBusy) throw new RequestError("busy","locked",undefined,{kind:"state",action:"fileRead"});
+            return params?.known === "1" ? {revision:"1",mode:0o644} : {revision:"1",mode:0o644,text:"처음"};
+        }
+        throw new Error("unexpected " + action);
+    };
+    const change: App["change"] = async ({run}) => ({value:await run((async (action: string, params?: Record<string,unknown>) => {
+        if (action === "fileWrite") {
+            writes++;
+            if (writeBusy) throw new RequestError("busy","locked",undefined,{kind:"state",action:"fileWrite"});
+            return {revision:"2"};
+        }
+        return request(action,params);
+    }) as never),told:false});
+    const root = inPage(document.createElement("div")), app = {request,change,failed:vi.fn()}, panel = mount(root as unknown as HTMLElement,app as unknown as App,at);
+    panel.setVisible(true);
+
+    // R4 L15: busy on fileRead shows 다시 시도 button.
+    openFile({...at,path:"locked.txt",from:at});
+    await settle();
+    expect(root.all.some(e => e.tag === "button" && e.textContent === "다시 시도")).toBe(true);
+    readBusy = false;
+    root.all.find(e => e.tag === "button" && e.textContent === "다시 시도")!.press();
+    await settle();
+
+    // R4 L13: Ctrl+S with target on editor dock tab saves; on git dock tab does NOT save.
+    current = "바꿈";
+    onChange?.();
+    const mkTab = (tabId: string) => {
+        const inner = Object.assign(document.createElement("div"),{dataset:{tab:tabId}});
+        const tab = Object.assign(document.createElement("div"),{className:"dv-tab",checkVisibility:() => true});
+        tab.closest = (sel: string) => sel === ".dv-tab" ? tab : null;
+        tab.querySelector = (sel: string) => sel === `[data-tab="${tabId}"]` ? inner : null;
+        return tab;
+    };
+    const gitTab = mkTab("git"), editorTab = mkTab("editor");
+    let prevented = false;
+    const fireSave = (target: unknown) => {
+        prevented = false;
+        Object.assign(document,{activeElement:target});
+        const ev = {key:"s",code:"KeyS",ctrlKey:true,metaKey:false,altKey:false,shiftKey:false,defaultPrevented:false,isComposing:false,target,preventDefault() { prevented = true; this.defaultPrevented = true; }};
+        for (const fn of listeners.get("keydown") ?? []) fn(ev);
+    };
+    fireSave(gitTab);
+    await settle();
+    expect([prevented,writes]).toEqual([false,0]);
+    fireSave(editorTab);
+    await settle();
+    expect([prevented,writes]).toEqual([true,1]);
+    // R4 L15: busy on fileWrite also shows 다시 시도 button!
+    expect(root.all.some(e => e.tag === "button" && e.textContent === "다시 시도")).toBe(true);
+    writeBusy = false;
+    root.all.find(e => e.tag === "button" && e.textContent === "다시 시도")!.press();
+    await settle();
+    expect(writes).toBe(2);
     panel.dispose();
 });

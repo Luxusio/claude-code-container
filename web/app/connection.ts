@@ -3,7 +3,8 @@ import type { Requests } from "./answers";
 import { aboutOf, RequestError, type Scope } from "./contract";
 import { textOf } from "./errors";
 
-const refused = (code: string, kind: Kind, action?: string, about?: Scope) => new RequestError(code,textOf(undefined,code,kind,""),undefined,{kind,action,about});
+const refused = (code: string, kind: Kind, action?: string, about?: Scope, details?: unknown) =>
+    new RequestError(code,textOf(undefined,code,kind,"",(details ?? {}) as Record<string,unknown>),details,{kind,action,about});
 /** Without them, a refusal is told by the sentence of its kind. */
 const loadTexts = () => import("./messages").catch(() => undefined);
 const unconfirmed = (action: string, about?: Scope) => {
@@ -97,11 +98,13 @@ export function createConnection({key,build}: {key: string; build: string}) {
     const onVisibility = () => { if (!stopped && !document.hidden) void check().then(ok => { if (!ok && !stopped) { lost(); void recover(250); } }); };
     document.addEventListener("visibilitychange",onVisibility);
 
+    const offline = (action?: string, about?: Scope) =>
+        refused("offline","outside",action,about,action !== undefined && reads.has(action) ? {read:true} : undefined);
     /** Resolves only if the server has proven itself just now. */
     async function reachable(action?: string, about?: Scope) {
         if (await check()) return;
         lost();
-        throw refused("offline","outside",action,about);
+        throw offline(action,about);
     }
     async function send<T>(action: string, address: string, type: string, body: BodyInit, about: Scope | undefined, signal?: AbortSignal): Promise<T> {
         // The browser breaks every open request when the page ends. That says nothing about the server, and nothing can be waited for any more.
@@ -111,7 +114,7 @@ export function createConnection({key,build}: {key: string; build: string}) {
         else if (online && !open && performance.now() - answered > 1000) await reachable(action,about);
         // It may be back since the last look, and a hidden page does not look by itself. Nothing was sent yet, so nothing can arrive twice.
         else if (!online) await check();
-        if (!online && !leaving) throw refused("offline","outside",action,about);
+        if (!online && !leaving) throw offline(action,about);
         let response: Response, value: unknown;
         open++;
         try {
@@ -120,11 +123,11 @@ export function createConnection({key,build}: {key: string; build: string}) {
         } catch (error) {
             if (signal?.aborted) throw new RequestError("aborted","요청을 취소했습니다.");
             if (error instanceof TypeError || error instanceof SyntaxError) lost();
-            throw reads.has(action) ? refused("offline","outside",action,about) : unconfirmed(action,about);
+            throw reads.has(action) ? offline(action,about) : unconfirmed(action,about);
         } finally { open--; }
         if (response.ok) { answered = performance.now(); return value as T; }
         // Only a server that does not know this path answers so. It has not processed anything.
-        if (response.status === 404 && !value) { lost(); throw refused("offline","outside",action,about); }
+        if (response.status === 404 && !value) { lost(); throw offline(action,about); }
         await loadTexts();
         throw refusal(action,(value ?? {}) as Refusal,about);
     }

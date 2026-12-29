@@ -1,7 +1,7 @@
 import "./panel.css";
 import { createIntents } from "../app/change";
 import { RequestError, type App, type PanelModule, type Scope, type Send } from "../app/contract";
-import { explain } from "../app/errors";
+import { explain, explainLine } from "../app/errors";
 import { examplePath } from "../app/folder";
 import { createReading } from "../app/reading";
 import { badge, button, confirm, effects, empty, field, h, iconButton, input, notice, restFocus, row, section, select, setButton, setOptions,
@@ -142,7 +142,8 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
         const isMistake = refusal?.kind === "input" || typesPath && refusal?.code === "folder-missing";
         const place = !isMistake || refusal.code.startsWith("unknown-") ? undefined : at?.(refusal);
         if (place) {
-            place.error(explain(error)?.text);
+            const shown = explain(error);
+            place.error(shown ? explainLine(shown) : undefined);
             place.root.querySelector("input")?.focus();
         }
         const refused = typeof result === "object" && notice(result.content,{close:() => show(),next:result.next});

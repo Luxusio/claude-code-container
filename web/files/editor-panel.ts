@@ -536,10 +536,12 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     root.addEventListener("keydown",event => {
         if (saves(event)) { event.preventDefault(); void store(); }
     },{signal:closed.signal});
+    const isEditorTab = (target: EventTarget | null) =>
+        target instanceof Element && (!!target.closest('[data-tab="editor"]') || !!target.closest(".dv-tab")?.querySelector('[data-tab="editor"]'));
     /** The browser would save the page instead. That is no wish of somebody who chose a file or clicked beside the text. */
     function saveBeside(event: KeyboardEvent) {
         if (!visible || event.defaultPrevented || !current() || !saves(event) || document.querySelector("dialog[open]")) return;
-        if (!nowhere() && !(event.target instanceof Element && event.target.closest(".files"))) return;
+        if (!nowhere() && !(event.target instanceof Element && event.target.closest(".files")) && !isEditorTab(event.target)) return;
         event.preventDefault();
         void store();
     }

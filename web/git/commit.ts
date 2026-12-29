@@ -47,8 +47,9 @@ export class CommitBox {
     private readonly commitButton = button("커밋",() => { void this.startCommit("commit"); },{kind:"main"});
     /** For who wants to read once more what goes in, and which programs start with it. */
     private readonly lookButton = iconButton("search","확인 후 커밋…",() => { void this.startCommit("look"); });
-    readonly root = h("div",{class:"git-commit"},this.amendLabel,this.message,h("div",{class:"git-commit-run"},this.commitButton,this.lookButton));
+    readonly root = h("div",{class:"git-commit",data:{clear:""}},this.amendLabel,this.message,h("div",{class:"git-commit-run"},this.commitButton,this.lookButton));
     constructor(private readonly git: Git) {
+        this.amendLabel.dataset.clear = "";
         this.message.addEventListener("keydown",event => {
             if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey) || event.isComposing) return;
             event.preventDefault();

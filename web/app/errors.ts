@@ -23,6 +23,7 @@ export type Words = string | ((details: Record<string,unknown>) => string);
 interface Entry { text?: Words; next?: Next }
 
 const titles: Record<Kind,string> = {input:"입력을 확인하세요",state:"지금은 할 수 없습니다",outside:"요청을 끝내지 못했습니다",unsure:"처리됐는지 확인하지 못했습니다",defect:"CCC 내부 오류"};
+const genericTitles = new Set(Object.values(titles));
 /** What the user can do now, for a text that does not say it. Such a text comes from the server or from a plugin. */
 const ways: Record<Kind,string> = {
     input:"입력하거나 고른 내용을 고친 뒤 다시 시도하세요.",
@@ -48,17 +49,21 @@ const general: Record<Kind,string> = {
  *  also to the titles and steps below, and the connection loads that with the first refusal, because the first screen works without. */
 export const common: Record<string,Words> = {
     // Can still be on screen when the server is back, so it says what happened. A request without a server is never sent.
-    offline:"CCC 서버와 연결이 끊겨 요청을 보내지 못했습니다. 연결된 뒤 다시 시도하세요.",
+    offline:({read}: Record<string,unknown>) => read
+        ? "CCC 서버와 연결이 끊겨 내용을 새로 읽지 못했습니다. 연결된 뒤 다시 시도하세요."
+        : "CCC 서버와 연결이 끊겨 요청을 보내지 못했습니다. 연결된 뒤 다시 시도하세요.",
     unconfirmed:"처리되었는지 확인하지 못했습니다. 현재 상태를 확인하세요.",
     "page-missing":"화면을 불러오지 못했습니다. CCC를 업데이트했다면 페이지를 새로고침하세요.",
 };
-/** Who failed, by the start of the code. */
-export const titlesByCode: [start: string, title: string][] = [["offline","서버 연결이 끊겼습니다"]];
+/** Who failed, by the start of the code. Optional `only` restricts generic prefixes to one error kind. */
+export const titlesByCode: [start: string, title: string, only?: Kind][] = [["offline","서버 연결이 끊겼습니다"]];
 /** Why a folder cannot be read, as short as a list needs it. */
 export const stateByCode: Record<string,string> = {"not-a-repository":"Git 저장소가 아님","folder-missing":"폴더 없음","folder-away":"드라이브 응답 없음"};
 export const steps: Record<string,Next | ((details: Record<string,unknown>) => Next | undefined)> = {};
 /** The same request would only fail again until something else has changed, or would do harm. */
 export const useless = new Set<string>();
+/** Trying again can work once a temporary blocker clears, even for `state` codes. */
+export const retryable = new Set<string>();
 const features = new Map<string,Record<string,Words | Entry>>();
 /** Texts and next steps of a feature by code, for the requests whose names start with `prefix`. */
 export function register<T extends Record<string,Words | Entry>>(prefix: string, texts: T): T {
@@ -133,6 +138,11 @@ export function explain(error: unknown, about = "", why?: string): Explained | u
     const shown = describe(error);
     return shown && {...shown,text:(about && about + " ") + (why === undefined ? shown.text : withWay(why,shown))};
 }
+/** Full one-line failure text for places that show no notice title. Prepends a specific code title so texts that rely on their title stay self-contained. */
+export function explainLine({title,text}: Pick<Explained,"title" | "text">) {
+    if (!title || genericTitles.has(title) || text.startsWith(title)) return text;
+    return title + (/[.!?)]$/.test(title) ? " " : ". ") + text;
+}
 function describe(error: unknown): Explained | undefined {
     if (cancelled(error) || wasTold(error)) return undefined;
     if (!(error instanceof RequestError)) {
@@ -147,9 +157,9 @@ function describe(error: unknown): Explained | undefined {
         copy:lines(["번호",incident],["요청",action],["코드",code],["시각",new Date().toISOString()],["빌드",build])};
     const own = registered(action,code), step = Object.hasOwn(steps,code) ? steps[code] : undefined, way = own?.next ?? (typeof step === "function" ? step(details) : step);
     const next = way && error.about ? {...way,scope:{...placeOf(error.about),...way.scope}} : way;
-    const title = kind === "outside" ? titlesByCode.find(([start]) => code.startsWith(start))?.[1] ?? titles.outside : titles[kind];
+    const title = titlesByCode.find(([start,,only]) => (!only || only === kind) && code.startsWith(start))?.[1] ?? titles[kind];
     const output = typeof details.output === "string" && details.output ? {output:details.output} : {};
-    return {kind,title,text:withWay(textOf(own?.text,code,kind,original,details),{kind,next,...output,rule:kind === "input" && typeof details.field === "string"}),...output,...(next ? {next} : {}),...(useless.has(code) ? {useless:true} : {})};
+    return {kind,title,text:withWay(textOf(own?.text,code,kind,original,details),{kind,next,...output,rule:kind === "input" && typeof details.field === "string"}),...output,...(next ? {next} : {}),...(useless.has(code) ? {useless:true} : {}),...(retryable.has(code) ? {retryable:true} : {})};
 }
 /** One sentence about a refusal. `own`: what its feature says about the code. */
 export function textOf(own: Words | undefined, code: string, kind: Kind, original: string, details: Record<string,unknown> = {}) {

@@ -245,7 +245,7 @@ function createBoard(place: HTMLElement, app: App) {
         if (!shown) return loading(waiting);
         const {next} = shown, again = () => Promise.all(all.filter(t => keyOf(t) === key).map(t => t.again()));
         const step = next ? {label:next.label,run:() => app.open(next.panel,next.scope)} : {label:"다시 읽기",run:again};
-        return notice(shown,{again,check:again,...(next || shown.kind === "state" ? {next:step} : {})});
+        return notice(shown,{again,check:again,...(next || shown.kind === "state" && !shown.retryable ? {next:step} : {})});
     }
     function draw() {
         const wanted = new Map(all.map(t => [keyOf(t),t]));

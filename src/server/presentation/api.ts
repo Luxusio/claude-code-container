@@ -109,6 +109,7 @@ export function sessionApi(ports: {
     sessions: Omit<Sessions,"isStarting" | "hold" | "holdFolder" | "archiveOf" | "archiveLeft" | "decide"> & Partial<Pick<Sessions,"hold" | "isStarting" | "archiveOf" | "decide">>;
     events: Events;
     closing?: Pick<SessionClosing,"close" | "reopen">;
+    isClosing?(): boolean;
     features?: Feature[];
     operations?: Operations;
     changed(): Promise<void>;
@@ -278,6 +279,6 @@ export function sessionApi(ports: {
             attempt.changes = kinds.get(action) === "action";
             const run = (feature ? feature.run : actions[action as keyof Input]) as (value: unknown) => unknown;
             return {status:200,body:await run(input) ?? {}};
-        } catch (error) { return failed(error,attempt); }
+        } catch (error) { return failed(error,{...attempt,closing:ports.isClosing?.()}); }
     };
 }

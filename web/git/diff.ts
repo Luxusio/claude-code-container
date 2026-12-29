@@ -70,6 +70,10 @@ function parse(diff: DiffResult): Line[] {
     }
     return rows;
 }
+/** All numbered lines of a diff, used to relocate review remarks when uncommitted changes shift line numbers. */
+export function spotsOf(diff: DiffResult): Spot[] {
+    return parse(diff).flatMap(line => { const spot = spotOf(line); return spot ? [spot] : []; });
+}
 type Pair = [Line | undefined, Line | undefined] | [Line];
 function pairs(lines: Line[]): Pair[] {
     const rows: Pair[] = [];

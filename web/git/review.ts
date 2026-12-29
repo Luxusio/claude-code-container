@@ -1,6 +1,7 @@
 import { button, h, iconButton, restFocus, select, setButton, setOptions, textarea, bare } from "../ui";
 import { createIntent } from "../app/change";
 import { createDrafts } from "../app/drafts";
+import type { Spot } from "./diff";
 import type { Git } from "./git";
 
 /** A line of a file in one version, as the user saw it. */
@@ -22,6 +23,29 @@ interface Known { session: {id: string; receives: boolean}; others: {id: string;
 const longest = 8192, codeShown = 200;
 const same = (a: Place, b: Place) => a.version === b.version && a.path === b.path && a.line === b.line && a.removed === b.removed && a.code === b.code;
 const where = ({path,line,removed}: Place) => `${path} ${line}행${removed ? " (지운 줄)" : ""}`;
+const spotKey = ({removed,line}: Pick<Spot,"removed" | "line">) => `${removed}:${line}`;
+/** Moves remarks of `(version, path)` whose line shifted to the nearest matching line with the same `code`. */
+export function relocateNotes<T extends Place>(notes: readonly T[], version: string, path: string, spots: readonly Spot[]): {notes: T[]; changed: boolean} {
+    const exact = new Map(spots.map(s => [spotKey(s),s])), used = new Set<string>();
+    for (const note of notes) if (note.version === version && note.path === path) {
+        const key = spotKey(note);
+        if (exact.get(key)?.code === note.code) used.add(key);
+    }
+    let changed = false;
+    const next = notes.map(note => {
+        if (note.version !== version || note.path !== path) return note;
+        if (exact.get(spotKey(note))?.code === note.code) return note;
+        const candidates = spots.filter(s => s.removed === note.removed && s.code === note.code);
+        if (!candidates.length) return note;
+        const free = candidates.filter(s => !used.has(spotKey(s))), pool = free.length ? free : candidates;
+        const best = pool.reduce((a,b) => Math.abs(b.line - note.line) < Math.abs(a.line - note.line) ? b : a);
+        used.add(spotKey(best));
+        if (best.line === note.line) return note;
+        changed = true;
+        return {...note,line:best.line};
+    });
+    return {notes:next,changed};
+}
 /** What the session reads. It has to find the place without this page, on this computer or in a container. */
 export function requestText(notes: readonly Note[], place?: {name: string; path: string}) {
     return "코드 리뷰에서 나온 수정 요청입니다. 고친 뒤 무엇을 바꿨는지 알려 주세요.\n\n" + (place ? `작업 폴더: ${place.name} (이 컴퓨터의 ${place.path}, 컨테이너 안에서는 /project 아래에 있음)\n\n` : "") + notes.map((note,i) =>
@@ -82,6 +106,29 @@ export class Review {
     get dirty() { return this.drafts.written(); }
     end() { this.drafts.end(); }
     has(place: Place) { return this.notes.some(note => same(note,place)); }
+    /** Updates uncommitted remarks whose line numbers shifted after lines were added or removed above them. */
+    relocate(version: string, path: string, spots: () => readonly Spot[]) {
+        const {notes,place} = this;
+        const hasNote = notes.some(n => n.version === version && n.path === path);
+        const hasPlace = !!place && place.version === version && place.path === path;
+        if (!hasNote && !hasPlace) return;
+        const found = spots();
+        let moved = false;
+        if (hasNote) {
+            const {notes:next,changed} = relocateNotes(notes,version,path,found);
+            if (changed) { this.setNotes(this.folder,next); moved = true; }
+        }
+        if (hasPlace && place) {
+            const {notes:[next],changed} = relocateNotes([place],version,path,found);
+            if (changed) {
+                this.place = next;
+                const draft = this.drafts.known(this.of);
+                if (draft?.typing) { draft.typing = {...draft.typing,line:next.line}; this.drafts.save(); }
+                moved = true;
+            }
+        }
+        if (moved) this.draw();
+    }
 
     /** The user turned to a line. What was typed for another one is kept for that one. */
     write(place: Place) {
@@ -177,7 +224,7 @@ export class Review {
     private async request() {
         const {app,folder:{scope:{project}}} = this.git, {folder,notes} = this, session = this.target.value, {text} = this;
         if (this.sending || !project || !session) return;
-        const name = app.sessionName?.(project,session) ?? "세션", said = `‘${name}’에 수정 요청을 보냈습니다. 쉬고 있는 세션은 다음 입력 때 읽습니다.`;
+        const name = app.sessionName?.(project,session) ?? "세션", said = `‘${name}’에 수정 요청을 보냈습니다.`;
         this.sending = true;
         this.enable();
         try {

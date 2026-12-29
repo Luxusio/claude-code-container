@@ -130,7 +130,7 @@ async function become(entry: string, folder?: string) {
         await refresh();
     }
     const unwatch = drives.onChange(() => { if (!closing) changed().catch(report); });
-    const api = sessionApi({projects,owner,sessions,events,closing:ends,features,operations,agents:project => hosted(project)?.coordinator.registry,changed});
+    const api = sessionApi({projects,owner,sessions,events,closing:ends,isClosing:() => closing,features,operations,agents:project => hosted(project)?.coordinator.registry,changed});
     const outside = outsideRequests({server:{id,key,origins:page.origins,...buildOf(entry)},features,repair,report,async open(path) {
         projects.open(path);
         await changed();

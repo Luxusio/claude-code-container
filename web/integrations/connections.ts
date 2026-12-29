@@ -1,5 +1,5 @@
 import { RequestError } from "../app/contract";
-import { explain } from "../app/errors";
+import { explain, explainLine } from "../app/errors";
 import { badge, button, field, h, input, lateDrawing, restFocus, select, toggle, type Field, type Tone } from "../ui";
 import { isAdded, kindName, kindNames, withValue, type AddedKind, type BuiltinKind, type Connection, type Kind, type Setting, type State } from "./model";
 import { controlOf, drawAround, keyed, resting } from "./focus";
@@ -84,7 +84,8 @@ export function connectionsView(host: Host): View {
         const about = error instanceof RequestError && error.kind === "input" ? (error.details as {field?: string} | undefined)?.field : undefined;
         const wrong = about === undefined ? undefined : fields.get(about);
         if (!wrong) throw error;
-        wrong.error(explain(error)?.text);
+        const shown = explain(error);
+        wrong.error(shown ? explainLine(shown) : undefined);
         wrong.root.querySelector<HTMLElement>("input,.ui-select")?.focus();
     }
     async function save(d: Draft) {

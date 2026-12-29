@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { codes, kindOf } from "../failure/domain/index.js";
 import { RequestError } from "../../web/app/contract.js";
 import "../../web/files/texts.js";
-import { canOpenNext, explain, hasPlace, hasText, placeOfNext, register, saysWay, setBuild, setNextPlace, usableNext } from "../../web/app/errors.js";
+import { canOpenNext, explain, explainLine, hasPlace, hasText, placeOfNext, register, saysWay, setBuild, setNextPlace, usableNext } from "../../web/app/errors.js";
 import "../../web/app/messages.js";
 // Registers its texts.
 import "../../web/repositories/panel.js";
@@ -221,4 +221,42 @@ it("drops unusable project-tool next steps and restores fallback guidance withou
         expect(saysWay(shown.text),code).toBe(true);
         expect(shown.text.startsWith(shown.title),code).toBe(false);
     }
+});
+
+it("explains offline reads distinctly, applies titlesByCode across kinds without hijacking, supports explainLine, and marks busy retryable (R3 L2, R4 L7, L12, L15)", () => {
+    // R4 L7: offline read vs offline write.
+    const readOff = explain(failure("offline",{kind:"outside",action:"threadRead"},{read:true}))!;
+    const writeOff = explain(failure("offline",{kind:"outside",action:"threadFinish"}))!;
+    expect(readOff.text).toContain("내용을 새로 읽지 못했습니다");
+    expect(writeOff.text).toContain("요청을 보내지 못했습니다");
+
+    // R3 L2: explainLine prepends specific code titles (like disk) while skipping generic kind titles and avoiding duplicate prefixes.
+    const diskShown = explain(failure("disk",{kind:"outside",original:"ENOSPC"}))!;
+    expect(explainLine(diskShown)).toBe("디스크에 저장하지 못했습니다. 남은 공간과 폴더 권한을 확인하세요.");
+    const limitShown = explain(failure("limit",{kind:"state",original:"자리가 없습니다."}))!;
+    expect(explainLine(limitShown)).toBe(limitShown.text);
+    expect(explainLine(limitShown).startsWith("지금은 할 수 없습니다")).toBe(false);
+    expect(explain(failure("refused",{kind:"state",original:"꺼져 있습니다."}))?.title).toBe("지금은 할 수 없습니다");
+    expect(explain(failure("refused",{kind:"outside",original:"denied"}))?.title).toBe("서비스가 거부했습니다");
+    expect(explainLine({title:"폴더를 찾을 수 없습니다",text:"폴더를 찾을 수 없습니다. 다시 연결하세요."})).toBe("폴더를 찾을 수 없습니다. 다시 연결하세요.");
+
+    // R4 L12: accurate file/folder titles across state/input kinds, without hijacking unrelated state/input prefixes.
+    expect(explain(failure("file-readonly",{kind:"state",action:"fileWrite"}))?.title).toBe("파일을 저장할 수 없습니다");
+    expect(explain(failure("folder-readonly",{kind:"state",action:"fileWrite"}))?.title).toBe("폴더에 저장할 수 없습니다");
+    expect(explain(failure("file-unreadable",{kind:"state",action:"fileRead"}))?.title).toBe("파일이나 폴더를 읽을 수 없습니다");
+    expect(explain(failure("folder-missing",{kind:"state",action:"fileList"}))?.title).toBe("폴더가 없습니다");
+    expect(explain(failure("folder-unreadable",{kind:"input",action:"fileList"}))?.title).toBe("폴더에 접근할 수 없습니다");
+    for (const [code,kind] of [["file-readonly","state"],["folder-readonly","state"],["file-unreadable","state"],["folder-missing","state"],["folder-unreadable","input"],["folder-replaced","state"],["folder-away","state"]] as const) {
+        const shown = explain(failure(code,{kind,action:"fileRead"}))!;
+        expect(shown.text.startsWith(shown.title),code).toBe(false);
+    }
+    expect(explain(failure("plugin-stopped",{kind:"state",action:"pluginOpen"}))?.title).toBe("지금은 할 수 없습니다");
+    expect(explain(failure("environment-not-ready",{kind:"state",action:"threadSay"}))?.title).toBe("지금은 할 수 없습니다");
+    expect(explain(failure("branch-exists",{kind:"state",action:"gitRun"}))?.title).toBe("지금은 할 수 없습니다");
+    expect(explain(failure("fetch-first",{kind:"state",action:"gitRun"}))?.title).toBe("지금은 할 수 없습니다");
+
+    // R4 L15: transient state codes busy/changing are retryable, while permanent file-binary is not.
+    expect(explain(failure("busy",{kind:"state",action:"fileWrite"}))?.retryable).toBe(true);
+    expect(explain(failure("changing",{kind:"state",action:"gitRun"}))?.retryable).toBe(true);
+    expect(explain(failure("file-binary",{kind:"state",action:"fileRead"}))?.retryable).toBeUndefined();
 });

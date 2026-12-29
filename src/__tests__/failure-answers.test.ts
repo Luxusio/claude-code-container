@@ -171,3 +171,23 @@ it("tells a mistake in a field that the user fills in, however deep it lies, fro
         {kind:"other",name:""}]) expect(await ask(wrong)).toMatchObject({status:500,body:{code:"bad-request"}});
     expect(printed.join("\n")).not.toContain(secret);
 });
+
+it("suppresses expected closing log lines during server shutdown while still logging them otherwise (R4 L19)", async () => {
+    const lines: string[] = [];
+    const ports = {now:() => new Date(0),number:() => "0000-0000",log:(line: string) => { lines.push(line); }};
+    const err = new ServerError("closing","Server is shutting down.");
+    expect(failed(err,{action:"sessionRead",closing:true},ports)).toMatchObject({status:504,body:{code:"closing",kind:"unsure"}});
+    expect(lines).toEqual([]);
+    expect(failed(err,{action:"sessionRead",closing:false},ports)).toMatchObject({status:504,body:{code:"closing",kind:"unsure"}});
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("sessionRead closing");
+
+    let shuttingDown = true;
+    const call = sessionApi({projects,owner:{} as OwnerClient,sessions:{} as Sessions,events:createEvents(Date.now,() => undefined),
+        isClosing:() => shuttingDown,features:[{actions:{wait:reading(z.strictObject({}),() => { throw err; })}}],changed:async () => undefined});
+    expect(await call({action:"wait"})).toMatchObject({status:504,body:{code:"closing"}});
+    expect(printed).toEqual([]);
+    shuttingDown = false;
+    expect(await call({action:"wait"})).toMatchObject({status:504,body:{code:"closing"}});
+    expect(printed).toHaveLength(1);
+});

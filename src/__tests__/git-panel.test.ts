@@ -5,6 +5,7 @@ import { BranchActions } from "../../web/git/branch-actions.js";
 import { Changes } from "../../web/git/changes.js";
 import { Choices } from "../../web/git/choices.js";
 import { CommitBox } from "../../web/git/commit.js";
+import { spotsOf } from "../../web/git/diff.js";
 import { newsOf } from "../../web/git/facts.js";
 import { Folder } from "../../web/git/folder.js";
 import type { Git } from "../../web/git/git.js";
@@ -12,6 +13,7 @@ import { Message } from "../../web/git/message.js";
 import { Points } from "../../web/git/points.js";
 import { mount as mountGitPanel } from "../../web/git/panel.js";
 import { Remotes } from "../../web/git/remotes.js";
+import { relocateNotes } from "../../web/git/review.js";
 import { runDirectly, type SheetHost, type SheetOptions } from "../../web/git/sheet.js";
 import { Stashes } from "../../web/git/stash.js";
 import { markTold } from "../../web/app/errors.js";
@@ -758,4 +760,42 @@ it("reports affected files when staging restore fails during server restart in s
             expect(String(tellCalls[0][2])).toContain("스테이징된 상태로 남아 있습니다");
         }
     }
+});
+
+it("marks the commit area with data-clear and relocates shifted uncommitted review remarks by matching line code (R4 L10 & L11)", () => {
+    const git = {
+        full:true,
+        folder:{checkout:"c",scope:{project:"p",checkout:"c"},status:undefined,blocked:"",busy:false},
+        choices:{change:() => undefined,now:() => () => true},
+        held:(w: () => void) => { w(); },
+    };
+    const box = new CommitBox(git as unknown as Git);
+    expect(box.root.dataset.clear).toBe("");
+    expect((box as unknown as {amendLabel: HTMLElement}).amendLabel.dataset.clear).toBe("");
+    box.end();
+
+    const diff = {
+        binary:false,
+        patch:"",
+        lines:[
+            "@@ -1,4 +1,7 @@",
+            "+added 1",
+            "+added 2",
+            "+added 3",
+            " keep",
+            "-old line",
+            "+target",
+            "+target",
+        ],
+    };
+    const spots = spotsOf(diff);
+    const notes = [
+        {version:"아직 커밋하지 않은 변경",path:"메뉴.txt",line:3,removed:false,code:"target",words:"첫째"},
+        {version:"아직 커밋하지 않은 변경",path:"메뉴.txt",line:4,removed:false,code:"target",words:"둘째"},
+        {version:"아직 커밋하지 않은 변경",path:"메뉴.txt",line:9,removed:false,code:"no-match",words:"사라진 줄"},
+        {version:"커밋 1234",path:"메뉴.txt",line:3,removed:false,code:"target",words:"다른 버전"},
+    ];
+    const {notes:moved,changed} = relocateNotes(notes,"아직 커밋하지 않은 변경","메뉴.txt",spots);
+    expect(changed).toBe(true);
+    expect(moved.map(n => n.line)).toEqual([5,6,9,3]);
 });

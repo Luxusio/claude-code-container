@@ -13,6 +13,8 @@ export interface NoticeContent {
     incident?: string;
     /** Doing the same again cannot help. */
     useless?: true;
+    /** Trying again can work once a temporary blocker clears (for `state` codes like `busy`). */
+    retryable?: true;
     /** Everything that helps to find the cause, to be copied. Without private values. */
     copy?: string;
 }
@@ -32,11 +34,11 @@ async function copyText(text: string) {
 }
 /** `strip`: along the edge of what it is about, such as a terminal or an editor, and as low as its text allows. */
 export function notice(content: NoticeContent, {again,check,next,close}: NoticeActions = {}, {strip = false}: {strip?: boolean} = {}) {
-    const {kind,title,text,output,incident,copy,useless} = content;
+    const {kind,title,text,output,incident,copy,useless,retryable} = content;
     const copied = h("span",{class:"ui-quiet",attrs:{role:"status"}});
     const actions: Child[] = [
         ...[next ?? []].flat().map(({label,run,data}) => button(label,() => run(),{data})),
-        again && !useless && kind === "outside" && button("다시 시도",again),
+        again && !useless && (kind === "outside" || retryable) && button("다시 시도",again),
         check && (kind === "unsure" || kind === "defect") && button("상태 확인",check),
         copy !== undefined && button("오류 정보 복사",() => copyText(copy).then(() => { copied.textContent = "복사했습니다."; },
             () => { copied.textContent = "복사하지 못했습니다."; }),{kind:"quiet"}),

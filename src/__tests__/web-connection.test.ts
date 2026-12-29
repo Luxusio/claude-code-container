@@ -198,7 +198,9 @@ it("updates the list of readings on every probe, also when a server replaces it 
     expect(connection.isRead("readA")).toBe(true);
     expect(connection.isRead("readB")).toBe(false);
     breakApi();
-    await expect(connection.request("readA" as never)).rejects.toMatchObject({code:"offline",kind:"outside"});
+    const readErr = await connection.request("readA" as never).catch(e => e);
+    expect(readErr).toMatchObject({code:"offline",kind:"outside",details:{read:true}});
+    expect(explain(readErr)?.text).toContain("내용을 새로 읽지 못했습니다");
     await expect(connection.request("readB" as never)).rejects.toMatchObject({code:"unconfirmed",kind:"unsure"});
     await endFirst();
     const second = await startPage({assets:builtAssets(join(home,"assets")),address:first.address});
