@@ -15,7 +15,6 @@ import type { Project, Session } from "../app/store";
 import { button, checkbox, choice, details, field, form, h, icon, input, loading, select, setOptions, alterOption, type Select } from "../ui";
 import { leaveDialog } from "../ui/organisms/held";
 import { createContainer, said } from "./container";
-import "./create.css";
 import { lastChoice, rememberChoice } from "./last-choice";
 import { startButton, type Main } from "./place";
 import { toolName } from "./parts/state";
