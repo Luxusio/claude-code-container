@@ -3,6 +3,7 @@ import { createIntent } from "../app/change";
 import type { App } from "../app/contract";
 import { explain } from "../app/errors";
 import { button, field, form, h, input, notice, row, select, type Child, type Option } from "../ui";
+import { keepPlace } from "./focus";
 import type { Choices, RuleDetail } from "./model";
 import { isPluginList, pick, type Names } from "./names";
 
@@ -72,6 +73,7 @@ export async function prepare(item: PreparedAutomation, ports: PreparedPorts) {
             choose.classList.add("auto-pick");
             choose.setAttribute("aria-label",label + ": " + choose.textContent);
             choose.id = "blank-" + id;
+            choose.dataset.key = choose.id;
             return h("div",{class:"ui-field"},h("label",{htmlFor:choose.id},label),choose,description && h("small",{class:"ui-quiet"},description));
         }
         if (type === "text") return field(label,input({value,oninput:v => set(id,v)}),{hint:description}).root;
@@ -81,7 +83,9 @@ export async function prepare(item: PreparedAutomation, ports: PreparedPorts) {
     }
     function draw() {
         const where = select([{value:"",label:place ? "선택" : "모든 프로젝트"},...projects.map(p => ({value:p.id,label:p.name}))],{value:project ?? "",onchange:v => { void move(v || undefined); }});
+        const back = keepPlace(fields);
         fields.replaceChildren(field("프로젝트",where).root,...blanks.map(control));
+        back();
         update();
     }
     /** Folders and repositories belong to a project. */

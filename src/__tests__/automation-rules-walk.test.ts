@@ -30,6 +30,12 @@ function world(): World {
     return {
         steps:[
             (draw): Step => { const draft = some(draw), name = "u" + draw(3); return ["the user saves " + JSON.stringify(draft.steps),() => { rules.save(id,read().revision,{name,project:place,draft}); own = draft; undo = undefined; }]; },
+            (draw): Step => { const name = "r" + draw(3); return ["the user renames it to " + name,() => {
+                const before = read();
+                // Nothing else changes, and what an agent did can still be taken back, but not the name.
+                expect(shown(rules.rename(id,before.revision,name))).toEqual({...shown(before),name});
+                if (undo) undo.was.name = name;
+            }]; },
             (draw): Step => { const on = !!draw(2); return ["the user applies, on " + on,() => {
                 const before = read(), mine = own;
                 const after = rules.activate(id,before.revision,on);

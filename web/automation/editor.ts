@@ -4,7 +4,7 @@ import { button, checkbox, details, field, h, iconButton, input, notice, section
 import { comparisons, compatible, sources, type Catalog, type Choices, type Definition, type Json, type JsonObject, type Problem, type Schema,
     type Source } from "./model";
 import { isPluginList, pick } from "./names";
-import { keepPlace } from "./focus";
+import { keepPlace, leaving } from "./focus";
 import { schedule } from "./schedule";
 import { known as knownBy, wording, type Wording } from "./blocks";
 import { basis, basisOf, fixedNames, group, offered, written } from "./values";
@@ -115,6 +115,7 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
             tell();
             if (now) void names.read(named,given).then(tell,tell);
             choose.classList.add("auto-pick");
+            choose.dataset.key = "pick " + name;
             content = group(label,[choose],hint);
         } else if (known && (schema.enum || known.length || named === "accounts")) {
             // Nobody types the ID of an account.
@@ -143,7 +144,7 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
             ...items.map((item,i) => h("div",{class:"auto-item"},
                 inner.properties ? object(inner,isObject(item) ? item : {},from,next => { items[i] = next; set(items); })
                     : valueField(String(i + 1),inner,item,from,next => { items[i] = next ?? ""; set(items); }),
-                iconButton("close",`항목 ${i + 1} 삭제`,() => { items.splice(i,1); set(items.length ? items : undefined); redraw(); }))),
+                leaving(iconButton("close",`항목 ${i + 1} 삭제`,() => { items.splice(i,1); set(items.length ? items : undefined); redraw(); })))),
             button("항목 추가",() => { set([...items,inner.properties ? {} : ""]); redraw(); },{icon:"plus",kind:"quiet"}),
         ];
     }
@@ -187,7 +188,7 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
         // Belongs to the holder only once something is in it.
         const top = holder.when ?? [], put = (list: Test[], test: Test) => { list.push(test); if (list === top) holder.when = top; redraw(); };
         const rows = (list: Test[], deep: number): HTMLElement[] => list.map((test,i) => {
-            const away = iconButton("close",`조건 ${i + 1} 삭제`,() => { list.splice(i,1); filled(top); if (!top.length) delete holder.when; redraw(); });
+            const away = leaving(iconButton("close",`조건 ${i + 1} 삭제`,() => { list.splice(i,1); filled(top); if (!top.length) delete holder.when; redraw(); }));
             if ("is" in test) return h("div",{class:"auto-test"},...comparison(test),away);
             const [how,inside] = Object.entries(test)[0] as [string,Test[]];
             return h("div",{class:"auto-tests"},h("div",{class:"auto-test"},select(together,{label:"묶음",value:how,onchange(v) { list[i] = {[v]:inside} as unknown as Test; redraw(); }}),away),

@@ -30,9 +30,15 @@ export const raw = (label: string, value: unknown) => h("div",{class:"auto-raw"}
     h("pre",{},typeof value === "string" ? value : JSON.stringify(value,null,2)));
 
 /** What the run is about comes first. The content of the event is in the detail. */
-export const runList = (runs: RunSummary[], named: boolean, startedBy: RunPorts["startedBy"], open: (id: string) => void) =>
-    runs.length ? h("div",{class:"auto-runs"},...runs.map(r => runRow({title:[named && r.name,about(r) || startedBy(r.event.type)].filter(Boolean).join(" · "),
-        status:r.status,wait:r.wait,at:r.createdAt,open:() => open(r.id)}))) : empty("실행 기록이 없습니다.");
+export const runList = (runs: RunSummary[], named: boolean, startedBy: RunPorts["startedBy"], open: (id: string) => void) => {
+    const line = (r: RunSummary) => {
+        const made = runRow({title:[named && r.name,about(r) || startedBy(r.event.type)].filter(Boolean).join(" · "),
+            status:r.status,wait:r.wait,at:r.createdAt,open:() => open(r.id)});
+        made.querySelector("button")!.dataset.key = "run " + r.id;
+        return made;
+    };
+    return runs.length ? h("div",{class:"auto-runs"},...runs.map(line)) : empty("실행 기록이 없습니다.");
+};
 
 function stateOf(a: Activity | undefined, ended: boolean) {
     if (!a) return badge("실행 전");
@@ -61,16 +67,17 @@ export function runDetail(r: RunDetail, {app,title,startedBy,act,leave,replies}:
     }
     function answers(wait: NonNullable<Activity["wait"]>): Child[] {
         const key = r.id + " " + wait.id, reply = replies.get(key) ?? "", missing = "답변을 입력하세요.";
-        const choices = (wait.choices ?? []).map(c => button(c.label,() => act("automationAnswer",{wait:wait.id,choice:c.id})));
+        const choices = (wait.choices ?? []).map(c => button(c.label,() => act("automationAnswer",{wait:wait.id,choice:c.id}),{data:{key:`${r.id} ${wait.id} ${c.id}`}}));
         if (wait.reason !== "answer" || wait.fixed) return [h("div",{class:"ui-actions"},...choices)];
         async function answer() {
             await act("automationAnswer",{wait:wait.id,text:replies.get(key) ?? ""});
         }
-        const send = button("답변 보내기",answer,{...first(),blocked:unsendable(reply,8192,missing)});
+        const send = button("답변 보내기",answer,{...first(),blocked:unsendable(reply,8192,missing),data:{key:key + " send"}});
         const text = input({label:"답변",value:reply,placeholder:wait.choices?.length ? "직접 쓰기" : "답변",oninput(v) {
             if (v) replies.set(key,v); else replies.delete(key);
             setButton(send,{blocked:unsendable(v,8192,missing)});
         }});
+        text.dataset.key = key;
         text.addEventListener("keydown",event => { if (event.key === "Enter" && !event.isComposing) send.click(); });
         return [choices.length > 0 && h("div",{class:"ui-actions"},...choices),h("div",{class:"ui-actions auto-reply"},text,send)];
     }
@@ -111,7 +118,7 @@ export function runDetail(r: RunDetail, {app,title,startedBy,act,leave,replies}:
                 ...(wait && ["answer","approval","unconfirmed"].includes(wait.reason) ? answers(wait) : []),
                 untrusted === true && typeof answer === "string" && raw("에이전트의 답변 · CCC가 확인하지 않은 글입니다",answer),
             );
-            const again = a.state === "failed" && !r.endedAt && button("이 단계부터 다시 실행",() => act("automationRetry",{step:s.id,group:a.group}),first());
+            const again = a.state === "failed" && !r.endedAt && button("이 단계부터 다시 실행",() => act("automationRetry",{step:s.id,group:a.group}),{...first(),data:{key:`${r.id} ${s.id} ${a.group} retry`}});
             const place = typeof session === "string" && session && typeof project === "string"
                 && button("세션 열기",() => app.select({project,session}));
             if (again || place) content.push(h("div",{class:"ui-actions"},again,place));
@@ -120,9 +127,12 @@ export function runDetail(r: RunDetail, {app,title,startedBy,act,leave,replies}:
                 raw("단계 ID",s.id),raw("입력",a.input),a.output !== undefined && raw("결과",a.output),raw("요청 ID",a.requestId),raw("시도",a.attempts.map(attempt).join("\n")),
             ]);
             record.dataset.key = s.id;
+            // The number of attempts grows.
+            record.querySelector("summary")!.dataset.key = "record";
             content.push(record);
         }
         const made = section(s.title || title(s.type),content,{actions:[stateOf(a,!!r.endedAt)]});
+        made.dataset.step = s.id;
         made.classList.add("auto-card",...(nested ? ["auto-nested"] : []));
         return made;
     }

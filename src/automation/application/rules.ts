@@ -102,6 +102,7 @@ export function createRules(ports: RulePorts) {
             });
         },
         save:(id: string, revision: number, value: {name: string; project?: string; draft: Definition}) => change(id,rule => { same(rule,revision); return [{type:"saved",...value}]; }),
+        rename:(id: string, revision: number, name: string) => change(id,rule => { same(rule,revision); return [{type:"renamed",name}]; }),
         /** The user has read exactly this code with exactly these permissions, and exactly these values. */
         review:(id: string, hashes: string[]) => change(id,rule => {
             const d = rule.draft ?? activeVersion(rule)?.definition, shown = d ? unread(rule,d).map(u => u.hash) : [];
