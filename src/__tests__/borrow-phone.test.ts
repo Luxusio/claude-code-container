@@ -221,6 +221,21 @@ it("a yes for what has no name counts only as long as it looks the same", async 
     expect(await agree({do:"tap",ref:"a1"},"s")).toMatchObject({state:"done"});
     expect(p.asked).toEqual(["input tap 2 5","input keyevent 66","input tap 2 5"]);
 });
+it("puts the keyboard away once and waits until it has gone", async () => {
+    const p = await both(), keyboard = {id:"k1",app:"kr.keys",kind:"INPUT_METHOD"};
+    p.state.nodes = node("Button","Buy","[0,4][4,6]",undefined,"kr.shop");
+    p.state.all = [bar,keyboard,shop];
+    await p.loans.see("s");
+    const answer = p.loans.act("s",[{do:"tap",ref:"a1"}],"r",p.never);
+    await expect.poll(() => p.cards.length).toBe(1);
+    p.cards[0].decided(true,false);
+    await expect.poll(() => p.asked).toEqual(["input keyevent 111"]);
+    // It takes longer to go than one look.
+    await new Promise(done => { setTimeout(done,700); });
+    p.state.all = [bar,shop];
+    expect(await answer).toMatchObject({state:"done"});
+    expect(p.asked).toEqual(["input keyevent 111","input tap 2 5"]);
+});
 it("the card names the key that is really pressed", async () => {
     const p = await both();
     void p.loans.act("s",[{do:"key",text:"E-n-t-e-r"}],"r",p.never);

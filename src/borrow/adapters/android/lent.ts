@@ -120,14 +120,15 @@ export async function leadPhone(link: Link, may: May, owns: Owns): Promise<Runni
         };
         /** Where the finger touches the screen first. */
         const touched = (): [number,number] | undefined => { if (action !== "scroll") return place && middle(place); const {x,from} = way(); return [x,from]; };
-        let place = find(), at = touched();
-        // The keyboard lies over the lower half.
-        if (at && now.over.some(o => o.kind === "INPUT_METHOD" && isIn(...at!,o))) {
-            await into(now.id,"input keyevent 111");
+        let place = find(), at = touched(), isHidden = false;
+        const over = () => at ? now.over.filter(o => isIn(...at!,o)) : [];
+        for (const until = Date.now() + settleMs; over().length;) {
+            if (Date.now() > until) throw new Unfit("Something lies over that place.");
+            // The keyboard lies over the lower half, and over all of it as long as it moves. A short message goes by itself.
+            if (!isHidden && over().some(o => o.kind === "INPUT_METHOD")) { isHidden = true; await into(now.id,"input keyevent 111"); }
             await pause(pauseMs);
             now = await read(); check(); place = find(); at = touched();
         }
-        if (at && now.over.some(o => isIn(...at!,o))) throw new Unfit("Something lies over that place.");
         // The topmost window gets it, whichever app has the keys.
         if (at && now.seen.find(w => isIn(...at!,w))?.app !== now.app) throw new Unfit("That place is not in the app in front.");
         if (place && was?.looks !== undefined && action !== "scroll") { const {looksAt} = await capture(); if (looksAt(place.body) !== was.looks) throw new Unfit(changed); }
