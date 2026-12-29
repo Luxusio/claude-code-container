@@ -69,7 +69,7 @@ export const failureOf = (why: Why, tool: string, runs: boolean) => ({
 /** A message that the user wrote here. `lost`: neither the server nor the conversation knows it any more. */
 export interface Own { id: string; text: string; at: number; sent: boolean; failed?: string; /** Only the terminal takes it. */ isCommand?: true; /** Where the user can do something about the failure. */ next?: Next; /** A session was opened for it, so its CLI begins with it, unless the user says something else there first. */ opens?: true;
     /** The one that the user had chosen for it, where a new session gets it. */ tool?: string;
-    /** The page was loaded anew while it was on its way, so this page goes on with it. */ goesOn?: true;
+    /** The user loaded the page anew while it was on its way, so this page goes on with it, but only until then. */ goesOn?: number;
     /** The user chose this computer for it instead of the container. */ here?: true;
     /** The server has taken it. */ arrived?: true; /** The session that was opened for it, or goes on with it. */ session?: string;
     /** An earlier page left it behind, so nobody waits for an answer to it any more. */ left?: true }

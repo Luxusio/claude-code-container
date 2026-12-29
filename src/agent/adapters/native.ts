@@ -146,11 +146,16 @@ export function nativeArguments(provider: Provider, url: string, task?: string, 
 
 /** What a job wrote as JSON, the last first: an object in each line, or a single one over several lines. */
 function* objectsIn(stdout: string) {
-    for (const text of [...stdout.split("\n").reverse(),...[stdout.indexOf("{"),stdout.search(/^\{/m)].map(at => stdout.slice(at,stdout.lastIndexOf("}") + 1))]) {
-        let value: unknown;
-        try { value = JSON.parse(text); } catch { continue; } // CLI setup chatter
-        if (typeof value === "object" && value !== null) yield value as Record<string,any>;
+    const read = (text: string) => { try { const value: unknown = JSON.parse(text); return typeof value === "object" && value !== null ? value as Record<string,any> : undefined; } catch { return undefined; } };
+    const begins: number[] = [], end = stdout.lastIndexOf("}") + 1;
+    let at = stdout.length + 1;
+    for (const line of stdout.split("\n").reverse()) {
+        at -= line.length + 1;
+        const value = read(line);
+        if (value) yield value; else if (line.startsWith("{")) begins.push(at);
     }
+    // What the CLI says before it, such as an error, can have a brace or be an object itself.
+    for (const from of [...begins,stdout.indexOf("{")]) { const value = read(stdout.slice(from,end)); if (value) yield value; }
 }
 /** The conversation of a run of Antigravity, which names it only here, together with its answer. */
 export function conversationIn(stdout: string): string | undefined {

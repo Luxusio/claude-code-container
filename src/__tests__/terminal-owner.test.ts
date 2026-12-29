@@ -94,6 +94,12 @@ local("shows the errors of a program only where they were asked for, and only un
     expect(await run({})).toBe("answer\nend\n"); expect(await run({CCC_SHOWS_FIRST_ERRORS:"1"})).toBe("sign in: .\nanswer\nend\n");
 });
 
+local("does not wait for what a program left behind that still holds its errors", async () => {
+    const client = connect(), local = localShell(home), {id,pid} = await start(client,"a",{command:{...local,file:"/bin/sh",args:["-c","sleep 20 >/dev/null & echo why >&2; exit 3"],mode:"pipe",env:{...local.env,CCC_SHOWS_FIRST_ERRORS:"1"}}});
+    expect(await client.call("settled",{project:"a",id,wait:5000})).toMatchObject({state:"exited",exitCode:3});
+    expect((await until(client,id,"why")).output).toBe("why\n"); process.kill(-pid,"SIGKILL");
+});
+
 local("gets the answer to a large request while the server is busy", async () => {
     const client = connect(), requestId = randomUUID();
     // Larger than what macOS keeps for a local socket, as with the environment of a usual shell.
