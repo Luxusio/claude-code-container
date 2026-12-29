@@ -8,6 +8,8 @@ const refused = (code: string, kind: Kind, action?: string) => new RequestError(
 const loadTexts = () => import("./messages").catch(() => undefined);
 /** An answer that is late by so much makes the page look for the server. Together with that look it stays under ten seconds. */
 const lateMs = 4000;
+/** So many connections to one server do browsers open. While requests of this page hold them all, a question waits in the browser. */
+const maxConnections = 6;
 const unconfirmed = (action: string) => {
     const text = "서버의 응답을 받지 못했습니다. 처리되었는지 확인하세요.";
     return new RequestError("unconfirmed",text,undefined,{kind:"unsure",action,original:text});
@@ -43,6 +45,8 @@ export function createConnection({key,build}: {key: string; build: string}) {
     let checking: Promise<boolean> | undefined;
     /** Number of the last event when the server was found, which is before anything was read from it. */
     let happened: number | undefined;
+    /** The last question may never have left the browser, so its silence says nothing. */
+    let stuck = false;
     let open = 0, answered = 0, since = Date.now(), strangers = 0;
     const secret = crypto.subtle.importKey("raw",fromHex(key),"AES-GCM",false,["decrypt"]);
     const tell = (replaced = false) => { for (const listener of [...listeners]) listener({online,replaced,outdated,missing}); };
@@ -58,10 +62,12 @@ export function createConnection({key,build}: {key: string; build: string}) {
     /** Someone else could have taken the port of a stopped server. Only a CCC server of this user can seal its
      *  path for this page, this port and this question. Until then nothing private is sent. */
     async function prove() {
+        const full = open >= maxConnections;
+        stuck = false;
         const challenge = hex(crypto.getRandomValues(new Uint8Array(32)));
         let response: Response;
         try { response = await fetch("/probe",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({challenge}),signal:AbortSignal.timeout(4000)}); }
-        catch { return false; }
+        catch (error) { stuck = full && (error as Error).name === "TimeoutError"; return false; }
         if (response.status === 503) return false; // still starting
         let answer: {path: string; instance: string; build: string; happened?: number};
         try {
@@ -100,24 +106,32 @@ export function createConnection({key,build}: {key: string; build: string}) {
         tell();
         void recover(250);
     }
-    document.addEventListener("visibilitychange",() => { if (!document.hidden) void check().then(ok => { if (!ok) { lost(); void recover(250); } }); });
+    document.addEventListener("visibilitychange",() => { if (!document.hidden) void look().then(() => { if (!online) void recover(250); }); });
 
+    /** Looks for the server. Undefined: nobody can tell, because the question may not have got out or another request was answered meanwhile. */
+    async function look() {
+        const from = performance.now();
+        if (await check()) return true;
+        if (stuck || answered > from) return undefined;
+        lost();
+        return false;
+    }
     /** Resolves only if the server has proven itself just now. */
     async function reachable() {
-        if (await check()) return;
-        lost();
+        let found: boolean | undefined;
+        do found = await look(); while (found === undefined);
+        if (found) return;
         throw refused("offline","outside");
     }
     /** A tunnel or network can stand still without breaking anything, and then no request ends. So one whose answer is due makes the page look
      *  for the server, again and again until it ends. */
     function watch(due: number) {
         let timer: ReturnType<typeof setTimeout>, over = false;
-        async function look() {
-            const from = performance.now();
-            if (online && !await check() && answered < from) lost();
-            if (!over) timer = setTimeout(() => void look(),lateMs);
+        async function again() {
+            if (online) await look();
+            if (!over) timer = setTimeout(() => void again(),lateMs);
         }
-        timer = setTimeout(() => void look(),due);
+        timer = setTimeout(() => void again(),due);
         return () => { over = true; clearTimeout(timer); };
     }
     async function send<T>(action: string, address: string, type: string, body: BodyInit, about: Scope | undefined, signal?: AbortSignal, due?: number): Promise<T> {

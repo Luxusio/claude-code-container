@@ -160,6 +160,35 @@ it("says that nobody answers when the line stands still without breaking, and ke
     } finally { vi.useRealTimers(); }
 });
 
+it("does not take its own six slow requests, which leave a browser no connection for the question, for a server that is away", async () => {
+    vi.useFakeTimers({toFake:["setTimeout","clearTimeout","performance"]});
+    try {
+        const {connection,changes} = await visit(await serve()), through = globalThis.fetch, news = changes.length;
+        let answer!: () => void, probes = 0, waits = true;
+        const answers = new Promise<void>(done => { answer = () => { waits = false; done(); }; });
+        vi.stubGlobal("fetch",async (url: string, init: RequestInit) => {
+            if (url === "/probe" && waits) {
+                probes++;
+                await new Promise(done => setTimeout(done,4000));
+                throw new DOMException("too late","TimeoutError");
+            }
+            await answers;
+            return through(url,init);
+        });
+        const slow = Array.from({length:6},() => connection.request("x"));
+        await vi.advanceTimersByTimeAsync(8500);
+        expect(probes).toBeGreaterThan(0);
+        expect([connection.online(),changes.length]).toEqual([true,news]);
+        // A part of the page that is loaded meanwhile waits like them.
+        const found = connection.reachable();
+        answer();
+        await vi.advanceTimersByTimeAsync(4000);
+        await found;
+        expect(await Promise.all(slow)).toHaveLength(6);
+        expect(changes.length).toBe(news);
+    } finally { vi.useRealTimers(); }
+});
+
 it("takes no request that is meant to wait for a line that stands still", async () => {
     vi.useFakeTimers({toFake:["setTimeout","clearTimeout","performance"]});
     try {
