@@ -60,7 +60,7 @@ register("repository",{...folders,...withTraces({
     "unknown-provider":"이 저장소 서비스는 지금 사용할 수 없습니다. 설정에서 연결을 확인하세요.",
     unconfirmed:"끝났는지 확인하지 못했습니다. 목록에서 현재 상태를 확인하세요.",
 }),
-    "branch-invalid":details => (details.long ? "브랜치 이름이 너무 깁니다. 더 짧은 이름을 쓰세요." : "브랜치 이름으로 쓸 수 없습니다. 글자, 숫자, /, -를 사용하세요.") + traces(details),
+    "branch-invalid":details => (details.obstacle ? "‘" + details.obstacle + "’ 브랜치가 있어 이 이름을 함께 쓸 수 없습니다. 다른 이름을 쓰세요." : details.long ? "브랜치 이름이 너무 깁니다. 더 짧은 이름을 쓰세요." : "브랜치 이름으로 쓸 수 없습니다. 글자, 숫자, /, -를 사용하세요.") + traces(details),
     // `to`: where a link in the Git folder leads. The Git panel can allow it. Anything else there has to go.
     "not-permitted":{next:{label:"변경 열기",panel:"git"},text:({path,to}) => !path ? "이 저장소에서 Git이 안전하게 쓸 수 없는 항목을 찾았습니다. 바꾼 것은 없습니다. 저장소의 .git 폴더를 확인하세요."
         : to ? "이 저장소의 .git 안에 있는 링크 때문에 Git이 저장소 밖의 파일을 바꾸게 됩니다. 바꾼 것은 없습니다. 변경 화면에서 아무 작업이나 실행해 링크를 확인하고 허용하거나, 링크를 지운 뒤 다시 시도하세요.\n링크: " + path + " → " + to

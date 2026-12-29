@@ -34,6 +34,19 @@ it("eight processes that ask first make one clone and one shared copy", async ()
     expect(readdirSync(at(".ccc/repositories",readdirSync(at(".ccc/repositories"))[0])).filter(n => n.startsWith("."))).toEqual([]);
 });
 
+it("names the branch that leaves no room for a new name, and tells a second window that a copy is gone", async () => {
+    const folder = repository("work"), {projects,repositories} = client(), project = projects.open(folder).project.id, [{id:own}] = repositories.list(project);
+    git(folder,"branch","feature/a");
+    const fork = (branch: string) => repositories.prepare({requestId:id(),project,repositories:[{repository:own,mode:"fork",branch}]});
+    for (const [branch,obstacle] of [["main/x","main"],["feature","feature/a"]])
+        expect(await refusal(fork(branch))).toMatchObject({code:"branch-invalid",details:{obstacle}});
+    await fork("mainly");
+    const {copy} = (await repositories.overview(project)).folders.find(f => f.copy)!;
+    const seen = await repositories.inspect(project,copy!), agreed = {project,copy:copy!,head:seen.head,contents:seen.contents};
+    await repositories.clean({requestId:id(),...agreed});
+    expect((await refusal(repositories.clean({requestId:id(),...agreed}))).code).toBe("unknown-copy");
+});
+
 it("mixes a dirty user folder with a managed repository and forks only the listed one", async () => {
     const {url} = served("two"), folder = repository("work");
     writeFileSync(join(folder,"a.txt"),"staged\n");git(folder,"add","a.txt");
@@ -206,7 +219,7 @@ it("removes only its own clean copies whose work exists elsewhere and that nobod
     expect((await look()).objections.map(o => o.code)).toEqual(["not-ours"]);
     rmSync(copy.path,{recursive:true});renameSync(at("aside"),copy.path);
 
-    expect((await refusal(repositories.clean({requestId:id(),project,copy:id()}))).code).toBe("not-ours");
+    expect((await refusal(repositories.clean({requestId:id(),project,copy:id()}))).code).toBe("unknown-copy");
     const requestId = id(), {head} = await look();
     expect(await repositories.clean({requestId,project,copy:mine.copy!,head})).toEqual({removed:copy.path,branch:"deleted"});
     expect(await repositories.clean({requestId,project,copy:mine.copy!,head})).toEqual({removed:copy.path,branch:"deleted"});

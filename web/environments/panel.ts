@@ -402,6 +402,8 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
             return;
         }
         if (signal.aborted) return;
+        // Removed or out of reach meanwhile. There is nothing to agree to, and the panel says how it is now.
+        if (!shown.container.id) return load();
         const folders = chosen()?.checkouts ?? [], folder = folders.find(c => c.id === at.checkout) ?? folders[0];
         const place = [chosen()?.name,folders.length > 1 && folder?.path].filter(Boolean).join(" · ");
         const send = (consent: Consent) => app.change({about:named(place,at.profile) + " 컨테이너",

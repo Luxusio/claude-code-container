@@ -81,4 +81,26 @@ export const parts = {
         await t.settle();
         assert.equal((await t.calls("environmentState")).at(-1).params.checkout,undefined);
     },
+    async "nobody is asked to end a container that is gone, and an open question never asks for nothing"(t) {
+        await begin(t);
+        const running = {state:"running",id:"c".repeat(64),kept:true}, gone = {container:{state:"none"},sessions:[]}, asked = t.page.locator("dialog[open]");
+        const stop = t.page.locator('[data-key="stop"]');
+        await t.on("environmentState",{answer:state(null,running)});
+        await t.tell("environment.changed",{project:"p"});
+        await stop.waitFor();
+        await t.on("environmentReview",{answer:{container:running,sessions:[]}});
+        await stop.click();
+        await t.on("environmentReview",{answer:gone});
+        await t.on("environmentStop",{failure:{code:"changed",kind:"state"}});
+        for (let n = 1; n < 3; n++) {
+            await asked.getByRole("button",{name:"중지"}).click();
+            await t.settle();
+            assert.deepEqual((await t.calls("environmentStop")).map(c => c.params.container),Array(n).fill(running.id));
+        }
+        await asked.getByRole("button",{name:"취소"}).click();
+        await t.on("environmentState",{answer:state(null,{state:"none"})});
+        await stop.click();
+        await t.page.getByText("컨테이너 없음").waitFor();
+        assert.equal(await asked.count(),0);
+    },
 };
