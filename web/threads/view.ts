@@ -98,7 +98,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
             }
             draw();
         },
-        events:["thread.changed","session.*","agent.*","task.*","inbox.changed","delegate.*","project.*"],about:e => !e.project || all().includes(e.project),
+        events:["thread.changed","talk.archived","session.*","agent.*","task.*","inbox.changed","delegate.*","project.*"],about:e => !e.project || all().includes(e.project),
         // Conversations that began in another program report nothing.
         every:60_000,
     });
