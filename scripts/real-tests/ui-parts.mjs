@@ -48,6 +48,14 @@ try {
         assert.equal(await button.evaluate(b => b.matches(":hover")),true);
         assert.deepEqual(await button.evaluate(looks),plain,"the pointer changes nothing on a blocked button");
     }
+    // A press has drawn a blocked button under the pointer, which has not moved since.
+    const last = await part("button").getByRole("button",{name:"막힘"}).last().boundingBox(), open = page.locator(".ui-tip:popover-open");
+    await page.mouse.click(4,4);
+    await page.evaluate(() => { const b = document.querySelector("[data-part=button] [aria-disabled=true]"), made = b.getBoundingClientRect(); b.style.cssText = `position:fixed;left:0;top:0;width:${made.width}px`; });
+    await page.waitForTimeout(300);
+    assert.equal(await open.count(),0,"a button that comes under a resting pointer says nothing");
+    await page.evaluate(() => { document.querySelector("[data-part=button] [aria-disabled=true]").style.cssText = ""; });
+    await page.mouse.move(last.x + 5,last.y + 5); await open.waitFor(); await page.mouse.move(0,0); await open.waitFor({state:"hidden"});
     pass("a blocked button is reachable, says why and does nothing");
 
     const start = part("button").getByRole("button",{name:"세션 시작"}), before = await start.boundingBox();
@@ -107,6 +115,13 @@ try {
     assert.deepEqual(await page.evaluate(() => window.behind),[],"nothing behind a closed dialog gets the rest of a double click");
     await opener.click(); await dialog.waitFor(); await page.keyboard.press("Escape"); await closed();
     assert.deepEqual(await page.evaluate(() => window.behind),["mousedown","click"],"the next press counts");
+    await part("dialog").getByRole("button",{name:"목록이 있는 대화상자"}).click(); await dialog.waitFor(); await settle();
+    for (const role of ["button","combobox"]) {
+        await dialog.getByRole(role).first().click(); await page.locator(".ui-menu:popover-open").waitFor();
+        await page.mouse.click(...await beside()); await page.locator(".ui-menu:popover-open").waitFor({state:"hidden"});
+        assert.equal(await page.locator("dialog[open]").count(),1,"a click beside an open list closes the list, not the dialog");
+    }
+    await page.mouse.click(...await beside()); await closed();
     pass("a click beside a dialog closes it, and nothing typed is lost");
 
     // Long names, paths and commands stay inside, whatever the width of the window.
@@ -150,6 +165,29 @@ try {
     assert.equal(await focused(),"확인");
     pass("dialogs take and return the focus, stay open after a failure and keep a blocked form");
 
+    await page.setViewportSize({width:380,height:500});
+    await part("dialog").getByRole("button",{name:"긴 양식"}).click(); await dialog.waitFor(); await settle();
+    await page.keyboard.press("Enter"); await dialog.getByText("Docker를 사용할 수 없습니다").waitFor();
+    const inSight = (inner, outer) => page.evaluate(([inner,outer]) => { const [a,b] = [inner,outer].map(s => document.querySelector(s).getBoundingClientRect()); return a.top >= b.top - 1 && a.bottom <= b.bottom + 1; },[inner,outer]);
+    assert.ok(await inSight("dialog .ui-notice","dialog"),"a failure below a long form is in sight");
+    await page.keyboard.press("Escape"); await closed();
+    await page.setViewportSize({width:1440,height:900});
+    pass("a failure is in sight, however long the form is");
+    await part("dialog").getByRole("button",{name:"칸 없는 양식"}).click(); await dialog.waitFor();
+    assert.equal(await focused(),"만들기","a form without a field begins at its main button");
+    await page.keyboard.press("Escape"); await closed();
+
+    // Enter pressed twice or held in a field does not agree to the question that the first one opened.
+    const line = part("dialog").getByRole("textbox",{name:"보낼 말"});
+    await line.focus(); await page.keyboard.press("Enter"); await dialog.waitFor();
+    assert.equal(await focused(),"취소","a question that begins in a field waits for an answer of its own");
+    await page.keyboard.press("Escape"); await closed();
+    await part("dialog").getByRole("button",{name:"칸 없는 양식"}).focus();
+    await page.keyboard.down("Enter"); await dialog.waitFor(); await page.keyboard.down("Enter"); await page.keyboard.down("Enter");
+    assert.equal(await page.locator("dialog[open]").count(),1,"a key that is held answers nothing"); await page.keyboard.up("Enter");
+    await page.keyboard.press("Escape"); await closed();
+    pass("Enter in a field or held down agrees to nothing");
+
     const group = part("choice").getByRole("radiogroup").first();
     await group.getByRole("radio").first().focus(); await page.keyboard.press("ArrowRight");
     assert.equal(await group.getByRole("radio").nth(1).isChecked(),true);
@@ -169,6 +207,14 @@ try {
     assert.equal(await focused(),"프로젝트 메뉴");
     await more.click(); await page.getByRole("menu").waitFor(); await more.click(); await page.getByRole("menu").waitFor({state:"hidden"});
     pass("a menu works with arrows, explains a blocked entry and closes with its button");
+
+    for (const [role,name] of [["button","긴 이름의 메뉴"],["combobox","긴 브랜치"]]) {
+        await part("without a space").getByRole(role,{name}).click(); await page.locator(".ui-menu:popover-open").waitFor();
+        assert.ok(await page.locator(".ui-menu:popover-open").evaluate(e => e.scrollWidth <= e.clientWidth),"a name without a space is whole in the list of " + name);
+        await page.keyboard.press("Escape"); await page.locator(".ui-menu:popover-open").waitFor({state:"hidden"});
+    }
+    assert.deepEqual(await part("without a space").locator(".gallery-tight").evaluate(box => [...box.querySelectorAll("*")].filter(e => !e.closest("svg,.ui-menu") && e.getBoundingClientRect().right > box.getBoundingClientRect().right + 1).map(e => e.className || e.tagName)),[]);
+    pass("a name without a space stays inside of every part");
 
     const pick = part("select (quiet)").getByRole("combobox",{name:"AI"}), entry = () => page.waitForFunction(() => document.activeElement?.closest("[role=menu],[role=listbox]"));
     await pick.focus(); await page.keyboard.press("ArrowDown"); await entry();
@@ -235,11 +281,18 @@ try {
     await part("tip").getByRole("button").dispatchEvent("pointerover",{pointerType:"mouse",bubbles:true}); await page.waitForTimeout(700);
     assert.deepEqual([await shownTip.isVisible(),await page.locator(".ui-menu:popover-open").count()],[false,1],"no tip lies over an open menu");
     await page.keyboard.press("Escape");
+    await part("without a space").getByRole("combobox",{name:"긴 브랜치"}).hover(); await shownTip.waitFor();
+    assert.match(await shownTip.textContent(),/^feature.*끝$/,"the whole name of a choice that is cut off");
+    await page.mouse.move(0,0); await shownTip.waitFor({state:"hidden"});
+    // The focus stays on a button that is scrolled away, its words do not stay behind.
+    await part("button").getByRole("button",{name:"막힘"}).last().focus(); await page.keyboard.press("Shift+Tab"); await shownTip.waitFor();
+    await page.evaluate(() => scrollBy(0,60)); await shownTip.waitFor({state:"hidden"});
     pass("a tip adds what is not in sight, and nothing else");
 
     await part("tabs").getByRole("tab",{name:"변경"}).focus(); await page.keyboard.press("ArrowRight");
     assert.equal(await part("tabs").getByRole("tabpanel").textContent(),"history");
     await page.keyboard.press("End"); assert.equal(await part("tabs").getByRole("tab",{selected:true}).textContent(),"브랜치");
+    await page.keyboard.press("Alt+ArrowLeft"); assert.equal(await part("tabs").getByRole("tab",{selected:true}).textContent(),"브랜치","a key of the browser changes no tab");
     pass("tabs work with arrows");
 
     for (const kind of ["input","state","outside","unsure","defect"]) for (let i = 0; i < 2; i++) await part("toast").getByRole("button",{name:kind}).click();
@@ -268,6 +321,25 @@ try {
     while (await toasts.count()) await toasts.first().getByRole("button",{name:"메시지 닫기"}).click();
     pass("each kind offers only what is safe");
 
+    // Whoever writes goes on writing after closing a message.
+    await words.focus(); await part("toast").getByRole("button",{name:"outside"}).evaluate(b => b.click());
+    await toasts.first().waitFor(); await toasts.first().getByRole("button",{name:"메시지 닫기"}).click();
+    assert.equal(await words.evaluate(e => e === document.activeElement),true,"the focus is back where it was");
+    await toasts.waitFor({state:"detached"});
+    await page.setViewportSize({width:380,height:420});
+    for (const kind of ["input","state","outside","unsure","defect"]) await part("toast").getByRole("button",{name:kind}).evaluate(b => b.click());
+    await settle();
+    assert.ok(await inSight(".ui-toast:last-child",".ui-toasts"),"the newest message is in sight");
+    await page.setViewportSize({width:1440,height:900});
+    while (await toasts.count()) await toasts.first().getByRole("button",{name:"메시지 닫기"}).click();
+    // The pointer that only passes over it does not end the time of whoever is in it with the keyboard.
+    await part("toast").getByRole("button",{name:"알림",exact:true}).click(); await settle();
+    await toasts.getByRole("button",{name:"메시지 닫기"}).focus(); await toasts.hover(); await page.mouse.move(5,5);
+    await page.waitForTimeout(6500);
+    assert.equal(await toasts.count(),1,"a message stays while the focus is in it");
+    await page.keyboard.press("Enter"); await toasts.waitFor({state:"detached"});
+    pass("closing a message gives the focus back, and the newest one is in sight");
+
     // Text at least 12 px, targets at least 28 px.
     const flaws = await page.evaluate(() => {
         const found = [];
@@ -291,6 +363,16 @@ try {
     const box = await page.getByRole("dialog").boundingBox();
     assert.ok(box.x >= 0 && box.x + box.width <= 390);
     await page.keyboard.press("Escape");
+    await page.setViewportSize({width:1440,height:900});
+    await page.emulateMedia({forcedColors:"active"});
+    const ground = (at, pseudo) => at.evaluate((e,pseudo) => getComputedStyle(e,pseudo).backgroundColor,pseudo);
+    const [off,on] = [part("toggle").getByRole("switch").nth(0),part("toggle").getByRole("switch").nth(1)];
+    assert.notEqual(await ground(off),await ground(off,"::after"),"the knob is seen"); assert.notEqual(await ground(off),await ground(on));
+    const checks = part("checkbox").getByRole("checkbox");
+    assert.notEqual(await ground(checks.nth(0)),await ground(checks.nth(1))); assert.notEqual(await ground(checks.nth(1)),await ground(checks.nth(1),"::after"));
+    assert.notEqual(await ground(part("meter").locator("i").first()),await ground(part("meter").locator(".ui-meter").first()));
+    assert.notEqual(await ground(part("tabs").getByRole("tab",{selected:true})),await ground(part("tabs").getByRole("tab",{selected:false}).first()));
+    pass("with the contrast colors of Windows a switch, a box, a bar and a choice still say what they are");
     assert.deepEqual(problems,[]);
     pass("nothing is wider than a phone");
 } finally {

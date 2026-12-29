@@ -1,5 +1,6 @@
 import { h, mark } from "../element";
 import { toolIcon } from "../atoms/icon";
+import { setTip } from "../atoms/tip";
 import { menu } from "./menu";
 import "./select.css";
 
@@ -36,7 +37,7 @@ export function select(options: Option[], {value = "",label,missing,quiet = fals
     onchange}: {value?: string; label?: string; missing?: string; /** Without a ground, inside of something that has one, such as the box for messages. */ quiet?: boolean; onchange?(value: string): void} = {}): Select {
     const face = h("span",{class:"ui-label"});
     const made = h("button",{type:"button",class:"ui-input ui-select" + (quiet ? " ui-select-quiet" : ""),role:"combobox",...(label ? {ariaLabel:label} : {}),onchange:() => onchange?.(own.value)},face) as Select;
-    let logo: string | undefined;
+    let logo: string | undefined, said = "";
     const own = {offered:options,value,draw() {
         const chosen = own.offered.find(o => o.value === own.value);
         const text = chosen ? named(chosen) : "", widest = own.offered.map(named).reduce((a,b) => room(b) > room(a) ? b : a,"");
@@ -44,6 +45,8 @@ export function select(options: Option[], {value = "",label,missing,quiet = fals
         if (face.textContent !== text) face.textContent = text;
         // As wide as its longest entry, so that a choice moves nothing beside it.
         if (face.dataset.widest !== widest) face.dataset.widest = widest;
+        // A long name is cut off, and the whole one stands nowhere else while the list is closed. Words that the page gave it stay.
+        if ((made.dataset.tip ?? "") === said) { setTip(made,text); said = text; }
         if (logo !== chosen?.logo) { logo = chosen?.logo; made.replaceChildren(...(logo ? [toolIcon(logo)] : []),face); }
     }};
     parts.set(made,own);

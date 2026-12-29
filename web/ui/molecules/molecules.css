@@ -1,4 +1,4 @@
-.ui-field{display:grid;gap:4px;margin:10px 0}.ui-field>label{font-weight:500}.ui-field>.ui-input{width:100%;max-width:none}
+.ui-field{display:grid;grid-template-columns:minmax(0,1fr);overflow-wrap:break-word;gap:4px;margin:10px 0}.ui-field>label{font-weight:500}.ui-field>.ui-input{width:100%;max-width:none}
 .ui-file{display:flex;align-items:center;gap:10px;min-width:0}.ui-field>.ui-clock{max-width:120px}
 .ui-problem{color:var(--text);font-size:var(--size-small);font-weight:550}.ui-problem:empty{display:none}
 .ui-stack{display:grid;gap:10px}.ui-stack:empty{display:none}
@@ -22,7 +22,7 @@
 .ui-said{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .ui-count{padding:0 6px;border-radius:var(--radius-small);background:var(--chip);color:var(--text-soft);font-size:var(--size-small)}
 .ui-clip{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
-.ui-empty{display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:22px 16px;color:var(--muted)}.ui-empty p{margin:0}.ui-empty strong{color:var(--text)}
+.ui-empty{display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:22px 16px;color:var(--muted)}.ui-empty>*{max-width:100%;overflow-wrap:break-word}.ui-empty p{margin:0}.ui-empty strong{color:var(--text)}
 /* Each `i` is one line, as high as the one that comes. */
 .ui-skeleton{display:grid;align-content:start;overflow:hidden}
 .ui-skeleton i{display:flex;align-items:center;gap:9px;height:32px;padding:0 8px}

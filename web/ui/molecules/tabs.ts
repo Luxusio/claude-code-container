@@ -9,6 +9,8 @@ export function tabs(label: string, items: Tab[], {selected = items[0]?.id,panel
     const buttons = items.map(({id,label,count}) => h("button",{type:"button",class:"ui-tab",data:{tab:id},attrs:{role:"tab"},
         onclick:() => { if (id === selected) onagain?.(); else choose(id); }},label,count !== undefined && h("span",{class:"ui-count"},String(count))));
     const root = h("div",{class:"ui-tabs",attrs:{role:"tablist","aria-label":label},onkeydown(event) {
+        // With one of these it is a key of the browser, such as the one for going back.
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
         const at = buttons.findIndex(b => b.dataset.tab === selected), length = buttons.length;
         const next = ({ArrowRight:at + 1,ArrowLeft:at - 1 + length,Home:0,End:length - 1} as Record<string,number>)[event.key];
         if (next === undefined) return;

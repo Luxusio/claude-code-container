@@ -1,4 +1,5 @@
 .ui-toggle{display:inline-flex;align-items:center;gap:8px;min-height:var(--target);cursor:pointer}
+.ui-toggle>span{min-width:0;overflow-wrap:anywhere}
 .ui-toggle input{appearance:none;flex:none;width:32px;height:18px;margin:0;border-radius:9px;background:var(--off);position:relative;cursor:pointer;transition:background .12s}
 .ui-toggle input:after{content:"";position:absolute;inset:2px auto auto 2px;width:14px;height:14px;border-radius:50%;background:var(--knob);transition:translate .12s}
 .ui-toggle input:checked{background:var(--green)}.ui-toggle input:checked:after{translate:14px;background:var(--on-main)}
