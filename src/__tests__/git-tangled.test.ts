@@ -1,8 +1,10 @@
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Conflict } from "../git/domain/model.js";
+import { settle } from "../git/adapters/plan.js";
+import { openRepository } from "../git/adapters/repository.js";
 import { ConflictView, type Resolution } from "../../web/git/conflict.js";
 import { Message } from "../../web/git/message.js";
 import { gitSandbox, type GitSandbox } from "./helpers/git-repository.js";
@@ -46,22 +48,68 @@ describe("a merge while another Git has the index",() => {
         expect((await f.go(merge)).state).toBe("done");
         expect(box.git("show","HEAD:b")).toBe("2");
     });
+    /** Another Git that has the index and ends as soon as the merge has been noted. It leaves these files of the repository as they are now, and `then` takes them away first. */
+    async function another(files: string[], then: () => void) {
+        const kept = files.map((name,i) => [join(box.home,"kept-" + i),join(box.root,name)]);
+        for (const [at,from] of kept) copyFileSync(from,at);
+        then();
+        writeFileSync(lock(),"");
+        const other = spawn(process.execPath,["-e",`const fs = require("node:fs"), [mark,lock,...files] = process.argv.slice(1);
+            const wait = setInterval(() => { if (!fs.existsSync(mark)) return; clearInterval(wait); while (files.length) fs.copyFileSync(files.shift(),files.shift()); fs.rmSync(lock); },1); setTimeout(() => process.exit(1),20000).unref(); console.log("ready");`,
+        join(box.root,".git/MERGE_MODE"),lock(),...kept.flat()]), ended = new Promise(done => other.once("exit",done));
+        await new Promise(done => other.stdout.once("data",done));
+        return {ended};
+    }
+    const left = async () => { const now = await f.status(); return [now.operation?.kind,now.changes.map(row => [row.path,row.layer])]; };
     it("is also ended when that Git has staged something and is gone by the time Git answers",async () => {
         box.put("new","4\n");
-        const {ids} = await f.preview(merge), real = join(box.root,".git/index"), next = join(box.home,"next-index");
-        execFileSync("git",["read-tree","HEAD"],{cwd:box.root,env:{...process.env,GIT_INDEX_FILE:next}});
-        execFileSync("git",["add","new"],{cwd:box.root,env:{...process.env,GIT_INDEX_FILE:next}});
-        writeFileSync(lock(),"");
-        // It ends as soon as the merge has been noted.
-        const other = spawn(process.execPath,["-e",`const fs = require("node:fs"), [mark,next,index,lock] = process.argv.slice(1);
-            const wait = setInterval(() => { if (!fs.existsSync(mark)) return; clearInterval(wait); fs.copyFileSync(next,index); fs.rmSync(lock); },1); setTimeout(() => process.exit(1),20000).unref(); console.log("ready");`,
-        join(box.root,".git/MERGE_HEAD"),next,real,lock()]), ended = new Promise(done => other.once("exit",done));
-        await new Promise(done => other.stdout.once("data",done));
+        const {ids} = await f.preview(merge);
+        box.git("add","new");
+        const {ended} = await another([".git/index"],() => box.git("reset","-q"));
         const failed = await failure(f.run(merge,ids));
         expect(await ended).toBe(0);
         expect(failed?.code).toBe("git-refused");
-        const now = await f.status();
-        expect([now.operation,now.changes.map(row => [row.path,row.layer])]).toEqual([undefined,[["new","staged"]]]);
+        expect(await left()).toEqual([undefined,[["new","staged"]]]);
+    });
+    /** A stash of `text` in a, which has other text by now. */
+    const stashed = (text: string) => { box.put("a",text); box.git("stash","-q"); save("a","main\n"); };
+    it("is ended when that Git has left conflicts of its own, which stay",async () => {
+        stashed("stashed\n");
+        const {ids} = await f.preview(merge), head = box.git("rev-parse","HEAD");
+        expect(() => box.git("stash","pop")).toThrow();
+        const unmerged = box.git("ls-files","-u"), text = box.get("a");
+        const {ended} = await another([".git/index","a"],() => box.git("reset","-q","--hard"));
+        const failed = await failure(f.run(merge,ids));
+        expect(await ended).toBe(0);
+        expect(failed).toMatchObject({code:"git-refused",message:expect.stringContaining("달라진 파일: a")});
+        expect(await left()).toEqual([undefined,[["a","conflict"]]]);
+        expect([box.git("ls-files","-u"),box.get("a"),box.git("rev-parse","HEAD")]).toEqual([unmerged,text,head]);
+    });
+    it("is ended when these are the same conflicts, but the rest of the other side is missing",async () => {
+        box.git("switch","-q","side"); save("a","same\n"); box.git("switch","-q","main"); stashed("same\n");
+        const {ids} = await f.preview(merge);
+        expect(() => box.git("stash","pop")).toThrow();
+        const {ended} = await another([".git/index","a"],() => box.git("reset","-q","--hard"));
+        expect((await failure(f.run(merge,ids)))?.code).toBe("git-refused");
+        expect(await ended).toBe(0);
+        expect(await left()).toEqual([undefined,[["a","conflict"]]]);
+    });
+    it("leaves the other Git its cherry-pick, with the message",async () => {
+        box.git("switch","-qc","third","HEAD~1"); save("a","third\n","the third"); box.git("switch","-q","main"); save("a","main\n");
+        const {ids} = await f.preview(merge);
+        expect(() => box.git("cherry-pick","third")).toThrow();
+        const {ended} = await another([".git/index","a",".git/CHERRY_PICK_HEAD",".git/MERGE_MSG"],() => box.git("cherry-pick","--abort"));
+        expect((await failure(f.run(merge,ids)))?.code).toBe("git-refused");
+        expect(await ended).toBe(0);
+        expect(await left()).toEqual(["cherry-pick",[["a","conflict"]]]);
+        expect(box.get(".git/MERGE_MSG")).toContain("the third");
+    });
+    it("goes on with one that was applied, although a merge driver prints that the index could not be written",async () => {
+        box.git("switch","-q","side"); save("a","side\n"); box.git("switch","-q","main"); save("a","main\n");
+        const driver = join(box.home,"driver"); writeFileSync(driver,"echo 'error: Unable to write index.' >&2\nexit 1\n");
+        box.git("config","--global","merge.loud.driver",`sh '${driver.replaceAll("\\","/")}'`); save(".gitattributes","a merge=loud\n");
+        expect((await f.go(merge)).state).toBe("conflict");
+        expect(await left()).toEqual(["merge",expect.arrayContaining([["a","conflict"],["b","staged"]])]);
     });
     it("goes on if rerere has solved everything with the own side, which leaves the stage as it was",async () => {
         box.git("config","rerere.enabled","true"); box.git("config","rerere.autoupdate","true");
@@ -94,6 +142,14 @@ describe("a merge while another Git has the index",() => {
         expect((await failure(f.go({kind:"stash-apply",stash:box.git("rev-parse","stash@{0}"),drop:true})))?.message).toContain("index.lock");
         expect(box.git("stash","list")).not.toBe("");
     });
+});
+it("does not take the conflicts of another Git for those of a change that Git refused",async () => {
+    save("a","1\n"); box.put("a","2\n"); box.git("stash","-q"); save("a","3\n");
+    expect(() => box.git("stash","pop")).toThrow();
+    const repo = await openRepository(box.root), written = (code: number) => ({code,output:"",timedOut:false,cancelled:false});
+    expect(await failure(settle(repo,written(128)))).toMatchObject({code:"git-refused"});
+    // Git itself puts edits back that it had set aside.
+    expect((await settle(repo,written(0))).state).toBe("conflict");
 });
 it("advises to delete only a lock of this repository, whatever a hook prints",async () => {
     save("a","1\n"); box.put("a","2\n"); box.put("yarn.lock","mine\n"); await f.stage(await f.rows("a"));

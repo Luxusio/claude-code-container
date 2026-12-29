@@ -1,10 +1,11 @@
 import { existsSync } from "node:fs";
+import { readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { ServerError } from "../../server/adapters/errors.js";
 import { lastValue } from "./settings.js";
 import type { Outcome, Preview, Worktree } from "../domain/model.js";
 import { commits, compare } from "./history.js";
-import { aftermath, asking, blocked, branchName, contained, follow, headOf, listed, merged, must, names, plan, refusal, refused, sessionIds, sessionWarning, settle, unfinished, unmerged, withHooks, withNote, type Context, type Of, type Plan } from "./plan.js";
+import { aftermath, asking, blocked, branchName, contained, follow, headOf, listed, merged, must, names, plan, refusal, refused, sessionIds, sessionWarning, settle, stagesOf, unfinished, withHooks, withNote, type Context, type Of, type Plan } from "./plan.js";
 import { withoutSubmodules } from "./process.js";
 import { text as fileText } from "./files.js";
 import { hooksAhead, hooksAlong } from "./hooks-ahead.js";
@@ -166,13 +167,21 @@ async function firstPull(repo: Context["repo"], now: Snapshot, sha: string, targ
     return plan(ids,{branch:now.branch,head:now.head,target,targetSha:sha,fastForward:true,commits:incoming.commits,commitCount:incoming.total},() => begin(repo,now,sha),
         {...(unfinished(now) ?? newborn(now) ?? await protect(repo,writes)),warnings:sessionWarning(sessions)});
 }
-/** Git has noted a merge that it never began, because it could not write the index: another Git had it. Going on would commit that as merged, with
- *  nothing of the other side. Only its words tell. The stage can have changed meanwhile, by that other Git, and it can also stay what it was in a merge
- *  that was applied, where `rerere` or a merge driver chose the own side. No hook has run by then, so none has printed this. */
-async function neverApplied(repo: Repository, other: string, {output}: Written) {
-    if (!unableToWrite.test(output) || !/^Automatic merge failed;/m.test(output) || await unmerged(repo)) return false;
+/** Git notes a merge also when it could not write the index, because another Git had it. Going on would commit that as merged, with nothing of the
+ *  other side. A merge driver can print the same words in one that was applied, so the merge only goes on if the index holds exactly what it gives.
+ *  Conflicts alone prove nothing: they can be those of the other Git. */
+async function notApplied(repo: Repository, other: string, {output}: Written) {
+    if (!unableToWrite.test(output) || !/^Automatic merge failed;/m.test(output)) return false;
     const noted = await operation(repo,"");
-    return noted?.kind === "merge" && noted.other === other;
+    if (noted?.kind !== "merge" || noted.other !== other) return false;
+    return !await merged(repo,["HEAD",other],async (tree,_,env,stages) => await stagesOf(repo) === stages
+        && await text(repo,["diff-index","--cached","--name-only","--diff-filter=u",tree,"--"],{env}) === "");
+}
+/** Ends the merge without touching a file or the index. The message can be the one that the other Git has left for its own commit. */
+async function forget(repo: Context["repo"], title: string) {
+    const file = join(repo.gitDir,"MERGE_MSG"), message = await readFile(file).catch(() => undefined);
+    await must(repo,["merge","--quit"],"stopped","병합한 내용이 없는데 Git이 병합 중으로 표시했고, 그 표시를 지우지 못했습니다. 병합 커밋을 만들지 말고, 터미널에서 git merge --quit를 실행한 뒤 다시 병합하세요.");
+    if (message && !message.toString("utf8").startsWith(title)) await writeFile(file,message,{flag:"wx"});
 }
 export async function merge({repo,now,around}: Context, {source,mode}: Of<"merge">): Promise<Plan> {
     const [sha,sessions] = await Promise.all([commitOf(repo,source),around.sessions()]);
@@ -180,10 +189,9 @@ export async function merge({repo,now,around}: Context, {source,mode}: Of<"merge
     const change = async (repo: Context["repo"]): Promise<Outcome> => {
         const title = "Merge " + (source.startsWith("refs/heads/") ? "branch '" + short(source) + "'" : source.startsWith("refs/remotes/") ? "remote-tracking branch '" + short(source) + "'" : "commit '" + sha + "'") + (now.branch ? " into " + now.branch : "");
         const written = await write(repo,["merge","--no-edit","--no-autostash","--no-squash","--commit","--no-stat","--no-overwrite-ignore","--" + mode,"-m",title,sha!]);
-        if (written.code !== 0 && await neverApplied(repo,sha!,written)) {
-            // Ends it without touching a file.
-            await must(repo,["merge","--quit"],"stopped","병합한 내용이 없는데 Git이 병합 중으로 표시했고, 그 표시를 지우지 못했습니다. 병합 커밋을 만들지 말고 '중단'을 누른 뒤 다시 병합하세요.");
-            throw refused("git-refused","Git이 병합을 시작하지 못해 취소했습니다. " + await aftermath(repo,now)
+        if (written.code !== 0 && await notApplied(repo,sha!,written)) {
+            await forget(repo,title);
+            throw refused("git-refused","Git이 병합을 끝내지 못해 취소했습니다. " + await aftermath(repo,now)
                 + (written.lock ? "" : " 잠시 뒤 다시 시도하세요. 계속 안 되면 디스크의 남은 공간과 .git 폴더의 권한을 확인하세요."),written);
         }
         return settle(repo,written,undefined,now);
