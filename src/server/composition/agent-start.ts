@@ -241,7 +241,8 @@ export async function prepareAgent(ports: AgentStartPorts, work: AgentWork): Pro
         return agentCommand({environment,provider,cwd,profile,port,key,task,prompt,resume,fork:copy,
             folders:others.map(o => o.cwd),plugins,main,
             ...(provider === "claude" && main === undefined ? {readable:docker ? attachedInContainer : attachmentFolder(work.project)} : {}),
-            skills:provider === "claude" ? [...skills,claudeLink(docker ? profile : undefined)] : skills,
+            // The link waits for what CCC has to say, and a run without a terminal would not end before that.
+            skills:provider === "claude" && task === undefined && prompt?.mode !== "job" ? [...skills,claudeLink(docker ? profile : undefined)] : skills,
             entry:ports.entry,account,container:prepared,program});
     }
     return {refs,begin};

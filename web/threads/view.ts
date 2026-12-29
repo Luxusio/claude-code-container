@@ -331,7 +331,7 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         const talkOf = read?.main?.talk, known = talkOf && past(of.id,talkOf.id,String(talkOf.at));
         // What is said from now on is not in there.
         if (read?.main?.session !== undefined && pastMain !== undefined) { readAt.delete(pastMain); pastMain = undefined; } else if (talkOf) pastMain = talkOf.id;
-        talk.show(sessionOf(read?.main?.session),true,focus,{key,held:held.has(key),project:of.id,placeholder:asks ? "함께 물어볼 말" : of.name + "에 말하기",...(asks ? {} : {tools:tool}),asides:several.asides(),
+        talk.show(sessionOf(read?.main?.session),true,focus,{key,held:held.has(key),project:of.id,placeholder:asks ? "여러 AI에게 물어볼 내용" : of.name + "에 말하기",...(asks ? {} : {tools:tool}),asides:several.asides(),
             empty:"할 일을 말하면 알맞은 스레드에 맡기고, 끝나면 여기서 알려 드립니다." + (read?.threads.length ? "\n전에 나눈 대화도 스레드 목록에서 그대로 이어갈 수 있습니다." : ""),
             ...(read && !read.main ? {entries:[]} : known ? {entries:known.entries,more:known.more,shown:known.shown} : {}),tool:asks ? forSeveral(asks) : now,say(id,text,send,by = now) { const all = severalIn(by); return all ? askSeveral(send,of.id,id,text,all) : say(send,of.id,{tool:by as Tool},id,text); }});
     }

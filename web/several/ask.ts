@@ -32,7 +32,7 @@ export function createSeveralAsk(app: App, acts: Acts) {
         events:["several.changed"],about:e => !e.project || e.project === acts.project()});
     const life = reading.panel({});
     const why = ({code,text}: {code: string; text: string}, tool: string) => {
-        if (code === "no-answer") return nameOf(tool) + "가 답 없이 끝났습니다." + (text ? "\n" + text : " 로그인이 풀렸거나 사용량을 다 썼을 수 있습니다.");
+        if (code === "no-answer") return nameOf(tool) + "가 답하지 못했습니다." + (text ? " " + nameOf(tool) + "가 알린 까닭: " + text : " 로그인이 풀렸거나 사용량을 다 썼을 수 있습니다.");
         if (code === "run-lost") return "CCC가 답을 받기 전에 프로그램이 끊겼습니다.";
         return explain(new RequestError(code,text))?.text ?? text;
     };
@@ -51,11 +51,11 @@ export function createSeveralAsk(app: App, acts: Acts) {
         catch (error) { app.failed(error); }
     }
     function next(q: Kept, part: Part) {
-        const {tool,failure,state} = part, of = {question:q.id,tool}, name = nameOf(tool);
-        const leave = button(name + " 빼고 계속",() => change("AI 빼기","severalLeave",of),{kind:"quiet",data:{action:"leave"}});
+        const {tool,failure,state} = part, of = {question:q.id,tool};
+        const leave = button("빼고 계속",() => change("AI 빼기","severalLeave",of),{kind:"quiet",data:{action:"leave"}});
         const without = roundOf(q).parts.filter(p => !p.left).length > 1 && leave;
         if (state === "working") return [without];
-        return [button("다시 묻기",() => change("다시 묻기","severalAgain",of),{data:{action:"again"}}),failure?.code === "no-answer" && button("터미널에서 확인",() => inTerminal(q,part),{kind:"quiet"}),
+        return [button("다시 묻기",() => change("다시 묻기","severalAgain",of),{data:{action:"again"}}),failure?.code === "no-answer" && button("터미널에서 열기",() => inTerminal(q,part),{kind:"quiet"}),
             failure && nextButton(app,explain(new RequestError(failure.code,failure.text))?.next,{project:acts.project()!}),without];
     }
     const field = textarea({rows:1,label:"함께 더 묻기",oninput() { if (open) drafts.set(open,field.value); }}), submit = iconButton("up","보내기",() => more());
@@ -87,12 +87,12 @@ export function createSeveralAsk(app: App, acts: Acts) {
         const at = q.id + " " + question.at, chosen = picks.get(at) ?? (question.merged ? advised(question.merged) : {stances:new Map(),only:new Set<number>()});
         if (question.merged) picks.set(at,chosen);
         const answers = question.parts.filter(p => p.state === "answered").length, isBusy = question.merging || question.parts.some(p => p.state === "working");
-        field.placeholder = answers > 1 ? (["","","두","세"][answers] ?? answers) + " AI에게 더 묻기" : "더 묻기";
+        field.disabled = submit.disabled = !!isBusy || !answers;
+        field.placeholder = question.merging ? "답을 비교하는 중입니다" : isBusy ? "답을 기다리는 중입니다" : answers > 1 ? (["","","두","세"][answers] ?? answers) + " AI에게 더 묻기" : "더 묻기";
         if (field.value !== (drafts.get(q.id) ?? "")) field.value = drafts.get(q.id) ?? "";
-        write.hidden = !!isBusy || !answers;
         // What the user writes and where they read stay while an answer arrives.
-        const isTyping = document.activeElement === field, before = root.querySelector(".several-body"), top = before && root.dataset.shown === q.id + view ? before.scrollTop : 0;
-        const wasOpen = root.querySelector("details")?.open === true && root.dataset.shown?.startsWith(q.id);
+        const isTyping = document.activeElement === field && !field.disabled, before = root.querySelector(".several-body"), top = before && root.dataset.shown === q.id + view ? before.scrollTop : 0;
+        const wasOpen = root.querySelector<HTMLDetailsElement>(".several-text")?.open === true && root.dataset.shown?.startsWith(q.id);
         root.dataset.shown = q.id + view;
         root.replaceChildren(questionView(question,view,{picks:chosen,write,next:part => next(q,part),onpick() { /* `chosen` has it. */ },
             onview(to) { view = to; draw(); },onback:close,
@@ -101,7 +101,8 @@ export function createSeveralAsk(app: App, acts: Acts) {
             onsend() { const text = asWords(question,chosen); close(); void acts.say(text); },
             async oncopy() { try { await navigator.clipboard.writeText(asWords(question,chosen)); app.say("정리한 내용을 복사했습니다."); } catch { app.say("복사하지 못했습니다. 브라우저에서 클립보드 사용을 허용하세요."); } }}));
         root.querySelector(".several-body")!.scrollTop = top;
-        if (wasOpen) root.querySelector("details")!.open = true;
+        const text = root.querySelector<HTMLDetailsElement>(".several-text");
+        if (wasOpen && text) text.open = true;
         if (isTyping) field.focus();
     }
     function show(id: string) { const q = all.find(q => q.id === id); if (!q) return; open = id; view = q.rounds.at(-1)!.merged ? "result" : "answers"; acts.changed(); root.querySelector<HTMLElement>("header button")?.focus(); }

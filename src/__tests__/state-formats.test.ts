@@ -37,6 +37,7 @@ import { descriptor as server, linksVersion } from "../server/adapters/state.js"
 import { readOperations } from "../server/composition/operations.js";
 import { taskStore } from "../task/adapters/store.js";
 import { shownStore } from "../talk/adapters/shown.js";
+import { severalStore } from "../several/adapters/store.js";
 import { threadStore } from "../thread/adapters/store.js";
 import "../tool/adapters/local.js";
 import { descriptor as owner, journal } from "../terminal/adapters/state.js";
@@ -60,6 +61,7 @@ function makeStores() {
     assistantState(0);
     taskStore(id);
     threadStore(id);
+    severalStore(id);
     shownStore(id);
     pastEvents.read(id);
     fileRuns(now,report).create(id,{type:"created"} as never);

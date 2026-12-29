@@ -11035,6 +11035,292 @@
    "type": "object"
   }
  },
+ "several/<id>.json": {
+  "1": {
+   "properties": {
+    "questions": {
+     "items": {
+      "properties": {
+       "id": {
+        "maxLength": 200,
+        "type": "string"
+       },
+       "opened": {
+        "items": {
+         "enum": [
+          "claude",
+          "codex",
+          "antigravity"
+         ],
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "place": {
+        "properties": {
+         "environment": {
+          "enum": [
+           "local",
+           "docker"
+          ],
+          "type": "string"
+         },
+         "profile": {
+          "maxLength": 64,
+          "type": "string"
+         }
+        },
+        "required": [
+         "environment",
+         "profile"
+        ],
+        "type": "object"
+       },
+       "rounds": {
+        "items": {
+         "properties": {
+          "at": {
+           "type": "number"
+          },
+          "merged": {
+           "properties": {
+            "advice": {
+             "type": "string"
+            },
+            "different": {
+             "items": {
+              "properties": {
+               "about": {
+                "type": "string"
+               },
+               "stances": {
+                "items": {
+                 "properties": {
+                  "advised": {
+                   "const": true,
+                   "type": "boolean"
+                  },
+                  "by": {
+                   "items": {
+                    "enum": [
+                     "claude",
+                     "codex",
+                     "antigravity"
+                    ],
+                    "type": "string"
+                   },
+                   "type": "array"
+                  },
+                  "text": {
+                   "type": "string"
+                  }
+                 },
+                 "required": [
+                  "text",
+                  "by"
+                 ],
+                 "type": "object"
+                },
+                "type": "array"
+               }
+              },
+              "required": [
+               "about",
+               "stances"
+              ],
+              "type": "object"
+             },
+             "type": "array"
+            },
+            "only": {
+             "items": {
+              "properties": {
+               "advised": {
+                "const": true,
+                "type": "boolean"
+               },
+               "by": {
+                "enum": [
+                 "claude",
+                 "codex",
+                 "antigravity"
+                ],
+                "type": "string"
+               },
+               "text": {
+                "type": "string"
+               }
+              },
+              "required": [
+               "text",
+               "by"
+              ],
+              "type": "object"
+             },
+             "type": "array"
+            },
+            "same": {
+             "items": {
+              "type": "string"
+             },
+             "type": "array"
+            },
+            "tool": {
+             "enum": [
+              "claude",
+              "codex",
+              "antigravity"
+             ],
+             "type": "string"
+            }
+           },
+           "required": [
+            "advice",
+            "same",
+            "different",
+            "only",
+            "tool"
+           ],
+           "type": "object"
+          },
+          "merging": {
+           "properties": {
+            "failed": {
+             "const": true,
+             "type": "boolean"
+            },
+            "request": {
+             "maxLength": 200,
+             "type": "string"
+            },
+            "session": {
+             "maxLength": 200,
+             "type": "string"
+            },
+            "tool": {
+             "enum": [
+              "claude",
+              "codex",
+              "antigravity"
+             ],
+             "type": "string"
+            },
+            "tries": {
+             "maximum": 9007199254740991,
+             "minimum": -9007199254740991,
+             "type": "integer"
+            }
+           },
+           "required": [
+            "tool",
+            "request",
+            "tries"
+           ],
+           "type": "object"
+          },
+          "parts": {
+           "items": {
+            "properties": {
+             "answer": {
+              "type": "string"
+             },
+             "failure": {
+              "properties": {
+               "code": {
+                "maxLength": 200,
+                "type": "string"
+               },
+               "text": {
+                "type": "string"
+               }
+              },
+              "required": [
+               "code",
+               "text"
+              ],
+              "type": "object"
+             },
+             "left": {
+              "const": true,
+              "type": "boolean"
+             },
+             "request": {
+              "maxLength": 200,
+              "type": "string"
+             },
+             "session": {
+              "maxLength": 200,
+              "type": "string"
+             },
+             "tool": {
+              "enum": [
+               "claude",
+               "codex",
+               "antigravity"
+              ],
+              "type": "string"
+             }
+            },
+            "required": [
+             "tool",
+             "request"
+            ],
+            "type": "object"
+           },
+           "type": "array"
+          },
+          "text": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "text",
+          "at",
+          "parts"
+         ],
+         "type": "object"
+        },
+        "minItems": 1,
+        "type": "array"
+       },
+       "talks": {
+        "additionalProperties": {
+         "maxLength": 200,
+         "type": "string"
+        },
+        "propertyNames": {
+         "enum": [
+          "claude",
+          "codex",
+          "antigravity"
+         ],
+         "type": "string"
+        },
+        "type": "object"
+       },
+       "title": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "id",
+       "title",
+       "place",
+       "talks",
+       "opened",
+       "rounds"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    }
+   },
+   "required": [
+    "questions"
+   ],
+   "type": "object"
+  }
+ },
  "shown/<id>.json": {
   "1": {
    "properties": {
