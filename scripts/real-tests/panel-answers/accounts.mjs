@@ -236,4 +236,9 @@ export const parts = {
         assert.equal(await t.page.getByText("다시 시작하는 중입니다.").count(),0);
         assert.equal(await t.page.locator(".sys-panel .ui-notice").count(),1);
     },
+    async "an account whose profile is signed in as somebody else says which profile"(t) {
+        const account = {id:"a",runtime:"claude",alias:"회사",places:["work"],blocked:{reason:"changed"}};
+        await begin(t,{real:[{key:"k",runtime:"claude",account:"a",places:[],identified:true}],accounts:[account],logins:[],profiles:[profile("default"),profile("work",["a"])]},"docker");
+        await t.page.getByText("프로필 work에는 지금 다른 Claude 계정이 로그인되어 있습니다.").waitFor();
+    },
 };

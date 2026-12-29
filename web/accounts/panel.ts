@@ -282,7 +282,7 @@ export const mount: PanelModule["mount"] = (root: HTMLElement, app: App, first: 
         const {email} = real, name = called(real,account);
         // Elsewhere it works, so only the profile that would refuse it is named.
         const refused = account && !problem ? data.profiles.filter(p => p.accounts.includes(account.id) && p.blocked?.[runtime]) : [];
-        const text = [taken ? "이 프로필에는 지금 다른 Claude 계정이 로그인되어 있습니다. 그 계정을 쓰려면 고급의 계정 연결에서 바꾸고, 두 계정을 함께 쓰려면 새 프로필에 로그인하세요." : problem && problem.text,helps && !profile && elsewhere(runtime),
+        const text = [taken ? "프로필 " + profile + "에는 지금 다른 Claude 계정이 로그인되어 있습니다. 그 계정을 쓰려면 고급의 계정 연결에서 바꾸고, 두 계정을 함께 쓰려면 새 프로필에 로그인하세요." : problem && problem.text,helps && !profile && elsewhere(runtime),
             ...refused.map(p => "프로필 " + p.name + "에서는 쓸 수 없습니다: " + accountProblem(p.blocked![runtime]!).badge + ". 고급의 이 프로필에서 확인하세요."),!real.identified && "계정 이름은 이 로그인으로 세션을 한 번 실행하면 나타납니다."];
         const items = (): MenuItem[] => [...(account ? [{label:"이름 변경",run:() => rename(account)}] : []),
             ...(profile ? [{label:"다시 로그인",run:() => signIn(profile,runtime)}] : [])];
