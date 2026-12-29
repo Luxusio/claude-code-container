@@ -15,15 +15,17 @@ export function sameWords(said: string) {
     const {text,paths} = filesIn(saidWords(said.trim()));
     return [text.trim(),...paths.map(p => p.split(/[/\\]/).slice(-2).join("/"))].join("\n");
 }
-/** What a file may be called in the folder of CCC. Its own name stays readable. */
+/** What a file may be called in the folder of CCC. Its own name stays readable. Without a dot at the end and without a "~1", as in the
+ *  short names of Windows: Claude Code asks the user before it reads such a file, on every system. */
 export function plainName(name: string) {
-    const clean = name.replace(/\p{Cs}/gu,"_").normalize("NFC").replace(/[\x00-\x1f\x7f/\\:*?"<>|]/g,"_").replace(/^[.\s-]+/,"").trim();
+    const clean = name.replace(/\p{Cs}/gu,"_").normalize("NFC").replace(/[\x00-\x1f\x7f/\\:*?"<>|]|~(?=\d)/g,"_").replace(/^[.\s-]+|[.\s]+$/g,"");
     const dot = clean.lastIndexOf("."), end = dot > 0 && clean.length - dot <= 12 ? clean.slice(dot) : "";
     // By whole characters: half of one gets another name on the disk. Most systems allow 255 bytes.
     const bytes = (text: string) => new TextEncoder().encode(text).length;
     let stem = "", left = 255 - bytes(end);
     for (const letter of [...clean.slice(0,clean.length - end.length)].slice(0,60)) if ((left -= bytes(letter)) >= 0) stem += letter; else break;
-    return (stem || "file") + end;
+    // The cut may leave one more dot or space at the end.
+    return ((end ? stem : stem.replace(/[.\s]+$/,"")) || "file") + end;
 }
 export const nameOf = (path: string) => path.split(/[/\\]/).at(-1) ?? path;
 export const isPicture = (path: string) => /\.(png|jpe?g|gif|webp)$/i.test(path);
