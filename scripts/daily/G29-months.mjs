@@ -1,6 +1,7 @@
 // G29: a day in a home that has been used for months: 38 projects, 800 conversations of Claude and Codex, several profiles and the notes of an older CCC.
 // Nothing may be lost or stand in the wrong place, what was said weeks ago is found, and neither the server nor the page grows without end.
 import { strict as assert } from "node:assert";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { delay, task, until, windows } from "./kit.mjs";
@@ -8,12 +9,13 @@ import { longUsedHome } from "./long-used-home.mjs";
 
 const middle = all => [...all].sort((a,b) => a - b)[Math.floor(all.length / 2)], day = 86400000, seconds = ms => (ms / 1000).toFixed(1) + " s";
 await task("G29","몇 달 쓴 집에서 보내는 하루",async t => {
-    if (windows || process.platform !== "linux") return t.skip("all","the folders of this home are named as on Linux");
+    if (windows) return t.skip("all","the folders of this home are named as on Linux and macOS");
     // Containers of before are only in the notes here.
     t.env.DOCKER_HOST = "tcp://127.0.0.1:9";
     const now = Date.now(), {projects,talks,shop,team,said,unlisted,tree} = await t.step("months of work: 38 projects and 800 conversations",() => longUsedHome(t,now));
     const timed = async run => { const from = Date.now(); await run(); return Date.now() - from; };
-    const memory = () => Number(/^RssAnon:\s+(\d+)/m.exec(readFileSync(`/proc/${t.server().identity?.pid ?? t.server().pid}/status`,"utf8"))[1]) / 1024;
+    /** On macOS with the files that it has read into memory, which is no more than what grows here. */
+    const memory = () => { const {identity,pid = identity?.pid} = t.server(); return (process.platform === "linux" ? Number(/^RssAnon:\s+(\d+)/m.exec(readFileSync(`/proc/${pid}/status`,"utf8"))[1]) : Number(execFileSync("ps",["-o","rss=","-p",String(pid)],{encoding:"utf8"}))) / 1024; };
     let server, page, tools;
     const api = async (action, params = {}) => { const r = await fetch(server.url + "/api",{method:"POST",headers:{"Content-Type":"application/json",Origin:new URL(server.url).origin},body:JSON.stringify({action,...params})}), value = await r.json(); assert(r.ok,action + ": " + value.message); return value; };
     const rows = () => page.locator(".tree .project"), nameOf = row => row.locator(".clip").first(), list = () => page.locator(".thread-list:visible"), side = () => page.locator(".thread-open"), log = () => side().getByRole("log",{name:"대화"});

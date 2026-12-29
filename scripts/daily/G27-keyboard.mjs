@@ -76,7 +76,9 @@ await task("G27","키보드로 하는 하루와 창 다루기",async t => {
         await tabTo(graph,"the history"); await press("Home","Enter"); await tabTo(message,"the message");
         await type("둘을 더함"); await press("Control+Enter");
         await until(() => t.git(project,"log","-1","--format=%s") === "둘을 더함","the commit",10000); await has(graph,"the history after saving"); await t.picture(page,"2-saved");
-        const undo = page.getByRole("button",{name:"마지막 저장 취소"}); await undo.focus(); await press("Enter");
+        const undo = page.getByRole("button",{name:"마지막 저장 취소"}); await undo.focus();
+        // It is grey, and says why, until the new state was read. That takes longer on Windows, and nobody presses a grey button.
+        const from = Date.now(); await until(async () => await undo.getAttribute("aria-disabled") !== "true","the way back can be pressed",3000); t.note("the way back was grey for " + (Date.now() - from) + " ms more"); await press("Enter");
         await until(() => t.git(project,"log","-1","--format=%s") === "처음","the commit is taken back",10000); await has(graph,"the history after taking back");
         assert.equal(await message.inputValue(),"둘을 더함"); assert.equal(readFileSync(join(project,"a.txt"),"utf8"),"하나\n둘\n");
         await page.locator(".git-notice").getByRole("button",{name:"닫기"}).focus(); await press("Enter"); await has(graph,"the history after closing the note");
