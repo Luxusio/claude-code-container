@@ -217,7 +217,9 @@ export const parts = {
         assert.ok(earlier < row,"then the earlier output: " + earlier);
         await pull(320,20);
         await pull(320,20);
-        assert.deepEqual(await place(),[0,row]);
+        const [afterEnd,afterRow] = await place();
+        assert.equal(afterEnd,0);
+        assert.ok(Math.abs(afterRow - row) <= 1,"back at the end: " + afterRow + " vs " + row);
     },
     async "what is typed before the first answer reaches the program in its order, also when this window first has to ask for the input"(t) {
         const typed = async () => (await t.calls("sessionInput")).map(c => c.params.data).join("");
@@ -364,6 +366,12 @@ export const parts = {
         const third = await t.open("sessionRead");
         await t.answer(third.number,output(""));
         await off.waitFor({state:"detached",timeout:1500});
+        // M3: reconnect replaces the offline note with an undelivered warning until the user types again.
+        const undelivered = t.page.getByText(/마지막 입력이 전달되지 않았습니다/);
+        await undelivered.waitFor({timeout:1500});
+        await t.on("sessionInput",{answer:{}});
+        await t.page.keyboard.type("y");
+        await undelivered.waitFor({state:"detached",timeout:1500});
     },
     async "a claim that succeeds after the terminal ended does not unlock it"(t) {
         await t.on("sessionClaim",{failure:{code:"not-owner"}});

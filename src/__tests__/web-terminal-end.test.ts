@@ -93,6 +93,63 @@ it("ends a session although another window has taken the input meanwhile", async
     view.dispose();
 });
 
+it("still sends sessionStop on a drained unknown-state terminal and when disposed during claim (H5)", async () => {
+    const asked: [string,{lease?: number}][] = [];
+    const over = vi.fn();
+    const drainedRequest = async (name: string, input: {lease?: number}) => {
+        asked.push([name,input]);
+        if (name === "sessionRead") throw Object.assign(new Error("owner-absent"),{code:"owner-absent"});
+        if (name === "sessionClaim") return {lease:7};
+        return {};
+    };
+    const lost = openTerminal({project:"p",id:"s"},{request:drainedRequest as never,image:vi.fn(),client:"c",ended:over},true);
+    Object.assign(lost.root,{clientHeight:100,clientWidth:100});
+    lost.setVisible(true);
+    await vi.waitFor(() => expect(over).toHaveBeenCalledOnce());
+    expect(lost.status().state).toBe("lost");
+    await lost.stop();
+    expect(asked.filter(([name]) => name === "sessionStop")).toEqual([["sessionStop",expect.objectContaining({lease:7})]]);
+    expect(lost.status().owner).toBe(false);
+    lost.dispose();
+
+    // Also when disposed while sessionClaim is in flight after user confirmed stop.
+    let resolveClaim!: (v: {lease: number}) => void;
+    const asked2: [string,{lease?: number}][] = [];
+    const disposedRequest = async (name: string, input: {lease?: number}) => {
+        asked2.push([name,input]);
+        if (name === "sessionClaim") return new Promise<{lease: number}>(done => { resolveClaim = done; });
+        return {};
+    };
+    const gone = openTerminal({project:"p",id:"s2"},{request:disposedRequest as never,image:vi.fn(),client:"c",ended:vi.fn()},true);
+    const stopping = gone.stop();
+    gone.dispose();
+    resolveClaim({lease:9});
+    await stopping;
+    expect(asked2.filter(([name]) => name === "sessionStop")).toEqual([["sessionStop",expect.objectContaining({lease:9})]]);
+});
+
+it("turns an offline input note into an undelivered warning on reconnect until the next key (M3)", async () => {
+    let failInput = true;
+    const request = async (name: string) => {
+        if (name === "sessionInput" && failInput) throw Object.assign(new Error("offline"),{code:"offline"});
+        if (name === "sessionRead") return {data:"",cursor:0,end:0,gap:false,owner:true,lease:1,sequence:0,exited:false,state:"running",cols:80,rows:24};
+        return {};
+    };
+    const view = openTerminal({project:"p",id:"s"},{request:request as never,image:vi.fn(),client:"c",ended:vi.fn()},true), term = drawn.at(-1) as Drawn;
+    try {
+        Object.assign(view.root,{clientHeight:100,clientWidth:100});
+        view.setVisible(true);
+        await vi.waitFor(() => expect(view.status()).toMatchObject({owner:true,answered:true}));
+        term.type("x");
+        // Reconnect read runs immediately after the failed input: the note must warn that the last input was not delivered.
+        await vi.waitFor(() => expect(view.status().note?.text).toContain("마지막 입력이 전달되지 않았습니다"),{timeout:2000});
+        // Typing again clears the undelivered note.
+        failInput = false;
+        term.type("y");
+        expect(view.status().note).toBeUndefined();
+    } finally { view.dispose(); }
+});
+
 it("does not take a session that the list knows as ended for a lost one, also when nothing keeps its output any more", async () => {
     const over = vi.fn(), view = openTerminal({project:"p",id:"s"},{request:refuse("owner-absent") as never,image:vi.fn(),client:"c",ended:over},true);
     Object.assign(view.root,{clientHeight:100,clientWidth:100});

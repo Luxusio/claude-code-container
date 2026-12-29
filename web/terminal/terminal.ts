@@ -293,9 +293,10 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             const {lease} = await ports.request<{lease: number}>("sessionClaim",{...holder,open:await openTabs()});
             if (disposed || drained) return;
             input.claimed(lease);
-            const dropNote = status.note === early || status.note === offlineNote;
-            if (dropNote) offlineNote = undefined;
-            tell({owner:true,answered:true,...(dropNote ? {note:undefined} : {})});
+            const wasOffline = !!offlineNote && status.note === offlineNote;
+            if (wasOffline) offlineNote = undefined;
+            const nextNote = wasOffline ? inputProblem("undelivered") : status.note === early ? undefined : status.note;
+            tell({owner:true,answered:true,note:nextNote});
             void resize();
         } catch { /* Somebody has it. The button stays. */ }
         finally { asking = false; }
@@ -351,7 +352,7 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
             else if (status.answered) input.revoke(mark);
             const dropOffline = !!offlineNote && status.note === offlineNote;
             if (dropOffline) offlineNote = undefined;
-            tell({connected:true,trouble:undefined,...(dropOffline ? {note:undefined} : {}),...(current ? {owner:output.owner} : {}),...(status.state === "connecting" ? {state:output.state} : {})});
+            tell({connected:true,trouble:undefined,...(dropOffline ? {note:inputProblem("undelivered")} : {}),...(current ? {owner:output.owner} : {}),...(status.state === "connecting" ? {state:output.state} : {})});
             const {picture,sizes = [],end,console:build} = output;
             if (build !== undefined && term.options.windowsPty?.buildNumber !== build) term.options.windowsPty = {backend:"conpty",buildNumber:build};
             if (output.gap || late) {
@@ -491,9 +492,10 @@ export function openTerminal(target: TerminalTarget, ports: TerminalPorts, inter
         async stop() {
             // Another window can have taken the input without this one having heard of it yet.
             const {lease} = await ports.request<{lease: number}>("sessionClaim",holder);
-            if (disposed || drained) return;
-            input.claimed(lease);
-            tell({owner:true,answered:true,note:undefined});
+            if (!disposed && !drained) {
+                input.claimed(lease);
+                tell({owner:true,answered:true,note:undefined});
+            }
             await ports.request("sessionStop",{...holder,lease});
         },
         /** What the session list knows, for example after the process that held the terminal died. */
