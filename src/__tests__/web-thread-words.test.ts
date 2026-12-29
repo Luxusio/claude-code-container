@@ -32,7 +32,7 @@ async function projectPage(threads: ShownThread[], more: {session?: object; send
     Object.assign(document,{activeElement:null,removeEventListener() {},createElement:(tag: string) => Object.assign(create(tag),{toggleAttribute() {}})});
     const project = {id:"p",name:"p",checkouts:[{id:"c",path:"/p",state:"ready"}]}, answer = {threads,turns:1,stopped:false,most:3,decisions:[]}, select = vi.fn();
     let changed: (events: object[]) => void = () => undefined;
-    setPage({store:{on:() => () => undefined,projects:() => [project],project:(id: string) => id === "other" ? undefined : project,session:(_project: string, id?: string) => id === undefined ? undefined : more.session,sessions:() => [],rows:() => ({active:[],archived:[]}),options:() => ({defaultTool:"claude",missing:[]})}} as never);
+    setPage({store:{on:() => () => undefined,loadSessions:async () => undefined,projects:() => [project],project:(id: string) => id === "other" ? undefined : project,session:(_project: string, id?: string) => id === undefined ? undefined : more.session,sessions:() => [],rows:() => ({active:[],archived:[]}),options:() => ({defaultTool:"claude",missing:[]})}} as never);
     const failed = vi.fn(), asked: string[] = [], change = createChange({allow:async () => false,failed,say() {},send:more.send as never,tell() {},projectName:() => undefined});
     const app = {select,failed,change:(wanted: Change<unknown>) => change({...wanted,shown:() => view.root.isConnected && (wanted.shown?.() ?? true)}),onEvents:(_types: string[],react: typeof changed) => { changed = react; return () => undefined; },
         request:async (action: string) => {
@@ -59,6 +59,18 @@ it("keeps a thread on screen that another window archived while the user was wri
     answer.threads = []; read();
     await vi.waitFor(() => { expect(open.textContent).toContain("닫혔거나 보관되었습니다"); });
     expect([open.hidden,box.hidden,field.value]).toEqual([false,false,"반쯤 쓴 글"]);
+    view.dispose();
+});
+it("says why a thread that was closed takes no words until its program has ended, and brings it back in its place", async () => {
+    const sent: string[] = [], session = {id:"s",project:"p",source:"ccc",title:"x",state:"running",closed:5,refs:{runtime:"claude"}};
+    const {root,row,view,select} = await projectPage([thread({runs:true,session:"s"})],{session,send:async action => { sent.push(action); return {value:{}}; }});
+    row.press();
+    const open = root.querySelector(".thread-open")!;
+    expect(open.querySelector(".thread-head")!.textContent).toContain("닫는 중");
+    await vi.waitFor(() => { expect(open.querySelector(".talk-closed")!.hidden).toBe(false); });
+    const back = open.querySelector(".talk-ways")!.all.find(e => e.textContent === "되살리기" && "onclick" in e)!; back.press();
+    await vi.waitFor(() => { expect(sent).toContain("sessionReopen"); });
+    expect(select).not.toHaveBeenCalled();
     view.dispose();
 });
 it("drops a message that another window took back, instead of asking whether it arrived", async () => {
