@@ -447,7 +447,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         again = setTimeout(draw,rest);
         return false;
     }
-    /** Claude takes words only when nothing is open in its terminal, such as the list of `/model`. Usually that is at once. */
+    /** Claude takes words only when nothing is open in its terminal, such as the list of `/model`, and nothing works there, such as `/compact` or a `!command`. Nobody says which. Usually that is at once. */
     let handed: {id: string; at: number} | undefined;
     function isHeld({id,state}: ReturnType<typeof pending>[number]) {
         if (state !== "handed" || session?.refs.runtime !== "claude") return false;
@@ -522,7 +522,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             const note = own.state === "failed" ? [own.failed!,!own.isCommand && nextButton(app,own.next,place()),own.isCommand ? !!session && button("터미널 열기",acts.terminal,{kind:"quiet"}) : again,drop] : isDead(own) ? ["답하기 전에 프로그램이 끝났습니다. 터미널에 까닭이 남아 있습니다.",button("까닭 보기",acts.terminal,{kind:"quiet"}),again,drop] : (own.state === "unsure" || own.state === "sending") && begins ? [waits ? "터미널에서 먼저 답하면 전달됩니다." : "시작하면 전달합니다."] : own.state === "unsure" ? ["전달됐는지 확인하지 못했습니다.",again,drop]
                 : own.state === "refused" ? ["세션이 이 말을 받지 않았습니다.",again,drop]
                 : own.state === "kept" ? ["앞의 일이 끊겨 보내지 않았습니다.",again,drop]
-                : isHeld(own) ? ["아직 전달되지 않았습니다. 터미널에 열려 있는 목록이나 창을 닫으면 전달됩니다.",button("터미널 열기",acts.terminal,{kind:"quiet"})]
+                : isHeld(own) ? ["아직 전달되지 않았습니다. 터미널에서 하는 일이 끝나거나 거기 열려 있는 목록이나 창을 닫으면 전달됩니다.",button("터미널 열기",acts.terminal,{kind:"quiet"})]
                 : own.state === "waiting" && now.busy ? ["지금 하는 일이 끝나면 전달합니다",drop] : own.state === "sending" ? [opening?.held ? "아직 보내지 않았습니다. 아래에서 고르면 보냅니다." : own.opens ? "대화를 시작하는 중입니다. 처음에는 조금 걸릴 수 있습니다." : "보내는 중"] : [];
             return h("div",{class:"talk-own"},...words(own.text),note.length > 0 && h("div",{class:"talk-note"},h("span",{class:"ui-quiet"},note[0]),...note.slice(1)));
         });

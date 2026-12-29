@@ -17,7 +17,7 @@ import { controls, isControl } from "../domain/control.js";
 import { answered, isEmpty, looked, nothingBefore, unasked, type Before } from "../domain/first-look.js";
 import { tooOften } from "../domain/frequency.js";
 import { AutomationError, canonical, type Json, type JsonObject } from "../domain/json.js";
-import { activeVersion, allSteps, type Catalog, type Definition, type Rule, type TriggerInfo, opensWork } from "../domain/rule.js";
+import { activeVersion, allSteps, countsFrom, type Catalog, type Definition, type Rule, type TriggerInfo, opensWork } from "../domain/rule.js";
 import { isUntouched, status, subject, trackedIssue, type Run, type Target } from "../domain/run.js";
 import { dueNow, nextDue, schedule } from "../domain/schedule.js";
 import type { Schema } from "../domain/schema.js";
@@ -182,7 +182,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
     }
     /** Turns off a rule that suddenly starts far more often than usual, before it spends the usage of the user. True if it did. */
     function calmed(rule: Rule) {
-        const often = tooOften(runs.list().filter(r => r.rule === rule.id && r.event.type !== "manual" && !r.backlog).map(r => r.createdAt),now(),rule.on ?? 0);
+        const often = tooOften(runs.list().filter(r => r.rule === rule.id && r.event.type !== "manual" && !r.backlog).map(r => r.createdAt),now(),countsFrom(rule,rule.on ?? 0,now()));
         if (!often) return false;
         const why = `한 시간에 ${often.count}번 시작해 멈췄습니다. ` + (often.usual ? `그전에는 많아도 한 시간에 ${often.usual}번이었습니다. ` : "")
             + "이미 시작한 실행은 계속하고, 꺼져 있는 동안 온 이벤트로는 시작하지 않습니다. 이만큼 실행하는 것이 맞으면 다시 켜세요.";
@@ -400,9 +400,9 @@ export function createAutomations(context: FeatureContext, now: () => number = D
                 later(failed => {
                     // What was there before the user turned the rule on is not new.
                     const from = meant();
-                    if (!from || event.at !== undefined && event.at < (from.on ?? from.since)) return;
+                    if (!from || event.at !== undefined && rules.isOld(from,event.at)) return;
                     // It was heard before the user changed the rule, and did not start it then. A rule that is on goes on being on with a new version.
-                    const changed = Math.max(from.since,activeVersion(from)!.at);
+                    const changed = countsFrom(from,Math.max(from.since,activeVersion(from)!.at),now());
                     if (trigger.plugin.revision && event.at !== undefined && event.at < changed && heardBefore(id,incoming.id,changed)) return;
                     const {asked,declined} = beforeOf(id);
                     if (!asked.includes(incoming.id) && !declined.includes(incoming.id)) offer(rule,incoming,{there,backlog:false,since},failed);
@@ -450,8 +450,9 @@ export function createAutomations(context: FeatureContext, now: () => number = D
         for (const rule of rules.list()) {
             const trigger = activeVersion(rule)?.definition.trigger;
             if (!rule.enabled || trigger?.type !== "schedule" || rules.resting(rule)) continue;
+            const from = countsFrom(rule,rule.since,now());
             try {
-                const found = dueNow(schedule(trigger.settings),rule.since,now(),zoned);
+                const found = dueNow(schedule(trigger.settings),from,now(),zoned);
                 const key = found && rule.active + ":" + found.due;
                 if (!found || handled.get(rule.id) === key) continue;
                 // The due time is the event ID. After a restart the same time finds the run it already has.
@@ -459,7 +460,7 @@ export function createAutomations(context: FeatureContext, now: () => number = D
                 handled.set(rule.id,key!);
             } catch (error) {
                 if ((error as {code?: string}).code !== "busy") { report(error); continue; }
-                handled.set(rule.id,rule.active + ":" + dueNow(schedule(trigger.settings),rule.since,now(),zoned)?.due);
+                handled.set(rule.id,rule.active + ":" + dueNow(schedule(trigger.settings),from,now(),zoned)?.due);
             }
         }
     }
