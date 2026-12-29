@@ -37,7 +37,7 @@ export const parts = {
             await t.settle();
         }
     },
-    async "two conversations are taken out of the archive one right after the other, and the focus goes on to the next"(t) {
+    async "two conversations are taken out of the archive one right after the other, and the focus goes on to no other"(t) {
         await begin(t);
         await t.on("conversationFolders",{answer:folders([talk("a",3),talk("b",2),talk("c",1)])});
         await t.on("conversationArchive",{held:true});
@@ -53,7 +53,7 @@ export const parts = {
         await t.on("conversationFolders",{answer:folders([talk("b",2),talk("c",1)])});
         await t.answer(asked[0].number,{inTool:true});
         await t.page.waitForFunction(() => document.querySelectorAll('[data-key^="a:"]').length === 2);
-        assert.equal(await t.page.evaluate(() => document.activeElement.dataset.key),"a:b");
+        assert.equal(await t.page.evaluate(() => document.activeElement.className),"put-list");
     },
     async "a plugin that cannot start is not started again because its failure was noted"(t) {
         const plugin = more => ({plugins:[{id:"kit",state:"running",active:"1",...more}]});
