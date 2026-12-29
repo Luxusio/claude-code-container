@@ -1,0 +1,87 @@
+name: Everyday use
+
+# What people do every day, with the real Claude Code, Codex, terminals and a real browser. Only the models are stand-ins: scripts/daily.
+# It takes hours of machines, so it runs at night and not for every push. GitHub runs a schedule only for the default branch;
+# until this file is there, a push to nightly/everyday starts it for the state that was pushed.
+on:
+  schedule:
+    - cron: "0 17 * * *" # 02:00 in Korea
+  workflow_dispatch:
+  push:
+    branches: [nightly/everyday]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: everyday-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tasks:
+    name: ${{ matrix.ids }} (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-15-intel]
+        ids:
+          - A1 A2 A5 A6 A7 A8 A9
+          - B1 B2 B3 B4 B7 B8 B9 B14
+          - B5 B6 B11 B12 F5
+          - B15 F4
+          - C1 C2 C3 C4 C5 C6 C7 C8
+          - D4 F1 F2 F3 F6 F7
+          - E1 E2 E3 E4 E5 E6 E7
+          - G1 G3 G4 G7 G8
+          - G20 G21 G22 G23 G24
+          - G26 G27 G28 G29
+        include:
+          - {os: windows-latest, ids: A3}
+          - {os: ubuntu-latest, ids: D1 D2 D3 D7 B10 G25, engine: docker}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    env:
+      IDS: ${{ matrix.ids }}
+      DAILY_ENGINE: ${{ matrix.engine || 'none' }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - if: runner.os == 'macOS'
+        run: chmod +x node_modules/node-pty/prebuilds/darwin-*/spawn-helper
+      - name: Real Claude Code, Codex and Chromium
+        run: |
+          mkdir -p "$RUNNER_TEMP/tools" && cp scripts/daily/tools/package.json "$RUNNER_TEMP/tools" && cd "$RUNNER_TEMP/tools"
+          npm install && node node_modules/@anthropic-ai/claude-code/install.cjs
+          npx playwright-core install ${{ runner.os == 'Linux' && '--with-deps' || '' }} chromium
+          node -e 'console.log("DAILY_TOOLS=" + process.cwd())' >> "$GITHUB_ENV"
+      - name: These machines have a Docker for Windows containers only, which nobody with CCC has
+        if: runner.os == 'Windows'
+        run: rm -fv /c/Windows/System32/docker.exe
+      - name: The image of CCC
+        if: matrix.engine == 'docker'
+        run: docker build -t ccc .
+      - name: The app and its installer
+        if: matrix.ids == 'A3'
+        run: npm ci --prefix desktop && node desktop/node_modules/electron/install.js && node desktop/build/build.mjs --built --test-installer
+      - name: The tasks
+        timeout-minutes: 60
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} node scripts/daily/run.mjs $IDS
+      # The pages in them show only what the tasks made up.
+      - if: failure()
+        uses: actions/upload-artifact@v5
+        with:
+          name: ${{ matrix.ids }} (${{ matrix.os }})
+          path: results/daily
+          retention-days: 7
+      # An artifact cannot be read from everywhere. The log can.
+      - name: The pictures of what failed
+        if: failure()
+        run: |
+          find results/daily -name "*failed*.png" | sort | while read -r f; do echo "PICTURE $f"; node -e 'process.stdout.write(require("fs").readFileSync(process.argv[1]).toString("base64").replace(/.{4000}/g,"$&\n") + "\n")' "$f"; echo "END"; done
