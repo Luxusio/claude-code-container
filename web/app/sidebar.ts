@@ -1,4 +1,4 @@
-import { h, icon, iconButton, keepFocus } from "./dom";
+import { folderName, h, icon, iconButton, keepFocus } from "./dom";
 import "./activity.css";
 import type { App } from "./contract";
 import type { Computer, Computers } from "./computers";
@@ -11,7 +11,7 @@ import { holds } from "./search";
 import type { Project, Session, Store } from "./store";
 import { put as isPut, relations, waits as waiting, workShown, type Row } from "./tree";
 import { renameSession } from "../sessions/name";
-import { createTalks, foldLine, keepOrder } from "../sessions/talks";
+import { createTalks, foldLine, keepOrder, olderWords } from "../sessions/talks";
 import { skeleton } from "../ui/molecules/empty";
 import { contextMenu } from "../ui/context";
 import { load } from "./page";
@@ -108,9 +108,9 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
         const named = sessionsOf(p,query).named, {active,old} = partsOf(query ? [p,...trees] : [],query);
         const before = query ? talks.of(p,known,query,named) : [];
         if (query && !active.length && !old.length && !before.length && !named) return [];
-        const ready = p.checkouts.some(c => c.state === "ready");
+        const ready = p.checkouts.some(c => c.state === "ready"), path = p.checkouts[0]?.path ?? "", isTwice = known.some(o => o !== p && o.name === p.name);
         return [contextMenu(h("div",{class:"project"},bare({tip:p.checkouts.map(c => c.path).join("\n"),data:{key:"p:" + p.id},onclick:() => store.show({project:p.id})},
-            icon("folder"),h("span",{class:"clip"},p.name),ready ? undefined : h("small",{class:"warn"},p.checkouts.some(c => c.state === "away") ? "드라이브 응답 없음" : "폴더 없음"),
+            icon("folder"),h("span",{class:"clip"},p.name),isTwice && h("small",{class:"clip"},folderName(path.slice(0,-folderName(path).length))),ready ? undefined : h("small",{class:"warn"},p.checkouts.some(c => c.state === "away") ? "드라이브 응답 없음" : "폴더 없음"),
             store.listed(p.id) === "failed" && h("small",{class:"warn",tip:"세션 목록을 읽지 못했습니다. 보이지 않는 세션이 실행 중일 수 있습니다."},"세션 미확인"),
             stateOf([p,...trees]))),async () => [{label:"새 스레드",data:{action:"new"},run:() => actions.newSession(p.id)},...(await menus()).projectMenu(app,p)]),
             ...active,...before,...past(p.id,old)];
@@ -180,7 +180,7 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
         // Until everything that belongs into the list is known, the rows would only move.
         const waits = store.listed() === "loading" || store.listed() === "read" && !talks.settled();
         if (waits) return tree.replaceChildren(skeleton("tree"));
-        keepFocus(tree,search,() => { fill(query); },{became,isLeft:key => !/^[fn]:/.test(key) && !talks.opened(key)});
+        keepFocus(tree,search,() => { fill(query); },{became});
     }
     const markOf = (mark: string | undefined) => { const label = mark && sessionWords({state:"running",activity:mark as "working"}).label; return mark && h("i",{class:"dot " + mark,tip:label,attrs:{role:"img","aria-label":label!}}); };
     /** One computer with its projects, as that one tells them. */
@@ -227,6 +227,7 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
         if (!all.length && !(query && far.length) && !put.length && !(query && recent.length > 1)) tree.append(h("p",{class:"empty"},query ? "찾는 프로젝트나 세션이 없습니다." : nothing[store.listed() as "read" | "failed"]));
         tree.append(...recent);
         if (put.length) tree.append(h("div",{class:"group"},h("span",{},"보관")),...put);
+        if (query && talks.older()) tree.append(h("p",{class:"empty"},olderWords));
         const missing = talks.warning();
         if (missing) tree.append(h("p",{class:"empty"},missing));
         mark();
@@ -251,5 +252,5 @@ export function createSidebar(app: App, store: Store, actions: {newProject(back:
         asking = new Set(projects);
         draw();
     }
-    return {root,waiting:waits,/** Stands beside the name of the app. */ notices,attention,find() { document.body.classList.remove("compact"); document.body.classList.add("menu"); search.focus(); search.select(); }};
+    return {root,waiting:waits,/** Stands beside the name of the app. */ notices,attention,/** Conversations of before, as in a search here. */ talks:() => talks.commands(store.projects()),find() { document.body.classList.remove("compact"); document.body.classList.add("menu"); search.focus(); search.select(); }};
 }

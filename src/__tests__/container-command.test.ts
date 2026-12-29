@@ -125,6 +125,7 @@ function expectTerminalRestored(output: string): void {
 
 beforeEach(() => {
     vi.resetAllMocks();
+    vi.stubEnv("TERM", "xterm-256color");
     child = Object.assign(new EventEmitter(), { kill: vi.fn(() => true) });
     native.spawn.mockReturnValue(child);
     setTty(false, false);
@@ -138,6 +139,7 @@ afterEach(() => {
         }
     }
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
     [process.stdin, process.stdout].forEach((stream, index) => {
         const descriptor = ttyDescriptors[index];
         if (descriptor) Object.defineProperty(stream, "isTTY", descriptor);
@@ -215,6 +217,18 @@ describe("container command asynchronous native boundary", () => {
         expect(native.spawn).toHaveBeenLastCalledWith("docker", finish, { stdio: "ignore", detached: true, windowsHide: true });
         expect(last.unref).toHaveBeenCalledOnce();
         last.emit("error", new Error("gone"));
+        clean();
+    });
+
+    it("writes nothing into a terminal that knows no sequences", async () => {
+        const terminal = terminalFixture();
+        vi.stubEnv("TERM", "dumb");
+        const pending = runContainerCommand("docker", args, true);
+        child.emit("close", 0, null);
+        expect(await pending).toBe(0);
+        expect(terminal.output()).toBe("");
+        // The settings of the terminal come back all the same.
+        expect(native.sync.mock.calls.map(call => String((call[1] as string[])[0]))).toEqual(["-g", expect.stringMatching(/^500:/)]);
         clean();
     });
 

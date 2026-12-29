@@ -2,7 +2,7 @@ import { z } from "zod";
 import { ServerError } from "../../server/adapters/errors.js";
 import { action, reading, typed, type FeatureFactory } from "../../server/presentation/feature.js";
 import { createPermission } from "../adapters/server.js";
-import { commandWords } from "../../slash-words.js";
+import { commandWords } from "../../slash/domain/index.js";
 import { AgentError, hasChannel, isProvider, working, type Provider } from "../domain/session.js";
 import type { Registry } from "../application/registry.js";
 

@@ -1,3 +1,4 @@
+import { saidWords } from "../../slash/domain/index.js";
 import { looksSecret } from "../../dashboard/domain/index.js";
 
 const longest = 60;
@@ -67,8 +68,8 @@ export const delegatedLine = "Delegated task:";
  *  A line that could hold a secret is not used at all, because guessing which part of it is secret would be wrong. */
 export function nameFrom(line: string): string | undefined {
     // Far more than a name shows. A prompt can be one line of any length.
-    const text = line.trim().slice(0,1000);
-    if (!text || text === delegatedLine || /^\/[\w:-]+(\s|$)/.test(text)) return undefined;
+    const given = line.trim().slice(0,1000), text = saidWords(given);
+    if (!text || text === delegatedLine || /^\/[\w:-]+(\s|$)/.test(given)) return undefined;
     if (looksSecret(text) || spoken(text) || commanded(text) || password(text) || text.split(/\s+/).some(random)) return undefined;
     return cleanName(text) || undefined;
 }

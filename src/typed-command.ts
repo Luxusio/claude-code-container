@@ -50,6 +50,11 @@ export function terminalSafe(value: string): string {
     });
 }
 
+/** A path in a sentence. Windows has no path with a quote in it, so nothing there needs doubled backslashes. */
+export function shownPath(path: string, platform: NodeJS.Platform = process.platform): string {
+    return platform === "win32" ? terminalSafe(path).replaceAll("\\\\", "\\") : terminalSafe(path);
+}
+
 /** Double quotes keep a backslash before these, and history of an interactive shell still reads `!` in them. A backslash at the end would take the closing quote. */
 const POSIX_SINGLE = /["$`!]|\\{2}|\\$/u;
 /** PowerShell reads these inside double quotes, and takes the curly ones for quotes. */

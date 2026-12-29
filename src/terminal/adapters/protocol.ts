@@ -32,7 +32,8 @@ export const requests = {
     claim:z.strictObject({...holder,open:z.array(z.uuid()).max(1000).optional()}),
     /** Owners of earlier versions do not know it. */
     fence:z.strictObject({...holder,lease:z.int().positive(),sequence:z.int().positive()}),
-    input:z.strictObject({...holder,data:z.string().min(1).max(16384),lease,sequence:z.int().positive().optional()}),
+    /** `bytes`: every character of `data` stands for one byte. Owners of earlier versions refuse it. */
+    input:z.strictObject({...holder,data:z.string().min(1).max(16384),lease,sequence:z.int().positive().optional(),bytes:z.literal(true).optional()}),
     resize:z.strictObject({...holder,...size,lease}),
     stop:z.strictObject({...holder,lease}),
     forget:z.strictObject(target),

@@ -342,3 +342,16 @@ it.each<[string,string,string,number,(root: HTMLElement,app: App) => {setVisible
     expect(button.attributes.get("aria-disabled")).toBeUndefined();
     panel?.setVisible?.(false);
 });
+
+it("says what to do when Claude does not take the words because something is open or works in its terminal", async () => {
+    vi.useFakeTimers();
+    try {
+        const own = app(), terminal = vi.fn(), said = [{id:"w",text:"안녕",at:Date.now(),reach:"handed"}];
+        own.app.request = ((_: string, {known}: {known?: string}) => known ? new Promise(() => undefined) : Promise.resolve({state:"1",entries:[],listens:true,busy:true,said,entered:[]})) as never;
+        const talk = createTalk(own.app,{terminal,changed() {}}), root = inPage(talk.root);
+        talk.setVisible(true); talk.show({id:"held",project:"p",state:"running",refs:{runtime:"claude"}} as never,true);
+        await vi.advanceTimersByTimeAsync(4000); expect(root.textContent).toContain("안녕"); expect(root.textContent).not.toContain("거기 열려 있는"); expect(root.textContent).toContain("생각하는 중");
+        await vi.advanceTimersByTimeAsync(1500); expect(root.textContent).toContain("터미널에서 하는 일이 끝나거나 거기 열려 있는 목록이나 창을 닫으면 전달됩니다."); expect(root.textContent).not.toContain("생각하는 중");
+        [...root.querySelectorAll("button")].find(b => b.textContent.includes("터미널 열기"))!.press(); expect(terminal).toHaveBeenCalled(); talk.dispose();
+    } finally { vi.useRealTimers(); }
+});

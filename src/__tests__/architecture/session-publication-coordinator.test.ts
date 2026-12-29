@@ -233,3 +233,16 @@ describe("session publication coordinator", () => {
         expect(f.dispatched).toHaveLength(2);
     });
 });
+
+it("lets the cleanup of a signal wait until the guardian has answered", async () => {
+    const f = fixture(), held = f.holdNext();
+    expect(f.app.unanswered()).toBeNull();
+    f.app.recordOwnStartInHeldLifecycleLock(f.owner, "a");
+    let answered = false;
+    const waiting = f.app.unanswered()!.then(() => { answered = true; expect(f.cleanup.at(-1)).toBe(true); });
+    await held.started;
+    expect(answered).toBe(false);
+    held.acknowledgement.reject(new Error("guardian gone"));
+    await waiting;
+    expect(f.app.unanswered()).toBeNull();
+});

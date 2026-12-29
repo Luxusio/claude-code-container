@@ -42,3 +42,13 @@ it("says that an answer in own words is too long instead of cutting it", async (
     send.press();
     expect(decide).toHaveBeenCalledWith(true,{[question]:"가".repeat(8000)});
 });
+
+it("shows a plan as text and asks about it in plain words, with everything else that it wants", async () => {
+    const {askCard} = await import("../../web/talk/ask.js"), decide = vi.fn(() => Promise.resolve(true)), about = {plan:"# 할인\n\n1. **시험**을 더합니다",planFilePath:"/home/u/.claude/plans/a.md"};
+    const card = (more: Record<string,string> = {}, cut = false) => inPage(askCard({id:"p" + cut,tool:"ExitPlanMode",about:{...about,...more},cut},{terminal() {},decide}));
+    const plain = card(), text = plain.textContent;
+    expect(text).toContain("이 계획대로 할까요?"); expect(plain.all.some(e => e.tag === "strong" && e.textContent === "시험")).toBe(true);
+    for (const inner of ["ExitPlanMode","planFilePath","**"]) expect(text).not.toContain(inner);
+    expect(card({allowedPrompts:"[Bash: npm test]"},true).textContent).toMatch(/npm test.*전부가 아닙니다/);
+    plain.all.find(e => e.tag === "button" && e.textContent === "허락")!.press(); expect(decide).toHaveBeenCalledWith(true,undefined);
+});

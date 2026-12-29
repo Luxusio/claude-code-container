@@ -164,6 +164,9 @@ const withoutText = `
     uncertain unknown-session unknown-state untrusted up-to-date upload-incomplete whole-file
 `.trim().split(/\s+/);
 /** No request is answered with them, so the page never shows them. */
+it("says what to do with a file whose folder is no longer connected", () => {
+    for (const action of ["fileRead","fileWrite"]) expect(explain(failure("unknown-checkout",{kind:"input",action}))?.text).toMatch(/복사해 두고.*다시 연결/);
+});
 const onlyInLog = ["links-not-saved","messages-unreadable"];
 it("lists the codes without a text of their own", () => {
     expect(Object.values(codes).flat().filter(code => !onlyInLog.includes(code) && code !== "aborted" && kindOf(code) !== "defect" && !hasText(code)).sort()).toEqual(withoutText);

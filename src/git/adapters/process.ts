@@ -213,7 +213,9 @@ export interface WriteOptions { input?: string | Buffer; env?: NodeJS.ProcessEnv
     answer?: true }
 export interface Written { code: number | null; output: string; timedOut: boolean; cancelled: boolean;
     /** The beginning of it, if it was asked for. */
-    answer?: string }
+    answer?: string;
+    /** The file with which another Git kept this one out. One that was killed never takes it away. */
+    lock?: string }
 /** Set while the lock of a repository is held. Git outlives this server, so a later one must be able to find it. */
 export const recorder = new AsyncLocalStorage<{begin(cwd: string, pid: number, removes?: string): void; end(): void}>();
 const outputLimit = 64 * 1024, diskLimit = 64 * 1024 * 1024;

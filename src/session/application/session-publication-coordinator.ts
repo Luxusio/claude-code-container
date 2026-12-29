@@ -10,6 +10,7 @@ export interface SessionPublicationCoordinatorPorts {
 
 export function createSessionPublicationCoordinator(ports: SessionPublicationCoordinatorPorts) {
     let pendingOwnershipUpdate: Promise<void> = Promise.resolve();
+    let waitingUpdates = 0;
     let capturedContainerId: string | null = null;
     let sessionCleanupEnabled = true;
     let cleanupAuthorizationVersion = 0;
@@ -17,6 +18,7 @@ export function createSessionPublicationCoordinator(ports: SessionPublicationCoo
     function enqueueOwnershipUpdate(version: number, activeOwnership: SessionOwnershipHandle, enabled: boolean,
         dispatch: () => Promise<boolean>): void {
         const previous = pendingOwnershipUpdate;
+        waitingUpdates++;
         // Keep the primary failure, but let later transport requests run.
         const execution = previous.catch(() => undefined).then(async () => {
             if (ports.currentOwnership() !== activeOwnership || cleanupAuthorizationVersion !== version) return;
@@ -32,7 +34,8 @@ export function createSessionPublicationCoordinator(ports: SessionPublicationCoo
             if (failures.length > 1) throw new AggregateError(failures, "Session ownership publication failed.", { cause: failures[0] });
         });
         // Transport failure is consumed here while confirm retains rejection.
-        void pendingOwnershipUpdate.catch(() => undefined);
+        const answered = () => { waitingUpdates--; };
+        void pendingOwnershipUpdate.then(answered, answered);
     }
 
     function queueOwnershipUpdate(version: number): void {
@@ -59,6 +62,10 @@ export function createSessionPublicationCoordinator(ports: SessionPublicationCoo
             capturedContainerId = null;
             sessionCleanupEnabled = true;
             cleanupAuthorizationVersion++;
+        },
+        /** While the guardian has not answered, the claim says neither that this session must stop the container nor that it need not. */
+        unanswered(): Promise<void> | null {
+            return waitingUpdates ? pendingOwnershipUpdate.catch(() => undefined) : null;
         },
         async confirm(): Promise<void> {
             await pendingOwnershipUpdate;

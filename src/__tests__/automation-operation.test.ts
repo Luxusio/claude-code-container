@@ -418,6 +418,21 @@ it("looks once more when the plugin ended during the look, before it asks the us
     report.mockReset();
 });
 
+it("asks about a step by its title, and says it if the plugin of the step is gone",async () => {
+    let s = await serve();
+    const rule = enable(s,manual([step("a","fake/write",{},{title:"주문 보내기"})]));
+    execute.mockRejectedValue(Object.assign(new Error("lost"),{code:"unconfirmed"}));
+    lookup.mockResolvedValue(undefined);
+    const run = await start(s,rule), asked = () => s.run(run).activities.a.wait!;
+    expect(asked().question).toMatch(/선택하세요: 주문 보내기/);
+    s.stop();
+    context.services.contributions = localRegistry() as never;
+    s = await serve();
+    s.engine.answer(run,asked().id,{choice:"recheck"});
+    await s.engine.idle();
+    expect(asked().question).toMatch(/선택하세요: 주문 보내기\. .*플러그인이 켜져 있는지 확인하세요: fake\/write/);
+});
+
 it("does not start a rule again through a commit of its own step, and shows that commit to other rules",async () => {
     let head = 1;
     context.services.git = {summary:async (_p,c) => ({head:c === checkout ? String(head) : "other",branch:"main",dirty:false})};
@@ -535,6 +550,146 @@ it("does not repeat a scheduled run after a restart, although a start by hand ca
     const next = await serve(options);
     next.round(); await next.engine.idle();
     expect([runsOf(next,daily).length,execute.mock.calls.length]).toEqual([2,2]);
+});
+
+it.each(["while it runs","before it starts"])("starts by the clock and for new events after the clock was set back %s",async when => {
+    let s = await serve();
+    const right = clock;
+    clock += 9 * 3600000; // as after another system that keeps local time in the clock of the computer
+    const timed = enable(s,{trigger:{type:"schedule",settings:{zone:"UTC",every:5}},limit:1,steps:[step("t","transform",{})]});
+    const issues = enable(s,{trigger:{type:"fake/issues",settings:{}},limit:1,steps:[step("t","transform",{})]});
+    const before = s.rules.list().map(r => [r.since,r.on]);
+    clock = right;
+    if (when === "before it starts") { s.stop(); await s.engine.idle(); s = await serve(); } else s.round();
+    expect(s.rules.list().map(r => [r.since,r.on])).toEqual(before);
+    clock += 300000;
+    s.round();
+    emit({id:"1",data:{},at:clock - 1000});
+    emit({id:"old",data:{},at:right - 1000});
+    await settled(s);
+    expect([runsOf(s,timed).length,runsOf(s,issues).map(r => r.event.id)]).toEqual([1,["fake/issues:1"]]);
+    // The clock has reached the time at which they were turned on.
+    clock = right + 10 * 3600000;
+    s.round();
+    emit({id:"2",data:{},at:clock - 1000});
+    await settled(s);
+    expect([runsOf(s,timed).length,runsOf(s,issues).length]).toEqual([2,2]);
+    expect(s.rules.list().map(r => r.behind)).toEqual([undefined,undefined]);
+});
+
+it.each(["while it runs","with a new start of the server while it is wrong","with a new start when it is right again"])("starts nothing from before a rule was turned on when the clock is wrong for a moment, %s",async when => {
+    let s = await serve();
+    const right = clock += 10 * 3600000, hour = 3600000; // 10:00
+    const daily = enable(s,{trigger:{type:"schedule",settings:{zone:"UTC",time:"09:00",days:[0,1,2,3,4,5,6]}},limit:1,steps:[step("t","transform",{})]});
+    const issues = enable(s,{trigger:{type:"fake/issues",settings:{}},limit:9,steps:[step("t","transform",{})]});
+    const started = () => [runsOf(s,daily).length,runsOf(s,issues).map(r => r.event.id.slice(12)).sort()];
+    const again = async () => { s.stop(); await s.engine.idle(); s = await serve(); };
+    /** Between two events CCC lets others work. */
+    const taken = async () => { await settled(s); await settled(s); };
+    const old = () => { for (const ago of [1,2,5,8,30,100]) emit({id:"old" + ago,data:{},at:right - ago * hour}); };
+    clock = right + hour - 9 * hour; // 02:00
+    s.round();
+    old();
+    emit({id:"new",data:{},at:right + hour});
+    await taken();
+    expect(started()).toEqual([0,["new"]]);
+    if (when.includes("while it is")) {
+        // By then the clock has passed the dates of some.
+        clock += 2 * hour;
+        await again();
+        old();
+        await taken();
+        expect(started()).toEqual([0,["new"]]);
+    }
+    clock = right + 3 * hour;
+    if (when.includes("right again")) await again(); else s.round();
+    old();
+    emit({id:"newer",data:{},at:clock - 1000});
+    await taken();
+    expect(started()).toEqual([0,["new","newer"]]);
+    clock += 20 * hour; // 09:00 of the next day
+    s.round();
+    await taken();
+    expect(started()[0]).toBe(1);
+});
+
+it("starts nothing old when the list comes hours after a start with a wrong clock, whatever comes first in it",async () => {
+    let s = await serve();
+    const hour = 3600000, right = clock += 10 * hour;
+    const issues = enable(s,{trigger:{type:"fake/issues",settings:{}},limit:9,steps:[step("t","transform",{})]});
+    s.stop();
+    clock = right - 8 * hour;
+    s = await serve();
+    clock += 5 * hour;
+    s.round();
+    for (const ago of [7,5,4,2]) emit({id:"old" + ago,data:{},at:right - ago * hour});
+    emit({id:"new",data:{},at:right + hour});
+    await settled(s); await settled(s);
+    expect(runsOf(s,issues).map(r => r.event.id)).toEqual(["fake/issues:new"]);
+});
+
+it("counts from the same time however often the clock falls back and is right again",async () => {
+    let s = await serve();
+    const hour = 3600000, right = clock += 10 * hour;
+    clock = right + 9 * hour;
+    const issues = enable(s,{trigger:{type:"fake/issues",settings:{}},limit:9,steps:[step("t","transform",{})]}), seen: string[] = [];
+    clock = right; s.round();
+    for (let n = 1; n < 4; n++) {
+        for (const wrong of [8,5]) {
+            clock = right - wrong * hour; s.round();
+            if (n === 2) { s.stop(); await s.engine.idle(); s = await serve(); }
+            clock += hour; s.round();
+        }
+        const at = clock = right + n * hour;
+        if (n !== 3) s.round();
+        // The third time the news comes while the clock is wrong.
+        else clock = right - 9 * hour;
+        for (const ago of [1,3,6,8,30]) emit({id:"old" + ago,data:{},at:right - ago * hour});
+        emit({id:"new" + n,data:{},at:at - 1000});
+        seen.push("fake/issues:new" + n);
+        await settled(s); await settled(s);
+        expect(runsOf(s,issues).map(r => r.event.id).sort()).toEqual(seen);
+    }
+});
+
+it("does not start for an event that an earlier condition refused when the clock is set back",async () => {
+    const plugins = localRegistry(), object = {type:"object"}, {get,list} = plugins;
+    let send!: typeof emit;
+    plugins.registerBuiltin("own","1",{triggers:[{id:"own/news",title:"",settings:[],output:object,watch(_s,e) { send = e; }}]});
+    // As a trigger of an installed plugin.
+    const installed = <T extends {plugin: object}>(found: T) => ({...found,plugin:{...found.plugin,revision:"r"}});
+    plugins.list = kind => list(kind).map(installed);
+    plugins.get = (kind,id,revision) => { const found = get(kind,id,revision); return found && installed(found); };
+    context.services.contributions = plugins as never;
+    const s = await serve(), wanted = (to: string): Definition => ({trigger:{type:"own/news",settings:{}},when:[{value:"{{kind}}",is:"equals",to}],limit:9,steps:[step("t","transform",{})]});
+    clock += 10 * 3600000;
+    const rule = enable(s,wanted("a"));
+    clock += 60000;
+    const event = {id:"1",data:{kind:"b"},at:clock - 1000};
+    send(event);
+    await settled(s);
+    clock += 60000;
+    s.rules.save(rule,s.rules.read(rule).revision,{name:"규칙",project,draft:wanted("b")});
+    s.rules.activate(rule,s.rules.read(rule).revision);
+    s.publishRules();
+    clock -= 90000; s.round();
+    send(event);
+    await settled(s);
+    expect(runsOf(s,rule)).toEqual([]);
+});
+
+it("counts again from when a rule was made, if an earlier CCC had moved that back",async () => {
+    let s = await serve();
+    clock += 10 * 3600000;
+    const daily = enable(s,{trigger:{type:"schedule",settings:{zone:"UTC",time:"09:00",days:[0,1,2,3,4,5,6]}},limit:1,steps:[step("t","transform",{})]}), made = clock;
+    s.stop();
+    const file = join(home,".ccc/server/automation/rules.json"), kept = JSON.parse(readFileSync(file,"utf8")) as {version: number; content: {since: number; on: number}[]};
+    kept.version = 3;
+    Object.assign(kept.content[0],{since:made - 9 * 3600000,on:made - 9 * 3600000});
+    writeFileSync(file,JSON.stringify(kept));
+    clock += 60000;
+    s = await serve();
+    expect([s.rules.read(daily).since,s.rules.read(daily).on,runsOf(s,daily).length]).toEqual([made,made,0]);
 });
 
 it("keeps a run that waited for days after its end, before runs that ended earlier",async () => {

@@ -166,7 +166,7 @@ describe("native destructive lifecycle composition", () => {
         const f = fixture({ sessionClaims: () => ["claim"], managedIdentity: () => null, cleanupDevices: cleanup });
         f.lifecycle[operation]("input", undefined, { force: true });
         expect(cleanup).not.toHaveBeenCalled(); expect(native.runtime).toHaveBeenCalledTimes(1);
-        expect(native.spawn).not.toHaveBeenCalled(); expect(console.log).toHaveBeenCalledExactlyOnceWith("Container not found");
+        expect(native.spawn).not.toHaveBeenCalled(); expect(console.log).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^Container not found for "\/full\/project"\..*ccc status$/));
     });
 
     it.each(["stop", "remove"] as const)("%s refuses the reconciled remainder with accurate workspace diagnostics before engine effects", operation => {
@@ -332,7 +332,7 @@ describe("public Docker destructive facade through actual application and compos
         expect(() => execute(root, undefined, { force: true })).toThrow("ownership could not be verified");
         expect(native.cleanup).not.toHaveBeenCalled();
         expect(native.spawn.mock.calls.map(call => call[1][0])).toEqual(["info", "ps", "inspect"]);
-        expect(console.log).not.toHaveBeenCalledWith("Container not found");
+        expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining("Container not found"));
     });
 
     it.each(["stop", "remove"] as const)("regression: %s warns for returned failed cleanup rows and still dispatches the authorized action", operation => {

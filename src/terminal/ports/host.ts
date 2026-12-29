@@ -24,7 +24,8 @@ export interface Shell {
     pid: number;
     /** Distinguishes this process from a later one that reuses its PID. Some systems tell it only after a while. */
     started?: string | Promise<string | undefined>;
-    write(data: string): void;
+    /** `bytes`: every character stands for one byte, and not for a letter. */
+    write(data: string, bytes?: boolean): void;
     resize(cols: number, rows: number): void;
     /** Between the two the program waits as soon as it prints more. */
     pause(): void;

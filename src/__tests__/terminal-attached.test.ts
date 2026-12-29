@@ -4,6 +4,7 @@ import { expect, it, vi } from "vitest";
 import { endProcess } from "../terminal/application/ending.js";
 import { lastingAbsence } from "../terminal/domain/absence.js";
 import { headlessScreen } from "../terminal/adapters/screen.js";
+import { restored } from "../terminal/adapters/window.js";
 import { typedCommand } from "../server/composition/typed-session.js";
 import { attached, type HeldSession, type Reading } from "../terminal/application/attached.js";
 import { isAutomatic } from "../terminal/domain/automatic.js";
@@ -180,6 +181,24 @@ it("shows a picture as a new terminal would, whatever was switched on before", a
     expect(fresh.lines).toContain("three");
     expect(await draw("\x1b[?1049h\x1b[2;4r\x1b[?6h\x1b[?1h\x1b=\x1b[4h\x1b[?7l\x1b[?1003h\x1b[?1006h\x1b[?1004h\x1b[?2004h\x1b[?25l\x1b(0\x1b[7mold")).toEqual(fresh);
     program.dispose();
+});
+
+it("leaves the terminal of the user usable when a program was ended elsewhere", async () => {
+    for (const second of [false,true]) {
+        const term = new headless.Terminal({cols:20,rows:6,allowProposedApi:true});
+        let keys: number[] = [];
+        // Vim asks for every key with its modifiers. The terminal here has no state of it that could be read.
+        term.parser.registerCsiHandler({prefix:">",final:"m"},params => { keys = params as number[]; return true; });
+        const on = "\x1b[>4;2m\x1b[2;3r\x1b[?1h\x1b=\x1b[4h\x1b[?7l\x1b[?1003h\x1b[?1004h\x1b[?2004h\x1b[2;1Hold";
+        await new Promise<void>(done => term.write("$ ccc" + (second ? "\x1b[?1049h" : "") + on + restored(second) + "\r\n" + "=".repeat(25) + "\r\na\r\nb\r\nc\r\nd",done));
+        expect(term.modes).toMatchObject({applicationCursorKeysMode:false,applicationKeypadMode:false,insertMode:false,wraparoundMode:true,mouseTrackingMode:"none",sendFocusMode:false,bracketedPasteMode:false});
+        expect(keys).toEqual([4,0]);
+        const {active} = term.buffer;
+        expect(active.type).toBe("normal");
+        // The lines went on over the whole window, and a long one was not cut.
+        expect(Array.from({length:6},(_,i) => active.getLine(active.baseY + i)!.translateToString(true))).toEqual(["=".repeat(20),"=".repeat(5),"a","b","c","d"]);
+        term.dispose();
+    }
 });
 
 it("reads many answers at once in no time, also if the end is cut off", () => {

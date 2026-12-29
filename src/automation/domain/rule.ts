@@ -60,6 +60,9 @@ export interface Rule {
     since: number;
     /** Since when it has been on with its present start condition. Saving another step does not change it. */
     on?: number;
+    /** While the clock is behind `since` or `on`: it was ahead when they were noted, or it is wrong now. See `clockBehind`. */
+    behind?: {/** When it was noticed, by the clock of then, the latest first. A clock that falls behind the last one adds another. */ at: number[];
+        /** The newest date that a service told and that the clock has not reached. It is certainly wrong until then. */ told?: number};
     /** An agent made or changed it last, for these words of the user. `before`: how it was, for taking that back. Missing if there was nothing.
      *  `wrote`: it changed the content as well, so a draft that waits is its own. */
     by?: {session: string; words: string; at: number; before?: {active?: number; enabled: boolean; name: string; draft?: Definition}; wrote?: true};
@@ -70,6 +73,20 @@ export interface Rule {
     origin?: Origin;
     deleted?: boolean;
 }
+/** So far the clock of a service may be ahead of one that is right. */
+const skew = 60000;
+/** A rule counts from the earliest time at which a clock that may be right stood after it was turned on. The time is the clock, or the newest date that a
+ *  service told if that is later: then the clock is wrong, and what was noted by it goes. A noted time that has passed ends those that were noted after it,
+ *  because the clock had only fallen behind for a while. `newest`: the newest date told now. */
+export function clockBehind({since,on = since,behind}: Pick<Rule,"since" | "on" | "behind">, now: number, newest = 0): Rule["behind"] {
+    const from = Math.max(since,on), told = Math.max(behind?.told ?? 0,newest > now + skew ? newest : 0), noted = behind?.at ?? [];
+    if (from <= now) return undefined;
+    if (told <= now) return {at:[...noted.filter(at => at > now),noted.find(at => at <= now) ?? now]};
+    const passed = noted.find(at => at <= told && at > now);
+    return {at:from <= told ? [] : [...noted.filter(at => at > told),...(passed === undefined ? [] : [passed])],told};
+}
+/** `from`, one of the times of the rule, or the time that stands for it while the clock is behind it. */
+export const countsFrom = ({behind}: Pick<Rule,"behind">, from: number) => Math.min(from,...behind?.at ?? []);
 export const activeVersion = (rule: Rule) => rule.versions.find(v => v.version === rule.active);
 export const allSteps = (d: Definition) => [...d.steps,...d.failed ?? []];
 export const codeSteps = (d: Definition) => allSteps(d).filter(s => s.type === "code");

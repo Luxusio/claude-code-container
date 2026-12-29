@@ -42,6 +42,8 @@ export function captureInteractiveTerminal(): () => void {
             try { input.setRawMode(wasRaw); } catch { /* Native console modes are best effort. */ }
         }
         // Synchronous output also survives the existing signal cleanup's process.exit().
+        // A terminal that knows no sequences would show them as text.
+        if (process.env.TERM === "dumb") return;
         try { writeSync(outputFd, terminalCleanup); } catch { /* Preserve the child result. */ }
     }
     process.once("exit", restore);

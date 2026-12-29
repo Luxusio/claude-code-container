@@ -262,7 +262,8 @@ function isMeant(repo: Repository, branch: string) {
     const [key,value] = meantFor(branch,followed);
     return lastValue(repo.settings,key) === value;
 }
-export async function snapshot(repo: Repository): Promise<Snapshot> {
+/** `again`: how often it may begin anew when the repository changes while it looks. */
+export async function snapshot(repo: Repository, again = 3): Promise<Snapshot> {
     const look = (renames: string) => read(repo,["status","--porcelain=v2","-z","--branch",renames,"--untracked-files=all","--ignore-submodules=dirty"],{limit:32 * 1024 * 1024});
     const [first,refs,config,index] = await Promise.all([
         look("--find-renames"),
@@ -272,7 +273,11 @@ export async function snapshot(repo: Repository): Promise<Snapshot> {
     ]);
     // Git takes a deleted file for the source of a similar one with a conflict, and then does not list it at all.
     const parse = ({out,truncated}: typeof first) => parseStatus2(out.toString("utf8"),truncated), found = parse(first);
-    const again = found.entries.some(entry => conflicted(entry.code)) ? await look("--no-renames") : undefined, raw = again ?? first, status = again ? parse(again) : found;
+    const plain = found.entries.some(entry => conflicted(entry.code)) ? await look("--no-renames") : undefined;
+    // Without renames the list is longer. If it is cut, the conflicts can be missing in it, and the first one tells more.
+    const raw = plain && !plain.truncated ? plain : first, status = raw === first ? found : parse(raw);
+    // Somebody has solved the last conflict in between. The rows would name a renamed file twice, and the stage would be the one from before.
+    if (again && raw !== first && !status.entries.some(entry => conflicted(entry.code))) return snapshot(repo,again - 1);
     const all: Unseen[] = [], rows: Unseen[] = [], listed: Partial<Record<Layer,number>> = {};
     let conflicts = 0, truncated = status.truncated;
     for (const entry of status.entries) {
@@ -310,6 +315,9 @@ export async function requireCommit(repo: Repository, name: string) {
     if (!sha) throw new ServerError("missing","커밋이나 브랜치가 더 이상 없습니다. 현재 상태를 다시 확인하세요.");
     return sha;
 }
+/** A clone of only the newest commits (`--depth`). Git takes the oldest of them for first commits, with every file as their own. */
+export const isShallow = (repo: Repository) => existsSync(join(repo.commonDir,"shallow"));
+export const isCutOff = (repo: Repository, sha: string) => isShallow(repo) && fileText(join(repo.commonDir,"shallow"),16 * 1024 * 1024).split("\n").includes(sha);
 export const isAncestor = async (repo: Repository, older: string, newer: string) =>
     (await read(repo,["merge-base","--is-ancestor",older,newer],{codes:[0,1]})).code === 0;
 /** Known to be on a remote, as of the last fetch or push. */

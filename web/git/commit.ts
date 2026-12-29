@@ -74,7 +74,7 @@ export class CommitBox {
             this.git.message.say("그 사이 마지막 커밋이 바뀌어 ‘마지막 커밋 고치기’를 껐습니다. 지금의 마지막 커밋을 고치려면 다시 켜세요.",{kind:"state"});
         }
         this.lookButton.hidden = !full;
-        this.root.hidden = !full && !!status && !status.changes.length && !this.message.value.trim();
+        this.git.showPart(this.root,full || !status || !!status.changes.length || !!this.message.value.trim());
         this.message.placeholder = this.message.ariaLabel = full ? "커밋 메시지" : "무엇을 바꿨는지 적어 두세요";
         const missing = blocked ? "" : this.missing();
         // The empty box above says the same, and the button then says what it is for.

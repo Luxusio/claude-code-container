@@ -18,10 +18,10 @@ export function arrange(parent: Element, wanted: Element[]) {
     for (const [i,element] of wanted.entries()) if (parent.children[i] !== element) keepPut(parent,element,parent.children[i] ?? null);
 }
 export const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
-/** Draws a list anew and gives the focus back to the same thing in it, by its `data-key`. If that is gone, what took its place gets it, or `end`.
- *  `became`: the new key of a thing that goes on as another one, or undefined for one that is gone. Then the next one gets the focus only
- *  if `isLeft` allows it, because Enter would do to that what was meant for the first. */
-export function keepFocus(list: HTMLElement, end: HTMLElement | undefined, draw: () => void, {became,isLeft = () => true}: {became?(key: string): string | undefined; isLeft?(key: string): boolean} = {}) {
+/** Draws a list anew and gives the focus back to the same thing in it, by its `data-key`. If that is gone, `end` gets it.
+ *  `became`: the new key of a thing that goes on as another one, or undefined for one that is gone. `isLeft`: what stands beside the gone
+ *  thing gets the focus. Only for things to which Enter does nothing, or a further Enter would do to that one what was meant for the first. */
+export function keepFocus(list: HTMLElement, end: HTMLElement | undefined, draw: () => void, {became,isLeft = () => false}: {became?(key: string): string | undefined; isLeft?(key: string): boolean} = {}) {
     const named = () => [...list.querySelectorAll<HTMLElement>("[data-key]")].filter(e => !(e as HTMLButtonElement).disabled), before = named(), at = before.findIndex(e => e === document.activeElement);
     const {key = ""} = before[at]?.dataset ?? {}, kind = (e: HTMLElement) => e.dataset.key!.split(":")[0];
     const following = before.slice(at + 1).filter(e => kind(e) === key.split(":")[0]).map(e => e.dataset.key), earlier = before.slice(0,Math.max(at,0)).filter(e => kind(e) === key.split(":")[0]).map(e => e.dataset.key).reverse();
