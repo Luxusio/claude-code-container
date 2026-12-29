@@ -156,3 +156,60 @@ it("knows how much had happened before it read anything", async () => {
     // What came later is still to be told.
     expect(connection.happened()).toBe(7);
 });
+
+it("calls a lost answer to a reading offline, keeps writes unconfirmed, and keeps the scope on both", async () => {
+    const page = await startPage({assets:builtAssets(join(home,"assets"))});
+    page.serve({api:async () => ({status:200,body:{ok:true}}),reads:["fileRead"]});
+    const end = closing(page.server);
+    const {connection} = await visit({...page,end});
+    await end();
+    await expect(connection.request("fileRead" as never,{project:"p",checkout:"c"} as never))
+        .rejects.toMatchObject({code:"offline",kind:"outside",action:"fileRead",about:{project:"p",checkout:"c"}});
+    const second = await startPage({assets:builtAssets(join(home,"assets")),address:page.address});
+    second.serve({api:async () => ({status:200,body:{ok:true}}),reads:["fileRead"]});
+    const endSecond = closing(second.server);
+    await connection.start();
+    await eventually(connection);
+    await endSecond();
+    await expect(connection.request("fileWrite" as never,{project:"p",checkout:"c"} as never))
+        .rejects.toMatchObject({code:"unconfirmed",kind:"unsure",action:"fileWrite",about:{project:"p",checkout:"c"}});
+    const third = await startPage({assets:builtAssets(join(home,"assets")),address:page.address});
+    third.serve({api:async () => ({status:200,body:{ok:true}}),reads:["fileRead"]});
+    const endThird = closing(third.server);
+    await connection.start();
+    await eventually(connection);
+    await endThird();
+    const now = performance.now();
+    vi.spyOn(performance,"now").mockImplementation(() => now + 5000);
+    await expect(connection.request("fileWrite" as never,{project:"p",checkout:"c"} as never))
+        .rejects.toMatchObject({code:"offline",kind:"outside",action:"fileWrite",about:{project:"p",checkout:"c"}});
+});
+
+it("updates the list of readings on every probe, also when a server replaces it or sends none", async () => {
+    const breakApi = () => vi.stubGlobal("fetch",(url: string, init: RequestInit) => {
+        if (url === "/probe") return native("http://" + place.host + url,{...init,headers:{...init.headers as object,Origin:"http://" + place.host}});
+        return Promise.resolve(new Response("{",{status:200}));
+    });
+    const first = await startPage({assets:builtAssets(join(home,"assets"))});
+    first.serve({api:async () => ({status:200,body:{ok:true}}),reads:["readA"]});
+    const endFirst = closing(first.server);
+    const {connection} = await visit({...first,end:endFirst});
+    breakApi();
+    await expect(connection.request("readA" as never)).rejects.toMatchObject({code:"offline",kind:"outside"});
+    await expect(connection.request("readB" as never)).rejects.toMatchObject({code:"unconfirmed",kind:"unsure"});
+    await endFirst();
+    const second = await startPage({assets:builtAssets(join(home,"assets")),address:first.address});
+    second.serve({api:async () => ({status:200,body:{ok:true}}),reads:["readB"]});
+    const endSecond = closing(second.server);
+    await connection.start();
+    await eventually(connection);
+    await expect(connection.request("readB" as never)).rejects.toMatchObject({code:"offline",kind:"outside"});
+    await expect(connection.request("readA" as never)).rejects.toMatchObject({code:"unconfirmed",kind:"unsure"});
+    await endSecond();
+    const third = await startPage({assets:builtAssets(join(home,"assets")),address:first.address});
+    third.serve({api:async () => ({status:200,body:{ok:true}})});
+    closing(third.server);
+    await connection.start();
+    await eventually(connection);
+    await expect(connection.request("readB" as never)).rejects.toMatchObject({code:"unconfirmed",kind:"unsure"});
+});

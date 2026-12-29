@@ -8,7 +8,7 @@ import { inPage, standInPage } from "./helpers/page-elements.js";
 
 vi.mock("../../web/editor",() => ({edit:(_root: HTMLElement, _path: string, text: string) => ({text:() => text,replace() {},focus() {},dispose() {}})}));
 beforeEach(standInPage);
-afterEach(() => { vi.unstubAllGlobals(); });
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 const settle = () => new Promise(done => setTimeout(done,20));
 
 it("says in the editor which file it cannot show and offers its folder, until another file opens", async () => {
@@ -35,5 +35,43 @@ it("says in the editor which file it cannot show and offers its folder, until an
     openFile({...at,path:"메모.txt",from:at});
     await settle();
     expect(seen()).toBe("");
+    panel.dispose();
+});
+
+it("turns a lost verification read after fileWrite into an unconfirmed save, not offline", async () => {
+    const at = {project:"p",checkout:"c"};
+    setPage({store:{scope:() => at,project:() => undefined,on:() => () => undefined},connection:{reachable:async () => true}} as never);
+    let current = "안녕";
+    let onChange: (() => void) | undefined;
+    const editorMod = await import("../../web/editor");
+    vi.spyOn(editorMod,"edit").mockImplementation(((_root: HTMLElement, _path: string, text: string, changed: () => void) => {
+        current = text;
+        onChange = changed;
+        return {text:() => current,replace(next: string) { current = next; },focus() {},dispose() {}};
+    }) as never);
+    const request = async (action: string) => {
+        if (action === "fileRead") return {revision:"1",mode:0o644,text:"안녕"};
+        throw new Error("unexpected " + action);
+    };
+    let doneResult: unknown;
+    const change = async ({run,done}: {run(send: (action: string, params?: object) => Promise<unknown>): Promise<void>; done(): unknown}) => {
+        await run(async action => {
+            if (action === "fileWrite") return {revision:"2"};
+            if (action === "fileRead") throw new RequestError("offline","",undefined,{kind:"outside",action:"fileRead",about:at});
+            throw new Error("unexpected " + action);
+        });
+        doneResult = done();
+    };
+    const root = inPage(document.createElement("div")), app = {request,change,failed:vi.fn()}, panel = mount(root as unknown as HTMLElement,app as unknown as App,at);
+    openFile({...at,path:"메모.txt",from:at});
+    await settle();
+    current = "바꿈";
+    onChange?.();
+    root.all.find(e => e.tag === "button" && e.textContent === "저장")!.press();
+    await settle();
+    const notices = root.all.filter(e => (e as unknown as {className?: string}).className?.includes("ui-notice")).map(e => e.textContent).join("\n");
+    expect(notices).toContain("처리됐는지 확인하지 못했습니다");
+    expect(notices).not.toContain("서버 연결이 끊겼습니다");
+    expect(doneResult).toMatchObject({kind:"unsure",title:"저장됐는지 확인하지 못했습니다"});
     panel.dispose();
 });

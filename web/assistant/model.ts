@@ -20,6 +20,7 @@ export const words = register("assistant",{
     changed:"이 질문에는 이미 다른 답을 보냈습니다. 더 할 일은 없습니다.",
     "not-found":"이 질문은 이미 끝나 답할 수 없습니다. 알릴 것이 있으면 새 메시지로 보내세요.",
     conflict:"같은 메시지가 다른 내용으로 이미 처리되었습니다. 다시 써서 보내세요.",
+    "not-agreed":"메인 에이전트 사용에 먼저 동의해야 합니다. 안내에서 동의한 뒤 다시 보내세요.",
 });
 const doing: Record<Doing,string> = {looking:"세션을 찾는 중",starting:"세션을 시작하는 중",writing:"세션에 메시지를 보내는 중",asking:"물어볼 것을 정리하는 중"};
 /** What goes on now, in one line. Empty: nothing to say. */

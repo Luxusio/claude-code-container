@@ -6,7 +6,6 @@ import { hasKeys, isLetter, shortcut } from "../app/keys";
 import { load, page } from "../app/page";
 import { button, empty, h, loading, notice, restFocus, setButton, type Child, type NoticeContent, type NoticeStep, setTip } from "../ui";
 import { copyName } from "./copies";
-import { reading } from "./reading";
 import { onOpen, taken, type FileTarget } from "./selection";
 import { decode, encode } from "./text";
 import "./texts";
@@ -205,7 +204,7 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
     /** `send`: for a save, which has to know that the answer got lost. */
     const read = (target: FileTarget, known?: string, send?: Send) => {
         const what = {...address(target),...(known ? {known} : {})};
-        return send ? send<Content>("fileRead",what) : reading(app.request<Content>("fileRead",what));
+        return send ? send<Content>("fileRead",what) : app.request<Content>("fileRead",what);
     };
     function adopt(d: Document, content: Content, message: string) {
         const next = decode(content.text!);
@@ -336,7 +335,11 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
             d.sent.add(snapshot);
             const {revision} = await send<Content>("fileWrite",{...address(d.target),text:wantedText,revision:decided ? over : d.revision,...(over === null ? {mode:d.mode} : {})});
             // Believe the disk, not the answer.
-            const after = await read(d.target,undefined,send);
+            const after = await read(d.target,undefined,send).catch((error: unknown) => {
+                if (error instanceof RequestError && error.code === "offline")
+                    throw new RequestError("unconfirmed","",undefined,{kind:"unsure",action:"fileWrite",about:{project:d.target.project,checkout:d.target.checkout}});
+                throw error;
+            });
             if (after.revision !== revision || after.text !== wantedText) throw new RequestError("changed","");
             stored(d,revision,snapshot);
         } catch (error) {

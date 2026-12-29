@@ -165,6 +165,10 @@ it("gives every server a new private path, and only a page with the key learns i
     expect(Object.keys(before)).toEqual(["sealed"]);
     const known = unseal(before.sealed,challenge + " " + host);
     expect(known).toMatchObject({path:new URL(first.url).pathname,build:"0123456789abcdef"});
+    expect("reads" in known).toBe(false);
+    first.serve({api:async () => ({status:200,body:{}}),reads:["fileList","fileRead"]});
+    const withReads = unseal((await (await ask(first.origin)).json()).sealed,challenge + " " + host);
+    expect(withReads).toMatchObject({reads:["fileList","fileRead"]});
     for (const [about,key] of [["cd".repeat(32) + " " + host],[challenge + " 127.0.0.1:1"],[challenge + " " + host,"0".repeat(64)]]) expect(() => unseal(before.sealed,about,key)).toThrow();
     expect(JSON.stringify(first.address)).not.toContain(known.path);
 

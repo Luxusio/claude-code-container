@@ -135,7 +135,7 @@ export const parts = {
         await open(t,"a.txt");
         await text(t).click();
         await t.page.keyboard.type("x");
-        const gone = {failure:{code:"unknown-checkout",text:"Select a folder connected to this project.",kind:"input"}};
+        const gone = {failure:{code:"unknown-checkout",text:"Select a folder connected to this project.",kind:"state"}};
         await t.on("fileRead",gone);
         await t.on("fileList",{answer:list(["left.txt"])});
         await t.page.locator(".files .ui-select").focus();
@@ -151,7 +151,7 @@ export const parts = {
         assert.match(await text(t).innerText(),/x/);
     },
     async "a lost answer to a look at the disk says that the connection is gone, not that something may have been done"(t) {
-        const lost = {failure:{code:"unconfirmed",kind:"unsure",text:"모릅니다."}}, said = () => t.page.evaluate(() => document.body.innerText);
+        const lost = {failure:{code:"offline",kind:"outside",text:""}}, said = () => t.page.evaluate(() => document.body.innerText);
         await begin(t);
         await t.on("fileList",{answer:{entries:[{name:"docs",kind:"folder"},{name:"a.txt",kind:"file"},{name:"b.txt",kind:"file"}],truncated:false}});
         await t.page.getByRole("button",{name:"파일 목록 새로고침"}).click();
@@ -236,7 +236,7 @@ export const parts = {
     },
     async "a list of a folder that left the project says nothing about saving"(t) {
         await begin(t);
-        await t.on("fileList",{failure:{code:"unknown-checkout",text:"Select a folder connected to this project.",kind:"input"}});
+        await t.on("fileList",{failure:{code:"unknown-checkout",text:"Select a folder connected to this project.",kind:"state"}});
         await t.scope({project:"p",checkout:"x"});
         await t.page.locator(".editor").waitFor();
         await t.page.getByRole("button",{name:"파일 목록 새로고침"}).click();
@@ -262,5 +262,17 @@ export const parts = {
         assert.equal(await t.page.locator(".file-list .ui-notice").count(),0,"error waits for press end");
         await t.page.mouse.up();
         await t.page.locator(".file-list .ui-notice").waitFor({timeout:1500});
+    },
+    async "a lost verification read after fileWrite says it could not confirm the save, not offline"(t) {
+        await begin(t);
+        await open(t,"a.txt");
+        await text(t).click();
+        await t.page.keyboard.type("x");
+        await t.on("fileWrite",{answer:{revision:"new"}});
+        await t.on("fileRead",{failure:{code:"offline",kind:"outside",text:""}});
+        await t.page.locator("[data-action=save]").click();
+        await status(t).getByText("처리됐는지 확인하지 못했습니다").waitFor();
+        const shown = await status(t).innerText();
+        assert.doesNotMatch(shown,/연결이 끊|다시 연결되면/);
     },
 };

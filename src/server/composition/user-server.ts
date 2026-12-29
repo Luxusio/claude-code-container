@@ -24,7 +24,7 @@ import { closedSessions, laterArchives, restoredSessions } from "../adapters/clo
 import { sessionNames } from "../adapters/names.js";
 import { sessionEnd } from "../adapters/jobs.js";
 import { createEvents } from "../application/events.js";
-import { sessionApi } from "../presentation/api.js";
+import { requestKinds, sessionApi } from "../presentation/api.js";
 import { askBeforeDisconnect, type Feature, type FeatureContext } from "../presentation/feature.js";
 import { earlierContainers } from "../../folders-of-containers.js";
 import { foldersBeingRemoved } from "../../git/adapters/lock.js";
@@ -139,7 +139,8 @@ async function become(entry: string, folder?: string) {
         await changed();
         return sessions.startTyped(session,project.id,checkout.id);
     }});
-    page.serve({api,happened:() => events.since(Infinity).sequence,image:pastedImage(projects,sessions),file:attachedFile(projects),outside});
+    const reads = [...requestKinds(features)].filter(([,kind]) => kind === "reading").map(([name]) => name);
+    page.serve({api,happened:() => events.since(Infinity).sequence,reads,image:pastedImage(projects,sessions),file:attachedFile(projects),outside});
 
     const descriptor = {id,port:page.port,key,url:page.url,release:CLI_VERSION};
     /** The server's own address and saved links, wherever they were deleted. */

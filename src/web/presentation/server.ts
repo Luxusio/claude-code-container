@@ -14,6 +14,8 @@ import { startViews } from "./views.js";
 export interface PageRoutes {
     /** Number of the last event. A page asks for it before it reads anything, so that it misses nothing that happens meanwhile. */
     happened?(): number;
+    /** Names of requests that change nothing. A lost answer to one of these means only that the server is away. */
+    reads?: readonly string[];
     /** Requests of the page. Refusals are answers too, so this does not throw. */
     api(request: unknown): Promise<{status: number; body: unknown}>;
     image?(project: string, session: string, bytes: Buffer): Promise<{status: number; body: unknown}>;
@@ -68,7 +70,7 @@ export async function startPage(options: {address?: PageAddress; assets?: Assets
      *  question and on another port, so nobody can pass it on as an own answer. */
     function sealed(challenge: string, host: string) {
         const iv = randomBytes(12), cipher = createCipheriv("aes-256-gcm",Buffer.from(key,"hex"),iv).setAAD(Buffer.from(challenge + " " + host));
-        return Buffer.concat([iv,cipher.update(JSON.stringify({path,instance,build:assets.build,happened:routes?.happened?.()})),cipher.final(),cipher.getAuthTag()]).toString("base64");
+        return Buffer.concat([iv,cipher.update(JSON.stringify({path,instance,build:assets.build,happened:routes?.happened?.(),...(routes?.reads ? {reads:routes.reads} : {})})),cipher.final(),cipher.getAuthTag()]).toString("base64");
     }
 
     async function answer(req: IncomingMessage, res: ServerResponse) {

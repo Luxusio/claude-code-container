@@ -6,15 +6,15 @@ import { codes, kindOf } from "../failure/domain/index.js";
 
 const root = join(import.meta.dirname,"../..");
 /** Areas behind the page. The commands of the terminal print their errors themselves. */
-const areas = ["account","agent","automation","board","container","credentials","dashboard","environment","failure","files","git","inbox","integration","plugin",
-    "project","repository","server","system","talk","task","terminal","tool","web"];
-const classes = /^(Ccc|Server|Project|Terminal|Agent|Repository|Integration|Plugin|Answered|Automation|Task|Job|Request)Error$/;
+const areas = ["account","agent","applet","assistant","automation","board","container","credentials","dashboard","environment","failure","files","git","inbox","integration","live","plugin",
+    "project","repository","server","system","talk","task","terminal","thread","tool","web"];
+const classes = /^(Ccc|Server|Project|Terminal|Agent|Assistant|Repository|Integration|Plugin|Answered|Automation|Task|Job|Request)Error$/;
 /** Functions that make such an error of the code they get, and where they take it. */
 const makers: Record<string,number> = {refuse:0,refused:0,unreached:0,stop:0,blocked:0,kill:0,gaveUp:0,problem:0,must:2};
 /** Its `stop` ends a Git process and takes the reason, not a code. */
 const unrelated = new Set(["src/git/adapters/process.ts"]);
 /** Here a code that was thrown elsewhere, or chosen by a plugin, is passed on. Everybody else has to write it down. */
-const passing = new Set(["src/account/composition/native.ts","src/agent/presentation/feature.ts","src/talk/presentation/feature.ts","src/automation/adapters/sandbox.ts",
+const passing = new Set(["src/account/composition/native.ts","src/agent/presentation/feature.ts","src/applet/presentation/feature.ts","src/live/presentation/feature.ts","src/talk/presentation/feature.ts","src/thread/presentation/feature.ts","src/automation/adapters/sandbox.ts",
     "src/automation/presentation/feature.ts",
     "src/dashboard/presentation/feature.ts","src/environment/composition/container-jobs.ts","src/environment/presentation/feature.ts",
         "src/plugin/adapters/host.ts",
@@ -78,6 +78,10 @@ it("knows the kind of every code in the source, and no code that nobody uses", (
 it("gives every code one kind", () => {
     const all = Object.values(codes).flat();
     expect(all.filter((code,i) => all.indexOf(code) !== i)).toEqual([]);
+    for (const code of ["answered","id-changed","unknown-account","unknown-checkout","unknown-profile","unknown-project","unknown-repository","in-terminal","still-asked","not-agreed","unstaged"])
+        expect(kindOf(code),code).toBe("state");
+    for (const code of ["base-missing","default-missing"])
+        expect(kindOf(code),code).toBe("input");
 });
 
 it("finds a code in every way of writing it, and a computed one", () => {

@@ -3,12 +3,12 @@ import type { Requests } from "./answers";
 import { aboutOf, RequestError, type Scope } from "./contract";
 import { textOf } from "./errors";
 
-const refused = (code: string, kind: Kind, action?: string) => new RequestError(code,textOf(undefined,code,kind,""),undefined,{kind,action});
+const refused = (code: string, kind: Kind, action?: string, about?: Scope) => new RequestError(code,textOf(undefined,code,kind,""),undefined,{kind,action,about});
 /** Without them, a refusal is told by the sentence of its kind. */
 const loadTexts = () => import("./messages").catch(() => undefined);
-const unconfirmed = (action: string) => {
+const unconfirmed = (action: string, about?: Scope) => {
     const text = "서버의 응답을 받지 못했습니다. 처리되었는지 확인하세요.";
-    return new RequestError("unconfirmed",text,undefined,{kind:"unsure",action,original:text});
+    return new RequestError("unconfirmed",text,undefined,{kind:"unsure",action,about,original:text});
 };
 interface Refusal { code?: string; message?: string; details?: unknown; kind?: Kind; incident?: string; uncertain?: boolean }
 function refusal(action: string, {code = "invalid",message = "",details,kind,incident,uncertain}: Refusal, about: Scope | undefined) {
@@ -33,6 +33,8 @@ export function createConnection({key,build}: {key: string; build: string}) {
     let checking: Promise<boolean> | undefined;
     /** Number of the last event when the server was found, which is before anything was read from it. */
     let happened: number | undefined;
+    /** Actions whose lost response means only that the server is away, refreshed on every `/probe`. */
+    let reads = new Set<string>();
     let open = 0, answered = 0, since = Date.now(), strangers = 0;
     const secret = crypto.subtle.importKey("raw",fromHex(key),"AES-GCM",false,["decrypt"]);
     const tell = (replaced = false) => { for (const listener of [...listeners]) listener({online,replaced,outdated,missing}); };
@@ -53,7 +55,7 @@ export function createConnection({key,build}: {key: string; build: string}) {
         try { response = await fetch("/probe",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({challenge}),signal:AbortSignal.timeout(4000)}); }
         catch { return false; }
         if (response.status === 503) return false; // still starting
-        let answer: {path: string; instance: string; build: string; happened?: number};
+        let answer: {path: string; instance: string; build: string; happened?: number; reads?: string[]};
         try {
             const {sealed} = await response.json() as {sealed: string};
             const bytes = Uint8Array.from(atob(sealed),c => c.charCodeAt(0));
@@ -61,6 +63,7 @@ export function createConnection({key,build}: {key: string; build: string}) {
         } catch { strangers++; return false; }
         const replaced = instance !== "" && instance !== answer.instance, news = !online || replaced || outdated !== (answer.build !== build);
         if (!online || replaced) happened = answer.happened;
+        reads = new Set(Array.isArray(answer.reads) ? answer.reads : []);
         ({path,instance} = answer);
         outdated = answer.build !== build;
         online = true;
@@ -93,20 +96,20 @@ export function createConnection({key,build}: {key: string; build: string}) {
     document.addEventListener("visibilitychange",() => { if (!document.hidden) void check().then(ok => { if (!ok) { lost(); void recover(250); } }); });
 
     /** Resolves only if the server has proven itself just now. */
-    async function reachable(action?: string) {
+    async function reachable(action?: string, about?: Scope) {
         if (await check()) return;
         lost();
-        throw refused("offline","outside",action);
+        throw refused("offline","outside",action,about);
     }
     async function send<T>(action: string, address: string, type: string, body: BodyInit, about: Scope | undefined, signal?: AbortSignal): Promise<T> {
         // The browser breaks every open request when the page ends. That says nothing about the server, and nothing can be waited for any more.
         if (leaving) { /* sent as it is */ }
         else if (checking) await checking;
         // An open request breaks when the server ends. Without one, nobody would tell that the port has a new owner.
-        else if (online && !open && performance.now() - answered > 1000) await reachable(action);
+        else if (online && !open && performance.now() - answered > 1000) await reachable(action,about);
         // It may be back since the last look, and a hidden page does not look by itself. Nothing was sent yet, so nothing can arrive twice.
         else if (!online) await check();
-        if (!online && !leaving) throw refused("offline","outside",action);
+        if (!online && !leaving) throw refused("offline","outside",action,about);
         let response: Response, value: unknown;
         open++;
         try {
@@ -115,11 +118,11 @@ export function createConnection({key,build}: {key: string; build: string}) {
         } catch (error) {
             if (signal?.aborted) throw new RequestError("aborted","요청을 취소했습니다.");
             if (error instanceof TypeError || error instanceof SyntaxError) lost();
-            throw unconfirmed(action);
+            throw reads.has(action) ? refused("offline","outside",action,about) : unconfirmed(action,about);
         } finally { open--; }
         if (response.ok) { answered = performance.now(); return value as T; }
         // Only a server that does not know this path answers so. It has not processed anything.
-        if (response.status === 404 && !value) { lost(); throw refused("offline","outside",action); }
+        if (response.status === 404 && !value) { lost(); throw refused("offline","outside",action,about); }
         await loadTexts();
         throw refusal(action,(value ?? {}) as Refusal,about);
     }
