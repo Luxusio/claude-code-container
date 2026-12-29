@@ -136,6 +136,15 @@ it("takes nothing behind a gap until the user has seen it, takes the line back o
         expect(written()).toBe("ls\r");
     } finally { now.mockRestore(); }
 });
+it("does not send the words for a picture that could not be stored", async () => {
+    const sent: string[] = [], problem = vi.fn();
+    const input = createInput({problem,ask() {},settle:async () => {},image:async () => { throw new Error("full"); },async send(data) { sent.push(data); return {}; }});
+    input.claimed(1);
+    input.push(new Blob(["x"])); await vi.waitFor(() => { expect(problem).toHaveBeenCalledWith("image",expect.anything(),false); });
+    input.push("look at this"); input.push("\r"); await new Promise(done => setTimeout(done,20));
+    expect(sent).toEqual([]);
+    expect(problem).toHaveBeenLastCalledWith("undelivered");
+});
 it("says that nobody can tell what became of the last text if the terminal ends before it answered", async () => {
     const {input,problems} = await doubted();
     input.revoke(input.mark());

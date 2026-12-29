@@ -47,7 +47,12 @@ export function createInput(ports: InputPorts) {
     /** The newest claim that this window knows of. */
     let newest = 0;
 
-    function problem(...what: Parameters<InputPorts["problem"]>) { told = performance.now(); ports.problem(...what); }
+    function problem(...what: Parameters<InputPorts["problem"]>) {
+        told = performance.now();
+        // While it is being checked, nobody knows yet whether something is missing.
+        if (what[0] !== "unknown") unseen = true;
+        ports.problem(...what);
+    }
     const typedWaits = () => items.some(item => item.typed);
     function next(): Item {
         if (typeof items[0].data !== "string") return items.shift()!;
