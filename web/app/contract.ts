@@ -92,7 +92,7 @@ export interface App {
     change<T>(change: Change<T>): Promise<{value: T; told: boolean}>;
     /** `gap` is true when events were missed. Read your state again. Returns the removal. */
     onEvents(types: string[], handle: (events: ServerEvent[], gap: boolean) => void): () => void;
-    /** Shows a panel, by default for the current project. `install` is none, but the offer to install the tool of the scope. */
+    /** Shows a panel, by default for the current project. `install` is none, but the offer to install the tool of the scope, and `reload` loads the page again. */
     open(panel: string, scope?: Scope): void;
     /** Gives the panel the whole area, or its place back. Missing where a panel has the whole page anyway. */
     enlarge?(large: boolean): void;

@@ -1,5 +1,6 @@
 import { wholeReference, type Comparison, type Test } from "../../src/automation/domain/template.js";
 import type { StepDefinition } from "../../src/automation/domain/rule.js";
+import { load } from "../app/page";
 import { button, checkbox, details, field, h, iconButton, input, notice, section, select, textarea, toggle, type Child, type Option, suggest } from "../ui";
 import { comparisons, compatible, sources, type Catalog, type Choices, type Definition, type Json, type JsonObject, type Problem, type Schema,
     type Source } from "./model";
@@ -220,7 +221,7 @@ export function visualEditor(root: HTMLElement, d: Definition, ports: EditorPort
     function code(step: StepDefinition, from: Source[]) {
         const host = h("div",{class:"auto-code"});
         // The editor is large, so it loads with the first code step.
-        void import("../editor").then(({edit}) => {
+        void load(() => import("../editor")).then(({edit}) => {
             if (ended || !host.isConnected) return;
             const view = edit(host,step.id + ".ts",step.code ?? "",() => { step.code = view.text(); changed(); });
             open.push(view);

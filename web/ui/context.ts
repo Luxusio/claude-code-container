@@ -3,6 +3,9 @@ import type { MenuItem } from "./molecules/menu";
 export type Items = () => MenuItem[] | Promise<MenuItem[]>;
 const isKey = (event: KeyboardEvent) => event.key === "ContextMenu" || event.key === "F10" && event.shiftKey;
 let asked = 0;
+let load = <T>(part: () => Promise<T>) => part();
+/** The page loads its late parts in one way, which also says why one cannot come. */
+export const loadMenuBy = (way: typeof load) => { load = way; };
 /** Windows asks for the menu of the browser when the menu key goes up. By then the own one is open. */
 function quiet() {
     const stop = new AbortController(), {signal} = stop;
@@ -21,7 +24,7 @@ export function contextMenu<T extends HTMLElement>(element: T, items: Items): T 
         event.preventDefault();
         const active = document.activeElement, held = active instanceof HTMLElement && element.contains(active) ? active : element.querySelector<HTMLElement>("button") ?? element;
         const place = at ? {left:at.x,top:at.y,width:0,height:0} : held.getBoundingClientRect(), {key} = held.dataset, turn = ++asked;
-        const [{rowMenu},all] = await Promise.all([import("./molecules/menu"),items()]);
+        const [{rowMenu},all] = await Promise.all([load(() => import("./molecules/menu")),items()]);
         // The list can have been drawn anew meanwhile.
         if (turn === asked) rowMenu().open(place,all,() => held.isConnected || key === undefined ? held : document.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`));
     }

@@ -77,6 +77,12 @@ it("offers to repeat only what had no effect, and interrupts only for an error o
     expect(offered("defect")).toEqual(["alert",["상태 확인","오류 정보 복사"]]);
 });
 
+it("offers to load a page of another version again, once, also where a notice gets no next step", () => {
+    const buttons = (actions?: object) => inPage(notice({kind:"state",text:"x",reload:true},actions)).all.filter(e => e.tag === "button").map(e => e.textContent);
+    expect(buttons()).toEqual(["페이지 새로고침"]);
+    expect(buttons({next:{label:"페이지 새로고침",run() { /* reload */ }}})).toEqual(["페이지 새로고침"]);
+});
+
 it("shows the old value of a switch again when the change failed", async () => {
     const unhandled = vi.fn();
     process.once("unhandledRejection",unhandled);

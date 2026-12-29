@@ -1,5 +1,6 @@
 import type { DashboardDocument } from "../../src/dashboard/domain/index.js";
 import type { App, Panel, Scope } from "../app/contract";
+import { load } from "../app/page";
 import { createReading } from "../app/reading";
 import type { Grid } from "../dashboard/grid";
 import type { Catalog } from "../dashboard/widgets";
@@ -7,7 +8,7 @@ import { h } from "../ui/element";
 import { homes as shared } from "./homes";
 
 /** What draws them comes only if there are some. */
-const drawing = () => import("../dashboard/live");
+const drawing = () => load(() => import("../dashboard/live"));
 
 /** Widgets that show or start automations. A saved one stays in the document. */
 const unfinished: ReadonlySet<string> = new Set(["ccc.issues","ccc.action","ccc.automationRuns"]);

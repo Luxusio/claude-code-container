@@ -84,8 +84,10 @@ export const requestKinds = (features: Feature[]) => new Map([
     ...features.flatMap(f => Object.entries(f.actions ?? {}).map(([name,{reads}]) => [name,reads ? "reading" : "action"] as const)),
 ]);
 const isTyped = (issue: z.core.$ZodIssue) => issue.code === "custom" && issue.params?.typed === true;
-/** What does not fit is a mistake of the user only in the fields they fill in. Otherwise the page built the request wrongly. */
-function understood<T>(schema: z.ZodType<T>, value: unknown, attempt: Attempt): T {
+/** A page stays open while CCC is updated or set back. No fault of either version, so nothing is written down. In Korean for a page that does not know the code yet. */
+const otherPage = () => new ServerError("page-other","이 페이지와 실행 중인 CCC의 버전이 서로 다릅니다. 페이지를 새로고침하세요.");
+/** What does not fit is a mistake of the user only in the fields they fill in. Otherwise the page built the request wrongly, unless it is the page of another version (`other`). */
+function understood<T>(schema: z.ZodType<T>, value: unknown, attempt: Attempt, other: boolean): T {
     const parsed = schema.safeParse(value);
     if (parsed.success) return parsed.data;
     const {issues} = parsed.error;
@@ -97,6 +99,7 @@ function understood<T>(schema: z.ZodType<T>, value: unknown, attempt: Attempt): 
         const known = path.length === 1 && Object.hasOwn(shape,field);
         throw new ServerError("invalid",message,known ? {field} : undefined);
     }
+    if (other) throw otherPage();
     attempt.fields = issues.slice(0,5).map(({path,code}) => (Object.hasOwn(shape,path[0] ?? "") ? String(path[0]) + ":" : "") + code);
     throw new ServerError("bad-request","The page sent a request that this server does not understand.");
 }
@@ -254,18 +257,17 @@ export function sessionApi(ports: {
         folderBrowse:({path}) => browseFolders(projects.list(true),path),
     };
     let lookedAt = 0;
-    /** `remote`: another computer shows the page that asks. */
-    return async (request: unknown, remote = false): Promise<{status: number; body: unknown}> => {
+    /** `remote`: another computer shows the page that asks. `other`: the page says that it is of another version. */
+    return async (request: unknown, remote = false, other = false): Promise<{status: number; body: unknown}> => {
         // A name that CCC does not know came from outside and is not written to the log.
         const attempt: Attempt = {action:"unknown"};
         try {
-            const {action,...params} = understood(z.looseObject({action:z.string()}),request,attempt);
+            const {action,...params} = understood(z.looseObject({action:z.string()}),request,attempt,other);
             const feature = added.get(action);
-            if (!feature && !Object.hasOwn(schemas,action)) throw new ServerError("bad-request",
-                "The page asked for something that this server does not offer.");
+            if (!feature && !Object.hasOwn(schemas,action)) throw otherPage();
             attempt.action = action;
             if (remote && (feature?.here || action === "folderReveal")) throw new ServerError("only-there","Only the page of the computer itself can do this.");
-            const input = understood(feature?.input ?? schemas[action as keyof Input],params,attempt);
+            const input = understood(feature?.input ?? schemas[action as keyof Input],params,attempt,other);
             if (input && typeof input === "object" && "project" in input && typeof input.project === "string") known(input.project);
             // Nobody waits for this one. It is for whatever looks at the folders next, and that also says if the list cannot be read.
             if (Date.now() - lookedAt > 3000) {

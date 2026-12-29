@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { brotliCompressSync, gzipSync } from "node:zlib";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createConnection, type Change, type Connection } from "../../web/app/connection.js";
-import { explain } from "../../web/app/errors.js";
+import { explain, failedBefore, setOutdated } from "../../web/app/errors.js";
 import { builtAssets } from "../web/adapters/assets.js";
 import type { PageAddress } from "../web/adapters/address.js";
 import { startPage } from "../web/presentation/server.js";
@@ -30,7 +30,7 @@ beforeEach(() => {
     vi.stubGlobal("window",{addEventListener:vi.fn(),setTimeout:(run: () => void) => { const timer = setTimeout(run,20); timers.push(timer); return timer; }});
     vi.stubGlobal("fetch",(url: string, init: RequestInit) => { sent.push(url); return native("http://" + place.host + url,{...init,headers:{...init.headers as object,Origin:"http://" + place.host}}); });
 });
-afterEach(async () => { timers.forEach(clearTimeout); for (const close of closers) await close(); vi.unstubAllGlobals(); vi.restoreAllMocks(); rmSync(home,{recursive:true,force:true}); });
+afterEach(async () => { setOutdated(false); timers.forEach(clearTimeout); for (const close of closers) await close(); vi.unstubAllGlobals(); vi.restoreAllMocks(); rmSync(home,{recursive:true,force:true}); });
 
 // fetch notices a closed connection a moment later.
 const closing = (server: Server) => { const close = () => new Promise<void>(done => { server.close(() => setTimeout(done,50)); server.closeAllConnections(); }); closers.push(close); return close; };
@@ -221,6 +221,36 @@ it("says when a limit ends, if the server knows it", async () => {
     await expect(connection.request("x")).rejects.toThrow(/1월 2일.*(3:30|15:30)/);
     refused({});
     await expect(connection.request("x")).rejects.toThrow(/^(?!.*(undefined|Invalid|초기화:)).*한도/);
+});
+
+it("a page that an update or going back left open says so, and the server hears that it is of another version", async () => {
+    const asked: (boolean | undefined)[] = [], reload = {label:"페이지 새로고침",panel:"reload"};
+    let refused = "page-other";
+    const page = await startPage({assets:builtAssets(join(home,"assets"))});
+    page.serve({api:async (_request,_from,other) => { asked.push(other); return refused ? {status:409,body:{code:refused,kind:refused === "bad-request" ? "defect" : "state",message:"x",incident:"1"}} : {status:200,body:{}}; }});
+    closing(page.server);
+    const visitAs = async (build: string) => {
+        Object.assign(place,{host:page.origin.slice(7),pathname:new URL(page.url).pathname});
+        const connection = createConnection({key:page.address.key,build});
+        await connection.start();
+        return () => connection.request("x" as never).then(() => undefined,(error: unknown) => explain(error));
+    };
+    const ask = await visitAs("fedcba9876543210"), shown = {kind:"state",text:expect.stringMatching(/버전이 서로 다릅니다.*새로고침하세요.*그대로 남습니다/),next:reload,reload:true};
+    expect(await ask()).toMatchObject(shown);
+    // An earlier server does not know that code, and calls it a fault of its own.
+    refused = "bad-request";
+    const earlier = await ask();
+    expect(earlier).toMatchObject(shown);
+    expect(earlier).not.toHaveProperty("incident");
+    refused = "";
+    await (await visitAs("0123456789abcdef"))();
+    expect(asked).toEqual([true,true,false]);
+    // For a page of the same version it is one.
+    refused = "bad-request";
+    expect(await (await visitAs("0123456789abcdef"))()).toMatchObject({kind:"defect",incident:"1"});
+    // The page that comes next is not told to load itself again.
+    expect(failedBefore({failed:"x " + earlier!.text,next:earlier!.next})).toBe("페이지를 새로고침하기 전에 보내지 못했습니다.");
+    expect(failedBefore({failed:"x"})).toBe("x");
 });
 
 it("knows how much had happened before it read anything", async () => {

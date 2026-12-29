@@ -89,7 +89,7 @@ export function createInput(ports: InputPorts) {
         } catch (error) {
             const {code = "",uncertain} = error as {code?: string; uncertain?: boolean};
             // It was refused before it was counted. What was typed after such a report of the mouse does not depend on it.
-            if (bytes && code === "bad-request") {
+            if (bytes && (code === "bad-request" || code === "page-other")) {
                 refusesBytes = true;
                 // A claim meanwhile counts from its own beginning.
                 if (lease === now.lease) sequence = now.sequence - 1;

@@ -9,7 +9,7 @@ import type { App, Send } from "../app/contract";
 import { keepPut, setText } from "../app/dom";
 import { createDrafts, joinTexts } from "../app/drafts";
 import { settled } from "../app/written";
-import { explain, type Next } from "../app/errors";
+import { explain, failedBefore, type Next } from "../app/errors";
 import { nextButton } from "../app/failure";
 import { runtimes, sessionState } from "../app/labels";
 import type { Session } from "../app/store";
@@ -57,7 +57,7 @@ const keyOf = (path: string) => path.split(/[/\\]/).slice(-2).join("/");
 const pathOf = (f: ShownFile) => "/shown/" + f.id + "/" + f.name;
 /** What of a room outlives the page. For what the server has taken, the server answers, unless a session was only just opened for it. */
 function roomOut({draft,files,own,since}: Room) {
-    const given = files.flatMap(({name,path}) => path ? [{name,path}] : []), said = [...own.values()].filter(o => !(o.sent || o.arrived) || o.opens).map(({next:_,arrived,left:_left,...o}) => ({...o,sent:o.sent || arrived === true}));
+    const given = files.flatMap(({name,path}) => path ? [{name,path}] : []), said = [...own.values()].filter(o => !(o.sent || o.arrived) || o.opens).map(({next,arrived,left:_left,...o}) => ({...o,failed:failedBefore({...o,next}),sent:o.sent || arrived === true}));
     return draft.trim() || given.length || said.length ? {draft,files:given,own:said,since} : undefined;
 }
 function roomIn(value: unknown): Room | undefined {

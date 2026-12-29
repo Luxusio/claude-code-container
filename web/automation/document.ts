@@ -1,3 +1,4 @@
+import { load } from "../app/page";
 import { button, field, h, notice, textarea } from "../ui";
 import { parsed, type Definition } from "./model";
 import { unreadIn, type Work } from "./work";
@@ -7,7 +8,7 @@ export function codeView(w: Work, {current,made,failed}: {current(): boolean; ma
     const problem = h("div"), host = h("div",{class:"auto-code whole"});
     const mark = () => problem.replaceChildren(...w.unread !== undefined ? [notice({kind:"input",text:unreadIn(w)!})] : []);
     mark();
-    import("../editor").then(({edit}) => {
+    load(() => import("../editor")).then(({edit}) => {
         if (!current() || !host.isConnected) return;
         const editor = edit(host,"automation.json",w.unread ?? JSON.stringify(w.draft,null,2),() => {
             const source = editor.text(), next = parsed(source), before = w.unread;

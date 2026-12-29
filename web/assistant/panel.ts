@@ -4,7 +4,7 @@ import { RequestError, type App, type Panel, type Send } from "../app/contract";
 import { arrange, setText } from "../app/dom";
 import { createTexts, joinTexts } from "../app/drafts";
 import { isSafe, keep, leave, onLeft, take } from "../app/written";
-import { explain, type Next } from "../app/errors";
+import { explain, failedBefore, type Next } from "../app/errors";
 import { nextButton } from "../app/failure";
 import { createReading } from "../app/reading";
 import { runtimes } from "../app/labels";
@@ -115,7 +115,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
     }
     /** What is typed or on its way outlives the page. */
     function save() {
-        const own = [...sending].filter(([,s]) => !s.arrived).map(([id,{text,at,failed}]) => ({id,text,at,failed}));
+        const own = [...sending].filter(([,s]) => !s.arrived).map(([id,s]) => ({id,text:s.text,at:s.at,failed:failedBefore(s)}));
         keep("assistant",field.value.trim() || own.length ? {draft:field.value,own} : undefined);
     }
     function takeLeft() {

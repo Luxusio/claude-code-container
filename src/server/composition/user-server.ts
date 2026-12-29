@@ -155,7 +155,7 @@ async function become(entry: string, folder: string | undefined, findable: (end:
         await changed();
         return sessions.startTyped(session,project.id,checkout.id);
     }});
-    page.serve({api:(request,from) => api(request,from !== undefined),happened:() => events.since(Infinity).sequence,image:pastedImage(projects,sessions),file:attachedFile(projects),outside});
+    page.serve({api:(request,from,other) => api(request,from !== undefined,other),happened:() => events.since(Infinity).sequence,image:pastedImage(projects,sessions),file:attachedFile(projects),outside});
 
     const descriptor = {id,port:page.port,key,url:page.url,release:CLI_VERSION};
     /** The server's own address and saved links, wherever they were deleted. */

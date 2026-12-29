@@ -31,7 +31,7 @@ import { isComposed } from "../ui/composing";
 type Mount = (root: HTMLElement, app: App, scope: Parameters<PanelModule["mount"]>[2], tell: Tell) => Panel;
 /** One tile on screen. `key` says what it was made from, so it is made anew only when that changed. */
 export interface Shown { id: string; key: string; title: string; kind: Kind; entry?: WidgetEntry; element: HTMLElement; host: Host; size: Size }
-const drawing = () => import("../dashboard/live");
+const drawing = () => load(() => import("../dashboard/live"));
 const placed = {small:[1,1],medium:[2,1],large:[2,2]} as const;
 
 /** 홈: the place to write to the main agent, and below it the tiles that the user chose. A tile is used where it stands, and a small one
@@ -69,10 +69,10 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
         for (const id of ["notices","work"]) tiles.get(id)?.host.setScope(scope,true);
     }
     const invite = () => h("div",{class:"tile-invite"},h("p",{},"Jira, GitHub, GitLab의 할 일을 버튼 하나로 시작합니다."),
-        button("목록 만들기",async () => (await import("../boards/form")).editBoard(app)));
+        button("목록 만들기",async () => (await load(() => import("../boards/form"))).editBoard(app)));
     const parts: Record<string,() => Promise<Mount>> = {
         async notices() {
-            const {mountNotices} = await import("../inbox/panel");
+            const {mountNotices} = await load(() => import("../inbox/panel"));
             return (root,app,_scope,tell) => mountNotices(root,app,{
                 sessions:true,
                 count:number => tell({value:String(number),caption:"확인할 일"}),
@@ -91,7 +91,7 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
     const covers = (start: string) => new Set([...covered].filter(([by]) => by.startsWith(start)).flatMap(([,s]) => [...s]));
     const widget = (entry: WidgetEntry, known: Catalog, home: string | undefined) => async (): Promise<Mount> => {
         if (entry.type === "ccc.issues") {
-            const {mountStage} = await import("../boards/stage"), id = widgetTile(entry.id);
+            const {mountStage} = await load(() => import("../boards/stage")), id = widgetTile(entry.id);
             return (root,app,_scope,tell) => mountStage(root,app,entry,known,{home,covers:sessions => cover(id,sessions),
                 // A small tile has room for one thing, and what waits for the user is only asked here.
                 counts:(open,asked) => tell(asked ? {value:String(asked),caption:"확인할 일"} : open === undefined ? undefined : {value:String(open),caption:"시작할 이슈"})});
@@ -108,11 +108,11 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
         async function take() { try { await app.change({about:"홈",done:() => undefined,run:send => homes.save(send,without,home)}); } catch (error) { app.failed(error); } draw(); }
         const replace = (send: Send, settings: object) => homes.save(send,doc => updateWidget(doc,entry.id,{settings}),home);
         if (!applet && making) {
-            const {mountMaking} = await import("../applet/make");
+            const {mountMaking} = await load(() => import("../applet/make"));
             return (root,app) => mountMaking(root,app,making,{replace,remove:() => void take()});
         }
         if (!applet) return root => { root.replaceChildren(h("div",{class:"tile-invite"},h("p",{},"삭제된 앱입니다."),button("위젯 빼기",take))); return {setVisible() {},dispose() { root.replaceChildren(); }}; };
-        const {mountApplet} = await import("../applet/widget");
+        const {mountApplet} = await load(() => import("../applet/widget"));
         const cleared = (doc: DashboardDocument) => doc.widgets.filter(w => w.type === widgetType && appletOf(w) === applet.id)
             .reduce((left,w) => withoutTile(left,tilesOf(left,partsOf(left),sizeOf),widgetTile(w.id)),doc);
         async function remove() {
@@ -125,7 +125,7 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
             draw();
         }
         async function edit() {
-            const {editApplet} = await import("../applet/edit"), {name,icon,action,project,runtime,work,inputs,id,revision} = applet!;
+            const {editApplet} = await load(() => import("../applet/edit")), {name,icon,action,project,runtime,work,inputs,id,revision} = applet!;
             const saving = createSave({id,revision});
             await editApplet(app,{name,icon,...(action ? {action} : {}),project,runtime,work,inputs},{title:"앱 설정",about:id,action:"저장",open:true,
                 save:draft => app.change({about:"앱 ‘" + draft.name + "’",done:() => "저장했습니다.",run:send => saving(send,draft)})});
@@ -254,11 +254,11 @@ export const mount: PanelModule["mount"] = (root, app, scope) => {
             return kind ? [{label:kind.title,icon:kind.icon,run:() => put(d => last(d,id,kind.size),() => id)}] : [];
         });
         const offered = (catalog?.widgets ?? []).filter(w => w.available && !(w.id === "ccc.issues" && draft)), one = !hasList && !draft && !offered.some(w => w.id === "ccc.issues");
-        const kept = applets.filter(a => !shownApplets(doc).has(a.id) && homes.shows(a.project)), make = async () => { turn(false); await (await import("../applet/make")).makeApplet(app); draw(); };
+        const kept = applets.filter(a => !shownApplets(doc).has(a.id) && homes.shows(a.project)), make = async () => { turn(false); await (await load(() => import("../applet/make"))).makeApplet(app); draw(); };
         const again = (a: Applet) => put(d => { const next = addWidget(d,widgetType,[6,3]), id = next.widgets.at(-1)!.id; return last(updateWidget(next,id,{settings:{applet:a.id}}),widgetTile(id),"medium"); },d => widgetTile(d.widgets.at(-1)!.id));
-        return [...(draft ? [] : [{label:"앱 만들기",icon:"spark",data:{action:"make-applet"},run:make}]),...kept.map((a): MenuItem => ({label:a.name,icon:a.icon,data:{applet:a.id},run:() => again(a)})),...back,...(one ? [{label:"이슈",icon:"issues",run:async () => (await import("../boards/form")).editBoard(app)}] : []),
+        return [...(draft ? [] : [{label:"앱 만들기",icon:"spark",data:{action:"make-applet"},run:make}]),...kept.map((a): MenuItem => ({label:a.name,icon:a.icon,data:{applet:a.id},run:() => again(a)})),...back,...(one ? [{label:"이슈",icon:"issues",run:async () => (await load(() => import("../boards/form"))).editBoard(app)}] : []),
             ...offered.map((w): MenuItem => ({label:w.title,icon:widgetKind(w.id).icon,data:{widget:w.id},async run() {
-                if (w.id === "ccc.issues") return (await import("../boards/form")).editBoard(app);
+                if (w.id === "ccc.issues") return (await load(() => import("../boards/form"))).editBoard(app);
                 const newest = (doc: DashboardDocument) => widgetTile(doc.widgets.at(-1)!.id);
                 await put(doc => { const next = addWidget(doc,w.id,[...placed[widgetKind(w.id).size]].map(n => n * 3) as [number, number]); return last(next,newest(next),widgetKind(w.id).size); },newest);
             }}))];
