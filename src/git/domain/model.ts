@@ -82,7 +82,9 @@ export interface DiffResult {
 }
 export interface FileChange { path: string; from?: string; code: string; added?: number; deleted?: number;
     /** Of a present change: the row, and what identifies its content. */
-    id?: string; seen?: string }
+    id?: string; seen?: string;
+    /** The commit that has it, if that is not the one that was asked for. */
+    kept?: string }
 export interface CommitInfo { sha: string; subject: string; author: string; at: number }
 export interface CommitDetail extends CommitInfo { email: string; committer: string; committedAt: number; body: string; parents: string[]; files: FileChange[]; truncated: boolean }
 

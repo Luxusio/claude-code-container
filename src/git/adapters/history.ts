@@ -163,13 +163,25 @@ export async function compare(repo: Repository, from: string | undefined, to: st
     const files = parseNames(out.toString("utf8"));
     return {files:files.slice(0,fileLimit),truncated:truncated || files.length > fileLimit};
 }
+/** Git puts the new files of a stash into a commit of their own, its third parent. */
+async function newOf(repo: Repository, fresh?: string): Promise<{files: FileChange[]; truncated: boolean}> {
+    const none = {files:[],truncated:false};
+    if (!fresh) return none;
+    const [parents,subject] = (await text(repo,["log","-1","--no-show-signature","--format=%P%x00%s",fresh,"--"])).split("\0");
+    if (parents || !subject.startsWith("untracked files on ")) return none;
+    const {files,truncated} = await compare(repo,undefined,fresh);
+    return {files:files.map(file => ({...file,kept:fresh})),truncated};
+}
 export async function commitDetail(repo: Repository, name: string, parent?: string): Promise<CommitDetail> {
     const sha = await requireCommit(repo,name);
     const raw = await text(repo,["log","-1","--no-show-signature","--format=%H%x00%P%x00%an%x00%ae%x00%at%x00%cn%x00%ct%x00%s%x00%b%x00",sha,"--"],{limit:1024 * 1024});
     const [,parentText,author,email,at,committer,committedAt,subject,body] = raw.split("\0");
     const parents = parentText ? parentText.split(" ") : [];
     if (parent && !parents.includes(parent)) throw new ServerError("invalid","이 커밋의 부모를 선택하세요.");
-    return {sha,subject,author,email,at:Number(at),committer,committedAt:Number(committedAt),body:(body ?? "").trimEnd().slice(0,64 * 1024),parents,...await compare(repo,parent ?? parents[0],sha)};
+    const from = parent ?? parents[0], fresh = parents.length === 3 && from !== parents[2] ? parents[2] : undefined;
+    const [changed,added] = await Promise.all([compare(repo,from,sha),newOf(repo,fresh)]), files = [...changed.files,...added.files];
+    return {sha,subject,author,email,at:Number(at),committer,committedAt:Number(committedAt),body:(body ?? "").trimEnd().slice(0,64 * 1024),parents,
+        files:files.slice(0,fileLimit),truncated:changed.truncated || added.truncated || files.length > fileLimit};
 }
 
 const refLimit = 3000;

@@ -6,7 +6,7 @@ import { ServerError } from "../../server/adapters/errors.js";
 import type { Conflict, ConflictSide, Outcome } from "../domain/model.js";
 import { parsePatch, selectLines } from "../domain/patch.js";
 import { canSplit, patchId, rawDiff } from "./diff.js";
-import { digest } from "./files.js";
+import { alsoIn, digest } from "./files.js";
 import { compare, stashList } from "./history.js";
 import { aftermath, blocked, headOf, listed, literal, must, names, plan, refused, rowsOf, unfinished, unmerged, type Context, type Of, type Plan } from "./plan.js";
 import {
@@ -297,7 +297,9 @@ export async function stashApply({repo,now}: Context, request: Of<"stash-apply" 
             const notes = [staging ? note : "",request.drop ? "stash는 지우지 않았습니다. 다 해결한 뒤 필요 없으면 직접 지우세요." : ""].filter(Boolean).join(" ");
             return {state:"conflict",...(notes ? {note:notes} : {})};
         }
-        throw refused("stash-failed","stash를 적용하지 못했습니다. " + await aftermath(repo,before,"일부만 적용되었을 수 있습니다."),written);
+        const both = written.timedOut ? [] : alsoIn(before.all,await files(repo,base,found!.sha));
+        throw refused("stash-failed","stash를 적용하지 못했습니다. " + await aftermath(repo,before,"일부만 적용되었을 수 있습니다.")
+            + (both.length ? " 커밋하지 않은 변경이 stash의 내용과 겹칩니다. 먼저 커밋하거나 따로 stash에 넣으세요: " + names(both) : ""),written);
     },reason);
 }
 

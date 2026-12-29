@@ -6,7 +6,7 @@ import type { Outcome, Preview, Worktree } from "../domain/model.js";
 import { commits, compare } from "./history.js";
 import { aftermath, asking, blocked, branchName, contained, follow, headOf, listed, merged, must, nameBeside, names, plan, refusal, refused, sessionIds, sessionWarning, settle, unfinished, withHooks, unmerged, withNote, type Context, type Of, type Plan } from "./plan.js";
 import { withoutSubmodules } from "./process.js";
-import { text as fileText } from "./files.js";
+import { alsoIn, text as fileText } from "./files.js";
 import { hooksAhead, hooksAlong } from "./hooks-ahead.js";
 import { aliases } from "./reading.js";
 import { commitOf, digest, fileState, followedBy, identify, indexHash, isAncestor, operation, published, repeated, series, snapshot, staged as stagedFiles, upcoming, type Repository, type Snapshot } from "./repository.js";
@@ -61,17 +61,16 @@ async function unwritten(repo: Repository, before: Snapshot, head: string) {
 async function overlapping(repo: Repository, before: Snapshot, next: string) {
     const target = await commitOf(repo,next);
     if (!before.head || !target) return [];
-    const other = new Set((await files(repo,before.head,target)).map(({path}) => path));
-    return [...new Set(before.all.flatMap(row => [row.path,...(row.from ? [row.from] : [])]).filter(path => other.has(path)))];
+    return alsoIn(before.all,await files(repo,before.head,target));
 }
 async function switchTo(repo: Context["repo"], ref: string, failure = "브랜치를 전환하지 못했습니다. "): Promise<Outcome> {
     const before = await snapshot(repo), written = await write(repo,["switch","--quiet","--no-guess","--no-overwrite-ignore",short(ref)],apart);
     // Of a branch that is another name, Git answers with the real one.
     const now = await symbolic(repo);
     if (now !== ref && now !== await realBranch(repo,ref)) {
-        const left = await aftermath(repo,before), overlap = written.timedOut ? [] : await overlapping(repo,before,ref);
+        const left = await aftermath(repo,before), both = written.timedOut ? [] : await overlapping(repo,before,ref);
         throw refused("switch-refused",failure + left
-            + (overlap.length ? " 커밋하지 않은 변경이 그 브랜치의 내용과 겹칩니다. 먼저 커밋하거나 stash에 넣으세요: " + names(overlap) : ""),written);
+            + (both.length ? " 커밋하지 않은 변경이 그 브랜치의 내용과 겹칩니다. 먼저 커밋하거나 stash에 넣으세요: " + names(both) : ""),written);
     }
     const head = await headOf(repo), left = process.platform === "win32" ? await unwritten(repo,before,head) : [];
     return {state:"done",head,branch:short(ref),...(left.length ? {note:"다른 프로그램이 열고 있어 이전 브랜치의 내용으로 남은 파일이 있습니다. 그 프로그램에서 닫고 변경 목록에서 이 파일의 변경을 버리세요: " + names(left)} : {})};
@@ -329,6 +328,7 @@ export async function proceed({repo,now}: Context, {kind}: Of<"continue" | "skip
     if (active?.kind === "rebase" && began && kind === "abort") { const {commits:lost,total} = await commits(repo,["--cherry-pick","--right-only",began + "..." + now.head,...(active.other ? ["--not",active.other] : [])]); Object.assign(facts,{lost,commitCount:total}); }
     const remains = left.length ? ["-m","--first-parent","--no-walk=unsorted",...(active?.kind === "revert" ? ["-R"] : []),...left]
         : active?.kind === "rebase" && active.original && active.other ? [active.original,"--not",active.other] : undefined;
+    const open = [...new Set(now.all.filter(row => row.layer === "unstaged" && !row.submodule).map(row => row.path))];
     const own = new Set(now.all.flatMap(row => row.layer === "unstaged" ? [] : [row.path]));
     const unsafe = active && await protect(repo,[...(kind === "continue" || committed || !target ? [] : [...await absent(repo,target),...displaced(now).filter(({path}) => all || own.has(path))]),
         ...(kind !== "abort" && remains ? await applied(repo,remains) : [])]);
@@ -353,6 +353,8 @@ export async function proceed({repo,now}: Context, {kind}: Of<"continue" | "skip
         return {state:"done",head:await headOf(repo)};
     };
     return withHooks(repo,hooks ?? [],plan(ids,facts,() => change(repo),!active ? blocked("no-operation","진행 중인 Git 작업이 없습니다.") : kind === "continue" && now.conflicts ? blocked("conflicts","모든 충돌을 먼저 해결하세요.")
+        // Git leaves submodules out of this.
+        : kind === "continue" && active.kind === "rebase" && open.length ? blocked("unstaged","스테이징하지 않은 변경이 있어 Git이 계속하지 않습니다. 먼저 스테이징하거나 되돌리세요: " + names(open))
         : kind === "skip" && active.kind === "merge" ? blocked("invalid","병합은 건너뛸 수 없습니다. 중단하세요.")
         : kind === "skip" && done ? blocked("invalid","멈췄던 커밋은 이미 처리했습니다. 계속하거나 중단하세요.")
         : (kind === "continue" || kind === "skip" && committed) && waiting && now.all.some(row => row.layer === "staged") ? blocked("staged","스테이징한 변경을 먼저 커밋하거나 해제하세요.")
