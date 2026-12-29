@@ -182,8 +182,10 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     const root = h("div",{class:"session-talk",hidden:true},h("div",{class:"talk-page"},log,h("div",{class:"talk-now talk-doing",data:{clear:""}},status,look,stop),acts.above,compose,acts.below,closed));
 
     /** What is drawn anew under a press never gets its click, so what nobody pressed for waits until that has come. */
-    const waiting = new Set<() => void>(), pressed = pressing(root,() => { const all = [...waiting]; waiting.clear(); for (const run of all) run(); });
-    function late(run: () => void) { if (pressed()) waiting.add(run); else run(); }
+    let disposed = false;
+    const sentTimers = new Set<ReturnType<typeof setTimeout>>(), repeating = new Set<string>();
+    const waiting = new Set<() => void>(), pressed = pressing(root,() => { if (disposed) return; const all = [...waiting]; waiting.clear(); for (const run of all) run(); });
+    function late(run: () => void) { if (disposed) return; if (pressed()) waiting.add(run); else run(); }
     const redraw = () => { draw(); };
     /** The control in use was drawn anew or is gone: the same one gets the focus, or else the place around it. */
     function goOn(held: Element, around: Element, place: HTMLElement) {
@@ -202,6 +204,8 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     const own = h("div",{class:"talk-above",hidden:true}), ownCards = new Map<string,HTMLElement>();
     const cardOf = (ask: NonNullable<Answer["asks"]>[number]) => askCard(ask,{terminal:acts.terminal,decide:(allow,answers) => act("물음에 답하기","talkAnswer",{id:ask.id,allow,...(answers ? {answers} : {})})});
     function drawOwn() {
+        if (disposed) return;
+        const held = document.activeElement, isHere = !!held && own.contains(held);
         const open = session && root.hidden ? room().answer?.asks?.filter(a => a.own) ?? [] : [];
         for (const id of ownCards.keys()) if (!open.some(a => a.id === id)) ownCards.delete(id);
         for (const ask of open) if (!ownCards.has(ask.id)) ownCards.set(ask.id,cardOf(ask));
@@ -210,6 +214,10 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         // Whoever answers one of them goes on with that while others come and go.
         for (const element of [...own.children]) if (!wanted.includes(element as HTMLElement)) element.remove();
         for (const [i,element] of wanted.entries()) if (own.children[i] !== element) keepPut(own,element,own.children[i] ?? null);
+        if (isHere && (!held.isConnected || own.hidden)) {
+            const place = !own.hidden ? own : own.parentElement;
+            if (place && !place.closest("[hidden]")) restFocus(place);
+        }
     }
 
     /** The waits grow while the server is away. Once it is back, nothing is waited for. */
@@ -271,26 +279,34 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         setButton(submit,{blocked:shut ? "지금은 이 대화에 보낼 수 없습니다. 쓰던 글은 그대로 둡니다." : given.some(f => f.failed !== undefined) ? "전달하지 못한 파일이 있습니다. 그 파일을 뺀 뒤 보내세요." : given.some(f => !f.path) ? "파일을 전달하는 중입니다." : long || (field.value.trim() || given.length ? "" : "할 말을 입력하세요.")});
     }
     /** Files of the project for what is typed after an `@`. */
-    let asked = 0;
+    let asked = 0, pendingSuggest: (() => void) | undefined;
+    const flushSuggest = () => { const run = pendingSuggest; pendingSuggest = undefined; run?.(); };
     async function suggest() {
-        const turn = ++asked, word = session && mention(field.value,field.selectionStart);
+        if (disposed || !visible || root.hidden) return drop();
+        const turn = ++asked, forHere = here, word = session && mention(field.value,field.selectionStart);
         if (!word) return drop();
         const {files:found} = await app.request<{files: string[]}>("talkFind",{...at(),query:word.query}).catch(() => ({files:[] as string[]}));
-        if (turn !== asked) return;
+        const apply = () => {
+            if (disposed || turn !== asked || here !== forHere || !visible || root.hidden) return;
+            if (!mention(field.value,field.selectionStart)) return drop();
+            names.replaceChildren(...found.map((path,i) => bare({id:names.id + "-" + i,tabIndex:-1,attrs:{role:"option","aria-selected":String(!i)},data:{path},
+                // The field keeps the focus.
+                onmousedown(event: MouseEvent) { event.preventDefault(); },onclick() { take(path); }},h("span",{},nameOf(path)),h("small",{class:"clip"},path))));
+            names.hidden = !found.length;
+            // It opens over the conversation. With a keyboard on the screen that is not high enough for all of them.
+            names.style.maxHeight = Math.max(0,compose.getBoundingClientRect().top - root.getBoundingClientRect().top - 12) + "px";
+            mark();
+        };
+        if (disposed || turn !== asked || here !== forHere || !visible || root.hidden) return;
         if (!mention(field.value,field.selectionStart)) return drop();
         // One of them is just being taken.
-        if (!names.hidden && pressed()) return;
-        names.replaceChildren(...found.map((path,i) => bare({id:names.id + "-" + i,tabIndex:-1,attrs:{role:"option","aria-selected":String(!i)},data:{path},
-            // The field keeps the focus.
-            onmousedown(event: MouseEvent) { event.preventDefault(); },onclick() { take(path); }},h("span",{},nameOf(path)),h("small",{class:"clip"},path))));
-        names.hidden = !found.length;
-        // It opens over the conversation. With a keyboard on the screen that is not high enough for all of them.
-        names.style.maxHeight = compose.getBoundingClientRect().top - root.getBoundingClientRect().top - 12 + "px";
-        mark();
+        if (!names.hidden && pressed()) { pendingSuggest = apply; late(flushSuggest); return; }
+        pendingSuggest = undefined;
+        apply();
     }
     const picked = () => names.hidden ? undefined : names.querySelector<HTMLElement>("[aria-selected=true]") ?? undefined;
     function mark() { const one = picked(); if (one) { field.setAttribute("aria-activedescendant",one.id); one.scrollIntoView({block:"nearest"}); } else field.removeAttribute("aria-activedescendant"); }
-    function drop() { asked++; names.hidden = true; mark(); }
+    function drop() { asked++; pendingSuggest = undefined; names.hidden = true; mark(); }
     function take(path: string) {
         const word = mention(field.value,field.selectionStart);
         if (word) field.setRangeText("@" + path + " ",word.from,field.selectionStart,"end");
@@ -324,7 +340,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         },error => {
             const {text = "전달하지 못했습니다.",next,kind} = explain(error) ?? {};
             Object.assign(one,{failed:text,next,again:kind !== "input"});
-        }).finally(() => { if (room() === held()) late(drawFiles); });
+        }).finally(() => { if (!disposed && room() === held()) late(drawFiles); });
     }
     function give(all: readonly File[]) {
         if (!session && !opening || !all.length) return;
@@ -349,35 +365,38 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         await sayNew(withFiles(text,paths),to);
     }
     /** The same ID is the same message, so sending it again never makes two of it. */
-    async function say(id: string, text: string, {mine,of,open}: Target, tool = mine().own.get(id)?.tool ?? open?.tool) {
+    async function say(id: string, text: string, {mine,of,open}: Target, tool = mine().own.get(id)?.tool ?? open?.tool): Promise<boolean> {
         const own: Own = {id,text,at:Date.now(),sent:false,...(open ? {opens:true,...(tool ? {tool} : {})} : {})};
         mine().own.set(id,own);
         rooms.save();
         draw(room() === mine());
         // If the page ends now, the next one must not offer the words as if they had never been sent.
         await settled();
-        let failure: ReturnType<typeof explain>;
+        let failure: ReturnType<typeof explain>, ok = false;
         try {
-            const {value} = await app.change<unknown>({about:"세션에 보낸 말",of,shown:() => visible && !root.hidden && room() === mine(),done:() => undefined,async run(send) {
+            const {value} = await app.change<unknown>({about:"세션에 보낸 말",of,shown:() => !disposed && visible && !root.hidden && room() === mine(),done:() => undefined,async run(send) {
                 try { return await (open ? open.say(id,text,send,tool) : send("talkSay",{...of,requestId:id,text})); }
                 // Read here, because a failure that the page has told elsewhere has no words any more.
                 catch (error) { failure = explain(error); throw error; }
             }});
+            ok = true;
             own.arrived = true;
             if (open) own.session = value as string;
             rooms.save();
             // The next answer of the server tells where it is, so until then it counts as being sent.
             // A CLI that was opened for it needs some time until its conversation has it.
-            setTimeout(() => { own.sent = true; late(redraw); },open ? 60_000 : 1500);
+            const timer = setTimeout(() => { sentTimers.delete(timer); own.sent = true; if (!disposed) late(redraw); },open ? 60_000 : 1500);
+            sentTimers.add(timer);
         } catch (error) {
             const {text:why = "",next} = failure ?? {};
             if (error instanceof RequestError && error.code === "is-command") own.isCommand = true;
             Object.assign(own,{failed:error instanceof RequestError && error.code === "aborted" ? "보내지 않았습니다."
                 // It may have arrived. Then the server knows it by its ID and does not take it a second time.
-                : failure?.kind === "unsure" ? "전달됐는지 확인하지 못했습니다. 다시 보내도 두 번 전달되지 않습니다." : "보내지 못했습니다. " + why,next});
+                : failure?.kind === "unsure" ? "전달됐는지 확인하지 못했습니다. 다시 보내도 두 번 전달되지 않습니다." : "보내지 못했습니다. " + (why || "연결 상태를 확인한 뒤 다시 보내세요."),next});
             rooms.save();
         }
-        late(redraw);
+        if (!disposed) late(redraw);
+        return ok;
     }
     const sayNew = (text: string, to: Target, tool?: string) => say(crypto.randomUUID(),text,to,tool);
     /** Whether nobody gets it any more. What the server never got needs nothing of it. */
@@ -400,45 +419,52 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     /** What did not arrive. With an id that the server may have, the same is asked for once more, and nothing has to be taken back.
      *  Otherwise it is a new message, and the old one goes first: if it cannot be taken back, nothing is said. */
     async function repeat(own: ReturnType<typeof pending>[number], to: Target, ended: boolean) {
-        if (own.state === "failed") return say(own.id,own.text,to);
-        if (await takeBack(own,to,ended)) await sayNew(own.text,to,own.tool ?? to.open?.tool);
+        if (repeating.has(own.id)) return;
+        repeating.add(own.id);
+        try {
+            if (own.state === "failed") { await say(own.id,own.text,to); return; }
+            if (await takeBack(own,to,ended)) await sayNew(own.text,to,own.tool ?? to.open?.tool);
+        } finally { repeating.delete(own.id); }
     }
     const bytesOf = (data: string) => Uint8Array.from(atob(data),c => c.charCodeAt(0));
-    const urlOf = (path: string) => {
-        const known = pictures.get(keyOf(path)) ?? app.request<{data?: string}>("talkPicture",{project:about().project,path}).then(({data}) => data === undefined ? undefined : URL.createObjectURL(new Blob([bytesOf(data)])),() => undefined);
+    const urlOf = (path: string, project = about().project) => {
+        const known = pictures.get(keyOf(path)) ?? app.request<{data?: string}>("talkPicture",{project,path}).then(({data}) => data === undefined ? undefined : URL.createObjectURL(new Blob([bytesOf(data)])),() => undefined);
         pictures.set(keyOf(path),known);
         // It is asked for again when the picture is drawn the next time.
         void known.then(url => { if (url === undefined && pictures.get(keyOf(path)) === known) pictures.delete(keyOf(path)); });
         return known;
     };
     /** Comments go to whoever made the picture, and otherwise to the agent of this conversation. */
-    function receiver(from?: string): Receiver | undefined {
-        const source = from === undefined ? undefined : acts.source?.(from), to = target(), {of} = to;
+    function receiver(from?: string, to: Target = target()): Receiver | undefined {
+        const source = from === undefined ? undefined : acts.source?.(from), {of} = to;
         if (!source && !takesWords) return undefined;
         return {label:source ? "‘" + source.title + "’ 스레드에 보냅니다" : "이 대화에 보냅니다",async send(picture,pins,marked) {
             const {key} = picture, copy = marked && (await page().connection.file(of.project,markedName(picture.name),marked)).path;
             const text = withPins(pins,"/shown/" + key,copy), id = crypto.randomUUID();
-            if (source) { await source.say(id,text); app.say("‘" + source.title + "’ 스레드에 보냈습니다."); } else void say(id,text,to);
-            // The comments have arrived. Without this record only the picture comes without them the next time.
-            await app.change({about:"그림에 단 의견",of,done:() => undefined,run:send => send("talkMark",{project:of.project,file:key.split("/")[0],pins})}).catch(() => undefined);
+            const mark = () => app.change({about:"그림에 단 의견",of,done:() => undefined,run:send => send("talkMark",{project:of.project,file:key.split("/")[0],pins})}).catch(() => undefined);
+            if (source) { await source.say(id,text); app.say("‘" + source.title + "’ 스레드에 보냈습니다."); await mark(); }
+            else void say(id,text,to).then(ok => { if (ok) void mark(); });
         }};
     }
     interface Seen { path: string; pins: readonly Pin[] }
     /** Pictures that stand together, each a button that opens it. */
     function inRow(all: Seen[], from?: string) {
-        return all.map(({path,pins},at) => {
+        return all.map(({path,pins}) => {
             // What an earlier page wrote about it is there then before the picture is opened.
             drafts.known(keyOf(path));
             const place = bare({class:"talk-picture",tip:nameOf(path) + "\n크게 보고 코멘트 남기기",ariaLabel:nameOf(path) + " 크게 보기" + (pins.length ? ", 코멘트 " + pins.length + "개" : ""),disabled:true,data:{key:"picture " + keyOf(path)},onclick:() => void open()},nameOf(path));
             async function open() {
-                const urls = await Promise.all(all.map(p => urlOf(p.path))), there = all.flatMap((p,i) => urls[i] ? [{...p,url:urls[i]!}] : []);
+                const forHere = here, ofTarget = target(), ofProject = ofTarget.of.project, to = receiver(from,ofTarget);
+                const urls = await Promise.all(all.map(p => urlOf(p.path,ofProject))), there = all.flatMap((p,i) => urls[i] ? [{...p,url:urls[i]!}] : []);
+                const index = there.findIndex(p => p.path === path);
+                if (disposed || here !== forHere || index < 0) return;
                 openPictures(app,there.map(p => {
                     const key = keyOf(p.path), draft = drafts.of(key);
                     return {key,name:nameOf(p.path),url:p.url,pins:p.pins,draft};
-                }),there.findIndex(p => p.path === path),receiver(from),drafts.save,() => { goOn(place,log,log); });
+                }),index,to,drafts.save,() => { if (!disposed) goOn(place,log,log); });
             }
             sizes?.observe(place);
-            void urlOf(path).then(url => { if (url) { place.disabled = false; place.replaceChildren(h("img",{src:url,alt:""}),...pins.map((p,i) => pinMark(p,i + 1))); } });
+            void urlOf(path).then(url => { if (!disposed && url) { place.disabled = false; place.replaceChildren(h("img",{src:url,alt:""}),...pins.map((p,i) => pinMark(p,i + 1))); } });
             return place;
         });
     }
@@ -501,7 +527,7 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
     }
     /** What did not change stays in place, with the focus and with what is folded out. */
     function draw(toEnd = false) {
-        if (!session && !opening || root.hidden) return;
+        if (disposed || !session && !opening || root.hidden) return;
         const mine = room(), wanted: HTMLElement[] = [], used = new Set<string>(), held = document.activeElement, isHere = !!held && root.contains(held);
         // What a session showed stays while no session does.
         const now = mine.answer ?? (opening?.entries && {state:"",entries:opening.entries,more:opening.more,shown:opening.shown,listens:false,busy:false,said:[],entered:[]});
@@ -519,13 +545,17 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         const putOwn = (own: ReturnType<typeof pending>[number], {canSay,begins,waits,runs,listens,busy,loaded = true,starting = false}: {canSay: boolean; begins: boolean; waits: boolean; runs: boolean; listens: boolean; busy: boolean; loaded?: boolean; starting?: boolean}) => {
             // Its program may end before it says a word, for example because it could not be installed. Then nothing more comes of what was said.
             const dead = (own.state === "sending" || own.state === "unsure") && own.session !== undefined && own.session === session?.id && (session.state === "exited" || session.state === "lost");
-            put("own:" + own.id,own.state + dead + canSay + begins + waits + (runs && listens) + loaded + starting + opening?.held + (own.failed ?? ""),() => {
+            const runtime = session?.refs.runtime ?? "", hasSession = Boolean(session);
+            const refusedText = runtime === "claude" ? "세션이 이 말을 받지 않았습니다. 터미널에서 일을 멈췄다면, 터미널에서 한 번 입력한 뒤에 다시 받습니다."
+                : runtime === "codex" ? "세션이 이 말을 받지 않았습니다. 터미널에 확인 창이나 오류가 떠 있는지 확인한 뒤 다시 보내세요."
+                : hasSession ? "세션이 이 말을 받지 않았습니다. 터미널 상태를 확인한 뒤 다시 보내세요." : "세션이 이 말을 받지 않았습니다.";
+            put("own:" + own.id,own.state + dead + canSay + begins + waits + (runs && listens) + loaded + starting + opening?.held + (own.failed ?? "") + busy + runtime + hasSession,() => {
                 const drop = button("지우기",async () => { if (await takeBack(own,target(),dead)) draw(); },{kind:"quiet",data:{key:"drop " + own.id}});
                 const again = canSay && button(own.state === "kept" ? "보내기" : "다시 보내기",() => repeat(own,target(),dead),{kind:"quiet",data:{key:"again " + own.id}});
-                const note = own.state === "failed" ? [own.failed!,!own.isCommand && nextButton(app,own.next,place()),own.isCommand ? !!session && button("터미널 열기",acts.terminal,{kind:"quiet",data:{key:"terminal " + own.id}}) : again,drop] : dead ? ["답하기 전에 프로그램이 끝났습니다. 터미널에 까닭이 남아 있습니다.",button("까닭 보기",acts.terminal,{kind:"quiet",data:{key:"terminal " + own.id}}),again,drop] : (own.state === "unsure" || own.state === "sending") && begins ? [waits ? "터미널에서 먼저 답하면 전달됩니다." : "시작하면 전달합니다."] : own.state === "unsure" ? (loaded ? ["전달됐는지 확인하지 못했습니다.",again,drop] : ["보내는 중"])
-                    : own.state === "refused" ? session?.refs.runtime === "claude" ? ["세션이 이 말을 받지 않았습니다. 터미널에서 일을 멈췄다면, 터미널에서 한 번 입력한 뒤에 다시 받습니다.",button("터미널 열기",acts.terminal,{kind:"quiet",data:{key:"terminal " + own.id}}),again,drop] : ["세션이 이 말을 받지 않았습니다.",again,drop]
+                const note = own.state === "failed" ? [own.failed!,!own.isCommand && nextButton(app,own.next,place()),own.isCommand ? hasSession && button("터미널 열기",acts.terminal,{kind:"quiet",data:{key:"terminal " + own.id}}) : again,drop] : dead ? ["답하기 전에 프로그램이 끝났습니다. 터미널에 까닭이 남아 있습니다.",button("까닭 보기",acts.terminal,{kind:"quiet",data:{key:"terminal " + own.id}}),again,drop] : (own.state === "unsure" || own.state === "sending") && begins ? [waits ? "터미널에서 먼저 답하면 전달됩니다." : "시작하면 전달합니다."] : own.state === "unsure" ? (loaded ? ["전달됐는지 확인하지 못했습니다.",again,drop] : ["보내는 중"])
+                    : own.state === "refused" ? [refusedText,hasSession && button("터미널 열기",acts.terminal,{kind:"quiet",data:{key:"terminal " + own.id}}),again,drop]
                     : own.state === "kept" ? ["앞의 일이 끊겨 보내지 않았습니다.",again,drop]
-                    : own.state === "waiting" && busy ? ["지금 하는 일이 끝나면 전달합니다",drop] : own.state === "sending" ? [opening?.held ? "아직 보내지 않았습니다. 아래에서 고르면 보냅니다." : (loaded || starting) && own.opens && !(runs && listens) ? "대화를 시작하는 중입니다. 처음에는 조금 걸릴 수 있습니다." : "보내는 중"] : [];
+                    : own.state === "waiting" && busy ? ["지금 하는 일이 끝나면 전달합니다.",drop] : own.state === "sending" ? [opening?.held ? "아직 보내지 않았습니다. 아래에서 고르면 보냅니다." : (loaded || starting) && own.opens && !(runs && listens) ? "대화를 시작하는 중입니다. 처음에는 조금 걸릴 수 있습니다." : "보내는 중"] : [];
                 return h("div",{class:"talk-own"},...words(own.text),note.length > 0 && h("div",{class:"talk-note"},h("span",{class:"ui-quiet"},note[0]),...note.slice(1)));
             },"내 말");
         };
@@ -598,8 +628,12 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         for (const element of [...log.children]) if (!wanted.includes(element as HTMLElement)) element.remove();
         for (const [i,element] of wanted.entries()) if (log.children[i] !== element) keepPut(log,element,log.children[i] ?? null);
         const there = back && cards.get(back.entry)?.element;
-        if (back && there) { stuck = false; log.scrollTop += belowEdge(there) - back.below; top = log.scrollTop; } else toLast();
-        back = undefined;
+        if (back && there) {
+            if (log.clientHeight) { stuck = false; log.scrollTop += belowEdge(there) - back.below; top = log.scrollTop; back = undefined; }
+        } else {
+            toLast();
+            back = undefined;
+        }
         seen = reading();
         setText(status,!runs ? !session || opening ? "" : sessionState(session).label : waits ? now.entries?.length || now.asks?.length ? "승인이나 답변을 기다립니다" : "시작하기 전에 답할 것이 있습니다. 로그인, 폴더 확인, 도구 설정일 수 있습니다" : (now.listens ? now.busy : session!.activity?.state === "working")
             ? doingNow(now.entries?.at(-1)) : "");
@@ -615,10 +649,11 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         // What was pressed can be gone with that, and the next key would do nothing.
         if (isHere && (!held.isConnected || held.closest("[hidden]"))) { if (kept) kept.focus({preventScroll:true}); else goOn(held,log,log); }
         if (!session || opening) return;
+        const runtimeLabel = Object.hasOwn(runtimes,session.refs.runtime) ? runtimes[session.refs.runtime] : undefined;
         setText(why,session.activity === undefined && Date.now() - (session.createdAt ?? 0) < 300_000 ? "세션을 시작하는 중입니다. 준비되면 여기서 말할 수 있습니다." : session.refs.runtime === "claude"
             ? "Claude Code의 플러그인이 꺼져 있거나 이전 버전이라 여기서는 보낼 수 없습니다. 회사 설정이 막았을 수도 있습니다."
             : session.refs.runtime === "codex" ? "Codex가 아직 준비 중이거나 이전 버전이라 여기서는 보낼 수 없습니다."
-            : `이 ${runtimes[session.refs.runtime] ?? "세션"} 세션에는 여기서 말을 보낼 수 없습니다.`);
+            : runtimeLabel ? `이 ${runtimeLabel} 세션에는 여기서 말을 보낼 수 없습니다.` : "이 세션에는 여기서 말을 보낼 수 없습니다.");
     }
     log.addEventListener("scroll",() => { 
         // The first movement up counts, however small. A page that got shorter also moves up, and stands at its end then.
@@ -682,7 +717,8 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
         show(next: Session | undefined, shown: boolean, focus = false, as?: Opening) {
             if (next && as) conversations.shows(next.id,as.key);
             const key = as?.key ?? (next ? keyOfSession(next.id) : ""), other = key !== here, appears = root.hidden && shown;
-            if ((other || !shown) && here && !root.hidden) rooms.of(here).at = reading();
+            if ((other || !shown) && here && !root.hidden) rooms.of(here).at = back ?? reading();
+            if (other || !shown) drop();
             session = next;
             opening = as;
             here = key;
@@ -693,8 +729,9 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             if (tools.firstElementChild !== (as?.tools ?? null)) tools.replaceChildren(...(as?.tools ? [as.tools] : []));
             tools.hidden = !as?.tools;
             root.hidden = !shown || !next && !as;
+            if (other || root.hidden) seen = undefined;
+            if (root.hidden) back = undefined;
             if (other) {
-                seen = undefined;
                 cards.clear();
                 log.replaceChildren();
                 refresh();
@@ -705,11 +742,23 @@ export function createTalk(app: App, acts: {terminal(): void; /** What decides w
             if (other || appears) draw(back === undefined); else if (next || as) late(redraw);
             if (focus && shown && !compose.hidden) field.focus();
         },
-        setVisible(next: boolean) { visible = next; if (next && (session || opening)) refresh(); sync(); if (next) draw(); },
+        setVisible(next: boolean) { visible = next; if (!next) drop(); if (next && (session || opening)) refresh(); sync(); if (next) draw(); },
         /** The conversation has another key from now on, for example because its tool only now named it. */
         move:(from: string, to: string) => { conversations.move(from,to); },
         /** What was written for a session that the user removed cannot be reached any more, so it is no reason to ask. */
         dirty:() => rooms.written((id,{project}) => project === undefined || id === hereId() || page().store.listed(project) !== "read" || !!page().store.session(project,id)) || drafts.written(),
-        dispose() { asking?.abort(); clearTimeout(again); conversations.views.delete(moved); if (!conversations.views.size) { conversations.end(); shared = undefined; } for (const p of pictures.values()) void p.then(url => { if (url) URL.revokeObjectURL(url); }); },
+        dispose() {
+            disposed = true;
+            asking?.abort();
+            clearTimeout(again);
+            for (const timer of sentTimers) clearTimeout(timer);
+            sentTimers.clear();
+            sizes?.disconnect();
+            waiting.clear();
+            pendingSuggest = undefined;
+            conversations.views.delete(moved);
+            if (!conversations.views.size) { conversations.end(); shared = undefined; }
+            for (const p of pictures.values()) void p.then(url => { if (url) URL.revokeObjectURL(url); });
+        },
     };
 }

@@ -22,8 +22,9 @@ export async function answerAsk(app: Pick<App,"say">, send: Send, params: object
 /** By question. The card of a question is built anew whenever the user comes back to it. */
 interface Written { picked: string[]; own: string }
 /** The cards on the page, for answers that come in later. */
-const shown = new Map<string,() => void>();
-const drafts = createDrafts<Map<string,Written>>({moved:(_,id) => shown.get(id)?.(),fresh:() => new Map(),written:all => [...all.values()].some(w => w.picked.length > 0 || !!w.own.trim()),join:(a,b) => new Map([...a,...b]),
+const shown = new Map<string,{alive(): boolean; fill(): void}>();
+function pruneShown() { for (const [id,entry] of shown) if (!entry.alive()) shown.delete(id); }
+const drafts = createDrafts<Map<string,Written>>({moved:(_,id) => { const entry = shown.get(id); if (!entry) return; if (entry.alive()) entry.fill(); else shown.delete(id); },fresh:() => new Map(),written:all => [...all.values()].some(w => w.picked.length > 0 || !!w.own.trim()),join:(a,b) => new Map([...a,...b]),
     kept:{name:"ask",out:all => { const some = [...all].filter(([,w]) => w.picked.length > 0 || !!w.own.trim()); return some.length ? some : undefined; },in:value => new Map(value as [string,Written][])}});
 /** The argument that says most comes first, the longest last. What a tool gets is shown as it is, because the user decides about exactly this. */
 function given(about: Record<string,string>) {
@@ -32,10 +33,16 @@ function given(about: Record<string,string>) {
 }
 /** CCC asks this itself, so no terminal shows it. */
 function folderCard(ask: Ask, {decide}: Acts) {
-    const {folder,description,access} = ask.about, reads = access === "read";
+    const {folder,description,access} = ask.about, reads = access === "read", all: HTMLButtonElement[] = [];
+    const answer = async (...given: Parameters<Acts["decide"]>) => {
+        if (all.some(one => one.ariaBusy === "true")) return;
+        for (const one of all) setButton(one,{busy:true});
+        if (!await decide(...given)) for (const one of all) setButton(one,{busy:false});
+    };
+    all.push(button(reads ? "읽기 허락" : "허락",() => { void answer(true); },{kind:"main"}),...(reads ? [] : [button("읽기만 허락",() => { void answer(true,{access:"read"}); })]),button("거절",() => { void answer(false); }));
     return h("div",{class:"ui-group talk-ask",data:{ask:ask.id}},h("div",{class:"talk-why"},h("strong",{},(folder.split(/[\\/]/).filter(Boolean).at(-1) ?? folder) + " 폴더를 열어 줄까요?"),!!description && h("p",{},description)),
         h("div",{class:"talk-why ui-quiet"},h("code",{},folder),h("p",{},reads ? "AI가 이 폴더의 파일을 읽을 수 있게 됩니다. 고칠 수는 없습니다." : "AI가 이 폴더의 원본 파일을 읽고 고칠 수 있게 됩니다. 설정의 실행 환경에서 언제든 거둘 수 있습니다.")),
-        h("div",{class:"ui-row"},button(reads ? "읽기 허락" : "허락",() => decide(true),{kind:"main"}),!reads && button("읽기만 허락",() => decide(true,{access:"read"})),button("거절",() => decide(false))));
+        h("div",{class:"ui-row"},...all));
 }
 /** CCC asks this too: work for a thread outside of the container of the conversation. */
 function threadCard(ask: Ask, {decide}: Acts) {
@@ -100,7 +107,10 @@ export function askCard(ask: Ask, acts: Acts) {
         return h("div",{class:"talk-choice",attrs:{role:"group","aria-label":c.question}},h("strong",{},c.question),c.many && h("small",{class:"ui-quiet"},"여러 개를 고를 수 있습니다"),...options,field);
     });
     const fill = () => { for (const run of fills) run(); ready(); };
-    shown.set(ask.id,fill);
+    const card = h("div",{class:"ui-group talk-ask",data:{ask:ask.id}},...parts,h("div",{class:"ui-row"},send,more));
+    let connected = false;
+    pruneShown();
+    shown.set(ask.id,{alive:() => { connected ||= card.isConnected; return !connected || card.isConnected; },fill});
     fill();
-    return h("div",{class:"ui-group talk-ask",data:{ask:ask.id}},...parts,h("div",{class:"ui-row"},send,more));
+    return card;
 }

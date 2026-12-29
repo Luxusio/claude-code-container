@@ -461,3 +461,46 @@ it("takes what a container reports about the user for no proof outside of it", a
     registry.permit(inside.id,{enabled:true,depth:1,children:1,runtimes:["claude"],environments:["docker","local"]});
     expect(registry.confined(inside.id)).toBe(false);
 });
+
+it("keeps Codex waiting when request_user_input closes or is answered while another ask is open", async () => {
+    const {host,url,state,states} = await serve(), {id,key} = host.open("codex");
+    const postAsk = (body: object, signal?: AbortSignal) => fetch(url + "/asking",{method:"POST",headers:{Authorization:"Bearer " + key,"Content-Type":"application/json"},body:JSON.stringify(body),signal});
+    const choice = (askId: string) => ({id:askId,tool:"AskUserQuestion",about:{},choices:[{question:"어디?",options:[{label:"여기"}]}]});
+
+    // Subcase A: tool permission ask with key + Codex request_user_input -> aborting input keeps waiting.
+    host.registry.heard(id,"PermissionRequest",undefined,undefined,{key:"a".repeat(64)});
+    const stop1 = new AbortController();
+    const req1 = postAsk(choice(randomUUID()),stop1.signal).catch(() => undefined);
+    await vi.waitFor(() => expect(host.asks.read(id)).toHaveLength(1));
+    stop1.abort();
+    await req1;
+    await new Promise(done => setTimeout(done,30));
+    expect(state(id)).toBe("waiting");
+    host.registry.heard(id,"PostToolUse",undefined,undefined,{key:"a".repeat(64)});
+    expect(state(id)).toBe("working");
+
+    // Subcase B: exec_command ask in `asks` (no tool key) + request_user_input -> aborting input stays waiting without flickering to working.
+    host.registry.heard(id,"PermissionRequest");
+    const execId = randomUUID(), execReq = postAsk({id:execId,tool:"exec_command",about:{command:"ls"}}).catch(() => undefined);
+    const stop2 = new AbortController(), qId = randomUUID();
+    const req2 = postAsk(choice(qId),stop2.signal).catch(() => undefined);
+    await vi.waitFor(() => expect(host.asks.read(id)).toHaveLength(2));
+    const before = states().length;
+    stop2.abort();
+    await req2;
+    await new Promise(done => setTimeout(done,30));
+    expect(state(id)).toBe("waiting");
+    expect(states().slice(before)).not.toContain("working");
+    host.asks.answer(id,execId,{allow:true});
+    await execReq;
+    expect(state(id)).toBe("working");
+
+    // Subcase C: only a CCC own ask (folder_request) open beside request_user_input -> closing input transitions to working.
+    host.asks.ask(id,{id:randomUUID(),tool:"folder_request",about:{folder:"/tmp"}},() => undefined);
+    const stop3 = new AbortController();
+    const req3 = postAsk(choice(randomUUID()),stop3.signal).catch(() => undefined);
+    await vi.waitFor(() => expect(host.asks.read(id).some(a => !a.own)).toBe(true));
+    stop3.abort();
+    await req3;
+    await vi.waitFor(() => expect(state(id)).toBe("working"));
+});

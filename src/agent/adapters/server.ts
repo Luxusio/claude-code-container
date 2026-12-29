@@ -433,18 +433,20 @@ export function coordinator(launch: Launch, heartbeatMs = 20000, continuity?: Co
             }
             if (caller && req.url === "/asking") {
                 const {key: use, ...ask} = asking.parse(data), gone = new AbortController();
-                let answered = false;
                 // For a question of its own Codex runs no hook that says so.
                 const isTold = !ask.choices || registry.list().find(s => s.id === caller)?.provider !== "codex";
-                if (!isTold) registry.heard(caller, "PermissionRequest");
-                res.on("close", () => { gone.abort(); if (!answered) setImmediate(() => {
-                    asks.gone(caller, ask.id);
-                    if (!isTold && !asks.read(caller).some(a => a.id === ask.id)) registry.answered(caller);
-                }); });
+                const askKey = !isTold ? "ask:" + ask.id : use;
+                if (!isTold) registry.heard(caller, "PermissionRequest", undefined, undefined, {key: askKey!});
+                res.on("close", () => { gone.abort(); });
+                if (res.closed || res.destroyed) gone.abort();
                 const answer = await asks.wait(caller, ask, AbortSignal.any([gone.signal, AbortSignal.timeout(linkMs)]));
-                if (gone.signal.aborted) return;
-                answered = true;
-                if (answer.decision || answer.over) registry.answered(caller, use);
+                if (gone.signal.aborted || res.closed || res.destroyed) {
+                    asks.gone(caller, ask.id);
+                    if (!isTold && !asks.read(caller).some(a => a.id === ask.id))
+                        registry.answered(caller, askKey, asks.read(caller).some(a => !a.own));
+                    return;
+                }
+                if (answer.decision || answer.over) registry.answered(caller, askKey, asks.read(caller).some(a => !a.own));
                 return reply(answer);
             }
             if (caller && req.url === "/stopping") {

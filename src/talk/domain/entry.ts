@@ -86,7 +86,10 @@ export function talk(kept = 400) {
         /** `more`: something came before the first entry. `missed`: parts that were not understood. */
         read() {
             const all = [...words.values(),...steps.values()].sort((a,b) => a.place - b.place), entries = all.map(p => p.entry), isBetween = left > (words.values().next().value?.place ?? Infinity);
-            if (isBetween) { const i = all.findIndex(p => p.place > left); entries.splice(i,0,{id:"left",at:entries[i].at,kind:"note",what:"left"}); }
+            if (isBetween && entries.length) {
+                const i = all.findIndex(p => p.place > left), at = i < 0 ? entries.at(-1)!.at : entries[i].at;
+                entries.splice(i < 0 ? entries.length : i,0,{id:"left",at,kind:"note",what:"left"});
+            }
             return {entries,more:dropped || left >= 0 && !isBetween,missed};
         },
     };

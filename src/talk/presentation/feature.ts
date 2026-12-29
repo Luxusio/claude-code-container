@@ -130,8 +130,8 @@ export const createTalkFeature: FeatureFactory = ({projects,sessions,services,ev
             return bytes ? {data:bytes.toString("base64")} : {};
         }),
         /** Keeps what the user said about places in a picture. The words themselves go to a session as any others. */
-        talkMark:action(z.strictObject({project:z.uuid(),file:z.uuid(),pins:z.array(z.strictObject({x:z.number().min(0).max(100),y:z.number().min(0).max(100),text:z.string().trim().min(1).max(shownLimits.words)})).min(1).max(shownLimits.pins)}),
-            ({project,file,pins}) => { shown.mark(project,file,pins); }),
+        talkMark:action(z.strictObject({project:z.uuid(),file:z.uuid(),pins:z.array(z.strictObject({x:z.number().min(0).max(100),y:z.number().min(0).max(100),text:typed(z.string().trim().min(1).max(shownLimits.words),"코멘트는 1자부터 " + shownLimits.words + "자까지 쓸 수 있습니다.")})).min(1).max(shownLimits.pins)}),
+            ({project,file,pins}) => { if (!shown.mark(project,file,pins)) throw new ServerError("not-found","표시된 파일을 찾을 수 없습니다."); }),
         talkStop:action(z.strictObject(session),({project,session:id}) => plain(() => { saidIn(project).stop(id); })),
     }};
 };

@@ -89,7 +89,7 @@ for (const signal of ["SIGTERM","SIGHUP"]) process.on(signal,() => { screen?.kil
 
 const ask = async (path,data,signal = AbortSignal.timeout(30_000)) => {
     const response = await fetch(url + path,{method:"POST",headers:{Authorization:"Bearer " + key},body:JSON.stringify(data),signal});
-    if (!response.ok) throw Object.assign(new Error("refused"),{refused:true});
+    if (!response.ok) throw Object.assign(new Error("http " + response.status),{status:response.status,refused:response.status < 500});
     return response.json();
 };
 /** The conversation that the screen shows, and the turn that runs in it. */
@@ -97,13 +97,44 @@ let thread, turn, busy = false, wake = () => undefined;
 /** How often Codex said that a turn began or ended. An answer that was on its way meanwhile may be older than that. */
 let turns = 0;
 /** CCC begins a turn, and Codex has not answered yet. What Codex says has ended by then is the turn before: it reports that end twice, some moments apart. */
-let starting = false;
+let starting = false, stopPending = false, startSeq = 0, lastCompleted;
 
 async function connect(address, linked) {
     const socket = new WebSocket(address,{headers:{Authorization:"Bearer " + token}}), waiting = new Map(), open = new Map();
     let last = 0;
     const send = value => socket.send(JSON.stringify(value));
     const call = (method,params) => new Promise((done,fail) => { const id = ++last; waiting.set(id,{done,fail}); send({id,method,params}); });
+    const reports = [];
+    let flushing;
+    function report(path,data) {
+        reports.push({path,data});
+        if (reports.length > 40) reports.splice(0,reports.length - 40);
+        void flushReports();
+    }
+    async function flushReports() {
+        if (flushing) return flushing;
+        if (!reports.length) return true;
+        const own = flushing = (async () => {
+            while (reports.length) {
+                const first = reports[0];
+                try {
+                    await ask(first.path,first.data,AbortSignal.timeout(5_000));
+                    if (reports[0] === first) reports.shift();
+                } catch (error) {
+                    if (error.refused) { if (reports[0] === first) reports.shift(); continue; }
+                    return false;
+                }
+            }
+            return true;
+        })();
+        try { return await own; } finally { flushing = undefined; }
+    }
+    function interruptNow() {
+        if (!thread || !turn) return false;
+        stopPending = false;
+        const targetThread = thread, targetTurn = turn;
+        return call("turn/interrupt",{threadId:targetThread,turnId:targetTurn}).catch(() => undefined);
+    }
     let subscribed;
     /** Subscribes to a conversation of the user. Those of helpers of the agent have a parent. Before its first prompt there is nothing to subscribe to. */
     async function follow(id) {
@@ -113,7 +144,10 @@ async function connect(address, linked) {
         const earlier = thread, isSwitch = earlier !== undefined;
         thread = id;
         busy = found.status?.type === "active";
+        starting = false;
         turn = undefined;
+        stopPending = false;
+        lastCompleted = undefined;
         wake();
         // Codex says nothing when the screen goes back to a conversation that is still loaded. Without a client it unloads one after a while.
         if (subscribed === earlier && isSwitch) { subscribed = undefined; await call("thread/unsubscribe",{threadId:earlier}).catch(() => undefined); }
@@ -131,10 +165,12 @@ async function connect(address, linked) {
     async function subscribe() {
         if (!thread || subscribed === thread) return;
         const id = thread, before = turns, answer = await call("thread/resume",{threadId:id}).catch(() => undefined);
-        if (!answer) return;
+        if (!answer || thread !== id) return;
         subscribed = id;
         turn ??= answer.thread.turns?.findLast(t => t.status === "inProgress")?.id;
         if (turns === before) busy = answer.thread.status?.type === "active";
+        if (!busy) stopPending = false;
+        else if (stopPending && turn) void interruptNow();
     }
     const told = {
         "thread/started":({thread:t}) => { states.set(t.id,t.status?.type ?? "idle"); turnTo(t.id); },
@@ -145,11 +181,20 @@ async function connect(address, linked) {
             if (threadId !== thread || starting && status.type !== "active") return;
             turns++;
             busy = status.type === "active";
-            if (!busy) turn = undefined;
+            if (!busy) { turn = undefined; stopPending = false; }
             wake();
         },
-        "turn/started":({threadId,turn:t}) => { if (threadId === thread) { turns++; starting = false; busy = true; turn = t.id; } },
-        "turn/completed":({threadId,turn:t}) => { if (threadId === thread && !starting && (turn === undefined || turn === t.id)) { turns++; busy = false; turn = undefined; wake(); } },
+        "turn/started":({threadId,turn:t}) => {
+            if (threadId !== thread) return;
+            turns++; starting = false; busy = true; turn = t.id;
+            if (stopPending) void interruptNow();
+        },
+        "turn/completed":({threadId,turn:t}) => {
+            if (threadId === thread && !starting && (turn === undefined || turn === t.id)) {
+                lastCompleted = t?.id;
+                turns++; busy = false; turn = undefined; stopPending = false; wake();
+            }
+        },
         "serverRequest/resolved":({requestId}) => { open.get(requestId)?.abort(); },
     };
     /** These say nothing about what the user allows: which step asks, how a screen may draw it, and what else could be answered. */
@@ -203,7 +248,7 @@ async function connect(address, linked) {
         if (message.error) one?.fail(new Error(message.error.message)); else one?.done(message.result);
     };
     await new Promise((done,fail) => { socket.onopen = done; socket.onerror = () => { fail(new Error("closed")); }; });
-    socket.onclose = () => { for (const {fail} of waiting.values()) fail(new Error("closed")); waiting.clear(); };
+    socket.onclose = () => { starting = false; busy = false; turn = undefined; stopPending = false; for (const controller of open.values()) controller.abort(); open.clear(); for (const {fail} of waiting.values()) fail(new Error("closed")); waiting.clear(); };
     await call("initialize",{clientInfo:{name:"ccc",title:"CCC",version:"1"},capabilities:{experimentalApi:true}});
     send({method:"initialized"});
     await enter(call,linked);
@@ -215,24 +260,52 @@ async function connect(address, linked) {
             await subscribe();
             // CCC may only send once there is a conversation. Until then the screen asks the user something.
             if (!thread) { await pause(500); continue; }
+            if (!await flushReports()) { await pause(500); continue; }
             const again = new AbortController(), was = busy;
             wake = () => { if (busy !== was) again.abort(); };
             const order = await ask("/link/next",{busy},AbortSignal.any([again.signal,AbortSignal.timeout(30_000)])).catch(async error => {
                 if (!again.signal.aborted) await pause(error.refused ? 5000 : 500);
                 return {op:"none"};
             });
-            if (order.op === "stop" && turn) await call("turn/interrupt",{threadId:thread,turnId:turn}).catch(() => undefined);
+            if (order.op === "stop") {
+                if (!starting && turn) await interruptNow();
+                else if (starting || busy) stopPending = true;
+                continue;
+            }
             if (order.op !== "prompt") continue;
             await following;
+            const forThread = thread, seq = ++startSeq, {ids} = order;
             busy = starting = true;
-            const {ids} = order;
-            let unsure = false;
-            const entered = await call("turn/start",{threadId:thread,input:[{type:"text",text:order.text,text_elements:[]}]}).then(({turn:t}) => { turn = t.id; return true; },error => { unsure = error.message === "closed"; return false; });
-            starting = false;
-            if (!entered) busy = false;
-            await ask(entered ? "/link/entered" : "/link/refused",{ids,...(!entered && unsure ? {unsure} : {})}).catch(() => undefined);
+            turn = undefined;
+            stopPending = false;
+            void call("turn/start",{threadId:forThread,input:[{type:"text",text:order.text,text_elements:[]}]}).then(
+                ({turn:t}) => {
+                    if (seq === startSeq) {
+                        starting = false;
+                        if (thread === forThread) {
+                            if (t?.id && t.id !== lastCompleted) turn = t.id;
+                            if (stopPending && turn) void interruptNow();
+                        }
+                    }
+                    report("/link/entered",{ids});
+                },
+                error => {
+                    if (seq === startSeq) {
+                        starting = false;
+                        if (thread === forThread) {
+                            busy = false;
+                            turn = undefined;
+                            stopPending = false;
+                            wake();
+                        }
+                    }
+                    const unsure = error.message === "closed";
+                    report("/link/refused",{ids,...(unsure ? {unsure} : {})});
+                },
+            );
         } catch { await pause(500); }
     }
+    await flushReports().catch(() => undefined);
 }
 try {
     if (!url || !key) throw new Error("no CCC");

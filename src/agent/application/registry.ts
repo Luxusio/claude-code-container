@@ -426,11 +426,12 @@ export function createRegistry(host: AgentHost, saved: SavedSession[] = [], earl
         },
         /** The user has decided what its CLI asked about the use of a tool. `key`: which one, if the CLI says it.
          *  Without this it would seem to wait until that tool has ended. */
-        answered(caller: string, key?: string) {
+        answered(caller: string, key?: string, stillOpen = false) {
             const s = find(caller), open = asked.get(caller);
             if (!s || s.activity?.state !== "waiting") return;
             const left = open && askedAfter(open,key);
             if (left) return void asked.set(caller,left);
+            if (stillOpen) return void asked.set(caller,{since:open?.since ?? s.activity.since,tools:[]});
             asked.delete(caller);
             s.activity = {state:"working",since:host.now()};
             tell(s);

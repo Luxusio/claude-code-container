@@ -13,7 +13,7 @@
 .talk-file>small:not(.warn){flex:none;white-space:nowrap}
 .talk-file img{width:36px;height:36px;border-radius:var(--radius);object-fit:cover}.talk-files .talk-file{padding:4px 4px 4px 6px}
 /* Why a file did not arrive must not push its name away. */
-.talk-file:has(>.warn){max-width:min(100%,520px)}.talk-file:has(>.warn)>.clip{flex:none;max-width:180px}
+.talk-file:has(>.warn){flex-wrap:wrap;max-width:min(100%,520px)}.talk-file:has(>.warn)>.clip{flex:0 1 auto;max-width:180px}
 button.talk-file{border:0;color:inherit;font-family:inherit;text-align:left;cursor:pointer}button.talk-file:hover{background:var(--active)}
 .talk-shown{display:grid;gap:8px;margin:0}.talk-shown figcaption{color:var(--muted);font-size:var(--size-small)}.talk-row{display:flex;flex-wrap:wrap;gap:8px}
 .talk-said{display:grid;gap:4px;padding-left:32px}
@@ -29,7 +29,7 @@ button.talk-file{border:0;color:inherit;font-family:inherit;text-align:left;curs
 .talk-choice{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:8px;justify-self:stretch}.talk-choice>:is(strong,small,input){grid-column:1/-1}.talk-choice>strong{margin-bottom:4px}.talk-option{display:grid;align-content:start;gap:2px;padding:8px 12px;border:1px solid transparent;border-radius:var(--radius-card);background:var(--chip);color:inherit;font:inherit;text-align:left}
 .talk-option[aria-pressed=true]{border-color:var(--focus)}
 .talk-ways{display:flex;flex:none;gap:4px}.talk-ways:empty{display:none}
-.talk-closed{display:flex;align-items:center;gap:12px;min-height:46px}.talk-closed>button,.talk-doing>button{flex:none}.talk-doing>.talk-status{min-width:0}
+.talk-closed{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;min-height:46px}.talk-closed>button,.talk-doing>button{flex:none}.talk-doing>.talk-status{min-width:0}
 .session-talk[data-drop] .talk-write{box-shadow:0 0 0 2px var(--focus)}
 .session-talk [hidden]{display:none!important}
 @media(max-width:700px){.talk-page{padding:0 12px 10px}}

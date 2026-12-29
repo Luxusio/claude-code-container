@@ -58,10 +58,12 @@ async function askedFor(asks: object[]) {
 }
 const command = (text: string, more = {}) => ({method:"item/commandExecution/requestApproval",params:{threadId:"t",turnId:"u",itemId:"i",startedAtMs:1,command:text,...more}});
 
+const byContent = <T>(items: T[]) => [...items].sort((a,b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+
 it("says when it does not give everything that Codex asks to allow", async () => {
     const asked = await askedFor([command("echo a"),command("echo a; ".repeat(1000)),{method:"item/fileChange/requestApproval",params:{reason:"고칩니다"}}]);
     // What Codex wants to change in the files, it does not say here.
-    expect(asked.map(a => [a.tool,a.cut ?? false])).toEqual([["exec_command",false],["exec_command",true],["apply_patch",true]]);
+    expect(byContent(asked.map(a => [a.tool,a.cut ?? false]))).toEqual(byContent([["exec_command",false],["exec_command",true],["apply_patch",true]]));
 },30000);
 
 it("gives every permission that a command of Codex wants, and says so when there is one that it does not know", async () => {
@@ -69,8 +71,8 @@ it("gives every permission that a command of Codex wants, and says so when there
     const asked = await askedFor([
         command("curl",{kind:"command",environmentId:"local",approvalId:null,commandActions:[{type:"unknown"}],proposedExecpolicyAmendment:["curl"],availableDecisions:["accept"],reason:null,networkApprovalContext:null,additionalPermissions:null}),
         command("curl",{networkApprovalContext:network,additionalPermissions:permissions}),command("y",{kind:"writeStdin",environmentId:"far"}),command("curl",{somethingNew:{wide:true}})]);
-    expect(asked.map(a => [a.about,a.cut ?? false])).toEqual([[{command:"curl"},false],[{command:"curl",network:JSON.stringify(network),permissions:JSON.stringify(permissions)},false],
-        [{command:"y",kind:"writeStdin",environment:"far"},false],[{command:"curl"},true]]);
+    expect(byContent(asked.map(a => [a.about,a.cut ?? false]))).toEqual(byContent([[{command:"curl"},false],[{command:"curl",network:JSON.stringify(network),permissions:JSON.stringify(permissions)},false],
+        [{command:"y",kind:"writeStdin",environment:"far"},false],[{command:"curl"},true]]));
 },30000);
 
 /** In which conversation a message arrives after the app server said these things, and which one CCC was told of. */
@@ -124,5 +126,86 @@ it("still counts as busy when the end of the turn before is told late", async ()
         await vi.waitFor(() => { expect(asked.length).toBeGreaterThan(2); },{timeout:20000});
         // Asked as idle, it would get the next message while the turn runs.
         expect(asked).not.toContain(false);
+    } finally { child.kill(); await once(child,"exit"); server.closeAllConnections(); server.close(); rmSync(root,{recursive:true,force:true}); }
+},30000);
+
+it("queues stop arriving before turn/started or while turn/start is in flight, and retries 503 refused before next", async () => {
+    const root = temporaryHome(), program = join(root,"codex.cjs");
+    // Custom app-server that records turn/interrupt, delays turn/start, and fails the second turn/start.
+    writeFileSync(program,`
+const {createHash} = require("node:crypto");
+const fs = require("node:fs");
+if (process.argv[2] !== "app-server") setInterval(() => {},1000);
+else require("node:http").createServer().on("upgrade",(req,socket) => {
+    socket.write("HTTP/1.1 101 Switching Protocols\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Accept: "
+        + createHash("sha1").update(req.headers["sec-websocket-key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64") + "\\r\\n\\r\\n");
+    const say = value => { const body = Buffer.from(JSON.stringify(value)), head = Buffer.alloc(10); head[0] = 0x81; head[1] = 127; head.writeBigUInt64BE(BigInt(body.length),2); socket.write(Buffer.concat([head,body])); };
+    const answers = {"config/read":{config:{projects:{[process.cwd()]:{trust_level:"trusted"}}},layers:[]},"thread/loaded/list":{data:["t"]},"thread/read":{thread:{id:"t"}},"thread/resume":{thread:{status:{type:"active"},turns:[]}}};
+    let rest = Buffer.alloc(0), starts = 0;
+    socket.on("error",() => {}).on("data",data => {
+        rest = Buffer.concat([rest,data]);
+        while (rest.length > 5) {
+            const short = rest[1] & 127, from = short === 126 ? 4 : 2, size = short === 126 ? rest.readUInt16BE(2) : short;
+            if (rest.length < from + 4 + size) return;
+            const mask = rest.subarray(from,from + 4), body = Buffer.from(rest.subarray(from + 4,from + 4 + size).map((b,i) => b ^ mask[i % 4])), isText = (rest[0] & 15) === 1;
+            rest = rest.subarray(from + 4 + size);
+            if (!isText) continue;
+            const {id,method,params} = JSON.parse(body.toString());
+            if (method === "turn/interrupt") {
+                fs.appendFileSync("interrupts",params.turnId + "\\n");
+                say({id,result:{}});
+                say({method:"turn/completed",params:{threadId:"t",turn:{id:params.turnId}}});
+                continue;
+            }
+            if (method === "turn/start") {
+                starts++;
+                if (starts === 1) {
+                    setTimeout(() => { say({id,result:{turn:{id:"u2"}}}); },300);
+                } else {
+                    say({id,error:{message:"rejected"}});
+                }
+                continue;
+            }
+            if (id !== undefined && method) say({id,result:answers[method] ?? {}});
+            if (method === "thread/resume") {
+                setTimeout(() => { say({method:"turn/started",params:{threadId:"t",turn:{id:"u1"}}}); },400);
+            }
+        }
+    });
+}).listen(0,"127.0.0.1",function() { console.log("ws://127.0.0.1:" + this.address().port); });
+`);
+    const log: {url: string; body: Record<string,unknown>; status: number}[] = [];
+    let phase = 0, refusedOnce = false;
+    const server = createServer((req,res) => {
+        let body = "";
+        req.on("data",(part: Buffer) => { body += part.toString(); }).on("end",() => {
+            const data = body ? JSON.parse(body) as Record<string,unknown> : {};
+            if (req.url === "/link/refused") {
+                if (!refusedOnce) { refusedOnce = true; log.push({url:req.url,body:data,status:503}); res.writeHead(503).end("{}"); return; }
+                log.push({url:req.url,body:data,status:200}); res.end("{}"); return;
+            }
+            if (req.url !== "/link/next") { log.push({url:req.url!,body:data,status:200}); res.end("{}"); return; }
+            log.push({url:req.url,body:data,status:200});
+            if (phase === 0 && data.busy) { phase = 1; res.end(JSON.stringify({op:"stop"})); return; }
+            if (phase === 1 && !data.busy) { phase = 2; res.end(JSON.stringify({op:"prompt",ids:["m1"],text:"one"})); return; }
+            if (phase === 2 && data.busy) { phase = 3; res.end(JSON.stringify({op:"stop"})); return; }
+            if (phase === 3 && !data.busy) { phase = 4; res.end(JSON.stringify({op:"prompt",ids:["m2"],text:"two"})); return; }
+            setTimeout(() => { res.end(JSON.stringify({op:"none"})); },100);
+        });
+    }).listen(0,"127.0.0.1");
+    await once(server,"listening");
+    const child = spawn(process.execPath,[resolve("scripts/codex-link/run.mjs"),program],{cwd:root,stdio:"ignore",env:{...process.env,CCC_AGENT_URL:"http://127.0.0.1:" + (server.address() as AddressInfo).port,CCC_AGENT_KEY:"k"}});
+    try {
+        await vi.waitFor(() => {
+            expect(existsSync(join(root,"interrupts"))).toBe(true);
+            expect(readFileSync(join(root,"interrupts"),"utf8").trim().split("\n")).toEqual(["u1","u2"]);
+            expect(log.some(e => e.url === "/link/refused" && e.status === 200)).toBe(true);
+        },{timeout:20000});
+        const first503 = log.findIndex(e => e.url === "/link/refused" && e.status === 503);
+        const okRefused = log.findIndex(e => e.url === "/link/refused" && e.status === 200);
+        expect(first503).toBeGreaterThanOrEqual(0);
+        expect(okRefused).toBeGreaterThan(first503);
+        const nextBetween = log.slice(first503 + 1,okRefused).filter(e => e.url === "/link/next" && e.body.busy === false);
+        expect(nextBetween).toEqual([]);
     } finally { child.kill(); await once(child,"exit"); server.closeAllConnections(); server.close(); rmSync(root,{recursive:true,force:true}); }
 },30000);

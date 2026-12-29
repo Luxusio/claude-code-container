@@ -29,13 +29,41 @@ async function tellTools($: EngineInterface) {
   for (const { name } of [...loaded, ...skills]) told.add(name)
 }
 
+const IN_TIMEOUT_MS = 3000
+const TASK_STOP_TIMEOUT_MS = 5000
+const END_COMMANDS_BUDGET_MS = 10000
+type Timer = { promise: Promise<'timeout'>; cancel: () => void }
+type Report =
+  | { path: 'ended'; turn: string; answer: string; reason: string; at: number }
+  | { path: 'entered'; ids: string[] }
+  | { path: 'refused'; ids: string[]; unsure?: boolean }
+
+/** Bounds an async call using the hook's own clock-driven timer so a hung tool never wedges turn completion. */
+async function bounded<T>(work: Promise<T>, ms: number, after: (ms: number) => Timer): Promise<{ ok: true; value: T } | { ok: false }> {
+  if (ms <= 0) return { ok: false }
+  const timer = after(ms)
+  try {
+    return await Promise.race([
+      work.then((value) => ({ ok: true as const, value }), () => ({ ok: false as const })),
+      timer.promise.then(() => ({ ok: false as const })),
+    ])
+  } finally {
+    timer.cancel()
+  }
+}
+
 /** Claude Code lets a command go on in the background when a plugin ends its turn. The user has stopped it as well. `ended`: those that were ended before. */
-async function endCommands($: EngineInterface, ended: Set<string>) {
-  for (const { toolResults = [] } of await $.session.messages()) for (const { result } of toolResults) {
+async function endCommands($: EngineInterface, ended: Set<string>, after: (ms: number) => Timer) {
+  const deadline = Date.now() + END_COMMANDS_BUDGET_MS
+  const msgs = await bounded($.session.messages(), deadline - Date.now(), after)
+  if (!msgs.ok) return
+  for (const { toolResults = [] } of msgs.value) for (const { result } of toolResults) {
     const { backgroundTaskId: id, backgroundedByTurnAbort: isLeft } = (result ?? {}) as { backgroundTaskId?: string; backgroundedByTurnAbort?: boolean }
     if (!isLeft || !id || ended.has(id)) continue
-    ended.add(id)
-    await $.tool.call({ tool: 'TaskStop', task_id: id }).catch(() => undefined)
+    const left = deadline - Date.now()
+    if (left <= 0) return
+    const res = await bounded($.tool.call({ tool: 'TaskStop', task_id: id }), Math.min(TASK_STOP_TIMEOUT_MS, left), after)
+    if (res.ok && !(res.value as { isError?: boolean } | null | undefined)?.isError) ended.add(id)
   }
 }
 
@@ -48,32 +76,73 @@ export const register: Register = (on) => {
   let isEntering = false
   let isIn = false
   let isStopped = false
+  let inSince: number | undefined
   /** The turns that the user stopped here. */
   const stopped: string[] = []
   const ended = new Set<string>()
-  /** How the last turns ended, as far as CCC does not know it yet. The turn tells CCC a report that it had already. */
-  const ends: { turn: string; answer: string; reason: string; at: number }[] = []
-  let telling: Promise<boolean> | undefined
+  /** Reports waiting to reach CCC in order, before the next message is asked for. */
+  const reports: Report[] = []
+  let flushing: Promise<boolean> | undefined
+  const timers: { at: number; done: () => void }[] = []
 
-  /** Tells CCC how turns ended, the oldest first. What it did not take is told again before the next message is asked for. False: CCC is away. */
-  async function tellEnds(send: (data: object) => Promise<{ status: number }>): Promise<boolean> {
-    // One at a time. The next one starts anew, whatever became of this.
-    if (telling) return telling
-    if (!ends.length) return true
-    const own = telling = (async () => {
+  function tickTimers() {
+    const now = Date.now()
+    for (let i = timers.length - 1; i >= 0; i--) {
+      if (now >= timers[i].at) {
+        const [{ done }] = timers.splice(i, 1)
+        done()
+      }
+    }
+  }
+  function after(ms: number): Timer {
+    let entry: { at: number; done: () => void } | undefined
+    const promise = new Promise<'timeout'>((resolve) => {
+      entry = { at: Date.now() + ms, done: () => resolve('timeout') }
+      timers.push(entry)
+    })
+    return {
+      promise,
+      cancel() {
+        if (!entry) return
+        const i = timers.indexOf(entry)
+        if (i >= 0) timers.splice(i, 1)
+        entry = undefined
+      },
+    }
+  }
+  function expireIn() {
+    if (isIn && turn === undefined && inSince !== undefined && Date.now() - inSince >= IN_TIMEOUT_MS) {
+      isEntering = isIn = isStopped = false
+      inSince = undefined
+      isBusy = false
+    }
+  }
+  function queueReport(item: Report) {
+    reports.push(item)
+    if (reports.length > 40) reports.splice(0, reports.length - 40)
+  }
+
+  /** Tells CCC queued reports in order, oldest first. False: CCC is away or returned 5xx. */
+  async function flushReports(send: (path: string, data: object) => Promise<{ status: number }>): Promise<boolean> {
+    if (flushing) return flushing
+    if (!reports.length) return true
+    const own = flushing = (async () => {
       try {
-        for (let first = ends[0]; first; first = ends[0]) {
-          const { at, ...end } = first
-          // How long ago, because the clock of a container can be another one.
-          const { status } = await send({ ...end, ago: Math.max(0, Date.now() - at) })
+        for (let first = reports[0]; first; first = reports[0]) {
+          const body = first.path === 'ended'
+            ? { turn: first.turn, answer: first.answer, reason: first.reason, ago: Math.max(0, Date.now() - first.at) }
+            : first.path === 'entered'
+              ? { ids: first.ids }
+              : { ids: first.ids, ...(first.unsure ? { unsure: true } : {}) }
           // A server that fails may take it later. One that refuses it would do so again.
+          const { status } = await send(first.path, body)
           if (status >= 500) return false
-          if (ends[0] === first) ends.shift()
+          if (reports[0] === first) reports.shift()
         }
         return true
       } catch { return false }
     })()
-    try { return await own } finally { telling = undefined }
+    try { return await own } finally { flushing = undefined }
   }
 
   function stopping(turnId: string) {
@@ -94,8 +163,10 @@ export const register: Register = (on) => {
     /** No turn begins with it, so a stop that came meanwhile has nothing left to stop. */
     function dropped(ids: string[], unsure = false) {
       isEntering = isIn = isStopped = false
+      inSince = undefined
       isBusy = turn !== undefined
-      return ask('refused', { ids, ...(unsure ? { unsure } : {}) })
+      queueReport({ path: 'refused', ids, ...(unsure ? { unsure: true } : {}) })
+      return flushReports(ask)
     }
     async function follow(order: Order) {
       if (order.op === 'stop') {
@@ -109,6 +180,7 @@ export const register: Register = (on) => {
       isBusy = true
       isEntering = true
       isIn = isStopped = false
+      inSince = undefined
       // The prompt matters more than the list.
       await tellTools($).catch(() => undefined)
       // It waits until the session is idle, so it must not keep a later stop from getting through.
@@ -116,9 +188,14 @@ export const register: Register = (on) => {
         async (entered) => {
           if (entered.drop === undefined) {
             // It waits for the end of a turn that runs, so one that runs now is its own.
-            if (turn === undefined) isIn = isEntering
-            else isEntering = false
-            return ask('entered', { ids })
+            if (turn === undefined) {
+              if (isEntering) { isIn = true; inSince = Date.now() }
+            } else {
+              isEntering = false
+              inSince = undefined
+            }
+            queueReport({ path: 'entered', ids })
+            return flushReports(ask)
           }
           return dropped(ids)
         },
@@ -127,13 +204,19 @@ export const register: Register = (on) => {
       ).catch(() => undefined)
     }
     $.clock.every(300, async () => {
+      tickTimers()
+      expireIn()
       if (isAsking) return
       isAsking = true
       // CCC answers at once if there is something, and after 20 seconds at the latest.
       try {
-        // The answer to the last message comes before the next one.
-        if (!await tellEnds((data) => ask('ended', data))) return
-        const answer = await ask('next', { busy: isBusy }, 30000)
+        // Queued turn ends and prompt outcomes go before the next message.
+        if (!await flushReports(ask)) return
+        expireIn()
+        const nextTimeoutMs = isIn && turn === undefined && inSince !== undefined
+          ? Math.max(500, IN_TIMEOUT_MS - (Date.now() - inSince) + 300)
+          : 30000
+        const answer = await ask('next', { busy: isBusy }, nextTimeoutMs)
         if (answer.status === 200) await follow(JSON.parse(answer.text) as Order)
       } catch { /* The server is away or restarts. */ } finally { isAsking = false }
     })
@@ -144,7 +227,7 @@ export const register: Register = (on) => {
     if (e.agentId !== undefined) return next(e)
     isBusy = true
     turn = e.turnId
-    if (isIn) isEntering = isIn = false
+    if (isIn) { isEntering = isIn = false; inSince = undefined }
     if (isStopped) {
       isStopped = false
       void $.turn.abort({ turnId: stopping(e.turnId) }).catch(() => undefined)
@@ -155,13 +238,12 @@ export const register: Register = (on) => {
   on('turn.complete', async ($, e, next) => {
     if (e.agentId === undefined) {
       turn = undefined
-      if (stopped.includes(e.turnId)) await endCommands($, ended).catch(() => undefined)
+      if (stopped.includes(e.turnId)) await endCommands($, ended, after).catch(() => undefined)
       const url = await $.env.get('CCC_AGENT_URL')
       const key = await $.env.get('CCC_AGENT_KEY')
       if (url && key) {
-        ends.push({ turn: e.turnId, answer: e.answer.slice(0, 32000), reason: e.reason, at: Date.now() })
-        ends.splice(0, ends.length - 20)
-        await tellEnds((data) => $.http.fetch(url + '/link/ended', {
+        queueReport({ path: 'ended', turn: e.turnId, answer: e.answer.slice(0, 32000), reason: e.reason, at: Date.now() })
+        await flushReports((path, data) => $.http.fetch(url + '/link/' + path, {
           method: 'POST', headers: { Authorization: 'Bearer ' + key }, timeoutMs: 5000, body: JSON.stringify(data),
         }))
       }

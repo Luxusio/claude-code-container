@@ -54,6 +54,7 @@ export function openPictures(app: App, all: Picture[], at: number, to: Receiver 
     const area = bare({class:"talk-area",ariaLabel:"사진. 누른 곳에 코멘트를 남깁니다",onclick(event) {
         if (!to || sending) return;
         const {left,top,width,height} = image.getBoundingClientRect(), part = (value: number) => Math.round(Math.min(100,Math.max(0,value)) * 10) / 10;
+        if (event.detail && (!width || !height)) return;
         if (picture.draft.length >= shownLimits.pins) return app.say("한 번에 " + shownLimits.pins + "곳까지 남길 수 있습니다.");
         // The keyboard has no place. It begins in the middle.
         picture.draft.push({x:event.detail ? part((event.clientX - left) / width * 100) : 50,y:event.detail ? part((event.clientY - top) / height * 100) : 50,text:""});
@@ -103,16 +104,17 @@ export function openPictures(app: App, all: Picture[], at: number, to: Receiver 
             await to.send(of,pins,await drawn(of.url,pins).catch(() => undefined));
             of.draft.length = 0;
             keep();
+            of.pins = [...of.pins,...pins];
+            if (!box.open) return;
             // What was written about the others goes with a press of its own, and is not forgotten here.
             const next = all.findIndex(p => p.draft.some(d => d.text.trim()));
             if (next < 0) return box.close();
-            of.pins = [...of.pins,...pins];
             picture = all[at = next];
             draw();
             restFocus(name);
             app.say("보냈습니다. 이 사진에 쓴 코멘트는 아직 보내지 않았습니다.");
         } catch (error) { app.failed(error); }
-        finally { sending = false; ready(); }
+        finally { sending = false; if (box.open) ready(); }
     }
     box.addEventListener("keydown",event => {
         if (event.target instanceof HTMLTextAreaElement || all.length < 2 || event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
@@ -145,5 +147,5 @@ export function openFile(app: App, name: string, read: () => Promise<Uint8Array<
         if (!readable.test(name)) return place.replaceChildren(h("p",{class:"ui-quiet"},"여기서는 미리 볼 수 없는 파일입니다. 저장해서 여세요."));
         const text = new TextDecoder().decode(bytes);
         place.replaceChildren(h("pre",{tabIndex:0},text.slice(0,longest)),text.length > longest ? h("p",{class:"ui-quiet"},"앞부분만 보여 드립니다. 전체는 저장해서 여세요.") : "");
-    }).catch(error => { box.close(); app.failed(error); });
+    }).catch(error => { if (!box.open) return; box.close(); app.failed(error); });
 }

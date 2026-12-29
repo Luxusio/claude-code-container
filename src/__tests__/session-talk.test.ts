@@ -483,3 +483,50 @@ it("wakes a CLI that asked again while its question before was given up",async (
         expect(await Promise.race([now,new Promise(done => setTimeout(done,2000,"asleep"))])).toMatchObject({op:"prompt",ids:[own],text:"그다음 일"});
     } finally { host.shutdown(); }
 });
+
+it("does not crash in talk().read() when left is newer than all remaining entries after gone deletions", () => {
+    const t = talk(2);
+    t.take({id:"w1",at:10,kind:"user",text:"hi"});
+    t.take({id:"s1",at:11,kind:"step",tool:"Read",about:"1",state:"running"});
+    t.take({id:"s2",at:12,kind:"step",tool:"Read",about:"2",state:"running"});
+    t.take({id:"s3",at:13,kind:"step",tool:"Read",about:"3",state:"running"}); // evicts s1 -> left = 1
+    // Delete the remaining steps s2 and s3 with gone:true so left (1) > all remaining places (0)
+    t.take({ends:"s2",failed:false,gone:true});
+    t.take({ends:"s3",failed:false,gone:true});
+    const out = t.read();
+    expect(out.entries).toEqual([
+        {id:"w1",at:10,kind:"user",text:"hi"},
+        {id:"left",at:10,kind:"note",what:"left"},
+    ]);
+});
+
+it("deduplicates concurrent createShown().show() calls with the same id and reports whether mark() found the file", async () => {
+    const {createShown} = await import("../talk/application/shown.js");
+    let state: {shown: any[]; pins: Record<string,any[]>} = {shown:[],pins:{}};
+    let taken = 0;
+    const shown = createShown({
+        store:() => ({read:() => state,update:change => { change(state); return undefined as never; }}),
+        kept:() => undefined,
+        async take(_p,_s,path) {
+            taken++;
+            await new Promise(done => setTimeout(done,20));
+            return {id:"f1",name:path,size:1,at:1};
+        },
+        drop:() => undefined,
+        conversation:() => undefined,
+        family:p => [p],
+        changed:() => undefined,
+        now:() => 100,
+        id:() => "same-id",
+    });
+    const [a,b] = await Promise.all([
+        shown.show("p","s",["a.png"],undefined,"req-1"),
+        shown.show("p","s",["a.png"],undefined,"req-1"),
+    ]);
+    expect(a.id).toBe("req-1");
+    expect(b.id).toBe("req-1");
+    expect(state.shown).toHaveLength(1);
+    expect(taken).toBe(1);
+    expect(shown.mark("p","missing",[{x:1,y:1,text:"hi"}])).toBe(false);
+    expect(shown.mark("p","f1",[{x:1,y:1,text:"hi"}])).toBe(true);
+});

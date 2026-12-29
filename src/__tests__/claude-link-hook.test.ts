@@ -113,3 +113,94 @@ it("tells which tools and skills there are, because Claude Code does not for a p
     c.rows.push({toolUses:[{}]}); c.tools.push({name:"mcp__later__one",description:"",mcp:true}); await ask();
     expect(c.notes).toHaveLength(2);
 });
+
+it("recovers from a fast turn that completes before prompt.submit resolves, and clears a grace-window stop", async () => {
+    let now = 10_000;
+    const spy = vi.spyOn(Date,"now").mockImplementation(() => now);
+    try {
+        const c = await claude(), busy = async () => { await c.tick(); return c.sent.filter(s => s.path === "next").at(-1)!.data.busy; };
+        c.order(prompt); await c.tick();
+        await c.event("turn.start",{turnId:"fast"});
+        await c.event("turn.complete",{turnId:"fast",answer:"ok",reason:"answer"});
+        c.enter(); await new Promise(done => setTimeout(done,0));
+        expect(await busy()).toBe(true);
+        c.order({op:"stop"}); await c.tick();
+        now += 3500;
+        expect(await busy()).toBe(false);
+        await c.event("turn.start",{turnId:"later"});
+        expect(c.abort).not.toHaveBeenCalled();
+    } finally { spy.mockRestore(); }
+});
+
+it("retries failed TaskStop on the next stopped turn and does not hang when TaskStop never resolves", async () => {
+    let now = 20_000;
+    const spy = vi.spyOn(Date,"now").mockImplementation(() => now);
+    try {
+        const c = await claude(), left = (id: string) => ({toolUses:[],toolResults:[{result:{backgroundTaskId:id,backgroundedByTurnAbort:true}}]});
+        c.rows.push(left("b1"));
+        c.called.mockRejectedValueOnce(new Error("busy")).mockResolvedValueOnce({isError:true}).mockResolvedValueOnce({});
+        const stopTurn = async (turnId: string) => { await c.event("turn.start",{turnId}); c.order({op:"stop"}); await c.tick(); await c.event("turn.complete",{turnId,answer:"",reason:"aborted"}); };
+        await stopTurn("t1");
+        await stopTurn("t2");
+        await stopTurn("t3");
+        await stopTurn("t4");
+        expect(c.called).toHaveBeenCalledTimes(3);
+
+        // Hung TaskStop must time out via the clock loop and not leave turn.complete blocked.
+        c.rows.push(left("b2"));
+        c.called.mockImplementationOnce(() => new Promise(() => undefined));
+        await c.event("turn.start",{turnId:"t5"});
+        c.order({op:"stop"}); await c.tick();
+        const finishing = c.event("turn.complete",{turnId:"t5",answer:"",reason:"aborted"});
+        await new Promise(done => setTimeout(done,0));
+        now += 6000;
+        await c.tick();
+        await finishing;
+        expect(c.sent.some(s => s.path === "ended" && s.data.turn === "t5")).toBe(true);
+        // Because b2 timed out, it is retried on a subsequent stopped turn.
+        c.called.mockResolvedValueOnce({});
+        await stopTurn("t6");
+        expect(c.called.mock.calls.filter(([arg]) => (arg as {task_id?: string}).task_id === "b2")).toHaveLength(2);
+    } finally { spy.mockRestore(); }
+});
+
+it("retries transient refused and entered reports before polling next", async () => {
+    const c = await claude();
+    c.order(prompt); await c.tick();
+    c.answers(503);
+    c.drop(); await new Promise(done => setTimeout(done,0));
+    await c.tick();
+    expect(c.sent.filter(s => s.path === "next")).toHaveLength(1);
+    c.sent.length = 0;
+    c.answers(200);
+    await c.tick();
+    expect(c.sent.map(s => s.path)).toEqual(["refused","next"]);
+    expect(c.sent[1].data.busy).toBe(false);
+
+    // Same for entered on 503
+    c.sent.length = 0;
+    c.order(prompt); await c.tick();
+    c.answers(503);
+    c.enter(); await new Promise(done => setTimeout(done,0));
+    c.sent.length = 0;
+    c.answers(200);
+    await c.tick();
+    expect(c.sent.map(s => s.path)).toEqual(["entered","next"]);
+});
+
+it("passes $ only to top-level functions and avoids setTimeout/setInterval globals", async () => {
+    const {readFileSync} = await import("node:fs");
+    const {resolve} = await import("node:path");
+    const source = readFileSync(resolve("scripts/claude-link/hooks/register.ts"),"utf8");
+    expect(source).not.toMatch(/\bset(?:Timeout|Interval)\b/);
+    const split = source.indexOf("export const register");
+    const topLevel = source.slice(0,split), registerBody = source.slice(split);
+    const topFns = new Set([...topLevel.matchAll(/^(?:async\s+)?function\s+(\w+)\s*\(/gm)].map(m => m[1]));
+    // No nested function or arrow inside register (other than the `on(...)` hook handlers themselves) may take `$` as a parameter.
+    const withoutHandlers = registerBody.replace(/on\([^,]+,\s*async\s*\(\$,[^)]*\)\s*=>/g,"on(HANDLER)");
+    expect(withoutHandlers).not.toMatch(/function\s+\w*\s*\([^()]*\$\b/);
+    expect(withoutHandlers).not.toMatch(/\([^()]*\$\s*(?:[:,]|(?=\)))[^()]*\)\s*=>|(?:^|[^\w$.])\$\s*=>/);
+    // Every call inside registerBody that passes `$` as an argument must target a top-level function.
+    const inner = withoutHandlers.slice(withoutHandlers.indexOf("=>"));
+    for (const [,callee] of inner.matchAll(/\b(\w+)\s*\(\s*\$\b/g)) expect(topFns.has(callee)).toBe(true);
+});

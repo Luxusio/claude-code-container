@@ -506,4 +506,86 @@ export const parts = {
         assert.equal(await row(t,"확인 전 말").getByRole("button",{name:"다시 보내기"}).count(),0);
         assert.equal(await row(t,"확인 전 말").getByRole("button",{name:"지우기"}).count(),0);
     },
+    async "refused guidance adapts to runtime, unknown runtime avoids duplicate word, and double-click repeat runs once"(t) {
+        await t.state({projects:[{id:project,name:"p",checkouts:[{id:"c"}]}],sessions:[{...session("a"),refs:{runtime:"codex",cwdRef:"c"}},{...session("b"),refs:{runtime:"custom-plugin/ai",cwdRef:"c"}}]});
+        await t.talk();
+        await t.talkOf(project,"a");
+        const hear = async more => { await t.answer((await t.open("talkRead")).number,answer(more)); await t.settle(); };
+        await hear();
+        await t.page.getByLabel("세션에 할 말").fill("고쳐 줘");
+        await t.page.locator(".talk-send").click();
+        const call = await t.open("talkSay"), id = call.params.requestId;
+        await t.answer(call.number,{});
+        await hear({said:[{id,text:"고쳐 줘",at:Date.now(),reach:"refused"}]});
+        await row(t,"고쳐 줘").getByText(/확인 창이나 오류/).waitFor();
+        const termBtn = row(t,"고쳐 줘").getByRole("button",{name:"터미널 열기"});
+        await termBtn.waitFor();
+        assert.equal(await termBtn.getAttribute("data-key"),"terminal " + id);
+        // Double-click "다시 보내기" sends talkUnsay only once.
+        const again = row(t,"고쳐 줘").getByRole("button",{name:"다시 보내기"});
+        await again.click();
+        await again.click({force:true});
+        assert.equal((await t.calls("talkUnsay")).length,1);
+        await t.answer((await t.open("talkUnsay")).number,{taken:true});
+        await t.open("talkSay");
+        // Unknown runtime does not produce "이 세션 세션에는".
+        await t.talkOf(project,"b");
+        await hear({listens:false});
+        assert.equal(await t.page.locator(".talk-closed").innerText().then(s => s.split("\n")[0]),"이 세션에는 여기서 말을 보낼 수 없습니다.");
+    },
+    async "mention list closes on session switch and refreshes after pointer press ends"(t) {
+        const {field,other,hear} = await begin(t), list = t.page.locator(".talk-names");
+        await field.fill("@a");
+        await t.answer((await t.open("talkFind")).number,{files:["a.txt","ab.txt"]});
+        await list.waitFor();
+        // Hold pointer on list while a newer talkFind arrives, then release outside options.
+        await field.hover();
+        await t.page.mouse.down();
+        await field.fill("@ab");
+        await t.answer((await t.open("talkFind")).number,{files:["ab.txt"]});
+        assert.equal(await list.locator("[role=option]").count(),2,"held while pressing");
+        await t.page.mouse.up();
+        await t.page.waitForFunction(() => document.querySelectorAll(".talk-names [role=option]").length === 1,{timeout:1000});
+        // Switching session closes mention list and clears aria-activedescendant.
+        await other("b");
+        await hear();
+        await list.waitFor({state:"hidden"});
+        assert.equal(await field.getAttribute("aria-activedescendant"),null);
+    },
+    async "closing picture viewer while sending still clears the draft without re-drawing or toasting"(t) {
+        const {hear} = await begin(t), data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+        await t.on("talkPicture",{answer:{data}});
+        await t.on("talkMark",{answer:{}});
+        await hear({entries:[{kind:"user",id:"u",at:1,text:"보세요\n\nAttached files:\n- /files/1/a.png\n- /files/2/b.png"}]});
+        await t.page.waitForFunction(() => document.querySelectorAll(".talk-picture img").length === 2);
+        await t.page.locator(".talk-picture").first().click();
+        const box = t.page.locator(".talk-viewer");
+        await t.page.locator(".talk-area").press("Enter");
+        await t.page.getByLabel("1번 코멘트").fill("첫째");
+        await t.page.getByRole("button",{name:"다음 사진"}).click();
+        await t.page.locator(".talk-area").press("Enter");
+        await t.page.getByLabel("1번 코멘트").fill("둘째");
+        await box.getByRole("button",{name:"보내기",exact:true}).click();
+        const upload = await t.open("file");
+        await t.page.keyboard.press("Escape");
+        await box.waitFor({state:"detached"});
+        await t.answer(upload.number,{path:"/files/3/b.png"});
+        await t.settle();
+        assert.equal(await box.count(),0);
+        assert.equal((await t.said()).some(s => s.includes("아직 보내지 않았습니다")),false);
+        // Reopening b.png has cleared draft; a.png still has its draft.
+        await t.page.locator(".talk-picture").nth(1).click();
+        assert.equal(await t.page.locator(".talk-comments textarea").count(),0);
+    },
+    async "folder approval card locks all buttons while request is in flight"(t) {
+        const {hear} = await begin(t);
+        await hear({asks:[{id:"f1",tool:"folder_request",about:{folder:"/tmp/work",description:"읽기"}}]});
+        const allow = t.page.locator(".talk-ask").getByRole("button",{name:"허락",exact:true});
+        const readOnly = t.page.locator(".talk-ask").getByRole("button",{name:"읽기만 허락",exact:true});
+        await allow.click();
+        await t.open("talkAnswer");
+        assert.equal(await readOnly.getAttribute("aria-busy"),"true");
+        await readOnly.click({force:true});
+        assert.equal((await t.calls("talkAnswer")).length,1);
+    },
 };
