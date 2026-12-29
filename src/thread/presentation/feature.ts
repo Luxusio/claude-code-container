@@ -12,7 +12,7 @@ import { startWork } from "../../server/presentation/start-work.js";
 import { family, homeId, homeOfFolder } from "../../project/domain/index.js";
 import { keptFile } from "../../talk/adapters/attachments.js";
 import { keptTalks } from "../../talk/adapters/kept.js";
-import { spoken } from "../../talk/domain/index.js";
+import { finder, spoken, type TalkEntry } from "../../talk/domain/index.js";
 import { createHandover } from "../../talk/presentation/attach.js";
 import { localTime } from "../adapters/local-time.js";
 import { threadStore, type ThreadStore } from "../adapters/store.js";
@@ -83,7 +83,16 @@ export const createThreadFeature: FeatureFactory = context => {
         briefing:(project,session,first,fits) => threads.briefing(home(project),session,first,fits,registry(project)?.confined(session) ?? false),
         wakes:(project,session,waiting) => threads.wakes(home(project),session,waiting),
         goesOn:(project,session) => threads.goesOn(home(project),session),
+        nameOf:(project,conversation) => threads.nameOf(home(project),conversation),
     };
+    /** What the user said in a conversation and never arrived there. The sessions to which they said it have ended, and perhaps no list has them any more. */
+    function notArrived(project: string, conversation: string, entries: readonly TalkEntry[]) {
+        const has = finder(entries);
+        return family(project,known()).flatMap(id => {
+            const said = services.delegation?.said(id), left = said?.left() ?? [], talks = services.accounts?.conversationsOf?.(left.map(l => l.session));
+            return left.filter(l => talks?.get(l.session) === conversation).flatMap(({session}) => { said!.settle(session,has); return said!.read(session).said.map(s => ({...s,project:id,session})); });
+        }).sort((a,b) => a.at - b.at);
+    }
     const hasMain = (project: string) => store(project).read().main !== undefined;
     const usual = (project: string) => services.environments?.standard(project) ?? {environment:"docker",profile:"default"};
     /** Connects the folder of a conversation if it is no part of any project yet, as when the user opens it. */
@@ -220,7 +229,7 @@ export const createThreadFeature: FeatureFactory = context => {
             /** What was said in a thread that is not open. */
             threadTalk:reading(z.strictObject({project,thread}),async ({project,thread}) => {
                 const talk = await threads.talk(project,thread), shown = family(project,known()).flatMap(id => services.talk?.shown(id,{conversation:thread}) ?? []).sort((a,b) => a.at - b.at);
-                return {...talk,...(shown.length ? {shown} : {})};
+                return {...talk,...(shown.length ? {shown} : {}),said:notArrived(project,thread,talk.entries)};
             }),
             threadFinish:action(z.strictObject({project,thread,done:z.boolean()}),({project,thread,done}) => threads.finish(project,thread,done)),
             /** Nothing begins by itself until the user allows it again. */

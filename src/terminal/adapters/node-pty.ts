@@ -1,5 +1,6 @@
 import { execFile, spawn as spawnProcess, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { closeSync, constants, existsSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -258,6 +259,8 @@ async function clean(command: Pick<Command,"cleanup">) {
 /** Asking for it takes a program of its own on Windows. Meanwhile the other terminals go on. */
 const startOf = (pid: number) => windows ? readStableProcessStartAsync(pid).then(started => started ?? undefined,() => undefined) : readStableProcessStart(pid) ?? undefined;
 
+/** How long the errors of a program that has ended are still read. */
+const errorsMs = 200;
 function pipe(command: Command, data: (chunk:string)=>void, exit: (code?:number)=>void): Shell {
     const {file,args} = alone(command.file,command.args), listens = windows && command.env[askedVariable] !== undefined;
     const {[errorsVariable]:errors,...env} = command.env, shows = errors !== undefined;
@@ -270,6 +273,8 @@ function pipe(command: Command, data: (chunk:string)=>void, exit: (code?:number)
     child.stdout!.setEncoding("utf8").on("data",(chunk: string) => { speaks = true; data(chunk); });
     // Read to the end, so that the program is never held up by it.
     child.stderr?.setEncoding("utf8").on("data",(chunk: string) => { if (!speaks) data(chunk); });
+    // Something that the program left behind can hold its errors open for as long as it runs. What was written until then is read first.
+    if (child.stderr) void Promise.all([once(child,"exit"),once(child.stdout!,"close")]).then(() => setTimeout(() => child.stderr!.destroy(),errorsMs),() => undefined);
     child.once("close",code => finish(code ?? undefined));
     if (!child.pid) throw new TerminalError("invalid","The command could not be started.");
     const pid = child.pid;

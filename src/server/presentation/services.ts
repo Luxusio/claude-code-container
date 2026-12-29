@@ -79,6 +79,8 @@ export interface ThreadService {
     wakes(project: string, session: string, waiting: {id: string; from: string}[]): boolean;
     /** Whether that is possible at all now. */
     goesOn(project: string, session: string): boolean;
+    /** The name of a thread, by its conversation, if CCC keeps one. */
+    nameOf(project: string, conversation: string): string | undefined;
 }
 /** src/integration. Issues of the connected services. `connection`: its name or ID, or "" if there is only one. */
 export interface IssueService {

@@ -101,6 +101,8 @@ export function sessionNames(options: {enabled(): boolean; report(error: unknown
             return n.project === project && (origin || forkOf || startFolder || otherFolders) ? [[id,{origin,forkOf,startFolder,otherFolders}] as const] : [];
         })),
         pinned: (project: string) => new Set(safely(() => Object.entries(store.look()),[]).flatMap(([id,n]) => n.project === project && n.pinned ? [id] : [])),
+        /** Sessions that the user has named. */
+        owned: (project: string) => new Set(safely(() => Object.entries(store.look()),[]).flatMap(([id,n]) => n.project === project && n.own !== undefined ? [id] : [])),
         /** `listed`: every session of the project, if that is known for certain. The names of others are removed. */
         read(project: string, listed?: Set<string>): Map<string,string> {
             return safely(() => {

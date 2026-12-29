@@ -406,12 +406,15 @@ describe("what the user said to a session whose CLI is gone", () => {
         said.unsay("next","3"); said.say("next","5","text 3");
         expect(said.asked("next",false)).toMatchObject({ids:["5"]});
     });
-    it("is kept by the next server, until no list has the session", () => {
+    it("is kept by the next server, also after its session has left the list, for a month", () => {
         const {kept} = cut(), after = createSaid(() => 101_000,() => {},kept,() => false);
         expect(after.read("s")).toMatchObject({listens:false,said:there});
         after.prune(id => id === "s");
         expect(after.read("s").said).toHaveLength(2);
+        // The conversation can go on without it.
         after.prune(() => false);
+        expect(after.left()).toMatchObject([{session:"s",said:there}]); expect(kept.read().s.said).toHaveLength(2);
+        const late = createSaid(() => 100_000 + 31 * 86400_000,() => {},kept,() => false); late.prune(() => false);
         expect(kept.read()).toEqual({});
     });
     it("leaves nothing behind if all of it arrived", () => {

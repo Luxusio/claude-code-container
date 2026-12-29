@@ -23,7 +23,7 @@ import { temporaryHome } from "./helpers/terminal-owner.js";
 
 // Real files in the places of both CLIs, real claims and real processes. The terminal owner and the accounts are stand-ins.
 let home: string, root: string, project: string, checkout: string, sessions: Sessions, agents: ReturnType<typeof coordinator>;
-let open: {id: string; pid: number; state: string; refs: object; project: string; args: string[]; title: string}[], talks: Map<string,string>;
+let open: {id: string; pid: number; state: string; refs: object; project: string; args: string[]; title: string}[], talks: Map<string,string>, name: string | undefined;
 const owner = {leftovers:() => [],call:async (method: string, params: any) => {
     if (method === "settled") return new Promise(() => {});
     if (method === "list") return {sessions:open.map(s => ({mode:"pty",...s}))};
@@ -34,7 +34,7 @@ const owner = {leftovers:() => [],call:async (method: string, params: any) => {
 }} as unknown as OwnerClient;
 
 beforeEach(() => {
-    home = temporaryHome(); open = []; talks = new Map();
+    home = temporaryHome(); open = []; talks = new Map(); name = undefined;
     for (const name of ["CCC_PROFILE","CLAUDE_CONFIG_DIR","CODEX_HOME"]) vi.stubEnv(name,"");
     vi.stubEnv("HOME",home);
     root = join(home,"my.app"); mkdirSync(root); createProfile("work");
@@ -48,7 +48,7 @@ beforeEach(() => {
     const hosted = {coordinator:agents,port:1,watch:vi.fn()}, report = (error: unknown) => { throw error; };
     const accounts = {conversationsOf:(ids: string[]) => new Map(ids.flatMap(id => talks.has(id) ? [[id,talks.get(id)!] as const] : [])),
         conversation:(session: string, id: string) => talks.set(session,id),assign:async () => undefined};
-    sessions = createSessions({projects,owner,entry:"/ccc.js",hosted:() => hosted,host:async () => hosted,accounts:() => accounts as never,
+    sessions = createSessions({projects,owner,entry:"/ccc.js",hosted:() => hosted,host:async () => hosted,accounts:() => accounts as never,nameOf:() => name,
         past:pastTalks({projects,profiles:() => ["default","work"],report}),elsewhere:runningCommands(),report,
         container:(_root,cwd) => ({invocation:{} as never,containerId:"a".repeat(64),cwd})});
 });
@@ -351,4 +351,12 @@ it("reads a long prompt in one go, whatever it repeats", () => {
     for (const text of ["# " + many("\n") + "x",many("<message "),many('<message from="human">'),"x " + many("pin "),"x " + many("password "),"-u " + many("a")]) { firstName([text]); quoted(text); }
     expect(performance.now() - began).toBeLessThan(5000);
     expect(firstName(["고쳐 줘 " + many("그리고 ")])).toMatch(/^고쳐 줘 그리고 .*…$/);
+});
+
+it("goes on in a conversation with the name that CCC keeps, and with what never arrived in a session that no list has any more", async () => {
+    const id = claude(1,"고쳐 줘 (From the main conversation)"); name = "조회"; talks.set("gone",id); talks.set("other",randomUUID());
+    for (const session of ["gone","other"]) { agents.said.asked(session,false); agents.said.say(session,"w","아직"); agents.said.end(session); }
+    const next = await start({conversation:id});
+    expect(next.title).toBe("조회 · Claude 1"); expect(agents.said.read(next.id).said).toMatchObject([{id:"w",reach:"kept"}]);
+    expect(agents.said.left().map(l => l.session)).toEqual(["other",next.id]);
 });

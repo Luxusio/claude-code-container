@@ -35,6 +35,7 @@ jobs:
           - G30 G31 G32 G33 G34
           - G37 G38 G39 G43
           - G40 G41 G42 G44 G45
+          - G70 G71 G72
           - G51 G52
         include:
           - {os: windows-latest, ids: A3 A9 G35}

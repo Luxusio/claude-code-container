@@ -1,4 +1,4 @@
-// G40: a whole project at once. The main conversation gives 24 pieces of work to threads of Claude and Codex, as many at a time as may run, and the user
+// G70: a whole project at once. The main conversation gives 24 pieces of work to threads of Claude and Codex, as many at a time as may run, and the user
 // writes to those that work, that were stopped, that were closed and that are done. Every message is there once and in order, every end is told once.
 import { strict as assert } from "node:assert";
 import { delay, task, until } from "./kit.mjs";
@@ -25,7 +25,7 @@ function claude({text,results,request,use}) {
 }
 
 process.env.STAND_IN_LONG = "14000";
-await task("G40","한꺼번에 스레드 스물네 개",async t => {
+await task("G70","한꺼번에 스레드 스물네 개",async t => {
     const project = t.folder("가게 shop",{git:true,files:{"읽어보기.md":"# 가게\n"}});
     t.settleClaude(project); t.settleCodex(project);
     const server = await t.serve(project), {open} = await t.browser(), page = await open(server.url); let shots = 0;
@@ -86,7 +86,10 @@ await task("G40","한꺼번에 스레드 스물네 개",async t => {
             await show(title); await delay(300);
             const bubbles = (await its.locator(".talk-bubble").allInnerTexts()).map(b => b.trim().split("\n")[0]);
             assert.deepEqual(bubbles,said[title],title); assert.equal(await beside.getByText(/보내는 중|보내지 못했습니다|끝나면 전달|확인하지 못했습니다/).count(),0,title);
-            for (const text of said[title]) assert.equal(given(title,text),1,title + ": " + text); assert.equal(toldOf(title),1,"the ends of " + title + "\n" + reports.filter(r => r.includes(title)).join("\n"));
+            for (const text of said[title]) assert.equal(given(title,text),1,title + ": " + text);
+            // That the user closed it is news of its own. What it did after that is told if the main conversation still waits for it.
+            const ends = reports.filter(r => r.startsWith('The thread "' + title + '"')).map(r => r.includes("was closed by the user"));
+            assert.ok(title === closed ? ends.length > 0 && new Set(ends).size === ends.length : ends.length === 1,"the ends of " + title + "\n" + reports.filter(r => r.includes(title)).join("\n"));
         }
         await back(); assert.equal(await list.locator("[data-thread]").count(),24); await shot("end");
         // Those to which the user said more afterwards are at work for the user again.

@@ -16,6 +16,7 @@ import { inPage, standInPage, StandInElement } from "./helpers/page-elements.js"
 // What the user writes for an agent stays, however long it is and whatever is drawn meanwhile.
 type Field = StandInElement & {value: string; maxLength?: number; oninput(event: object): void};
 beforeEach(() => {
+    vi.stubGlobal("window",Object.assign(new EventTarget(),{setTimeout,clearTimeout}));
     standInPage();
     const create = document.createElement.bind(document);
     Object.assign(document,{activeElement:null,removeEventListener() {},createElement:(tag: string) => Object.assign(create(tag),{toggleAttribute() {}})});
@@ -151,7 +152,33 @@ it("shows how a conversation went on after its session has left the list", async
     talk.setVisible(true); talk.show({id:"s",project:"p",state:"running",refs:{runtime:"claude"}} as never,true,false,its); await settle(); expect(root.textContent).toContain("안녕");
     const later = {...its,entries:[entry("u","user","안녕"),entry("a","answer","다 했습니다")]};
     talk.show(undefined,true,false,{...its,entries:[],stale:true} as never); expect(root.textContent).toContain("안녕");
-    talk.show(undefined,true,false,{...later,stale:false} as never); expect(root.textContent).toContain("다 했습니다"); talk.dispose();
+    talk.show(undefined,true,false,{...later,stale:false,later:true} as never); expect(root.textContent).toContain("다 했습니다");
+    // It goes on elsewhere, and that is being read.
+    talk.show(undefined,true,false,{...later,stale:true,later:true} as never); expect(root.textContent).toContain("다 했습니다"); talk.dispose();
+});
+
+it("offers what never arrived although its session has left the list, and takes it back there before it is sent again", async () => {
+    const own = app(), said = {id:"w",text:"이어서 고쳐 줘",at:1,reach:"kept",project:"p",session:"gone"}, dropped = vi.fn(), say = vi.fn(async (_id: string, _text: string) => "next"), its = opened({key:"kept",say}), asked: object[] = [];
+    own.app.change = (async ({run}: {run(send: unknown): Promise<unknown>}) => ({value:await run(async (action: string, params: object) => { asked.push({action,...params}); return {taken:true}; })})) as never;
+    const talk = createTalk(own.app,{terminal() {},changed() {}}), root = inPage(talk.root);
+    talk.setVisible(true); talk.show(undefined,true,false,{...its,entries:[],later:true,stale:false,said:[said],drop:dropped} as never);
+    expect(root.textContent).toContain("앞의 일이 끊겨 보내지 않았습니다");
+    [...root.querySelectorAll("button")].find(b => b.textContent === "보내기" && b.className.includes("quiet"))!.press(); await settle(); await settle();
+    expect(asked[0]).toEqual({action:"talkUnsay",project:"p",session:"gone",requestId:"w"}); expect(dropped).toHaveBeenCalledWith("w");
+    expect(say).toHaveBeenCalledOnce(); expect(say.mock.calls[0][1]).toBe("이어서 고쳐 줘"); talk.dispose();
+});
+
+it("keeps the text when the answer to taking it back is lost, and offers it again", async () => {
+    const own = app(), said = {id:"w",text:"이어서 고쳐 줘",at:1,reach:"unsure"}; let news!: (answer: object) => void; const sent: {action: string; text?: string; requestId?: string}[] = [];
+    own.app.change = (async ({run}: {run(send: unknown): Promise<unknown>}) => ({value:await run(async (action: string, params: object) => { sent.push({action,...params}); if (action === "talkUnsay") throw new Error("lost"); })})) as never;
+    const now = {entries:[],listens:true,busy:false,entered:[]};
+    own.app.request = ((_: string, {wait}: {wait: number}) => wait ? new Promise(done => { news = done; }) : Promise.resolve({...now,state:"1",said:[said]})) as never;
+    const talk = createTalk(own.app,{terminal() {},changed() {}}), root = inPage(talk.root), again = () => [...root.querySelectorAll("button")].find(b => b.textContent === "다시 보내기")!;
+    talk.setVisible(true); talk.show({id:"lost-answer",project:"p",state:"running",refs:{runtime:"claude"}} as never,true); await settle();
+    again().press(); await settle(); news({...now,state:"2",said:[],taken:["w"]}); await settle();
+    expect(root.textContent).toContain("이어서 고쳐 줘"); expect(root.textContent).toContain("다시 보내지 못했습니다");
+    again().press(); await settle();
+    expect(sent.at(-1)).toMatchObject({action:"talkSay",text:"이어서 고쳐 줘"}); expect(sent.at(-1)!.requestId).not.toBe("w"); talk.dispose();
 });
 
 it("does not say twice what a program had entered before it ended, when the page has not read that yet", async () => {
@@ -266,14 +293,40 @@ it("shows it there after a reload too, whichever of the two is opened first", as
     type(page.field(),""); await page.kept(); expect(disk.size).toBe(0);
 });
 
-it.each(["reload","navigate"])("goes on with words that were on their way when the page ended, if the user only loaded it anew: %s", async how => {
+const onItsWay = (id: string, at: number) => ({id,text:id,at,sent:false,opens:true});
+/** Opens a page that finds words of an earlier one. `told`: what that one left in its tab when it ended, `ago` before this one began. */
+async function comesBack({told = ["첫째","둘째"],ago = 500,how = "reload",client = "tab",late = 0,cannot = undefined as string | undefined}) {
+    const kept = new Map<string,string>(told.length ? [["ccc-on-the-way",JSON.stringify({at:performance.timeOrigin - ago,ids:told})]] : []), sent: string[] = [], now = Date.now;
+    vi.stubGlobal("sessionStorage",{getItem:(k: string) => kept.get(k) ?? null,setItem:(k: string, v: string) => kept.set(k,v),removeItem:(k: string) => kept.delete(k)});
     vi.spyOn(performance,"getEntriesByType").mockReturnValue([{type:how}] as never);
+    vi.spyOn(Date,"now").mockImplementation(() => performance.timeOrigin + 1000 + late);
     try {
-        const words = (id: string, at: number) => ({id,text:id,at,sent:false,opens:true}), sent: string[] = [];
-        const page = await pages(new Map([["gone",{key:"gone",client:"tab",at:1,text:JSON.stringify(["talk new",JSON.stringify({draft:"",own:[words("둘째",2),words("첫째",1)]})])}]]))();
-        const root = page.opens(opened({key:"new",say:async (_id: string, text: string) => { sent.push(text); return "s"; }})); await settle(20);
-        expect(sent).toEqual(how === "reload" ? ["첫째","둘째"] : []); expect(root.textContent.includes("보내는 중에 페이지가 닫혔습니다")).toBe(how !== "reload");
-    } finally { vi.restoreAllMocks(); }
+        const page = await pages(new Map([["gone",{key:"gone",client,at:1,text:JSON.stringify(["talk new",JSON.stringify({draft:"",own:[onItsWay("둘째",2),onItsWay("첫째",1)]})])}]]))();
+        const root = page.opens(opened({key:"new",cannot,say:async (_id: string, text: string) => { sent.push(text); return "s"; }})); await vi.waitFor(() => { expect(root.textContent).toContain("둘째"); }); await settle(20);
+        return {sent,note:root.textContent.includes("보내는 중에 페이지가 닫혔습니다"),left:kept.size};
+    } finally { vi.restoreAllMocks(); Date.now = now; }
+}
+it("goes on with words that were on their way when the user loaded the page anew", async () => {
+    expect(await comesBack({})).toEqual({sent:["첫째","둘째"],note:false,left:0});
+    expect(await comesBack({told:["첫째"]})).toMatchObject({sent:["첫째"],note:true});
+});
+it("offers this computer only while the tool is chosen that the words are for", async () => {
+    const talk = createTalk({...app().app,change:async ({run}: Change<unknown>) => ({value:await run((() => undefined) as never),told:false})} as App,{terminal() {},changed() {}}), root = inPage(talk.root);
+    const show = (tool: string) => { talk.show(undefined,true,false,opened({key:"tools",tool,here:"여기서 실행",say:async () => { throw new RequestError("internal","x"); }})); return root.textContent.includes("여기서 실행"); };
+    talk.setVisible(true); show("claude"); type(labelled(root,"세션에 할 말"),"안녕"); labelled(root,"보내기").press(); await settle();
+    expect([show("claude"),show("codex"),show("claude")]).toEqual([true,false,true]); talk.dispose();
+});
+it("tells the next page only of what is on its way when this one ends", async () => {
+    const kept = new Map<string,string>(); vi.stubGlobal("sessionStorage",{getItem:() => null,setItem:(k: string, v: string) => kept.set(k,v),removeItem:(k: string) => kept.delete(k)});
+    let done: (session: string) => void = () => undefined; const talk = createTalk(app().app,{terminal() {},changed() {}}), root = inPage(talk.root);
+    talk.setVisible(true); talk.show(undefined,true,false,opened({key:"leaves",say:() => new Promise(next => { done = next; })}));
+    type(labelled(root,"세션에 할 말"),"안녕"); labelled(root,"보내기").press(); await settle();
+    window.dispatchEvent(new Event("pagehide")); expect([...kept.values()].map(v => (JSON.parse(v) as {ids: string[]}).ids.length)).toEqual([1]);
+    done("s"); await settle(); window.dispatchEvent(new Event("pagehide")); expect(kept.size).toBe(0); talk.dispose();
+});
+it.each<[string,Parameters<typeof comesBack>[0]]>([["the page was closed and opened later",{how:"navigate"}],["the tab was gone for a day",{ago:86_400_000}],["the page ended without a word, or another window left them",{told:[],client:"gone"}],
+    ["the user opens the conversation only later",{late:60_000}],["nothing can be said there now",{cannot:"닫혔습니다."}]])("sends no words of an earlier page without the user, and says so: %s", async (_when,given) => {
+    expect(await comesBack(given)).toMatchObject({sent:[],note:true});
 });
 
 it("does not ask to send words again that the conversation before had answered", async () => {
