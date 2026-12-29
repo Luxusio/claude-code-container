@@ -80,18 +80,20 @@ await task("G3","주변이 잘못될 때",async t => {
         const away = join(t.home,"가게 새이름");
         await t.session(page,"가게 shop","claude"); await field.waitFor(); await say("하나"); await log.getByText("답: 하나").waitFor();
         if (!goes(() => renameSync(project,away))) return t.note("Windows does not give a folder another name while a session works in it");
+        // Whatever comes after this part works in the folder that is there.
+        project = away;
         await page.getByText("폴더 없음").first().waitFor({timeout:10000});
         await say("둘"); await look("moved",5000);
         await page.locator('[data-tool="git"]').click(); await look("moved-git",2000);
         await page.getByRole("button",{name:"저장소 열기"}).first().click();
         await page.getByRole("button",{name:"새 위치 연결"}).click(); await look("moved-connect",500);
-        await page.getByLabel("새 위치").fill(away); await page.keyboard.press("Enter"); await look("moved-connected",3000);
-        const missing = page.getByText("폴더 없음").filter({visible:true});
-        assert.equal(await missing.count(),0);
-        // A panel that is covered is drawn anew once it is shown.
-        await page.locator('[data-tab="git"]').click(); await until(async () => await missing.count() === 0,"the changes know the new place",5000); await look("moved-git-again",1500); assert.equal(await missing.count(),0);
+        await page.getByLabel("새 위치").fill(away); await page.keyboard.press("Enter");
+        // Git looks first whether it is the same repository. Once the page says so, nothing on it calls the folder gone any more.
+        await page.getByText("새 위치로 연결했습니다.").waitFor({timeout:10000}); const lost = page.getByText("폴더 없음").filter({visible:true}), found = () => until(async () => await lost.count() === 0,"no sign of a lost folder",3000);
+        await found(); await look("moved-connected");
+        // The changes are behind that tab, and read the folder anew when the user goes back to them.
+        await page.locator('[data-tool="git"]').click(); await page.locator('[data-panel="git"]').getByText("변경된 파일이 없습니다").filter({visible:true}).first().waitFor({timeout:10000}); await found(); await look("moved-back-in-git");
         await t.session(page,"가게 shop","claude"); await field.waitFor(); await say("셋"); await log.getByText("답: 셋").waitFor();
-        project = away;
     });
     await part("the project folder is deleted while a session runs",async () => {
         const gone = t.folder("지울 폴더",{files:{"글.md":"하나\n"}});
