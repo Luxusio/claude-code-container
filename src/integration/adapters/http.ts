@@ -75,12 +75,15 @@ function proxyStatus(error: unknown) {
         if (status) return Number(status);
     }
 }
+/** Git and curl know them, Node.js does not. */
+const ranges = () => /\/\d/.test(process.env.NO_PROXY ?? process.env.no_proxy ?? "") ? " 회사 안의 주소라면 NO_PROXY에 범위(10.0.0.0/8) 대신 그 주소를 그대로 적고 CCC를 다시 시작하세요." : "";
 /** What the way to the service needs, such as the network of a company. Undefined: the error does not say it. */
 function passage(name: string, error: unknown, url: URL) {
     const status = proxyStatus(error), cause = causeOf(error), code = typeof cause?.code === "string" ? cause.code : "";
     const first = Array.isArray(cause?.errors) && cause.errors.length ? cause.errors[0] as Cause : cause;
     if (status === 407) return "프록시가 로그인을 요구해 " + name + "에 연결하지 못했습니다. HTTPS_PROXY에 http://사용자:비밀번호@프록시주소:포트 형식으로 넣고 CCC를 다시 시작하세요.";
-    if (status) return "프록시가 " + name + "(으)로 가는 연결을 막았습니다. 네트워크 관리자에게 이 주소를 열어 달라고 요청하세요.";
+    if (status && status >= 500) return "프록시가 " + name + "에 연결하지 못했습니다. 연결의 주소를 확인하고, 맞다면 잠시 뒤 다시 시도하세요.";
+    if (status) return "프록시가 " + name + "(으)로 가는 연결을 막았습니다. 네트워크 관리자에게 이 주소를 열어 달라고 요청하세요." + ranges();
     if (code === "CERT_HAS_EXPIRED" || code === "ERR_TLS_CERT_ALTNAME_INVALID") return name + "의 인증서가 만료되었거나 다른 주소의 것입니다. 연결의 주소를 확인하고, 맞다면 그 서버의 관리자에게 알리세요.";
     if (distrusted.test(code)) return name + "의 인증서를 확인할 수 없습니다. 회사 인증서 파일의 경로를 NODE_EXTRA_CA_CERTS에 넣고 CCC를 다시 시작하세요.";
     // It looked for another name or port than that of the service, so for the proxy.

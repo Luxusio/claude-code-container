@@ -64,13 +64,20 @@ export async function copyIntoContainer({invocation,containerId}: PreparedDocker
     if (code !== 0) throw new ServerError("attachment-undelivered","The file could not be copied into the container. Check that it still runs.");
     return [attachedInContainer,own,plainName(name)].join("/");
 }
+/** Such a name leads to nothing but a file in the folder. An earlier CCC also kept names that `plainName` changes now. */
+const isInside = (name: string) => !/^\.|[\x00-\x1f\x7f/\\:]/.test(name);
+/** The name that a copy in a container got from `plainName`, back to that of the one file in this folder. */
+function ownName(folder: string, name: string) {
+    const all = readdirSync(folder).filter(isInside);
+    return all.includes(name) ? name : all.find(other => plainName(other) === name) ?? name;
+}
 /** A file that CCC keeps for this project, by the path of any of its copies. Any other path in a conversation stays a name. */
 export function keptFile(project: string, path: string) {
-    const [own,name] = path.split(/[/\\]/).slice(-2);
-    if (!own || !name || !id.test(own) || plainName(name) !== name) return undefined;
-    const file = join(attachmentFolder(project),own,name);
+    const [own,named] = path.split(/[/\\]/).slice(-2);
+    if (!own || !named || !id.test(own) || !isInside(named)) return undefined;
+    const folder = join(attachmentFolder(project),own);
     try {
-        const stat = lstatSync(file);
+        const name = ownName(folder,named), file = join(folder,name), stat = lstatSync(file);
         return stat.isFile() && stat.size <= maxFileBytes ? {path:file,own,name,size:stat.size} : undefined;
     } catch { return undefined; }
 }

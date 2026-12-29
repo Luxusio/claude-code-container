@@ -187,8 +187,8 @@ export class Changes {
         if (event.shiftKey) return this.range(i);
         this.list.at = i;
         if (event.metaKey || event.ctrlKey) {
-            // The file whose lines are open looks picked, so the next one joins it.
-            if (!this.picked.size) for (const {id} of this.git.folder.status?.changes ?? []) if (id !== row.id && this.git.compare.showsRow(id)) this.picked.add(id);
+            // The file whose lines are open looks picked, so the next one joins it. In another part it would go the opposite way.
+            if (!this.picked.size) for (const open of this.git.folder.status?.changes ?? []) if (open.id !== row.id && partOf(open) === partOf(row) && this.git.compare.showsRow(open.id)) this.picked.add(open.id);
             if (!this.picked.delete(row.id)) this.picked.add(row.id);
             this.draw();
             return;

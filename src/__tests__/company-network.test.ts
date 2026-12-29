@@ -35,7 +35,7 @@ const slack = async () => {
 };
 
 it("asks a service through the proxy of the user, and says what the proxy wants: nothing was sent", async () => {
-    for (const [status,words] of [[407,/프록시가 로그인을 요구.*HTTPS_PROXY/],[403,/프록시가 .*막았습니다.*관리자/]] as const) {
+    for (const [status,words] of [[407,/프록시가 로그인을 요구.*HTTPS_PROXY/],[403,/프록시가 .*막았습니다.*관리자/],[502,/프록시가 .*연결하지 못했습니다.*다시 시도/]] as const) {
         const {asked,address} = await proxy(status);
         back = useProxy({HTTPS_PROXY:address});
         for (const error of [await ask(),await slack()]) {
@@ -71,7 +71,7 @@ it("keeps this computer away from the proxy, also when NO_PROXY does not name it
     for (const host of ["127.0.0.1","localhost"]) expect(await ask("http://" + host + ":" + portOf(service))).toMatchObject({value:{}});
     expect(asked).toEqual([]);
     // Git and whatever else it starts.
-    expect(env.NO_PROXY).toBe(".intra.test,127.0.0.1,::1,localhost,host.docker.internal");
+    expect(env.NO_PROXY).toBe(".intra.test,127.0.0.1,::1,[::1],localhost,host.docker.internal");
 });
 
 it("names a proxy that is not there, and leaves an address alone that Node.js cannot read", async () => {
@@ -100,4 +100,21 @@ it("reads from the words of Git what stands between here and the remote", () => 
     for (const why of ["SSL certificate problem: unable to get local issuer certificate","server certificate verification failed. CAfile: none CRLfile: none","error setting certificate file: /gone.crt"]) expect(git(why),why).toMatch(/http\.sslCAInfo/);
     for (const why of ["The requested URL returned error: 403","Could not resolve host: git.corp.test","Failed to connect to git.corp.test port 443"]) expect(git(why),why).toBeUndefined();
     expect(passageProblem("fatal: '/work/SSL certificate problem' does not appear to be a git repository")).toBeUndefined();
+});
+
+it("says that a range in NO_PROXY does not count, when the proxy refuses", async () => {
+    const {address} = await proxy(403);
+    vi.stubEnv("NO_PROXY","10.0.0.0/8");
+    back = useProxy({HTTPS_PROXY:address});
+    try { expect((await ask()).message).toContain("범위(10.0.0.0/8) 대신"); } finally { vi.unstubAllEnvs(); }
+});
+
+it("asks a server of this computer past the proxy, also by its address with colons", async () => {
+    const {asked,address} = await proxy(502), own = createServer((_,res) => { res.end("{}"); });
+    servers.push(own);
+    // A computer without IPv6 has no such address.
+    if (!await new Promise(resolve => { own.once("error",() => { resolve(false); }).listen(0,"::1",() => { resolve(true); }); })) return;
+    back = useProxy({HTTP_PROXY:address,http_proxy:address});
+    await ask("http://[::1]:" + portOf(own));
+    expect(asked).toEqual([]);
 });

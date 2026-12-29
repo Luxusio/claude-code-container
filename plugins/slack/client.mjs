@@ -21,6 +21,7 @@ function apart(error) {
     let status;
     for (let at = error?.cause, depth = 0; at && depth < 5 && !status; at = at.cause, depth++) status = /^Proxy response \((\d+)\)/.exec(at.message)?.[1];
     if (status === "407") return "프록시가 로그인을 요구합니다. HTTPS_PROXY에 http://사용자:비밀번호@프록시주소:포트 형식으로 넣고 CCC를 다시 시작하세요.";
+    if (status && status >= "500") return "프록시가 Slack에 연결하지 못했습니다. 잠시 뒤 다시 시도하세요.";
     if (status) return "프록시가 연결을 막았습니다. 네트워크 관리자에게 slack.com을 열어 달라고 요청하세요.";
     if (distrusted.test(code)) return "인증서를 확인할 수 없습니다. 회사 인증서 파일의 경로를 NODE_EXTRA_CA_CERTS에 넣고 CCC를 다시 시작하세요.";
     if (unsent.has(code)) return "네트워크 연결을 확인하세요. 프록시를 쓰면 HTTPS_PROXY의 주소도 확인하세요 (" + code + ").";

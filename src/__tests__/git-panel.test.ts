@@ -346,4 +346,7 @@ it("adds a file to the one that is open with Ctrl or the command key, and picks 
         return changes.chosen.map(r => r.id);
     };
     expect([pick("b"),pick("b","c"),pick("b","a"),pick("a")]).toEqual([["a","b"],["a","b","c"],["b"],["a"]]);
+    // Staging the picked ones would take the open one out.
+    rows[0].layer = "staged";
+    expect(pick("b")).toEqual(["b"]);
 });

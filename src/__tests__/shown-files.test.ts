@@ -1,10 +1,10 @@
 import { spawn as run } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { dropFile, keepFile, keptFile } from "../talk/adapters/attachments.js";
+import { attachmentFolder, dropFile, keepFile, keptFile } from "../talk/adapters/attachments.js";
 import { NotShown, readShown, shownStore } from "../talk/adapters/shown.js";
 import { createShown } from "../talk/application/shown.js";
 import { withFiles } from "../talk/domain/files.js";
@@ -138,4 +138,15 @@ it("tells an agent the places in words and finds them there again", () => {
     expect(said).toContain("1. [28%, 44%] 간격을 줄여 줘");
     expect(pinsIn(said)).toEqual({picture:"/shown/a/b.png",pins:[{x:28,y:44,text:"간격을 줄여 줘"},{x:0,y:100,text:"[여기]도"}]});
     expect(pinsIn(withFiles("그냥 말",["/shown/a/b.png"]))).toBeUndefined();
+});
+
+it("finds a file that an earlier CCC kept under a name that it would change now, by the name in a container too", () => {
+    for (const [name,now] of [["report~1.docx","report_1.docx"],["memo.","memo"]]) {
+        const {path,own} = keepFile(project,name,Buffer.from("A")), old = join(dirname(path),name);
+        renameSync(path,old);
+        for (const given of [name,now]) expect(keptFile(project,`/tmp/ccc-files/${own}/${given}`)).toMatchObject({path:old,name});
+    }
+    const {own} = keepFile(project,"a.txt",Buffer.from("A"),true);
+    file(join(attachmentFolder(project),"b.txt"));
+    for (const given of ["..",".","../b.txt",".unsent","b.txt"]) expect(keptFile(project,own + "/" + given)?.path).toBeUndefined();
 });
