@@ -87,18 +87,21 @@ export function claim(name: string, as = name): Promise<void> {
     if (as !== name) claims.set(as,run);
     return run;
 }
-/** Whoever kept this is gone, but the page is not. */
-export function leave(name: string) {
+/** Whoever kept this is gone, but the page is not. Returns the raw JSON value handed over, if any. */
+export function leave(name: string, owner?: object): string | undefined {
     const one = mine.get(name);
-    if (!one) return;
+    if (!one) return undefined;
     mine.delete(name);
-    left.set(name,[...left.get(name) ?? [],one]);
+    left.set(name,[...left.get(name) ?? [],owner ? {...one,owner} : one]);
+    return one.value;
 }
-/** Leaves a draft directly for whoever shows `name` now or next, without overwriting a live owner's entry in `mine`. */
-export function leaveValue(name: string, value: unknown, owner?: object) {
+/** Leaves a draft directly for whoever shows `name` now or next, without overwriting a live owner's entry in `mine`.
+ *  `onlyOwned`: only replace/remove an existing row still owned by `owner` in `left` (no-op if a live store already took it). */
+export function leaveValue(name: string, value: unknown, owner?: object, onlyOwned = false) {
     const existing = left.get(name) ?? [];
     const replaced = owner ? existing.filter(entry => entry.owner === owner) : [];
     const kept = owner ? existing.filter(entry => entry.owner !== owner) : existing;
+    if (onlyOwned && !replaced.length) return;
     for (const old of replaced) waiting.set(old.key,{at:0,text:undefined});
     if (value === undefined) {
         if (kept.length) left.set(name,kept); else left.delete(name);
@@ -109,7 +112,7 @@ export function leaveValue(name: string, value: unknown, owner?: object) {
     left.set(name,[...kept,entry]);
     put(name,entry);
     void write();
-    tell();
+    if (!onlyOwned) tell();
 }
 /** What was left for a thing that has another name now, and that nobody has looked at yet. */
 export function rename(from: string, to: string) {

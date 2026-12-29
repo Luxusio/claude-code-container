@@ -1,6 +1,6 @@
 import type { Request, Status } from "../../src/git/domain/model";
 import type { App } from "../app/contract";
-import type { MenuItem } from "../ui";
+import type { MenuItem, NoticeStep } from "../ui";
 import type { BranchActions } from "./branch-actions";
 import type { Branches } from "./branches";
 import type { Changes } from "./changes";
@@ -63,7 +63,7 @@ export interface Git {
     /** Of a change. For what only reads there is `attempt`. Routes to page toast when the user left `target`. */
     failed(error: unknown, target?: Target, what?: string, why?: string): void;
     /** Tells the user something about `target`: in-panel when looking at it, or a page notice/toast when away. */
-    tell(target: Target, what: string, text: string, options?: {kind?: "info" | "state"; open?: boolean; output?: string}): void;
+    tell(target: Target, what: string, text: string, options?: {kind?: "info" | "state"; open?: boolean; output?: string; stays?: boolean; next?: NoticeStep}): (() => void) | undefined;
     /** Reads something for the shown folder. A failure is shown with a way to read it again, by default the same `work`.
      *  `current` tells the work whether its answer still counts: nobody asked for the same again, and the user did not turn to
      *  something else than `choice`, by default the folder. False if it is still wanted and missing. */

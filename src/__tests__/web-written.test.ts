@@ -196,3 +196,60 @@ it("asks for the same with the same id after the page ended before the answer", 
     expect(ids[1]).toBe(ids[0]);
     expect(ids[2]).not.toBe(ids[0]);
 });
+
+it("keeps single handed-over draft on disk and drops forgotten one across reload after end() (R5 M6)", async () => {
+    // 1) Next message typed before tab closed survives reload once (never doubled).
+    const one = await tab("one");
+    one.drafts.set("a",{text:"다음 글"});
+    one.drafts.end();
+    expect(one.drafts.known("a")?.text).toBe("다음 글");
+    await crash();
+    const two = await tab("two");
+    expect(await two.shows("a")).toBe("다음 글");
+    two.drafts.end();
+    await crash();
+
+    // 2) Committed message forgotten after end() is removed from disk too (never comes back doubled).
+    const three = await tab("three");
+    three.drafts.set("b",{text:"dritter"});
+    three.drafts.end();
+    if (three.drafts.known("b")?.text === "dritter") three.drafts.forget("b");
+    await crash();
+    expect(await (await tab("four")).shows("b")).toBe("");
+});
+
+it("persists in-place draft mutations saved after end() across reload without disturbing untouched entries (R5 M7)", async () => {
+    const one = await tab("one");
+    const makeNotes = (create: typeof one.createDrafts) => create<{notes: Record<string,string[]>}>({
+        fresh:() => ({notes:{}}),
+        written:d => Object.keys(d.notes).length > 0,
+        join:(a,b) => ({notes:{...a.notes,...b.notes}}),
+        kept:{name:"review",out:d => Object.keys(d.notes).length ? d.notes : undefined,in:v => ({notes:v as Record<string,string[]>})},
+    });
+    const review = makeNotes(one.createDrafts);
+    review.of("repo").notes["f1"] = ["고쳐 주세요"];
+    review.of("repo").notes["f2"] = ["남겨 둘 메모"];
+    review.save();
+    await settled();
+    review.end();
+
+    // In-place mutation + save() after end() (like Review.setNotes when messageSend finishes after Git tab closed).
+    const held = review.known("repo")!;
+    delete held.notes["f1"];
+    review.save();
+    await crash();
+
+    const two = await tab("two");
+    const reopened = makeNotes(two.createDrafts);
+    const loaded = await reopened.fetched("repo");
+    expect(loaded?.notes).toEqual({f2:["남겨 둘 메모"]});
+
+    // Deleting the last remaining note in-place + save() after end() clears disk completely.
+    reopened.end();
+    delete reopened.known("repo")!.notes["f2"];
+    reopened.save();
+    await crash();
+
+    const three = await tab("three");
+    expect(await makeNotes(three.createDrafts).fetched("repo")).toBeUndefined();
+});

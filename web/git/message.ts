@@ -77,6 +77,17 @@ export class Message {
         if (stays) this.standing = {about,show};
         show();
     }
+    /** Keeps a state notice visible until closed, surviving poll failures, reconnects, and folder switches. */
+    keep(text: string, next?: More["next"]) {
+        const close = () => this.held(() => {
+            one.remove();
+            this.returned.hidden = !this.returned.childElementCount;
+        });
+        const one = h("div",{},notice({kind:"state",text},{close,next}));
+        this.returned.prepend(one);
+        this.returned.hidden = false;
+        return close;
+    }
     /** Hands back what the user wrote, with the reason. This is the last place that has it. */
     giveBack(text: string, words: string) {
         // It was said that this edit cannot be saved, and now it is here.

@@ -1,6 +1,5 @@
 import type { CommitDetail, Row, Status } from "../../src/git/domain/model";
 import { createTexts } from "../app/drafts";
-import { explain } from "../app/errors";
 import { button, checkbox, h, iconButton, setButton, textarea } from "../ui";
 import { isPartial, isWork } from "./facts";
 import { ignoredOnUnstage, listFiles, maybeDone, type Target } from "./folder";
@@ -180,14 +179,10 @@ export class CommitBox {
                     restored = true;
                     restoreFailed = !await this.unstageMatching(r => r.layer === "staged" && fresh.has(r.path),target,false);
                 }
+                this.git.failed(error,target,"변경 저장");
                 if (restoreFailed) {
-                    const note = (staged ? "다음 파일이 스테이징된 상태로 남아 있습니다: " : "다음 파일이 스테이징된 상태로 남아 있을 수 있습니다: ")
-                        + listFiles(fresh) + ". Git 전체 보기에서 스테이징 상태를 확인하세요.";
-                    const base = explain(error)?.text;
-                    if (base) this.git.failed(error,target,"변경 저장",base + " " + note);
-                    else this.git.tell(target,"스테이징 해제",note);
-                } else {
-                    this.git.failed(error,target,"변경 저장");
+                    const affected = new Set(fresh);
+                    this.reportLeftStaged(target,affected,!staged,() => this.unstageMatching(r => r.layer === "staged" && affected.has(r.path),target,true));
                 }
                 return undefined;
             } finally {
@@ -200,17 +195,30 @@ export class CommitBox {
         // Something that was not in the list has to be read first.
         await this.commit(current.changes.some(r => r.layer === "staged" && !paths.has(r.path)),{
             asked,status:current,target,place,message,amend:false,full:false,
-            ended:lost => unsure || lost ? undefined : this.unstage(own,target),
+            ended:lost => unsure || lost ? undefined : this.unstage(own,target,new Set(fresh)),
             onDone:() => { own.clear(); },
             onLost:() => { unsure = true; },
         });
     }
+    /** Reports files left staged in a persistent notice with a one-click unstage recovery button. */
+    private reportLeftStaged(target: Target, affected: Set<string>, uncertain: boolean, retry: () => Promise<boolean>) {
+        const note = (uncertain ? "다음 파일이 스테이징된 상태로 남아 있을 수 있습니다: " : "다음 파일이 스테이징된 상태로 남아 있습니다: ")
+            + listFiles(affected) + ". Git 전체 보기에서 스테이징 상태를 확인하세요.";
+        let busy = false, dismiss: (() => void) | undefined;
+        dismiss = this.git.tell(target,"스테이징 해제",note,{stays:true,next:{label:"스테이징 해제",run:async () => {
+            if (busy) return;
+            busy = true;
+            try { if (await retry()) dismiss?.(); }
+            finally { busy = false; }
+        }}});
+    }
     /** Who does not see what is staged must not leave anything there. `own`: what was staged only for a save that did not happen. */
-    private unstage(own: Map<string,string>, target: Target) {
-        if (!own.size) return Promise.resolve();
+    private async unstage(own: Map<string,string>, target: Target, files: Set<string>) {
+        if (!own.size) return;
         const putBack = new Map(own);
         own.clear();
-        return this.unstageMatching(r => putBack.get(r.id) === r.seen,target,true);
+        const ok = await this.unstageMatching(r => putBack.get(r.id) === r.seen,target,false);
+        if (!ok) this.reportLeftStaged(target,files,false,() => this.unstageMatching(r => putBack.get(r.id) === r.seen,target,true));
     }
     private async unstageMatching(match: (row: Row) => boolean, target: Target, report: boolean): Promise<boolean> {
         const {folder} = this.git;

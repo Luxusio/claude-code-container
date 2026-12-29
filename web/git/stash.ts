@@ -1,5 +1,4 @@
 import type { Row, Stash, Status } from "../../src/git/domain/model";
-import { explain } from "../app/errors";
 import { checkbox, field, input, type MenuItem } from "../ui";
 import { ignoredOnUnstage, listFiles, maybeDone } from "./folder";
 import type { Git } from "./git";
@@ -47,6 +46,17 @@ export class Stashes {
             },target);
             return ok;
         };
+        const reportUnstaged = (affected: Set<string>, uncertain: boolean, retry: () => Promise<boolean>) => {
+            const note = (uncertain ? "다음 파일의 스테이징이 해제됐을 수 있습니다: " : "다음 파일의 스테이징이 해제된 상태입니다: ")
+                + listFiles(affected) + ". 스테이징 상태를 확인하세요.";
+            let busy = false, dismiss: (() => void) | undefined;
+            dismiss = git.tell(target,"스테이징 복구",note,{stays:true,next:{label:"다시 스테이징",run:async () => {
+                if (busy) return;
+                busy = true;
+                try { if (await retry()) dismiss?.(); }
+                finally { busy = false; }
+            }}});
+        };
         /** What had to leave the stage only for this, as it is since then. */
         let away = new Map<string,string>(), names = new Set<string>(), unstaged = false, restored = false;
         type Prep = {stop: string} | {status: Status; away: Map<string,string>};
@@ -81,14 +91,10 @@ export class Stashes {
                     restored = true;
                     restoreFailed = !await restore(r => names.has(r.path) && r.layer !== "staged",false);
                 }
+                git.failed(error,target,what);
                 if (restoreFailed) {
-                    const note = (unstaged ? "다음 파일의 스테이징이 해제된 상태입니다: " : "다음 파일의 스테이징이 해제됐을 수 있습니다: ")
-                        + listFiles(names) + ". 스테이징 상태를 확인하세요.";
-                    const base = explain(error)?.text;
-                    if (base) git.failed(error,target,what,base + " " + note);
-                    else git.tell(target,"스테이징 복구",note);
-                } else {
-                    git.failed(error,target,what);
+                    const affected = new Set(names);
+                    reportUnstaged(affected,!unstaged,() => restore(r => affected.has(r.path) && r.layer !== "staged",true));
                 }
                 return undefined;
             } finally {
@@ -96,15 +102,16 @@ export class Stashes {
             }
         },target);
         if (!prep) return;
-        if ("stop" in prep) return git.tell(target,what,prep.stop);
+        if ("stop" in prep) return void git.tell(target,what,prep.stop);
         const status = prep.status;
         away = prep.away;
         /** Puts them there again, except what somebody has changed meanwhile. Runs even if the user left or hid the panel. */
         const ended = async () => {
             if (!away.size) return;
-            const putBack = away;
+            const putBack = away, affected = new Set(names);
             away = new Map();
-            await restore(r => putBack.get(r.id) === r.seen,true);
+            const ok = await restore(r => putBack.get(r.id) === r.seen,false);
+            if (!ok) reportUnstaged(affected,false,() => restore(r => putBack.get(r.id) === r.seen,true));
         };
         const rows = of(status).filter(r => r.layer !== "conflict");
         if (!rows.length) return ended();

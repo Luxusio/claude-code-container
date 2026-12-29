@@ -61,6 +61,38 @@ it("hands over words written via set() after end() to the next and already-open 
     fourth.end();
 });
 
+it("does not double or resurrect handed-over drafts when known()/forget()/set() run after end() (R5 M6)", () => {
+    // Case 1: user typed next commit message during commit, closed Git tab, commit completes with old message -> next message stays single and available to reopened tab.
+    const first = createTexts("commit-r5-m6-a");
+    first.set("repo","다음 글");
+    first.end();
+    expect(first.known("repo")).toBe("다음 글");
+    if (first.known("repo") === "dritter") first.forget("repo");
+    const second = createTexts("commit-r5-m6-a");
+    expect(second.known("repo")).toBe("다음 글");
+    second.end();
+
+    // Case 2: user did not type new words, closed Git tab, commit completes with "dritter" -> forget() drops handed-over row so reopened tab is empty.
+    const third = createTexts("commit-r5-m6-b");
+    third.set("repo","dritter");
+    third.end();
+    expect(third.known("repo")).toBe("dritter");
+    third.forget("repo");
+    const fourth = createTexts("commit-r5-m6-b");
+    expect(fourth.known("repo")).toBeUndefined();
+    fourth.end();
+
+    // Case 3: Messages.sent updates/clears after end() without doubling in an already-open successor panel.
+    const msgA = createTexts("msg-r5-m6-c");
+    msgA.set("s1","보낸 말");
+    msgA.end();
+    expect(msgA.known("s1")).toBe("보낸 말");
+    msgA.forget("s1");
+    const msgB = createTexts("msg-r5-m6-c");
+    expect(msgB.known("s1")).toBeUndefined();
+    msgB.end();
+});
+
 const lost = () => new RequestError("unconfirmed","",undefined,{kind:"unsure"}), offline = () => new RequestError("offline",""), refused = () => new RequestError("refused","");
 /** Asks for each of these in turn, and answers the numbers of the ids that were sent. */
 async function ids(asks: [meaning: unknown, end?: () => Error][]) {

@@ -693,16 +693,12 @@ it("reports affected files when staging restore fails during server restart in s
             ask:vi.fn(),
         };
         await new Stashes(git as unknown as Git).takeBack([aUnstaged]);
-        if (!alreadyTold) {
-            expect(failedCalls).toHaveLength(1);
-            expect(String(failedCalls[0][3])).toContain("b.txt");
-            expect(String(failedCalls[0][3])).toContain("스테이징이 해제된 상태입니다");
-        } else {
-            expect(tellCalls).toHaveLength(1);
-            expect(tellCalls[0][1]).toBe("스테이징 복구");
-            expect(String(tellCalls[0][2])).toContain("b.txt");
-            expect(String(tellCalls[0][2])).toContain("스테이징이 해제된 상태입니다");
-        }
+        expect(failedCalls).toHaveLength(1);
+        expect(tellCalls).toHaveLength(1);
+        expect(tellCalls[0][1]).toBe("스테이징 복구");
+        expect(String(tellCalls[0][2])).toContain("b.txt");
+        expect(String(tellCalls[0][2])).toContain("스테이징이 해제된 상태입니다");
+        expect(tellCalls[0][3]).toMatchObject({stays:true,next:{label:"다시 스테이징"}});
     }
 
     // 2) commit.save (simple view): stage a.txt succeeds, post-stage gitStatus fails offline, restore unstageMatching gitStatus also fails offline.
@@ -749,17 +745,73 @@ it("reports affected files when staging restore fails during server restart in s
         (box as unknown as {message: HTMLTextAreaElement}).message.value = "저장";
         await (box as unknown as {save(): Promise<void>}).save();
         box.end();
-        if (!alreadyTold) {
-            expect(failedCalls).toHaveLength(1);
-            expect(String(failedCalls[0][3])).toContain("a.txt");
-            expect(String(failedCalls[0][3])).toContain("스테이징된 상태로 남아 있습니다");
-        } else {
-            expect(tellCalls).toHaveLength(1);
-            expect(tellCalls[0][1]).toBe("스테이징 해제");
-            expect(String(tellCalls[0][2])).toContain("a.txt");
-            expect(String(tellCalls[0][2])).toContain("스테이징된 상태로 남아 있습니다");
-        }
+        expect(failedCalls).toHaveLength(1);
+        expect(tellCalls).toHaveLength(1);
+        expect(tellCalls[0][1]).toBe("스테이징 해제");
+        expect(String(tellCalls[0][2])).toContain("a.txt");
+        expect(String(tellCalls[0][2])).toContain("스테이징된 상태로 남아 있습니다");
+        expect(tellCalls[0][3]).toMatchObject({stays:true,next:{label:"스테이징 해제"}});
     }
+});
+
+it("keeps recovery notice in message.returned across offline poll errors and reconnect until recovery succeeds (R5 M8)", async () => {
+    vi.stubGlobal("HTMLElement",StandInElement);
+    vi.stubGlobal("ResizeObserver",class { observe() {} disconnect() {} });
+    vi.stubGlobal("cancelAnimationFrame",() => undefined);
+    vi.stubGlobal("window",{setTimeout:() => 0});
+    Object.assign(document,{removeEventListener:() => undefined});
+    Object.defineProperty(StandInElement.prototype,"removeEventListener",{value:() => undefined,configurable:true,writable:true});
+    const app = {
+        request:async () => ({}),
+        change:async () => ({value:{},told:false}),
+        onEvents:() => () => undefined,
+        failed:vi.fn(),
+        say:vi.fn(),
+        open:vi.fn(),
+    } as unknown as App;
+    const root = document.createElement("div");
+    Object.assign(root,{prepend:(...nodes: Node[]) => root.append(...nodes)});
+    const panel = mountGitPanel(root,app,{project:"p",checkout:"c"}) as unknown as {
+        folder: Folder;
+        message: {root: StandInElement; returned: StandInElement; fail(e: unknown, o?: object): void; done(about: string): void; clear(): void};
+        setVisible(v: boolean): void;
+        tell(target: {project: string; checkout: string}, what: string, text: string, opts?: object): (() => void) | undefined;
+        dispose(): void;
+    };
+    const target = {project:"p",checkout:"c"};
+    panel.folder.checkout = "c";
+    panel.folder.status = state("s",{head:"1".repeat(40)});
+    Object.assign(panel.message.returned,{prepend:(...nodes: Node[]) => panel.message.returned.append(...nodes)});
+    Object.defineProperty(panel.message.returned,"childElementCount",{get:() => panel.message.returned.children.length,configurable:true});
+    panel.setVisible(true);
+    let online = false;
+    let close: (() => void) | undefined;
+    close = panel.tell(target,"스테이징 복구","다음 파일의 스테이징이 해제된 상태입니다: b.txt. 스테이징 상태를 확인하세요.",{
+        stays:true,
+        next:{label:"다시 스테이징",run:async () => { if (online) close?.(); }},
+    });
+    expect(panel.message.returned.hidden).toBe(false);
+    expect(panel.message.returned.textContent).toContain("b.txt");
+
+    // Simulate offline poll failure -> reconnect done("state") -> clear(): persistent recovery notice MUST survive!
+    panel.message.fail(new RequestError("offline","offline",undefined,{kind:"outside"}),{about:"state"});
+    panel.message.done("state");
+    panel.message.clear();
+    expect(panel.message.returned.hidden).toBe(false);
+    expect(panel.message.returned.textContent).toContain("b.txt");
+
+    // Clicking recovery while offline leaves notice visible.
+    const retryBtn = panel.message.returned.all.find(e => e.tag === "button" && e.textContent === "다시 스테이징")!;
+    retryBtn.press();
+    await new Promise(done => setTimeout(done,10));
+    expect(panel.message.returned.hidden).toBe(false);
+
+    // Once back online, clicking recovery succeeds and dismisses the persistent notice!
+    online = true;
+    retryBtn.press();
+    await new Promise(done => setTimeout(done,10));
+    expect(panel.message.returned.hidden).toBe(true);
+    panel.dispose();
 });
 
 it("marks the commit area with data-clear and relocates shifted uncommitted review remarks by matching line code (R4 L10 & L11)", () => {

@@ -228,18 +228,29 @@ class GitPanel implements Panel, Git {
     private openGit(target: Target): NoticeStep {
         return {label:"Git 열기",run:() => this.app.open("git",{project:target.project,checkout:target.checkout})};
     }
-    tell(target: Target, what: string, text: string, {kind = "state",open = kind === "state",output}: {kind?: "info" | "state"; open?: boolean; output?: string} = {}) {
-        if (this.folder.isShown(target)) return void this.message.say(text,{kind,output});
+    tell(target: Target, what: string, text: string, {kind = "state",open = kind === "state",output,stays = false,next:step}: {kind?: "info" | "state"; open?: boolean; output?: string; stays?: boolean; next?: NoticeStep} = {}) {
+        if (this.folder.isShown(target)) {
+            if (stays) {
+                const shownText = this.folder.repositories.length > 1 && target.name ? `‘${target.name}’ 저장소: ${text}` : text;
+                return this.message.keep(shownText,step);
+            }
+            this.message.say(text,{kind,output,next:step});
+            return undefined;
+        }
         const full = this.folder.about(what,target) + ": " + text;
-        if (kind === "info" && !open && !output) return void this.app.say(full);
+        if (kind === "info" && !open && !output && !step && !stays) { this.app.say(full); return undefined; }
         let close: () => void = () => undefined;
-        const next = open ? {label:"Git 열기",run:() => {
-            if (!leaveDialog(made)) return;
-            close();
-            this.app.open("git",{project:target.project,checkout:target.checkout});
-        }} : undefined;
-        const made: HTMLElement = notice({kind,text:full,...(output ? {output} : {})},{next});
-        close = toast(made,{stay:true,...(output ? {} : {key:"git:" + target.project + ":" + target.checkout + ":" + what})});
+        const steps: NoticeStep[] = [
+            ...(step ? [step] : []),
+            ...(open ? [{label:"Git 열기",run:() => {
+                if (!leaveDialog(made)) return;
+                close();
+                this.app.open("git",{project:target.project,checkout:target.checkout});
+            }}] : []),
+        ];
+        const made: HTMLElement = notice({kind,text:full,...(output ? {output} : {})},{next:steps});
+        close = toast(made,{stay:true,...(output || stays ? {} : {key:"git:" + target.project + ":" + target.checkout + ":" + what})});
+        return close;
     }
     private needConfirm(target: Target, what: string, asked: DirectResult) {
         const text = asked.text ? asked.text.replace(/이 창을 닫고 /g,"")
@@ -353,7 +364,7 @@ class GitPanel implements Panel, Git {
         let told = false, unsure = false, toldError = false;
         if (options.quick && folder.isBusy(target)) {
             await options.ended?.(false);
-            return this.tell(target,what,"다른 변경을 처리하는 중입니다. 끝난 뒤 다시 누르세요.",{kind:"info",open:false});
+            return void this.tell(target,what,"다른 변경을 처리하는 중입니다. 끝난 뒤 다시 누르세요.",{kind:"info",open:false});
         }
         // Not what is said while it runs, for example that another click has to wait.
         const settled = this.message.present(), pressed = document.activeElement, goOn = pressed instanceof HTMLElement && pressed !== document.body ? this.returning(pressed) : undefined;
