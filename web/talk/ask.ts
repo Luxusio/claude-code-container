@@ -65,9 +65,9 @@ export function askCard(ask: Ask, acts: Acts) {
         if (await acts.decide(allow,answers)) { shown.delete(ask.id); return drafts.forget(ask.id); }
         for (const one of deciding) setButton(one,{busy:false});
     }
-    if (!ask.choices) deciding.push(button("허락",() => { void decide(true); },{kind:"main"}),button("거절",() => { void decide(false); }));
+    if (!ask.choices?.length) deciding.push(button("허락",() => { void decide(true); },{kind:"main"}),button("거절",() => { void decide(false); }));
     const runs = commands.test(ask.tool), about = [!runs && verbOf(ask.tool),!runs && ask.tool.startsWith("mcp__") && ask.tool,ask.about.description].filter(Boolean).join(" · ");
-    if (!ask.choices) return h("div",{class:"ui-group talk-ask",data:{ask:ask.id}},h("div",{class:"talk-why"},h("strong",{},runs ? "이 명령을 실행할까요?" : "허락할까요?"),!!about && h("p",{class:"ui-quiet"},about)),...given(ask.about),
+    if (!ask.choices?.length) return h("div",{class:"ui-group talk-ask",data:{ask:ask.id}},h("div",{class:"talk-why"},h("strong",{},runs ? "이 명령을 실행할까요?" : "허락할까요?"),!!about && h("p",{class:"ui-quiet"},about)),...given(ask.about),
         ask.cut && h("p",{class:"ui-quiet"},"여기 보이는 것이 전부가 아닙니다. 전체 내용은 터미널에서 확인하세요."),
         h("div",{class:"ui-row"},...deciding,more));
     const picked = new Map<string,Set<string>>(), own = new Map<string,HTMLInputElement>(), fills: (() => void)[] = [];

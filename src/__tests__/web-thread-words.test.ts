@@ -31,6 +31,7 @@ it("leads from the main conversation to a thread that has another name by now", 
 it("takes words for Antigravity only while no terminal has its conversation", () => {
     const of = (more: Partial<ShownThread>) => { const t = thread({tool:"antigravity",...more}); return [isAsked(t),talksHere(t)]; };
     expect([of({}),of({runs:true,asked:true}),of({runs:true})]).toEqual([[true,true],[true,true],[false,false]]);
+    expect(lineOf(thread({state:"waiting",asks:[{id:"a",tool:"AskUserQuestion",about:{},choices:[]}]}))).toBe("허락을 기다립니다");
 });
 
 async function projectPage(threads: ShownThread[], more: {session?: object; send?(action: string): Promise<unknown>; talk?(): Promise<unknown>} = {}) {

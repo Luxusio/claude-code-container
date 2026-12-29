@@ -39,7 +39,7 @@ export const groups = (threads: readonly ShownThread[]) => (["waiting","working"
 });
 /** One line below the title. */
 export function lineOf({state,text,why,asks,words,app,unopenable,failed,cut}: ShownThread) {
-    if (state === "waiting") return text ?? (asks?.length ? asks[0].choices?.[0].question ?? "허락을 기다립니다" : why === "stuck" ? "막혔습니다" : "답을 기다립니다");
+    if (state === "waiting") return text ?? (asks?.length ? asks[0].choices?.[0]?.question ?? "허락을 기다립니다" : why === "stuck" ? "막혔습니다" : "답을 기다립니다");
     if (state === "working") return text ?? "일하는 중";
     if (text) return text;
     if (failed) return "답하지 못했습니다. 터미널에서 이어가면 까닭을 볼 수 있습니다.";

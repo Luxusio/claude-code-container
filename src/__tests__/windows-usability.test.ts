@@ -64,6 +64,13 @@ describe("the text of an agent", () => {
         for (const text of ["list[0](a.b)","[ ](x)","[누르기](javascript:alert.call)","[할 일](나중에)"]) expect(plain(text)).toBe(text);
         expect(links("[예산안](예산안.xlsx)")).toEqual([]);
     });
+    it("drops the leading bang of web image syntax without eating sentence exclamation marks", () => {
+        const plain = (text: string) => texts(text,"p")[0];
+        expect(plain("![예시](https://example.com/a.png)")).toBe("예시");
+        expect(links("![예시](https://example.com/a.png)")).toEqual([["예시","https://example.com/a.png"]]);
+        expect(plain("봤어![링크](https://example.com)")).toBe("봤어!링크");
+        expect(links("봤어![링크](https://example.com)")).toEqual([["링크","https://example.com"]]);
+    });
     it("shows a fence within one line as code, and goes on behind it", () => {
         expect(texts("```npm test```\n\n**다음**","code")).toEqual(["npm test"]);
         expect(texts("```npm test```\n\n**다음**","strong")).toEqual(["다음"]);

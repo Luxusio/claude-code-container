@@ -1,5 +1,5 @@
 import "./panel.css";
-import type { App, Panel, Send } from "../app/contract";
+import { RequestError, type App, type Panel, type Send } from "../app/contract";
 import { arrange, setText } from "../app/dom";
 import { createTexts, joinTexts } from "../app/drafts";
 import { isSafe, keep, leave, onLeft, take } from "../app/written";
@@ -32,10 +32,12 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
     let behind = false;
 
     let known: Entry[] = [], more = false, work: Record<string,Going> = {}, rules: Record<string,boolean> = {}, names = new Map<string,string>();
-    let visible = false, busy = false, loading = false, calm = true, told = "";
+    let visible = false, disposed = false, busy = false, writing = false, loading = false, calm = true, told = "";
+    let deferredCard: HTMLElement | undefined;
+    const closed = new AbortController();
     /** How far the user had read when they came. It stays while they look, although CCC knows by then that they saw the rest. */
     let came: {seen?: string; text: string} | undefined;
-    let found: Page | undefined;
+    let found: Page | undefined, searchScroll: "top" | "end" | undefined;
     const sending = new Map<string,{text: string; at: number; failed?: string; next?: Next; /** The server has taken it. */ arrived?: true}>(), cards = new Map<string,{key: string; element: HTMLElement}>(), written = createTexts("assistant-answer",(_,id) => { cards.delete(id); draw(); });
     const title = h("h2",{}), status = h("span",{class:"talk-status",attrs:{role:"status"}}), missed = h("p",{class:"ui-quiet",hidden:true}), problem = h("div");
     const log = h("div",{class:"talk-log",tabIndex:0,attrs:{role:"log","aria-label":"메인 에이전트와 나눈 대화"}});
@@ -112,11 +114,12 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         busy = true;
         draw();
         try { await app.change({about:"메인 에이전트 " + about,done:() => undefined,run:send => reader.during(() => run(send))}); }
-        catch (error) { app.failed(error,{about:"‘" + about + "’:",check:reader.refresh}); }
-        finally { busy = false; draw(); }
+        catch (error) { if (!disposed) app.failed(error,{about:"‘" + about + "’:",check:reader.refresh}); }
+        finally { busy = false; if (!disposed) draw(); }
     }
     /** What is typed or on its way outlives the page. */
     function save() {
+        if (disposed) return;
         const own = [...sending].filter(([,s]) => !s.arrived).map(([id,{text,at,failed}]) => ({id,text,at,failed}));
         keep("assistant",field.value.trim() || own.length ? {draft:field.value,own} : undefined);
     }
@@ -137,21 +140,26 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
     }
     async function write() {
         const text = field.value.trim();
-        if (!text || !over.hidden || !reader.value()) return;
-        if (!reader.value()!.agreed && !await app.confirm({title:"메인 에이전트를 시작할까요?",action:"시작",
-            text:"이 컴퓨터에 로그인된 Claude Code가 답합니다. 부탁한 일을 하려고 세션을 스스로 열고 메시지를 보내며, 그만큼 Claude 사용량을 씁니다.\n"
-                + "파일을 직접 고치거나 명령을 실행하지는 않습니다. 그 일은 맡은 세션이 각 프로젝트의 설정대로 합니다."})) return;
-        // What was typed meanwhile stays.
-        if (field.value.trim() === text) field.value = "";
-        changed();
-        find(false);
-        if (behind) aside?.open();
-        if (came) came = {text:""};
-        await say(crypto.randomUUID(),text);
+        if (writing || disposed || !text || !over.hidden || !reader.value()) return;
+        writing = true;
+        try {
+            if (!reader.value()!.agreed && !await app.confirm({title:"메인 에이전트를 시작할까요?",action:"시작",signal:closed.signal,
+                text:"이 컴퓨터에 로그인된 Claude Code가 답합니다. 부탁한 일을 하려고 세션을 스스로 열고 메시지를 보내며, 그만큼 Claude 사용량을 씁니다.\n"
+                    + "파일을 직접 고치거나 명령을 실행하지는 않습니다. 그 일은 맡은 세션이 각 프로젝트의 설정대로 합니다."})) return;
+            if (disposed) return;
+            // What was typed meanwhile stays.
+            if (field.value.trim() === text) field.value = "";
+            changed();
+            find(false);
+            if (behind) aside?.open();
+            if (came) came = {text:""};
+            await say(crypto.randomUUID(),text);
+        } finally { writing = false; }
     }
     /** The same ID is the same message, so sending it again never makes two of it. */
     async function say(id: string, text: string) {
-        sending.set(id,{text,at:Date.now()});
+        const startedAt = sending.get(id)?.at ?? Date.now();
+        sending.set(id,{text,at:startedAt});
         save();
         draw(true);
         try {
@@ -164,31 +172,36 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
             })});
         } catch (error) {
             // It is said at the message itself.
-            const {text:why = "",next} = explain(error) ?? {};
-            if (sending.has(id)) sending.set(id,{text,at:Date.now(),failed:"보내지 못했습니다. " + why,...(next ? {next} : {})});
+            const shown = explain(error);
+            const failed = error instanceof RequestError && error.code === "aborted" ? "보내지 않았습니다."
+                : shown?.kind === "unsure" ? "전달됐는지 확인하지 못했습니다. 다시 보내도 두 번 전달되지 않습니다."
+                : "보내지 못했습니다. " + (shown?.text || "연결 상태를 확인한 뒤 다시 보내세요.");
+            if (sending.has(id)) sending.set(id,{text,at:startedAt,failed,...(shown?.next ? {next:shown.next} : {})});
+            if (disposed) return;
             save();
             draw();
         }
     }
     async function loadOlder() {
-        if (loading || !more || !known.length || !visible) return;
+        if (loading || disposed || !more || !known.length || !visible) return;
         loading = true;
         setButton(older,{busy:true});
         try {
             const first = known[0].id, page = await app.request<Page>("assistantRead",{before:first});
-            if (known[0]?.id !== first) return;
+            if (disposed || known[0]?.id !== first) return;
             known = [...page.entries,...known];
             work = {...page.work,...work};
             rules = {...page.rules,...rules};
             more = page.more;
             draw();
-        } catch (error) { app.failed(error); }
-        finally { loading = false; setButton(older,{busy:false}); }
+        } catch (error) { if (!disposed) app.failed(error); }
+        finally { loading = false; if (!disposed) setButton(older,{busy:false}); }
     }
     function find(open: boolean) {
         if (search.hidden !== open) return;
         search.hidden = !open;
         found = undefined;
+        searchScroll = undefined;
         words.value = "";
         finder.setAttribute("aria-expanded",String(open));
         draw(!open);
@@ -198,11 +211,14 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         const wanted = words.value.trim();
         try {
             const page = wanted ? await app.request<Page>("assistantSearch",{words:wanted}) : undefined;
-            if (words.value.trim() !== wanted || search.hidden) return;
+            if (disposed || words.value.trim() !== wanted || search.hidden) return;
             found = page;
+            searchScroll = found ? "top" : "end";
             draw();
-            log.scrollTop = found ? 0 : log.scrollHeight;
-        } catch (error) { app.failed(error); }
+        } catch (error) {
+            if (disposed || words.value.trim() !== wanted || search.hidden) return;
+            app.failed(error);
+        }
     }
     const isAtEnd = () => log.scrollHeight - log.scrollTop - log.clientHeight < 40;
     function around(entry: Entry, isLast: boolean, going = work, on = rules): Around {
@@ -214,6 +230,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
     }
     /** What did not change stays in place, with the focus and with what was typed there. `toEnd`: the user did something at the end. */
     function draw(toEnd = false) {
+        if (disposed) return;
         const now = reader.value();
         // A card that is made anew under a press never gets its click.
         if (!now || pressed() && !toEnd) return;
@@ -235,9 +252,14 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         // The page changes above what the user reads when earlier entries come, so the same line stays where it is.
         const stick = toEnd || !log.childElementCount || isAtEnd(), below = log.scrollHeight - log.scrollTop, grew = !!all.length && !!told && all[0].id !== told;
         told = all[0]?.id ?? "";
-        const wanted: HTMLElement[] = [], used = new Set<string>();
-        const put = (id: string, key: string, make: () => HTMLElement) => {
-            if (cards.get(id)?.key !== key) cards.set(id,{key,element:make()});
+        const wanted: HTMLElement[] = [], used = new Set<string>(), focused = document.activeElement;
+        const put = (id: string, key: string, make: () => HTMLElement, keepTyping = false) => {
+            const prev = cards.get(id);
+            if (prev?.key !== key) {
+                // Keep an inline question/offer card intact while the user is working inside it.
+                if (keepTyping && prev && focused && prev.element.contains(focused)) deferredCard = prev.element;
+                else cards.set(id,{key,element:make()});
+            }
             used.add(id);
             const {element} = cards.get(id)!;
             holdAsked(element,busy);
@@ -246,7 +268,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         const mark = (id: string, text: string) => put(id,text,() => h("div",{class:"talk-mark"},text));
         if (found) {
             if (!found.entries.length) put("none","",() => h("p",{class:"ui-quiet"},"찾는 말이 없습니다."));
-            for (const e of [...found.entries].reverse()) { const a = around(e,false,found.work,found.rules); put("found:" + e.id,JSON.stringify([e,a]),() => result(e,a,acts)); }
+            for (const e of [...found.entries].reverse()) { const a = around(e,false,found.work,found.rules); put("found:" + e.id,JSON.stringify([e,a]),() => result(e,a,acts),isAsked(e)); }
         } else {
             if (more) wanted.push(older);
             let last = "";
@@ -258,7 +280,7 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
                 if (date !== last) mark("day:" + e.id,date);
                 last = date;
                 const a = around(e,i === all.length - 1);
-                if (!reported(e)) put(e.id,JSON.stringify([e,a]),() => drawEntry(e,a,acts));
+                if (!reported(e)) put(e.id,JSON.stringify([e,a]),() => drawEntry(e,a,acts),isAsked(e));
                 if (came?.seen === e.id && i < all.length - 1) mark("new","여기부터 새 소식");
             }
         }
@@ -267,7 +289,12 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
         arrange(log,wanted);
         // The button that was pressed is gone with its question.
         if (had && (document.activeElement !== active || active === stop)) log.focus({preventScroll:true});
-        // What was found begins at its first line, see `look`, and stays where the user reads it.
+        if (searchScroll) {
+            log.scrollTop = searchScroll === "top" ? 0 : log.scrollHeight;
+            searchScroll = undefined;
+            if (!found) saw();
+            return;
+        }
         if (found) return;
         if (stick) log.scrollTop = log.scrollHeight;
         else if (grew) log.scrollTop = log.scrollHeight - below;
@@ -277,34 +304,40 @@ export function mountAssistant(root: HTMLElement, app: App, aside?: Aside): Pane
     /** CCC keeps how far the user has read, for this page and every other one. Nobody has to know if that fails. */
     function saw() {
         const last = known.at(-1)?.id;
-        if (!last || last === reported || found || behind || !visible || document.hidden || !isAtEnd()) return;
+        if (disposed || !last || last === reported || found || behind || !visible || document.hidden || !isAtEnd()) return;
         reported = last;
         app.change({about:"메인 에이전트",done:() => undefined,run:send => send("assistantSeen",{entry:last})}).catch(() => { reported = ""; });
     }
     log.addEventListener("scroll",() => { if (log.scrollTop < 60 && !found && !isAtEnd()) void loadOlder(); saw(); },{passive:true});
+    log.addEventListener("focusout",event => {
+        if (!deferredCard || disposed) return;
+        if (event.relatedTarget instanceof Node && deferredCard.contains(event.relatedTarget)) return;
+        deferredCard = undefined;
+        setTimeout(() => { if (!disposed) draw(); });
+    });
     // While Korean is composed, Enter ends the composition and sends nothing.
     field.addEventListener("keydown",event => {
         if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
         event.preventDefault();
         void write();
     });
-    words.addEventListener("keydown",event => { if (event.key === "Escape" && !event.isComposing) { event.stopPropagation(); find(false); finder.focus(); } });
+    words.addEventListener("keydown",event => { if (event.key === "Escape" && !event.isComposing && event.keyCode !== 229) { event.stopPropagation(); find(false); finder.focus(); } });
     document.addEventListener("visibilitychange",saw);
     changed();
     /** `returns`: there is something to go back to. */
     function setAside(on: boolean, returns = false) {
-        if (!aside) return;
+        if (!aside || disposed) return;
         behind = on;
         root.toggleAttribute("data-aside",on);
         talk.hidden = !on;
         back.hidden = on || !returns;
         draw(!on);
     }
-    const off = onLeft(() => { takeLeft(); draw(); });
+    const off = onLeft(() => { if (!disposed) { takeLeft(); draw(); } });
     takeLeft();
     return {...reading.panel({
         setVisible(next) { visible = next; if (!next) came = undefined; },
         dirty:() => !isSafe() && !!field.value.trim() || written.written(id => ![...known,...found?.entries ?? []].some(e => e.id === id && !isAsked(e))) || !isSafe() && [...sending.values()].some(s => s.failed !== undefined),
-        dispose() { clearTimeout(typed); written.end(); off(); leave("assistant"); document.removeEventListener("visibilitychange",saw); root.replaceChildren(); },
+        dispose() { disposed = true; visible = false; closed.abort(); clearTimeout(typed); written.end(); off(); leave("assistant"); document.removeEventListener("visibilitychange",saw); root.replaceChildren(); },
     }),setAside};
 }

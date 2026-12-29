@@ -125,7 +125,8 @@ export const createThreadFeature: FeatureFactory = context => {
     async function begin(project: string, tool: "claude" | "codex", words: string, requestId: string, earlier: Awaited<ReturnType<typeof threads.earlier>>, here: boolean) {
         const conversation = earlier?.tool !== tool ? undefined : earlier.talk?.id ?? services.accounts?.conversationsOf?.([earlier.session!.id]).get(earlier.session!.id);
         const goesOn = earlier && conversation !== undefined ? earlier : undefined, {environment,profile} = here ? {environment:"local",profile:"default"} : usual(project);
-        const text = await handover(project,goesOn ? placeOf(project,goesOn) : {project,environment,profile},words), more = {title:mainTitle,...given(text)};
+        const at = goesOn ? placeOf(project,goesOn) : {project,environment,profile};
+        const text = await handover(project,at,words), more = {title:mainTitle,...given(text)};
         let id: string;
         if (goesOn) id = await again(project,goesOn,requestId,more);
         else {
@@ -133,8 +134,8 @@ export const createThreadFeature: FeatureFactory = context => {
             ({id} = await opening(project,project,() => sessions.start({project,runtime:tool,origin:"user",...size,requestId,linked:true,...more,environment,...(environment === "docker" ? {profile} : {})})));
         }
         threads.setMain(project,id,tool,conversation);
-        if (!fitsCommand(text)) await enter(project,id,text,requestId);
-        return id;
+        if (!fitsCommand(text)) await enter(at.project,id,text,requestId);
+        return {session:id,project:at.project};
     }
     /** Before anything is opened for it. */
     function noCommand(tool: string, words: string) { if (tool === "claude" && isCommand(words)) throw new ServerError("is-command",commandWords); }
@@ -149,9 +150,9 @@ export const createThreadFeature: FeatureFactory = context => {
         }
         if (found.app || found.tool !== "claude" && found.tool !== "codex") throw new ServerError("unsupported","이 스레드에는 여기서 말을 보낼 수 없습니다. 그 도구에서 이어가세요.");
         noCommand(found.tool,words);
-        const at = placeOf(project,found.from), text = await handover(project,at,words);
         // Two programs would write to it, and the new one would take no words.
         if (found.open && !found.runs) throw new ServerError("conversation-open","이 대화는 다른 프로그램에서 열려 있습니다. 거기서 계속하거나 먼저 종료하세요.");
+        const at = placeOf(project,found.from), text = await handover(project,at,words);
         if (found.runs) { await enter(at.project,found.session!,text,requestId); return {session:found.session!,project:at.project}; }
         const session = await again(project,found.from,requestId,given(text));
         if (!fitsCommand(text)) await enter(at.project,session,text,requestId);
@@ -215,9 +216,12 @@ export const createThreadFeature: FeatureFactory = context => {
         const earlier = await threads.earlier(project);
         const chosen: "claude" | "codex" = tool ?? (earlier?.tool === "codex" ? "codex" : earlier?.tool === "claude" ? "claude" : threads.toolOf(project));
         noCommand(chosen,text);
-        if (earlier?.session && earlier.runs && earlier.tool === chosen) { await enter(project,earlier.session.id,await handover(project,placeOf(project,earlier),text),requestId); return {session:earlier.session.id,project}; }
-        const session = await begin(project,chosen,text,requestId,earlier,here);
-        return {session,project};
+        if (earlier?.session && earlier.runs && earlier.tool === chosen) {
+            const at = placeOf(project,earlier);
+            await enter(at.project,earlier.session.id,await handover(project,at,text),requestId);
+            return {session:earlier.session.id,project:at.project};
+        }
+        return begin(project,chosen,text,requestId,earlier,here);
     }
     let stop: (() => void) | undefined;
     return {

@@ -618,3 +618,44 @@ it("uses the existing Codex main conversation when threadSay omits tool, and all
     await made.actions!.threadSay.run({project,tool:"codex",text:"다시",requestId:rid} as never);
     expect(threadStore(project).read().main).toMatchObject({session:"m2",tool:"claude"});
 });
+
+it("rejects conversation-open before connecting folders and enters worktree main sessions under their sub-project", async () => {
+    const subProject = randomUUID();
+    const openSpy = vi.fn(), connectSpy = vi.fn(), saidProjects: string[] = [];
+    const subSession = {...session("mw"),project:subProject,refs:{runtime:"claude",environment:"local",profile:"default",cwdRef:"c2"}};
+    threadStore(project).update(state => { state.main = {session:"mw",tool:"claude",since:now}; });
+    const allProjects = [
+        {id:project,name:"home",archived:false,checkouts:[{id:"c1",path:"/w/home",state:"ready"}]},
+        {id:subProject,name:"wt",archived:false,checkouts:[{id:"c2",path:"/w/wt",origin:"/w/home",state:"ready"}]},
+    ];
+    const context = {
+        projects:{list:() => allProjects,shown:() => allProjects,open:openSpy,connect:connectSpy},
+        report,
+        services:{
+            tasks:{work:async (of: string, ids: string[]) => ids.map(id => ({session:id,project:of,runs:true,asks:false,tasks:[]}))},
+            environments:{standard:() => ({environment:"local",profile:"default"})},
+            delegation:{
+                registry:() => ports().registry(project),
+                asks:() => undefined,
+                said:(of: string) => ({read:() => ({listens:true}),say:() => { saidProjects.push(of); }}),
+            },
+        },
+        events:{publish() {},subscribe:() => () => undefined},
+        sessions:{
+            list:async (of: string) => ({sessions:of === subProject ? [subSession] : []}),
+            pastFolders:async () => ({incomplete:false,folders:[{
+                path:"/w/extra",origin:"/w/home",inner:true,
+                talks:[{id:"open-t",runtime:"claude",environment:"local",profile:"default",at:now,open:true}],
+            }]}),
+            start:async () => ({id:"s-new"}),
+        },
+    } as unknown as FeatureContext;
+    const made = createThreadFeature(context);
+    await expect(made.actions!.threadSay.run({project,thread:"open-t",text:"말",requestId:randomUUID()} as never)).rejects.toMatchObject({code:"conversation-open"});
+    expect(openSpy).not.toHaveBeenCalled();
+    expect(connectSpy).not.toHaveBeenCalled();
+
+    const result = await made.actions!.threadSay.run({project,text:"계속",requestId:randomUUID()} as never);
+    expect(result).toEqual({session:"mw",project:subProject});
+    expect(saidProjects).toEqual([subProject]);
+});

@@ -49,7 +49,8 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     const {store} = page(), places = new Map<string,Place>(), kept = new Map<string,Kept>(), readAt = new Map<string,string>(), copies = new Map<string,ReturnType<typeof startSession>>(), /** Sessions that are a copy. Their tool writes nothing before the first words. */ copied = new Set<string>();
     const ownRead = new Map<string,Read>(), readingFor = new Map<string,Promise<Read | undefined>>(), ensureInflight = new Map<string,Promise<Read>>(), readSeq = new Map<string,number>();
     const nextSeq = (of: string) => { const n = (readSeq.get(of) ?? 0) + 1; readSeq.set(of,n); return n; };
-    let project: Project | undefined, visible = false, read: Read | undefined, drawnAbout = "", focusMain = false, pastMain: string | undefined;
+    const closed = new AbortController(), activePrepares = new Set<() => void>(), pastMain = new Map<string,string>();
+    let project: Project | undefined, visible = false, disposed = false, read: Read | undefined, drawnAbout = "", focusMain = false;
     let shownMain: Session | undefined, shownThread: Session | undefined, lastShown = "";
     const place = () => { const id = project?.id ?? "", found = places.get(id) ?? {tab:"threads",done:false,side:false}; places.set(id,found); return found; };
     const current = () => { const {thread} = place(); return thread === undefined ? undefined : read?.threads.find(t => t.id === thread || t.session === thread); };
@@ -86,8 +87,9 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     const choice = tabs("프로젝트",[{id:"threads",label:"스레드"},{id:"decisions",label:"결정 사항"},{id:"about",label:"정보"}],{panel,onselect(id) { place().tab = id as Tab; draw(); }});
     const back = () => iconButton("messages","메인 대화 보기",() => { turn(false); },{data:{action:"main"}});
     const overview = h("div",{class:"thread-overview"},h("header",{},choice.root,button("새 스레드",() => page().newSession(project!.id),{icon:"plus",kind:"quiet",data:{action:"new-session"}}),h("span",{class:"thread-narrow"},back())),panel);
-    // Its menu stays open while the words before it change.
-    const headMore = iconButton("more","스레드 더보기",undefined,{data:{action:"thread-more"}}), head = h("header",{class:"thread-head"},headMore,h("span",{class:"thread-narrow"},back()));
+    // Its back button and menu stay in place while the words between them change.
+    const headBack = iconButton("back","스레드 목록",() => { delete place().thread; draw(); },{data:{action:"thread-list"}});
+    const headMore = iconButton("more","스레드 더보기",undefined,{data:{action:"thread-more"}}), head = h("header",{class:"thread-head"},headBack,headMore,h("span",{class:"thread-narrow"},back()));
     menu(headMore,() => { const latest = current(); return latest ? actions(latest) : []; });
     const open = h("div",{class:"thread-open",hidden:true},head,beside.root);
     const side = h("aside",{class:"thread-side",ariaLabel:"스레드"},overview,open);
@@ -168,15 +170,15 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         if (readAt.get(thread) === wanted) return kept.get(thread);
         readAt.set(thread,wanted);
         const latest = () => readAt.get(thread) === wanted;
-        void app.request<Kept>("threadTalk",{project:of,thread}).then(answer => { if (!latest()) return; kept.set(thread,answer); if (project?.id === of) draw(); },
-            error => { if (!latest()) return; readAt.delete(thread); app.failed(error,{again:() => { draw(); }}); });
+        void app.request<Kept>("threadTalk",{project:of,thread}).then(answer => { if (disposed || !latest()) return; kept.set(thread,answer); if (project?.id === of) draw(); },
+            error => { if (disposed || !latest()) return; readAt.delete(thread); if (project?.id === of && visible) app.failed(error,{again:() => { draw(); }}); });
         return kept.get(thread);
     }
     /** Whether it was done. */
-    const change = async (what: string, action: string, params: object) => {
-        const of = {project:project!.id};
+    const change = async (what: string, action: string, params: object, ofId = project!.id) => {
+        const of = {project:ofId};
         try { await threads.during(() => app.change({about:what,of,done:() => undefined,run:send => action === "talkAnswer" ? answerAsk(app,send,{...of,...params}) : send(action,{...of,...params})})); return true; }
-        catch (error) { app.failed(error,{about:"‘" + what + "’:"}); return false; }
+        catch (error) { if (!disposed) app.failed(error,{about:"‘" + what + "’:"}); return false; }
     };
     /** Its container does not run. It is prepared here, or the user chooses this computer. Resolves with that choice. */
     const showPrepared = () => { for (const box of preparing.children) (box as HTMLElement).hidden = (box as HTMLElement).dataset.project !== project?.id; };
@@ -184,30 +186,53 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     const waiting = new Map<string,{talk: string; held: boolean; choice: Promise<boolean>}>();
     const isHeld = (talk: string) => [...waiting.values()].some(w => w.held && w.talk === talk);
     function prepared(of: Project, shownFor: string, talk: string, at: ContainerPlace, canMove: boolean): Promise<boolean> {
-        const checkout = at.checkout ?? of.checkouts[0]?.id ?? "", key = JSON.stringify([of.id,talk,checkout,at.profile ?? "",canMove]), known = waiting.get(key);
+        const checkout = at.checkout ?? (of.checkouts.find(c => c.state === "ready") ?? of.checkouts[0])?.id ?? "";
+        const keyFor = (profile: string) => JSON.stringify([of.id,talk,checkout,canMove,profile]);
+        const key = keyFor(at.profile ?? ""), known = waiting.get(key);
         if (known) return known.choice;
         const own = {talk,held:false,choice:Promise.resolve(false)};
         waiting.set(key,own);
+        let resolvedKey: string | undefined;
         own.choice = (async () => {
             const profile = at.profile ?? (await app.request("environmentList",{project:of.id})).effective.profile ?? "default";
+            if (disposed) throw new RequestError("aborted","The view was closed.");
+            const fullKey = keyFor(profile);
+            if (fullKey !== key) {
+                const existing = waiting.get(fullKey);
+                if (existing) return existing.choice;
+                resolvedKey = fullKey;
+                waiting.set(fullKey,own);
+            }
             return prepare(of,shownFor,{project:of.id,checkout,profile},canMove,own);
-        })().finally(() => { waiting.delete(key); });
+        })().finally(() => {
+            if (waiting.get(key) === own) waiting.delete(key);
+            if (resolvedKey && waiting.get(resolvedKey) === own) waiting.delete(resolvedKey);
+        });
         return own.choice;
     }
     async function prepare(of: Project, shownFor: string, place: {project: string; checkout: string; profile: string}, canMove: boolean, own: {held: boolean}): Promise<boolean> {
-        const {createContainer} = await import("../sessions/container");
+        const {createContainer,said} = await import("../sessions/container");
+        if (disposed) throw new RequestError("aborted","The view was closed.");
         return new Promise<boolean>((done,failed) => {
-            let tried = false;
+            let tried = false, finished = false;
             const looks = h("p",{class:"ui-quiet",attrs:{role:"status"}},"컨테이너를 확인하는 중입니다.");
-            const box = h("div",{class:"thread-prepare"}), end = (run: () => void) => {
+            const box = h("div",{class:"thread-prepare"});
+            const end = (run: () => void) => {
+                if (finished) return;
+                finished = true;
+                activePrepares.delete(cancel);
                 const had = box.contains(document.activeElement);
                 own.held = false;
                 container.end();
                 box.remove();
                 run();
-                draw();
-                if (had) restFocus(mainLog());
+                if (!disposed) {
+                    draw();
+                    if (had) restFocus(mainLog());
+                }
             };
+            const cancel = () => { end(() => { failed(new RequestError("aborted","The view was closed.")); }); };
+            activePrepares.add(cancel);
             const container = createContainer(app,of.name,() => place,() => place,{after:"준비되면 보냅니다.",changed({state}) {
                 looks.hidden = state !== "checking";
                 const isHeld = state === "blocked" || state === "checking" && own.held;
@@ -226,7 +251,14 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
             // A state that lasts says on the screen why, and what the user can do about it.
             function go() {
                 tried = false;
-                void container.ensure().then(() => { if (box.parentNode) end(() => { done(false); }); },() => { tried = true; });
+                void container.ensure().then(
+                    () => { if (box.parentNode) end(() => { done(false); }); },
+                    error => {
+                        if (!box.parentNode) return;
+                        if (error === said) { tried = true; return; }
+                        end(() => { failed(error); });
+                    },
+                );
             }
             go();
         });
@@ -242,14 +274,16 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         const run = (here = false) => send<{session: string; project: string}>("threadSay",{project:of,...sentParams,requestId,text,...(here ? {here} : {})});
         const {session,project:opened} = await run().catch(async (error: unknown) => {
             if (!lacksContainer((error as {code?: string}).code)) throw error;
-            // The folder of the thread may only be connected now.
-            if (params.thread !== undefined) await Promise.all([store.load(),project?.id === of && visible ? threads.refresh() : ensureRead(of,true).catch(() => undefined)]);
+            // The folder or main conversation may only be connected/updated now.
+            await Promise.all([store.load(),project?.id === of && visible ? threads.refresh() : ensureRead(of,true).catch(() => undefined)]);
             const known = ownRead.get(of) ?? await ensureRead(of).catch(() => undefined);
-            const thread = params.thread === undefined ? undefined : known?.threads.find(t => t.id === params.thread), own = store.project(thread?.project ?? of);
-            if (!own) throw error;
+            const thread = params.thread === undefined ? undefined : known?.threads.find(t => t.id === params.thread);
             // With another tool a new main conversation begins, wherever the one so far works.
             // A main session that exited before starting a conversation has nothing to continue, so it can move to this computer.
-            const goesOn = params.thread === undefined && continuesMain(known?.main) && (chosen === undefined || known!.main!.tool === chosen) ? known!.main : undefined, refs = sessionOf(thread?.session ?? goesOn?.session,of)?.refs;
+            const goesOn = params.thread === undefined && continuesMain(known?.main) && (chosen === undefined || known!.main!.tool === chosen) ? known!.main : undefined;
+            const targetSession = sessionOf(thread?.session ?? goesOn?.session,of), refs = targetSession?.refs;
+            const own = store.project(thread?.project ?? targetSession?.project ?? of);
+            if (!own) throw error;
             return run(await prepared(own,of,params.thread === undefined ? "main " + of : "thread " + params.thread,thread?.talk ?? goesOn?.talk ?? (refs ? {checkout:refs.cwdRef,profile:refs.profile} : {}),params.thread === undefined && !goesOn));
         });
         if (!store.project(opened)) await store.load();
@@ -264,31 +298,35 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     }
     /** Goes on in the program itself. */
     function openThere(thread: ShownThread) {
-        const own = sessionOf(thread.session);
-        if (thread.session && !thread.talk && !isAsked(thread)) return app.select({project:thread.project ?? project!.id,session:thread.session});
+        const own = sessionOf(thread.session), ownProject = store.project(thread.project ?? project?.id) ?? project;
+        if (thread.session && !thread.talk && !isAsked(thread)) return ownProject && app.select({project:thread.project ?? ownProject.id,session:thread.session});
         if (!thread.talk && !own) return;
         const at = thread.talk ?? {runtime:own!.refs.runtime,environment:own!.refs.environment as "local" | "docker",profile:own!.refs.profile ?? "default",checkout:own!.refs.cwdRef};
         const {folder} = thread, talk = {...at,id:thread.id,at:thread.at,title:thread.title || undefined,...(thread.app ? {app:true as const} : {}),...(thread.unopenable ? {unopenable:true as const} : {}),...(thread.open ? {open:true as const} : {})};
-        return void (folder ? openTalk(app,{...folder,talks:[]},talk) : import("../sessions/past").then(({continueTalk}) => continueTalk(app,project!,{...talk,checkout:talk.checkout ?? project!.checkouts[0].id}))).catch(error => { app.failed(error); });
+        if (folder) return void openTalk(app,{...folder,talks:[]},talk).catch(error => { if (!disposed) app.failed(error); });
+        const checkout = talk.checkout ?? (ownProject?.checkouts.find(c => c.state === "ready") ?? ownProject?.checkouts[0])?.id;
+        if (!ownProject || !checkout) return;
+        return void import("../sessions/past").then(({continueTalk}) => disposed ? undefined : continueTalk(app,ownProject,{...talk,checkout})).catch(error => { if (!disposed) app.failed(error); });
     }
     /** For a conversation that another program has open. */
     function waysOn(thread: ShownThread) {
         const again = {label:"다시 확인",run:() => threads.refresh()}, {talk:at} = thread;
         if (at?.checkout === undefined) return [again];
         const {runtime,environment,profile,checkout} = at, of = thread.project ?? project!.id;
+        const copyKey = JSON.stringify([of,thread.id,checkout,environment,runtime,profile]);
         // One wish opens one copy, also if its answer was lost.
-        const start = copies.get(thread.id) ?? startSession({project:of,checkout,environment,runtime,profile,conversation:thread.id,copy:true});
-        copies.set(thread.id,start);
+        const start = copies.get(copyKey) ?? startSession({project:of,checkout,environment,runtime,profile,conversation:thread.id,copy:true});
+        copies.set(copyKey,start);
         return [{label:"사본으로 이어가기",title:"지금까지의 대화를 복사해 새 스레드로 엽니다. 원래 대화는 그대로 둡니다.",async run() {
             try {
                 const {value:made,told} = await openPrepared(app,{project:of,checkout,environment,profile},{title:"사본으로 이어가기",action:"이어가기"},start,
                     {about:"사본으로 이어가기",of:{project:of},done:() => "사본을 새 스레드로 열었습니다."});
-                copies.delete(thread.id);
+                copies.delete(copyKey);
                 if (!made) return;
                 copied.add(made.id);
                 await threads.refresh();
                 if (!told && place().thread === thread.id) { place().thread = made.id; draw(true); }
-            } catch (error) { if (!undecided(error)) copies.delete(thread.id); app.failed(error); }
+            } catch (error) { if (!undecided(error)) copies.delete(copyKey); app.failed(error); }
         }},again];
     }
     function show(thread: ShownThread) {
@@ -379,14 +417,15 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
             return [doneThreads,...(done ? own.map(t => rows.get(t.id)!.element) : [])];
         }) : [noThread]),...(others.size ? [heading("terminal"),...[...others.values()].map(r => r.element)] : []),...(read.incomplete ? [lacksSome] : []),...(read.older ? [hasOlder] : [])]);
     }
-    function decisionCard(d: Read["decisions"][number]) {
+    function decisionCard(d: Read["decisions"][number], ofId: string) {
         return h("article",{class:"thread-decision"},h("div",{},h("b",{},d.topic),h("p",{},d.text),h("small",{class:"ui-quiet"},d.thread ? d.thread + " · " : "",time(d.at))),iconButton("close","‘" + d.topic + "’ 결정 지우기",async () => {
-            if (await app.confirm({title:"이 결정을 지울까요?",text:"다른 스레드가 더는 이 결정을 따르지 않습니다. 이미 읽은 스레드에는 직접 말해 주세요.",action:"지우기"})) await change("결정 지우기","threadForget",{decision:d.id});
+            if (await app.confirm({title:"이 결정을 지울까요?",text:"다른 스레드가 더는 이 결정을 따르지 않습니다. 이미 읽은 스레드에는 직접 말해 주세요.",action:"지우기",signal:closed.signal}) && !disposed)
+                await change("결정 지우기","threadForget",{decision:d.id},ofId);
         }));
     }
     function drawDecisions() {
-        const all = read?.decisions ?? [];
-        for (const d of all) { const key = JSON.stringify(d); if (decisionCards.get(d.id)?.key !== key) decisionCards.set(d.id,{key,element:decisionCard(d)}); }
+        const all = read?.decisions ?? [], ofId = project!.id;
+        for (const d of all) { const key = JSON.stringify([ofId,d]); if (decisionCards.get(d.id)?.key !== key) decisionCards.set(d.id,{key,element:decisionCard(d,ofId)}); }
         for (const id of decisionCards.keys()) if (!all.some(d => d.id === id)) decisionCards.delete(id);
         put(decisions,all.length ? all.map(d => decisionCards.get(d.id)!.element) : [noDecision]);
     }
@@ -394,26 +433,35 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     function mainSettings(of: string) {
         const number = () => String(read?.most ?? 3), isOn = () => !read?.stopped, isHere = () => settings === self && project?.id === of;
         let mostTurn = 0, mostBusy = false, onTurn = 0, onBusy = false, drawnMost = "", drawnOn = "";
+        let heldMost: Read | undefined, heldOn: Read | undefined;
         // What is saved is shown, also after an answer that failed or got lost.
         const most = select(Array.from({length:8},(_,i) => ({value:String(i + 1),label:i + 1 + "개"})),{value:number(),label:"메인 대화가 동시에 맡기는 스레드",async onchange(value) {
             const turn = ++mostTurn;
             mostBusy = true;
-            try { await change("스레드 수","threadLimit",{most:Number(value)}); }
+            let ok = false;
+            try { ok = await change("스레드 수","threadLimit",{most:Number(value)},of); }
             finally {
                 if (turn === mostTurn) {
                     mostBusy = false;
-                    if (isHere() && read) { most.value = drawnMost = number(); }
+                    if (isHere() && read) {
+                        if (ok && threads.failure()) { heldMost = read; drawnMost = ""; }
+                        else { heldMost = undefined; most.value = drawnMost = number(); }
+                    }
                 }
             }
         }});
         const goesOn = toggle("스레드가 끝나면 스스로 이어서 일하기",{checked:isOn(),async onchange(on) {
             const turn = ++onTurn;
             onBusy = true;
-            try { await change("스스로 이어서 일하기","threadStop",{stopped:!on}); }
+            let ok = false;
+            try { ok = await change("스스로 이어서 일하기","threadStop",{stopped:!on},of); }
             finally {
                 if (turn === onTurn) {
                     onBusy = false;
-                    if (isHere() && read) { box.checked = isOn(); drawnOn = String(isOn()); }
+                    if (isHere() && read) {
+                        if (ok && threads.failure()) { heldOn = read; drawnOn = ""; }
+                        else { heldOn = undefined; box.checked = isOn(); drawnOn = String(isOn()); }
+                    }
                 }
             }
         }}), box = goesOn.querySelector("input")!;
@@ -422,8 +470,14 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
             if (!read) return;
             // Only what is new is set, so a choice that is on its way stays in sight.
             const nextMost = number(), nextOn = String(isOn());
-            if (!mostBusy && nextMost !== drawnMost) { drawnMost = nextMost; most.value = nextMost; }
-            if (!onBusy && nextOn !== drawnOn) { drawnOn = nextOn; box.checked = isOn(); }
+            if (!(heldMost === read && threads.failure())) {
+                heldMost = undefined;
+                if (!mostBusy && nextMost !== drawnMost) { drawnMost = nextMost; most.value = nextMost; }
+            }
+            if (!(heldOn === read && threads.failure())) {
+                heldOn = undefined;
+                if (!onBusy && nextOn !== drawnOn) { drawnOn = nextOn; box.checked = isOn(); }
+            }
         }};
         return self;
     }
@@ -440,15 +494,17 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         drawnAbout = now;
         keepFocus(folder,undefined,() => { put(folder,[about(own),element]); });
     }
+    const pressedAsks = pressing(asked,() => { if (project && visible && !disposed) drawAsks(); });
     /** What threads ask, so that the user need not look for them. */
     function drawAsks() {
-        const waiting = read?.threads.filter(t => t.state === "waiting") ?? [], now = JSON.stringify(waiting.map(t => [t.id,t.title,t.text,t.why,t.asks]));
+        if (pressedAsks()) return;
+        const waiting = read?.threads.filter(t => t.state === "waiting") ?? [], now = JSON.stringify(waiting.map(t => [t.id,t.title,t.tool,t.session,t.project,t.text,t.why,t.asks]));
         asked.hidden = !waiting.length;
         if (asked.dataset.shown === now) return;
         asked.dataset.shown = now;
         // Only what is new about a thread changes its card, so an answer that is being written stays as it is, with the focus.
         const wanted = waiting.map(thread => {
-            const key = JSON.stringify([thread.title,thread.tool,thread.session,lineOf(thread),thread.asks]), drawn = askCards.get(thread.id);
+            const key = JSON.stringify([thread.title,thread.tool,thread.session,thread.project,lineOf(thread),thread.asks]), drawn = askCards.get(thread.id);
             if (drawn?.key === key) return drawn.element;
             const element = askOf(thread);
             askCards.set(thread.id,{key,element});
@@ -476,13 +532,14 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
     }
     function drawMain(focus: boolean) {
         const of = project!, now = read ? toolOf(of.id,read) : place().tool, key = "main " + of.id;
-        if (now) tool.value = now;
+        if (now && tool.getAttribute("aria-expanded") !== "true") tool.value = now;
         const other = continuesMain(read?.main) && now !== undefined && read!.main!.tool !== now;
         warning.hidden = !other;
         if (other) warning.textContent = "보내면 " + names[now!] + "로 새 메인 대화가 시작됩니다. 지금 대화는 스레드로 남습니다.";
         const talkOf = read?.main?.talk, known = talkOf && past(of.id,talkOf.id,String(talkOf.at));
         // What is said from now on is not in there.
-        if (read?.main?.session !== undefined && pastMain !== undefined) { readAt.delete(pastMain); pastMain = undefined; } else if (talkOf) pastMain = talkOf.id;
+        const prevMain = pastMain.get(of.id);
+        if (read?.main?.session !== undefined && prevMain !== undefined) { readAt.delete(prevMain); pastMain.delete(of.id); } else if (talkOf) pastMain.set(of.id,talkOf.id);
         const own = sessionOf(read?.main?.session);
         shownMain = own;
         talk.show(own,true,focus,{key,held:isHeld(key),project:of.id,placeholder:of.name + "에 말하기",tools:read ? tool : undefined,
@@ -508,13 +565,14 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
         if (!isOpen) delete place().thread;
         shownThread = undefined;
         if (!thread) return void beside.show(undefined,false);
-        const own = isAsked(thread) || !talksHere(thread) || isGone ? undefined : sessionOf(thread.session), leave = () => { delete place().thread; draw(); };
+        const own = isAsked(thread) || !talksHere(thread) || isGone ? undefined : sessionOf(thread.session);
         shownThread = own;
-        const state = isGone ? "" : wordOf(thread), words = JSON.stringify([thread.id,thread.title,state,thread.session]);
+        const state = isGone ? "" : wordOf(thread), threadPlace = placeOf(thread);
+        const words = JSON.stringify([thread.id,thread.title,thread.tool,state,thread.session,isGone,threadPlace?.text,threadPlace?.tip]);
         if (head.dataset.shown !== words) {
             head.dataset.shown = words;
-            while (head.children[0] !== headMore) head.children[0]!.remove();
-            headMore.before(iconButton("back","스레드 목록",leave,{data:{action:"thread-list"}}),toolIcon(thread.tool),h("strong",{class:"clip",tip:thread.title},thread.title || toolName(thread.tool) + " 대화"),...[placeMark(placeOf(thread))].filter(m => m !== undefined),
+            while (headBack.nextSibling && headBack.nextSibling !== headMore) headBack.nextSibling.remove();
+            headMore.before(toolIcon(thread.tool),h("strong",{class:"clip",tip:thread.title},thread.title || toolName(thread.tool) + " 대화"),...[placeMark(threadPlace)].filter(m => m !== undefined),
                 h("small",{class:state && thread.state === "waiting" ? "thread-waits" : ""},state));
             headMore.hidden = isGone;
         }
@@ -569,6 +627,17 @@ export function createProjectTalk(app: App, about: (project: Project) => HTMLEle
             else { lastShown = "[]"; notifyShown(); }
         },
         dirty:() => talk.dirty() || beside.dirty(),
-        dispose() { offShown(); resizer?.disconnect(); offArchive(); talk.dispose(); beside.dispose(); life.dispose(); },
+        dispose() {
+            disposed = true;
+            visible = false;
+            closed.abort();
+            for (const cancel of [...activePrepares]) cancel();
+            offShown();
+            resizer?.disconnect();
+            offArchive();
+            talk.dispose();
+            beside.dispose();
+            life.dispose();
+        },
     };
 }

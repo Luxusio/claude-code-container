@@ -305,4 +305,21 @@ export const parts = {
         await side.getByText("답을 기다리는 중입니다.").waitFor();
         assert.equal(await side.getByRole("button",{name:"사본으로 이어가기"}).count(),0);
     },
+    async "thread head preserves back-button focus on updates and mainSettings keeps saved toggle when refresh fails"(t) {
+        const {news,open} = await begin(t,read([thread("a",{title:"원래 이름"})]));
+        await open("a");
+        const headBack = t.page.locator(".thread-head").getByRole("button",{name:"스레드 목록"});
+        await headBack.focus();
+        await news(read([thread("a",{title:"바뀐 이름",state:"working",runs:true})]));
+        await t.page.locator(".thread-head strong",{hasText:"바뀐 이름"}).waitFor();
+        assert.equal(await headBack.evaluate(e => e === document.activeElement),true,"back button keeps focus across head updates");
+        await headBack.click();
+        await t.page.getByRole("tab",{name:"정보"}).click();
+        const goesOn = t.page.getByRole("switch",{name:/스스로 이어서/});
+        await t.on("threadStop",{answer:null});
+        await t.on("threadRead",{failure:{code:"offline",kind:"outside"}});
+        await goesOn.click();
+        await t.settle();
+        assert.equal(await goesOn.isChecked(),false,"saved toggle does not revert when follow-up threadRead fails");
+    },
 };

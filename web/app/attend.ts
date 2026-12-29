@@ -3,7 +3,7 @@ import { load } from "./page";
 import type { Store } from "./store";
 
 export const wish = "ccc-notices";
-export const supported = "Notification" in window;
+export const supported = typeof window !== "undefined" && "Notification" in window;
 export const noticesOn = () => supported && Notification.permission === "granted" && localStorage.getItem(wish) === "on";
 /** The tools that say what they do. */
 export const reporting = new Set(["claude","codex"]);

@@ -66,7 +66,7 @@ const code = /(?<!`)(`+)(?!`)([^\n]+?)(?<!`)\1(?!`)/;
  *  bracket that opens, and one from an earlier line doesn't end before a letter either. */
 const strong = /(?<![\w)\]])\*\*(?=\S)((?:`[^`\n]+`|`(?![^`\n]+`)|[^`*]|\*(?!\*))+)(?<![\s([{])\*\*(?:(?!\w)|(?<=\*\*[^\n]+\*\*))/;
 /** With brackets in its label and in its address, as long as they come in pairs. */
-const link = /\[((?:[^[\]\n]|\[[^[\]\n]*\])+)\]\((https?:\/\/(?:[^\s()<>]|\([^\s()<>]*\))+)\)/;
+const link = /(?:(?<![\p{L}\p{N}\])])!)?\[((?:[^[\]\n]|\[[^[\]\n]*\])+)\]\((https?:\/\/(?:[^\s()<>]|\([^\s()<>]*\))+)\)/u;
 /** What stands in angle brackets is an address to its end. */
 const enclosed = /<(https?:\/\/[^\s<>]+)>/;
 /** Characters of an address (RFC 3986), and letters of other languages where a word of the address begins: behind a sign, or a dot in the
