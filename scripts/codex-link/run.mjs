@@ -136,12 +136,23 @@ async function connect(address, linked) {
         turn ??= answer.thread.turns?.findLast(t => t.status === "inProgress")?.id;
         if (turns === before) busy = answer.thread.status?.type === "active";
     }
+    /** Conversations whose last turn failed. Codex runs no hook then, and the session would seem to work for ever. */
+    const failed = new Set();
+    const fail = id => {
+        if (failed.has(id)) return;
+        failed.add(id);
+        // The first prompt can fail before it is known here that the conversation is the one of the user.
+        void following.then(() => id === thread && ask("/activity",{event:"StopFailure",type:""})).catch(() => undefined);
+    };
     const told = {
         "thread/started":({thread:t}) => { states.set(t.id,t.status?.type ?? "idle"); turnTo(t.id); },
         "thread/status/changed":({threadId,status}) => {
             const before = states.get(threadId) ?? "notLoaded";
             states.set(threadId,status.type);
+            if (status.type === "active") failed.delete(threadId);
             if (threadId !== target && status.type !== "notLoaded" && (before === "notLoaded" || before !== "active" && status.type === "active")) turnTo(threadId);
+            // This is told to everybody, the end of the turn only to whoever had subscribed by then.
+            if (status.type === "systemError") fail(threadId);
             if (threadId !== thread || starting && status.type !== "active") return;
             turns++;
             busy = status.type === "active";
@@ -149,7 +160,10 @@ async function connect(address, linked) {
             wake();
         },
         "turn/started":({threadId,turn:t}) => { if (threadId === thread) { turns++; starting = false; busy = true; turn = t.id; } },
-        "turn/completed":({threadId,turn:t}) => { if (threadId === thread && !starting && (turn === undefined || turn === t.id)) { turns++; busy = false; turn = undefined; wake(); } },
+        "turn/completed":({threadId,turn:t}) => {
+            if (t.status === "failed") fail(threadId);
+            if (threadId === thread && !starting && (turn === undefined || turn === t.id)) { turns++; busy = false; turn = undefined; wake(); }
+        },
         "serverRequest/resolved":({requestId}) => { open.get(requestId)?.abort(); },
     };
     /** These say nothing about what the user allows: which step asks, how a screen may draw it, and what else could be answered. */

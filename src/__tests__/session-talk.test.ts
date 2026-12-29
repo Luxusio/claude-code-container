@@ -12,8 +12,9 @@ import { createSaid, type SavedSaid } from "../agent/application/said.js";
 import { transcript } from "../talk/adapters/transcript.js";
 import { claudeLine } from "../talk/domain/claude.js";
 import { codexLine } from "../talk/domain/codex.js";
-import { talk } from "../talk/domain/entry.js";
+import { isUnanswered, talk } from "../talk/domain/entry.js";
 import { matching, mention } from "../talk/domain/find.js";
+import { asWords, isCommand, saidWords } from "../slash/domain/index.js";
 import { filesIn, plainName, spoken, withFiles } from "../talk/domain/files.js";
 import { madeBy } from "../../web/threads/model.js";
 import { beganOtherwise, cutOff, doingNow, parts, pending, summary, verbOf } from "../../web/talk/model.js";
@@ -34,6 +35,9 @@ describe("a line of a conversation file", () => {
         expect(claude("user",[{type:"tool_result",tool_use_id:"t1",is_error:true}])).toEqual([{ends:"t1",failed:true}]);
         expect(claude("user",[{type:"text",text:"봐 줘"},{type:"image"}])).toMatchObject([{kind:"user",text:"봐 줘",files:1}]);
         expect(claude("user",[{type:"text",text:"[Request interrupted by user for tool use]"}])).toMatchObject([{kind:"note",what:"stopped"}]);
+        // As Claude Code 2.1.358 keeps the row of the plugin. Rows of others say nothing.
+        const row = (name: string) => claudeLine({type:"system",subtype:"informational",uuid:"u1",timestamp:at,content:"Stopped by the user in CCC",pluginRow:{plugin:name.split(".")[0],name}});
+        expect(row("ccc-link.stopped")).toMatchObject([{kind:"note",what:"stopped"}]); expect(row("notes.stopped")).toEqual([]);
     });
     it("of Claude that only fills a turn without an answer is none, but a failure is", () => {
         const own = (more = {}) => claudeLine({type:"assistant",uuid:"u1",timestamp:at,message:{model:"<synthetic>",content:[{type:"text",text:"No response requested."}]},...more});
@@ -76,8 +80,30 @@ describe("a line of a conversation file", () => {
         expect(line({type:"message",role:"assistant",content:[{type:"output_text",text:"네"}]})).toMatchObject([{kind:"answer",text:"네"}]);
         expect(line({type:"message",role:"developer",content:[{type:"input_text",text:"x"}]})).toEqual([]);
         expect(line({type:"function_call",call_id:"c",name:"shell",arguments:'{"command":["bash","-lc","npm test"]}'})).toMatchObject([{kind:"step",id:"c",about:"npm test"}]);
+        expect(line({type:"function_call",call_id:"q",name:"request_user_input",arguments:'{"questions":[{"id":"w","question":"어디에 올릴까요?"}]}'})).toMatchObject([{about:"어디에 올릴까요?"}]);
+        expect(verbOf("request_user_input")).toBe("질문");
         expect(line({type:"custom_tool_call",call_id:"d",name:"apply_patch",input:"*** Begin Patch\n*** Update File: a.ts\n"})).toMatchObject([{about:"a.ts"}]);
         expect(line({type:"function_call_output",call_id:"c",output:"ok"})).toEqual([{ends:"c",failed:false}]);
+        expect(line({type:"message",role:"assistant",content:[{type:"output_text",text:"<proposed_plan>\n# 계획\n- 하나\n</proposed_plan>"}]})).toMatchObject([{kind:"answer",text:"# 계획\n- 하나\n"}]);
+    });
+    it("of Codex says why no answer came", () => {
+        const why = (error?: object) => codexLine({timestamp:at,type:"event_msg",payload:{type:"task_complete",last_agent_message:null,error}},7);
+        expect(why()).toEqual([]);
+        // As Codex 0.180 writes them.
+        for (const [error,cause] of [[{message:"You’ve hit your usage limit.",codex_error_info:"usage_limit_exceeded"},"limit"],[{message:"unexpected status 401",codex_error_info:{http_connection_failed:{http_status_code:401}}},"login"],
+            [{message:"stream disconnected before completion: error sending request",codex_error_info:"other"},"connection"],[{message:"x",codex_error_info:{response_stream_disconnected:{http_status_code:null}}},"connection"],
+            [{message:"{}",codex_error_info:"other"},"other"],[{message:"x"},"other"]] as const) expect(why(error)).toMatchObject([{kind:"failed",why:cause}]);
+        // The user was told, so nothing is left to go on with after a restart.
+        expect(isUnanswered([{id:"1",at:1,kind:"user",text:"해 줘"},{id:"2",at:2,kind:"failed",why:"limit"}])).toBe(false);
+    });
+    it("of Codex tells the files of a patch, a command that failed, and no summary for itself", () => {
+        const all = talk(), take = (payload: object, type = "response_item") => { for (const told of codexLine({timestamp:at,type,payload},7)) all.take(told); };
+        const run = (id: string, item: object) => { take({type:"function_call",call_id:id,name:"exec_command",arguments:'{"cmd":"cat a"}'}); take({type:"item_completed",item:{id,...item}},"event_msg"); take({type:"function_call_output",call_id:id,output:"x"}); };
+        run("a",{type:"CommandExecution",status:"failed"}); run("b",{type:"CommandExecution",status:"completed"});
+        run("c",{type:"FileChange",status:"completed",changes:{"/shop/a.js":{},"/shop/b.js":{}}});
+        expect(all.read().entries.map(e => e.kind === "step" && [e.tool,e.about,e.state])).toEqual([["exec_command","cat a","failed"],["exec_command","cat a","done"],["apply_patch","a.js, b.js","done"]]);
+        take({type:"message",role:"assistant",content:[{type:"output_text",text:"요약"}]}); take({message:"Another language model …\n요약"},"compacted");
+        expect(all.read().entries.slice(3)).toMatchObject([{kind:"note",what:"summary"}]);
     });
     it("of a script of Codex says what the script did, and not that there was one", () => {
         const all = talk(), take = (payload: object, type = "response_item") => { for (const told of codexLine({timestamp:at,type,payload},7)) all.take(told); };
@@ -222,6 +248,16 @@ it("knows that the message arrived with which a session was opened, also after i
     expect(pending([own],long).map(o => o.state)).toEqual(["unsure"]); expect(beganOtherwise(own,long)).toBe(true);
     expect(beganOtherwise(own,{entries:[other],more:true})).toBe(false); expect(pending([own],{...now,more:true})).toEqual([]);
     expect(pending([own],{entered:[],said:[{...own,reach:"waiting"}],entries:[step]}).map(o => o.state)).toEqual(["waiting"]);
+});
+it("knows words again that got something before their slash", () => {
+    expect(saidWords(asWords("/tmp/shop.log 봐 줘"))).toBe("/tmp/shop.log 봐 줘"); expect(saidWords("Message: 안녕")).toBe("Message: 안녕");
+    // Otherwise the page would say of what arrived that nobody knows it, and offer to send it again.
+    const own = {id:"o",text:"/tmp/shop.log 봐 줘",at:5000,sent:true}, entry = {id:"1",kind:"user" as const,at:6000,text:"Message: /tmp/shop.log 봐 줘"};
+    expect(pending([own],{entered:[],said:[],entries:[entry]})).toEqual([]);
+});
+it("knows the commands of a user by any name, and no path", () => {
+    for (const text of ["/clear","/인사 길동","/team:deploy 운영","/팀:배포-2",("/인사").normalize("NFD")]) { expect(isCommand(text),text).toBe(true); expect(asWords(text)).toBe(text); }
+    for (const text of ["/tmp/shop.log 봐 줘","/가게/메모.txt","/메모.txt 봐 줘","/ 하나","1/인사"]) expect(isCommand(text),text).toBe(false);
 });
 it("names a tool of CCC only if it is one", () => {
     expect(["mcp__ccc_agent__thread_start","mcp__other__thread_start","mcp__notes__file_show","Read"].map(verbOf)).toEqual(["스레드에 맡기기","other · thread_start","notes · file_show","파일 읽기"]);

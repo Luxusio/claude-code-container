@@ -68,7 +68,7 @@ export function createContainerDestructiveLifecycle(ports: ContainerDestructiveL
             const containerName = ports.containerName(fullPath, profile);
             const identity = ports.managedIdentity(containerName, fullPath);
             if (!identity) {
-                ports.reportNotFound();
+                ports.reportNotFound(fullPath);
                 return { kind: "completed", value: { target: null, cleanup: { kind: "not-run" }, stop: "not-run", removal: "not-run" } };
             }
 
@@ -98,7 +98,7 @@ export function createContainerDestructiveLifecycle(ports: ContainerDestructiveL
             const containerName = ports.containerName(fullPath, profile);
             const identity = ports.managedIdentity(containerName, fullPath);
             if (!identity) {
-                ports.reportNotFound();
+                ports.reportNotFound(fullPath);
                 return { kind: "completed", value: { target: null, cleanup: { kind: "not-run" }, stop: "not-run", removal: "not-run" } };
             }
 

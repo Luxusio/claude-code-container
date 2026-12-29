@@ -42,9 +42,11 @@ function answerTo(request, script) {
     if (text.includes("명령")) return {text,item:use("exec_command",{cmd:"touch made-by-codex",sandbox_permissions:"require_escalated",justification:"파일 만들기"})};
     return {text,item:say("답: " + text.trim().split("\n").at(-1).slice(0,60))};
 }
-/** `script`: answers for one test. It gets the last words, the request and `use(name,input,namespace)`, and returns a text, a use of a tool or nothing. */
+/** `script`: answers for one test. It gets the last words, the request and `use(name,input,namespace)`, and returns a text, a use of a tool, `{refused: status, error}` or nothing. */
 export async function model(script) {
+    let isAway = false;
     const server = createServer((req,res) => {
+        if (isAway) return void req.socket.destroy();
         let body = "";
         // A character can come in two pieces.
         req.setEncoding("utf8").on("data",d => { body += d; }).on("end",() => {
@@ -53,6 +55,7 @@ export async function model(script) {
             const {text,item} = answerTo(JSON.parse(body),script), response = {id:"r" + n,usage:{input_tokens:1,output_tokens:1,total_tokens:2}};
             asked.push({key:req.headers.authorization?.replace("Bearer ",""),text});
             setTimeout(() => {
+                if (item.refused) return res.writeHead(item.refused,{"content-type":"application/json"}).end(JSON.stringify({error:item.error}));
                 res.writeHead(200,{"content-type":"text/event-stream"});
                 const events = [item].flat().flatMap((one,output_index) => [["response.output_item.added",{output_index,item:{...one,...(one.content ? {content:[]} : {})}}],["response.output_item.done",{output_index,item:one}]]);
                 for (const [type,data] of [["response.created",{response:{id:response.id}}],...events,["response.completed",{response}]]) res.write(`event: ${type}\ndata: ${JSON.stringify({type,...data})}\n\n`);
@@ -61,5 +64,5 @@ export async function model(script) {
         });
     });
     await new Promise(done => server.listen(0,"127.0.0.1",done));
-    return {port:server.address().port,close() { server.closeAllConnections(); server.close(); }};
+    return {port:server.address().port,/** Nobody reaches it until it is back. */ away(is) { isAway = is; if (is) server.closeAllConnections(); },close() { server.closeAllConnections(); server.close(); }};
 }

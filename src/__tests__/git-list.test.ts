@@ -136,7 +136,7 @@ it("gives back what was typed for a conflict that is gone, unless it is in the f
     const conflict = {id:"a",seen:"1",path:"src/a.ts",kind:"",base:side,ours:side,theirs:side,result:{...side,text:"old",editable:true,crlf:false}} satisfies Conflict;
     let leave = () => { /* stays */ };
     const folder = {checkout:"c",status:undefined,read:async () => conflict,poll:async () => undefined,write:async () => { leave(); return {told:false}; }};
-    const conflicts = new Conflicts({folder,message:{giveBack,done() { /* nothing was said before */ }},app:{confirm},compare:{close() { /* nothing is drawn */ }},choices:{now:() => () => true}} as never);
+    const conflicts = new Conflicts({folder,message:{giveBack,refusal:() => () => { /* nothing was said before */ },done() { /* nothing was said before */ }},app:{confirm},compare:{close() { /* nothing is drawn */ }},choices:{now:() => () => true}} as never);
     const type = async (text: string) => {
         await conflicts.load({id:"a"} as Row,() => true);
         Object.assign(inPage(conflicts.root).querySelector("textarea")!,{value:text});
@@ -173,6 +173,20 @@ it("says in the graph that there are more changes than the list has", async () =
     }
     expect(await line(true)).toBe("작업 중인 변경 1500+개1000+500+");
     expect(await line(false)).toBe("작업 중인 변경 1500개1000500");
+});
+
+it("asks for the width of the graph once and not for every line, because the browser arranges the whole page for each answer", async () => {
+    const rows = Array.from({length:30},(_,i) => ({sha:"s" + i,parents:[],lane:0,through:[],into:[],out:[],refs:[],author:"A",at:0,subject:"t"}));
+    const graph = new GraphView({changes:() => ({edited:0,added:0,removed:0}),working:() => true,labels:() => [],choices:{change() { /* nothing is chosen */ },now:() => () => true},
+        attempt:async (_: string, run: (current: () => boolean) => Promise<void>) => { await run(() => true); return true; },load:async ({count}: {count: number}) => ({graph:"g",total:30,rows:count > 1 ? rows : []})} as never);
+    roomy(graph.body);
+    const width = vi.fn(() => 500);
+    Object.defineProperty(graph.body,"clientWidth",{get:width});
+    await graph.reload(() => true);
+    await vi.waitFor(() => { expect(inPage(graph.body).textContent).toContain("t"); });
+    width.mockClear();
+    graph.redraw();
+    expect(width.mock.calls.length).toBeLessThan(4);
 });
 
 it("leaves the lines as they are while the user holds one, so that the click reaches it", () => {

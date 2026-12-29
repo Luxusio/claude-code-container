@@ -13,7 +13,7 @@ import { CLAUDE_BIN_PATH } from "./tooling/domain/tool-layout.js";
 import { createRequestedToolSetup } from "./tooling/application/requested-tool-setup.js";
 import { createContainerToolInstallation } from "./tooling/application/container-installation.js";
 import type { NpmInstallationDefinition } from "./tooling/ports/container-installation.js";
-import { PROGRESS_STDIO } from "./progress-output.js";
+import { PROGRESS_STDIO, writeProgress } from "./progress-output.js";
 import { CccError } from "./failure/domain/index.js";
 
 // Claude's native install layout inside the container.
@@ -1033,7 +1033,7 @@ function nativeContainerToolInstallation() {
                 case "npm-installing": console.error(`Installing ${event.command} (first run, this can take a minute)...`); break;
                 case "npm-repairing": console.error(`${event.command} is installed but does not run${event.reason ? ` (${event.reason})` : ""}. Installing it again...`); break;
                 case "bubblewrap-installing": console.error("Installing bubblewrap for Codex..."); break;
-                case "uv-installing": process.stderr.write("\x1b[2m▸ Installing uv (one-time, ~30-60s)...\x1b[0m\n"); break;
+                case "uv-installing": writeProgress("Installing uv (one-time, ~30-60s)..."); break;
                 case "uv-missing": console.error(`uv could not be installed${event.reason === "timeout" ? " in time" : ""}, so hooks that use it do not run yet. Everything else works. The next start tries again.`); break;
             }
             return undefined;

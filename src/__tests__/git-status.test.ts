@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { mountMarker } from "../mount-marker.js";
+import * as asking from "../git/adapters/run.js";
 import * as looking from "../git/adapters/repository.js";
 import type { Status } from "../git/domain/model.js";
 import { gitSandbox, type GitSandbox } from "./helpers/git-repository.js";
@@ -10,6 +11,10 @@ import { gitSandbox, type GitSandbox } from "./helpers/git-repository.js";
 vi.mock("../git/adapters/repository.js",async original => {
     const real = await original<typeof looking>();
     return {...real,snapshot:vi.fn(real.snapshot)};
+});
+vi.mock("../git/adapters/run.js",async original => {
+    const real = await original<typeof asking>();
+    return {...real,read:vi.fn(real.read)};
 });
 let box: GitSandbox, f: ReturnType<GitSandbox["feature"]>;
 beforeEach(() => { box = gitSandbox(); f = box.feature(); });
@@ -69,6 +74,54 @@ it("answers after a change with what is there after it, also while an earlier lo
     expect((await early).changes.map(row => row.layer)).toEqual(["unstaged"]);
 });
 
+it("tells of one moment, although the last conflict is solved while it looks", async () => {
+    save("old","1\n2\n3\n"); save("a","1\n");
+    box.git("switch","-qc","side"); save("a","side\n"); box.git("switch","-q","main"); save("a","main\n");
+    expect(() => box.git("merge","side")).toThrow();
+    box.git("mv","old","new");
+    const real = await vi.importActual<typeof asking>("../git/adapters/run.js"), read = vi.mocked(asking.read);
+    let solved = false;
+    read.mockImplementation(async (...asked) => {
+        if (!solved && (asked[1] as readonly string[]).includes("--no-renames")) { solved = true; box.put("a","both\n"); box.git("add","a"); }
+        return real.read(...asked);
+    });
+    const now = await f.status().finally(() => read.mockImplementation(real.read));
+    expect([solved,now.conflicts,now.changes.map(row => [row.path,row.code])]).toEqual([true,0,[["a","M"],["new","R"]]]);
+    expect(now.stamp).toBe((await f.status()).stamp);
+});
+
+it("does not hand on what a look has found that began before a change made here and ended after it", async () => {
+    save("a","1\n"); box.put("a","2\n");
+    const rows = await f.rows("a"), real = await vi.importActual<typeof looking>("../git/adapters/repository.js");
+    let goOn = () => {};
+    const held = new Promise<void>(done => { goOn = done; setTimeout(done,20000).unref(); }), before = vi.mocked(looking.snapshot).mock.calls.length;
+    vi.mocked(looking.snapshot).mockImplementationOnce(async repo => { const now = await real.snapshot(repo); await held; return now; });
+    const early = f.status();
+    await vi.waitFor(() => expect(vi.mocked(looking.snapshot).mock.calls.length).toBeGreaterThan(before));
+    await f.stage(rows);
+    const now = await f.status(), told = box.seen.length;
+    goOn(); await early;
+    expect(await f.api("gitStatus",{heard:true})).toEqual(now);
+    expect(box.seen.length).toBe(told);
+});
+
+it("answers whoever heard of a change with what the look has found that told of it, so that looks do not cause each other", async () => {
+    save("a","1\n");
+    const {stamp} = await f.status(), looks = () => vi.mocked(looking.snapshot).mock.calls.length, told = () => box.seen.filter(e => e.type === "git.changed" && e.data?.outside).length;
+    box.put("b","1\n");
+    const found = await f.status(), before = looks();
+    expect([told(),found.changes.map(row => row.path)]).toEqual([1,["b"]]);
+    // The program goes on changing files while everybody hears of the first one.
+    box.put("c","1\n");
+    expect(await f.api<Status>("gitStatus",{known:stamp,heard:true})).toEqual(found);
+    expect(await f.api("gitStatus",{known:found.stamp,heard:true})).toEqual({unchanged:true});
+    expect([looks(),told()]).toEqual([before,1]);
+    // Whoever asks by themselves gets the state of now, and so does everybody after a change made here.
+    expect((await f.status()).changes.map(row => row.path)).toEqual(["b","c"]);
+    await f.stage(await f.rows("b"));
+    expect((await f.api<Status>("gitStatus",{heard:true})).changes.map(row => row.layer).sort()).toEqual(["staged","untracked"]);
+});
+
 it("does not guess the folder of a session that did not name one", async () => {
     save("a","1\n"); box.git("branch","job");
     box.running.push({id:"old",title:"older client",state:"running",refs:{}});
@@ -77,4 +130,24 @@ it("does not guess the folder of a session that did not name one", async () => {
     expect((await f.api<{repositories: {sessions: number}[]}>("gitRepositories")).repositories.map(r => r.sessions)).toEqual([0]);
     box.running.push({id:"new",title:"here",state:"running",refs:{checkouts:[f.base.checkout],cwdRef:f.base.checkout}});
     expect(await warnings()).toEqual([expect.stringContaining("세션 1개")]);
+});
+
+it("looks only a few times while the list is cut or the conflicts come and go", async () => {
+    save("old","1\n2\n3\n"); save("a","1\n");
+    box.git("switch","-qc","side"); save("a","side\n"); box.git("switch","-q","main"); save("a","main\n");
+    expect(() => box.git("merge","side")).toThrow();
+    const real = await vi.importActual<typeof asking>("../git/adapters/run.js"), read = vi.mocked(asking.read);
+    let looks = 0;
+    for (const truncated of [true,false]) {
+        looks = 0;
+        // The second list has no conflict: it lies behind the cut, or was just solved.
+        read.mockImplementation(async (...asked) => {
+            const found = await real.read(...asked);
+            if (!(asked[1] as readonly string[]).includes("--no-renames")) return found;
+            if (++looks > 20) throw new Error("It never ends.");
+            return {...found,truncated,out:Buffer.from(found.out.toString().split("\0").filter(row => !row.startsWith("u ")).join("\0"))};
+        });
+        const now = await f.status().finally(() => read.mockImplementation(real.read));
+        expect([looks,now.conflicts]).toEqual(truncated ? [1,1] : [4,0]);
+    }
 });

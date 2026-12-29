@@ -11,7 +11,7 @@ import { linkedCodexPorts, preparedContainerPorts } from "./environment/composit
 import { linkedCodexVariable, preparedContainerVariable } from "./environment/domain/environment.js";
 import { createContainerExec } from "./container/application/container-exec.js";
 import { createMiseConfigSetup } from "./tooling/application/mise-config.js";
-import { createNativeContainerExecPorts } from "./container/composition/container-exec.js";
+import { assertProjectFolder, createNativeContainerExecPorts } from "./container/composition/container-exec.js";
 import { MANAGED_CONTAINER_NAME_PATTERN } from "./container/domain/managed-names.js";
 import { ensureDirs } from "./container/composition/host-directories.js";
 import type { ContainerExecOptions } from "./container/ports/container-exec.js";
@@ -408,14 +408,15 @@ async function settleWorkspace(workspacePath: string, sourcePath?: string, remov
     await settleInterrupted(workspace, message => { console.error(`[ccc] ${message}`); }, { source, removing: removal !== undefined, force: removal?.force });
     return left.some(record => concerns(workspace, record));
 }
+/** One that somebody emptied is made again. */
+const hasWorkspace = (cwd: string, branch: string) => workspaceExists(cwd, branch) && !isMissingOrEmpty(getWorkspacePath(cwd, branch));
 const workspaceOpen = createWorkspaceOpen({
     settle: async (path, cwd) => { await settleWorkspace(path, cwd); },
     path: (cwd, branch) => getWorkspacePath(cwd, branch),
     projectId: path => getProjectId(path),
     family: (projectId, attempt) => withProjectFamilyLifecycleLockAsync(projectId, attempt),
     validateBranch: branch => { validateBranchName(branch); return undefined; },
-    // One that somebody emptied is made again.
-    exists: (cwd, branch) => workspaceExists(cwd, branch) && !isMissingOrEmpty(getWorkspacePath(cwd, branch)),
+    exists: hasWorkspace,
     hasGitMetadata: cwd => hasGitMetadata(cwd),
     repairRoot: (path, cwd, branch) => withSourceLocks(cwd, async () => { repairWorkspaceRootOwnership(path, cwd, branch); return undefined; }),
     assertOwner: (path, cwd) => { assertWorkspaceRootOwnership(path, cwd); return undefined; },
@@ -456,6 +457,8 @@ const workspaceOpen = createWorkspaceOpen({
 });
 
 async function prepareWorktree(cwd: string, branch: string): Promise<string> {
+    // Without a repository of its own a folder is copied as a whole. The home folder would take all logins along.
+    if (!hasWorkspace(cwd, branch) && !hasGitMetadata(cwd)) assertProjectFolder(cwd);
     const outcome = await workspaceOpen.open(cwd, branch);
     if (outcome.kind === "refused") {
         workspaceOpenPresentation.refusal(outcome);
@@ -731,8 +734,8 @@ WORKTREES (multi-repo workspace):
 ${workspaceHelp()}
 
 CONTAINER MANAGEMENT:
-    ccc stop                Stop current project's container
-    ccc rm                  Remove current project's container${process.platform === "win32" ? " (--yes: do not ask)" : ""}
+    ccc stop                Stop current project's container (--force: although sessions are open)
+    ccc rm                  Remove current project's container (--force: although sessions are open${process.platform === "win32" ? ", --yes: do not ask" : ""})
     ccc status              Show all containers status
     ccc docker-access [on|off]
                             Show or choose whether containers of this folder can use Docker of this computer
@@ -776,6 +779,7 @@ CONTAINER MANAGEMENT:
     ccc clean --volumes     Also remove cached volumes
     ccc clean --all         Remove everything (including running)
     ccc clean --dry-run     Show what would be removed
+    ccc clean --yes         Do not ask, for scripts
 
 OPTIONS:
     --env KEY=VALUE         Set environment variable
@@ -941,6 +945,7 @@ export async function main(): Promise<void> {
 
     // Any other use of this word is a command of the project, as it was before CCC had agents.
     if (args[0] === "agent" && isAgentAction(args[1])) {
+        if (args[2] === "--help" || args[2] === "-h") return showHelp();
         const { agentCli } = await import("./agent/presentation/cli.js");
         return agentCli(args.slice(1), __filename);
     }
@@ -957,6 +962,14 @@ export async function main(): Promise<void> {
     if (informational === "version") {
         console.log(CLI_VERSION);
         return;
+    }
+
+    // No tool knows these. It would only say so after its container has started.
+    const option = /^--(?:env(?==|$)|runtime(?==)|default(?==))/.exec(filteredArgs[own] ?? "")?.[0];
+    if (option !== undefined) {
+        const value = { "--env": "KEY=VALUE", "--runtime": "docker" }[option] ?? "claude";
+        console.error(`Error: ${option} needs a value after a space, for example: ccc ${option} ${value}. Nothing was started.`);
+        process.exit(1);
     }
 
     if (filteredArgs[own] === "agent" && isAgentAction(filteredArgs[own + 1])) {
@@ -1003,6 +1016,7 @@ export async function main(): Promise<void> {
         }
     }
     const envOpt = Object.keys(extraEnv).length > 0 ? { env: extraEnv } : {};
+    let shell = "ccc shell";
 
     const homePreparation = process.env[CONTAINER_ENV_KEY] === CONTAINER_ENV_VALUE
         ? undefined : prepareRuntimeBindHome(DATA_DIR);
@@ -1011,7 +1025,7 @@ export async function main(): Promise<void> {
     // Profile from CCC_PROFILE env var; "default" is the no-profile account.
     const requestedProfile = process.env.CCC_PROFILE || undefined;
     if (requestedProfile !== undefined && !validateProfileName(requestedProfile)) {
-        console.error(`Error: Invalid CCC_PROFILE="${requestedProfile}". Use lowercase letters, digits, ., _, - only.`);
+        console.error(`Error: Invalid CCC_PROFILE="${requestedProfile}". Use lowercase letters, digits, ., _, - only, with a letter or digit first.`);
         process.exit(1);
     }
     const profile = normalizeProfile(requestedProfile);
@@ -1094,6 +1108,7 @@ export async function main(): Promise<void> {
             expectedWorktreeSourcePath = cwd;
             cwd = await prepareWorktree(cwd, parsed.branch);
             worktreeWorkspace = true;
+            shell = `ccc ${workspaceMark(parsed.branch)} shell`;
             // command stays as cmdArgs[0] (parseArgs already separated @branch)
         }
     } else if (interrupted([cwd], dirname(cwd)).length > 0) {
@@ -1186,7 +1201,7 @@ export async function main(): Promise<void> {
                     process.exit(1);
                 }
                 ensureProfile(LAB_RUNNER_PROFILE_NAME);
-                await exec(cwd, labCommand, { ...envOpt, worktreeWorkspace, expectedWorktreeSourcePath }, LAB_RUNNER_PROFILE_NAME);
+                await exec(cwd, labCommand, { ...envOpt, shell: shell.replace(/shell$/, "labs shell"), worktreeWorkspace, expectedWorktreeSourcePath }, LAB_RUNNER_PROFILE_NAME);
                 break;
             }
             const status = labsCli(cmdArgs.slice(1), cwd);
@@ -1230,7 +1245,7 @@ export async function main(): Promise<void> {
                         process.exit(1);
                     }
                     if (!validateProfileName(name)) {
-                        console.error(`Error: Invalid profile name "${name}".`);
+                        console.error(`Error: Invalid profile name "${name}". Use lowercase letters, digits, ., _, - only, with a letter or digit first.`);
                         process.exit(1);
                     }
                     if (name === DEFAULT_PROFILE_NAME) {
@@ -1254,7 +1269,7 @@ export async function main(): Promise<void> {
                         process.exit(1);
                     }
                     if (!validateProfileName(name)) {
-                        console.error(`Error: Invalid profile name "${name}".`);
+                        console.error(`Error: Invalid profile name "${name}". To see the profiles: ccc profile list`);
                         process.exit(1);
                     }
                     if (name === DEFAULT_PROFILE_NAME) {
@@ -1262,7 +1277,7 @@ export async function main(): Promise<void> {
                         process.exit(1);
                     }
                     if (!profileExists(name) && !remembersProfile(name)) {
-                        console.error(`Error: Profile "${name}" does not exist.`);
+                        console.error(`Error: Profile "${name}" does not exist. To see the profiles: ccc profile list`);
                         process.exit(1);
                     }
                     checkForgettable();
@@ -1331,17 +1346,32 @@ export async function main(): Promise<void> {
                 await openShared(cwd, defTool.name, cmdArgs, ownArgs, profile);
                 await exec(cwd, buildToolInvocation(defTool, cmdArgs), { tool: defTool, ...envOpt, worktreeWorkspace, expectedWorktreeSourcePath }, profile);
             } else {
-                await exec(cwd, cmdArgs, { ...envOpt, worktreeWorkspace, expectedWorktreeSourcePath }, profile);
+                await exec(cwd, cmdArgs, { ...envOpt, shell, worktreeWorkspace, expectedWorktreeSourcePath }, profile);
             }
             break;
     }
 }
 
+/** The folder of this command. It can be deleted while a terminal is still in it. */
+function enterTypedPlace(): void {
+    let folder: string;
+    try { folder = process.cwd(); }
+    catch (error) {
+        // These are about no folder.
+        if (informationalCommand(process.argv.slice(2))) return;
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+            throw new CccError("not-found", `The folder of this terminal cannot be opened: ${(error as Error).message}. Nothing was started or changed. ${process.platform === "darwin"
+                ? "Allow this terminal to use it in System Settings > Privacy & Security > Files and Folders, or go" : "Give yourself the right to it, or go"} to another folder, with cd, and run the same command there.`, { cause: error });
+        }
+        throw new CccError("not-found", "The folder of this terminal is no longer there. Nothing was started or changed. Go to a folder that exists, with cd, and run the same command there.", { cause: error });
+    }
+    const place = typedPlace(folder);
+    if (place !== folder) process.chdir(place);
+}
+
 /** The CLI error boundary also releases claims from failed startup. */
 export function runCli(): Promise<void> {
-    const place = typedPlace(process.cwd());
-    if (place !== process.cwd()) process.chdir(place);
-    return main().catch((err) => {
+    return (async () => { enterTypedPlace(); await main(); })().catch((err) => {
         let failed: unknown = err;
         // What goes wrong while CCC ends the session is no news to the user beside the failure itself.
         try { cleanupSession(); } catch (cleanupError) { failed = new AggregateError([err, cleanupError], "A command and the end of its session failed", { cause: err }); }

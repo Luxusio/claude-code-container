@@ -23,6 +23,7 @@ it("makes one short clean line of a prompt", () => {
     expect(cleanName("👨‍👩‍👧".repeat(9),12)).toBe("👨‍👩‍👧".repeat(2) + "…");
     for (const command of ["","/clear","/model opus"]) expect(nameFrom(command)).toBeUndefined();
     expect(nameFrom("/Users/me/app 폴더의 테스트를 고쳐줘")).toContain("/Users/me/app");
+    expect(nameFrom("Message: /tmp/shop.log 봐 줘")).toBe("/tmp/shop.log 봐 줘");
     expect(firstLine("Delegated task:\n\n  검토해줘\n둘째 줄")).toBe("검토해줘");
 });
 

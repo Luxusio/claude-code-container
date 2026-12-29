@@ -536,6 +536,16 @@ describe("actual creation application through native composition", () => {
         ports.reportCreateFailure("timeout");
         expect(afterRefusedCreate).not.toHaveBeenCalled();
         expect(console.error).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("run the same command again"));
+        native.spawn.mockReturnValueOnce({ ...result(null), signal: "SIGKILL", error: Object.assign(new Error("stopped"), { code: "ECANCELED" }) });
+        expect(ports.create(ports.prepareCreate())).toEqual({ kind: "failed", reason: "stopped" });
+        ports.reportCreateFailure("stopped");
+        expect(afterRefusedCreate).not.toHaveBeenCalled();
+        expect(console.error).toHaveBeenLastCalledWith(expect.stringContaining("Stopped."));
+        // Ctrl+C had come before the engine was asked at all.
+        native.spawn.mockReturnValueOnce({ ...result(null), pid: 0, signal: "SIGKILL", error: Object.assign(new Error("stopped"), { code: "ECANCELED" }) });
+        expect(ports.create(ports.prepareCreate())).toEqual({ kind: "failed", reason: "stopped" });
+        expect(afterRefusedCreate).toHaveBeenCalledExactlyOnceWith(true);
+        afterRefusedCreate.mockClear();
         ports.reportCreateFailure("refused");
         expect(afterRefusedCreate).toHaveBeenCalledOnce();
         expect(console.error).toHaveBeenLastCalledWith("original-init-hint");

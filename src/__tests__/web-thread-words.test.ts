@@ -104,3 +104,60 @@ it("says only what the wrapper of a message proves", () => {
     expect(senderOf({who:"uds:\\\\.\\pipe\\x"},true)).toBe("다른 대화의 메시지");
     expect(senderOf({who:"a1",agent:true},true)).toBe("하위 에이전트 ‘a1’의 보고");
 });
+it("leaves the list as it is while the user holds a line, and draws what is new after the click", async () => {
+    const {root,row,view,answer,read,asked} = await projectPage([thread({talk:kept,title:"전"})]);
+    const list = root.querySelector(".thread-list")!, now = () => root.all.find(e => e.dataset.thread === "t" && e.className.includes("thread-main-button")), before = asked.length;
+    list.dispatchEvent(new Event("pointerdown"));
+    answer.threads = [thread({talk:kept,title:"후"})]; read();
+    await vi.waitFor(() => { expect(asked.length).toBeGreaterThan(before); });
+    await new Promise(done => setTimeout(done,20));
+    expect(now()).toBe(row);
+    window.dispatchEvent(new Event("pointerup"));
+    await vi.waitFor(() => { expect(now()?.textContent).toContain("후"); });
+    view.dispose();
+});
+it("gives the keyboard back to the line of a thread when the user leaves it", async () => {
+    vi.stubGlobal("CSS",{escape:(text: string) => text});
+    const {root,row,view} = await projectPage([thread({talk:kept})]), taken: string[] = [];
+    row.press();
+    const list = root.querySelector(".thread-list")!, tab = root.all.find(e => e.dataset.tab === "threads")!;
+    let isShown = true;
+    Object.assign(list,{querySelector:() => ({checkVisibility:() => isShown,focus:() => taken.push("line")})});
+    Object.assign(root.querySelector(".ui-tabs")!,{querySelector:() => tab});
+    Object.assign(tab,{focus:() => taken.push("tab")});
+    const leave = () => { root.all.find(e => e.dataset.action === "thread-list")!.press(); };
+    leave();
+    // Among those that are done, and these are folded away.
+    row.press(); isShown = false; leave();
+    expect(taken).toEqual(["line","tab"]);
+    view.dispose();
+});
+/** The list of threads as somebody with a keyboard uses it. */
+async function keyboard(threads: ShownThread[]) {
+    const page = await projectPage(threads), {root} = page, list = root.querySelector(".thread-list")!, tab = root.all.find(e => e.dataset.tab === "threads")!;
+    vi.spyOn(StandInElement.prototype,"focus").mockImplementation(function(this: StandInElement) { Object.assign(document,{activeElement:this}); });
+    Object.assign(list,{querySelectorAll:() => list.all.filter(e => e.dataset.key)});
+    Object.assign(root.querySelector(".ui-tabs")!,{querySelector:() => tab});
+    const line = (key: string) => list.all.find(e => e.dataset.key === key);
+    return {...page,tab,line,at:() => document.activeElement as unknown as StandInElement};
+}
+afterEach(() => { vi.restoreAllMocks(); });
+it("does not lead from the menu of a thread that is done to that of the next one, which a further Enter would finish", async () => {
+    const {view,answer,read,line,at,tab} = await keyboard([thread({}),thread({id:"next"})]);
+    line("more:t")!.focus();
+    answer.threads = [thread({state:"done"}),thread({id:"next"})]; read();
+    await vi.waitFor(() => { expect(line("more:t")).toBeUndefined(); });
+    expect(line("more:next")).toBeDefined();
+    expect(at()).toBe(tab);
+    view.dispose();
+});
+it("keeps the keyboard at a new thread that gets its own id with the first answer", async () => {
+    const {view,answer,read,line,at} = await keyboard([thread({id:"s",session:"s"}),thread({}),thread({id:"next"})]);
+    for (const [kind,from,to] of [["thread","s","own"],["more","own","other"]]) {
+        line(kind + ":" + from)!.focus();
+        answer.threads = [thread({id:to,session:from}),thread({}),thread({id:"next"})]; read();
+        await vi.waitFor(() => { expect(line(kind + ":" + to)).toBeDefined(); });
+        expect(at().dataset.key).toBe(kind + ":" + to);
+    }
+    view.dispose();
+});

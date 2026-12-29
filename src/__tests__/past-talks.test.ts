@@ -312,6 +312,12 @@ it("finds a conversation that begins with a big picture", async () => {
     write(path,[{type:"last-prompt",sessionId:id},{type:"user",message:{role:"user",content:[picture,{type:"text",text:"이 화면 고쳐 줘"}]},...rest}],1);
     expect(await list()).toMatchObject([{id,title:"이 화면 고쳐 줘"}]);
 });
+it("names a conversation of Codex that begins with a big picture, and finds one from before Codex noted where it began", async () => {
+    const id = codex(2,"x"), old = codex(1,"예전 일",{meta:{source:undefined}}), path = join(home,".codex/sessions/2026/12/22","rollout-2026-12-21T00-00-00-" + id + ".jsonl");
+    const said = (...content: object[]) => ({type:"response_item",payload:{type:"message",role:"user",content}}), text = (words: string) => ({type:"input_text",text:words});
+    write(path,[{type:"session_meta",payload:{id,cwd:root,source:"cli"}},said(text("<environment_context>x")),said(text("<image name=[Image #1]>"),{type:"input_image",image_url:"data:image/png;base64," + "A".repeat(3 * 1024 * 1024)},text("</image>"),text("이 화면 고쳐 줘"))],2);
+    expect((await list()).map(t => [t.id,t.title])).toEqual([[id,"이 화면 고쳐 줘"],[old,"예전 일"]]);
+});
 it("finds a conversation that begins with a command, if the model answered", async () => {
     const say = (content: string) => ({type:"user",cwd:root,message:{role:"user",content}}), answer = (model: string) => ({type:"assistant",cwd:root,message:{role:"assistant",model,content:[{type:"text",text:"x"}]}});
     const kept = (at: number, ...lines: object[]) => { const id = randomUUID(); write(join(home,".claude/projects/x",id + ".jsonl"),lines,at); return id; };

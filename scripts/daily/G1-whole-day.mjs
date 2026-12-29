@@ -233,7 +233,7 @@ async function day(t) {
         if (!here) for (const cwd of [shop,notes]) {
             const {code,text} = await command(cwd,"ccc rm"); console.log(text); if (!code) continue;
             // Its conversations are still open, because putting a project away ends nothing. The person takes the command that it prints.
-            const [,line] = /```\n(.+)\n```/.exec(text) ?? []; assert.ok(line,text);
+            const [,line] = /: (ccc rm .+)$/m.exec(text) ?? []; assert.ok(line,text);
             const forced = await command(cwd,line); console.log(forced.text); assert.equal(forced.code,0,forced.text);
         }
         if (!here) assert.deepEqual(containers(t.home).map(c => c.name),[]);

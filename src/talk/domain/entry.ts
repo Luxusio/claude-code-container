@@ -9,10 +9,13 @@ export type TalkEntry = {id: string; at: number} & (
     /** Something the agent did. `about`: the file, command or question it was about. */
     | {kind: "step"; tool: string; about: string; state: "running" | "done" | "failed"}
     /** `summary`: the CLI shortened its own memory. `stopped`: the user ended the turn. `left`: steps before this place are left out. */
-    | {kind: "note"; what: "summary" | "stopped" | "left"});
+    | {kind: "note"; what: "summary" | "stopped" | "left"}
+    /** The turn ended without an answer, because the CLI could not get one. */
+    | {kind: "failed"; why: "limit" | "login" | "connection" | "other"});
 
-/** What one line of a file says. `ends`: the result of a step that began before. `gone`: other steps say what it did. */
-export type Told = TalkEntry | {ends: string; failed: boolean; gone?: true} | typeof unknown;
+/** What one line of a file says. `ends`: the result of a step that began before. `gone`: other steps say what it did.
+ *  `unsaid`: ends with what the agent wrote last, which was for itself. */
+export type Told = TalkEntry | {ends: string; failed: boolean; gone?: true} | {unsaid: string} | typeof unknown;
 /** A part of the conversation that this version of CCC does not understand. The user is told, and the terminal shows it. */
 export const unknown = {unknown:true} as const;
 /** Where a tool keeps a conversation, and what CCC can read of it. */
@@ -34,7 +37,7 @@ export function isUnanswered(entries: readonly TalkEntry[]) {
     return false;
 }
 /** Whether an answer is still to come if this is the last entry. Undefined: this entry says nothing about it. */
-export const owesAnswer = (e: TalkEntry) => e.kind === "answer" || e.kind === "note" && e.what === "stopped" ? false : e.kind === "step" || saidIn(e) !== undefined ? true : undefined;
+export const owesAnswer = (e: TalkEntry) => e.kind === "answer" || e.kind === "failed" || e.kind === "note" && e.what === "stopped" ? false : e.kind === "step" || saidIn(e) !== undefined ? true : undefined;
 /** Finds messages of the user by their text. Each entry stands for one message. `at`: when it was sent, by the clock of the same computer. */
 export function finder(entries: readonly TalkEntry[]) {
     const there = entries.flatMap(e => { const text = saidIn(e); return text === undefined ? [] : [{at:e.at,text}]; });
@@ -56,7 +59,13 @@ export function talk(kept = 400) {
             if ("ends" in told) {
                 if (told.gone) return void steps.delete(told.ends);
                 const step = steps.get(told.ends);
-                if (step?.entry.kind === "step") step.entry = {...step.entry,state:told.failed ? "failed" : "done"};
+                // A CLI can tell the same end twice, and only once that it failed.
+                if (step?.entry.kind === "step") step.entry = {...step.entry,state:told.failed || step.entry.state === "failed" ? "failed" : "done"};
+                return;
+            }
+            if ("unsaid" in told) {
+                const [id,{entry} = {entry:undefined}] = [...words].at(-1) ?? [];
+                if (id !== undefined && entry?.kind === "answer" && told.unsaid.endsWith(entry.text)) words.delete(id);
                 return;
             }
             const same = told.kind === "step" ? steps : words;

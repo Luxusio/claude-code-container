@@ -1,16 +1,17 @@
 import { existsSync } from "node:fs";
+import { readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { ServerError } from "../../server/adapters/errors.js";
 import { lastValue } from "./settings.js";
 import type { Outcome, Preview, Worktree } from "../domain/model.js";
 import { commits, compare } from "./history.js";
-import { aftermath, asking, blocked, branchName, contained, follow, headOf, listed, merged, must, names, plan, refusal, refused, sessionIds, sessionWarning, settle, unfinished, withHooks, withNote, type Context, type Of, type Plan } from "./plan.js";
+import { aftermath, asking, blocked, branchName, contained, follow, headOf, listed, merged, must, names, plan, refusal, refused, sessionIds, sessionWarning, settle, stagesOf, unfinished, withHooks, withNote, type Context, type Of, type Plan } from "./plan.js";
 import { withoutSubmodules } from "./process.js";
 import { text as fileText } from "./files.js";
 import { hooksAhead, hooksAlong } from "./hooks-ahead.js";
 import { aliases } from "./reading.js";
-import { commitOf, digest, fileState, followedBy, identify, isAncestor, operation, published, repeated, series, snapshot, staged as stagedFiles, upcoming, type Repository, type Snapshot } from "./repository.js";
-import { maybe, read, text, write } from "./run.js";
+import { commitOf, digest, fileState, followedBy, identify, isAncestor, isCutOff, isShallow, operation, published, repeated, series, snapshot, staged as stagedFiles, upcoming, type Repository, type Snapshot } from "./repository.js";
+import { maybe, read, text, unableToWrite, write, type Written } from "./run.js";
 import { restIn, strangeText, unasked } from "./stopped.js";
 import { absent, applied, displaced, hidden, protect, written as files, type Target } from "./unsaved.js";
 
@@ -25,6 +26,9 @@ function writtenElsewhere(repo: Repository) {
     });
     return isOther ? ["i18n.commitEncoding=" + own] : [];
 }
+const deepen = "최근 커밋만 받은 저장소(shallow clone)라 ", deepened = " 터미널에서 git fetch --unshallow로 나머지를 받은 뒤 다시 시도하세요.";
+/** Without a common commit Git would take every file of both sides for a new one. */
+const apartFrom = (repo: Repository, base: string | undefined) => base === undefined && isShallow(repo) ? blocked("missing",deepen + "두 쪽이 갈라진 커밋이 여기에 없습니다." + deepened) : undefined;
 const symbolic = async (repo: Repository) => await maybe(repo,["symbolic-ref","--quiet","HEAD"]) ?? "";
 const carried = (now: Snapshot) => now.all.length ? [`커밋하지 않은 변경 ${now.all.length}개는 그대로 따라갑니다. 겹치는 파일이 있으면 Git이 거절합니다.`] : [];
 
@@ -163,12 +167,34 @@ async function firstPull(repo: Context["repo"], now: Snapshot, sha: string, targ
     return plan(ids,{branch:now.branch,head:now.head,target,targetSha:sha,fastForward:true,commits:incoming.commits,commitCount:incoming.total},() => begin(repo,now,sha),
         {...(unfinished(now) ?? newborn(now) ?? await protect(repo,writes)),warnings:sessionWarning(sessions)});
 }
+/** Git notes a merge also when it could not write the index, because another Git had it. Going on would commit that as merged, with nothing of the
+ *  other side. A merge driver can print the same words in one that was applied, so the merge only goes on if the index holds exactly what it gives.
+ *  Conflicts alone prove nothing: they can be those of the other Git. */
+async function notApplied(repo: Repository, other: string, {output}: Written) {
+    if (!unableToWrite.test(output) || !/^Automatic merge failed;/m.test(output)) return false;
+    const noted = await operation(repo,"");
+    if (noted?.kind !== "merge" || noted.other !== other) return false;
+    return !await merged(repo,["HEAD",other],async (tree,_,env,stages) => await stagesOf(repo) === stages
+        && await text(repo,["diff-index","--cached","--name-only","--diff-filter=u",tree,"--"],{env}) === "");
+}
+/** Ends the merge without touching a file or the index. The message can be the one that the other Git has left for its own commit. */
+async function forget(repo: Context["repo"], title: string) {
+    const file = join(repo.gitDir,"MERGE_MSG"), message = await readFile(file).catch(() => undefined);
+    await must(repo,["merge","--quit"],"stopped","병합한 내용이 없는데 Git이 병합 중으로 표시했고, 그 표시를 지우지 못했습니다. 병합 커밋을 만들지 말고, 터미널에서 git merge --quit를 실행한 뒤 다시 병합하세요.");
+    if (message && !message.toString("utf8").startsWith(title)) await writeFile(file,message,{flag:"wx"});
+}
 export async function merge({repo,now,around}: Context, {source,mode}: Of<"merge">): Promise<Plan> {
     const [sha,sessions] = await Promise.all([commitOf(repo,source),around.sessions()]);
     const ids = {head:now.head,branch:now.branch,index:now.index,source:sha ?? "gone"};
     const change = async (repo: Context["repo"]): Promise<Outcome> => {
         const title = "Merge " + (source.startsWith("refs/heads/") ? "branch '" + short(source) + "'" : source.startsWith("refs/remotes/") ? "remote-tracking branch '" + short(source) + "'" : "commit '" + sha + "'") + (now.branch ? " into " + now.branch : "");
-        return settle(repo,await write(repo,["merge","--no-edit","--no-autostash","--no-squash","--commit","--no-stat","--no-overwrite-ignore","--" + mode,"-m",title,sha!]),undefined,now);
+        const written = await write(repo,["merge","--no-edit","--no-autostash","--no-squash","--commit","--no-stat","--no-overwrite-ignore","--" + mode,"-m",title,sha!]);
+        if (written.code !== 0 && await notApplied(repo,sha!,written)) {
+            await forget(repo,title);
+            throw refused("git-refused","Git이 병합을 끝내지 못해 취소했습니다. " + await aftermath(repo,now)
+                + (written.lock ? "" : " 잠시 뒤 다시 시도하세요. 계속 안 되면 디스크의 남은 공간과 .git 폴더의 권한을 확인하세요."),written);
+        }
+        return settle(repo,written,undefined,now);
     }, run = () => change(repo);
     if (!sha) return plan(ids,{target:short(source)},run,blocked("missing","병합할 커밋이 없습니다."));
     if (!now.head) return firstPull(repo,now,sha,short(source),ids,sessions);
@@ -178,7 +204,7 @@ export async function merge({repo,now,around}: Context, {source,mode}: Of<"merge
     const touched = new Set(incomingFiles.flatMap(f => f.from ? [f.path,f.from] : [f.path]));
     const overlap = [...new Set(now.all.flatMap(row => touched.has(row.path) || row.from && touched.has(row.from) ? [row.path] : []))];
     const staged = now.all.some(row => row.layer === "staged");
-    const known: Partial<Preview> | undefined = unfinished(now) ?? (base === sha ? blocked("up-to-date","이미 현재 브랜치에 들어 있습니다.")
+    const known: Partial<Preview> | undefined = unfinished(now) ?? apartFrom(repo,base) ?? (!base ? blocked("missing",`두 쪽에 공통 커밋이 없습니다. 따로 시작한 저장소의 기록이 맞고 정말 합치려면 터미널에서 git merge --allow-unrelated-histories ${sha.slice(0,8)}를 실행하세요.`) : base === sha ? blocked("up-to-date","이미 현재 브랜치에 들어 있습니다.")
         : mode === "ff-only" && !fastForward ? blocked("diverged","양쪽에 새 커밋이 있습니다. 병합이나 rebase를 선택하세요.")
         : overlap.length ? blocked("overlap","커밋하지 않은 변경과 겹칩니다. 먼저 커밋하거나 stash에 넣으세요: " + names(overlap))
         : staged && !forward ? blocked("staged","스테이징한 변경을 먼저 커밋하거나 해제하세요.") : undefined);
@@ -206,7 +232,7 @@ export async function rebase({repo,now,around}: Context, {onto}: Of<"rebase">): 
     // With this setting of Git they are made again instead.
     const keepsMerges = !/^(false|no|off|0|)$/i.test(lastValue(repo.settings,"rebase.rebasemerges") ?? "");
     const dirty = now.all.filter(row => row.layer !== "untracked");
-    const known = unfinished(now) ?? (base === sha && !from.length ? blocked("up-to-date","이미 그 커밋 위에 있습니다.") : dirty.length ? blocked("dirty","먼저 커밋하거나 stash에 넣으세요: " + names([...new Set(dirty.map(r => r.path))])) : undefined);
+    const known = unfinished(now) ?? apartFrom(repo,base) ?? (base === sha && !from.length ? blocked("up-to-date","이미 그 커밋 위에 있습니다.") : dirty.length ? blocked("dirty","먼저 커밋하거나 stash에 넣으세요: " + names([...new Set(dirty.map(r => r.path))])) : undefined);
     const outlook = known || base === now.head ? undefined : await merged(repo,[sha,now.head],(tree,_,env) => files(repo,sha,tree,env));
     // The outcome of a merge has files that no commit names, if the other side renamed their folder.
     const reason = known ?? await protect(repo,[...await files(repo,now.head,sha),...await applied(repo,[now.head,"--not",...without]),...outlook ?? []]);
@@ -225,7 +251,7 @@ export async function pick({repo,now,around}: Context, {kind,commit}: Of<"cherry
     const change = async (repo: Context["repo"]) => settle(repo,await write(repo,[kind,...(back ? ["--no-edit"] : []),sha!],apart),undefined,now), run = () => change(repo);
     if (!sha || !now.head) return plan(ids,facts,run,blocked("missing","커밋이 없습니다."));
     if (second) return plan(ids,facts,run,blocked("merge-commit",`병합 커밋은 어느 부모를 기준으로 할지 정해야 합니다. 터미널에서 git ${kind} -m 1 ${sha.slice(0,8)}을 실행하세요.`));
-    if (!parent) return plan(ids,facts,run,blocked("root-commit",`첫 커밋은 터미널에서 git ${kind} ${sha.slice(0,8)}로 처리하세요.`));
+    if (!parent) return plan(ids,facts,run,isCutOff(repo,sha) ? blocked("root-commit",deepen + "이 커밋이 무엇을 바꿨는지 알 수 없습니다." + deepened) : blocked("root-commit",`첫 커밋은 터미널에서 git ${kind} ${sha.slice(0,8)}로 처리하세요.`));
     const changes = (await compare(repo,parent,sha)).files, touched = new Set(changes.flatMap(f => f.from ? [f.path,f.from] : [f.path]));
     const overlap = [...new Set(now.all.flatMap(row => touched.has(row.path) || row.from && touched.has(row.from) ? [row.path] : []))];
     const known = unfinished(now) ?? (back && !await isAncestor(repo,sha,now.head) ? blocked("elsewhere","현재 브랜치에 없는 커밋입니다.")
@@ -275,7 +301,7 @@ export async function uncommit({repo,now}: Context, {commit}: Of<"uncommit">): P
         await must(repo,["update-ref","--deref","-m","ccc: commit taken back","HEAD",parent!,commit],"branch-failed","커밋을 취소하지 못했습니다.");
         return {state:"done",head:parent};
     },{...(unfinished(now) ?? (!own ? blocked("moved","마지막 커밋이 아니어서 취소할 수 없습니다.") : second ? blocked("merge-commit","병합 커밋은 여기서 취소할 수 없습니다.")
-        : !parent ? blocked("root-commit","첫 커밋은 취소할 수 없습니다.") : {})),
+        : !parent ? blocked("root-commit",isCutOff(repo,commit) ? deepen + "이 커밋 앞의 커밋이 여기에 없습니다." + deepened : "첫 커밋은 취소할 수 없습니다.") : {})),
     ...(own && shared ? {confirm:{field:"published",message:"이 커밋은 이미 원격에 있습니다. 취소하면 다음 push에서 원격 이력을 다시 써야 합니다."}} : {})});
 }
 export async function createTag({repo}: Context, request: Of<"tag-create">): Promise<Plan> {

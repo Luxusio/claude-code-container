@@ -3,6 +3,7 @@ import { RequestError, type App } from "../../web/app/contract.js";
 import { setPage } from "../../web/app/page.js";
 import "../../web/app/messages.js";
 import { mount } from "../../web/files/editor-panel.js";
+import { mount as mountFiles } from "../../web/files/panel.js";
 import { openFile } from "../../web/files/selection.js";
 import { inPage, standInPage } from "./helpers/page-elements.js";
 
@@ -31,5 +32,23 @@ it("says in the editor which file it cannot show and offers its folder, until an
     openFile({...at,path:"메모.txt",from:at});
     await settle();
     expect(seen()).toBe("");
+    panel.dispose();
+});
+
+it("says where the files are that a very full folder does not show", async () => {
+    vi.stubGlobal("window",{setTimeout:() => 0});
+    const at = {project:"p",checkout:"c"}, asked: unknown[] = [];
+    setPage({store:{on:() => () => undefined,scope:() => at,project:() => ({checkouts:[{id:"c",path:"/home/me/legacy"}]})},connection:{onChange:() => () => undefined}} as never);
+    const request = async (action: string, params: object) => {
+        asked.push([action,params]);
+        return {entries:[{name:"V0001.sql",kind:"file"}],truncated:true};
+    };
+    const root = inPage(document.createElement("div")), panel = mountFiles(root as unknown as HTMLElement,{request} as unknown as App,at);
+    panel.setVisible!(true);
+    await settle();
+    const remark = root.all.find(e => e.tag === "p" && e.textContent.startsWith("처음 1,000개만"))!;
+    expect(remark.textContent).toContain("나머지는 폴더를 열어");
+    remark.querySelector("button")!.press();
+    expect(asked.at(-1)).toEqual(["folderReveal",at]);
     panel.dispose();
 });

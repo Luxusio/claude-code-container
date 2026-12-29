@@ -4,7 +4,7 @@ import type { App, Panel } from "../app/contract";
 import type { Catalog } from "../dashboard/widgets";
 import { kindNames, queryHelp } from "../integrations/model";
 import { mountNotices } from "../inbox/panel";
-import { details, empty, h, iconButton, input, menu } from "../ui";
+import { details, empty, h, iconButton, input, menu, setButton } from "../ui";
 import { issueRow, redraw } from "./list";
 import { createIssues, type Issue } from "./source";
 
@@ -50,7 +50,13 @@ export function mountStage(root: HTMLElement, app: App, entry: WidgetEntry, cata
         },
         count(number,sessions = []) { asked = number; answered = new Set(sessions); draw(); }});
     let answered = new Set<string>();
-    menu(options,() => [{label:"새로 읽기",icon:"refresh",run:() => void refresh()},{label:"목록 설정",icon:"edit",run:() => void edit().catch(e => app.failed(e))}]);
+    /** The service may take long. What is drawn stays meanwhile, so the button says that something happens. */
+    async function again() {
+        setButton(options,{busy:true});
+        await refresh();
+        setButton(options,{busy:false});
+    }
+    menu(options,() => [{label:"새로 읽기",icon:"refresh",run:() => void again()},{label:"목록 설정",icon:"edit",run:() => void edit().catch(e => app.failed(e))}]);
     root.classList.add("board");
     const own = typeof entry.title === "string" && entry.title !== "이슈" && entry.title, asksFor = (entry.settings as {query?: unknown} | undefined)?.query;
     // Only the condition tells whose issues they are.

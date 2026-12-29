@@ -601,6 +601,19 @@ it("passes on nothing that a plugin says about an address with a login", async (
     await w.call("pluginSettings",{plugin:id,values:{address:"nothing"},secrets:{}});
     await expect(w.call("integrationConnectionTest",{id:c.id})).rejects.toThrow("Failed to parse URL");
 });
+it("tells an automation whose connection was removed that it is gone, not that it has to be named",async () => {
+    const w = await serve([]);
+    await install(w);
+    const id = await connect(w);
+    await connect(w,secret,"Other");
+    const draft = {trigger:{type:"issue.assigned",settings:{connection:id,query:"",everySeconds:30}},limit:1,steps:[{id:"note",type:"transform",input:{key:"x"}}]};
+    const made = await w.call("automationCreate",{requestId:randomUUID(),name:"One",project:w.project,draft});
+    await w.call("automationActivate",{rule:made.id,revision:made.revision});
+    await w.call("integrationConnectionRemove",{id});
+    const trouble = async () => (await w.call("automationList")).rules[0].trouble;
+    await until(async () => await trouble(),"the automation tells it");
+    expect(await trouble()).toContain("고른 연결이 없습니다");
+});
 it("runs an issue from its assignment to its merge request with the real engine, once, also across a restart", async () => {
     let w = await serve([]);
     await install(w);

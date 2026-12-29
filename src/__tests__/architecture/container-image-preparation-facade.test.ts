@@ -34,6 +34,8 @@ const expectedBuildHint = (runtime: string) => `You can build locally instead: n
 const remote = `${DOCKER_REGISTRY_IMAGE}:${CLI_VERSION}`;
 const pulling = `Pulling ccc image v${CLI_VERSION} from registry...`;
 const staleMessage = `Image version mismatch (have v0.9.0, need v${CLI_VERSION}). Pulling update...`;
+/** What a call without a limit of its own gets. */
+const limited = { timeout: 30_000, killSignal: "SIGKILL" };
 const screen = process.stderr.isTTY;
 let cli: string;
 let trace: string[];
@@ -209,8 +211,8 @@ describe("image preparation native composition and public facade", () => {
         expect(ensureImage()).toBeUndefined();
         expect(trace).toEqual(["spawn:docker:images", "spawn:docker:inspect"]);
         expect(calls()).toEqual([
-            ["docker", ["images", "-q", IMAGE_NAME], { encoding: "utf-8" }],
-            ["docker", ["inspect", IMAGE_NAME, "--format", '{{index .Config.Labels "cli.version"}}'], { encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] }],
+            ["docker", ["images", "-q", IMAGE_NAME], { encoding: "utf-8", ...limited }],
+            ["docker", ["inspect", IMAGE_NAME, "--format", '{{index .Config.Labels "cli.version"}}'], { encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"], ...limited }],
         ]);
     });
 
@@ -224,7 +226,7 @@ describe("image preparation native composition and public facade", () => {
         ]);
         expect(calls().slice(-2)).toEqual([
             ["docker", ["pull", remote], { stdio: ["ignore", 2, 2] }],
-            ["docker", ["tag", remote, IMAGE_NAME], { stdio: "ignore" }],
+            ["docker", ["tag", remote, IMAGE_NAME], { stdio: "ignore", ...limited }],
         ]);
         expect(console.warn).not.toHaveBeenCalled();
         expect(console.error).toHaveBeenCalledTimes(1);
@@ -333,7 +335,6 @@ describe("retained native observation limitations", () => {
         results.images = {
             stdout,
             get status() { throw new Error("existence status remains unobserved"); },
-            get error() { throw new Error("existence error remains unobserved"); },
         };
         expect(isImageExists()).toBe(typeof stdout === "string" && stdout.trim().length > 0);
     });
@@ -343,7 +344,7 @@ describe("retained native observation limitations", () => {
         { status: 0, stdout: "<no value>\n", expected: null },
         { status: 1, stdout: "private failed inspection", expected: null },
     ])("inspection retains its nullable label contract for $status/$stdout", ({ status, stdout, expected }) => {
-        results.inspect = { status, stdout, get error() { throw new Error("inspection error remains unobserved"); } };
+        results.inspect = { status, stdout };
         expect(getImageLabel(IMAGE_NAME, "cli.version")).toBe(expected);
     });
 
@@ -357,7 +358,7 @@ describe("retained native observation limitations", () => {
     });
 
     it.each([0, 1, null])("pull still accepts status zero alone, status=%s", status => {
-        results.pull = { status, get error() { throw new Error("unused error"); }, get stdout() { throw new Error("unused stdout"); } };
+        results.pull = { status, get stdout() { throw new Error("unused stdout"); } };
         expect(pullImage("fixture/ref")).toBe(status === 0);
     });
 });
@@ -381,7 +382,7 @@ describe("native image tag normalization", () => {
     ])("normalizes $name to a finite semantic observation", ({ receipt, expected }) => {
         results.tag = receipt;
         expect(tagImage("fixture/source", "fixture/target")).toEqual(expected);
-        expect(calls()).toEqual([["docker", ["tag", "fixture/source", "fixture/target"], { stdio: "ignore" }]]);
+        expect(calls()).toEqual([["docker", ["tag", "fixture/source", "fixture/target"], { stdio: "ignore", ...limited }]]);
         expect(console.log).not.toHaveBeenCalled();
         expect(console.error).not.toHaveBeenCalled();
     });
@@ -428,9 +429,9 @@ describe("runtime qualification and observation schedule", () => {
         preloadNativeRuntimeFixture(runtimeFacade, { runtime: runtime as "docker" | "podman" });
         preparation(registry).run();
         expect(calls()).toEqual([
-            [runtime, ["images", "-q", IMAGE_NAME], { encoding: "utf-8" }],
+            [runtime, ["images", "-q", IMAGE_NAME], { encoding: "utf-8", ...limited }],
             [runtime, ["pull", `${qualified}:${CLI_VERSION}`], { stdio: ["ignore", 2, 2] }],
-            [runtime, ["tag", `${qualified}:${CLI_VERSION}`, IMAGE_NAME], { stdio: "ignore" }],
+            [runtime, ["tag", `${qualified}:${CLI_VERSION}`, IMAGE_NAME], { stdio: "ignore", ...limited }],
         ]);
     });
 
@@ -460,9 +461,9 @@ describe("runtime qualification and observation schedule", () => {
         preparation("team/image").run();
         const qualified = `docker.io/team/image:${CLI_VERSION}`;
         expect(calls()).toEqual([
-            ["docker", ["images", "-q", IMAGE_NAME], { encoding: "utf-8" }],
+            ["docker", ["images", "-q", IMAGE_NAME], { encoding: "utf-8", ...limited }],
             ["docker", ["pull", qualified], { stdio: ["ignore", 2, 2] }],
-            ["docker", ["tag", qualified, IMAGE_NAME], { stdio: "ignore" }],
+            ["docker", ["tag", qualified, IMAGE_NAME], { stdio: "ignore", ...limited }],
         ]);
         expect(trace).toEqual([
             "spawn:docker:images", `error:${pulling}`, "registry", "runtime:podman",
