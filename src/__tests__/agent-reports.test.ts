@@ -182,6 +182,13 @@ it("takes the longest report that its own tools allow", async () => {
     try { expect(await (await post(key,"/mcp",{jsonrpc:"2.0",id:1,method:"ping",params:{x:"\n".repeat(100_000)}})).text()).not.toContain("Invalid or unavailable"); } finally { host.shutdown(); }
 });
 
+it("lists no helper for the end of a request that Claude made for itself", async () => {
+    const {registry,id} = await working(), helpers = () => registry.list().find(s => s.id === id)?.subagents ?? [];
+    registry.subagent(id,"compact","","ended"); expect(helpers()).toEqual([]);
+    registry.subagent(id,"h1","Explore","ended"); expect(helpers()).toEqual([{id:"h1",type:"Explore",state:"ended"}]);
+    registry.subagent(id,"h2","","running"); registry.subagent(id,"h2","","ended"); expect(helpers()).toHaveLength(2);
+});
+
 it("no longer waits for the answer to a helper that has ended", async () => {
     const {registry,id} = await working(), state = () => registry.list().find(s => s.id === id)?.activity?.state, tool = (key: string, agent?: string) => ({key,...(agent ? {agent} : {})});
     registry.subagent(id,"h1","Explore","running");
