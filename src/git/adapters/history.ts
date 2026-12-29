@@ -102,9 +102,10 @@ export async function commits(repo: Repository, args: string[], count = 50): Pro
 
 /** One page of the history. `id` names the history that the page already shows. */
 export async function graphPage(repo: Repository, {graph:wanted,scope = "all",from,count,locate}: {graph?: string; scope?: "all" | "head"; from: number; count: number; locate?: string}): Promise<GraphPage> {
-    let graph = wanted ? graphs.find(g => g.id === wanted) : undefined;
+    let graph = wanted ? graphs.find(g => g.id === wanted) : undefined, head: string | undefined;
     if (!graph) {
         const start = await tips(repo,scope);
+        head = start.head ?? "";
         graph = await build(repo,digest(repo.common,scope,start.head ?? "",...start.from,"stashes",...start.stashes),start);
     }
     const at = locate ? position(graph,locate) : undefined;
@@ -117,7 +118,7 @@ export async function graphPage(repo: Repository, {graph:wanted,scope = "all",fr
         if (i >= from) rows.push({sha,parents,...placed});
     }
     const [details,names] = await Promise.all([info(repo,rows.map(r => r.sha)),labels(repo)]);
-    return {graph:graph.id,total:graph.total,capped:graph.capped,from,...(at === undefined ? {} : {at}),...(graph.work === undefined ? {} : {work:graph.work}),...(wanted && wanted !== graph.id ? {reset:true} : {}),
+    return {graph:graph.id,total:graph.total,capped:graph.capped,from,...(head === undefined ? {} : {head}),...(at === undefined ? {} : {at}),...(graph.work === undefined ? {} : {work:graph.work}),...(wanted && wanted !== graph.id ? {reset:true} : {}),
         rows:rows.map(r => ({...r,...(details.get(r.sha) ?? {subject:"",author:"",at:0}),refs:names.get(r.sha) ?? []}))};
 }
 async function labels(repo: Repository) {
