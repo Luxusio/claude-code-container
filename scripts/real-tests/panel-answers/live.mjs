@@ -119,4 +119,26 @@ export const parts = {
         await t.settle();
         assert.equal((await t.said()).length,1);
     },
+    async "a container that is too old leads to the one of the session"(t) {
+        const own = {...session("a"),refs:{runtime:"claude",cwdRef:"tree",environment:"docker",profile:"work"}};
+        await t.state({projects:[{id:"p",name:"p",checkouts:[]}],sessions:[own]});
+        await t.on("liveList",{answer:{screens:[],reason:"older"}});
+        await t.panel("live",at("a"));
+        await t.page.getByRole("button",{name:"실행 환경 열기"}).click();
+        assert.deepEqual((await t.opened()).at(-1),["environments",{project:"p",checkout:"tree",profile:"work"}]);
+    },
+    async "the keyboard stays in the panel when an app is opened again or goes"(t) {
+        await begin(t);
+        await open(t);
+        const where = () => t.page.evaluate(() => document.activeElement.className);
+        await t.answer((await t.open("liveRead")).number,{items:[{number:2,event:{type:"ended",reason:"taken"}}]});
+        await t.page.getByRole("button",{name:"다시 열기"}).press("Enter");
+        assert.equal(await where(),"live-ground");
+        await open(t);
+        await t.page.getByLabel("고칠 점 말하기").focus();
+        await t.on("liveList",{answer:{screens:[],reason:"ended"}});
+        await t.tell("session.ended",{project:"p",session:"a"});
+        await t.page.getByText("세션이 끝났습니다").waitFor();
+        assert.equal(await where(),"live-nothing");
+    },
 };

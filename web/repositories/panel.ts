@@ -4,8 +4,9 @@ import { RequestError, type App, type PanelModule, type Scope, type Send } from 
 import { explain } from "../app/errors";
 import { examplePath } from "../app/folder";
 import { createReading } from "../app/reading";
-import { badge, button, confirm, effects, empty, field, h, iconButton, input, notice, row, section, select, setButton, setOptions,
+import { badge, button, confirm, effects, empty, field, h, iconButton, input, notice, restFocus, row, section, select, setButton, setOptions,
     type ButtonOptions, type Child, type Field, type NoticeActions, type NoticeContent, type NoticeStep, type Tone } from "../ui";
+import { pressing } from "../ui/organisms/late";
 import { folderPlace, folderProblem, type FolderFacts } from "./parts/folder";
 import { linkRepairs, some } from "./words";
 
@@ -69,8 +70,11 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
 
     /** The one place that says what is going on, how it went or why it failed. */
     function show(content: string | HTMLElement = "") {
+        const inside = wrong.contains(document.activeElement);
         said.textContent = typeof content === "string" ? content : "";
         wrong.replaceChildren(...typeof content === "string" ? [] : [content]);
+        // The button of the notice that was pressed went with it.
+        if (inside) restFocus(opened?.root.querySelector("h3") ?? list);
     }
     const check = async () => { if (await overview.refresh()) show(); };
     function failure(error: unknown, {again}: NoticeActions = {}) {
@@ -169,8 +173,12 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
         opened = opening = undefined;
         slot.replaceChildren();
         bar.hidden = false;
-        if (inside) (opener?.isConnected ? opener : adding).focus();
+        if (!inside) return;
+        // The list may have been drawn anew meanwhile.
+        const same = opener?.isConnected ? opener : inList(opener?.dataset.key);
+        if (same) same.focus(); else restFocus(list);
     }
+    const inList = (key?: string) => key === undefined ? undefined : [...list.querySelectorAll<HTMLElement>("[data-key]")].find(b => b.dataset.key === key);
     function entry(action: string, send: () => Promise<void> | undefined, content: Child[], after: Child[] = [], cancel = true) {
         const accept = button(action,undefined,{kind:cancel ? "main" : "plain",submit:true});
         return h("form",{noValidate:true,async onsubmit(event: SubmitEvent) {
@@ -213,6 +221,12 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
         choices.replaceChildren();
         open(forkForm);
     }
+    function clearChoices() {
+        const inside = choices.contains(document.activeElement);
+        choices.replaceChildren();
+        // Not the field: a second Enter there would make the copy.
+        if (inside) restFocus(forkTitle);
+    }
     /** `asked`: the base that this is an answer about. */
     function offer(error: unknown, asked: string) {
         const {candidates = [],known} = ((error instanceof RequestError ? error.details : undefined) ?? {}) as {candidates?: Candidate[]; known?: Candidate};
@@ -220,8 +234,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
             ...candidates.map(({ref,sha}) => act(short(ref) + " " + sha.slice(0,8) + (ref.startsWith("refs/remotes/") ? " 원격" : " 로컬"),() => {
                 base.control.value = ref;
                 base.field.error();
-                choices.replaceChildren();
-                base.control.focus();
+                clearChoices();
             })));
     }
     /** `known`: goes on with what was last received of this base, without asking the remote. */
@@ -232,7 +245,7 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
         const params = {project,repository:repository.id,...(from ? {base:from} : {}),...(name ? {branch:name} : {}),...(offline ? {offline} : {})};
         const asks = asker();
         return change(repository.name + (name ? " " + name : "") + " 작업 사본 만들기","작업 사본을 만드는 중입니다.",async send => {
-            if (asks()) choices.replaceChildren();
+            if (asks()) clearChoices();
             try {
                 const made = await write<{branch: string}>(send,"repositoryFork",params);
                 if (asks()) close();
@@ -502,9 +515,14 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
         if (others.length) parts.push(section("연결되지 않은 작업 사본",others.map(otherRow)));
         const {activeElement} = document, key = list.contains(activeElement) ? (activeElement as HTMLElement).dataset.key : undefined;
         list.replaceChildren(...parts);
-        const same = (b: HTMLElement) => b.dataset.key === key;
-        if (key !== undefined) ([...list.querySelectorAll<HTMLElement>("[data-key]")].find(same) ?? list).focus({preventScroll:true});
+        if (key !== undefined) restFocus(inList(key) ?? list);
     }
+    /** What came while a button of the list was held down. It would never get its click if it were drawn anew then. */
+    let due: Overview | undefined;
+    const isHeld = pressing(list,() => {
+        if (due) draw(due);
+        due = undefined;
+    });
     const reading = createReading(app), overview = reading.reader({of:() => scope.project,place:outdated,
         events:["repository.changed","project.changed","git.changed","session.started","session.ended"],
         about:event => !event.project || event.project === scope.project,
@@ -516,9 +534,10 @@ export const mount: PanelModule["mount"] = (root,app: App,first: Scope) => {
         },
         draw(now) {
             bar.hidden = !scope.project || !!opened;
+            due = undefined;
             if (!now) return list.replaceChildren(...scope.project ? [] : [empty("왼쪽 목록에서 프로젝트를 선택하세요.")]);
             offerProviders(now.providers);
-            draw(now.found);
+            if (isHeld()) due = now.found; else draw(now.found);
         }});
     return reading.panel({
         setVisible(next) { visible = next; },

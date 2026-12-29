@@ -45,4 +45,24 @@ export const parts = {
         assert.equal(await asked.count(),0);
         assert.deepEqual(await t.said(),[]);
     },
+    async "the button of a container that is held down or was pressed is not lost when something else is read"(t) {
+        await begin(t);
+        const folder = path => ({path}), show = async (folders,container) => { await t.on("environmentState",{answer:{...state(null,container),folders}});
+            await t.tell("environment.changed",{project:"p"}); await t.page.waitForTimeout(400); await t.settle(); };
+        const at = () => t.page.evaluate(() => document.activeElement.dataset.key ?? document.activeElement.tagName), close = n => t.page.getByRole("button",{name:"거두기",exact:true}).nth(n);
+        await show([folder("/a"),folder("/b")]);
+        await close(1).focus();
+        await show([folder("/a"),folder("/b"),folder("/c")]);
+        assert.equal(await at(),"folder-/b");
+        await show([folder("/a"),folder("/c")]);
+        assert.equal(await at(),"status");
+        await close(1).hover();
+        await t.page.mouse.down();
+        await show([folder("/a"),folder("/c"),folder("/d")]);
+        await t.on("environmentFolderClose",{answer:{}});
+        await t.page.mouse.up();
+        await t.settle();
+        assert.deepEqual((await t.calls("environmentFolderClose")).map(c => c.params.path),["/c"]);
+        assert.equal(await close(2).count(),1);
+    },
 };
