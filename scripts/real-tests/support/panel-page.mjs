@@ -51,7 +51,7 @@ const connection = {start() {},reachable:async () => true,online:() => true,onCh
 let state = {projects:[],sessions:[],options:{defaultTool:"claude",missing:[]}};
 let shownHome = {elsewhere:[]};
 const store = {home:() => shownHome,setHome(next) { shownHome = next; },rows:() => ({active:[],archived:[]}),projects:() => state.projects,project:id => state.projects.find(p => p.id === id),sessions:id => state.sessions.filter(s => s.project === id),
-    session:(project,id) => state.sessions.find(s => s.project === project && s.id === id),scope:() => state.scope ?? {},listed:() => "read",
+    session:(project,id) => state.sessions.find(s => s.project === project && s.id === id),scope:() => state.scope ?? {},listed:() => "read",visits:() => 0,
     load:async () => undefined,loadSessions:async () => undefined,loadOptions:async () => state.options,put() {},on(listener) { drawn.add(listener); return () => drawn.delete(listener); },options:() => state.options};
 const terminal = {request:send,image:async () => ({path:""}),client:"c",ended() {}};
 const shared = {app,connection,terminal,newSession() {},open:panel => opened.push([panel]),failed:fail};
@@ -122,6 +122,8 @@ globalThis.t = {calls,said,failures,opened,agrees:true,
         one.show(session);
         one.setVisible(true);
     },
+    /** The middle of the session screen, which is no panel that somebody opens. */
+    async middle(scope) { host = createHost({id:"session",title:"대화",load:() => import("./web/sessions/view")},root,app,scope); host.setVisible(true); await host.ready; },
     newSession(id,like) { void createSession(app,id,like); },
     newProject() { void createProject(app); },
     relink(id,checkout) { void connectFolder(app,store.project(id),checkout); },
@@ -166,7 +168,7 @@ export async function openPanels(browser) {
         const t = name => (...given) => page.evaluate(([to,all]) => globalThis.t[to](...all),[name,given]);
         /** What was asked with this name, the earliest first. */
         const calls = action => page.evaluate(wanted => globalThis.t.calls.filter(c => c.action === wanted).map(({number,params,open,gone}) => ({number,params,open:!!open,gone:!!gone})),action);
-        return {page,errors,calls,...Object.fromEntries(["state","on","answer","fail","tell","panel","edit","add","put","scope","visible","close","dirty","talk","talkOf","threads","sidebar","go","toast","pluginView","terminal","newSession","relink","row","dock","dockOpen","settings","leaveMenu","bell","beside","projects","newHome","newProject","changed","surface"].map(name => [name,t(name)])),
+        return {page,errors,calls,...Object.fromEntries(["state","on","answer","fail","tell","panel","edit","add","put","scope","visible","close","dirty","talk","talkOf","threads","sidebar","go","toast","pluginView","terminal","newSession","middle","relink","row","dock","dockOpen","settings","leaveMenu","bell","beside","projects","newHome","newProject","changed","surface"].map(name => [name,t(name)])),
             said:() => page.evaluate(() => globalThis.t.said), failures:() => page.evaluate(() => globalThis.t.failures), opened:() => page.evaluate(() => globalThis.t.opened),
             agrees:yes => page.evaluate(value => { globalThis.t.agrees = value; },yes),
             /** The next one that waits for its answer. */

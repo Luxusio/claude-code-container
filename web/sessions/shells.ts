@@ -2,7 +2,7 @@ import type { PanelModule, Scope } from "../app/contract";
 import { page } from "../app/page";
 import type { Session } from "../app/store";
 import { createSurface } from "../terminal/surface";
-import { button, empty as nothing, h, setButton } from "../ui";
+import { button, empty as nothing, h, restFocus, setButton } from "../ui";
 import { sessionState } from "./parts/state";
 import { startSession } from "./start";
 import { archived } from "../app/tree";
@@ -39,7 +39,12 @@ export const mount: PanelModule["mount"] = (root,app,first) => {
         }
         setButton(add,{blocked:scope.session ? "" : "터미널은 스레드 안에서 열립니다. 스레드의 ⋯ 메뉴에서 ‘터미널로 보기’를 누르세요."});
         end.hidden = empty.hidden = false;
-        if (current) empty.hidden = true; else end.hidden = true;
+        if (current) empty.hidden = true; else {
+            const held = document.activeElement === end;
+            end.hidden = true;
+            // It was the last one. Another press of the same key opens nothing.
+            if (held) restFocus(empty);
+        }
         if (current) setButton(end,{label:closes(current) ? "닫기" : stopLabel(current)});
         surface.show(current,focus);
     }

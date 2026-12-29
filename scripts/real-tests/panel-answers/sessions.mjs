@@ -37,7 +37,7 @@ export const parts = {
             await t.settle();
         }
     },
-    async "two conversations are taken out of the archive one right after the other, and the focus goes on to the next"(t) {
+    async "two conversations are taken out of the archive one right after the other, and the focus goes on to no other"(t) {
         await begin(t);
         await t.on("conversationFolders",{answer:folders([talk("a",3),talk("b",2),talk("c",1)])});
         await t.on("conversationArchive",{held:true});
@@ -53,7 +53,7 @@ export const parts = {
         await t.on("conversationFolders",{answer:folders([talk("b",2),talk("c",1)])});
         await t.answer(asked[0].number,{inTool:true});
         await t.page.waitForFunction(() => document.querySelectorAll('[data-key^="a:"]').length === 2);
-        assert.equal(await t.page.evaluate(() => document.activeElement.dataset.key),"a:b");
+        assert.equal(await t.page.evaluate(() => document.activeElement.className),"put-list");
     },
     async "a plugin that cannot start is not started again because its failure was noted"(t) {
         const plugin = more => ({plugins:[{id:"kit",state:"running",active:"1",...more}]});
@@ -123,7 +123,7 @@ export const parts = {
         await key("a:t1").click();
         await key("o:p").focus();
         await t.page.keyboard.press("Enter");
-        assert.equal(await t.page.evaluate(() => document.activeElement.dataset.key),"a:t10");
+        assert.equal(await t.page.evaluate(() => document.activeElement.dataset.group),"p");
         assert.equal(await key("a:t1").getAttribute("aria-busy"),"true");
         assert.equal(await key("a:t2").getAttribute("aria-busy"),null);
         await t.answer((await t.open("conversationArchive")).number,{inTool:true});
@@ -244,10 +244,14 @@ export const parts = {
         await t.newProject();
         await t.page.getByRole("button",{name:"추가",exact:true}).click();
         await t.page.getByLabel("폴더의 전체 경로").fill("/w/nowhere");
-        await t.page.getByRole("button",{name:"이 폴더 사용"}).click();
+        await t.page.waitForFunction(() => !document.querySelector("[data-action=use-folder]").ariaDisabled);
+        // The second Enter does not take the folder out again.
+        await t.page.keyboard.press("Enter");
+        await t.page.keyboard.press("Enter");
         await t.page.locator("dialog button[type=submit]").click();
         const notices = t.page.locator("dialog .ui-notice");
         await notices.waitFor();
+        assert.equal(await t.page.getByRole("button",{name:"폴더 빼기"}).count(),1);
         await t.page.getByRole("textbox",{name:"프로젝트 이름"}).fill("다른 이름");
         assert.equal(await notices.count(),1);
         await t.page.getByRole("button",{name:"폴더 빼기"}).click();
@@ -264,5 +268,49 @@ export const parts = {
         await t.page.getByRole("option",{name:/^Docker/}).click();
         const check = await t.page.getByRole("button",{name:"다시 확인"}).boundingBox(), cancel = await t.page.getByRole("button",{name:"취소"}).boundingBox();
         assert.ok(cancel.y - check.y - check.height >= 8,JSON.stringify([check,cancel]));
+    },
+    async "a new session in Docker asks for no container while every folder of the project is missing, and says what to do"(t) {
+        await begin(t);
+        await t.state({projects:[{...project,checkouts:project.checkouts.map(c => ({...c,state:"missing"}))}]});
+        await t.on("environmentList",{answer:{effective:{environment:"docker",profile:"default"}}});
+        await t.on("accountList",{answer:{accounts:[],logins:[],profiles:[]}});
+        await t.on("environmentReady",{failure:{code:"internal",kind:"defect"}});
+        await t.newSession("p");
+        const folder = t.page.getByRole("combobox",{name:"작업 사본"});
+        await folder.waitFor();
+        assert.match(await folder.textContent(),/shop \(폴더 없음\)/);
+        await t.settle();
+        assert.equal((await t.calls("environmentReady")).length,0);
+        assert.doesNotMatch(await t.page.locator("dialog").innerText(),/내부 오류/);
+        assert.match(await start(t).getAttribute("aria-description"),/새 위치를 연결하세요/);
+    },
+    async "after the last extra terminal was closed the keyboard rests on the words about it and on no other action"(t) {
+        const shell = {id:"a",project:"p",source:"ccc",title:"터미널 a",state:"running",mode:"pty",parent:"s",refs:{runtime:"shell",environment:"local",cwdRef:"c"}};
+        await t.on("sessionRead",{held:true});
+        await t.on("sessionClose",{answer:{}});
+        await t.state({projects:[project],sessions:[shell]});
+        await t.panel("terminal",{project:"p",checkout:"c",session:"s"});
+        const close = t.page.getByRole("button",{name:"닫기",exact:true});
+        await close.focus();
+        await t.state({sessions:[]});
+        await t.changed();
+        await close.waitFor({state:"hidden"});
+        assert.match(await t.page.evaluate(() => document.activeElement.textContent),/^이 세션의 작업 폴더에서 터미널을 엽니다/);
+    },
+    async "a session that was removed leads to its project, and the keyboard rests there"(t) {
+        await t.on("sessionRead",{held:true});
+        await t.state({projects:[project],sessions:[earlier({runtime:"shell"})]});
+        await t.middle({project:"p",session:"s"});
+        await t.page.getByRole("button",{name:"같은 설정으로 새 세션"}).focus();
+        await t.state({sessions:[]});
+        await t.changed();
+        await t.page.getByText(/목록에서 제거되었습니다/).waitFor();
+        assert.match(await t.page.evaluate(() => document.activeElement.className),/session-info/);
+        const open = await t.page.getByRole("button",{name:"프로젝트 열기"}).elementHandle();
+        await open.focus();
+        await t.changed();
+        assert.ok(await open.evaluate(e => e === document.activeElement),"the list that is read again does not take the button away");
+        await t.page.keyboard.press("Enter");
+        assert.deepEqual(await t.opened(),[["select",{project:"p"}]]);
     },
 };

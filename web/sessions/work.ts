@@ -2,7 +2,7 @@ import type { App } from "../app/contract";
 import { page } from "../app/page";
 import type { Session } from "../app/store";
 import { relations, workShown } from "../app/tree";
-import { h } from "../ui";
+import { h, restFocus } from "../ui";
 import { helperCard, subtaskCard, workToggle } from "./parts/work";
 import { isJob, nameOf } from "./parts/state";
 import { goesOn, stopSession } from "./stop";
@@ -75,7 +75,7 @@ export function createWork(app: App) {
             ...(child.origin === "agent" ? {pin:(pinned: boolean) => pin(child,pinned)} : {})})),...helpers.map(helperCard));
         root.replaceChildren(toggle,...(open ? [node] : []));
         node.scrollTop = scrolled;
-        if (focused) (root.querySelector<HTMLElement>(`[data-key="${CSS.escape(focused)}"]`) ?? toggle).focus({preventScroll:true});
+        if (focused) restFocus(root.querySelector<HTMLElement>(`[data-key="${CSS.escape(focused)}"]`) ?? (open ? node : toggle));
     }
     // The list of sessions can stay the same when only the text of a result arrives, so nothing else would draw it.
     const unwatch = app.onEvents(["delegate.changed"],(events,gap) => {
