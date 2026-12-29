@@ -11,7 +11,7 @@ What a new Android cannot show is tried on a real phone: the agent's own app on 
 - A tap happens only while the same window is in front, and at the place that the user saw: the same kind, name and row. What has no name must still look the same as on the card. Otherwise CCC stops and tells the agent how far it came. The place must be in the app in front, not in one that shows beside it.
 - Looking around is free, so scrolling always moves far enough that no app can take it for a press.
 - The agent's own app is free only while no app of the user is seen beside it.
-- Text goes through the clipboard of the phone. What the user had copied as text is put back.
+- Text goes through the clipboard of the phone. What the user had copied as text is put back once the field has the text, because a busy app takes it only later. A field that stays as it was is told to the agent.
 - The agent gets no shell, and the log only of its own apps. The keys for home, the last apps and the volume are refused.
 - CCC holds the phone through USB itself and starts no adb server, because such a server is open to every program that reaches this computer. If another program has the phone, the user is told to close it. If this computer does not let CCC open it, the user is told what to install.
 - The phone stays on while it is lent. Taking it back or pulling out the cable ends that. The apps of the agent are ended when it goes back.
